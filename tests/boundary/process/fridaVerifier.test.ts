@@ -57,8 +57,6 @@ registerHooks({ resolve(specifier, context, next) {
     ["missing", false, "Frida returned no valid target PID"],
     ["wrong", true, "Frida observed a different target PID"],
     ["wrong-marker", true, "Selected target did not return the Frida marker"],
-    // The verification failure and the nested cleanup reason both reach the
-    // operator, not only the outer "cleanup failed" wrapper.
     [
       "cleanup",
       true,

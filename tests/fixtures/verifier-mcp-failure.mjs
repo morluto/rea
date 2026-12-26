@@ -4,8 +4,13 @@ import { createInterface } from "node:readline";
 const marker = process.env.REA_TEST_EXIT_MARKER;
 const mode = process.env.REA_TEST_FAILURE_MODE;
 if (!marker || !mode) throw new Error("Missing verifier fixture configuration");
+const ownershipMarker = process.env.REA_TEST_OWNERSHIP_MARKER;
+if (ownershipMarker !== undefined)
+  writeFileSync(
+    ownershipMarker,
+    process.env.REA_PROCESS_RUN_ID === undefined ? "unowned" : "owned",
+  );
 const keepAlive = setInterval(() => {}, 1000);
-// The test harness selects its own temporary exit marker.
 process.on("exit", () => writeFileSync(marker, "exited"));
 process.stdin.on("end", () => clearInterval(keepAlive));
 const input = createInterface({ input: process.stdin });

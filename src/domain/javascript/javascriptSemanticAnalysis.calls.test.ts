@@ -223,8 +223,6 @@ describe("JavaScript semantic analysis: computed method keys", () => {
           resolution === "exact",
       ),
     ).toHaveLength(2);
-    // Only the method body that reads `name` captures it; the computed keys
-    // are evaluated outside every method environment.
     expect(
       ir.closureCaptures.map(({ callableId, bindingId }) => ({
         owner: ir.callables.find(

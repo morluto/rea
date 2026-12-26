@@ -384,7 +384,6 @@ interface SourceTransactionCaptureOptions {
   requestContent?: { mediaType: string; body: string; typeSecret: string };
 }
 
-/** Emit the request before attaching the source policy, matching Playwright listener order. */
 const sourceTransactionCapture = async (
   options: SourceTransactionCaptureOptions = {},
 ) => {
@@ -475,7 +474,6 @@ const sourceTransactionCapture = async (
   const sourceId = capture
     .result()
     .items.find((event) => event.kind === "request")!.transaction_id;
-  // This same-URL transaction has no source policy; unknown source values must not withhold it.
   const unrelated = { ...request };
   listeners.get("request")!(unrelated);
   listeners.get("requestfinished")!(unrelated);

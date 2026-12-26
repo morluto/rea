@@ -19,8 +19,6 @@ await access(launcher);
 await access("/usr/bin/Xvfb");
 await access("/usr/bin/xauth");
 await access("/usr/bin/python3");
-// ldd runs before a workspace exists, so it uses the same short-lived owner
-// as requireLaneToolchain rather than a fixture-retained command owner.
 const linked = await runOwnedCommand(
   {
     command: "ldd",

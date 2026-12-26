@@ -519,3 +519,11 @@ describe("Compiler and linker file operands", () => {
   ];
   it.for(cases)("interprets %s=%s", checkPathCase);
 });
+
+it.each([
+  ["-ldflags", "-r " + "a:".repeat(150_000) + "last"],
+  ["CGO_LDFLAGS", "-Wl,-rpath," + "a:".repeat(150_000) + "last"],
+  ["CGO_LDFLAGS", "-Wl," + "-La,".repeat(150_000) + "-Llast"],
+])("retains the last path in a large %s setting", (key, value) => {
+  expect(extract(key, value).paths).toEqual(["a", "last"]);
+});

@@ -7,12 +7,6 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 
-/**
- * MCUboot v1/v2 image header and TLV trailers (`boot/bootutil/include/bootutil/image.h`,
- * all fields little-endian). Only container headers, TLV records and declared image
- * digests are interpreted here; nothing is decrypted, decompressed, verified against
- * asymmetric keys, or executed.
- */
 export const MCUBOOT_MAGIC = 0x96f3b83d;
 export const MCUBOOT_LEGACY_V1_MAGIC = 0x96f3b83c;
 export const MCUBOOT_HEADER_MIN_BYTES = 32;
@@ -69,13 +63,15 @@ const TLV_TYPE_NAMES: Readonly<Record<number, string>> = {
   0x23: "rsa3072-pss",
   0x24: "ed25519",
   0x25: "sig-pure",
-  0x30: "enc-rsa2048",
-  0x31: "enc-kw",
-  0x32: "enc-ec256",
-  0x33: "enc-x25519",
   0x40: "dependency",
   0x50: "sec-cnt",
   0x60: "boot-record",
+  0x70: "decomp-size",
+  0x71: "decomp-sha",
+  0x72: "decomp-signature",
+  0x73: "comp-dec-size",
+  0x74: "uuid-vid",
+  0x75: "uuid-cid",
 };
 
 const DIGEST_SPECS: Readonly<
@@ -92,7 +88,6 @@ const DIGEST_SPECS: Readonly<
   0x12: { algorithm: "sha512", bytes: 64 },
 };
 
-/** `imgtool` hashes the public key with the image digest algorithm. */
 const KEYHASH_BYTES: ReadonlySet<number> = new Set(
   Object.values(DIGEST_SPECS).map(({ bytes }) => bytes),
 );
@@ -103,8 +98,6 @@ const SIGNATURE_TYPES: Readonly<Record<number, string>> = {
   0x22: "ecdsa-sig",
   0x23: "rsa3072-pss",
   0x24: "ed25519",
-  // sig-pure (0x25) is a one-byte flag saying the signature covers the image
-  // instead of its digest, not a signature of its own.
 };
 
 const ENCRYPTION_TLV_TYPES: Readonly<Record<number, string>> = {
@@ -112,7 +105,11 @@ const ENCRYPTION_TLV_TYPES: Readonly<Record<number, string>> = {
   0x31: "enc-kw",
   0x32: "enc-ec256",
   0x33: "enc-x25519",
+  0x34: "enc-x25519-sha512",
 };
+
+export const MCUBOOT_ENCRYPTION_TLV_TYPE_COUNT =
+  Object.keys(ENCRYPTION_TLV_TYPES).length;
 
 export interface McubootVersion {
   readonly major: number;
@@ -199,7 +196,6 @@ const parseVersion = (reader: BinaryReader, offset: number): McubootVersion => {
   };
 };
 
-/** Recognize an MCUboot leading magic or legacy v1 magic from a file prefix. */
 export const recognizeMcubootPrefix = (
   prefix: Uint8Array,
 ): "mcuboot" | "mcuboot-v1" | undefined => {
@@ -215,7 +211,6 @@ export const recognizeMcubootPrefix = (
   return undefined;
 };
 
-/** Parse the fixed 32-byte opening of `struct image_header`. */
 export const parseMcubootHeader = (
   bytes: Uint8Array,
 ): Result<McubootHeaderFields, McubootParseError> => {
@@ -286,7 +281,6 @@ export const parseMcubootHeader = (
   });
 };
 
-/** Parse a 4-byte `image_tlv_info` prefix to learn `it_tlv_tot` before reading the block. */
 export const parseMcubootTlvInfo = (
   infoBytes: Uint8Array,
   expectedMagic: typeof MCUBOOT_PROTECTED_TLV_MAGIC | typeof MCUBOOT_TLV_MAGIC,
@@ -331,11 +325,6 @@ export const parseMcubootTlvInfo = (
   return ok({ magic, totalBytes });
 };
 
-/**
- * Parse one complete protected (`0x6908`) or unprotected (`0x6907`) TLV block.
- * Wrapped encryption-key payloads (`ENC_*`) are classified by tag name only and
- * never copied into returned metadata.
- */
 export const parseMcubootTlvArea = (
   block: Uint8Array,
   area: "protected" | "unprotected",
@@ -397,12 +386,12 @@ export const parseMcubootTlvArea = (
         ),
       );
     const value = reader.bytes.subarray(valueOffset, valueOffset + length);
-    const typeName = TLV_TYPE_NAMES[type] ?? null;
+    const encryptionTlvName = ENCRYPTION_TLV_TYPES[type];
     records.push({
       area,
       index,
       type,
-      type_name: typeName,
+      type_name: encryptionTlvName ?? TLV_TYPE_NAMES[type] ?? null,
       offset: entryOffset,
       length,
     });
@@ -442,10 +431,9 @@ export const parseMcubootTlvArea = (
       });
       pendingKeyhash = null;
     } else {
-      // Any intervening non-signature TLV breaks keyhash-to-signature adjacency.
       pendingKeyhash = null;
-      if (ENCRYPTION_TLV_TYPES[type] !== undefined) {
-        encryptionTlvs.push(ENCRYPTION_TLV_TYPES[type]);
+      if (encryptionTlvName !== undefined) {
+        encryptionTlvs.push(encryptionTlvName);
       } else if (type === 0x40) {
         if (length !== 12)
           return err(

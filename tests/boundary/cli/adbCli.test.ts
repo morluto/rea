@@ -28,6 +28,7 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
+// distinct-adapter: CLI checks the adb exit/stderr/overwrite matrix and a file placed inside a push destination directory with executable staging preserved. MCP boundary checks advertised ADB schemas, inline evidence records and invalid tool input rejection before reaching the provider.
 
 it
   .skipIf(process.platform === "win32")
@@ -299,8 +300,6 @@ printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'
         filesystem_error: "EACCES",
       });
     }
-    // A parent component that is a file, a symlink loop and a missing path
-    // fail before any process starts, so no exit code is reported.
     const loop = workspace.path("adb-loop");
     await symlink(loop, loop);
     for (const [binary, filesystemError] of [
@@ -378,7 +377,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("validates device serials before contacting any device", async () => {
-  const result = await serve(["inspect-adb-device", "bad serial", "--json"]);
+  const result = await serve(["inspect-adb-device", "bad'serial", "--json"]);
   expect(result.exitCode).toBe(1);
   expect(JSON.parse(result.stdout)).toMatchObject({
     code: "VALIDATION_ERROR",
@@ -388,7 +387,7 @@ it("validates device serials before contacting any device", async () => {
 it("retains safe structured constraints for ADB selectors", async () => {
   const cases = [
     {
-      argv: ["inspect-adb-device", "bad serial"],
+      argv: ["inspect-adb-device", "bad'serial"],
       path: "serial",
       expected: "regex",
     },
@@ -471,7 +470,7 @@ it("retains safe structured constraints for ADB selectors", async () => {
     expect(result.stdout).not.toContain(argv.at(-1));
   }
   const both = await serve(
-    ["start-adb-activity", "bad serial", "bad action", "--json"],
+    ["start-adb-activity", "bad'serial", "bad action", "--json"],
     { REA_ADB_PATH: "/path/that/does/not/exist" },
   );
   expect(both.exitCode).toBe(1);
@@ -482,7 +481,7 @@ it("retains safe structured constraints for ADB selectors", async () => {
       expect.objectContaining({ path: "action", expected: "regex" }),
     ]),
   });
-  expect(both.stdout).not.toContain("bad serial");
+  expect(both.stdout).not.toContain("bad'serial");
   expect(both.stdout).not.toContain("bad action");
 });
 

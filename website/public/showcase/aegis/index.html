@@ -16,11 +16,13 @@
         try {
           theme = localStorage.getItem("rea-theme");
         } catch {}
-        // Dark unless the visitor picked light with the switch.
+
         if (theme !== "light") theme = "dark";
         document.documentElement.dataset.theme = theme;
-        document.querySelector('meta[name="theme-color"]').content =
-          theme === "dark" ? "#0b0e11" : "#ffffff";
+        const metadata = document.querySelector('meta[name="theme-color" i]');
+        if (metadata !== null) {
+          metadata.content = theme === "dark" ? "#0b0e11" : "#ffffff";
+        }
       })();
     </script>
     <script defer src="../../assets/theme.js"></script>
@@ -140,7 +142,7 @@
         >
         <nav class="navigation" aria-label="Main navigation">
           <a href="../../get-started/" class="nav-start">Get started</a>
-          <a href="../../showcase/" aria-current="page">Showcases</a>
+          <a href="../../showcase/" aria-current="true">Showcases</a>
           <a href="../../blog/">Blog</a>
           <a href="../../guides/">Guides</a>
           <a href="../../contributors/">Contributors</a>
@@ -177,13 +179,13 @@
             <span class="nav-github-count" hidden aria-hidden="true"></span>
           </a>
           <script>
-            // Show the saved star count before the first paint so the navigation
-            // does not shift once the page script runs.
             try {
               const saved = JSON.parse(localStorage.getItem("rea-github-stars") ?? "null");
               if (Number.isSafeInteger(saved?.stars) && saved.stars >= 0) {
                 const count = document.currentScript.previousElementSibling.lastElementChild;
-                count.textContent = new Intl.NumberFormat(document.documentElement.lang).format(saved.stars);
+                count.textContent = new Intl.NumberFormat(
+                  document.documentElement.lang || undefined
+                ).format(saved.stars);
                 count.hidden = false;
               }
             } catch {}

@@ -36,7 +36,6 @@ import {
 import { invariantViolation } from "../internalInvariant.js";
 import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
-/** loader.h defines these with LC_REQ_DYLD; the reader also accepts each code without that bit. */
 const withoutRequiredByDyld = (code: number): number => code & ~LC_REQ_DYLD;
 const DYLIB_COMMANDS = new Set([
   LC.LOAD_DYLIB,
@@ -49,24 +48,25 @@ const DYLIB_COMMANDS = new Set([
   withoutRequiredByDyld(LC.LOAD_UPWARD_DYLIB),
   LC.LOAD_UPWARD_DYLIB,
 ]);
-const LC_STR_COMMANDS = new Set([
-  ...DYLIB_COMMANDS,
-  LC.LOADFVMLIB,
-  LC.IDFVMLIB,
-  LC.FVMFILE,
-  LC.PREBOUND_DYLIB,
-  LC.LOAD_DYLINKER,
-  LC.ID_DYLINKER,
-  LC.SUB_FRAMEWORK,
-  LC.SUB_UMBRELLA,
-  LC.SUB_CLIENT,
-  LC.SUB_LIBRARY,
-  LC.RPATH,
-  LC.DYLD_ENVIRONMENT,
-  LC.TARGET_TRIPLE,
+const MINIMUM_STRING_OFFSETS = new Map<number, number>([
+  [LC.LOADFVMLIB, 20],
+  [LC.IDFVMLIB, 20],
+  [LC.PREBOUND_DYLIB, 20],
+  [LC.FVMFILE, 16],
+  [LC.LOAD_DYLINKER, 12],
+  [LC.ID_DYLINKER, 12],
+  [LC.SUB_FRAMEWORK, 12],
+  [LC.SUB_UMBRELLA, 12],
+  [LC.SUB_CLIENT, 12],
+  [LC.SUB_LIBRARY, 12],
+  [LC.RPATH, 12],
+  [LC.DYLD_ENVIRONMENT, 12],
+  [LC.TARGET_TRIPLE, 12],
 ]);
 
-/** Read exact ranges from an already admitted and identity-verified slice. */
+const malformedCommand = (offset: number, field: string, detail: string) =>
+  malformedInput("macho", detail, { offset, field });
+
 export type MachoRangeReader = (
   offset: number,
   size: number,
@@ -82,12 +82,7 @@ const loadCommandLimit = (
     { name: `macho_load_command_${unit}`, maximum },
   );
 
-// Reserve fixed projection keys, scalar metadata, arrays and bounded limitation
-// messages even when the input has no load commands.
 const PROJECTED_ENVELOPE_BYTES = 8192;
-// A section becomes both a segment-view object and a set of indexed command
-// fields. Reserve for their keys, numbers, identities and JSON framing before
-// retaining the section. Strings are charged separately for escaping and hex.
 const PROJECTED_COMMAND_BYTES = 2048;
 const PROJECTED_SECTION_BYTES = 2048;
 const PROJECTED_CHILD_BYTES = 256;
@@ -130,9 +125,7 @@ export interface MachoCommandNames {
     readonly command: number;
     readonly offset: number;
     readonly size: number;
-    /** Every byte after the command header belongs to a decoded field. */
     readonly fullyDecoded?: boolean;
-    /** Whole-command digest when it fits the retained output allowance. */
     readonly rawSha256: string | null;
     readonly fixedFields?: Readonly<Record<string, number>>;
     readonly segmentName?: Uint8Array;
@@ -193,10 +186,6 @@ export interface MachoCommandNames {
   }[];
 }
 
-/**
- * Walk only fixed records and declared strings from a selected thin image.
- * The caller owns identity, cancellation, closing, and the per-string byte cap.
- */
 export const readMachoCommandNames = async (
   read: MachoRangeReader,
   imageSize: number,
@@ -216,19 +205,34 @@ export const readMachoCommandNames = async (
     throw invariantViolation(
       "Mach-O read limits must be nonnegative safe integers",
     );
-  const exact = async (offset: number, size: number): Promise<Uint8Array> => {
+  const exact = async (
+    offset: number,
+    size: number,
+    field = "load command range",
+  ): Promise<Uint8Array> => {
     if (!isSafeByteRange(offset, size) || offset > imageSize - size)
-      throw malformedInput("macho", "Mach-O range exceeds selected slice");
+      throw malformedInput("macho", "Mach-O range exceeds selected slice", {
+        offset,
+        field,
+      });
     const value = await read(offset, size);
-    if (value.byteLength !== size)
-      throw truncatedInput("macho", "Mach-O range is truncated");
+    if (value.byteLength > size)
+      throw invariantViolation(
+        "Mach-O range reader returned more bytes than requested",
+      );
+    if (value.byteLength < size)
+      throw truncatedInput("macho", "Mach-O range is truncated", {
+        offset,
+        field,
+        extent: { availableBytes: value.byteLength, requiredBytes: size },
+      });
     return value;
   };
   let table: MachoHeaderDeclarations;
   if (admittedHeader !== undefined) {
     table = admittedHeader;
   } else {
-    const header = await exact(0, Math.min(32, imageSize));
+    const header = await exact(0, Math.min(32, imageSize), "Mach-O header");
     const parsed = readMachoLoadCommandTableHeader(header, imageSize);
     if (!parsed.ok) throw malformedInput("macho", parsed.error);
     if (parsed.value === null)
@@ -265,8 +269,6 @@ export const readMachoCommandNames = async (
     admitStringBytes(bytes.byteLength);
     chargeProjection(bytes.byteLength, PROJECTED_STRING_EXPANSION);
     retainedStringBytes += bytes.byteLength;
-    // Range readers may return Buffer views into a much larger read window.
-    // Charge the retained length before allocating an independently owned copy.
     return Uint8Array.from(bytes);
   };
   const readString = async (
@@ -281,25 +283,21 @@ export const readMachoCommandNames = async (
     );
     let end = bytes.indexOf(0);
     if (end < 0 && bytes.byteLength < length) {
-      // Only long names need a second read. Read the whole bounded window
-      // then so retaining a split name still takes just one owned copy.
       bytes = await exact(offset, length);
       end = bytes.indexOf(0);
     }
     if (end < 0) {
       if (length < extent) admitStringBytes(length);
-      throw malformedInput("macho", `${label} is unterminated`);
+      throw malformedCommand(offset, label, `${label} is unterminated`);
     }
     return retain(bytes.subarray(0, end));
   };
   const commands: MachoCommandNames["commands"][number][] = [];
   while (cursor.nextOffset !== null) {
-    const row = cursor.read(
-      await exact(table.headerSize + cursor.nextOffset, 8),
-    );
-    if (!row.ok) throw malformedInput("macho", row.error);
+    const at = table.headerSize + cursor.nextOffset;
+    const row = cursor.read(await exact(at, 8));
+    if (!row.ok) throw malformedCommand(at, "load command header", row.error);
     const frame = row.value;
-    const at = table.headerSize + frame.offset;
     const fixedNames = machoFixedWordFieldNames(frame.command);
     let fixedFields: Readonly<Record<string, number>> | undefined;
     if (fixedNames !== undefined) {
@@ -313,8 +311,9 @@ export const readMachoCommandNames = async (
               table.littleEndian,
             );
       if (decoded === null)
-        throw malformedInput(
-          "macho",
+        throw malformedCommand(
+          at,
+          "fixed command fields",
           "Mach-O fixed command fields are truncated",
         );
       fixedFields = decoded;
@@ -331,17 +330,26 @@ export const readMachoCommandNames = async (
     if (segmentWide !== null) {
       const segmentHeaderSize = machoSegmentHeaderSize(segmentWide);
       if (frame.size < segmentHeaderSize)
-        throw malformedInput("macho", "Mach-O segment is truncated");
+        throw malformedCommand(
+          at,
+          "segment command",
+          "Mach-O segment is truncated",
+        );
       const segmentBytes = await exact(at, segmentHeaderSize);
       const segment = readMachoSegmentHeader(
         segmentBytes,
         segmentWide,
         table.littleEndian,
       );
-      if (!segment.ok) throw malformedInput("macho", segment.error.message);
+      if (!segment.ok)
+        throw malformedCommand(at, "segment command", segment.error.message);
       const width = machoSectionHeaderSize(segmentWide);
       if (!machoSegmentSectionTableFits(segment.value, frame.size, segmentWide))
-        throw malformedInput("macho", "Mach-O section table is truncated");
+        throw malformedCommand(
+          at,
+          "section table",
+          "Mach-O section table is truncated",
+        );
       if (segment.value.sectionCount > maximumRecords - records)
         throw loadCommandLimit(maximumRecords, "records");
       chargeProjection(segment.value.sectionCount, PROJECTED_SECTION_BYTES);
@@ -367,35 +375,31 @@ export const readMachoCommandNames = async (
           segmentWide,
           table.littleEndian,
         );
-        if (!section.ok) throw malformedInput("macho", section.error.message);
+        if (!section.ok)
+          throw malformedCommand(at, "section table", section.error.message);
         sections.push(projectSection(section.value, retain));
       }
     }
-    // Dylib and rpath commands own an lc_str at offset 8. Retain bytes up to
-    // the first NUL without allocating the command's full declared extent.
     let commandString: Uint8Array | undefined;
     let commandStringOffset: number | undefined;
     let dylib: MachoCommandNames["commands"][number]["dylib"];
-    if (LC_STR_COMMANDS.has(frame.command)) {
+    const isDylib = DYLIB_COMMANDS.has(frame.command);
+    const minimum = isDylib
+      ? MACHO_DYLIB_NAME_MIN
+      : MINIMUM_STRING_OFFSETS.get(frame.command);
+    if (minimum !== undefined) {
       if (frame.size < 12)
-        throw malformedInput(
-          "macho",
+        throw malformedCommand(
+          at,
+          "command string offset",
           "Mach-O command string offset is truncated",
         );
       const data = await exact(at + 8, 4);
       const offset = machoWordReader(data, table.littleEndian).u32(0);
-      const minimum = DYLIB_COMMANDS.has(frame.command)
-        ? MACHO_DYLIB_NAME_MIN
-        : frame.command === LC.LOADFVMLIB ||
-            frame.command === LC.IDFVMLIB ||
-            frame.command === LC.PREBOUND_DYLIB
-          ? 20
-          : frame.command === LC.FVMFILE
-            ? 16
-            : 12;
       if (offset < minimum || offset >= frame.size)
-        throw malformedInput(
-          "macho",
+        throw malformedCommand(
+          at,
+          "command string offset",
           "Mach-O command string offset is invalid",
         );
       commandString = await readString(
@@ -404,7 +408,7 @@ export const readMachoCommandNames = async (
         "Mach-O command string",
       );
       commandStringOffset = offset;
-      if (DYLIB_COMMANDS.has(frame.command))
+      if (isDylib)
         dylib = readMachoDylibFields(
           await exact(
             at + MACHO_DYLIB_FIELDS_OFFSET,
@@ -417,19 +421,15 @@ export const readMachoCommandNames = async (
     }
     let prebound: MachoCommandNames["commands"][number]["prebound"];
     if (frame.command === LC.PREBOUND_DYLIB) {
-      if (frame.size < 20)
-        throw malformedInput(
-          "macho",
-          "Mach-O prebound dylib command is truncated",
-        );
       const data = await exact(at + 12, 8);
       const view = machoWordReader(data, table.littleEndian);
       const moduleCount = view.u32(0);
       const linkedModulesOffset = view.u32(4);
       const length = Math.ceil(moduleCount / 8);
       if (linkedModulesOffset < 20 || linkedModulesOffset > frame.size - length)
-        throw malformedInput(
-          "macho",
+        throw malformedCommand(
+          at,
+          "prebound module bitmap",
           "Mach-O prebound module bitmap exceeds its command",
         );
       admitStringBytes(length);
@@ -441,8 +441,6 @@ export const readMachoCommandNames = async (
     }
     let fvmlib: MachoCommandNames["commands"][number]["fvmlib"];
     if (frame.command === LC.LOADFVMLIB || frame.command === LC.IDFVMLIB) {
-      if (frame.size < 20)
-        throw malformedInput("macho", "Mach-O fvmlib command is truncated");
       const data = await exact(at + 12, 8);
       const view = machoWordReader(data, table.littleEndian);
       fvmlib = {
@@ -452,8 +450,6 @@ export const readMachoCommandNames = async (
     }
     let fvmfile: MachoCommandNames["commands"][number]["fvmfile"];
     if (frame.command === LC.FVMFILE) {
-      if (frame.size < 16)
-        throw malformedInput("macho", "Mach-O fvmfile command is truncated");
       const data = await exact(at + 12, 4);
       fvmfile = {
         headerAddress: machoWordReader(data, table.littleEndian).u32(0),
@@ -462,15 +458,17 @@ export const readMachoCommandNames = async (
     let linkerOptions: Uint8Array[] | undefined;
     if (frame.command === LC.LINKER_OPTION) {
       if (frame.size < 12)
-        throw malformedInput(
-          "macho",
+        throw malformedCommand(
+          at,
+          "linker option count",
           "Mach-O linker option count is truncated",
         );
       const countBytes = await exact(at + 8, 4);
       const count = machoWordReader(countBytes, table.littleEndian).u32(0);
       if (count > frame.size - 12)
-        throw malformedInput(
-          "macho",
+        throw malformedCommand(
+          at,
+          "linker option table",
           "Mach-O linker option table is truncated",
         );
       if (count > maximumRecords - records)
@@ -508,7 +506,11 @@ export const readMachoCommandNames = async (
         }
       }
       if (linkerOptions.length !== count)
-        throw malformedInput("macho", "Mach-O linker option is unterminated");
+        throw malformedCommand(
+          at,
+          "linker option",
+          "Mach-O linker option is unterminated",
+        );
     }
     let legacyBuild: MachoCommandNames["commands"][number]["legacyBuild"];
     const versionMin = classifyMachoVersionMinCommand(
@@ -516,8 +518,9 @@ export const readMachoCommandNames = async (
       frame.size,
     );
     if (versionMin?.kind === "truncated")
-      throw malformedInput(
-        "macho",
+      throw malformedCommand(
+        at,
+        "minimum version command",
         "Mach-O minimum version command is truncated",
       );
     if (versionMin?.kind === "exact") {
@@ -532,7 +535,11 @@ export const readMachoCommandNames = async (
     let note: MachoCommandNames["commands"][number]["note"];
     if (frame.command === LC.NOTE) {
       if (frame.size < 40)
-        throw malformedInput("macho", "Mach-O note command is truncated");
+        throw malformedCommand(
+          at,
+          "note command",
+          "Mach-O note command is truncated",
+        );
       const data = await exact(at + 8, 32);
       const view = machoWordReader(data, table.littleEndian);
       note = {
@@ -546,13 +553,18 @@ export const readMachoCommandNames = async (
     let filesetStringEnd: number | undefined;
     if (frame.command === LC.FILESET_ENTRY) {
       if (frame.size < 32)
-        throw malformedInput("macho", "Mach-O fileset command is truncated");
+        throw malformedCommand(
+          at,
+          "fileset command",
+          "Mach-O fileset command is truncated",
+        );
       const data = await exact(at + 8, 24);
       const view = machoWordReader(data, table.littleEndian);
       const offset = view.u32(16);
       if (offset < 32 || offset >= frame.size)
-        throw malformedInput(
-          "macho",
+        throw malformedCommand(
+          at,
+          "fileset entry string offset",
           "Mach-O fileset entry string offset is invalid",
         );
       filesetStringStartsAfterHeader = offset === 32;
@@ -572,13 +584,21 @@ export const readMachoCommandNames = async (
     let uuid: Uint8Array | undefined;
     if (frame.command === LC.UUID) {
       if (frame.size < 24)
-        throw malformedInput("macho", "Mach-O UUID command is truncated");
+        throw malformedCommand(
+          at,
+          "UUID command",
+          "Mach-O UUID command is truncated",
+        );
       uuid = Uint8Array.from(await exact(at + 8, 16));
     }
     let entrypoint: MachoCommandNames["commands"][number]["entrypoint"];
     if (frame.command === LC.MAIN) {
       if (frame.size < 24)
-        throw malformedInput("macho", "Mach-O entrypoint command is truncated");
+        throw malformedCommand(
+          at,
+          "entrypoint command",
+          "Mach-O entrypoint command is truncated",
+        );
       const bytes = await exact(at + 8, 16);
       const view = machoWordReader(bytes, table.littleEndian);
       entrypoint = {
@@ -589,15 +609,20 @@ export const readMachoCommandNames = async (
     let build: MachoCommandNames["commands"][number]["build"];
     if (frame.command === LC.BUILD_VERSION) {
       if (frame.size < 24)
-        throw malformedInput(
-          "macho",
+        throw malformedCommand(
+          at,
+          "build version command",
           "Mach-O build version command is truncated",
         );
       const header = await exact(at + 8, 16);
       const view = machoWordReader(header, table.littleEndian);
       const toolCount = view.u32(12);
       if (toolCount > Math.floor((frame.size - 24) / 8))
-        throw malformedInput("macho", "Mach-O build tool table is truncated");
+        throw malformedCommand(
+          at,
+          "build tool table",
+          "Mach-O build tool table is truncated",
+        );
       if (toolCount > maximumRecords - records)
         throw loadCommandLimit(maximumRecords, "records");
       chargeProjection(toolCount, PROJECTED_CHILD_BYTES);

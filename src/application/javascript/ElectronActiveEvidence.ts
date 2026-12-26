@@ -10,7 +10,6 @@ import type {
 import { jsonObjectSchema } from "../../domain/jsonValue.js";
 import type { CanonicalElectronActiveObservationInput } from "../../ports/javascript/ElectronActiveObservationPort.js";
 
-/** Commit the selected Electron experiment and its observed result. */
 export const createElectronActiveEvidence = (
   input: ElectronActiveObservationInput,
   result: ElectronActiveObservationResult,

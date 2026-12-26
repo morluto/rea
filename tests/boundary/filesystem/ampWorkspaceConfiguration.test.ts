@@ -71,7 +71,6 @@ it("reads only the nearest workspace settings between the working directory and 
 
   const result = await read();
   if (!result.ok) throw Error(result.error.detail);
-  // The nearer file has no rea row, and Amp does not consult the farther one.
   expect(result.value.configPath).toBe(userSettings);
   expect(serverNamed(result.value.document, "rea")).toEqual(server("user"));
   expect(serverNamed(result.value.document, "other")).toEqual(

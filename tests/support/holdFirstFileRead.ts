@@ -3,7 +3,6 @@ import { vi } from "vitest";
 
 import { phaseGate } from "./lifecycleHarness.js";
 
-/** Pause after one selected file chunk reaches the operating system. */
 export const holdFirstFileRead = async (path: string) => {
   const probe = await open(path, "r");
   const identity = await probe.stat();
@@ -35,7 +34,6 @@ export const holdFirstFileRead = async (path: string) => {
     return result;
   });
   return {
-    /** Wait until the first read is held; fails if `operation` settles first. */
     reached: firstRead.reached,
     release: () => firstRead.release(),
     get readCount() {

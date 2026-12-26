@@ -34,12 +34,10 @@ const HOME = "/home/ada";
 const SETTINGS = ".config/notes/settings.ini";
 const VARIABLE = "REA_NOTES_CONFIG_NOTES_SETTINGS_INI";
 const HANDLE = "rea-notes-config-notes-settings-ini";
-// A made-up key in the shape KeePassXC writes its generated KeeShare key, never a real one.
 const FAKE_KEY_BODY =
   "Zm9yLXRlc3RzLW9ubHktbm90LWEta2V5LXRoaXMtaXMtbWFkZS11cC1ieS1yZWEtdGVzdHMtMDAwMDAwMDAwMDAwMDAwMDAw";
 const KEY_INI = `[KeeShare]\nOwn="<?xml version=\\"1.0\\"?><KeeShare><PrivateKey>MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQ${FAKE_KEY_BODY}</PrivateKey></KeeShare>"\n`;
 
-/** The seed-and-end capture with its checkpoints before `seed` replaced: the baseline keeping the settings as `settings`, then `before`. */
 const recordedWith = (
   settings: string,
   before: ReturnType<typeof checkpoint>[] = [],
@@ -148,7 +146,6 @@ it("withholds a file the agent names, keeps its bytes in a secret file only the 
   expect((await stat(file)).mode & 0o777).toBe(0o600);
   expect(JSON.stringify(result)).not.toContain(value);
 
-  // A witness of the bundle takes the setting from that secret file, by its handle.
   const { computer, runner } = await buildComputerFakes();
   const witness = await connectBuildServer({
     ...runner.environment,
@@ -287,7 +284,6 @@ it("keeps a later build's withheld bytes under a handle of their own, leaving an
   expect(await readFile(join(folder, own), "utf8")).toBe(
     Buffer.from("[ui]\nwrap=false\n").toString("base64"),
   );
-  // Exported again, the same bytes keep the handle they already have.
   expect((await kept())[0]?.handle).toBe(own);
   expect((await readdir(folder)).sort()).toEqual([HANDLE, own]);
 });

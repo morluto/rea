@@ -1,4 +1,4 @@
-import { readdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, open, rm } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import * as fs from "node:fs/promises";
@@ -21,13 +21,55 @@ const allocation = vi.hoisted(() => ({
   staged: [] as FileHandle[],
 }));
 
-// FAT and exFAT on macOS report a placeholder file ID for an empty file and
-// assign its cluster-derived ID when the first write allocates storage.
+const destinationChangeTime = vi.hoisted(() => ({
+  path: "",
+  reads: 0,
+}));
+
+vi.mock(
+  "../../../src/filesystem/ChangeTimeBaseline.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../../src/filesystem/ChangeTimeBaseline.js")
+      >();
+    return {
+      ...actual,
+      settleChangeTimeBaseline: (
+        read: Parameters<typeof actual.settleChangeTimeBaseline>[0],
+        options: Parameters<typeof actual.settleChangeTimeBaseline>[1],
+      ) =>
+        actual.settleChangeTimeBaseline(
+          read,
+          destinationChangeTime.path === ""
+            ? options
+            : {
+                ...options,
+                platform: "win32",
+                now: () => (destinationChangeTime.reads < 2 ? 2000 : 4000),
+                sleep: async () => undefined,
+                environment: {},
+              },
+        ),
+    };
+  },
+);
+
 vi.mock("node:fs/promises", async (importOriginal) => {
   const filesystem = await importOriginal<typeof import("node:fs/promises")>();
   const { basename, dirname } = await import("node:path");
   return {
     ...filesystem,
+    lstat: async (...args: Parameters<typeof filesystem.lstat>) => {
+      const stats = await filesystem.lstat(...args);
+      if (
+        args[0] === destinationChangeTime.path &&
+        stats !== undefined &&
+        typeof stats.ctimeMs === "number"
+      )
+        stats.ctimeMs = ++destinationChangeTime.reads === 1 ? 1000 : 1100;
+      return stats;
+    },
     open: async (...args: Parameters<typeof filesystem.open>) => {
       const handle = await filesystem.open(...args);
       if (
@@ -86,7 +128,6 @@ it("closes the descriptor and retains staged content when its final identity is 
     await expect(fs.access(destination)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    // A closed descriptor cannot re-establish identity, so retry stays incomplete.
     await expect(resources.close()).rejects.toMatchObject({
       cleanup: { reason: "identity_changed", resources: [stage] },
     });
@@ -99,9 +140,86 @@ it("closes the descriptor and retains staged content when its final identity is 
     allocation.statFailure = false;
     allocation.staged = [];
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
+
+it("allows overwrite after the selected file's Windows ChangeTime settles", async () => {
+  const root = await createTestTempDirectory(
+    "rea-json-destination-change-time-",
+  );
+  const resources = new ArtifactResourceScope();
+  const destination = join(await fs.realpath(root), "output.json");
+  writeFileSync(destination, "original");
+  destinationChangeTime.path = destination;
+  destinationChangeTime.reads = 0;
+  try {
+    const result = await writeTextParts(["new"], destination, true, resources);
+    expect(result.ok).toBe(true);
+    expect(destinationChangeTime.reads).toBe(3);
+    expect(await fs.readFile(destination, "utf8")).toBe("new");
+    expect(requireStages(root)).toEqual([]);
+  } finally {
+    destinationChangeTime.path = "";
+    await resources.close();
+  }
+});
+
+it.each(["created", "replaced", "edited", "removed", "directory"])(
+  "preserves a destination %s during overwrite staging",
+  async (change) => {
+    const root = await createTestTempDirectory("rea-json-destination-change-");
+    const resources = new ArtifactResourceScope();
+    const destination = join(root, "output.json");
+    const displaced = join(root, "original.json");
+    if (change !== "created") writeFileSync(destination, "original");
+
+    function* parts() {
+      yield "first ";
+      if (
+        change === "replaced" ||
+        change === "removed" ||
+        change === "directory"
+      )
+        renameSync(destination, displaced);
+      if (change === "directory") mkdirSync(destination);
+      else if (change !== "removed")
+        writeFileSync(destination, "concurrent edit");
+      yield "second";
+    }
+
+    try {
+      const result = await writeTextParts(
+        parts(),
+        destination,
+        true,
+        resources,
+      );
+      if (result.ok)
+        throw new Error("Expected the export to refuse a changed destination");
+      expect(result.error).toMatchObject({
+        reason: "destination-changed",
+        path: destination,
+      });
+      expect(result.error.published).toBeUndefined();
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("destination changed"),
+        details: { reason: "destination-changed", path: destination },
+      });
+      if (change === "removed")
+        await expect(fs.access(destination)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      else if (change === "directory")
+        expect((await fs.lstat(destination)).isDirectory()).toBe(true);
+      else
+        expect(await fs.readFile(destination, "utf8")).toBe("concurrent edit");
+      expect(requireStages(root)).toEqual([]);
+    } finally {
+      await resources.close();
+    }
+  },
+);
 
 it.each([false, true])(
   "publishes when the staged file ID is assigned by its first write (overwrite: %s)",
@@ -125,7 +243,6 @@ it.each([false, true])(
     } finally {
       allocation.deferred = false;
       await resources.close();
-      await rm(root, { recursive: true, force: true });
     }
   },
 );
@@ -159,7 +276,6 @@ it("removes cancelled staging after the first write assigned its file ID", async
   } finally {
     allocation.deferred = false;
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -202,7 +318,6 @@ it("reports committed output when post-publication staging cleanup remains owned
     expect(released.details).not.toHaveProperty("cleanup");
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -231,8 +346,6 @@ it("preserves cancellation when staging cleanup also fails", async () => {
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cleanupIncomplete).toBe(true);
-    // The caller's exact abort reason stays the cause; the retained staging
-    // directory is reported as cleanup state, not as the cancellation cause.
     expect(result.error.cause).toBe(controller.signal.reason);
     expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cleanupPrimary).toMatchObject({
@@ -260,7 +373,6 @@ it("preserves cancellation when staging cleanup also fails", async () => {
     if (unexpected !== undefined) await fs.rm(unexpected, { force: true });
     await resources.close();
     expect(requireStages(root)).toEqual([]);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -308,7 +420,6 @@ it("restores an unpublished write failure once its retained stage is released", 
     expect(released.details).not.toHaveProperty("resources");
   } finally {
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -340,7 +451,6 @@ it("clears an admission retry failure only after every retained owner releases",
     await expect(fs.access(destination)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    // A retry that still fails keeps the same exact owner unresolved.
     await expect(resources.retryCleanup()).rejects.toMatchObject({
       cleanup: { reason: "unexpected_entries", resources: [directory] },
     });
@@ -355,7 +465,6 @@ it("clears an admission retry failure only after every retained owner releases",
   } finally {
     await fs.rm(unexpected, { force: true });
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -385,7 +494,6 @@ it("refuses to publish a staged path replaced after its descriptor opened", asyn
     }
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -469,7 +577,6 @@ it("retains a failed file close owner and retries before removing its stage", as
     });
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -490,7 +597,6 @@ it("refuses to remove unexpected files from an owned staging directory", async (
   } finally {
     await fs.rm(unexpected, { force: true });
     await owner.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -521,7 +627,6 @@ it("keeps unexpected staging names on the publication error", async () => {
   } finally {
     close.mockRestore();
     await resources.close().catch(() => undefined);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -554,7 +659,6 @@ it("retains cleanup when its staging directory was renamed", async () => {
     await expect(resources.close()).resolves.toBeUndefined();
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -585,6 +689,5 @@ it("retains cleanup when owned staged content was renamed", async () => {
     await expect(resources.close()).resolves.toBeUndefined();
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });

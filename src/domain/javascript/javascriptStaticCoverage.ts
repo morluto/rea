@@ -4,7 +4,6 @@ import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 import { javaScriptSemanticResourceLimitSchema } from "./javascriptSemanticValueTypes.js";
 import { javaScriptRefusedPhaseSchema } from "./javascriptSemanticWorkAllowance.js";
 
-/** Independent observations from one inert static pass; no runtime completeness claim. */
 export const javaScriptStaticCoverageSchema = z.strictObject({
   syntax: z.discriminatedUnion("status", [
     z.strictObject({
@@ -39,9 +38,7 @@ export const javaScriptStaticCoverageSchema = z.strictObject({
     semantic_resource_limits: z.array(javaScriptSemanticResourceLimitSchema),
     semantic_precision: javaScriptSemanticPrecisionSchema.optional(),
     electron_call_paths_limited: z.boolean(),
-    /** The `semantic_precision` budgets that limited this source. */
     controls: z.array(analysisParameterLimitSchema).min(1).exactOptional(),
-    /** The analysis phase whose work allowance refused this source. */
     refused_phase: javaScriptRefusedPhaseSchema.exactOptional(),
   }),
   applicability: z.strictObject({ electron: z.enum(["observed", "unknown"]) }),
@@ -52,7 +49,6 @@ export type JavaScriptStaticCoverage = z.infer<
   typeof javaScriptStaticCoverageSchema
 >;
 
-/** Preserve the established conservative summary, independently of finer facts. */
 export const javaScriptStaticParseStatus = (
   coverage: JavaScriptStaticCoverage,
 ): "complete" | "partial" | "failed" =>
@@ -61,7 +57,6 @@ export const javaScriptStaticParseStatus = (
     ? "failed"
     : coverage.syntax.status === "recovered" ||
         coverage.examination.status === "not-examined" ||
-        // An unknown finding count cannot establish that none were found.
         coverage.semantics.unknown_findings !== 0 ||
         coverage.semantics.uncertainty.includes("conditional-loader") ||
         coverage.examination.semantic_resource_limits.includes(
@@ -70,7 +65,6 @@ export const javaScriptStaticParseStatus = (
       ? "partial"
       : "complete";
 
-/** Unperformed work has no measured syntax, finding count or framework applicability. */
 export const unexaminedJavaScriptStaticCoverage = (
   reason: string,
 ): JavaScriptStaticCoverage => ({

@@ -1,4 +1,4 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 import {
   DEFAULT_MCP_TOOLS_LIST_PAGE_BYTES,
@@ -10,7 +10,6 @@ import { defaultedNumberSettingParser } from "./optionalSetting.js";
 export const MCP_TOOLS_LIST_PAGE_BUDGET_SETTING =
   "REA_MCP_TOOLS_LIST_PAGE_BYTES";
 
-/** Effective tools/list page budget and where its byte count came from. */
 export interface McpToolsListPageBudget {
   readonly setting: typeof MCP_TOOLS_LIST_PAGE_BUDGET_SETTING;
   readonly bytes: number;
@@ -31,14 +30,12 @@ export const DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET: McpToolsListPageBudget = {
 
 const pageBudgetConstraint = `${MCP_TOOLS_LIST_PAGE_BUDGET_SETTING} must be a positive decimal integer from ${String(MINIMUM_MCP_TOOLS_LIST_PAGE_BYTES)} to ${String(MAXIMUM_MCP_TOOLS_LIST_PAGE_BYTES)} bytes; the default is ${String(DEFAULT_MCP_TOOLS_LIST_PAGE_BYTES)} bytes. A page above ${String(MAXIMUM_MCP_TOOLS_LIST_PAGE_BYTES)} bytes cannot fit FastMCP's default SSE event.`;
 
-/** Optional decimal byte count for one tools/list page. */
 export const mcpToolsListPageBytesSchema = positiveDecimalIntegerSchema(
   MINIMUM_MCP_TOOLS_LIST_PAGE_BYTES,
   MAXIMUM_MCP_TOOLS_LIST_PAGE_BYTES,
   pageBudgetConstraint,
 );
 
-/** Resolve the page budget from one environment value. Invalid values are refused. */
 export const parseMcpToolsListPageBudget =
   defaultedNumberSettingParser<McpToolsListPageBudget>(
     MCP_TOOLS_LIST_PAGE_BUDGET_SETTING,
@@ -52,7 +49,6 @@ export const parseMcpToolsListPageBudget =
     }),
   );
 
-/** How to read and change the tools/list page budget. */
 export const mcpToolsListPageBudgetRecovery = (
   budget: McpToolsListPageBudget,
 ): string =>

@@ -82,7 +82,6 @@ it("runs item budgets before parsing each item", () => {
       if (parsed > 3) throw new RangeError("budget");
     },
   };
-  // The fourth item is syntactically invalid; the budget must refuse it first.
   expect(() => parseLosslessJson("[1,2,3,?]", 0, shape)).toThrow(RangeError);
   expect(parsed).toBe(4);
 });

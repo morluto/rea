@@ -23,7 +23,7 @@ it("limits intermediate sends to 100 ms and always delivers terminal status", as
   expect(sent).toEqual([0, 100, 200]);
   now = 201;
   await reporter.report({
-    phase: "cleanup",
+    phase: "running",
     completed: 7,
     total: null,
     message: "Owned cleanup complete",
@@ -32,35 +32,212 @@ it("limits intermediate sends to 100 ms and always delivers terminal status", as
   expect(sent).toEqual([0, 100, 200, 201]);
 });
 
-it("bounds each phase separately, so a heartbeat cannot suppress another phase", async () => {
+it.each([{}, { stream: "sources" }])(
+  "bounds each phase separately without stream coalescing %j",
+  async (options) => {
+    let now = 0;
+    const sent: string[] = [];
+    const reporter = createProgressReporter(
+      async (update) => {
+        sent.push(`${update.phase}@${String(now)}#${String(update.sequence)}`);
+      },
+      { now: () => now },
+    );
+    const report = (phase: string, at: number) => {
+      now = at;
+      return reporter.report({
+        phase,
+        completed: 0,
+        total: null,
+        message: phase,
+        ...options,
+      });
+    };
+    await report("hopper_request", 0);
+    await report("hopper_request", 1000);
+    await report("decompile_all", 1001);
+    await report("decompile_all", 1050);
+    await report("hopper_request", 1060);
+    await report("hopper_request", 2000);
+    expect(sent).toEqual([
+      "hopper_request@0#1",
+      "hopper_request@1000#2",
+      "decompile_all@1001#3",
+      "hopper_request@2000#4",
+    ]);
+  },
+);
+
+const manualTime = () => {
   let now = 0;
+  const timers: { at: number; run: () => void; cancelled: boolean }[] = [];
+  return {
+    now: () => now,
+    schedule: (run: () => void, delayMs: number) => {
+      const timer = { at: now + delayMs, run, cancelled: false };
+      timers.push(timer);
+      return {
+        cancel: () => {
+          timer.cancelled = true;
+        },
+      };
+    },
+    advance(to: number) {
+      now = to;
+      for (const timer of timers.splice(0))
+        if (timer.cancelled) continue;
+        else if (timer.at <= to) timer.run();
+        else timers.push(timer);
+    },
+    set(to: number) {
+      now = to;
+    },
+    pending: () => timers.filter(({ cancelled }) => !cancelled).length,
+  };
+};
+
+const streamedReporter = (time: ReturnType<typeof manualTime>) => {
   const sent: string[] = [];
   const reporter = createProgressReporter(
     async (update) => {
-      sent.push(`${update.phase}@${String(now)}#${String(update.sequence)}`);
+      sent.push(
+        `${update.message}@${String(time.now())}#${String(update.sequence)}`,
+      );
     },
-    { now: () => now },
+    {
+      minimumIntervalMs: 0,
+      streamIntervalMs: 1000,
+      now: time.now,
+      schedule: time.schedule,
+    },
   );
-  const report = (phase: string, at: number) => {
-    now = at;
+  const item = (message: string, at: number) => {
+    time.set(at);
     return reporter.report({
-      phase,
+      phase: message.split(" ")[0] ?? message,
       completed: 0,
-      total: null,
-      message: phase,
+      total: 1,
+      message,
+      stream: "sources",
     });
   };
-  // A heartbeat every second, and a workflow update 1 ms after one of them.
-  await report("hopper_request", 0);
-  await report("hopper_request", 1000);
-  await report("decompile_all", 1001);
-  await report("decompile_all", 1050);
-  await report("hopper_request", 1060);
-  await report("hopper_request", 2000);
+  return { sent, reporter, item };
+};
+
+it("bounds a stream's alternating phases together and flushes its newest update", async () => {
+  const time = manualTime();
+  const { sent, item } = streamedReporter(time);
+  await item("parse a.js", 0);
+  await item("static a.js", 10);
+  await item("parse b.js", 20);
+  await item("semantic b.js", 30);
+  time.advance(1000);
+  expect(sent).toEqual(["parse a.js@0#1", "semantic b.js@1000#2"]);
+  await item("parse c.js", 1500);
+  time.advance(2000);
+  await item("parse d.js", 2100);
+  time.advance(3000);
   expect(sent).toEqual([
-    "hopper_request@0#1",
-    "hopper_request@1000#2",
-    "decompile_all@1001#3",
-    "hopper_request@2000#4",
+    "parse a.js@0#1",
+    "semantic b.js@1000#2",
+    "parse c.js@2000#3",
+    "parse d.js@3000#4",
   ]);
+});
+
+it("opens the next stream window when a late flush is written", async () => {
+  const time = manualTime();
+  const { sent, item } = streamedReporter(time);
+  await item("parse a.js", 0);
+  await item("parse b.js", 10);
+  time.advance(1990);
+  await item("parse c.js", 2000);
+  time.advance(2990);
+  expect(sent).toEqual([
+    "parse a.js@0#1",
+    "parse b.js@1990#2",
+    "parse c.js@2990#3",
+  ]);
+});
+
+it("lets any later delivery supersede a waiting stream update", async () => {
+  const time = manualTime();
+  const { sent, reporter, item } = streamedReporter(time);
+  await item("parse a.js", 0);
+  await item("parse b.js", 10);
+  time.set(20);
+  await reporter.report({
+    phase: "build_graph",
+    completed: 0,
+    total: 1,
+    message: "build graph",
+  });
+  expect(time.pending()).toBe(0);
+  await item("parse c.js", 30);
+  time.set(40);
+  await reporter.report({
+    phase: "done",
+    completed: 1,
+    total: 1,
+    message: "done",
+    terminal: true,
+  });
+  time.advance(5000);
+  expect(sent).toEqual(["parse a.js@0#1", "build graph@20#2", "done@40#3"]);
+});
+
+it("sends nothing after close, including an update waiting for its window", async () => {
+  const time = manualTime();
+  const { sent, reporter, item } = streamedReporter(time);
+  await item("parse a.js", 0);
+  await item("parse b.js", 10);
+  reporter.close();
+  expect(time.pending()).toBe(0);
+  await item("parse c.js", 5000);
+  time.advance(9000);
+  expect(sent).toEqual(["parse a.js@0#1"]);
+});
+
+it("raises a deferred delivery's sink failure on the next report", async () => {
+  const time = manualTime();
+  const failure = new Error("stderr closed");
+  let calls = 0;
+  const reporter = createProgressReporter(
+    async () => {
+      calls += 1;
+      if (calls === 2) throw failure;
+    },
+    { streamIntervalMs: 1000, now: time.now, schedule: time.schedule },
+  );
+  const item = (at: number) => {
+    time.set(at);
+    return reporter.report({
+      phase: "parse",
+      completed: 0,
+      total: 1,
+      message: "parse",
+      stream: "sources",
+    });
+  };
+  await item(0);
+  await item(10);
+  time.advance(1000);
+  await new Promise((resolve) => setImmediate(resolve));
+  await expect(item(3000)).rejects.toBe(failure);
+});
+
+it("keeps invalid totals out of progress state and output", async () => {
+  const sent: number[] = [];
+  const reporter = createProgressReporter(async (update) => {
+    sent.push(update.sequence);
+  });
+  const update = { phase: "read", message: "reading", completed: 10 };
+  for (const total of [NaN, Infinity, -Infinity]) {
+    await expect(reporter.report({ ...update, total })).rejects.toThrow(
+      TypeError,
+    );
+  }
+  await reporter.report({ ...update, completed: 1, total: null });
+  expect(sent).toEqual([1]);
+  reporter.close();
 });

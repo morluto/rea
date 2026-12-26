@@ -1,3 +1,4 @@
+import { isSafeNonNegativeInteger } from "../../domain/safeNonNegativeInteger.js";
 import { join } from "node:path";
 import { capturedProviderOutput } from "../../process/capturedProviderOutput.js";
 import { javaScriptWorkerMemoryLimitBytes } from "../../process/JavaScriptWorkerMemoryLimit.js";
@@ -73,7 +74,6 @@ import {
 import { errorMessage } from "../../kernel/errorMessage.js";
 const OPERATION = "inspect_web_network_capture";
 
-/** A refused protobuf body decode; a limit names the budget that owns it. */
 export const protobufCaptureFailure = (
   input: InspectWebNetworkCaptureInput,
   cause: CaptureFormatError,
@@ -103,32 +103,21 @@ export const protobufCaptureFailure = (
   });
 };
 
-/** Reason for a decoder whose owned process tree reached its Job Object commit limit. */
 export const CAPTURE_PROCESS_MEMORY_LIMIT_REASON =
   "The capture decoder reached its Windows Job Object memory limit";
 
-/** Sibling of reply.json. The parent reads it after SIGXCPU. */
 export const EFFECTIVE_DECODER_CPU_RECORD = "effective-cpu.json";
 
 const MAX_EFFECTIVE_CPU_RECORD_BYTES = 64;
 
-/** Installed CPU ceiling and the decoder budget that was requested. */
 export interface RecordedDecoderCpuCeiling {
   readonly seconds: number;
-  /** The budget passed to the clamp. The installed ceiling never exceeds it. */
   readonly requestedSeconds: number;
 }
 
 const recordedCpuSeconds = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-    ? value
-    : undefined;
+  isSafeNonNegativeInteger(value) ? value : undefined;
 
-/**
- * Read the installed CPU ceiling and the requested decoder budget.
- * Undefined when the record is absent, malformed, or claims a ceiling above
- * the budget it names.
- */
 const parseRecordedCpuCeiling = (
   bytes: Buffer,
 ): RecordedDecoderCpuCeiling | undefined => {
@@ -161,7 +150,6 @@ const parseRecordedCpuCeiling = (
   return { seconds, requestedSeconds };
 };
 
-/** The CPU ceiling the decoder published before it was killed. */
 export const recordedDecoderCpuSeconds = async (
   runtimePath: string | undefined,
   cause: unknown,
@@ -203,18 +191,13 @@ export const recordedDecoderCpuSeconds = async (
   }
 };
 
-/**
- * The file's one resource-constraint construction. A fixed work allowance
- * says additional CPU time does not raise it, which is the wrong recovery
- * for an inherited RLIMIT_CPU the caller can raise.
- */
 const historicalCaptureResourceConstraint = (
   resource: "cpu" | "memory",
   reason: string,
   reportedLimits: NonNullable<
     ConstructorParameters<typeof AnalysisResourceConstraintError>[3]
   >,
-  options: AnalysisErrorOptions & ResourceConstraintRecovery,
+  options: ConstructorParameters<typeof AnalysisResourceConstraintError>[4],
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     OPERATION,
@@ -224,7 +207,6 @@ const historicalCaptureResourceConstraint = (
     options,
   );
 
-/** A SIGXCPU death names the control that stopped the decoder. */
 const captureCpuSignalFailure = (
   input: InspectWebNetworkCaptureInput,
   cause: OwnedCommandFailure,
@@ -235,8 +217,6 @@ const captureCpuSignalFailure = (
       ? {}
       : { capturedOutput: capturedProviderOutput(cause.snapshot) };
   const suffix = `${input.capture_path}. No complete capture result is available.`;
-  // The clamp never installs more than the requested budget. Equality means
-  // that budget stopped the decode, so raising RLIMIT_CPU cannot extend it.
   if (ceiling !== undefined && ceiling.seconds === ceiling.requestedSeconds) {
     const budget = String(ceiling.requestedSeconds);
     return fixedCeilingConstraint(
@@ -293,11 +273,6 @@ const captureCpuSignalFailure = (
   );
 };
 
-/**
- * Preserve the origin and typed cause of a historical capture failure.
- * `cleanupLease` is the decoder's lease on `rawCause`'s retained process
- * owner; its confirmed release resolves the cleanup this failure reports.
- */
 export const historicalCaptureFailure = (
   input: InspectWebNetworkCaptureInput,
   rawCause: unknown,
@@ -379,8 +354,6 @@ export const historicalCaptureFailure = (
         webNetworkCaptureTimeoutRecovery(timeoutMs),
       );
     }
-    // The supervisor observed V8's heap report as output streamed, so a
-    // retention budget or a stack trace that overflowed it cannot hide it.
     const outcome = providerOutcomeOf(cause);
     if (phase === "decoder" && outcome.kind === "runtime-exhausted")
       return captureMemoryFailure(
@@ -392,8 +365,6 @@ export const historicalCaptureFailure = (
       );
     if (cause.reason === "output-limit")
       return new AnalysisOutputError(OPERATION, cause.message);
-    // The job's own notification is runtime-independent; Bun's exit status
-    // and diagnostics for an allocation failure are not.
     if (
       phase === "decoder" &&
       cause.reason === "process" &&
@@ -507,8 +478,6 @@ export const historicalCaptureFailure = (
         );
   if (selected !== undefined) return selected;
   if (
-    // Stable source reads report owned cancellation with ArtifactReaderFailure.
-    // Bare syscall rejections remain physical even when they equal the abort reason.
     phase === "decoder" &&
     origin === "owned-or-classified" &&
     isAbortOf(cause, options?.signal)
@@ -539,13 +508,11 @@ export const historicalCaptureFailure = (
   });
 };
 
-/** Preserve a decoder's observed memory failure and its actual workload limits. */
 export const captureMemoryFailure = (
   input: InspectWebNetworkCaptureInput,
   reason: string,
   cause?: unknown,
   heap: CaptureDecoderHeap = DEFAULT_CAPTURE_DECODER_HEAP,
-  /** The runtime's own report, which may lie beyond the retained output. */
   exhaustion?: RuntimeExhaustion,
 ): AnalysisResourceConstraintError => {
   const processMemoryLimitBytes = javaScriptWorkerMemoryLimitBytes(
@@ -599,8 +566,9 @@ export const captureMemoryFailure = (
               heap.source,
             ),
           }
-        : {}),
-      remediationAction: `Use a smaller capture exported by its producer, or another decoder with sufficient capacity for the original capture. Preserve the original for provenance; a subset does not establish complete-capture coverage.${input.format !== "mitmproxy" ? ` ${recovery}` : ""}${input.format !== "mitmproxy" && processMemoryLimitBytes !== null ? ` The Windows Job Object commit limit for this decoder is ${String(processMemoryLimitBytes)} bytes, ${String(heap.oldGenerationMiB)} MiB plus a 512 MiB Bun reserve.` : ""}`,
+        : {
+            remediationAction: `Use a smaller capture exported by its producer, or another decoder with sufficient capacity for the original capture. Preserve the original for provenance; a subset does not establish complete-capture coverage.${input.format !== "mitmproxy" ? ` ${recovery}` : ""}${input.format !== "mitmproxy" && processMemoryLimitBytes !== null ? ` The Windows Job Object commit limit for this decoder is ${String(processMemoryLimitBytes)} bytes, ${String(heap.oldGenerationMiB)} MiB plus a 512 MiB Bun reserve.` : ""}`,
+          }),
       ...(input.format === "mitmproxy"
         ? {}
         : {
@@ -617,7 +585,6 @@ export const captureMemoryFailure = (
   );
 };
 
-/** Preserve the exact file owner when capture or descriptor acquisition needs cleanup. */
 export const withCaptureReaderCleanup = (
   primary: AnalysisError,
   cause: unknown,

@@ -22,7 +22,6 @@ import {
 
 const OPERATION = "inspect_kernel_build_config";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class KernelBuildConfigProvider implements KernelBuildConfigPort {
   readonly identity = KERNEL_BUILD_CONFIG_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -98,7 +97,6 @@ const kernelBuildConfigFailure = (
                 [limit.name]: limit.maximum,
               },
               retryable: false,
-              // The compressed candidate allowance is derived from max_config_bytes.
               limit:
                 limit.name === "compressed_candidate_bytes"
                   ? kernelBuildConfigBudgetLimit(
@@ -119,19 +117,16 @@ const kernelBuildConfigFailure = (
             failure.boundary ?? "memory",
             failure.message,
             reportedBudgetContext(input),
-            {
-              cause: failure,
-              ...(failure.boundary !== "capacity" &&
-              failure.boundary !== "file-size"
-                ? {}
-                : {
-                    retryable: false as const,
-                    limit: kernelBuildConfigBudgetLimit(
-                      "max_file_bytes",
-                      input.max_file_bytes,
-                    ),
-                  }),
-            },
+            failure.boundary !== "capacity" && failure.boundary !== "file-size"
+              ? { cause: failure }
+              : {
+                  cause: failure,
+                  retryable: false,
+                  limit: kernelBuildConfigBudgetLimit(
+                    "max_file_bytes",
+                    input.max_file_bytes,
+                  ),
+                },
           );
         }
         return undefined;

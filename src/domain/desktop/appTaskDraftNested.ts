@@ -28,11 +28,9 @@ type Element = Record<string, JsonValue> & {
   children: JsonValue[];
 };
 
-/** Checks of the records nested in one element added whole, and of one record's attributes. */
 const MAX_NESTED_CHECKS = 6;
 const MAX_PER_RECORD = 3;
 
-/** The records of attributes alone among an element's children, when they are all one tag; empty otherwise. */
 const recordsIn = (element: JsonValue | undefined): Element[] => {
   if (!isXmlElement(element)) return [];
   const records: Element[] = [];
@@ -51,17 +49,11 @@ const recordsIn = (element: JsonValue | undefined): Element[] => {
   return records;
 };
 
-/** A list of records of attributes alone in an element: the steps from it to the element holding them, none for its own or a child's tag for a child's, as a transaction's `<SPLITS>`, and the records. */
 interface RecordList {
   readonly steps: readonly string[];
   readonly records: readonly Element[];
 }
 
-/**
- * The lists of records of attributes alone an element holds: its own
- * children, or those of a child holding nothing else that its tag names
- * alone, as a KMyMoney `<TRANSACTION>` its `<SPLITS>` of `<SPLIT>`.
- */
 export const recordListsOf = (element: JsonValue): RecordList[] => {
   const own = recordsIn(element);
   if (own.length > 0) return [{ steps: [], records: own }];
@@ -84,7 +76,6 @@ export const recordListsOf = (element: JsonValue): RecordList[] => {
   });
 };
 
-/** The records at a list's steps in each like sibling of an element, as the splits of the transactions already in the book. */
 const cousinsOf = (
   likes: readonly JsonValue[],
   steps: readonly string[],
@@ -98,7 +89,6 @@ const cousinsOf = (
     ).filter((record) => record.name === tag),
   );
 
-/** Whether a value a selector can carry and that names something across saves. */
 const selectable = (key: string, value: JsonValue | undefined) =>
   typeof value === "string" &&
   value !== "" &&
@@ -108,40 +98,86 @@ const selectable = (key: string, value: JsonValue | undefined) =>
   !isPlaceholder(value) &&
   !isVolatileValue(value, isBookkeepingName(key));
 
-/**
- * The selector naming a nested record alone among its list's: an
- * identifier first, unless it is one the app generates or numbers anew in
- * each record holding such a list, as KMyMoney's `S0001` in every
- * transaction; then the best ranked attribute short of a coordinate or an
- * amount, as a split's `[@account=A000001]`.
- */
-const recordKey = (
-  record: Element,
+interface ValueCount {
+  local: number;
+  total: number;
+}
+
+interface Column {
+  readonly counts: Map<string, ValueCount>;
+  group: number;
+}
+
+interface ColumnIndex {
+  readonly columns: ReadonlyMap<string, Column>;
+  readonly rows: number;
+}
+
+const indexedColumns = (
   records: readonly Element[],
   cousins: readonly Element[],
-  chars: number,
-) => {
-  const values = Object.entries(record.attributes).flatMap(([key, value]) =>
-    selectable(key, value) && typeof value === "string" && value.length <= chars
-      ? [{ key, value }]
-      : [],
-  );
-  const repeated = (key: string, value: string) =>
-    cousins.some((cousin) => cousin.attributes[key] === value);
+): ColumnIndex => {
+  const columns = new Map<string, Column>();
+  let nextGroup = 1;
+  const addRow = (row: Element, local: boolean) => {
+    const groupsByPrefix = new Map<number, Map<JsonValue, number>>();
+    for (const key of Object.keys(row.attributes)) {
+      let column = columns.get(key);
+      if (column === undefined) {
+        if (!local) continue;
+        column = { counts: new Map(), group: 0 };
+        columns.set(key, column);
+      }
+      const value = row.attributes[key];
+      if (value === undefined) continue;
+      let groups = groupsByPrefix.get(column.group);
+      if (groups === undefined) {
+        groups = new Map();
+        groupsByPrefix.set(column.group, groups);
+      }
+      let group = groups.get(value);
+      if (group === undefined) {
+        group = nextGroup++;
+        groups.set(value, group);
+      }
+      column.group = group;
+      if (typeof value !== "string") continue;
+      let count = column.counts.get(value);
+      if (count === undefined) {
+        if (!local) continue;
+        count = { local: 0, total: 0 };
+        column.counts.set(value, count);
+      }
+      if (local) count.local++;
+      count.total++;
+    }
+  };
+  for (const record of records) addRow(record, true);
+  for (const cousin of cousins) addRow(cousin, false);
+  return { columns, rows: records.length + cousins.length };
+};
+
+const recordKey = (record: Element, index: ColumnIndex, chars: number) => {
+  const values = Object.entries(record.attributes).flatMap(([key, value]) => {
+    if (
+      typeof value !== "string" ||
+      !selectable(key, value) ||
+      value.length > chars
+    )
+      return [];
+    const count = index.columns.get(key)?.counts.get(value);
+    if (count?.local !== 1) return [];
+    if (isIdentifyingAttribute(key) && count.total !== 1) return [];
+    return [{ key, value }];
+  });
   const [best] = [
     ...values.filter(
-      ({ key, value }) =>
-        isIdentifyingAttribute(key) &&
-        !isGeneratedId(value) &&
-        !repeated(key, value),
+      ({ key, value }) => isIdentifyingAttribute(key) && !isGeneratedId(value),
     ),
     ...rankAttributes(
       values.filter(({ key }) => !isIdentifyingAttribute(key)),
     ).filter(({ tier }) => tier < 3),
-  ].filter(
-    ({ key, value }) =>
-      records.filter((other) => other.attributes[key] === value).length === 1,
-  );
+  ];
   return best === undefined
     ? undefined
     : {
@@ -152,22 +188,11 @@ const recordKey = (
       };
 };
 
-/**
- * The keys of a record checked one by one: those whose values vary among
- * the like records, its list's and those under the element's like siblings,
- * as a split's `value` and `payee`, but not its `memo` or `price` that every
- * split holds alike, nor one each like record holds equal to an earlier one,
- * as `shares` repeats `value`; never its selector's, an identifier, a time,
- * a volatile value, view state or an id the app renumbers.
- */
-const checkedKeys = (
-  record: Element,
-  likes: readonly Element[],
-  skip: string,
-) => {
+const checkedKeys = (record: Element, skip: string, index: ColumnIndex) => {
   const keys: string[] = [];
+  const seen = new Set<number>();
   for (const [key, value] of Object.entries(record.attributes)) {
-    const all = likes.map((like) => like.attributes[key]);
+    const column = index.columns.get(key);
     if (
       key === skip ||
       typeof value !== "string" ||
@@ -176,35 +201,23 @@ const checkedKeys = (
       isStamp(value) ||
       isVolatileValue(value, isBookkeepingName(key)) ||
       isViewStateName(key) ||
-      new Set(all).size < 2 ||
-      keys.some((earlier) =>
-        likes.every(
-          (like) => like.attributes[earlier] === like.attributes[key],
-        ),
-      )
+      column === undefined ||
+      column.counts.get(value)?.total === index.rows ||
+      seen.has(column.group)
     )
       continue;
+    seen.add(column.group);
     keys.push(key);
   }
   return keys;
 };
 
-/** What checks of nested records read: the file, the end, and whether a pointer names its value without a step by position. */
 export interface NestedContext extends Pick<AddedContext, "chars" | "long"> {
   readonly file: string;
   readonly final: JsonValue | null;
   readonly named: (pointer: string) => boolean;
 }
 
-/**
- * A `value_equals` per attribute of each record of attributes alone nested
- * in an element added whole to a list, as each split of a KMyMoney
- * transaction holds its amount, account and payee, which the element's own
- * attributes and text leave out: the record named by `recordKey`, its
- * attributes by `checkedKeys`, at most six in all. Each fails at the seed,
- * which lacks the element. Empty for an element with no like sibling, as no
- * record then tells what varies.
- */
 export const nestedRecordChecks = (
   context: NestedContext,
   pointer: string,
@@ -217,16 +230,13 @@ export const nestedRecordChecks = (
     recordListsOf(element)
       .flatMap(({ steps, records }) => {
         const cousins = cousinsOf(likes, steps, records[0]?.name ?? "");
+        const index = indexedColumns(records, cousins);
         return records.flatMap((record) => {
-          const key = recordKey(record, records, cousins, context.chars);
+          const key = recordKey(record, index, context.chars);
           if (key === undefined) return [];
           const at = [pointer, ...steps, "children", key.segment].join("/");
           const selected: { field: string; value: string }[] = [];
-          for (const name of checkedKeys(
-            record,
-            [...records, ...cousins],
-            key.key,
-          )) {
+          for (const name of checkedKeys(record, key.key, index)) {
             const value = record.attributes[name];
             if (typeof value !== "string") continue;
             const field = `${at}/attributes/${escapeJsonPointerToken(name)}`;

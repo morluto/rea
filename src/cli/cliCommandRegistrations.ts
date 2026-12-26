@@ -9,7 +9,6 @@ import {
   withAnalysis,
 } from "./cliCommandRegistration.js";
 
-/** Every CLI command registrar; see `cliLoader.ts` for one-shot loading. */
 export const CLI_COMMAND_REGISTRATIONS = {
   setup: plain(
     () => import("./setupCommands.js"),
@@ -43,6 +42,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
   userConfig: cliRegistrarWithEnvironment(
     () => import("./userConfigCommands.js"),
     "registerUserConfigCommands",
+  ),
+  batch: cliRegistrarWithEnvironment(
+    () => import("./batchCommands.js"),
+    "registerBatchCommands",
   ),
   utility: withAnalysis(
     () => import("./utilityCommands.js"),
@@ -122,6 +125,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./nugetNupkgCommands.js"),
     "registerNugetNupkgCommands",
   ),
+  pythonWheel: cliRegistrar(
+    () => import("./pythonWheelCommands.js"),
+    "registerPythonWheelCommands",
+  ),
   vsixPackage: cliRegistrar(
     () => import("./vsixPackageCommands.js"),
     "registerVsixPackageCommands",
@@ -146,6 +153,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./mavenGradleMetadataCommands.js"),
     "registerMavenGradleMetadataCommands",
   ),
+  jvmDebugMetadata: cliRegistrar(
+    () => import("./jvmDebugMetadataCommands.js"),
+    "registerJvmDebugMetadataCommands",
+  ),
   sqlite: cliRegistrarWithEnvironment(
     () => import("./sqliteCommands.js"),
     "registerSqliteCommands",
@@ -153,20 +164,41 @@ export const CLI_COMMAND_REGISTRATIONS = {
   artifact: withAnalysis(
     () => import("./artifactCommands.js"),
     (module, context) =>
-      module.registerArtifactCommands(
+      module.registerInventoryCommands(
         context.cli,
         context.logger,
         context.analysis.runProviderAnalysis,
-        context.environment,
+      ),
+  ),
+  artifactComparison: cliRegistrarWithEnvironment(
+    () => import("./artifactComparisonCommand.js"),
+    "registerArtifactComparisonCommand",
+  ),
+  appleBundleArtifact: withAnalysis(
+    () => import("./artifactCommands.js"),
+    (module, context) =>
+      module.registerAppleBundleCommands(
+        context.cli,
+        context.logger,
+        context.analysis.runProviderAnalysis,
       ),
   ),
   managed: withAnalysis(
-    () => import("./managedCommands.js"),
+    () => import("./managedInspectionCommands.js"),
     (module, context) =>
-      module.registerManagedCommands(
+      module.registerManagedInspectionCommands(
         context.cli,
         context.logger,
-        context.analysis,
+        context.analysis.runProviderAnalysis,
+      ),
+  ),
+  managedWorkflow: withAnalysis(
+    () => import("./managedCommands.js"),
+    (module, context) =>
+      module.registerManagedWorkflowCommands(
+        context.cli,
+        context.logger,
+        context.analysis.runManagedProviderEvidence,
       ),
   ),
   firmware: cliRegistrarWithEnvironment(
@@ -198,6 +230,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
   apktool: cliRegistrarWithEnvironment(
     () => import("./apktoolCommands.js"),
     "registerApktoolCommands",
+  ),
+  jvm: cliRegistrarWithEnvironment(
+    () => import("./jvmCommands.js"),
+    "registerJvmCommands",
   ),
   jeb: cliRegistrarWithEnvironment(
     () => import("./jebCommands.js"),
@@ -313,18 +349,12 @@ export const CLI_COMMAND_REGISTRATIONS = {
 
 export type CliCommandRegistrationId = keyof typeof CLI_COMMAND_REGISTRATIONS;
 
-/** Each registrar's module, as `load` resolves it. */
 export type CliCommandModules = {
   readonly [Id in CliCommandRegistrationId]: Awaited<
     ReturnType<(typeof CLI_COMMAND_REGISTRATIONS)[Id]["load"]>
   >;
 };
 
-/**
- * Registrars of setup and of each published tool family. Every family id must
- * appear, so a new family decides its CLI commands; enhanced workflows are
- * MCP tools whose CLI entry points live with core analysis.
- */
 const CLI_FAMILY_REGISTRATIONS: {
   readonly [
     Family in "setup" | ToolFamilyId
@@ -354,16 +384,20 @@ const CLI_FAMILY_REGISTRATIONS: {
     "managedFeatureInventory",
     "debPackage",
     "nugetNupkg",
+    "pythonWheel",
     "vsixPackage",
     "ociImageLayout",
     "yara",
     "erlang",
     "v8CodeCache",
     "mavenGradleMetadata",
+    "jvmDebugMetadata",
     "sqlite",
     "artifact",
+    "artifactComparison",
+    "appleBundleArtifact",
   ],
-  managed: ["managed"],
+  managed: ["managed", "managedWorkflow"],
   firmware: ["firmware"],
   uefi: ["uefi"],
   android: ["android"],
@@ -371,6 +405,7 @@ const CLI_FAMILY_REGISTRATIONS: {
   flutter: ["flutter"],
   frida: ["frida"],
   apktool: ["apktool"],
+  jvm: ["jvm"],
   jeb: ["jeb"],
   adb: ["adb"],
   browser: [
@@ -402,10 +437,9 @@ const CLI_FAMILY_REGISTRATIONS: {
     "webSourceLocation",
     "application",
   ],
-  session: ["nativeFunctionMatching"],
+  session: ["batch", "nativeFunctionMatching"],
 };
 
-/** Registration order: setup, then each family in catalog order. */
 export const CLI_REGISTRATION_ORDER: readonly CliCommandRegistrationId[] = [
   "setup" as const,
   ...TOOL_FAMILY_IDS,

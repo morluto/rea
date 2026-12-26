@@ -1,17 +1,16 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import type {
   ProgressReporter,
   ProgressUpdate,
 } from "../ports/ProgressReporter.js";
 
-/** Report one operation start through the shared monotonic boundary. */
 export const reportOperationStart = (
   progress: ProgressReporter,
   phase: string,
   message = "started",
 ): Promise<void> => progress.report({ phase, completed: 0, total: 1, message });
 
-/** Report one operation's terminal disposition. */
 export const reportOperationEnd = (
   progress: ProgressReporter,
   phase: string,
@@ -25,7 +24,6 @@ export const reportOperationEnd = (
     terminal: true,
   });
 
-/** Finish only after delivery, preserving a declared workflow's own final facts. */
 export const createOperationProgress = (
   progress: ProgressReporter,
   phase: string,
@@ -37,7 +35,10 @@ export const createOperationProgress = (
       terminal = update.terminal === true ? update : undefined;
       return progress.report(update);
     },
-    start: () => reportOperationStart(progress, phase),
+    async start(signal?: AbortSignal): Promise<void> {
+      await reportOperationStart(progress, phase);
+      if (isAborted(signal)) throw cancelledBy(phase, signal);
+    },
     async complete(response: CallToolResult): Promise<CallToolResult> {
       const final = completionProgress === "workflow" ? terminal : undefined;
       if (final === undefined)

@@ -213,8 +213,6 @@ cliTest(
 cliTest(
   "analyzes wide receiver returns without losing escaped reference facts",
   ({ cli }) => {
-    // Exceed the argument limit with the worker's 2048 KiB stack as well as
-    // Node's default stack, so a spread into push still fails this regression.
     return verifyJavaScriptReturnShapesThroughCli(
       cli,
       wideReceiverSource(300_000),

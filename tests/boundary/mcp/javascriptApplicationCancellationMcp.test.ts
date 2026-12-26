@@ -1,3 +1,4 @@
+import { createPackage } from "@electron/asar";
 import type { Client } from "@modelcontextprotocol/client";
 import {
   isCallToolResult,
@@ -6,18 +7,33 @@ import {
 } from "@modelcontextprotocol/server";
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { defaultTreeAdapter } from "parse5";
 import pino from "pino";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
+import * as canonicalInventory from "../../../src/artifacts/inventory/scanCanonical.js";
+import { AsarArtifactReader } from "../../../src/artifacts/AsarArtifactReader.js";
+import * as applicationEvidence from "../../../src/application/javascript/JavaScriptApplicationEvidence.js";
+import { JavaScriptJsonDocuments } from "../../../src/application/javascript/JavaScriptJsonDocuments.js";
+import {
+  ArtifactResourceScope,
+  DirectoryArtifactReader,
+} from "../../../src/resources/index.js";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import * as applicationAnalysis from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import * as sourceMapPaths from "../../../src/domain/javascript/javascriptSourceMapPaths.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createDeferred } from "../../fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import {
@@ -28,15 +44,14 @@ import {
 const TOOL = "analyze_javascript_application";
 const TERMINAL_PROGRESS = `${TOOL}: Application graph and Electron boundaries reconstructed`;
 
-/**
- * The client rejects as soon as it aborts, so waits after an abort cannot race
- * the call; the test's wait deadline bounds them.
- */
 const SERVER_SIDE: Promise<never> = new Promise<never>(() => undefined);
 
-const analysisCall = (root: string) => ({
+const analysisCall = (
+  root: string,
+  format: "directory" | "asar" = "directory",
+) => ({
   name: TOOL,
-  arguments: { input_path: root, format: "directory" },
+  arguments: { input_path: root, format },
 });
 
 const writeFunctions = (path: string, count: number, prefix: string) =>
@@ -61,14 +76,7 @@ const completionSchema = z.object({
   msg: z.string(),
 });
 
-/**
- * Production server, SDK client and a real JavaScript worker, plus three
- * observation points: the worker roots REA allocates, the cancelled results the
- * server delivers (the SDK drops the reply of a cancelled request), and the
- * server's completion log.
- */
 const fixture = async () => {
-  // The project shares one thread between files, so every spy dies with the test.
   onTestFinished(() => {
     vi.restoreAllMocks();
   });
@@ -86,8 +94,8 @@ const fixture = async () => {
   vi.spyOn(
     ToolResultDelivery.prototype,
     "toPartialErrorToolResult",
-  ).mockImplementation(function (this: ToolResultDelivery, ...args) {
-    const result = deliver.apply(this, args);
+  ).mockImplementation(async function (this: ToolResultDelivery, ...args) {
+    const result = await deliver.apply(this, args);
     deliveries.push(result);
     delivery.resolve(result);
     return result;
@@ -118,14 +126,12 @@ const fixture = async () => {
     roots,
     deliveries,
     statuses,
-    /** The first cancelled result the server built for the call. */
     delivered: () =>
       awaitAcknowledgement(
         delivery.promise,
         SERVER_SIDE,
         "cancelled delivery",
       ).then(() => delivery.promise),
-    /** The status of the server's first completion log for the call. */
     completion: () =>
       awaitAcknowledgement(
         completed.promise,
@@ -150,17 +156,11 @@ const partialStatisticsSchema = z.object({
   }),
 });
 
-/** Read the retained partial Evidence a cancelled result references. */
 const partialStatistics = (test: Fixture, result: CallToolResult) => {
-  const { error } = parseMcpToolError(result);
-  const reference = z
-    .object({
-      partial_observation: z.object({
-        kind: z.literal("retained-evidence"),
-        evidence_id: z.string(),
-      }),
-    })
-    .parse(error.details).partial_observation;
+  const error = parseCancelledMcpDelivery(result);
+  const reference = retainedEvidenceDetailsSchema.parse(
+    error.details,
+  ).partial_observation;
   const evidence = test.session.evidenceById(reference.evidence_id);
   expect(evidence?.operation).toBe(TOOL);
   return {
@@ -171,14 +171,17 @@ const partialStatistics = (test: Fixture, result: CallToolResult) => {
   };
 };
 
-/** A client call whose rejection is data, so a gate failure cannot orphan it. */
 const startCall = (
   client: Client,
   root: string,
   signal: AbortSignal,
+  format?: "asar",
 ): Promise<unknown> =>
   client
-    .callTool(analysisCall(root), { signal, onprogress: () => undefined })
+    .callTool(analysisCall(root, format), {
+      signal,
+      onprogress: () => undefined,
+    })
     .then(
       (reply) => reply,
       (cause: unknown) => cause,
@@ -197,8 +200,6 @@ const retainedEvidenceIds = z
 
 const expectRetainedAndServing = async (test: Fixture, evidenceId: string) => {
   await expect(test.client.ping()).resolves.toEqual({});
-  // Summary detail: a complete bundle of the cancelled multi-file graph can
-  // exceed the response budget, and identity is what this check needs.
   const bundle = await test.client.callTool({
     name: "get_evidence_bundle",
     arguments: { detail: "summary" },
@@ -213,10 +214,6 @@ const expectRetainedAndServing = async (test: Fixture, evidenceId: string) => {
   expect(parseEvidence(reply.structuredContent).operation).toBe(TOOL);
 };
 
-/**
- * Failure-path teardown: stop and join the call before its spy goes, even when
- * a wait failed. Aborting an already settled call changes nothing.
- */
 const teardown = async (
   controller: AbortController,
   observed: ReturnType<typeof observeToolCall>,
@@ -228,7 +225,6 @@ const teardown = async (
   observed.restore();
 };
 
-/** Cancel at the held boundary, wait until the server handled it, then release. */
 const cancelHeld = async (held: {
   readonly test: Fixture;
   readonly controller: AbortController;
@@ -241,8 +237,6 @@ const cancelHeld = async (held: {
   await observed.reached(call, boundary);
   controller.abort(reason);
   await observed.cancelled(SERVER_SIDE, `${boundary} cancellation delivery`);
-  // In-memory messages are ordered: the ping reply follows the server's
-  // handling of the cancellation, so its signal is aborted before the release.
   await test.client.ping();
   expect(await call).toMatchObject({
     code: "REQUEST_TIMEOUT",
@@ -251,11 +245,6 @@ const cancelHeld = async (held: {
   observed.release();
 };
 
-/**
- * Cancel a one-file analysis held at `held` and check what every such
- * cancellation shares: a typed cancelled result with retained partial
- * Evidence, an error completion log, and no reply frame.
- */
 const cancelOneFileAt = async (
   held: HeldToolCallMessage,
   reason: Error,
@@ -273,7 +262,6 @@ const cancelOneFileAt = async (
     await cancelHeld({ test, controller, observed, call, reason, boundary });
     expect(await test.completion()).toBe("error");
     const partial = partialStatistics(test, await test.delivered());
-    expect(partial.error.code).toBe("cancelled");
     await observed.settled(SERVER_SIDE, "cancelled call settlement");
     expect(observed.replies).toEqual([]);
     return { test, progress: [...observed.progress], ...partial };
@@ -305,13 +293,10 @@ it("cancels one large source at its first worker boundary through the SDK and se
     const result = await test.delivered();
     const { error, evidenceId, statistics } = partialStatistics(test, result);
     expect(error).toMatchObject({
-      code: "cancelled",
       category: "cancelled",
       retryable: true,
       details: { operation: TOOL, cleanup: "complete" },
     });
-    // Holding the parent's progress notification leaves the worker free to
-    // finish a static checkpoint, which cancellation can retain.
     const parsed = statistics.parsed_javascript_files;
     expect([0, 1]).toContain(parsed);
     expect(statistics).toMatchObject({ relevant_files: 1, parse_failures: 0 });
@@ -326,7 +311,6 @@ it("cancels one large source at its first worker boundary through the SDK and se
         ],
       },
     });
-    // The SDK drops a cancelled request's reply once its handler returns.
     await observed.settled(SERVER_SIDE, "cancelled call settlement");
     expect(observed.replies).toEqual([]);
     expect(observed.progress.at(-1)).toBe(
@@ -338,6 +322,288 @@ it("cancels one large source at its first worker boundary through the SDK and se
   } finally {
     await teardown(controller, observed, call);
   }
+});
+
+it("stops indexing inventoried sources before reopening the directory traversal", async () => {
+  const test = await fixture();
+  const root = await createTestTempDirectory("rea-js-mcp-cancel-index-");
+  const files = 320;
+  for (let start = 0; start < files; start += 32)
+    await Promise.all(
+      Array.from({ length: 32 }, (_, offset) => {
+        const index = start + offset;
+        return writeFile(
+          join(root, `source-${String(index)}.js`),
+          `exports.answer = ${String(index)};`,
+        );
+      }),
+    );
+  const controller = new AbortController();
+  const reason = new Error("cancel during inventoried source indexing");
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  let classifications = 0;
+  const entries = vi.spyOn(DirectoryArtifactReader.prototype, "entries");
+  const scan = canonicalInventory.scanCanonicalArtifactInventoryInScope;
+  vi.spyOn(
+    canonicalInventory,
+    "scanCanonicalArtifactInventoryInScope",
+  ).mockImplementationOnce(async (...args) => {
+    const snapshot = await scan(...args);
+    return {
+      ...snapshot,
+      occurrences: snapshot.occurrences.map((occurrence) => ({
+        ...occurrence,
+        get artifact_format() {
+          if (occurrence.entry_kind === "file" && ++classifications === 1)
+            setImmediate(() => controller.abort(reason));
+          return occurrence.artifact_format;
+        },
+      })),
+    };
+  });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect(await test.completion()).toBe("error");
+    await observed.settled(SERVER_SIDE, "cancelled inventory index settlement");
+    expect(classifications).toBeGreaterThan(0);
+    expect(classifications).toBeLessThan(files);
+    expect(entries).toHaveBeenCalledTimes(1);
+    expect(test.roots).toEqual([]);
+    expect(observed.replies).toEqual([]);
+    await expect(test.client.ping()).resolves.toEqual({});
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
+it("stops source-map declaration projection on cancellation", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  const mapPath = "z-active.js.map";
+  const sources = Array.from(
+    { length: 1_024 },
+    (_, index) => `source-${String(index)}.ts`,
+  );
+  await writeFile(
+    join(root, mapPath),
+    JSON.stringify({ version: 3, names: [], sources, mappings: "" }),
+  );
+  const controller = new AbortController();
+  const reason = new Error("cancel during source-map declaration projection");
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const release = vi.spyOn(ArtifactResourceScope.prototype, "release");
+  let resolutions = 0;
+  let elapsed = 0;
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+  const resolve = sourceMapPaths.resolveJavaScriptSourceMapReference;
+  vi.spyOn(
+    sourceMapPaths,
+    "resolveJavaScriptSourceMapReference",
+  ).mockImplementation((...args) => {
+    if (args[2] === mapPath && ++resolutions === 1) {
+      setImmediate(() => controller.abort(reason));
+      elapsed = 16;
+    }
+    return resolve(...args);
+  });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect(await test.completion()).toBe("error");
+    await observed.settled(
+      SERVER_SIDE,
+      "cancelled source-map projection settlement",
+    );
+    expect(resolutions).toBe(1);
+    const { evidenceId, statistics } = partialStatistics(
+      test,
+      await test.delivered(),
+    );
+    expect(statistics.parsed_javascript_files).toBe(1);
+    expect(observed.replies).toEqual([]);
+    expect(test.roots).toHaveLength(1);
+    const analyzerRelease = release.mock.calls.findIndex(
+      ([owner]) => owner.kind === "javascript-source-analysis",
+    );
+    expect(release.mock.settledResults[analyzerRelease]).toEqual({
+      type: "fulfilled",
+      value: { kind: "released" },
+    });
+    await expectRetainedAndServing(test, evidenceId);
+    await test.close();
+    await removed(test.roots);
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
+it("reports cancellation during ASAR reader close before classifying an empty source set", async () => {
+  const test = await fixture();
+  const root = await createTestTempDirectory("rea-js-mcp-cancel-close-");
+  const source = join(root, "source");
+  const archive = join(root, "notes.asar");
+  await mkdir(source);
+  await writeFile(join(source, "notes.txt"), "No application sources.");
+  await createPackage(source, archive);
+
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const closing = phaseGate();
+  const close = AsarArtifactReader.prototype.close;
+  let closes = 0;
+  const intercepted = vi
+    .spyOn(AsarArtifactReader.prototype, "close")
+    .mockImplementation(async function (this: AsarArtifactReader) {
+      if (
+        observed.progress.some((message) =>
+          message.startsWith("read_javascript_artifacts:"),
+        )
+      ) {
+        closes += 1;
+        await closing.hold();
+      }
+      await close.call(this);
+    });
+  const controller = new AbortController();
+  const reason = new Error("cancel while releasing the source reader");
+  const call = startCall(test.client, archive, controller.signal, "asar");
+  try {
+    await closing.reached(call, "source reader close");
+    controller.abort(reason);
+    await observed.cancelled(
+      SERVER_SIDE,
+      "source reader close cancellation delivery",
+    );
+    closing.release();
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(SERVER_SIDE, "source reader close settlement");
+    parseCancelledMcpDelivery(await test.delivered());
+    expect(closes).toBe(1);
+    expect(test.roots).toEqual([]);
+    expect(observed.replies).toEqual([]);
+    await expect(test.client.ping()).resolves.toEqual({});
+  } finally {
+    closing.release();
+    await teardown(controller, observed, call);
+    intercepted.mockRestore();
+  }
+
+  const control = await test.client.callTool(analysisCall(archive, "asar"));
+  expect(parseMcpToolError(control).error.code).toBe("unsupported_target");
+});
+
+it("stops scanning preload package scopes before acquiring a source worker", async () => {
+  const test = await fixture();
+  const root = await createTestTempDirectory("rea-js-mcp-cancel-preloads-");
+  const packages = 24;
+  await Promise.all(
+    Array.from({ length: packages }, async (_, index) => {
+      const directory = join(root, `package-${String(index)}`);
+      await mkdir(directory);
+      await Promise.all([
+        writeFile(join(directory, "package.json"), '{"type":"commonjs"}'),
+        writeFile(join(directory, "index.js"), "exports.answer = 42;"),
+      ]);
+    }),
+  );
+  const controller = new AbortController();
+  const reason = new Error("cancel during preload package scope scan");
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  let reads = 0;
+  let elapsed = 0;
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+  const read = JavaScriptJsonDocuments.prototype.read;
+  vi.spyOn(JavaScriptJsonDocuments.prototype, "read").mockImplementation(
+    function (this: JavaScriptJsonDocuments, file) {
+      if (file.kind === "package-json" && ++reads === 1) {
+        setImmediate(() => controller.abort(reason));
+        elapsed = 16;
+      }
+      return read.call(this, file);
+    },
+  );
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect(await test.completion()).toBe("error");
+    await observed.settled(SERVER_SIDE, "cancelled preload scan settlement");
+    expect(reads).toBe(1);
+    expect(test.roots).toEqual([]);
+    expect(observed.replies).toEqual([]);
+    await expect(test.client.ping()).resolves.toEqual({});
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
+it("cancels after preload analyzer cleanup without acquiring the main analyzer", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  await writeFile(join(root, "package.json"), '{"type":"module"}');
+  const closing = phaseGate();
+  const release = ArtifactResourceScope.prototype.release;
+  const releases: Array<{ resource: string; outcome: string }> = [];
+  vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
+    async function (this: ArtifactResourceScope, owner) {
+      if (owner.kind !== "javascript-source-analysis")
+        return release.call(this, owner);
+      if (releases.length === 0) await closing.hold();
+      const outcome = await release.call(this, owner);
+      releases.push({ resource: owner.resource, outcome: outcome.kind });
+      return outcome;
+    },
+  );
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const controller = new AbortController();
+  const reason = new Error("cancel during preload analyzer cleanup");
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    await closing.reached(call, "preload analyzer cleanup");
+    controller.abort(reason);
+    await observed.cancelled(
+      SERVER_SIDE,
+      "preload cleanup cancellation delivery",
+    );
+    closing.release();
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(SERVER_SIDE, "preload cleanup settlement");
+    parseCancelledMcpDelivery(await test.delivered());
+    expect(releases).toEqual([
+      { resource: "JavaScript preload discovery", outcome: "released" },
+    ]);
+    expect(observed.replies).toEqual([]);
+    await expect(test.client.ping()).resolves.toEqual({});
+  } finally {
+    closing.release();
+    await teardown(controller, observed, call);
+  }
+
+  const control = await test.client.callTool(analysisCall(root));
+  expect(parseEvidence(control.structuredContent).operation).toBe(TOOL);
+  expect(releases.slice(1)).toEqual([
+    { resource: "JavaScript preload discovery", outcome: "released" },
+    {
+      resource: expect.stringMatching(/^JavaScript source analyzer for /u),
+      outcome: "released",
+    },
+  ]);
 });
 
 it("cancels between files of a multi-file application, keeping the parsed files", async () => {
@@ -355,14 +621,11 @@ it("cancels between files of a multi-file application, keeping the parsed files"
       ),
     ),
   );
-  // The reporter drops all but the first parse update per 100 ms, so cancel
-  // where each file reaches its worker instead of at a progress message.
   const reached = phaseGate();
   let started = 0;
   const analyze = JavaScriptAnalysisWorker.prototype.analyze;
   vi.spyOn(JavaScriptAnalysisWorker.prototype, "analyze").mockImplementation(
     async function (this: JavaScriptAnalysisWorker, ...args) {
-      // Only sources analyzed for the result count, not preload discovery.
       const counted = args[5] === undefined || args[5] === "analysis";
       if (counted && ++started === cancelledFile) await reached.hold();
       return analyze.apply(this, args);
@@ -384,10 +647,8 @@ it("cancels between files of a multi-file application, keeping the parsed files"
     reached.release();
     expect(await test.completion()).toBe("error");
     const result = await test.delivered();
-    const { error, evidenceId, statistics } = partialStatistics(test, result);
-    expect(error.code).toBe("cancelled");
+    const { evidenceId, statistics } = partialStatistics(test, result);
     expect(statistics.relevant_files).toBe(files);
-    // Sources run in order: the held call never ran, the rest never started.
     expect(started).toBe(cancelledFile);
     expect(statistics.parsed_javascript_files).toBe(cancelledFile - 1);
     await observed.settled(SERVER_SIDE, "cancelled call settlement");
@@ -399,6 +660,91 @@ it("cancels between files of a multi-file application, keeping the parsed files"
     await teardown(controller, observed, call);
   }
 });
+
+it.each(["parsing", "traversal"] as const)(
+  "interrupts HTML %s before visiting the whole document",
+  async (stage) => {
+    const test = await fixture();
+    const root = await createTestTempDirectory("rea-js-mcp-cancel-html-");
+    const paragraphs = 4096;
+    await Promise.all([
+      writeFile(join(root, "00.js"), "export const retained = true;\n"),
+      writeFile(
+        join(root, "index.html"),
+        "<p>item</p>".repeat(paragraphs) + '<script src="app.js"></script>',
+      ),
+    ]);
+    const observed = observeToolCall(TOOL, { kind: "none" });
+    const controller = new AbortController();
+    const reason = new Error(`cancel during HTML ${stage}`);
+    let processed = 0;
+    const visitParagraph = () => {
+      if (++processed !== 1) return;
+      setImmediate(() => controller.abort(reason));
+      const afterSliceDeadline = performance.now() + 100;
+      vi.spyOn(performance, "now").mockReturnValueOnce(afterSliceDeadline);
+    };
+    if (stage === "parsing") {
+      const createElement = defaultTreeAdapter.createElement;
+      vi.spyOn(defaultTreeAdapter, "createElement").mockImplementation(
+        (...args) => {
+          if (args[0] === "p") visitParagraph();
+          return createElement(...args);
+        },
+      );
+    } else {
+      const isElementNode = defaultTreeAdapter.isElementNode;
+      vi.spyOn(defaultTreeAdapter, "isElementNode").mockImplementation(
+        (node): node is ReturnType<typeof defaultTreeAdapter.createElement> => {
+          const element = isElementNode(node);
+          if (element && node.tagName === "p") visitParagraph();
+          return element;
+        },
+      );
+    }
+    const call = startCall(test.client, root, controller.signal);
+    try {
+      expect(await call).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      await observed.cancelled(
+        SERVER_SIDE,
+        `HTML ${stage} cancellation delivery`,
+      );
+      expect(processed).toBeGreaterThan(0);
+      expect(await test.completion()).toBe("error");
+      const { evidenceId, statistics } = partialStatistics(
+        test,
+        await test.delivered(),
+      );
+      expect(statistics).toEqual({
+        relevant_files: 2,
+        parsed_javascript_files: 1,
+        parse_failures: 0,
+      });
+      await observed.settled(
+        SERVER_SIDE,
+        `HTML ${stage} cancellation settlement`,
+      );
+      expect(processed).toBeLessThan(paragraphs);
+      const evidence = test.session.evidenceById(evidenceId);
+      const { graph } =
+        applicationAnalysis.javascriptApplicationAnalysisResultSchema.parse(
+          evidence?.normalized_result,
+        );
+      expect(
+        graph.edges.map(({ properties }) => properties.script_path),
+      ).not.toContain("app.js");
+      expect(observed.replies).toEqual([]);
+      await expectRetainedAndServing(test, evidenceId);
+      await test.close();
+      await removed(test.roots);
+    } finally {
+      await teardown(controller, observed, call);
+    }
+  },
+);
 
 it.each([
   "build_javascript_application_graph",
@@ -423,11 +769,117 @@ it.each([
     expect(progress.at(-1)).toMatch(new RegExp(`^${phase}:`));
     expect(progress).not.toContain(TERMINAL_PROGRESS);
     await expectRetainedAndServing(test, evidenceId);
-    // A healthy worker stays parked on the session until it closes.
     await test.close();
     await removed(test.roots);
   },
 );
+
+it("stops cache admission on cancellation and retains the sealed application Evidence", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const controller = new AbortController();
+  const reason = new Error("cancel during sealed application cache admission");
+  const seal = vi.spyOn(
+    applicationEvidence,
+    "createOwnedJavaScriptApplicationEvidenceCooperatively",
+  );
+  const admit =
+    applicationAnalysis.admitSealedOwnedJavaScriptApplicationResultSteps;
+  let candidate:
+    | applicationAnalysis.JavaScriptApplicationAnalysisResult
+    | undefined;
+  let resumed = false;
+  const registration = vi
+    .spyOn(
+      applicationAnalysis,
+      "admitSealedOwnedJavaScriptApplicationResultSteps",
+    )
+    .mockImplementationOnce(function* (result) {
+      candidate = result;
+      setImmediate(() => controller.abort(reason));
+      vi.spyOn(performance, "now").mockReturnValueOnce(performance.now() + 100);
+      yield;
+      resumed = true;
+      return yield* admit(result);
+    });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.cancelled(
+      SERVER_SIDE,
+      "cache admission cancellation delivery",
+    );
+    expect(await test.completion()).toBe("error");
+    const { evidenceId, statistics } = partialStatistics(
+      test,
+      await test.delivered(),
+    );
+    await observed.settled(
+      SERVER_SIDE,
+      "cache admission cancellation settlement",
+    );
+    expect(resumed).toBe(false);
+    expect(registration).toHaveBeenCalledTimes(1);
+    expect(seal).toHaveBeenCalledTimes(1);
+    expect(candidate).toBeDefined();
+    expect(
+      test.session.evidenceById(evidenceId)?.normalized_result,
+    ).toStrictEqual(candidate);
+    expect(statistics.parsed_javascript_files).toBe(1);
+    expect(observed.replies).toEqual([]);
+    await expectRetainedAndServing(test, evidenceId);
+    expect(registration).toHaveBeenCalledTimes(2);
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
+it("keeps finished Evidence without preparing a success after cancellation reaches delivery", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const controller = new AbortController();
+  const reason = new Error("cancel before Evidence reply encoding");
+  const prepared: CallToolResult[] = [];
+  const deliver = ToolResultDelivery.prototype.toEvidenceToolResult;
+  vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toEvidenceToolResult",
+  ).mockImplementationOnce(async function (this: ToolResultDelivery, ...args) {
+    controller.abort(reason);
+    const result = await deliver.apply(this, args);
+    prepared.push(result);
+    return result;
+  });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.cancelled(SERVER_SIDE, "cancellation before reply encoding");
+    await observed.settled(SERVER_SIDE, "cancelled Evidence delivery");
+    expect(prepared).toHaveLength(1);
+    const [result] = prepared;
+    if (result === undefined) throw new Error("Expected an Evidence result");
+    parseCancelledMcpDelivery(result);
+    expect(observed.replies).toEqual([]);
+    expect(test.statuses).toEqual(["ok"]);
+    const records = test.session.exportEvidenceBundle().records;
+    expect(records.map((record) => record.operation)).toEqual([TOOL]);
+    const [record] = records;
+    if (record === undefined) throw new Error("Expected retained Evidence");
+    await expectRetainedAndServing(test, record.evidence_id);
+    await test.close();
+    await removed(test.roots);
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
 
 it("publishes a completed success whose reply was already being written when cancellation arrived", async () => {
   const test = await fixture();
@@ -438,7 +890,6 @@ it("publishes a completed success whose reply was already being written when can
   const call = startCall(test.client, root, controller.signal);
   try {
     await observed.reached(call, "success reply");
-    // The handler is done: it logged success and its Evidence is retained.
     expect(test.statuses).toEqual(["ok"]);
     const retained = test.session.exportEvidenceBundle().records;
     expect(retained.map((record) => record.operation)).toEqual([TOOL]);

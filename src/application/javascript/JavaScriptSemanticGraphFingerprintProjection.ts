@@ -10,7 +10,6 @@ import type { JavaScriptSemanticIr } from "../../domain/javascript/javascriptSem
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import { observedSemanticEvidence } from "./JavaScriptSemanticGraphEvidence.js";
 
-/** Bind domain fingerprint components to exact semantic function nodes. */
 export const projectSemanticFunctionFingerprints = (
   file: JavaScriptArtifactFile,
   ir: JavaScriptSemanticIr,

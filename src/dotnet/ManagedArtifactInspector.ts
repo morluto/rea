@@ -164,7 +164,6 @@ const unavailableResult = (
 
 interface RuntimeClassificationInput {
   readonly layout: ManagedPeLayout;
-  /** The layout's CLI header, which a managed classification requires. */
   readonly cli: ManagedCliHeader;
   readonly metadata: ManagedMetadataLayout;
   readonly inventory: ManagedMetadataInventory;
@@ -355,7 +354,6 @@ const partialMetadataResult = (
   return managedArtifactInspectionSchema.parse(admitManagedProjection(result));
 };
 
-/** Inspect PE/CLI identity directly from local bytes without CLR loading. */
 export const inspectManagedArtifactBytes = (
   bytes: Buffer,
   target: BinaryTarget,

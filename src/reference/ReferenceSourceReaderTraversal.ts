@@ -9,13 +9,8 @@ import type {
 } from "./ReferenceSourceReaderTypes.js";
 import type { DirectoryValidation } from "./ReferenceSourceReaderValidate.js";
 
-/** Traversal state private to the reader; not part of its contract. */
 export type PendingDirectory = {
   readonly path: string;
-  /**
-   * Identity admission started ahead of this directory's turn. It is an
-   * observation only; traversal consumes it in its original order.
-   */
   validation?: Promise<DirectoryValidation>;
 };
 
@@ -24,7 +19,6 @@ export type TraversalState = {
   readonly root: string;
   readonly rootIdentity: BigIntStats;
   readonly signal?: AbortSignal;
-  /** Prepare policy after identity admission and opening, before enumeration; refusal closes the owned handle. */
   readonly beforeDirectory?: (
     path: string,
   ) => Promise<ReferenceSourceResult<undefined>>;
@@ -38,9 +32,7 @@ export type TraversalState = {
     readonly kind: ReferenceSourceExclusionKind;
   }>;
   readonly pending: PendingDirectory[];
-  /** Closing admissions of enumerated directories, oldest first. */
   readonly settling: Promise<void>[];
-  /** Opening admissions started ahead of their turn and still running. */
   openingLookups: number;
   rootFailure?: ReferenceSourceRootFailure;
   rootFailureCause?: { readonly value: unknown };

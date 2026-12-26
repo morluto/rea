@@ -379,7 +379,6 @@ describe("reconstruction coverage verifier timestamp selection", () => {
     ).toMatchObject({ status: "ready", reasons: [] });
   });
 
-  /** Evaluate a workspace whose newest verifier observation fails the closure. */
   const expectNewestObservationFails = (passedAt: string, failedAt: string) => {
     const { workspace, result } = completeReconstructionCoverageFixture();
     const changed = withVerifierResults(workspace, [

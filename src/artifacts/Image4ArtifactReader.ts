@@ -12,24 +12,19 @@ import {
   type Image4EntryFact,
 } from "../domain/apple/image4.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
-import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   artifactFixedLimitFailure,
   artifactParseFailure,
   malformedArtifact,
 } from "../resources/index.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Inventory an Image4 container's stored payload, manifest and restore info.
- * Keybags are counted, not decrypted. Signatures are sized, not checked.
- * Compressed payloads are not expanded.
- */
 export class Image4ArtifactReader extends PositionalArtifactReader<Image4Metadata> {
   override readonly format = "apple-img4" as const;
   protected override readonly malformedEntryLabel = "Image4 entry";
@@ -47,8 +42,12 @@ export class Image4ArtifactReader extends PositionalArtifactReader<Image4Metadat
     try {
       inspection = await inspectImage4({
         length: initial.size,
-        read: (offset, length) =>
-          readFileHandleRange(handle, offset, length, assertActive),
+        read: createExactArtifactRead(
+          this.format,
+          handle,
+          initial.size,
+          assertActive,
+        ),
       });
     } catch (cause: unknown) {
       if (cause instanceof ParseFailureError) {

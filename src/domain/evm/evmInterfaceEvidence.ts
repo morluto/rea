@@ -9,7 +9,6 @@ interface EvmInterfaceObservation extends Pick<
   readonly subject: EvidenceSubjectTarget & { readonly format: "file" };
 }
 
-/** Preserve the same validated inference and provenance on success and failed finalization. */
 export const evmInterfaceEvidence = (
   input: InspectEvmInterfaceInput,
   execution: EvmInterfaceObservation,
@@ -19,6 +18,9 @@ export const evmInterfaceEvidence = (
     parameters: {
       path: input.path,
       encoding: input.encoding,
+      ...(input.compiler_selection === undefined
+        ? {}
+        : { compiler_selection: input.compiler_selection }),
       ...(input.producer_limits === undefined
         ? {}
         : { producer_limits: input.producer_limits }),

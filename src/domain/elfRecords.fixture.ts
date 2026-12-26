@@ -5,7 +5,6 @@ export const elfRecordFormats = [
   { bits: 64, littleEndian: true },
 ] as const;
 
-/** Prepare a header view with padding on both sides and six unsigned values. */
 export const elfHeaderRecordFixture = (length: number, wide: boolean) => {
   const backing = Buffer.alloc(length + 19, 0xa5);
   const bytes = new Uint8Array(backing.buffer, backing.byteOffset + 7, length);
@@ -33,11 +32,9 @@ export const elfHeaderRecordFixture = (length: number, wide: boolean) => {
 export const alignTo = (value: number, alignment: number): number =>
   Math.ceil(value / alignment) * alignment;
 
-/** Effective namesz/descsz padding: 8 stays 8; 0, 1, 4, and other values use 4. */
 export const notePadding = (declared: number): number =>
   declared === 8 ? 8 : 4;
 
-/** Encode one ELF note, padding name/descriptor to the table alignment. */
 export const elfNote = (
   owner: string,
   type: number,

@@ -13,13 +13,11 @@ import {
 } from "../../../src/domain/jsonValue.js";
 import { canonicalJson } from "../../../src/domain/comparisonSemantics.js";
 
-/** Only authenticated, successful, non-conflicting transcript deliveries. */
 export interface FixtureClaimContext {
   readonly evidence: Evidence;
   readonly deliveredEvidence: readonly Evidence[];
 }
 
-/** One closed fixture assertion and the producer facts that must support it. */
 export interface FixtureClaimExpectation {
   readonly id: string;
   readonly expectedValue: JsonValue;
@@ -41,7 +39,6 @@ export interface FixtureClaimExpectation {
   };
 }
 
-/** Failed fixture constraints, distinct from unrestricted natural-language correctness. */
 export type FixtureClaimFailure =
   | "claim_missing"
   | "value_mismatch"
@@ -58,14 +55,12 @@ export type FixtureClaimFailure =
   | "source_assertion_mismatch"
   | "selector_failed";
 
-/** Diagnostics for a single configured fixture assertion. */
 export interface FixtureClaimAssessment {
   readonly id: string;
   readonly status: "passed" | "failed";
   readonly failures: readonly FixtureClaimFailure[];
 }
 
-/** Only the configured closed fixture claims are assessed. */
 export interface KnownAnswerAssessment {
   readonly scope: "configured_fixture_claims";
   readonly status: "passed" | "failed" | "not_assessed";
@@ -159,11 +154,8 @@ const parseTranscriptJson = (text: string): TranscriptJson | undefined => {
       },
     );
     if (invalid) return undefined;
-    // Keep ambiguity separate from syntax: a failure can be observed without
-    // choosing one contradictory code or authenticating ambiguous Evidence.
     return { value: JSON.parse(text) as unknown, hasDuplicateMembers };
   } catch (error) {
-    // Syntax and nesting failures are malformed transcript input, not an evaluation crash.
     if (error instanceof SyntaxError || error instanceof RangeError)
       return undefined;
     throw error;
@@ -175,7 +167,6 @@ interface DeliveredEvidence {
   readonly conflicts: Set<string>;
 }
 
-/** One completed tool call, with aliases normalized and successful Evidence authenticated. */
 export interface ParsedCodexToolCall {
   readonly error: boolean;
   readonly errorCode: string | null;
@@ -215,7 +206,6 @@ const consistentJsonAliases = (
   value[right] === null ||
   sameJson(value[left], value[right]);
 
-/** Parse result representations once; authentication and diagnostic certainty stay distinct. */
 const parseToolResult = (
   item: Record<string, unknown>,
   server: string | null,
@@ -231,7 +221,6 @@ const parseToolResult = (
   const direct = record(structured?.error ?? result?.error ?? item.error);
   let text: TranscriptJson | undefined;
   if (direct === undefined && structured === undefined) {
-    // Only a complete single JSON block can supply a missing structured result.
     const content = result?.content;
     const block =
       Array.isArray(content) && content.length === 1
@@ -285,7 +274,6 @@ const evidenceFromCall = (
   try {
     evidence = parseEvidence(structured);
   } catch {
-    // Transcript output is untrusted; invalid Evidence cannot support a claim.
     return undefined;
   }
   if (tool !== evidence.operation) return undefined;
@@ -322,8 +310,6 @@ const artifactDelivery = (evidence: Evidence): readonly Evidence[] => {
   if (evidence.operation !== "inspect_artifact") return records;
   const substeps = record(evidence.normalized_result)?.substeps;
   if (!Array.isArray(substeps)) return records;
-  // Artifact inspection delivers linked inventory Evidence inline; bare IDs in
-  // normalized facts are references, not authenticated deliveries.
   for (const value of substeps) {
     const substep = record(value);
     if (
@@ -347,7 +333,6 @@ const artifactDelivery = (evidence: Evidence): readonly Evidence[] => {
   return records;
 };
 
-/** Parse one completed transcript call and authenticate any successful REA Evidence. */
 export const parseCodexToolCall = (
   event: unknown,
 ): ParsedCodexToolCall | undefined => {
@@ -486,7 +471,6 @@ const assessClaim = (
       )
         failures.push("source_assertion_mismatch");
     } catch {
-      // Producer-specific selectors may reject malformed representations; preserve a failed assessment.
       failures.push("selector_failed");
     }
   }
@@ -497,7 +481,6 @@ const assessClaim = (
   };
 };
 
-/** Grade closed answers only against configured fixture truth and delivered authenticated Evidence. */
 export const evaluateKnownAnswers = (
   calls: readonly (ParsedCodexToolCall | undefined)[],
   finalMessage: string,

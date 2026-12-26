@@ -7,7 +7,10 @@ import {
   referenceEdgeSchema,
   unresolvedCallSchema,
 } from "../native/nativeReference.js";
-import { procedureReferencesSchema } from "../native/procedureReferences.js";
+import {
+  procedureReferencesSchema,
+  referenceRangeSchema,
+} from "../native/procedureReferences.js";
 import { ok } from "../result.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import {
@@ -89,8 +92,8 @@ export const procedureReferenceSummarySchema = z.strictObject({
   reference_kinds_available: z.boolean(),
   reference_count: z.int().nonnegative(),
   unresolved_call_count: z.int().nonnegative(),
+  range: referenceRangeSchema.exactOptional(),
 });
-/** Page the retained result without re-querying the provider or changing source coverage. */
 export const projectNativeProcedureReferencesView = createReportProjector(
   procedureReferencesSchema,
   ["summary", "native-procedure-references"],
@@ -108,6 +111,7 @@ export const projectNativeProcedureReferencesView = createReportProjector(
       reference_kinds_available: source.reference_kinds_available,
       reference_count: source.references.length,
       unresolved_call_count: source.unresolved_calls.length,
+      ...(source.range === undefined ? {} : { range: source.range }),
     };
     const shared = {
       ...nativeViewParentContext(parent, "procedure_references"),
@@ -216,8 +220,6 @@ export const projectNativeProcedureReferencesView = createReportProjector(
         );
         const size = measured + comma;
         const exceedsBudget = bytes + extra + size > PAGE_BYTES;
-        // `measured` is a UTF-8 lower bound. It can skip canonicalization only
-        // when it already exceeds every stored identity's UTF-8 length.
         if (exceedsBudget && measured > longestIdentityBytes) {
           overflow = true;
           return undefined;

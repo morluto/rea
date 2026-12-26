@@ -66,7 +66,6 @@ const observedFileArtifact = (
   return created;
 };
 
-/** Exact artifact-backed syntax evidence for one semantic graph node. */
 export const observedSemanticEvidence = (
   file: JavaScriptArtifactFile,
   location: JavaScriptSourceRange | null,
@@ -88,7 +87,6 @@ export const observedSemanticEvidence = (
   evidence_ids: EMPTY_STRINGS as string[],
 });
 
-/** Conservative static relationship evidence derived from one syntax node. */
 export const inferredSemanticEvidence = (
   source: ApplicationGraphEvidence,
 ): ApplicationGraphEvidence => ({
@@ -99,14 +97,12 @@ export const inferredSemanticEvidence = (
   limitations: INFERENCE_LIMITATIONS as string[],
 });
 
-/** Static relationship evidence anchored at the syntax that proves the link. */
 export const inferredSemanticEvidenceAt = (
   file: JavaScriptArtifactFile,
   location: JavaScriptSourceRange,
 ): ApplicationGraphEvidence =>
   inferredSemanticEvidence(observedSemanticEvidence(file, location));
 
-/** A built-in operation whose identity is conditional on loader or mutation facts. */
 export const candidateBuiltinSemanticEvidence = (
   file: JavaScriptArtifactFile,
   location: JavaScriptSourceRange,
@@ -123,7 +119,6 @@ type SemanticBuiltinOperation = {
   readonly location: JavaScriptSourceRange;
 };
 
-/** Keep the candidate marker and its Evidence together on built-in nodes. */
 export const builtinSemanticNode = (
   file: JavaScriptArtifactFile,
   operation: SemanticBuiltinOperation,
@@ -139,7 +134,6 @@ export const builtinSemanticNode = (
       }
     : { properties };
 
-/** Keep conditional built-in authority and relation resolution together. */
 export const builtinSemanticRelation = (
   file: JavaScriptArtifactFile,
   operation: SemanticBuiltinOperation & {
@@ -159,7 +153,6 @@ export const builtinSemanticRelation = (
       }
     : { resolution };
 
-/** Explicit absence of semantic syntax for an artifact-level fallback root. */
 export const unavailableSemanticRootEvidence = (
   rootArtifactSha256: string,
 ): ApplicationGraphEvidence => ({
@@ -187,7 +180,6 @@ export const unavailableSemanticRootEvidence = (
   evidence_ids: [],
 });
 
-/** Explicit unknown evidence at one unresolved dynamic syntax location. */
 export const unknownSemanticEvidence = (
   file: JavaScriptArtifactFile,
   location: JavaScriptSourceRange | null,

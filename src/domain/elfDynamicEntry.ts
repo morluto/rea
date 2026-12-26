@@ -3,6 +3,7 @@ import {
   bufferView,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
 } from "./binaryContainer.js";
+import { truncatedElfRecord } from "./elfRecord.js";
 import { err, ok, type Result } from "./result.js";
 
 export const DT_NEEDED = 1n;
@@ -19,14 +20,12 @@ export const DT_FLAGS_1 = 0x6ffffffbn;
 
 const elfDynamicEntryWidth = (bits: 32 | 64): 8 | 16 => (bits === 64 ? 16 : 8);
 
-/** Geometry of a bounded file extent, independent of the logical DT_NULL. */
 export const elfDynamicTableGeometry = (bytes: number, bits: 32 | 64) => {
   const width = elfDynamicEntryWidth(bits);
   const trailingBytes = bytes % width;
   return { width, completeBytes: bytes - trailingBytes, trailingBytes };
 };
 
-/** Admit the strict native directory before applying its byte budget. */
 export const admitElfDynamicDirectory = (
   fileBytes: number,
   span: { readonly offset: bigint; readonly size: bigint },
@@ -80,17 +79,16 @@ const readDynamicWords = (
   value: reader.word(offset + bits / 8, bits),
 });
 
-/** Fixed Elf32_Dyn/Elf64_Dyn: signed d_tag and unsigned d_un, without tag or value admission. */
 export const readElfDynamicEntry = (
   bytes: Uint8Array,
   bits: 32 | 64,
   littleEndian: boolean,
 ) => {
-  const width = elfDynamicEntryWidth(bits);
-  if (bytes.byteLength < width)
-    return err({
-      kind: "malformed" as const,
-      message: "ELF dynamic entry is truncated",
+  const requiredBytes = elfDynamicEntryWidth(bits);
+  if (bytes.byteLength < requiredBytes)
+    return truncatedElfRecord("ELF dynamic entry is truncated", {
+      availableBytes: bytes.byteLength,
+      requiredBytes,
     });
   const reader = dynamicReader(bytes, littleEndian);
   return ok(readDynamicWords(reader, 0, bits));
@@ -110,14 +108,9 @@ type DynamicTableFailure<E> =
     }
   | { readonly kind: "visitor"; readonly error: E };
 
-/**
- * Walk an admitted dynamic-table byte span in order. All offsets are relative
- * to the span. DT_NULL closes the table and its value has no meaning. Report
- * incomplete trailing bytes independently of the terminator. Only tags the
- * caller consumes as singletons are tracked, so ignored extensions and
- * repeated DT_NEEDED do not enlarge the reader's retained state.
- */
-export const walkElfDynamicTable = <E>(
+const DYNAMIC_TABLE_CHECKPOINT_ROWS = 4096;
+
+export function* walkElfDynamicTableSteps<E>(
   bytes: Uint8Array,
   {
     bits,
@@ -125,20 +118,27 @@ export const walkElfDynamicTable = <E>(
   }: { readonly bits: 32 | 64; readonly littleEndian: boolean },
   singletonTags: ReadonlySet<bigint>,
   visit: (row: DynamicRow) => Result<void, E> | void,
-): Result<
-  {
-    readonly terminatorOffset: number | null;
-    readonly trailingBytes: number;
-  },
-  DynamicTableFailure<E>
-> => {
+): Generator<
+  undefined,
+  Result<
+    {
+      readonly terminatorOffset: number | null;
+      readonly trailingBytes: number;
+    },
+    DynamicTableFailure<E>
+  >,
+  void
+> {
   const { width, completeBytes, trailingBytes } = elfDynamicTableGeometry(
     bytes.byteLength,
     bits,
   );
   const reader = dynamicReader(bytes, littleEndian);
   const firstOffsets = new Map<bigint, number>();
+  let row = 0;
   for (let offset = 0; offset < completeBytes; offset += width) {
+    if (row > 0 && row % DYNAMIC_TABLE_CHECKPOINT_ROWS === 0) yield;
+    row += 1;
     const { tag, value } = readDynamicWords(reader, offset, bits);
     if (tag === 0n) return ok({ terminatorOffset: offset, trailingBytes });
     const singleton = singletonTags.has(tag);
@@ -153,4 +153,22 @@ export const walkElfDynamicTable = <E>(
       return err({ kind: "visitor", error: visited.error });
   }
   return ok({ terminatorOffset: null, trailingBytes });
+}
+
+export const walkElfDynamicTable = <E>(
+  bytes: Uint8Array,
+  options: { readonly bits: 32 | 64; readonly littleEndian: boolean },
+  singletonTags: ReadonlySet<bigint>,
+  visit: (row: DynamicRow) => Result<void, E> | void,
+): Result<
+  {
+    readonly terminatorOffset: number | null;
+    readonly trailingBytes: number;
+  },
+  DynamicTableFailure<E>
+> => {
+  const steps = walkElfDynamicTableSteps(bytes, options, singletonTags, visit);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

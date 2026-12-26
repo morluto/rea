@@ -76,7 +76,6 @@ const request = <Name extends keyof typeof rows>(name: Name) =>
       ),
   });
 
-/** Pages retain producer order and original indices within the parent Evidence. */
 export const nativeLoadImageViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -161,7 +160,6 @@ export const nativeLoadImageSummarySchema = z.strictObject({
 type Row = z.output<(typeof rows)[keyof typeof rows]>;
 type PageRequest = z.output<typeof nativeLoadImageViewRequestSchema>;
 
-/** Exact source indices need no inventory scan or persistent lookup index. */
 const selectRows = (
   source: readonly (Row | string)[],
   view: PageRequest,
@@ -194,7 +192,6 @@ const selectRows = (
   );
 };
 
-/** Query the owner's parsed observations without reopening the target. */
 export const projectNativeLoadImageView = createReportProjector(
   nativeLoadImageSchema,
   ["summary", "native-load-image"],

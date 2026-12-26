@@ -107,8 +107,6 @@ it("matches the host path module for absolute local paths", () => {
 });
 
 it("keeps the Windows absolute-path pattern valid in every client mode", () => {
-  // Annex B and `u` accept an unescaped `/` inside a class; `v` does not, and a
-  // client that compiles advertised patterns rejects the complete tools request.
   for (const flags of ["", "u", "v"])
     expect(
       () => new RegExp(windowsAbsolutePathPattern.source, flags),

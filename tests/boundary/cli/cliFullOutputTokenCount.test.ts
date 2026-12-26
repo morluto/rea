@@ -49,6 +49,4 @@ describe("full-output token counts", () => {
       );
     },
   );
-
-  // The public CLI replay also covers bare counts for these formats.
 });

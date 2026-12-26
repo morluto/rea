@@ -8,7 +8,6 @@ export const writeMachoName = (
   bytes.write(name, offset, Math.min(name.length, 16), "latin1");
 };
 
-/** A thin Mach-O image with one segment and one section per payload. */
 export const machoSectionCarrier = (
   blobs: readonly Buffer[],
   options: {

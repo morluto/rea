@@ -101,7 +101,6 @@ it.each(["moved-partial", "exact", "candidate"] as const)(
 );
 
 it("aligns equal partial source sites while keeping target identity unknown across binding context changes", () => {
-  // Different source digests can hide changed bindings even when this call site stays fixed.
   const result = compare(
     endpoint({ sha: "a".repeat(64), partial: true }),
     endpoint({ sha: "b".repeat(64), partial: true }),

@@ -1,9 +1,7 @@
 import { LC } from "./machoLoadCommandCodes.js";
 
-/** Device platform encoded by a legacy LC_VERSION_MIN_* command. */
 export type MachoVersionMinPlatform = 1 | 2 | 3 | 4;
 
-/** loader.h LC_VERSION_MIN_* command codes and their device platforms. */
 const MACHO_VERSION_MIN_PLATFORMS: ReadonlyMap<
   number,
   MachoVersionMinPlatform
@@ -14,10 +12,6 @@ const MACHO_VERSION_MIN_PLATFORMS: ReadonlyMap<
   [LC.VERSION_MIN_WATCHOS, 4],
 ]);
 
-/**
- * Legacy minimum-version commands contain exactly the four words in
- * `version_min_command`. Keep framing separate from the CPU-dependent platform.
- */
 export const classifyMachoVersionMinCommand = (
   command: number,
   size: number,

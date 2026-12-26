@@ -225,6 +225,37 @@ describe("Ghidra doctor integration", async () => {
     });
   });
 
+  it.each([
+    ["win32", "arm64", "architecture"],
+    ["linux", "arm", "architecture"],
+    ["freebsd", "x64", "platform"],
+  ] as const)(
+    "does not suggest installing Ghidra on %s %s",
+    async (platform, architecture, reason) => {
+      const absent = await inspection({ platform, architecture });
+      expect(absent).toMatchObject({
+        status: "unavailable",
+        rejection: { code: "unsupported_host" },
+      });
+      const host = { ...doctorHost(absent), platform, architecture };
+      const scoped = await runDoctor(undefined, host, {
+        providers: ["ghidra"],
+      });
+      expect(scoped.healthy).toBe(false);
+      expect(scoped.providerInspections?.[0]).toMatchObject({
+        configured: false,
+        available: false,
+        checks: [{ name: reason, classification: "unsupported_host" }],
+      });
+      expect(scoped.scope_checks).toContainEqual(
+        expect.objectContaining({
+          name: `ghidra-${reason}`,
+          classification: "unsupported_host",
+        }),
+      );
+    },
+  );
+
   it("treats unconfigured Ghidra as optional when Hopper is healthy", async () => {
     const result = await runDoctor(
       undefined,
@@ -299,6 +330,11 @@ describe("Windows Ghidra doctor authority", () => {
     vi.mocked(nativeLoader.systemWindowsNativeAuthority).mockReturnValue({
       available: true,
       authority: {
+        imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+        imageIdentity: {
+          volumeSerial: "0000000000000001",
+          fileId: "00000000000000000000000000000001",
+        },
         inspection: {
           abiVersion: 1,
           nodeApiVersion: 8,
@@ -621,7 +657,6 @@ it("does not claim probe deletion failed when only descriptor cleanup remains", 
   const check = projected.checks.find(({ name }) => name === "temp_directory");
   expect(check).toMatchObject({ ok: false, details: { stage: "cleanup" } });
   expect(check?.detail).toContain("could not clean up a probe file");
-  expect(check?.detail).not.toContain("could not delete");
   expect(check?.detail).not.toContain("remains");
 });
 

@@ -1,12 +1,8 @@
-// Controlled producer oracle, not real-application/provider evidence. Stage
-// this file beside a minimal Electron module and the actual unmodified hook.
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
 if (process.argv[2]) await import(pathToFileURL(process.argv[2]));
-// Match the hook's CommonJS module identity. Electron's ESM bare-module
-// resolver can select its builtin even when run as Node with a staged fixture.
 const { ipcMain } = createRequire(import.meta.url)("electron");
 if (globalThis.__reaElectronActiveSnapshot?.().hook_error !== false)
   throw new Error("The canonical hook must be installed without errors");

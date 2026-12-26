@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { dirname, join, win32 } from "node:path";
 
 const require = createRequire(import.meta.url);
 const sourceWindowsProcess = new URL(
@@ -6,7 +7,6 @@ const sourceWindowsProcess = new URL(
   import.meta.url,
 ).href;
 
-/** Load the source owner without requiring a generated dist tree. */
 export async function loadWindowsOwnedProcessClass() {
   const { importVerifierSource } = await import("./verifier-source-loader.mjs");
   const source = await importVerifierSource(
@@ -16,13 +16,6 @@ export async function loadWindowsOwnedProcessClass() {
   return source.WindowsOwnedProcess;
 }
 
-/**
- * Start an owned Windows command while preserving cross-spawn's shim rules.
- *
- * `verbatimArguments` preserves a caller-supplied command line exactly, for a
- * pre-quoted `cmd /s /c` invocation that cross-spawn does not recognise as a
- * shim (so it does not set the flag itself).
- */
 export function createWindowsOwnedCommand(options) {
   const {
     WindowsOwnedProcess,
@@ -34,9 +27,9 @@ export function createWindowsOwnedCommand(options) {
     verbatimArguments,
     stdin,
   } = options;
-  // This pinned private parser is cross-spawn's own resolution and cmd-shim
-  // boundary. Keep its compatibility coupling here instead of copying its rules.
-  const parse = require("cross-spawn/lib/parse");
+  const { parse } = require(
+    join(dirname(require.resolve("cross-spawn")), "parse.js"),
+  );
   const parsed = parse(command, arguments_, { cwd, env: environment });
   if (
     typeof parsed !== "object" ||
@@ -52,20 +45,28 @@ export function createWindowsOwnedCommand(options) {
     throw new TypeError(
       "cross-spawn returned an unsupported Windows command shape",
     );
-  // cross-spawn keeps the user's spelling in `command` for a resolved .exe
-  // (for example bare `node`), while `file` is the PATH-resolved executable.
-  // The native boundary intentionally requires an absolute application path.
+  const verbatim = parsed.options.windowsVerbatimArguments === true;
+  if (
+    !verbatim &&
+    typeof parsed.executableFile !== "string" &&
+    !win32.isAbsolute(parsed.command)
+  )
+    throw Object.assign(new Error(`spawn ${parsed.command} ENOENT`), {
+      code: "ENOENT",
+      syscall: `spawn ${parsed.command}`,
+      path: parsed.command,
+      spawnargs: parsed.args,
+    });
   const executable =
-    parsed.command === command && typeof parsed.file === "string"
-      ? parsed.file
-      : parsed.command;
+    verbatim || typeof parsed.executableFile !== "string"
+      ? parsed.command
+      : parsed.executableFile;
   return new WindowsOwnedProcess(
     executable,
     parsed.args,
     cwd,
     environment,
-    verbatimArguments === true ||
-      parsed.options.windowsVerbatimArguments === true,
+    verbatimArguments === true || verbatim,
     {
       protocolStdin: stdin === "pipe",
       ...(authority === undefined ? {} : { authority }),
@@ -73,7 +74,6 @@ export function createWindowsOwnedCommand(options) {
   );
 }
 
-/** Own a native command until its exact Job Object close event. */
 export function superviseWindowsOwnedProcess(
   child,
   { retryIntervalMs = 1_000, onCleanupDiagnostic = () => {} } = {},
@@ -129,8 +129,6 @@ export function superviseWindowsOwnedProcess(
 
   function scheduleRetry() {
     if (jobClosed || retryTimer !== undefined) return;
-    // Keep this timer referenced: until Job Object close, it is the supervisor's
-    // live ownership observer even after IPC disconnect or stdin EOF.
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
       requestCleanup();

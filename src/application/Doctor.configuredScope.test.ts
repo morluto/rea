@@ -2,6 +2,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { inspectNativeAnalysisConfiguration } from "../config/parseConfig.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
@@ -20,7 +21,6 @@ import {
   type DoctorHost,
 } from "./Doctor.js";
 
-/** One registered client per state. */
 const registration = (
   client: string,
   state: "aligned" | "stale" | "missing",
@@ -128,8 +128,146 @@ const suggestedScope = {
 };
 
 describe("doctor configured scope", () => {
+  it.each([
+    [{ REA_IDA_MCP_CONFIG: "relative.json" }, ["ghidra"]],
+    [{ REA_GHIDRA_PROGRAM_NAME: "unpaired" }, ["ida"]],
+    [{ REA_GHIDRA_STARTUP_TIMEOUT_MS: "invalid" }, ["ida"]],
+    [{ REA_GHIDRA_CANCEL_GRACE_MS: "99" }, ["ida"]],
+    [{ REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS: "49" }, ["ghidra", "ida"]],
+    [
+      {
+        REA_GHIDRA_CHECKPOINT_DIR: "/checkpoints",
+        REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS: "49",
+      },
+      ["ida"],
+    ],
+    [
+      {
+        REA_GHIDRA_CHECKPOINT_DIR: "/checkpoints",
+        REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS: "50",
+        REA_GHIDRA_CANCEL_GRACE_MS: "100",
+        REA_IDA_MCP_CONFIG: "relative.json",
+      },
+      ["ghidra"],
+    ],
+    [{ REA_HOPPER_STARTUP_TIMEOUT_MS: "invalid" }, ["ghidra", "ida"]],
+    [{ REA_REGEX_MATCHING_DEADLINE_MS: "bad" }, ["ghidra", "ida"]],
+    [
+      {
+        REA_IDA_MCP_CONFIG: "relative.json",
+        REA_GHIDRA_PROGRAM_NAME: "unpaired",
+      },
+      [],
+    ],
+  ] as const)(
+    "keeps unaffected providers visible after a configuration refusal in %o",
+    async (environment, expected) => {
+      const system = host({
+        executable: async () => false,
+        nativeConfiguration: inspectNativeAnalysisConfiguration(environment),
+        providerInspections: async () => [
+          ghidra(true),
+          {
+            ...unconfigured("ida"),
+            configured: true,
+            available: true,
+            checks: [],
+          },
+          unconfigured("kuna"),
+        ],
+      });
+      const result = await runDoctor(undefined, system, {
+        providers: ["ghidra"],
+      });
+      expect(result.native_analysis).toMatchObject({
+        status: expected.length ? "available" : "unavailable",
+        available_providers: expected,
+        blocking_checks: [],
+      });
+      expect(
+        result.checks.some(
+          (check) =>
+            !check.ok &&
+            (check.name.startsWith("runtime-configuration:") ||
+              check.name === "hopper-startup-timeout"),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("distinguishes a healthy Windows Android setup from native analysis", async () => {
+    const android = {
+      ...unconfigured("jadx"),
+      configured: true,
+      available: true,
+      checks: [],
+    };
+    const report = await runDoctor(
+      undefined,
+      host({
+        platform: "win32",
+        architecture: "x64",
+        executable: async () => false,
+        providerInspections: async () => [
+          android,
+          unconfigured("ghidra"),
+          unconfigured("ida"),
+          unconfigured("kuna"),
+        ],
+      }),
+    );
+    expect(report).toMatchObject({
+      healthy: true,
+      environment_healthy: true,
+      availableProviders: ["jadx"],
+      native_analysis: {
+        status: "unavailable",
+        available_providers: [],
+        unknown_providers: [],
+        target_support: "not_checked",
+      },
+    });
+  });
+
+  it("preserves missing or inconclusive checks without promoting a failed native provider", async () => {
+    const report = await runDoctor(
+      undefined,
+      host({
+        executable: async () => false,
+        providerInspections: async () => [
+          { ...ghidra(false), available: true },
+          {
+            ...unconfigured("ida"),
+            available: null,
+            configured: null,
+            checks: [],
+          },
+        ],
+      }),
+      { providers: ["ghidra"] },
+    );
+    expect(report).toMatchObject({
+      healthy: false,
+      availableProviders: [],
+      native_analysis: {
+        status: "unknown",
+        available_providers: [],
+        unknown_providers: ["ida", "kuna"],
+        target_support: "not_checked",
+      },
+    });
+  });
   it("reports the configured workflow and its command beside an unhealthy audit", async () => {
     const audit = await runDoctor(undefined, workstation(true));
+    expect(audit).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: ["hopper", "ghidra"],
+        blocking_checks: [],
+        unknown_providers: [],
+        target_support: "not_checked",
+      },
+    });
     expect(audit.healthy).toBe(false);
     expect(audit.environment_healthy).toBe(false);
     expect(audit.configured_scope).toEqual({
@@ -195,8 +333,6 @@ describe("doctor configured scope", () => {
 describe("doctor configured scope facts", () => {
   it("judges providers from the selected client's facts, as its command does", async () => {
     const selected: (readonly string[])[] = [];
-    // Ghidra is configured only through the client's registration, which a
-    // single selected client supplies; the terminal audit does not see it.
     const clientHost = (): DoctorHost =>
       host({
         clientRegistrations: () =>
@@ -226,8 +362,6 @@ describe("doctor configured scope facts", () => {
       ...workstation(true),
       installedSkillIdentity: (clients) => {
         selected.push(clients);
-        // A leftover copy outside the configured clients is stale; the audit
-        // reads every root and sees it, the cursor-scoped read does not.
         const stale = { version: "stale", toolCount: 0, canonical: false };
         if (clients === undefined) return Promise.resolve(stale);
         return Promise.resolve(cursorCopy === "stale" ? stale : alignedSkill);
@@ -515,24 +649,19 @@ describe("doctor configured scope edge cases", () => {
   });
 
   it.each([
-    // POSIX quoting of a whole attached argument.
     [
       "darwin",
       "/Applications/My App's.app",
       "'--target=/Applications/My App'\\''s.app'",
     ],
-    // PowerShell quoting: doubled single quotes, and a comma is array syntax.
     [
       "win32",
       "C:\\Program Files\\My App's.exe",
       "'--target=C:\\Program Files\\My App''s.exe'",
     ],
     ["win32", "a,b.exe", "'--target=a,b.exe'"],
-    // Attached, a leading `@` no longer starts the token.
     ["win32", "@sample.exe", "--target=@sample.exe"],
     ["linux", "@sample.exe", "--target=@sample.exe"],
-    // Flag-shaped paths stay the option's value: the CLI strips only an
-    // exact `--json`, and PowerShell's stop-parsing token is only a bare `--%`.
     ["darwin", "--json", "--target=--json"],
     ["win32", "--%", "--target=--%"],
   ] as const)(

@@ -5,14 +5,12 @@ import type { BrowserScenarioEvent } from "./browserScenarioCaptureValues.js";
 type ResponseEvent = Extract<BrowserScenarioEvent, { kind: "response" }>;
 type ContentEvent = Extract<BrowserScenarioEvent, { kind: "network-content" }>;
 
-/** Shared event identity lookups; projections retain their own ambiguity policy. */
 export interface BrowserScenarioTransactionIndex {
   readonly requestCounts: ReadonlyMap<string, number>;
   readonly responses: ReadonlyMap<string, readonly ResponseEvent[]>;
   readonly contents: ReadonlyMap<number, readonly ContentEvent[]>;
 }
 
-/** Index the captured transaction and source-event identities without interpreting content. */
 export const indexBrowserScenarioTransactions = (
   events: readonly BrowserScenarioEvent[],
 ): BrowserScenarioTransactionIndex => {

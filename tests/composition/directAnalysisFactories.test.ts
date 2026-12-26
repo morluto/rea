@@ -85,10 +85,8 @@ const recordingFactories = (
   };
 };
 
-/** Schema-valid read_bytes input so lifecycle tests reach the session. */
 const admittedReadBytes = { address: "0x1000" } as const;
 
-/** Schema-valid inputs for the ordinary native session route. */
 const admittedNativeSessionInput = {
   observe_native_ui: { pid: 123, window_id: 456 },
   capture_native_ui_scenario: {

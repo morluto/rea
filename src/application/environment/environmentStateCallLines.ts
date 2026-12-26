@@ -22,7 +22,6 @@ import type {
 } from "./environmentSource.js";
 import { environmentToolArguments } from "./environmentTools.js";
 
-/** A call's path segments: template literals and supplied values, or undefined when a path argument is missing. */
 export const callSegments = (
   tool: EnvironmentManifestTool,
   args: ReplayArguments,
@@ -30,7 +29,6 @@ export const callSegments = (
   const names = environmentToolArguments(tool).path;
   const params = new Map(tool.params.map((param) => [param.index, param]));
   const segments: SuppliedSegment[] = [];
-  // Use the collection's path parser so repeated separators remain meaningful.
   for (const [index, text] of segmentsOf(tool.path_template).entries()) {
     const param = params.get(index);
     if (param === undefined) {
@@ -44,7 +42,6 @@ export const callSegments = (
   return segments;
 };
 
-/** The checked recorded line a list or document call names exactly, chosen among them as replay chooses; later or filtered recordings never qualify. */
 export const checkedLine = (
   source: EnvironmentSource,
   tool: EnvironmentManifestTool,
@@ -67,7 +64,6 @@ export const checkedLine = (
   });
 };
 
-/** A call's query arguments by parameter name. */
 export const callQuery = (
   tool: EnvironmentManifestTool,
   args: ReplayArguments,
@@ -81,7 +77,6 @@ export const callQuery = (
     ),
   );
 
-/** Choose a checked line from the named collection, preferring a paging-only line for unfiltered calls. */
 export const fallbackListLine = (
   source: EnvironmentSource,
   tool: EnvironmentManifestTool,

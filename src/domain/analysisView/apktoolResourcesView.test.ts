@@ -102,3 +102,80 @@ it.each([false, true])(
     });
   },
 );
+
+it("summarizes requested resource IDs and pages rows bound to the retained APK", () => {
+  const sha256 = "b".repeat(64);
+  const evidenceId = "ev_" + sha256;
+  const target = { path: "/fixture.apk", bytes: 512, sha256 };
+  const entries = [
+    { type: "color", name: "accent", id: "0x7f010000" },
+    { type: "string", name: "title", id: "0x7f020000" },
+  ];
+  const report: ApktoolDecodeResult = {
+    client: {
+      command: "/usr/bin/apktool",
+      command_source: "path",
+      apktool_version: "3.0.3",
+    },
+    target,
+    metadata: {
+      version_name: null,
+      version_code: null,
+      min_sdk_version: null,
+      target_sdk_version: null,
+      package_name: null,
+    },
+    manifest: null,
+    strings: [],
+    locale: null,
+    locales: [],
+    resource_ids: {
+      source_path: "res/values/public.xml",
+      status: "present",
+      coverage: "partial",
+      unparsed_count: 1,
+      entries,
+    },
+    decoded_file_count: 1,
+    coverage: "partial",
+  };
+  const parent = {
+    evidenceId,
+    operation: "decode_android_resources",
+    predicateType: "fixture",
+    normalizedResult: report,
+    artifact: target,
+    limitations: [],
+  } as const;
+  const summary = projectAnalysisView(parent, { kind: "summary" });
+  expect(summary).toMatchObject({
+    ok: true,
+    value: {
+      summary: { resource_ids: { returned_count: 2, coverage: "partial" } },
+    },
+  });
+  expect(summary.ok && summary.value).not.toHaveProperty(
+    "summary.resource_ids.entries",
+  );
+  const page = (offset: number) =>
+    projectAnalysisView(parent, {
+      kind: "android-resources",
+      facet: "resource_ids",
+      offset,
+      limit: 1,
+    });
+  expect(page(0)).toMatchObject({
+    ok: true,
+    value: {
+      artifact: { path: target.path, sha256 },
+      parent_evidence_id: evidenceId,
+      items: [entries[0]],
+      coverage: { next_offset: 1 },
+      table: { status: "present", coverage: "partial" },
+    },
+  });
+  expect(page(1)).toMatchObject({
+    ok: true,
+    value: { items: [entries[1]], coverage: { next_offset: null } },
+  });
+});

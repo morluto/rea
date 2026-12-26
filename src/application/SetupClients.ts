@@ -57,7 +57,6 @@ export const failedConfigurationMessage = (
   }
 };
 
-/** Configure every detected agent and report the first failed transaction. */
 export const configureDetectedClients = async (options: {
   readonly host: SetupHost;
   readonly detectedClients: readonly SetupClient[];

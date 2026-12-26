@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { childHomeEnvironment } from "../../support/cli/childHome.js";
 import type { TestCli } from "../../support/cli/cliFixture.js";
 
-/** Run setup, doctor or uninstall against one test-owned home. */
 export const setupCliInHome =
   (cli: TestCli, home: string, config?: "claude" | "xdg" | "claude-and-xdg") =>
   (arguments_: readonly string[]) =>

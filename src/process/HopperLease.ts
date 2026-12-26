@@ -9,16 +9,11 @@ import {
   type LeaseFailureFactory,
 } from "./OwnedLease.js";
 
-/** Shared private parent of Hopper lease sockets; it outlives individual sessions. */
 export const HOPPER_TARGET_LEASE_DIRECTORY = join(
   "/tmp",
   `rea-hopper-${process.getuid?.() ?? 0}`,
 );
 
-/**
- * Reserve one Hopper lease identity in the shared lease directory. The caller
- * supplies the failure its own layer reports.
- */
 export const acquireHopperLease = (input: {
   readonly identity: Readonly<Record<string, unknown>>;
   readonly runId: string;
@@ -34,7 +29,6 @@ export const acquireHopperLease = (input: {
     resources: input.resources,
   });
 
-/** Serialize approved publication/repair of one canonical signed-package entry. */
 export const acquireHopperReleaseCacheLease = async (input: {
   readonly cacheDirectory: string;
   readonly launcherSha256: string;
@@ -53,7 +47,6 @@ export const acquireHopperReleaseCacheLease = async (input: {
     },
   });
 
-/** What a Hopper lease failure means for the caller, by its kind. */
 export const hopperLeaseMessage = (failure: LeaseFailure): string => {
   switch (failure.kind) {
     case "directory_create":

@@ -1,3 +1,4 @@
+import { isSafeNonNegativeInteger as isSafeNonNegativeInt } from "../domain/safeNonNegativeInteger.js";
 import type { FridaMessage } from "frida";
 
 import type { FridaRemoteConnection } from "../ports/frida/FridaInstrumentationPort.js";
@@ -149,9 +150,6 @@ const scanBoundedJsonBody = (
   }
   return { cursor, bytes };
 };
-
-const isSafeNonNegativeInt = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 const assignTextField = (
   target: Record<string, JsonValue>,

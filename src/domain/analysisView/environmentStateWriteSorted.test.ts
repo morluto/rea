@@ -6,7 +6,6 @@ import { sortableFields } from "./environmentStateWriteSorted.js";
 
 const VIEW = { tool: "get_books", fields: ["id", "tags"] };
 
-/** Books whose `tags` hold these values, as the initial state does. */
 const books = (...values: JsonValue[]): StateEntity[] =>
   values.map((tags, index) => ({
     type: "/api/books",
@@ -22,6 +21,36 @@ describe("array fields a view could list sorted", () => {
     expect(
       sortableFields(VIEW, books(["alpha", "beta"], null, ["gamma"])),
     ).toEqual(["tags"]);
+  });
+
+  it("uses the first projection per entity, falling back only for absent keys", () => {
+    const [first, second] = books(["z", "a"], ["a", "b"]);
+    const common = {
+      fallback: ["a", "b"],
+      hidden: ["a", "b"],
+      other: ["a", "b"],
+    };
+    const view = {
+      ...VIEW,
+      fields: ["other", "hidden", "tags", "fallback", "id"],
+    };
+    const entities = [
+      {
+        ...first!,
+        fields: { ...first!.fields, ...common },
+        view_fields: [
+          { tool: "list_books", fields: { other: ["z", "a"] } },
+          { tool: VIEW.tool, fields: { tags: ["a", "z"], hidden: null } },
+          { tool: VIEW.tool, fields: { tags: ["z", "a"] } },
+        ],
+      },
+      { ...second!, fields: { ...second!.fields, other: ["z", "a"] } },
+    ];
+    expect(sortableFields(view, entities)).toEqual(["tags", "fallback"]);
+    expect(sortableFields({ ...view, tool: "list_books" }, entities)).toEqual([
+      "hidden",
+      "fallback",
+    ]);
   });
 
   it.each([

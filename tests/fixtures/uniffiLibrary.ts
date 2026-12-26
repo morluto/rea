@@ -1,6 +1,5 @@
 import { peExportImage } from "./binaryDiagnostics/nativeExports.js";
 
-/** `mov eax, imm32; ret` and `mov ax, imm16; ret`, as UniFFI's constant functions compile. */
 export const x86Return32 = (value: number): Buffer => {
   const bytes = Buffer.of(0xb8, 0, 0, 0, 0, 0xc3);
   bytes.writeUInt32LE(value, 1);
@@ -12,14 +11,9 @@ export const x86Return16 = (value: number): Buffer => {
   return bytes;
 };
 
-/** Function bodies go in unused header space, which maps to the same file offsets. */
 const BODY_RVA = 0x240;
 const BODY_BYTES = 16;
 
-/**
- * A PE32+ library whose named exports point at their own 16-byte bodies.
- * Names are sorted, as a PE name table must be.
- */
 export const uniffiLibraryImage = (
   rows: readonly { readonly name: string; readonly bytes?: Buffer }[],
 ): Buffer => {
@@ -40,7 +34,6 @@ export const uniffiLibraryImage = (
   return image;
 };
 
-/** A small engine: one object with a constructor and a method, and one function. */
 export const engineLibrary = (): Buffer =>
   uniffiLibraryImage([
     { name: "ffi_engine_uniffi_contract_version", bytes: x86Return32(26) },

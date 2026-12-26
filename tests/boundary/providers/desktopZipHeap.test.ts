@@ -31,7 +31,6 @@ console.log(JSON.stringify({ listed: read.value.entries.length, count: read.valu
 `,
     );
 
-    // zip.js parsing every record needed between 48 and 64 MiB here; the bounded directory reads in 24 MiB.
     const output = execFileSync(
       process.execPath,
       [

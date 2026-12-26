@@ -1,6 +1,5 @@
 import { crc32, zstdCompressSync } from "node:zlib";
 
-/** A valid independent raw-block frame; its window is unrelated to its tiny output. */
 export const zstandardWindowFrameFixture = (windowDescriptor: number) => {
   const content = Buffer.from("REA independent frame control\n");
   const compressed = Buffer.from(
@@ -11,7 +10,6 @@ export const zstandardWindowFrameFixture = (windowDescriptor: number) => {
   return { content, compressed };
 };
 
-/** One non-Zip64 member, independently framed from the PKWARE APPNOTE records. */
 export const zstandardZipFixture = (
   content: Buffer,
   options: {
@@ -31,7 +29,7 @@ export const zstandardZipFixture = (
   local.writeUInt32LE(0x04034b50, 0);
   local.writeUInt16LE(63, 4);
   local.writeUInt16LE(method, 8);
-  local.writeUInt16LE(0x5021, 12); // 2020-01-01, DOS date.
+  local.writeUInt16LE(0x5021, 12);
   local.writeUInt32LE(checksum, 14);
   local.writeUInt32LE(compressed.length, 18);
   local.writeUInt32LE(declaredSize, 22);
@@ -55,7 +53,6 @@ export const zstandardZipFixture = (
   return Buffer.concat([local, name, compressed, central, name, end]);
 };
 
-/** One required package member that needs an unsupported Zstandard feature. */
 export const zstandardZipRefusalFixture = (
   name: string,
   kind: "window" | "dictionary",
@@ -65,7 +62,6 @@ export const zstandardZipRefusalFixture = (
   );
   if (kind === "window")
     return zstandardZipFixture(content, { name, compressed });
-  // The frame descriptor now announces a one-byte dictionary ID after the window byte.
   compressed[4] = 1;
   return zstandardZipFixture(content, {
     name,

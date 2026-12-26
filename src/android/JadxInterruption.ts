@@ -1,4 +1,5 @@
-/** An Android checkpoint observed interruption; the caller's reason stays opaque. */
+import { isAborted } from "../domain/analysisErrorCore.js";
+
 export class JadxInterruption extends Error {
   constructor(readonly reason: unknown) {
     super("Android operation interrupted", { cause: reason });
@@ -7,5 +8,5 @@ export class JadxInterruption extends Error {
 }
 
 export const throwIfJadxInterrupted = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true) throw new JadxInterruption(signal.reason);
+  if (isAborted(signal)) throw new JadxInterruption(signal.reason);
 };

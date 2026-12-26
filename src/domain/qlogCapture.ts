@@ -16,7 +16,6 @@ const traceLocation = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Exact, source-bound transport facts; coverage never establishes network completeness. */
 export const qlogCaptureFactsSchema = z.strictObject({
   profile: z.literal("aioquic-1.5.0-json-0.3"),
   scope: z.literal("all-recorded-events-before-selection"),

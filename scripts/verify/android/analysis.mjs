@@ -13,7 +13,10 @@ import { verifyAndroidCliCancellation } from "./cli-cancellation.mjs";
 import { verifyAndroidMetadata } from "./metadata.mjs";
 import { verifyAndroidClassSearch } from "./class-search.mjs";
 import { verifyAndroidFailureRecovery } from "./failure-recovery.mjs";
-import { verifyAndroidBridgeCatalog } from "./bridge-catalog.mjs";
+import {
+  verifyAndroidBridgeCatalog,
+  verifyAndroidBridgeEarlyEof,
+} from "./bridge-catalog.mjs";
 import { resolveJadxConfigurationInputs } from "../../../dist/android/JadxConfiguration.js";
 import { HOST_PLATFORM } from "../../../dist/platform/HostPlatform.js";
 import { validateVerifierJadxConfiguration } from "../../lib/jadx-configuration-inspection.mjs";
@@ -72,17 +75,19 @@ await verifyAndroidMetadata({
   environment,
   bridge,
 });
-await verifyAndroidBridgeCatalog({
+const bridgeLaunch = {
   java,
   jar: resolve(jar),
   bridge,
   repository,
   jvmArguments,
-});
+};
+await verifyAndroidBridgeCatalog(bridgeLaunch);
+await verifyAndroidBridgeEarlyEof(bridgeLaunch);
 const tasks = [
   {
     name: "inspect_android_package",
-    args: await completeEvidenceCliArguments(["inspect-android-package", path]),
+    args: ["inspect-android-package", path],
     input: { path },
   },
   {
@@ -92,21 +97,17 @@ const tasks = [
   },
   {
     name: "inspect_android_class",
-    args: await completeEvidenceCliArguments([
-      "inspect-android-class",
-      path,
-      fixture.class_name,
-    ]),
+    args: ["inspect-android-class", path, fixture.class_name],
     input: { path, class_name: fixture.class_name },
   },
   {
     name: "inspect_android_method",
-    args: await completeEvidenceCliArguments([
+    args: [
       "inspect-android-method",
       path,
       fixture.class_name,
       fixture.method_name,
-    ]),
+    ],
     input: {
       path,
       class_name: fixture.class_name,
@@ -133,7 +134,12 @@ const cliResults = new Map();
 for (const task of tasks) {
   const response = await execute(
     process.execPath,
-    [entrypoint, ...task.args, "--format", "json"],
+    [
+      entrypoint,
+      ...(await completeEvidenceCliArguments(task.args)),
+      "--format",
+      "json",
+    ],
     {
       cwd: repository,
       env: environment,
@@ -165,8 +171,6 @@ await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
       evidence.normalized_result,
       cliResults.get(task.name).normalized_result,
     );
-    // Raw observations retain different workspace paths and load durations.
-    // Validate each evidence ID independently; compare portable results/intent.
     assert.deepEqual(evidence.parameters, cliResults.get(task.name).parameters);
     assert.deepEqual(evidence.provider, cliResults.get(task.name).provider);
     assert.deepEqual(
@@ -190,13 +194,15 @@ await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
     process.execPath,
     [
       entrypoint,
-      "trace-android-references",
-      path,
-      overloadedInput.class_name,
-      "--method-name",
-      overloadedInput.method_name,
-      "--overload-index",
-      "0",
+      ...(await completeEvidenceCliArguments([
+        "trace-android-references",
+        path,
+        overloadedInput.class_name,
+        "--method-name",
+        overloadedInput.method_name,
+        "--overload-index",
+        "0",
+      ])),
       "--format",
       "json",
     ],
@@ -236,8 +242,6 @@ assert.equal(packageResult.min_sdk, "26");
 assert.equal(packageResult.target_sdk, "33");
 assert.equal(packageResult.manifest.status, "complete");
 assert.ok(packageResult.manifest.text.includes(fixture.package));
-// Binary manifest contains nested class names with '$'; JADX's ordinary
-// class-aware XML renderer substitutes Java display aliases with dots.
 const nestedActivity =
   "io.appium.android.apis.app.FragmentLayout$DetailsActivity";
 assert.ok(packageResult.manifest.text.includes(nestedActivity));

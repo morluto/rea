@@ -56,10 +56,6 @@ const LABELS: Readonly<Record<MediaAssetFormat, string>> = {
   "vulkan-pipeline-cache": "Vulkan pipeline cache",
 };
 
-/**
- * Declared header facts and regions of a media asset container. Payloads are
- * listed as stored byte ranges and never decoded.
- */
 export class MediaAssetArtifactReader extends PositionalArtifactReader<MediaAssetMetadata> {
   override readonly format: MediaAssetFormat;
 
@@ -86,8 +82,6 @@ export class MediaAssetArtifactReader extends PositionalArtifactReader<MediaAsse
         LAYOUTS[this.format](header, fileSize, read, this.#limits),
       signal,
     );
-    // Every listed region, including the trailing audio and fixed-layout
-    // regions, counts against the same admission as the walks.
     admitMediaAssetRegions(
       layout.regions.length,
       this.#limits,

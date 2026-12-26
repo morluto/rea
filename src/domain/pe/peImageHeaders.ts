@@ -1,7 +1,6 @@
 import { malformedInput } from "../parseFailure.js";
 import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
-/** The bytes violate the PE structure this parser admits. */
 export const peFailure = (message: string): never => {
   throw malformedInput("pe", message);
 };

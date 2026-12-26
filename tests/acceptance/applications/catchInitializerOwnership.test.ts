@@ -6,9 +6,9 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves catch-shadowed initializer mutations in exported Evidence through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves catch-shadowed initializer mutations in exported Evidence",
+  async ({ cli }) => {
     const root = await createTestTempDirectory(
       "rea-catch-initializer-ownership-",
     );
@@ -41,7 +41,7 @@ exports.readOnly = function readOnly() {
 };
 `,
     );
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const [name, status] of [
       ["shadowed", "unknown"],
       ["unshadowed", "unknown"],

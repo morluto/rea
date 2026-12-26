@@ -29,7 +29,6 @@ const context = (
   dialect,
 });
 
-/** A dialect that recognises nothing and reports its phase. */
 const unrecognised = {
   ...context((_outcome, _details, unclassified) =>
     unclassified({ diagnostics: { phase: "worker" } }),

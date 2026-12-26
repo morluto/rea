@@ -625,7 +625,6 @@ describe("static/runtime correlation citation closure", () => {
 const { left: artifactLeft, right: artifactRight } =
   ARTIFACT_COMPARISON_EXAMPLE;
 
-// The root is compared unchanged, so the comparison omits it from changes.
 const unchanged = createEvidence(
   unknownTarget("derived-from-linked-evidence"),
   ARTIFACT_COMPARISON_PROVIDER,
@@ -778,8 +777,6 @@ describe("prepared unreported artifact paths", () => {
     expect(
       result.correlations.items.map(({ static: selected }) => selected.status),
     ).toEqual(["unchanged", "unchanged", "unchanged"]);
-    // One resolution per comparison side, not per mapping: the inventories are
-    // parsed and indexed once and reused by the later mappings.
     expect(lookups).toEqual([
       artifactLeft.evidence_id,
       artifactLeft.evidence_id,

@@ -12,12 +12,10 @@ import {
   type ProcessCaptureCapability,
 } from "../../src/process/capture/ProcessCaptureCapability.js";
 
-/** One named Windows host observation without inferred authority. */
 export type WindowsCapabilityOutcome =
   | { readonly available: true; readonly reason: null }
   | { readonly available: false; readonly reason: string };
 
-/** Injectable host probes used by CI and deterministic unit tests. */
 export interface WindowsCapabilityDependencies {
   readonly platform: NodeJS.Platform;
   readonly architecture: NodeJS.Architecture;
@@ -29,7 +27,6 @@ export interface WindowsCapabilityDependencies {
   nativeCapabilities?(): WindowsNativeCapabilitySet;
 }
 
-/** Machine-readable facts for features that need Windows-specific security. */
 export interface WindowsCapabilityReport {
   readonly platform: NodeJS.Platform;
   readonly architecture: NodeJS.Architecture;
@@ -40,11 +37,9 @@ export interface WindowsCapabilityReport {
     unix_domain_socket: WindowsCapabilityOutcome;
     pty: WindowsCapabilityOutcome;
   }>;
-  /** Security controls that are unavailable until native authority exists. */
   readonly security: WindowsNativeCapabilitySet;
 }
 
-/** Probe named prerequisites without converting missing controls into support. */
 export const probeWindowsCapabilities = async (
   dependencies: WindowsCapabilityDependencies = systemDependencies(),
 ): Promise<WindowsCapabilityReport> => {
@@ -91,7 +86,6 @@ const systemDependencies = (): WindowsCapabilityDependencies => {
   };
 };
 
-/** Report pathname no-follow support without treating it as Windows authority. */
 export const systemNoFollowOpenCapability = (
   platform: NodeJS.Platform,
   noFollow: number | undefined,

@@ -4,10 +4,8 @@ import {
   type FridaCapturePolicy,
 } from "./fridaCapturePolicy.js";
 
-/** Reserved envelope bytes, independent of the caller's payload allowance. */
 export const MAX_MESSAGE_METADATA_BYTES = 128 * 1024;
 
-/** Why a payload or binary field was shortened. Caller payloads cannot set these. */
 export const FRIDA_OWNED_CAPTURE_LIMITS = [
   "session_bytes",
   "message_type",
@@ -67,10 +65,6 @@ const limitationFor = (
   }
 };
 
-/**
- * Read capture caps from REA-owned observation fields. `payload` is caller
- * data, so flags inside it are not REA dropping bytes.
- */
 const collectOwnedCaps = (
   value: unknown,
   caps: Set<FridaOwnedCaptureLimit>,
@@ -99,7 +93,6 @@ const collectOwnedCaps = (
   }
 };
 
-/** Name only the caps that REA itself recorded while dropping data. */
 export const fridaCaptureLimitations = (result: unknown): readonly string[] => {
   const caps = new Set<FridaOwnedCaptureLimit>();
   const selected =

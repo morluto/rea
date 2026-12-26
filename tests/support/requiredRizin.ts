@@ -1,9 +1,5 @@
 import { execFileSync } from "node:child_process";
 
-// Real-provider Rizin gates skip when no Rizin is on PATH. A lane that installs
-// Rizin sets REA_REQUIRE_RIZIN to the version it installed, such as 0.9.1.
-// Then a missing Rizin, or another version first on PATH, fails the gate
-// instead of letting it pass as a skip.
 export function assertRequiredRizin(
   gate: string,
   binary: string | undefined,

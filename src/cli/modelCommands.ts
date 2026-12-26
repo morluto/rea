@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverCompleteWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** One-shot summaries export the same complete observations used by MCP retained pages. */
 export const registerModelCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -18,7 +17,7 @@ export const registerModelCommands = (
     INSPECT_MODEL_ARTIFACT_CONTRACT,
     {
       description:
-        "Inspect GGUF, safetensors, PyTorch checkpoint or pickle declarations without loading weights or unpickling",
+        "Inspect GGUF, safetensors, safetensors shard indexes, PyTorch checkpoint or pickle declarations without loading weights or unpickling",
       ...pathWithEvidence,
       viewDelivery: {
         invalidJson: "view must be a JSON model page selection",
@@ -28,7 +27,7 @@ export const registerModelCommands = (
         path: { description: "Local model file, detected by content" },
         hash: {
           description:
-            "header reads declarations only; full additionally streams all bytes for SHA-256",
+            "header reads declarations only; full additionally streams all bytes for SHA-256 and checks GGUF padding",
         },
         view: {
           description:

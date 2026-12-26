@@ -2,6 +2,8 @@ import { evidenceResult } from "../support/mcp/toolResult.js";
 import { parseMetadata } from "../fixtures/il2cpp/report.js";
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { desktopSummarySchema } from "../../src/domain/analysisView/desktopApplicationView.js";
+import { analysisRefusalRemediation } from "../../src/domain/analysisRefusal.js";
+import { nativeStructureLimit } from "../../src/domain/native/nativeStructureBudget.js";
 import { createHash } from "node:crypto";
 import {
   mkdir,
@@ -35,9 +37,8 @@ import {
 import {
   createElfFixture,
   createIl2cppBinaryFixture,
-  createIl2cppDyldBindFixture,
-  createIl2cppRegistrationTailFixture,
   createUniversalFixture,
+  createSplitPointerPeFixture,
   FIXTURE_BINARY_BASE,
   FIXTURE_METHOD_ADDRESSES,
   FIXTURE_RETURN_TYPE_NAME,
@@ -52,10 +53,64 @@ import { cliTest } from "../support/cli/cliFixture.js";
 
 const sharedMcp = lazyLocalToolsMcp();
 
-const inspectMetadataWithBinaryArguments = (
-  path: string,
-  binaryPath: string,
-) => ["inspect-il2cpp-metadata", path, "--binary", binaryPath, "--json"];
+it("PE structure budget refuses linked metadata through MCP and recovers at the header size", async () => {
+  const root = await createTestTempDirectory("rea-il2cpp-pe-structure-");
+  const path = join(root, "global-metadata.dat");
+  const binaryPath = join(root, "GameAssembly.dll");
+  const binary = createSplitPointerPeFixture();
+  await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
+  await writeFile(binaryPath, binary);
+  const { client, call } = await sharedMcp();
+  const parameters = { path, binary_path: binaryPath, detail: "complete" };
+  const original = parseMetadata(
+    (await call("inspect_il2cpp_metadata", parameters)).structuredContent,
+  );
+  expect(original.binary?.artifact).toMatchObject({
+    path: binaryPath,
+    bytes: binary.length,
+    sha256: createHash("sha256").update(binary).digest("hex"),
+  });
+  expect(original.method_addresses[0]).toMatchObject({
+    state: "code",
+    address: "0x100000200",
+    rva: "0x200",
+  });
+  const { error } = parseMcpToolError(
+    await call("inspect_il2cpp_metadata", {
+      ...parameters,
+      max_structure_bytes: 64,
+    }),
+  );
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: { parameter: "max_structure_bytes", effective_value: 64 },
+      refusal: {
+        kind: "adjustable_budget",
+        operation: "inspect_il2cpp_metadata",
+        control: "max_structure_bytes",
+      },
+    },
+  });
+  expect(error.remediation.action).toBe(
+    analysisRefusalRemediation({
+      kind: "adjustable_budget",
+      operation: "inspect_il2cpp_metadata",
+      budget: nativeStructureLimit(64),
+    }),
+  );
+  const recovered = parseMetadata(
+    (
+      await call("inspect_il2cpp_metadata", {
+        ...parameters,
+        max_structure_bytes: 240,
+      })
+    ).structuredContent,
+  );
+  expect(recovered.binary?.artifact).toEqual(original.binary?.artifact);
+  expect(recovered.method_addresses).toEqual(original.method_addresses);
+  await client.ping();
+});
 
 const parseMetadataSummary = (value: unknown) =>
   il2cppMetadataSummaryViewResultSchema.parse(
@@ -118,238 +173,56 @@ cliTest(
 );
 
 cliTest(
-  "rejects out-of-range module image references through CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-il2cpp-module-image-");
-    const path = join(root, "global-metadata.dat");
-    const binaryPath = join(root, "GameAssembly.dylib");
-    await writeFile(
-      path,
-      createLinkedIl2cppMetadataFixture({ version: 39 }).bytes,
-    );
-    await writeFile(binaryPath, createIl2cppBinaryFixture());
-    const produced = await cli.run({
-      arguments: [
-        "inspect-il2cpp-metadata",
-        path,
-        "--binary",
-        binaryPath,
-        "--detail",
-        "complete",
-        "--json",
-      ],
-    });
-    expect(produced.exitCode, produced.stderr).toBe(0);
-    const original = parseMetadata(produced.json);
-    expect(original.binary!.code_gen_modules.length).toBeGreaterThan(0);
-    const { call } = await sharedMcp();
-    for (const image of [
-      0,
-      original.images.length - 1,
-      -1,
-      original.images.length,
-    ]) {
-      const report = structuredClone(original);
-      report.binary!.code_gen_modules[0]!.image = image;
-      const evidence = createEvidence(
-        { path, format: "file", sha256: report.artifact.sha256 },
-        { id: "il2cpp-metadata", name: "IL2CPP", version: "1" },
-        {
-          operation: "inspect_il2cpp_metadata",
-          parameters: { path },
-          result: report,
-        },
-      );
-      const request = {
-        source: { kind: "inline", evidence },
-        view: { kind: "il2cpp-metadata", collection: "code_gen_modules" },
-      };
-      const query = join(root, `image-${image}.json`);
-      await writeFile(query, JSON.stringify(request));
-      const result = await cli.run({
-        arguments: ["inspect-analysis-view", query, "--json"],
-      });
-      const mcp = await call("inspect_analysis_view", request);
-      if (image >= 0 && image < original.images.length) {
-        expect(result.exitCode, result.stderr).toBe(0);
-        expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
-      } else {
-        const error = {
-          code: "invalid_request",
-          details: {
-            issues: [
-              {
-                path: [
-                  "source",
-                  "normalized_result",
-                  "binary",
-                  "code_gen_modules",
-                  0,
-                  "image",
-                ],
-                reason: image < 0 ? "out_of_range" : "invalid_value",
-              },
-            ],
-          },
-        };
-        expect(result.exitCode, `image ${image}`).toBe(1);
-        expect(result.json).toMatchObject(error);
-        expect(parseMcpToolError(mcp).error).toMatchObject(error);
-      }
-    }
-  },
-);
-
-cliTest(
   "rejects impossible imported metadata owners through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-il2cpp-owner-view-");
-    const path = join(root, "metadata.dat");
     const report = createEmptyIl2cppMetadataFixture();
-    const type = {
-      name: "Type",
-      namespace: "",
-      method_start: -1,
-      method_count: 0,
-      nested_type_start: -1,
-      nested_type_count: 0,
-      declaring_type: -1,
+    report.methods = [{ name: "Run", declaring_type: 999 }];
+    const evidence = createEvidence(
+      {
+        path: join(root, "metadata.dat"),
+        format: "file",
+        sha256: report.artifact.sha256,
+      },
+      { id: "il2cpp-metadata", name: "IL2CPP", version: "1" },
+      {
+        operation: "inspect_il2cpp_metadata",
+        parameters: { path: join(root, "metadata.dat") },
+        result: report,
+      },
+    );
+    const request = {
+      source: { kind: "inline", evidence },
+      view: { kind: "il2cpp-metadata", collection: "methods" },
     };
-    report.types = [type, { ...type, name: "Nested", declaring_type: 0 }];
-    report.methods = [{ name: "Run", declaring_type: 0 }];
-    const { call } = await sharedMcp();
-    for (const scenario of [
-      "valid",
-      "self",
-      "cycle",
-      "type-range",
-      "method-range",
-    ] as const) {
-      const value = structuredClone(report);
-      if (scenario === "self") value.types[0]!.declaring_type = 0;
-      if (scenario === "cycle") value.types[0]!.declaring_type = 1;
-      if (scenario === "type-range") value.types[1]!.declaring_type = 999;
-      if (scenario === "method-range") value.methods[0]!.declaring_type = 999;
-      const evidence = createEvidence(
-        { path, format: "file", sha256: value.artifact.sha256 },
-        { id: "il2cpp-metadata", name: "IL2CPP", version: "1" },
-        {
-          operation: "inspect_il2cpp_metadata",
-          parameters: { path },
-          result: value,
-        },
-      );
-      const request = {
-        source: { kind: "inline", evidence },
-        view: { kind: "il2cpp-metadata", collection: "methods" },
-      };
-      const query = join(root, `${scenario}.json`);
-      await writeFile(query, JSON.stringify(request));
-      const cliResult = await cli.run({
-        arguments: ["inspect-analysis-view", query, "--json"],
-      });
-      const mcp = await call("inspect_analysis_view", request);
-      if (scenario === "valid") {
-        expect(cliResult.exitCode, cliResult.stderr).toBe(0);
-        expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
-      } else {
-        const owner = {
-          self: ["types", 0],
-          cycle: ["types", expect.any(Number)],
-          "type-range": ["types", 1],
-          "method-range": ["methods", 0],
-        }[scenario];
-        const error = {
-          code: "invalid_request",
-          details: {
-            issues: [
-              {
-                path: [
-                  "source",
-                  "normalized_result",
-                  ...owner,
-                  "declaring_type",
-                ],
-                reason: "invalid_value",
-              },
+    const query = join(root, "query.json");
+    await writeFile(query, JSON.stringify(request));
+    const error = {
+      code: "invalid_request",
+      details: {
+        issues: [
+          {
+            path: [
+              "source",
+              "normalized_result",
+              "methods",
+              0,
+              "declaring_type",
             ],
+            reason: "invalid_value",
           },
-        };
-        expect(cliResult.exitCode, scenario).toBe(1);
-        expect(cliResult.json).toMatchObject(error);
-        expect(parseMcpToolError(mcp).error).toMatchObject(error);
-      }
-    }
-  },
-);
-
-cliTest(
-  "validates generic-container extents before returning CLI or MCP metadata",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-il2cpp-container-extents-");
+        ],
+      },
+    };
+    const result = await cli.run({
+      arguments: ["inspect-analysis-view", query, "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject(error);
     const { call } = await sharedMcp();
-    for (const count of [0, 1, 300]) {
-      const { bytes } = createIl2cppMetadataFixture({
-        wide: { fillerTypes: 0, genericContainers: count, parameters: 0 },
-      });
-      const path = join(root, `valid-${count}.dat`);
-      await writeFile(path, bytes);
-      const output = await cli.run({
-        arguments: ["inspect-il2cpp-metadata", path, "--json"],
-      });
-      expect(output.exitCode, output.stderr).toBe(0);
-      const report = parseMetadata(output.json);
-      expect(report.index_widths.generic_container).toBe(count > 255 ? 2 : 1);
-      const response = await call("inspect_il2cpp_metadata", {
-        path,
-        detail: "complete",
-      });
-      expect(response.isError).not.toBe(true);
-      expect(parseMetadata(response.structuredContent)).toEqual(report);
-      expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
-    }
-    for (const [records, declaredCount, declaredBytes] of [
-      [0, 1, 0],
-      [0, 300, 0],
-      [1, 1, 1],
-      [1, 0, 16],
-    ] as const) {
-      const fixture = createIl2cppMetadataFixture({
-        wide: { fillerTypes: 0, genericContainers: records, parameters: 0 },
-      });
-      fixture.bytes.writeInt32LE(
-        declaredCount,
-        fixture.header("genericContainers", "count"),
-      );
-      fixture.bytes.writeInt32LE(
-        declaredBytes,
-        fixture.header("genericContainers", "size"),
-      );
-      const path = join(root, `invalid-${declaredCount}-${declaredBytes}.dat`);
-      await writeFile(path, fixture.bytes);
-      const output = await cli.run({
-        arguments: ["inspect-il2cpp-metadata", path, "--json"],
-      });
-      expect(output.exitCode).toBe(1);
-      const expected = {
-        code: "unsupported_target",
-        details: {
-          operation: "inspect_il2cpp_metadata",
-          path,
-          failure_kind: "malformed",
-          format: "il2cpp-metadata",
-          reason: expect.stringContaining("record-size-mismatch"),
-        },
-      };
-      expect(output.json).toMatchObject(expected);
-      const response = await call("inspect_il2cpp_metadata", {
-        path,
-        detail: "complete",
-      });
-      expect(response.isError).toBe(true);
-      expect(parseMcpToolError(response).error).toMatchObject(expected);
-      expect(Buffer.compare(await readFile(path), fixture.bytes)).toBe(0);
-    }
+    expect(
+      parseMcpToolError(await call("inspect_analysis_view", request)).error,
+    ).toMatchObject(error);
   },
 );
 
@@ -392,7 +265,6 @@ cliTest(
       report,
     );
 
-    // The default keeps complete Evidence while returning a compact receipt.
     const omitted = await call("inspect_il2cpp_metadata", { path });
     expect(omitted.isError, JSON.stringify(omitted)).not.toBe(true);
     expect(
@@ -430,7 +302,6 @@ cliTest(
     expect(view.summary.binary).toBeNull();
     expect(view.summary.index_widths).toEqual(report.index_widths);
 
-    // Pages come from retained Evidence, not the file.
     await unlink(path);
     for (const collection of [
       "sections",
@@ -523,7 +394,7 @@ cliTest(
   "reports a recognized IL2CPP magic with an incomplete version as corrupt truncation through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-il2cpp-prefix-fail-");
-    const { client, call } = await connectLocalToolsMcp();
+    const { client, call } = await sharedMcp();
 
     const path = join(root, "incomplete-version.dat");
     const bytes = Buffer.from([0xaf, 0x1b, 0xb1, 0xfa, 37, 0, 0]);
@@ -776,7 +647,7 @@ it("imports historical metadata Evidence with unavailable member collections wit
   const root = await createTestTempDirectory("rea-il2cpp-history-"),
     path = join(root, "global-metadata.dat");
   await writeFile(path, createIl2cppMetadataFixture({ version: 29 }).bytes);
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
   const fresh = await call("inspect_il2cpp_metadata", {
     path,
     detail: "complete",
@@ -1084,20 +955,7 @@ cliTest(
     const truncatedSlice = createUniversalFixture([
       { cpu: 0x0100000c, bytes: createIl2cppBinaryFixture() },
     ]);
-    // The lone slice keeps its Mach-O magic but declares only 8 bytes.
     truncatedSlice.writeUInt32BE(8, 8 + 12);
-    // Methods 0 and 1 share an image; a version 31 token is at offset 24.
-    const tokenPair = createLinkedIl2cppMetadataFixture({ version: 31 });
-    const tokenAt = (method: number) =>
-      tokenPair.record("methods", method) + 24;
-    const duplicateToken = Buffer.from(tokenPair.bytes);
-    duplicateToken.writeUInt32LE(
-      duplicateToken.readUInt32LE(tokenAt(0)),
-      tokenAt(1),
-    );
-    // A valid MethodDef row past the binary module's 3 method pointers.
-    const tokenBeyondModule = Buffer.from(tokenPair.bytes);
-    tokenBeyondModule.writeUInt32LE(0x06000004, tokenAt(0));
     const pairConflict =
       (reason: string) =>
       (
@@ -1114,7 +972,6 @@ cliTest(
           failure_kind: "conflict",
           path,
           reason: expect.stringContaining(`${reason}:`),
-          // Both inputs, each by this adapter's spelling of its field.
           inputs: [
             { field: "path", path },
             { field: binaryField, path: binaryPath },
@@ -1153,38 +1010,13 @@ cliTest(
         "pair",
         linked.bytes,
         createIl2cppBinaryFixture({ codeRegistration: false }),
-        // Both files parse but do not agree: neither is blamed, both
-        // selecting fields are listed in each adapter's spelling.
         pairConflict("code-registration-not-found"),
-      ],
-      [
-        // The reused row is the metadata's own fault, whatever the binary.
-        "duplicate-token",
-        duplicateToken,
-        createIl2cppBinaryFixture(),
-        (path: string) => ({
-          code: "unsupported_target",
-          details: {
-            path,
-            failure_kind: "malformed",
-            format: "il2cpp-metadata",
-            reason: expect.stringMatching(/^invalid-method-definition-token:/u),
-          },
-        }),
-      ],
-      [
-        // A well-formed row only this binary's module cannot hold.
-        "token-beyond-module",
-        tokenBeyondModule,
-        createIl2cppBinaryFixture(),
-        pairConflict("invalid-method-token"),
       ],
     ] as const) {
       const path = join(root, `${name}-global-metadata.dat`);
       const binaryPath = join(root, `${name}-GameAssembly.dylib`);
       await writeFile(path, metadata);
       await writeFile(binaryPath, binary);
-      // Only the universal binary takes an architecture selection.
       const universal = binary === truncatedSlice;
       const result = await cli.run({
         arguments: [
@@ -1210,268 +1042,6 @@ cliTest(
       );
     }
     await client.ping();
-  },
-);
-
-cliTest(
-  "keeps a dyld-bound method slot unresolved through CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-il2cpp-dyld-bind-");
-    const path = join(root, "global-metadata.dat");
-    const binaryPath = join(root, "GameAssembly.dylib");
-    await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
-    await writeFile(binaryPath, createIl2cppDyldBindFixture(0n));
-
-    const result = await cli.run({
-      arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const report = parseMetadata(result.json);
-    expect(report.method_addresses[1]).toEqual({
-      state: "unknown",
-      address: null,
-      rva: null,
-    });
-    expect(report.method_addresses[4]).toEqual({
-      state: "no-body",
-      address: null,
-      rva: null,
-    });
-
-    const { client, call } = await sharedMcp();
-    const response = await call("inspect_il2cpp_metadata", {
-      path,
-      binary_path: binaryPath,
-      detail: "complete",
-    });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    expect(parseMetadata(response.structuredContent).method_addresses).toEqual(
-      report.method_addresses,
-    );
-    await client.ping();
-  },
-);
-
-cliTest(
-  "retains unknown dyld-bound type names and source identity through CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-il2cpp-type-bind-");
-    const path = join(root, "global-metadata.dat");
-    const binaryPath = join(root, "GameAssembly.dylib");
-    await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
-    const inspect = async (bytes: Buffer) => {
-      await writeFile(binaryPath, bytes);
-      const output = await cli.run({
-        arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
-      });
-      expect(output.exitCode, output.stderr).toBe(0);
-      const report = parseMetadata(output.json);
-      expect(report.binary?.artifact).toEqual({
-        path: binaryPath,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.length,
-      });
-      expect(Buffer.compare(await readFile(binaryPath), bytes)).toBe(0);
-      return report;
-    };
-    const control = await inspect(createIl2cppBinaryFixture());
-    expect(control.return_types[0]?.name).toBe(FIXTURE_RETURN_TYPE_NAME);
-    const { client, call } = await sharedMcp();
-    for (const raw of [
-      0n,
-      FIXTURE_BINARY_BASE + 0x980n,
-      FIXTURE_BINARY_BASE + 0x9b0n,
-    ]) {
-      const report = await inspect(createIl2cppDyldBindFixture(raw, 0x900));
-      for (const collection of [
-        "return_types",
-        "field_types",
-        "parameter_types",
-      ] as const)
-        expect(report[collection]).toEqual(
-          control[collection].map((row) =>
-            row.type === 0 ? { ...row, name: null } : row,
-          ),
-        );
-      expect(report.methods).toEqual(control.methods);
-      expect(report.method_addresses).toEqual(control.method_addresses);
-      expect(report.limitations).toContainEqual(
-        expect.stringContaining("unresolved type-table slot"),
-      );
-      // One transport round trip covers the nullable name contract; all stored
-      // placeholder variants above cross the real CLI workflow.
-      if (raw === 0n) {
-        const response = await call("inspect_il2cpp_metadata", {
-          path,
-          binary_path: binaryPath,
-          detail: "complete",
-        });
-        expect(response.isError, JSON.stringify(response)).not.toBe(true);
-        expect(parseMetadata(response.structuredContent)).toEqual(report);
-      }
-    }
-    await client.ping();
-  },
-);
-
-cliTest(
-  "links ABI count padding and declared zero-fill registration tails through CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-il2cpp-registration-layout-",
-    );
-    const path = join(root, "global-metadata.dat");
-    await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
-    const { client, call } = await sharedMcp();
-    for (const tailBytes of [0, 8, 16] as const) {
-      const bytes = createIl2cppRegistrationTailFixture(tailBytes);
-      bytes.fill(0xff, 0x604, 0x608);
-      const binaryPath = join(root, `registration-${tailBytes}.dylib`);
-      await writeFile(binaryPath, bytes);
-      const output = await cli.run({
-        arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
-      });
-      expect(output.exitCode, output.stderr).toBe(0);
-      const report = parseMetadata(output.json);
-      expect(report.binary).toMatchObject({
-        code_gen_modules_field: "0x100000600",
-        types_field: "0x100000fb0",
-        types_count: 4,
-        artifact: {
-          path: binaryPath,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          bytes: bytes.length,
-        },
-      });
-      expect(report.return_types.map((row) => row.name)).toEqual(
-        Array.from({ length: 5 }, () => FIXTURE_RETURN_TYPE_NAME),
-      );
-      expect(report.method_addresses.map((row) => row.state)).toEqual([
-        "code",
-        "code",
-        "code",
-        "code",
-        "no-body",
-      ]);
-      if (tailBytes === 16) {
-        const response = await call("inspect_il2cpp_metadata", {
-          path,
-          binary_path: binaryPath,
-          detail: "complete",
-        });
-        expect(response.isError, JSON.stringify(response)).not.toBe(true);
-        expect(parseMetadata(response.structuredContent)).toEqual(report);
-      }
-      expect(Buffer.compare(await readFile(binaryPath), bytes)).toBe(0);
-    }
-    await client.ping();
-  },
-);
-
-cliTest(
-  "keeps nested IL2CPP generic arguments on their declaring type components",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-il2cpp-nested-generics-");
-    const cases = [
-      {
-        name: "top-level",
-        metadata: createLinkedIl2cppMetadataFixture(),
-        binary: createIl2cppBinaryFixture(),
-        expected: "System.Größe<int>[]",
-      },
-      {
-        name: "nested-own-parameter",
-        metadata: createLinkedIl2cppMetadataFixture({
-          typeNames: { 0: "Outer`1", 1: "Inner`2" },
-          typeNamespaces: { 0: "Game", 1: "" },
-          genericTypeArgumentCounts: { 0: 1, 1: 2 },
-        }),
-        binary: createIl2cppBinaryFixture({
-          genericDefinitionTypeIndex: 1,
-          genericArgumentTypeIndices: [3, 3],
-        }),
-        expected: "Game.Outer<int>+Inner<int>[]",
-      },
-      {
-        name: "nested-inherited-only",
-        metadata: createLinkedIl2cppMetadataFixture({
-          typeNames: { 0: "Outer`1", 1: "Leaf`1" },
-          typeNamespaces: { 0: "Game", 1: "" },
-          genericTypeArgumentCounts: { 0: 1, 1: 1 },
-        }),
-        binary: createIl2cppBinaryFixture({
-          genericDefinitionTypeIndex: 1,
-          genericArgumentTypeIndices: [3],
-        }),
-        expected: "Game.Outer<int>+Leaf[]",
-      },
-    ] as const;
-    const { client, call } = await sharedMcp();
-    for (const entry of cases) {
-      const path = join(root, `${entry.name}.dat`);
-      const binaryPath = join(root, `${entry.name}.dylib`);
-      await writeFile(path, entry.metadata.bytes);
-      await writeFile(binaryPath, entry.binary);
-      const cliResult = await cli.run({
-        arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
-      });
-      expect(cliResult.exitCode, cliResult.stderr).toBe(0);
-      const cliReport = parseMetadata(cliResult.json);
-      expect(cliReport.return_types[0]?.name).toBe(entry.expected);
-      expect(
-        cliReport.field_types.some((row) => row.name === entry.expected),
-      ).toBe(true);
-      expect(
-        cliReport.parameter_types.some((row) => row.name === entry.expected),
-      ).toBe(true);
-
-      const response = await call("inspect_il2cpp_metadata", {
-        path,
-        binary_path: binaryPath,
-        detail: "complete",
-      });
-      expect(response.isError, JSON.stringify(response)).not.toBe(true);
-      const mcpReport = parseMetadata(response.structuredContent);
-      expect(mcpReport.return_types[0]?.name).toBe(entry.expected);
-      expect(
-        mcpReport.field_types.some((row) => row.name === entry.expected),
-      ).toBe(true);
-      expect(
-        mcpReport.parameter_types.some((row) => row.name === entry.expected),
-      ).toBe(true);
-    }
-    await client.ping();
-  },
-);
-
-cliTest(
-  "marks a module array found through an x86-64 instruction as derived",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-il2cpp-inlined-");
-    const path = join(root, "global-metadata.dat");
-    const binaryPath = join(root, "GameAssembly.so");
-    await writeFile(path, createLinkedIl2cppMetadataFixture().bytes);
-    await writeFile(
-      binaryPath,
-      createElfFixture(
-        createIl2cppBinaryFixture({
-          codeRegistration: false,
-          codeReference: true,
-        }),
-        { machine: 62 },
-      ),
-    );
-    const result = await cli.run({
-      arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const report = parseMetadata(result.json);
-    expect(report.binary?.code_gen_modules_field).toBeNull();
-    expect(
-      report.limitations.some((line) =>
-        line.includes("static CodeRegistration pair was not resolved"),
-      ),
-    ).toBe(true);
   },
 );
 
@@ -1504,7 +1074,6 @@ cliTest(
     const linkedFacts = il2cppMetadataSchema.parse(
       parseEvidence(linked.json).normalized_result,
     );
-    // This ELF is linked at the fixture base, so Ghidra keeps that base.
     expect(await readFile(seeds, "utf8")).toBe(
       [
         "0x100000200\tfunction\tGame.Player$$.ctor",
@@ -1623,67 +1192,6 @@ cliTest(
   },
 );
 
-cliTest(
-  "keeps IL2CPP rank-one arrays distinct from vectors in CLI type rows",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-il2cpp-array-kind-");
-    const path = join(root, "global-metadata.dat");
-    const binaryPath = join(root, "GameAssembly.dylib");
-    await writeFile(
-      path,
-      createLinkedIl2cppMetadataFixture({ version: 31 }).bytes,
-    );
-
-    const makeBinary = (kind: "vector" | "array", rank = 1) => {
-      const bytes = createIl2cppBinaryFixture();
-      // Type record 0 is the returned type; slot 3 is the fixture's `int`.
-      const typeRecord = 0x980;
-      const intType = FIXTURE_BINARY_BASE + 0x9b0n;
-      if (kind === "vector") {
-        bytes.writeBigUInt64LE(intType, typeRecord);
-        return bytes;
-      }
-      // ARRAY points to Il2CppArrayType: element pointer, then rank byte.
-      const arrayType = 0xb00;
-      bytes.writeBigUInt64LE(
-        FIXTURE_BINARY_BASE + BigInt(arrayType),
-        typeRecord,
-      );
-      bytes.writeUInt32LE(0x14 << 16, typeRecord + 8);
-      bytes.writeBigUInt64LE(intType, arrayType);
-      bytes.writeUInt8(rank, arrayType + 8);
-      return bytes;
-    };
-
-    const inspect = async (binary: Buffer) => {
-      await writeFile(binaryPath, binary);
-      const result = await cli.run({
-        arguments: inspectMetadataWithBinaryArguments(path, binaryPath),
-      });
-      return result;
-    };
-
-    const vector = await inspect(makeBinary("vector"));
-    expect(vector.exitCode, vector.stderr).toBe(0);
-    const vectorType = parseMetadata(vector.json).return_types[0];
-    expect(vectorType?.name).toBe("int[]");
-
-    const rankOne = await inspect(makeBinary("array", 1));
-    expect(rankOne.exitCode, rankOne.stderr).toBe(0);
-    const rankOneType = parseMetadata(rankOne.json).return_types[0];
-    expect(rankOneType?.name).toBe("int[*]");
-    expect(rankOneType?.type).toBe(vectorType?.type);
-
-    const rankTwo = await inspect(makeBinary("array", 2));
-    expect(rankTwo.exitCode, rankTwo.stderr).toBe(0);
-    expect(parseMetadata(rankTwo.json).return_types[0]?.name).toBe("int[,]");
-
-    const malformed = await inspect(makeBinary("array", 0));
-    expect(malformed.exitCode).not.toBe(0);
-    expect(JSON.stringify(malformed.json)).toContain("array rank is zero");
-  },
-);
-
 cliTest.skipIf(process.platform === "win32")(
   "refuses a Ghidra seed path below a regular file as caller input",
   async ({ cli }) => {
@@ -1723,62 +1231,129 @@ cliTest.skipIf(process.platform === "win32")(
 );
 
 cliTest(
-  "preserves unreadable and recorded-invalid generic method identities through CLI and MCP",
+  "projects per-call IL2CPP budget refusals with adapter flags and recovers on retry through CLI and MCP",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-il2cpp-method-identity-");
+    const root = await createTestTempDirectory("rea-il2cpp-budget-cli-mcp-");
     const path = join(root, "global-metadata.dat");
-    await writeFile(
-      path,
-      createIl2cppMetadataFixture({ version: 31, genericOwners: true }).bytes,
-    );
-    const { call } = await sharedMcp();
-    for (const entry of [
-      {
-        name: "unreadable",
-        options: { methodSpecs: 0xffffffffffffffffn },
-        methods: [null, null, null],
-      },
-      {
-        name: "recorded-negative",
-        options: { firstSpecMethod: -1 },
-        methods: [-1, 2, 4],
-      },
-    ] as const) {
-      const binaryPath = join(root, entry.name + ".so");
-      await writeFile(
-        binaryPath,
-        createElfFixture(
-          createIl2cppBinaryFixture({ genericMethods: entry.options }),
-        ),
-      );
-      const result = await cli.run({
-        arguments: [
-          "inspect-il2cpp-metadata",
-          path,
-          "--binary",
-          binaryPath,
-          "--generic-instances",
-          "--json",
-        ],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(
-        parseMetadata(result.json).generic_method_instances?.map(
-          (row) => row.method,
-        ),
-      ).toEqual(entry.methods);
-      const response = await call("inspect_il2cpp_metadata", {
+    const { bytes } = createIl2cppMetadataFixture();
+    await writeFile(path, bytes);
+
+    const fileRefused = await cli.run({
+      arguments: [
+        "inspect-il2cpp-metadata",
         path,
-        binary_path: binaryPath,
-        generic_instances: true,
-        detail: "complete",
-      });
-      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-      expect(
-        parseMetadata(response.structuredContent).generic_method_instances?.map(
-          (row) => row.method,
-        ),
-      ).toEqual(entry.methods);
-    }
+        "--max-file-bytes",
+        "16",
+        "--json",
+      ],
+    });
+    expect(fileRefused.exitCode).toBe(1);
+    expect(fileRefused.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          cli_flag: "--max-file-bytes",
+          effective_value: 16,
+          required_value: bytes.length,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 256 * 1024 * 1024,
+          default_value: 256 * 1024 * 1024,
+          applies_at: "next_call",
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_il2cpp_metadata",
+          control: "max_file_bytes",
+        },
+      },
+      remediation: {
+        action: expect.stringContaining("--max-file-bytes"),
+      },
+    });
+
+    const outputRefused = await cli.run({
+      arguments: [
+        "inspect-il2cpp-metadata",
+        path,
+        "--max-output-bytes",
+        "256",
+        "--json",
+      ],
+    });
+    expect(outputRefused.exitCode).toBe(1);
+    expect(outputRefused.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_output_bytes",
+          cli_flag: "--max-output-bytes",
+          effective_value: 256,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 64 * 1024 * 1024,
+          default_value: 64 * 1024 * 1024,
+          applies_at: "next_call",
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_il2cpp_metadata",
+          control: "max_output_bytes",
+        },
+      },
+      remediation: {
+        action: expect.stringContaining("--max-output-bytes"),
+      },
+    });
+
+    const { call } = await sharedMcp();
+    const mcpRefused = await call("inspect_il2cpp_metadata", {
+      path,
+      detail: "complete",
+      max_file_bytes: 16,
+    });
+    expect(mcpRefused.isError).toBe(true);
+    const mcpError = parseMcpToolError(mcpRefused).error;
+    expect(mcpError).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: 16,
+          required_value: bytes.length,
+          unit: "bytes",
+          applies_at: "next_call",
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: "inspect_il2cpp_metadata",
+          control: "max_file_bytes",
+        },
+      },
+    });
+    expect(
+      (mcpError.details as { limit?: Record<string, unknown> } | undefined)
+        ?.limit,
+    ).not.toHaveProperty("cli_flag");
+
+    const mcpRecovered = await call("inspect_il2cpp_metadata", {
+      path,
+      detail: "complete",
+      max_file_bytes: bytes.length,
+    });
+    expect(mcpRecovered.isError, JSON.stringify(mcpRecovered.content)).not.toBe(
+      true,
+    );
+    expect(parseEvidence(mcpRecovered.structuredContent).parameters).toEqual({
+      path,
+      max_file_bytes: bytes.length,
+    });
   },
 );

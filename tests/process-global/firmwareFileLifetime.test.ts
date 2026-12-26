@@ -61,8 +61,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     },
   };
 });
-// Only host/tool admission and producer execution are simulated. File IO,
-// normalization, provider finalization and cleanup ownership remain production code.
 vi.mock("../../src/firmware/FirmwareCommand.js", async (importOriginal) => {
   const original =
     await importOriginal<
@@ -84,6 +82,22 @@ vi.mock("../../src/firmware/FirmwareCommand.js", async (importOriginal) => {
     runFirmwareCommand: async (
       context: Parameters<typeof original.runFirmwareCommand>[0],
     ) => {
+      if (context.limiterProbe === true) {
+        const { basename } = await import("node:path");
+        const text =
+          context.args[0] === "--version"
+            ? `${basename(context.command)} from util-linux 2.40\n`
+            : " --as\n --fsize\n --cpu\n --core\n";
+        return {
+          stdout: { text, bytes: Buffer.byteLength(text), truncated: false },
+          stderr: { text: "", bytes: 0, truncated: false },
+          exit_code: 0,
+          signal: null,
+          command: context.command,
+          args: context.args,
+          resource_limiter: context.limiter,
+        };
+      }
       const version = context.args[0] === "--version";
       if (!version) {
         const report = context.args[context.args.indexOf("--log") + 1];
@@ -136,7 +150,6 @@ import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.j
 import { firmwareRequestSchema } from "../../src/domain/firmware/firmwareAnalysis.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
-/** Classify a raw firmware failure the way the firmware producers do. */
 const firmwareFailure = (
   cause: unknown,
   context: Parameters<typeof firmwareFailureDialect>[0],
@@ -472,7 +485,6 @@ it.each(["descriptor-first", "workspace-first"])(
     const root = await createTestTempDirectory("rea-firmware-mixed-owner-");
     const path = join(root, "input.bin");
     await writeFile(path, "firmware bytes");
-    // Keep the retained descriptor outside the workspace so either owner can release first.
     fault.selected = path;
     let workspaceBlocked = true;
     let workspacePath = "";
@@ -485,7 +497,9 @@ it.each(["descriptor-first", "workspace-first"])(
         await close.call(this);
       },
     );
-    const provider = new FirmwareProvider({});
+    const provider = new FirmwareProvider({
+      REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+    });
     providers.push(provider);
     const result = await provider.execute({
       operation: "inspect_firmware_regions",
@@ -560,7 +574,9 @@ it("retains completed firmware observation when cancellation arrives during work
       await close.call(this);
     },
   );
-  const provider = new FirmwareProvider({});
+  const provider = new FirmwareProvider({
+    REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+  });
   providers.push(provider);
   const result = await provider.execute(
     { operation: "inspect_firmware_regions", input: { path } },
@@ -629,7 +645,9 @@ it.each([false, true])(
         await close.call(this);
       },
     );
-    const provider = new FirmwareProvider({});
+    const provider = new FirmwareProvider({
+      REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+    });
     providers.push(provider);
     const result = await provider.execute({
       operation: "inspect_firmware_regions",
@@ -793,7 +811,6 @@ it("preserves primitive cancellation before publication commit and rolls back th
   await fixture.context.files.close();
 });
 
-// This fixture cancels from the directory fsync that Windows intentionally skips.
 it.skipIf(process.platform === "win32").each(["caller", "deadline"])(
   "preserves %s cancellation during directory sync plus failed close and rollback",
   async (kind) => {
@@ -1044,7 +1061,9 @@ it("shares one workspace cleanup attempt across concurrent shutdown callers", as
       await close.call(this);
     },
   );
-  const provider = new FirmwareProvider({});
+  const provider = new FirmwareProvider({
+    REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+  });
   providers.push(provider);
   const result = await provider.execute({
     operation: "inspect_firmware_regions",

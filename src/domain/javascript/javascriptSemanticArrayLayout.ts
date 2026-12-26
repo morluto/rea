@@ -10,7 +10,6 @@ import {
 import type { JavaScriptSemanticPropertySelection } from "./javascriptSemanticPropertyPaths.js";
 import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
 
-/** Shared intrinsic reached through a native array iterator's prototype. */
 export const semanticArrayIteratorPrototypePath = [
   "array-iterator-prototype",
 ] as const;
@@ -82,7 +81,6 @@ const denseInlineSlots = (
   return slots;
 };
 
-/** Source slots in destination order, with unresolved spread positions explicit. */
 export function* semanticArrayLiteralLayout(
   root: t.ArrayExpression,
   state?: JavaScriptSemanticAnalysisState,
@@ -106,7 +104,6 @@ export function* semanticArrayLiteralLayout(
   }
 }
 
-/** Find where a literal element's identity is stored, including inline copies. */
 export const semanticArrayLiteralElementOwner = (
   element: t.Node,
   array: t.ArrayExpression,
@@ -152,7 +149,6 @@ export const semanticArrayLiteralElementOwner = (
   return undefined;
 };
 
-/** A complete index for consumers that need repeated lookups in one query. */
 export const semanticArrayLiteralSlots = (
   root: t.ArrayExpression,
   state: JavaScriptSemanticAnalysisState,

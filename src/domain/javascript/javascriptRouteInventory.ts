@@ -269,6 +269,7 @@ export interface JavaScriptRouteInventoryInput {
   readonly status: z.infer<typeof sourceStatus>;
   readonly reason: string | null;
   readonly facts: JavaScriptRouteSourceFacts | null;
+  readonly route_enumeration_partial?: boolean;
 }
 const hash = (value: JsonValue): string =>
   digestCanonicalValue(value, "JavaScript route fact");
@@ -325,7 +326,6 @@ const INVENTORY_LIMITATIONS = [
   "Unbound path strings require a top-level segment supported by structural routes or navigation candidates. Unknown or missing source facts do not establish route absence.",
 ] as const;
 
-/** Join only owned syntax facts and source metadata; never fetch or reinterpret source text. */
 export function* buildJavaScriptRouteInventorySteps(
   inputs: readonly JavaScriptRouteInventoryInput[],
   byteBudget = JAVASCRIPT_STATIC_FACT_BYTES,
@@ -343,8 +343,6 @@ export function* buildJavaScriptRouteInventorySteps(
     source: JavaScriptRouteInventorySource;
     metadataPath: string | undefined;
   }[] = [];
-  // Reserve a conservative envelope before admitting rows. It covers the four
-  // arrays, digests, fixed limitations and every counter at its widest encoding.
   const headerBytes = jsonValueByteLength({
     inventory_id: `jsri:${"f".repeat(64)}`,
     source_manifest_sha256: "f".repeat(64),
@@ -470,7 +468,11 @@ export function* buildJavaScriptRouteInventorySteps(
       partial = true;
       gap(source, "interpretation", metadata.reason);
     }
-    if (input.status !== "complete" || input.facts === null) {
+    if (
+      input.status !== "complete" ||
+      input.facts === null ||
+      input.route_enumeration_partial === true
+    ) {
       partial = true;
       gap(
         source,
@@ -501,8 +503,6 @@ export function* buildJavaScriptRouteInventorySteps(
   }
   const pathIncludesBase = (path: string, base: string): boolean =>
     path === base || path.startsWith(`${base}/`);
-  // Anchors and constants share application segments even when one source
-  // already includes its inferred deployment base. Output paths stay exact.
   const applicationRoot = (
     path: string,
     source: JavaScriptRouteInventorySource,
@@ -541,8 +541,6 @@ export function* buildJavaScriptRouteInventorySteps(
     origin: JavaScriptRouteOccurrence["origin"],
   ): void => {
     if (capacity !== null) return;
-    // Next module paths are already application-relative. Other source
-    // destinations may include the deployment base themselves.
     const applicationRelative = candidate.mechanism === "next-app-chunk";
     const base = source.base_path?.value;
     const path =

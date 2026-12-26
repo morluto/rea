@@ -52,7 +52,6 @@ it.each(formats)(
         },
       },
     });
-    // Format identity and whether these unresolved declarations are admissible belong to callers.
   },
 );
 
@@ -67,7 +66,8 @@ it.each(formats)(
       ).toEqual({
         ok: false,
         error: {
-          kind: "malformed",
+          kind: "truncated",
+          extent: { availableBytes: observed, requiredBytes: length },
           message: expect.stringContaining("truncated"),
         },
       });

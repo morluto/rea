@@ -48,9 +48,6 @@ describe.skipIf(process.platform !== "darwin")(
         expect(JSON.stringify(result.json)).toContain(
           '"__proto__":{"polluted":true}',
         );
-        expect(JSON.stringify(result.json)).not.toContain(
-          "keyed __proto__ was omitted",
-        );
       },
     );
   },

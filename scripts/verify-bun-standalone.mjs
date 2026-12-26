@@ -17,9 +17,6 @@ const run = (command, args, options = {}) =>
     maxBuffer: 16 * 1024 * 1024,
     ...options,
   });
-// The root holds the compiled target and child temporary files. Release it
-// only after every owned command family has settled.
-// The root is removed only after the owned commands confirm.
 root.releaseAfter(async () => {
   if (commands !== undefined) await commands.close();
 });

@@ -6,7 +6,6 @@ import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { sqliteDatabaseDialect } from "./SqliteDatabaseFailures.js";
 
-/** The abort error Node's signal-aware I/O rejects with for `signal`. */
 const nodeAbortError = (signal: AbortSignal): Promise<unknown> =>
   delay(1, undefined, { signal }).then(
     () => {

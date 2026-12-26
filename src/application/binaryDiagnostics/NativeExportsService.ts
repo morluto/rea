@@ -13,9 +13,7 @@ import { observedFileEvidence } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_native_exports";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class NativeExportsService extends BinaryDiagnosticService<NativeExportsPort> {
-  /** Read one explicitly selected PE or ELF image's export table. */
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

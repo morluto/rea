@@ -75,13 +75,11 @@ it("reports local Ghidra admission through SDK MCP without dispatching or losing
           diagnostics: { failure_kind: "admission" },
         },
         remediation: {
-          action: expect.stringContaining("REA_BRIDGE_MAX_REQUEST_BYTES"),
+          action: expect.stringContaining("update_analysis_settings"),
         },
       },
     });
-    expect(projected.error.remediation?.action).toContain(
-      "only the REA client applies",
-    );
+    expect(projected.error.message).toContain("only the REA client applies");
     expect(
       projected.error.remediation?.action.includes("Restart Hopper or Cutter"),
     ).toBe(false);

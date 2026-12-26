@@ -1,7 +1,6 @@
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import {
   DEFAULT_ISO9660_READER_LIMITS,
   type Iso9660ReaderLimits,
@@ -11,6 +10,7 @@ import type {
   Iso9660EntryMetadata,
   Iso9660Metadata,
 } from "../domain/formatMetadata/androidAndSystemMetadata.js";
+import { imagePathSegment } from "../domain/imagePathSegment.js";
 import type { Result } from "../domain/result.js";
 import {
   admitIso9660Extent,
@@ -30,7 +30,6 @@ import {
   groupIso9660Members,
   iso9660MemberIsAssociated,
   iso9660MemberIsHidden,
-  iso9660PathSegment,
   type Iso9660DataLengthDisagreement,
   type Iso9660Member,
 } from "../domain/iso9660/iso9660Members.js";
@@ -51,18 +50,19 @@ import {
   ArtifactEntryContentUnavailable,
   artifactReaderLimitFailure,
   artifactParseFailure,
-  artifactReadCancelledBy,
   type ArtifactReaderFailure,
 } from "../resources/index.js";
+import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import {
-  createExactArtifactRead,
-  readArtifactFileBytes,
-} from "./ArtifactFileRange.js";
+  PaddingByteCounts,
+  scanArtifactPadding,
+} from "./ArtifactPaddingScan.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
-  decodedArtifactMemberSource,
-  type ArtifactMemberLifecycle,
-  type DecodedMemberReadState,
-} from "./OwnedArtifactStream.js";
+  artifactSegmentSource,
+  type ArtifactSegment,
+} from "./ArtifactSegmentStream.js";
+import type { ArtifactMemberLifecycle } from "./OwnedArtifactStream.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
@@ -73,7 +73,6 @@ type IsoEntry = PositionalArtifactEntry & {
   readonly formatMetadata: Iso9660EntryMetadata;
 };
 
-// Only the stored entry can address its read plan. Inventory copies never carry it.
 const separatedExtents = new WeakMap<IsoEntry, readonly Iso9660Extent[]>();
 
 interface PendingDirectory {
@@ -86,7 +85,6 @@ interface PendingDirectory {
     | "fileUnitSize"
     | "interleaveGapSize"
   >;
-  /** The record that admitted the parent, which `..` must describe. */
   readonly parent: Iso9660DirectoryLink;
   readonly path: string;
   readonly sourcePath: string;
@@ -100,11 +98,34 @@ const layoutLimitation = (
     ? "ISO 9660 interleaved file units are listed but not read; the file's bytes were not established."
     : "ISO 9660 file bytes are assembled from separated extents in directory record order; source_location covers only its first extent.";
 
+const systemAreaLimitations = async (
+  read: ReturnType<typeof createExactArtifactRead>,
+): Promise<readonly string[]> => {
+  const counts = new PaddingByteCounts();
+  await scanArtifactPadding({
+    ranges: [{ offset: 0, length: ISO9660_DESCRIPTOR_OFFSET, counts }],
+    budget: ISO9660_DESCRIPTOR_OFFSET,
+    read,
+  });
+  return counts.firstNonzero === undefined
+    ? []
+    : [
+        `${String(counts.nonzeroBytes)} nonzero byte(s) in the ISO 9660 system area, the first at offset ${String(counts.firstNonzero)}, were not interpreted.`,
+      ];
+};
+
 /**
  * Read an ISO 9660 image offline: the volume descriptor set and the
  * directory tree, Joliet names when present. Files are served as carrier
  * ranges; nothing is mounted or executed.
  */
+async function* segmentsOf(
+  extents: readonly Pick<Iso9660Extent, "dataOffset" | "dataLength">[],
+): AsyncGenerator<ArtifactSegment> {
+  for (const { dataOffset, dataLength } of extents)
+    yield { offset: dataOffset, length: dataLength };
+}
+
 export class Iso9660ArtifactReader extends PositionalArtifactReader<
   Iso9660Metadata,
   IsoEntry
@@ -120,7 +141,6 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
     super(path, "ISO 9660 image", admitted);
   }
 
-  /** Interleaved file units require a different walk from ordered extents. */
   protected override contentRefusal(
     entry: IsoEntry,
   ): ArtifactReaderFailure | undefined {
@@ -143,45 +163,12 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
   ): Readable | undefined {
     const extents = separatedExtents.get(entry);
     if (extents === undefined) return undefined;
-    return decodedArtifactMemberSource(member, (onStateChange) =>
-      this.#readExtents(extents, carrier, member, onStateChange),
+    return artifactSegmentSource(
+      "iso9660",
+      segmentsOf(extents),
+      carrier,
+      member,
     );
-  }
-
-  async *#readExtents(
-    extents: readonly Iso9660Extent[],
-    { handle, initial }: StableRegularFileDescriptor,
-    { signal, cancellationFailure }: ArtifactMemberLifecycle,
-    onStateChange: (state: DecodedMemberReadState) => void,
-  ): AsyncIterable<Buffer> {
-    for (const extent of extents) {
-      const end = extent.dataOffset + extent.dataLength;
-      for (let offset = extent.dataOffset; offset < end;) {
-        const length = Math.min(64 * 1024, end - offset);
-        onStateChange("pending");
-        let chunk: Buffer;
-        try {
-          if (signal.aborted) throw cancellationFailure(signal.reason);
-          chunk = await readArtifactFileBytes(
-            "iso9660",
-            handle,
-            offset,
-            length,
-            initial.size,
-            signal,
-          );
-          onStateChange("idle");
-        } catch (cause: unknown) {
-          onStateChange("failed");
-          if (artifactReadCancelledBy(cause, signal))
-            throw cancellationFailure(signal.reason);
-          throw cause;
-        }
-        if (signal.aborted) throw cancellationFailure(signal.reason);
-        offset += chunk.length;
-        yield chunk;
-      }
-    }
   }
 
   protected override async prepareEntries(
@@ -207,12 +194,17 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
       ),
     );
     const tree = await this.#traverse(read, fileSize, volume, signal);
+    const systemArea = await systemAreaLimitations(read);
     return {
       entries: tree.entries,
       formatMetadata: toMetadata(volume, tree),
       coverage: {
-        status: volume.treeCoverage,
-        limitations: [...volume.limitations, ...tree.limitations],
+        status: systemArea.length > 0 ? "unknown" : volume.treeCoverage,
+        limitations: [
+          ...volume.limitations,
+          ...systemArea,
+          ...tree.limitations,
+        ],
       },
     };
   }
@@ -229,9 +221,9 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
       root.extentLocation,
       fileSize,
       volume.volumeSpaceSize * ISO9660_SECTOR_BYTES,
-      this.expandedBytes,
       this.limits,
     );
+    let suspSkip: number | undefined;
     let records = 0;
     const charge = () => {
       if (++records > this.limits.record_count)
@@ -241,7 +233,6 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
           this.limits.record_count,
         );
     };
-    // Each step examines one record or one sector of padding, listed or not.
     let steps = 0;
     const stack: PendingDirectory[] = [
       {
@@ -282,12 +273,16 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
               `${role} record in directory ${JSON.stringify(directory.path || "/")}`,
             ),
           ),
+        !joliet && directory.depth === 0 ? "primary-root" : suspSkip,
       );
       const used = new Set<string>();
       const children: PendingDirectory[] = [];
       while (true) {
         const next = unwrap(captureParseFailure(() => members.next()));
-        if (next.done) break;
+        if (next.done) {
+          suspSkip = next.value;
+          break;
+        }
         if (++steps % 256 === 0) await setImmediate();
         this.assertOpen(signal);
         const member = next.value;
@@ -295,14 +290,13 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
         const child = tree.add(member, directory, used);
         if (child !== undefined) children.push(child);
       }
-      // Depth-first, with each directory's children in record order.
       for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]!);
     }
+    tree.admitExpansion(this.expandedBytes);
     return tree;
   }
 }
 
-/** Entries and the bounds one traversal has spent. */
 class IsoTree {
   readonly entries: IsoEntry[] = [];
   readonly limitations: string[] = [];
@@ -314,18 +308,13 @@ class IsoTree {
   readonly #limits: Iso9660ReaderLimits;
   readonly #directoryBytes: Budget;
   readonly #pathBytes: Budget;
-  /**
-   * Extents may be shared; every readable file is hashed separately.
-   * Interleaved files are refused before any byte is read, so they are not charged.
-   */
-  readonly #declaredBytes: Budget;
+  readonly #expansion = new StoredArtifactExpansion();
 
   constructor(
     rootExtent: number,
     fileSize: number,
     volumeBytes: number,
-    expandedBytes?: number,
-    limits: Iso9660ReaderLimits = DEFAULT_ISO9660_READER_LIMITS,
+    limits: Iso9660ReaderLimits,
   ) {
     this.#visited = new Set([rootExtent]);
     this.#fileSize = fileSize;
@@ -333,13 +322,15 @@ class IsoTree {
     this.#limits = limits;
     this.#directoryBytes = new Budget(limits.directory_bytes);
     this.#pathBytes = new Budget(limits.path_bytes);
-    this.#declaredBytes = new Budget(
-      expandedBytes ??
-        artifactExpansionBudgetBytes(Math.min(fileSize, volumeBytes)),
+  }
+
+  admitExpansion(expandedBytes: number | undefined): void {
+    this.#expansion.admit(
+      Math.min(this.#fileSize, this.#volumeBytes),
+      expandedBytes,
     );
   }
 
-  /** Admit a directory's extent before its bytes are read. */
   directoryExtent(directory: PendingDirectory): Iso9660Extent {
     const { record } = directory;
     if (iso9660DirectoryIsInterleaved(record))
@@ -354,7 +345,6 @@ class IsoTree {
           },
         ),
       );
-    // The bytes must be able to exist before they are charged as work.
     const extent = extentOf(record);
     this.admitExtent(extent);
     this.#directoryBytes.charge(record.dataLength, () =>
@@ -373,14 +363,13 @@ class IsoTree {
     unwrap(admitIso9660Extent(extent, this.#fileSize, this.#volumeBytes));
   }
 
-  /** List one member; a subdirectory is returned for traversal. */
   add(
     member: Iso9660Member,
     directory: PendingDirectory,
     used: Set<string>,
   ): PendingDirectory | undefined {
     const index = this.entries.length;
-    const { segment, renamed } = iso9660PathSegment(
+    const { segment, renamed } = imagePathSegment(
       member.name,
       index,
       used,
@@ -392,7 +381,6 @@ class IsoTree {
       directory.sourcePath === ""
         ? member.identifier
         : `${directory.sourcePath}/${member.identifier}`;
-    // Charge the expanded spellings before the entry retains them.
     const pathBytes =
       Buffer.byteLength(path, "utf8") + Buffer.byteLength(sourcePath, "utf8");
     this.#pathBytes.charge(pathBytes, () =>
@@ -407,16 +395,8 @@ class IsoTree {
     this.entries.push(entryFor(member, { index, path, sourcePath, renamed }));
     if (!member.directory) {
       this.fileCount += 1;
-      if (member.layout === "interleaved") return undefined;
-      const budget = this.#declaredBytes;
-      budget.charge(member.dataLength, () =>
-        artifactReaderLimitFailure(
-          "artifact_limits.expanded_bytes",
-          budget.maximum,
-          "bytes",
-          budget.used + member.dataLength,
-        ),
-      );
+      if (member.layout !== "interleaved")
+        this.#expansion.add(member.dataLength);
       return undefined;
     }
     this.directoryCount += 1;
@@ -545,6 +525,9 @@ const entryFor = (
       kind: "iso9660-entry",
       index,
       identifier: member.identifier,
+      ...(member.rockRidgeName === undefined
+        ? {}
+        : { rock_ridge_name: member.rockRidgeName }),
       extent_location: first.location,
       extended_attribute_length: first.extendedAttributeLength,
       extent_count: member.extents.length,

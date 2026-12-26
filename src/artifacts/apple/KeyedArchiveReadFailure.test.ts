@@ -22,7 +22,6 @@ import {
 const bundle = async () =>
   (await createKeyedArchiveLeafBundle("rea-keyed-access-denied-")).root;
 
-/** Replace the selected entry's real open with the refusal under test. */
 const refuseSelectedOpen = (refusal: (entry: ArtifactEntry) => Error) => {
   const open = DirectoryArtifactReader.prototype.open;
   return vi
@@ -154,7 +153,6 @@ describe("directory reader entry refusal", () => {
       expect(rejected).toBeInstanceOf(AnalysisAccessDeniedError);
       if (!(rejected instanceof AnalysisAccessDeniedError))
         throw new Error("expected a host access denial");
-      // A denial that left a resource owned must not project as fully cleaned.
       expect(rejected.cleanupIncomplete).toBe(true);
       expect(rejected.cleanupResources).toContain(join(root, selectedPath));
     } finally {

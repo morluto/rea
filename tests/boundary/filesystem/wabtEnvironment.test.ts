@@ -5,8 +5,6 @@ import { WabtArtifactProvider } from "../../../src/wasm/WabtArtifactProvider.js"
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Real subprocesses with WABT-shaped replies establish environment ownership,
-// not the real WABT release's interpretation of these bytes.
 it.skipIf(process.platform === "win32")(
   "keeps one WABT inspection coherent while accepting environment changes on the next call",
   async () => {
@@ -47,7 +45,6 @@ process.stdout.write(process.argv[2] === "--version" ? "1.0.42\\n" : ${JSON.stri
     let runtimeCreations = 0;
     const provider = new WabtArtifactProvider(environment, undefined, () => {
       runtimeCreations += 1;
-      // Selection already succeeded, but version probes have not launched.
       if (runtimeCreations === 2) {
         environment.REA_WABT_BIN_DIRECTORY = join(directory, "unselected");
         environment.REA_TEST_MARKER = "changed-environment";
@@ -76,7 +73,6 @@ process.stdout.write(process.argv[2] === "--version" ? "1.0.42\\n" : ${JSON.stri
       })),
     );
     expect(JSON.stringify(second.value)).not.toContain("selected-environment");
-    // Later calls intentionally observe reconfiguration, not a lifetime freeze.
     const third = await provider.inspect(input);
     expect(third).toMatchObject({
       ok: false,

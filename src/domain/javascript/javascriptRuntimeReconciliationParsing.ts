@@ -30,7 +30,6 @@ export interface ParsedStaticLayer {
   readonly runtimeMappings: readonly RuntimeMapping[];
 }
 
-/** Authenticate and semantically bind one admitted static analysis layer. */
 export const parseStaticLayer = (
   layer: StaticLayerInput,
   evidencePath: readonly (string | number)[],

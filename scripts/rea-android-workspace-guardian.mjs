@@ -8,8 +8,6 @@ if (process.platform !== "win32" || process.argv.length !== 3)
     "Android workspace guardian requires Windows and one parent directory",
   );
 
-// This process owns the native directory handle. Detached process creation
-// keeps it alive when the REA owner is terminated without running JS cleanup.
 const runtime = WindowsPrivateRuntime.create(process.argv[2], "rea-android-");
 const ready = await new Promise((resolve) => {
   process.stdout.once("error", () => resolve(false));
@@ -24,8 +22,6 @@ const ready = await new Promise((resolve) => {
   );
 });
 
-// The owner holds the write end until close/death. A failed readiness pipe
-// also grants cleanup authority, including owner death during startup.
 if (ready) {
   for await (const _ of process.stdin) {
     // No commands are accepted; only EOF grants cleanup authority.
@@ -34,8 +30,6 @@ if (ready) {
   process.stdin.destroy();
 }
 
-// A failed native walk retains the directory identity lease for a later retry.
-// Keep this process alive so a transient sharing violation cannot orphan it.
 for (;;) {
   try {
     await runtime.close();

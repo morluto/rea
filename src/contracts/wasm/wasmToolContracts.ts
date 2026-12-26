@@ -12,12 +12,10 @@ import {
 } from "../analysisDetail.js";
 import { wasmArtifactSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/wasmArtifactSummarySchema.js";
 
-/** Delivery selection does not change the provider input or original Evidence. */
 export const wasmArtifactInspectionInputSchema =
   inspectWasmArtifactInputSchema.extend({
     detail: analysisDetailSchema,
   });
-/** Optional caller-supplied WABT capability with target-free CLI/MCP parity. */
 export const INSPECT_WASM_ARTIFACT_CONTRACT = {
   name: "inspect_wasm_artifact",
   cli: true,
@@ -48,7 +46,6 @@ export const INSPECT_WASM_ARTIFACT_CONTRACT = {
   ],
 } as const satisfies ToolContract;
 
-/** Keep the public catalog in its existing order, using its named contract. */
 export const WASM_TOOL_CONTRACTS = [
   INSPECT_WASM_ARTIFACT_CONTRACT,
   COMPARE_WASM_INTERFACES_CONTRACT,

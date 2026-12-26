@@ -1,4 +1,6 @@
 import type { RequestAnalysisPort } from "../ports/AnalysisProvider.js";
+import type { HostPlatform } from "../platform/HostPlatform.js";
+import type { JvmRequest } from "../domain/jvm/jvmAnalysis.js";
 import type { ApktoolRequest } from "../domain/apktool/apktoolResourceAnalysis.js";
 import type { FlutterRequest } from "../domain/flutter/flutterBuildAnalysis.js";
 import type { PcapRequest } from "../domain/pcap/pcapAnalysis.js";
@@ -30,6 +32,9 @@ import { sigrokHostSupported } from "../signals/SigrokRecordingProvider.js";
 import { wasmArtifactModule } from "./wasm.js";
 import { apkSignatureModule } from "./apkSignature.js";
 import { evmInterfaceModule } from "./evm.js";
+import { createSolidityAbiPayloadService } from "./solidityAbiPayload.js";
+import { createSolidityMetadataBindingService } from "./solidityMetadata.js";
+import { createSoliditySourceMapService } from "./soliditySourceMap.js";
 import {
   evmHostSupported,
   evmLimiterAvailability,
@@ -42,6 +47,7 @@ import { createGoBinaryService } from "./go.js";
 import { createRustBinaryService } from "./rust.js";
 import { createBeamService } from "./erlang.js";
 import { createV8CodeCacheService } from "./v8CodeCache.js";
+import { createJvmDebugMetadataService } from "./jvmDebugMetadata.js";
 import { createMavenGradleMetadataService } from "./mavenGradleMetadata.js";
 import { createModelArtifactService } from "./model.js";
 import { createIl2cppMetadataService } from "./il2cpp.js";
@@ -54,6 +60,7 @@ import { createProtobufDescriptorsService } from "./protobufDescriptors.js";
 import { createManagedFeatureInventoryService } from "./managedFeatureInventory.js";
 import { createDebPackageService } from "./debPackage.js";
 import { createNugetNupkgService } from "./nugetNupkg.js";
+import { createPythonWheelService } from "./pythonWheel.js";
 import { createVsixPackageService } from "./vsixPackage.js";
 import { createOciImageLayoutService } from "./ociImageLayout.js";
 import { createYaraMatchesService } from "./yara.js";
@@ -64,6 +71,11 @@ import { createWebRuntimeService } from "./webRuntime.js";
 import { createJavaScriptRecoveryProvider } from "./javascriptRecovery.js";
 import { wakaruHostSupported } from "../javascript/recovery/WakaruCommand.js";
 import { ArtifactResourceScope } from "../resources/index.js";
+import { inspectOwnedProcessPrerequisites } from "../providers/ownedProcessAvailability.js";
+import {
+  loadProcessCapturePty,
+  processCaptureHostRefusal,
+} from "../process/capture/ProcessCaptureCapability.js";
 import { createReverseEngineeringService } from "./reverseEngineering.js";
 import type {
   ReverseEngineeringService,
@@ -76,6 +88,7 @@ import { createAndroidAnalysisProvider } from "./android.js";
 import { createPcapAnalysisProvider } from "./pcap.js";
 import { createFlutterBuildAnalysisProvider } from "./flutter.js";
 import { createApktoolResourceAnalysisProvider } from "./apktool.js";
+import { createJvmAnalysisProvider } from "./jvm.js";
 import { createJebAnalysisProvider } from "./jeb.js";
 import { createAdbDeviceAnalysisProvider } from "./adb.js";
 import { createFridaInstrumentationProvider } from "./frida.js";
@@ -96,6 +109,7 @@ import { createPeImportsService } from "./binaryDiagnostics/peImports.js";
 import { createNativeExportsService } from "./binaryDiagnostics/nativeExports.js";
 import { createPeResourcesService } from "./binaryDiagnostics/peResources.js";
 import { createUniffiLibraryService } from "./binaryDiagnostics/uniffiLibrary.js";
+import { createWindowsMinidumpService } from "./binaryDiagnostics/windowsMinidump.js";
 import { createWindowsShortcutService } from "./binaryDiagnostics/windowsShortcut.js";
 import { createFirmwareArchitectureCandidatesService } from "./binaryDiagnostics/firmwareArchitectureCandidates.js";
 import { createRecordedCrashService } from "./binaryDiagnostics/recordedCrash.js";
@@ -105,12 +119,14 @@ import { createEspNvsService } from "./binaryDiagnostics/espNvs.js";
 import { createFirmwareMmioService } from "./binaryDiagnostics/firmwareMmio.js";
 import { createFirmwareVectorTableService } from "./binaryDiagnostics/firmwareVectorTable.js";
 import { createElfNotesService } from "./binaryDiagnostics/elfNotes.js";
+import { createDelphiMapService } from "./binaryDiagnostics/delphiMap.js";
 import { createDwarfUnitsService } from "./binaryDiagnostics/dwarfUnits.js";
 import { createNativeToolchainService } from "./binaryDiagnostics/nativeToolchain.js";
 import { createElfDebugLinkService } from "./binaryDiagnostics/elfDebugLink.js";
 import { createNativeInitializersService } from "./binaryDiagnostics/nativeInitializers.js";
 import { createElfUnwindRangesService } from "./binaryDiagnostics/elfUnwindRanges.js";
 import { createAppleIpsService } from "./binaryDiagnostics/appleIps.js";
+import { createProvisioningProfileService } from "./binaryDiagnostics/provisioningProfile.js";
 import { createKernelModuleService } from "./binaryDiagnostics/kernelModule.js";
 import { createElfDependenciesService } from "./binaryDiagnostics/elfDependencies.js";
 import { createKernelBuildConfigService } from "./binaryDiagnostics/kernelBuildConfig.js";
@@ -132,6 +148,7 @@ import type { ProtobufDescriptorsService } from "../application/managed/Protobuf
 import type { ManagedFeatureInventoryService } from "../application/managed/ManagedFeatureInventoryService.js";
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
+import type { PythonWheelService } from "../application/python/PythonWheelService.js";
 import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
@@ -158,7 +175,6 @@ import type { BuildSettle } from "../application/desktop/DesktopBuildSettle.js";
 import type { BuildComputerDefaults } from "../desktop/BuildComputerEnvironment.js";
 import type { ComputerStartTiming } from "../desktop/AgentEnvComputer.js";
 
-/** Typed injection inputs shared by a capability host, independent of transport. */
 export interface CapabilityServiceOptions {
   readonly packetCapture?: PacketCaptureService;
   readonly signalRecording?: SignalRecordingService;
@@ -176,6 +192,7 @@ export interface CapabilityServiceOptions {
   readonly managedFeatureInventory?: ManagedFeatureInventoryService;
   readonly debPackage?: DebPackageService;
   readonly nugetNupkg?: NugetNupkgService;
+  readonly pythonWheel?: PythonWheelService;
   readonly vsixPackage?: VsixPackageService;
   readonly ociImageLayout?: OciImageLayoutService;
   readonly yaraMatches?: YaraMatchesService;
@@ -195,6 +212,7 @@ export interface CapabilityServiceOptions {
   readonly apktoolAnalysis?: RequestAnalysisPort<ApktoolRequest>;
   readonly pcapAnalysis?: RequestAnalysisPort<PcapRequest>;
   readonly flutterAnalysis?: RequestAnalysisPort<FlutterRequest>;
+  readonly jvmAnalysis?: RequestAnalysisPort<JvmRequest>;
   readonly jebAnalysis?: JebAnalysisPort;
   readonly adbDeviceAnalysis?: RequestAnalysisPort<AdbRequest>;
   readonly browserObservation?: BrowserObservationPort;
@@ -205,16 +223,12 @@ export interface CapabilityServiceOptions {
   readonly electronActiveObservation?: ElectronActiveObservationPort;
   readonly javascriptRuntimeObservation?: JavaScriptRuntimeObservationPort;
   readonly fridaInstrumentation?: FridaInstrumentationPort;
-  /** How build computers read an app until its files settle; the shipped timing on real time unless a test shortens or clocks it. */
   readonly desktopBuildSettle?: BuildSettle;
-  /** Where build computers look for unset settings; the host's PATH and REA cache unless a test isolates them. */
   readonly desktopBuildDefaults?: BuildComputerDefaults;
-  /** How long a build computer waits for its desktop to draw and how often its start reports progress; the shipped timing unless a test shortens it. */
   readonly desktopBuildStartTiming?: ComputerStartTiming;
   readonly reverseEngineering?: ReverseEngineeringService;
 }
 
-// Reuse a PATH probe for bursts of status calls and recheck installs/removals.
 const TSHARK_AVAILABILITY_CACHE_MS = 1_000;
 
 const tsharkLocatable = (environment: Readonly<NodeJS.ProcessEnv>): boolean => {
@@ -226,7 +240,6 @@ const tsharkLocatable = (environment: Readonly<NodeJS.ProcessEnv>): boolean => {
       ) !== undefined
     );
   } catch {
-    // A relative REA_TSHARK_COMMAND is configuration the tool reports at execution.
     return false;
   }
 };
@@ -236,6 +249,7 @@ export interface CapabilityHostContext {
   readonly providerEnvironment: Readonly<NodeJS.ProcessEnv>;
   readonly settings: AnalysisSettingsReader;
   readonly options: CapabilityServiceOptions;
+  readonly host: HostPlatform;
   readonly platform: NodeJS.Platform;
   readonly arch: NodeJS.Architecture;
 }
@@ -290,7 +304,6 @@ const sharedObservationOwnership = (context: CapabilityHostContext) =>
 const closeObservation = (value: { close?: () => Promise<void> } | undefined) =>
   value?.close?.() ?? Promise.resolve();
 
-/** Each entry binds construction, ownership and observed availability once. */
 const modules = {
   wasmArtifact: service(
     ({ environment, options, settings }) =>
@@ -306,6 +319,9 @@ const modules = {
   apkSignature: service(({ environment, options }) =>
     apkSignatureModule.create(environment, options.apkSignature),
   ),
+  soliditySourceMap: service(() => createSoliditySourceMapService()),
+  solidityAbiPayload: service(() => createSolidityAbiPayloadService()),
+  solidityMetadata: service(() => createSolidityMetadataBindingService()),
   evmInterface: service(
     ({ environment, options, platform, arch }) =>
       options.evmInterface ??
@@ -420,6 +436,9 @@ const modules = {
     ({ options }) =>
       options.mavenGradleMetadata ?? createMavenGradleMetadataService(),
   ),
+  jvmDebugMetadata: service(({ environment }) =>
+    createJvmDebugMetadataService(environment),
+  ),
   modelArtifact: service(() => createModelArtifactService()),
   gpuCodeObjects: service(() => createGpuCodeObjectsService()),
   il2cppMetadata: service(
@@ -435,11 +454,13 @@ const modules = {
   firmwareVectorTable: service(() => createFirmwareVectorTableService()),
   elfNotes: service(() => createElfNotesService()),
   dwarfUnits: service(() => createDwarfUnitsService()),
+  delphiMap: service(() => createDelphiMapService()),
   nativeToolchain: service(() => createNativeToolchainService()),
   elfDebugLink: service(() => createElfDebugLinkService()),
   nativeInitializers: service(() => createNativeInitializersService()),
   elfUnwindRanges: service(() => createElfUnwindRangesService()),
   appleIps: service(() => createAppleIpsService()),
+  provisioningProfile: service(() => createProvisioningProfileService()),
   kernelModule: service(() => createKernelModuleService()),
   elfDependencies: service(() => createElfDependenciesService()),
   kernelBuildConfig: service(() => createKernelBuildConfigService()),
@@ -450,6 +471,7 @@ const modules = {
   binaryHardening: service(() => createBinaryHardeningService()),
   peCertificates: service(() => createPeCertificatesService()),
   peImports: service(() => createPeImportsService()),
+  windowsMinidump: service(() => createWindowsMinidumpService()),
   windowsShortcut: service(() => createWindowsShortcutService()),
   firmwareArchitectureCandidates: service(() =>
     createFirmwareArchitectureCandidatesService(),
@@ -477,6 +499,9 @@ const modules = {
   ),
   nugetNupkg: service(
     ({ options }) => options.nugetNupkg ?? createNugetNupkgService(),
+  ),
+  pythonWheel: service(
+    ({ options }) => options.pythonWheel ?? createPythonWheelService(),
   ),
   vsixPackage: service(
     ({ options }) => options.vsixPackage ?? createVsixPackageService(),
@@ -517,7 +542,36 @@ const modules = {
       },
     }),
   ),
-  artifactResources: service(() => new ArtifactResourceScope()),
+  artifactResources: service(
+    () => new ArtifactResourceScope(),
+    ({ host }, resources) => ({
+      probes: {
+        processPrerequisites: async (signal, tools) => {
+          const capture =
+            tools.capture &&
+            processCaptureHostRefusal(host.platform) === undefined;
+          if (!capture && !tools.javascript) return {};
+          const ownedProcessAvailability =
+            await inspectOwnedProcessPrerequisites(
+              host,
+              resources,
+              signal,
+              "binary_session",
+            );
+          if (ownedProcessAvailability !== undefined)
+            return { ownedProcessAvailability };
+          if (!capture) return {};
+          const pty = await loadProcessCapturePty();
+          return pty.ok
+            ? {}
+            : {
+                processCapturePtyFailure:
+                  pty.error.remediationAction ?? pty.error.reason,
+              };
+        },
+      },
+    }),
+  ),
   reverseEngineering: service(
     ({ providerEnvironment, options }) =>
       options.reverseEngineering ??
@@ -662,7 +716,6 @@ const modules = {
             tsharkHostSupported(platform),
           ),
         },
-        // Probe PATH only when `binary_session` queries default availability.
         observeOptionalFeatures: () => ({
           packetCaptureEnabled:
             options.packetCapture !== undefined ||
@@ -701,6 +754,16 @@ const modules = {
     (_context, value) => ({
       probes: {
         apktoolAnalysisAvailability: (signal: AbortSignal) =>
+          value.inspectAvailability(signal),
+      },
+    }),
+  ),
+  jvm: service(
+    ({ environment, options }) =>
+      options.jvmAnalysis ?? createJvmAnalysisProvider(environment),
+    (_context, value) => ({
+      probes: {
+        jvmAnalysisAvailability: (signal: AbortSignal) =>
           value.inspectAvailability(signal),
       },
     }),
@@ -794,8 +857,14 @@ export type CapabilityServices = {
   >["value"];
 };
 
-/** Compose every service and its cleanup together, retaining precise typed ports. */
-export const createCapabilityServices = (context: CapabilityHostContext) => {
+export const createCapabilityServices = (
+  hostContext: Omit<CapabilityHostContext, "platform" | "arch">,
+) => {
+  const context: CapabilityHostContext = {
+    ...hostContext,
+    platform: hostContext.host.platform,
+    arch: hostContext.host.architecture,
+  };
   const scope = new CapabilityScope();
   const hostUnsupported: NonNullable<
     CapabilityAvailabilityFacts["hostUnsupported"]
@@ -809,8 +878,6 @@ export const createCapabilityServices = (context: CapabilityHostContext) => {
   const optionalFeatureObservers: (() => Partial<OptionalAvailabilityFeatures>)[] =
     [];
   const availability = { hostUnsupported, optionalFeatures };
-  // This is a key-preserving map of a source-owned typed declaration, not an
-  // external value parser or a generic operation dispatcher.
   const services = Object.fromEntries(
     Object.entries(modules).map(([id, create]) => {
       const instance = create(context);
@@ -857,7 +924,8 @@ export const createCapabilityServices = (context: CapabilityHostContext) => {
         ...optionalFeatureObservers.map((observe) => observe()),
       ),
     createManagedBinarySession: async () => {
-      const { createManagedBinarySession } = await import("./binary.js");
+      const { createManagedBinarySession } =
+        await import("./managedSession.js");
       return createManagedBinarySession();
     },
     createArtifactPathInspection: async () => {

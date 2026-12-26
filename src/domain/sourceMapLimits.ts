@@ -5,7 +5,6 @@ import {
   type ParameterBudget,
 } from "./parameterBudget.js";
 
-/** Local map admission calibrated against public Actual Budget maps; other policies remain conservative. */
 export const WEB_SOURCE_MAP_LIMITS = {
   mapBytes: 8 * 1024 * 1024,
   outputBytes: 32 * 1024 * 1024,
@@ -18,7 +17,6 @@ export const WEB_SOURCE_MAP_LIMITS = {
   fetchBytes: 64 * 1024 * 1024,
 };
 
-// A complete encoded request/reply must remain below Node's single-string range.
 export const MAX_SOURCE_MAP_ENCODED_BYTES = 536870887;
 const MAX_RECORD_COUNT = 0x7fffffff;
 const MAX_CODEC_HEAP_MIB = 16384;
@@ -52,7 +50,6 @@ const recordBudget = (defaultValue: number) =>
     unit: "count",
   }) as const;
 
-/** Per-call source-map budgets shared by the input schema and refusal limits. */
 export const SOURCE_MAP_BUDGETS = {
   map_bytes: encodedByteBudget(WEB_SOURCE_MAP_LIMITS.mapBytes),
   output_bytes: encodedByteBudget(WEB_SOURCE_MAP_LIMITS.outputBytes),
@@ -69,7 +66,6 @@ export const SOURCE_MAP_BUDGETS = {
   fetch_bytes: encodedByteBudget(WEB_SOURCE_MAP_LIMITS.fetchBytes),
 } as const satisfies Record<SourceMapLimitField, ParameterBudget>;
 
-/** Build a structured per-call refusal limit using the input schema's own bounds. */
 export const sourceMapBudgetLimit = (
   field: SourceMapLimitField,
   effectiveValue: number,
@@ -144,7 +140,6 @@ export const sourceMapLimitRecovery = (
   return `source_map_limits.${field} is ${String(value)} ${unitLabel}. ${action}; no REA restart is required. Other byte, record, heap and client limits remain independent.`;
 };
 
-/** Carry the effective policy to the codec before it reads the private request. */
 export const sourceMapLimitSelection = (
   limits: SourceMapLimits,
 ): SourceMapLimitSelection => ({

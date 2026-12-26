@@ -10,6 +10,7 @@ import { elfDynamicExportsImage } from "../../../tests/fixtures/binaryDiagnostic
 import * as nativeExportContracts from "./nativeExports.js";
 import { BinaryFormatFailure } from "../binaryContainer.js";
 import {
+  DEFAULT_NATIVE_EXPORT_BUDGETS,
   parseNativeExports,
   parseNativeExportsFromHandle,
   parseNativeExportsSteps,
@@ -20,17 +21,33 @@ const parse = (bytes: Buffer) =>
   nativeExportContracts.nativeExportsSchema.parse(
     parseNativeExports(bytes, artifact),
   );
-/** The refusal thrown for one image, so its structured limit tag is visible. */
-const refusal = (bytes: Buffer): unknown => {
+
+const inspectHandle = (
+  bytes: Buffer,
+  readRange: (offset: number, length: number) => Promise<Buffer> = async (
+    offset,
+    length,
+  ) => bytes.subarray(offset, offset + length),
+  budgets = DEFAULT_NATIVE_EXPORT_BUDGETS,
+) =>
+  parseNativeExportsFromHandle(
+    { size: bytes.length, readRange },
+    artifact,
+    async () => {},
+    budgets,
+  );
+const refusal = (
+  bytes: Buffer,
+  budgets = DEFAULT_NATIVE_EXPORT_BUDGETS,
+): unknown => {
   try {
-    parseNativeExports(bytes, artifact);
+    parseNativeExports(bytes, artifact, budgets);
   } catch (cause) {
     return cause;
   }
   throw new Error("Expected the parser to refuse the image");
 };
 
-/** Encode real gABI compressed storage, retaining logical section links. */
 const compressExportSection = (
   bytes: Buffer,
   sectionIndex: number,
@@ -83,8 +100,6 @@ const compressExportSection = (
   if (versionStrings) {
     bytes.copy(result, target, section, section + width);
     updated.setUint16(wide ? 60 : 48, count + 1, little);
-    // Definitions and requirements use the copied string table; dynsym keeps
-    // its original uncompressed table and still supplies trustworthy names.
     for (const index of [4, 5])
       updated.setUint32(
         table + index * width + (wide ? 40 : 24),
@@ -92,7 +107,7 @@ const compressExportSection = (
         little,
       );
   }
-  setWord(target + 8, 0x800); // SHF_COMPRESSED, without SHF_ALLOC
+  setWord(target + 8, 0x800);
   setWord(
     target + (wide ? 24 : 16),
     bytes.length + (versionStrings ? width : 0),
@@ -284,8 +299,6 @@ it.each(["requirements", "definitions"] as const)(
           }),
         ]),
       );
-      // The cost oracle observes the shared decoding boundary: a long aliased
-      // name must not be decoded for every visit despite tiny retained output.
       expect(
         decoded.mock.calls.filter(([name]) => name.length === 65_535),
       ).toHaveLength(1);
@@ -365,7 +378,6 @@ const peExportNameAcrossSections = (overlapAtRva?: number): Buffer => {
   return bytes;
 };
 
-/** PE rows without their stored RVA, which a separate test pins. */
 const withoutRva = (rows: readonly object[]) =>
   rows.map((row) => {
     const { rva: _rva, ...rest } = row as { readonly rva?: number };
@@ -448,7 +460,6 @@ it.each([32, 64] as const)(
       issues: [],
     });
 
-    // The same NUL remains readable but now lies one byte outside the directory.
     bytes.writeUInt32LE(0x1ff, peExportDirectorySizeOffset(bits));
     expect(parse(bytes)).toMatchObject({
       exports: [{ name: "Kept", ordinal: 2 }],
@@ -475,8 +486,6 @@ it.each([32, 64] as const)(
       header_anomalies: [],
     });
 
-    // corkami dll.dll declares export Size 0. The loader reads the 40-byte
-    // table at its RVA and uses Size only to bound forwarder strings.
     for (const size of [39, 0]) {
       bytes.writeUInt32LE(size, sizeOffset);
       expect(parse(bytes)).toMatchObject({
@@ -499,8 +508,6 @@ it("requires the declared section to contain the fixed PE export name ordinal ta
     functions: [{ rva: 0x2000 }],
     names: [{ name: "One", index: 0 }],
   });
-  // The ordinal entry at RVA 0x10c0 is two bytes wide. The section declares
-  // only its first byte, though both bytes are physically stored in the file.
   bytes.writeUInt32LE(0xc1, 152 + 240 + 8);
   expect(refusal(bytes)).toMatchObject({ reason: "unmapped" });
 });
@@ -1008,8 +1015,6 @@ it.each(["definition", "requirement", "definition auxiliary"] as const)(
     if (kind === "definition auxiliary") {
       const sections = Number(bytes.readBigUInt64LE(40));
       const definitions = Number(bytes.readBigUInt64LE(sections + 4 * 64 + 24));
-      // Header two still supplies index 2 and the next record. Its name
-      // points inside its own header instead of to auxiliary data.
       bytes.writeUInt32LE(0, definitions + 28 + 12);
     }
     const issue =
@@ -1119,8 +1124,6 @@ describe("ELF version requirements", () => {
   });
 
   it("keeps an independent definition when version requirements end early", () => {
-    // One shared string fills nearly all of the retained name budget across
-    // the prefix. Its logical charge must be released with the discarded names.
     const prefixName = "p".repeat(65_534);
     const definition = "d".repeat(1024);
     const tailIndex = 259;
@@ -1186,7 +1189,6 @@ describe("export inventory review regressions", () => {
   });
 
   it("bounds retained name text before storing rows", () => {
-    // 300 rows naming one 60000-byte string retain about 18 MB of text.
     const long = "n".repeat(60000);
     const bytes = elfExportImage({
       symbols: Array.from({ length: 300 }, () => ({ name: long })),
@@ -1261,7 +1263,6 @@ describe("export inventory review regressions", () => {
   });
 });
 
-/** The fixture's `.dynsym` starts at file offset 0x100. */
 const NULL_SYMBOL_OFFSET = 0x100;
 
 const writeNullSymbolName = (
@@ -1273,7 +1274,6 @@ const writeNullSymbolName = (
   else bytes.writeUInt32BE(nameOffset, NULL_SYMBOL_OFFSET);
 };
 
-// One added note naming the skipped entry's facts; its wording is free.
 const nullSymbolNameNote = (nameOffset: number) =>
   expect.stringMatching(
     new RegExp(`symbol 0\\b.*0x100\\b.*0x${nameOffset.toString(16)}\\b`, "su"),
@@ -1315,8 +1315,6 @@ describe("ELF dynamic symbol null entry", () => {
         const clean = parse(singleExportImage(bits, little));
         expect(clean.exports.map(({ name }) => name)).toEqual(["kept_export"]);
         expect(clean.limitations.join("\n")).not.toContain("st_name");
-        // 0x956 is the reported shape and falls outside this fixture's
-        // string table. Offset 1 is the bytes of kept_export.
         for (const nameOffset of [0x956, 1]) {
           const bytes = singleExportImage(bits, little);
           writeNullSymbolName(bytes, nameOffset, little);
@@ -1481,10 +1479,6 @@ describe("ELF sections of a once-only type", () => {
   const SHT_GNU_VERDEF = 0x6ffffffd;
   const SHT_GNU_VERNEED = 0x6ffffffe;
   const SHT_GNU_VERSYM = 0x6fffffff;
-  /**
-   * Retype the first ELF64 little-endian section header of type `from`,
-   * optionally relinking it to another section index.
-   */
   const retype = (
     bytes: Buffer,
     from: number,
@@ -1521,8 +1515,6 @@ describe("ELF sections of a once-only type", () => {
   });
 
   it("keeps exports but names no requirement when two requirement tables are declared", () => {
-    // The empty definition table becomes a second requirement table; the
-    // symbol version table stays linked to .dynsym.
     const result = parse(retype(required(), SHT_GNU_VERDEF, SHT_GNU_VERNEED));
     expect(result.issues).toContainEqual(
       expect.objectContaining({
@@ -1537,7 +1529,6 @@ describe("ELF sections of a once-only type", () => {
   });
 
   it("names no version when two definition tables are declared", () => {
-    // The empty requirement table becomes a second definition table.
     const result = parse(
       retype(
         elfExportImage({ symbols, versionDefinitions: ["lib", "V1", "V2"] }),
@@ -1557,8 +1548,6 @@ describe("ELF sections of a once-only type", () => {
   });
 
   it("marks versions unknown when two version tables link to .dynsym", () => {
-    // The empty definition table becomes a second symbol version table
-    // linked to .dynsym (section 1).
     const result = parse(retype(required(), SHT_GNU_VERDEF, SHT_GNU_VERSYM, 1));
     expect(result.issues).toContainEqual(
       expect.objectContaining({
@@ -1573,16 +1562,6 @@ describe("ELF sections of a once-only type", () => {
 });
 
 describe("positional native export parser", () => {
-  const inspect = (
-    bytes: Buffer,
-    readRange: (offset: number, length: number) => Promise<Buffer>,
-  ) =>
-    parseNativeExportsFromHandle(
-      { size: bytes.length, readRange },
-      artifact,
-      async () => {},
-    );
-
   it("reads the shared ELF symbol and version string table once", async () => {
     const bytes = elfExportImage({
       symbols: [
@@ -1598,7 +1577,7 @@ describe("positional native export parser", () => {
     const readRange = vi.fn(async (start: number, size: number) =>
       Buffer.from(bytes.subarray(start, start + size)),
     );
-    const result = await inspect(bytes, readRange);
+    const result = await inspectHandle(bytes, readRange);
     expect(result).toEqual(parse(bytes));
     expect(result.exports).toMatchObject([
       { name: "defined", version: { name: "LOCAL_1" } },
@@ -1639,7 +1618,7 @@ describe("positional native export parser", () => {
       BigInt(original.length + 64),
       table + count * 64 + 24,
     );
-    const result = await inspect(bytes, async (start, size) => {
+    const result = await inspectHandle(bytes, async (start, size) => {
       const destination = Buffer.alloc(size);
       bytes.copy(destination, 0, start, start + size);
       return destination;
@@ -1652,6 +1631,44 @@ describe("positional native export parser", () => {
   });
 
   it.each([
+    { bits: 32, little: false },
+    { bits: 64, little: true },
+  ] as const)(
+    "reports remaining bytes in short ELF$bits export records",
+    async ({ bits, little }) => {
+      const bytes = elfDynamicExportsImage({ bits, little, hash: "sysv" });
+      const complete = await inspectHandle(bytes);
+      expect(complete.coverage).toMatchObject({
+        status: "complete",
+        exports: 2,
+      });
+      const symbolBytes = bits === 64 ? 24 : 16;
+      const dynamicBytes = bits === 64 ? 16 : 8;
+      for (const [table, skip, requiredBytes] of [
+        [0x400, dynamicBytes, dynamicBytes],
+        [0x200, 0, symbolBytes],
+        [0x200, symbolBytes, symbolBytes],
+      ] as const) {
+        const availableBytes = requiredBytes - 1;
+        await expect(
+          inspectHandle(bytes, async (offset, length) => {
+            const size =
+              offset === table
+                ? Math.min(length, skip + availableBytes)
+                : length;
+            return bytes.subarray(offset, offset + size);
+          }),
+        ).rejects.toMatchObject({
+          failure: {
+            kind: "truncated",
+            extent: { availableBytes, requiredBytes },
+          },
+        });
+      }
+    },
+  );
+
+  it.each([
     ["sysv", 0x300, 8],
     ["gnu", 0x340, 16],
   ] as const)(
@@ -1660,7 +1677,7 @@ describe("positional native export parser", () => {
       const bytes = elfDynamicExportsImage({ hash });
       const failure = Object.assign(new Error("read failed"), { code: "EIO" });
       await expect(
-        inspect(bytes, async (start, size) => {
+        inspectHandle(bytes, async (start, size) => {
           if (start === header && size === headerBytes) throw failure;
           return bytes.subarray(start, start + size);
         }),
@@ -1684,7 +1701,7 @@ describe("positional native export parser", () => {
     const readRange = vi.fn(async (start: number, size: number) =>
       bytes.subarray(start, start + size),
     );
-    expect(await inspect(bytes, readRange)).toEqual(parse(bytes));
+    expect(await inspectHandle(bytes, readRange)).toEqual(parse(bytes));
     expect(
       readRange.mock.calls
         .filter(([, size]) => size >= 4096)
@@ -1711,10 +1728,81 @@ it("reports each PE export's stored RVA, including a forwarder's string RVA", ()
     artifact,
   );
   if (result.format !== "pe") throw new Error("Expected PE exports");
-  // The fixture stores forwarder strings inside the export directory.
   expect(result.exports.map(({ name, rva }) => [name, rva])).toEqual([
     ["Primary", 0x2000],
     [null, 0x2010],
     ["Forwarded", 0x1100],
   ]);
+});
+
+it.each([32, 64] as const)(
+  "reports a zero PE%d export DLL name RVA instead of reading the image headers",
+  (bits) => {
+    const bytes = peExportImage({
+      bits,
+      functions: [{ rva: 0x2000 }],
+      names: [{ name: "Kept", index: 0 }],
+    });
+    bytes[2] = 0x90;
+    bytes.writeUInt32LE(0, 0x400 + 12);
+    const result = parse(bytes);
+    if (result.format !== "pe") throw new Error("Expected PE exports");
+    expect(result.export_directory?.dll_name).toBeNull();
+    expect(result.exports).toMatchObject([{ name: "Kept", ordinal: 1 }]);
+    expect(result.issues).toEqual([
+      {
+        code: "malformed_entry",
+        location: "0x1000",
+        message:
+          "Export directory DLL name RVA is zero; the DLL name is unknown",
+      },
+    ]);
+    expect(result.coverage.status).toBe("partial");
+  },
+);
+
+it.each([32, 64] as const)(
+  "keeps aliases without reading zero PE%d name pointers as header strings",
+  async (bits) => {
+    const bytes = peExportImage({
+      bits,
+      inHeaders: true,
+      functions: [{ rva: 0x2000 }, { rva: 0x2400 }],
+      names: [
+        { name: "Alias", index: 0 },
+        { name: "Missing", index: 0 },
+      ],
+      nameRvaOverride: { position: 1, rva: 0 },
+    });
+    const result = parse(bytes);
+    expect(result.exports).toMatchObject([
+      { name: "Alias", ordinal: 1 },
+      { name: null, ordinal: 2 },
+    ]);
+    expect(result.issues).toMatchObject([
+      { code: "malformed_entry", location: "0x284" },
+    ]);
+    expect(result.coverage.status).toBe("partial");
+    const file = await inspectHandle(bytes);
+    expect(file).toEqual(result);
+  },
+);
+
+it("distinguishes a PE export text limit from an unreadable name", async () => {
+  const bytes = peExportImage({
+    bits: 64,
+    functions: [{ rva: 0x2000 }],
+    names: [{ name: "Valid", index: 0 }],
+  });
+  const budgets = { ...DEFAULT_NATIVE_EXPORT_BUDGETS, textBytes: 4 };
+  const failure = {
+    failure: { kind: "limit", limit: { name: "retained_text", maximum: 4 } },
+  };
+  expect(refusal(bytes, budgets)).toMatchObject(failure);
+  await expect(inspectHandle(bytes, undefined, budgets)).rejects.toMatchObject(
+    failure,
+  );
+  expect(
+    parseNativeExports(bytes, artifact, { ...budgets, textBytes: 5 }).exports,
+  ).toMatchObject([{ name: "Valid" }]);
 });

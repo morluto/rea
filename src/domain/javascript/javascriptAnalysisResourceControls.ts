@@ -6,15 +6,12 @@ import {
 } from "./javascriptSemanticPrecision.js";
 import { z } from "zod";
 
-/** Complete static checkpoint / per-script result transport ceiling. */
 export const JAVASCRIPT_STATIC_FACT_BYTES = 8 * 1024 * 1024;
-/** Maximum encoded worker transfer record, including the JSON envelope and newline. */
 export const JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES = 8 * 1024 * 1024;
 import type { JsonValue } from "../jsonValue.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import type { ApplicationCoverage } from "./javascriptApplicationEvidenceSchemas.js";
 
-/** Shared operational defaults for the isolated source-analysis boundary. */
 export const JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS = {
   heapMb: 1024,
   timeoutMs: 300_000,
@@ -24,21 +21,14 @@ export const JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS = {
   semanticUnknownsPerFile: 20_000,
 } as const;
 
-/** Inclusive `max_heap_mb` range. The worker reads it only when that process starts. */
 export const JAVASCRIPT_WORKER_HEAP_MIB_MINIMUM = 128;
 export const JAVASCRIPT_WORKER_HEAP_MIB_MAXIMUM = 16_384;
 
-/** Maximum caller-selected retained record capacity; heap and transfer admission still apply. */
 export const JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM = 1_000_000;
 
 const HEAP_DOES_NOT_RAISE =
   "Raising max_heap_mb does not raise the parent result budget, transfer record or transfer file byte ceilings, the CLI/MCP process heap, or fixed parser limits.";
 
-/**
- * Recovery for the isolated analyzer heap. A changed value applies on the next
- * analysis because the V8 flag is fixed at worker launch and a different heap
- * is not reused.
- */
 export const javaScriptWorkerHeapRemediation = (heapMb: number): string => {
   const bounds = `an integer from ${String(JAVASCRIPT_WORKER_HEAP_MIB_MINIMUM)} to ${String(JAVASCRIPT_WORKER_HEAP_MIB_MAXIMUM)} (default ${String(JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS.heapMb)} MiB)`;
   const adjustment =
@@ -48,18 +38,11 @@ export const javaScriptWorkerHeapRemediation = (heapMb: number): string => {
   return `${adjustment} The effective worker heap for this analysis is ${String(heapMb)} MiB. A changed max_heap_mb applies on the next analysis, which starts a new worker. It does not change a worker that is already running, and it does not require restarting the REA server. ${HEAP_DOES_NOT_RAISE} On Bun, V8 heap flags are ignored: Windows limits the analyzer's committed memory to max_heap_mb plus a 512 MiB reserve, and other Bun hosts enforce no analyzer heap limit.`;
 };
 
-/**
- * Node control for the CLI/MCP process heap. The old-space flag requires a
- * mebibyte value; a bare name is an illegal V8 option and prevents Node from
- * starting.
- */
 export const JAVASCRIPT_PARENT_HEAP_NODE_OPTIONS =
   "On Node, set NODE_OPTIONS (for example --max-old-space-size=<MiB>) in the environment that starts the CLI or MCP server, then restart that process,";
 
-/** Parent admission follows the CLI/MCP heap, not the isolated worker heap argument. */
 export const JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION = `This limit belongs to the parent result budget. That budget follows the parent V8 heap limit. Increasing max_heap_mb does not raise it. ${JAVASCRIPT_PARENT_HEAP_NODE_OPTIONS} to raise the parent heap and this budget. Use the retained static facts or analyze fewer source files.`;
 
-/** Checkpoint decode uses the parent heap, not the isolated worker heap argument. */
 export const JAVASCRIPT_PARENT_CHECKPOINT_HEAP_REMEDIATION = `This limit belongs to the parent process heap. Increasing max_heap_mb does not raise it. max_heap_mb changes only the isolated analyzer, on the next analysis, by starting a new worker. ${JAVASCRIPT_PARENT_HEAP_NODE_OPTIONS} to raise the parent heap and admit this checkpoint.`;
 
 /**
@@ -117,12 +100,6 @@ const semanticAdjustment = (
     ? `${name} is already ${String(value)}, the maximum ${String(JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM)}. Do not increase it further.`
     : `${name} is ${String(value)} (default ${String(fallback)}; an integer from 1 to ${String(JAVASCRIPT_SEMANTIC_ITEM_MAXIMUM)})`;
 
-/**
- * Name the caller arguments for one semantic retention ceiling.
- * Coverage limits list both effective values. The limitation and the
- * recorded controls claim only the ceilings that stopped retention; each
- * adapter names the option that sets a control.
- */
 export const javaScriptSemanticCeilingCoverage = (
   kind: "nodes" | "unknowns",
   total: number,
@@ -185,7 +162,6 @@ export const javaScriptSemanticCeilingCoverage = (
   return { limits, controls, limitation };
 };
 
-/** Project observed execution limits without inventing unmeasured values. */
 export const javaScriptAnalysisCoverageLimits = (
   limits: Readonly<Record<string, JsonValue>> | null,
 ): ApplicationCoverage["limits"] => {
@@ -212,7 +188,6 @@ export const javaScriptAnalysisCoverageLimits = (
   return result;
 };
 
-/** Optional operational choices; omission keeps them out of Evidence parameters. */
 export const javaScriptAnalysisResourceControlsSchema = z.strictObject({
   // domain-vocabulary: caller-selected analysis depth, not a coverage status.
   semantic_analysis: z

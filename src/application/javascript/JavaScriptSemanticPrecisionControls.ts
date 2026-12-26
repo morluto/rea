@@ -3,11 +3,6 @@ import { semanticCoverageResourceLimits } from "../../domain/javascript/javascri
 import { semanticPrecisionControls } from "../../domain/javascript/javascriptSemanticResourceLimits.js";
 import type { AnalyzedJavaScriptArtifactFile } from "./JavaScriptArtifactAnalysisTypes.js";
 
-/**
- * The `semantic_precision` budgets that limited any analyzed source, once
- * each sorted by parameter: those its static examination records and those its
- * semantic IR coverage reached. One request sets them for every source.
- */
 export const javaScriptSemanticPrecisionControls = (
   files: readonly AnalyzedJavaScriptArtifactFile[],
 ): AnalysisParameterLimit[] => {

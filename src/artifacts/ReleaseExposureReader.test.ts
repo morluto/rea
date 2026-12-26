@@ -11,6 +11,8 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
@@ -69,6 +71,8 @@ import { HTML_INLINE_SCRIPT_LOCATION_LIMIT } from "../domain/javascript/htmlArti
 import { ReleaseExposureReader } from "./ReleaseExposureReader.js";
 import { RegularFileChangedError } from "../filesystem/RegularFile.js";
 import { AsarArtifactReader } from "./AsarArtifactReader.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { withArtifactInventoryMembersInScope } from "./inventory/ArtifactInventory.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 
 const python310Archive = (
@@ -114,6 +118,14 @@ const inventoryRead = vi.hoisted(() => ({
       >),
 }));
 
+const inventoryMemberWrap = vi.hoisted(() => ({
+  wrap: undefined as
+    | undefined
+    | ((
+        members: import("./inventory/types.js").ArtifactInventoryMemberAccess,
+      ) => import("./inventory/types.js").ArtifactInventoryMemberAccess),
+}));
+
 vi.mock("./inventory/ArtifactInventory.js", async () => {
   const actual = await vi.importActual<
     typeof import("./inventory/ArtifactInventory.js")
@@ -123,6 +135,29 @@ vi.mock("./inventory/ArtifactInventory.js", async () => {
     inventoryArtifactInScope: (
       ...args: Parameters<typeof actual.inventoryArtifactInScope>
     ) => (inventoryRead.impl ?? actual.inventoryArtifactInScope)(...args),
+    withArtifactInventoryMembersInScope: async <T>(
+      ...args: Parameters<typeof actual.withArtifactInventoryMembersInScope<T>>
+    ): Promise<T> => {
+      const [inputPath, options, consume] = args;
+      if (inventoryRead.impl !== undefined) {
+        const inventory = await inventoryRead.impl(inputPath, options);
+        return consume(inventory, {
+          entryForOccurrence: () => undefined,
+          releaseResources: () => Promise.resolve([]),
+        });
+      }
+      return actual.withArtifactInventoryMembersInScope(
+        inputPath,
+        options,
+        (inventory, members) =>
+          consume(
+            inventory,
+            inventoryMemberWrap.wrap === undefined
+              ? members
+              : inventoryMemberWrap.wrap(members),
+          ),
+      );
+    },
   };
 });
 
@@ -225,7 +260,6 @@ vi.mock("node:fs/promises", async () => {
 const PLANTED_SOURCE = "release-exposure-planted-secret-7c2e9a";
 const PLANTED_KEY = "AKIAPLANT9EXPOSUREXX";
 const ignoreText = (): void => undefined;
-// Keep the marker separate so Vite does not treat fixture text as this file's source map.
 const INLINE_MAP_PREFIX = "# sourceMappingURL=data:application/json;base64,";
 
 it.each([80, 200])(
@@ -403,6 +437,34 @@ describe("ReleaseExposureReader review regressions", () => {
     },
   );
 
+  it.each(["n%2;", "100%", "n%zz", "%%41"])(
+    "keeps a raw percent sign in a percent-encoded inline map body: %s",
+    async (content) => {
+      const root = await createTestTempDirectory(
+        "rea-release-exposure-raw-percent-",
+      );
+      const map = JSON.stringify({
+        version: 3,
+        sources: ["app.js"],
+        sourcesContent: [content],
+        names: [],
+        mappings: "AAAA",
+      });
+      const path = join(root, "app.js");
+      await writeFile(
+        path,
+        `const value = 1;\n//# sourceMappingURL=data:application/json,${map}\n`,
+      );
+      const scanned = await inspect(path);
+      expect(scanned.source_maps).toMatchObject({
+        embedded: 1,
+        unparsed: 0,
+        skipped: 0,
+      });
+      expect(scanned.source_maps.embedded_paths).toEqual([path]);
+    },
+  );
+
   it("preserves unknown coverage for malformed inline maps and skipped JavaScript", async () => {
     const root = await createTestTempDirectory(
       "rea-release-exposure-inline-unknown-",
@@ -442,29 +504,23 @@ describe("ReleaseExposureReader", () => {
       join(root, "notes.txt"),
       `-----BEGIN PRIVATE KEY-----\n${PLANTED_KEY}\n-----END PRIVATE KEY-----\n`,
     );
-    const reader = new ReleaseExposureReader();
-    try {
-      const visited = new Map<string, string>();
-      const result = await reader.inspect(
-        { path: root },
-        undefined,
-        (text, location) => visited.set(location, text),
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.source_maps.embedded).toBe(1);
-      expect(
-        result.value.debug_companions.paths.some((path) =>
-          path.endsWith(".pdb"),
-        ),
-      ).toBe(true);
-      expect(visited.get(join(root, "notes.txt"))).toContain(PLANTED_KEY);
-      const serialized = JSON.stringify(result.value);
-      expect(serialized).not.toContain(PLANTED_SOURCE);
-      expect(serialized).not.toContain(PLANTED_KEY);
-      expect(serialized).not.toContain("BEGIN PRIVATE KEY");
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const visited = new Map<string, string>();
+    const result = await reader.inspect(
+      { path: root },
+      undefined,
+      (text, location) => visited.set(location, text),
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.source_maps.embedded).toBe(1);
+    expect(
+      result.value.debug_companions.paths.some((path) => path.endsWith(".pdb")),
+    ).toBe(true);
+    expect(visited.get(join(root, "notes.txt"))).toContain(PLANTED_KEY);
+    const serialized = JSON.stringify(result.value);
+    expect(serialized).not.toContain(PLANTED_SOURCE);
+    expect(serialized).not.toContain(PLANTED_KEY);
+    expect(serialized).not.toContain("BEGIN PRIVATE KEY");
   });
 
   it("reads a source map inside an ASAR, including one stored under a directory", async () => {
@@ -658,8 +714,6 @@ describe("ReleaseExposureReader member reads", () => {
     const root = await createTestTempDirectory("rea-release-exposure-class-");
     await writeFile(join(root, "Main.class"), javaClassFile());
     const scanned = await inspect(root);
-    // The class file is examined and classified as no native image at all;
-    // the scan has no Java class category to report it under.
     expect(scanned).toMatchObject({
       coverage: "complete",
       native_images: [],
@@ -769,7 +823,6 @@ describe("ReleaseExposureReader limits", () => {
     try {
       const scanned = await inspect(root);
       expect(scanned.limitations).toHaveLength(8);
-      // The reports past the cap are counted, not dropped silently.
       expect(scanned.omitted).toContainEqual(
         expect.objectContaining({ subject: "limitations", count: 4 }),
       );
@@ -908,8 +961,6 @@ describe("ReleaseExposureReader unpacked ASAR members", () => {
     await mkdir(dirname(companion), { recursive: true });
     await writeFile(companion, Buffer.alloc(size));
 
-    // Count the bytes each scan read pulls once inventory has hashed the
-    // companion, by handing the reader a stream that tallies what it consumes.
     const actual = await vi.importActual<
       typeof import("./inventory/ArtifactInventory.js")
     >("./inventory/ArtifactInventory.js");
@@ -1006,82 +1057,71 @@ describe("ReleaseExposureReader package carrier identity", () => {
           { name: "b.txt", bytes: Buffer.from(prefix + " second member") },
         ]);
       await writeFile(archive, packageWithText("original"));
-      const reader = new ReleaseExposureReader();
+      const reader = closedAfterTest(new ReleaseExposureReader());
       const observed: string[] = [];
       let released = false;
-      try {
-        const result = await withPostInventoryArchive(
-          archive,
-          (source) => {
-            const prepare = source.prepareContainer?.bind(source);
-            if (prepare === undefined)
-              throw new Error("Expected digest binding");
-            let initialPreparation = true;
-            source.prepareContainer = async (...args) => {
-              if (initialPreparation) {
-                initialPreparation = false;
-                if (replaced)
-                  await writeFile(archive, packageWithText("replacement"));
-                if (interrupted)
-                  throw Object.assign(
-                    new Error("temporary digest read failure"),
-                    { code: "EIO" },
-                  );
-              }
-              await prepare(...args);
-            };
-            const close = source.close.bind(source);
-            source.close = async () => {
-              await close();
-              released = true;
-            };
-            return source;
-          },
-          () =>
-            reader.inspect({ path: root }, undefined, (text) => {
-              observed.push(text);
-            }),
-        );
-        if (replaced) {
-          if (result.ok)
-            throw new Error(
-              "Expected changed artifact. Examined: " +
-                JSON.stringify(observed),
-            );
-          expect(result.error).toBeInstanceOf(AnalysisArtifactChangedError);
-          expect(observed).toEqual([]);
-        } else {
-          if (!result.ok) throw result.error;
-          expect(observed).toEqual(["original second member"]);
-          expect(result.value.coverage).toBe("unknown");
-        }
-        expect(released).toBe(true);
-      } finally {
-        await reader.close();
+      const result = await withPostInventoryFallbackArchive(
+        archive,
+        (source) => {
+          const prepare = source.prepareContainer?.bind(source);
+          if (prepare === undefined) throw new Error("Expected digest binding");
+          let initialPreparation = true;
+          source.prepareContainer = async (...args) => {
+            if (initialPreparation) {
+              initialPreparation = false;
+              if (replaced)
+                await writeFile(archive, packageWithText("replacement"));
+              if (interrupted)
+                throw Object.assign(
+                  new Error("temporary digest read failure"),
+                  { code: "EIO" },
+                );
+            }
+            await prepare(...args);
+          };
+          const close = source.close.bind(source);
+          source.close = async () => {
+            await close();
+            released = true;
+          };
+          return source;
+        },
+        () =>
+          reader.inspect({ path: root }, undefined, (text) => {
+            observed.push(text);
+          }),
+      );
+      if (replaced) {
+        if (result.ok)
+          throw new Error(
+            "Expected changed artifact. Examined: " + JSON.stringify(observed),
+          );
+        expect(result.error).toBeInstanceOf(AnalysisArtifactChangedError);
+        expect(observed).toEqual([]);
+      } else {
+        if (!result.ok) throw result.error;
+        expect(observed).toEqual(["original second member"]);
+        expect(result.value.coverage).toBe("unknown");
       }
+      expect(released).toBe(true);
     },
   );
 });
 
 it("names the path to correct for a missing artifact", async () => {
   const root = await createTestTempDirectory("rea-release-exposure-missing-");
-  const reader = new ReleaseExposureReader();
-  try {
-    const result = await reader.inspect(
-      { path: join(root, "missing.asar") },
-      undefined,
-      ignoreText,
-    );
-    if (result.ok) throw new Error("Expected a missing artifact refusal.");
-    const projected = projectAnalysisError(result.error);
-    // The path is well formed, so the schema cannot correct it.
-    expect(projected.recovery).toBeUndefined();
-    expect(projected.remediation.action).toBe(
-      "Select an existing, readable regular file as path, then retry.",
-    );
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ReleaseExposureReader());
+  const result = await reader.inspect(
+    { path: join(root, "missing.asar") },
+    undefined,
+    ignoreText,
+  );
+  if (result.ok) throw new Error("Expected a missing artifact refusal.");
+  const projected = projectAnalysisError(result.error);
+  expect(projected.recovery).toBeUndefined();
+  expect(projected.remediation.action).toBe(
+    "Select an existing, readable regular file as path, then retry.",
+  );
 });
 
 describe("ReleaseExposureReader package cleanup", () => {
@@ -1215,8 +1255,6 @@ describe("ReleaseExposureReader package cleanup", () => {
         AnalysisCancelledError,
       );
       expect(result.error.cleanupPrimary?.cause).toBe(reason);
-      // Dir.close has no validity signal after a rejection. The confirmed
-      // package release and its retry count must stay settled independently.
       directoryReads.failClose = false;
       await expect(reader.close()).rejects.toMatchObject({
         cleanupResources: [directory],
@@ -1256,8 +1294,6 @@ describe("ReleaseExposureReader replaced native images", () => {
     >("./inventory/ArtifactInventory.js");
     inventoryRead.impl = async (...args) => {
       const inventory = await actual.inventoryArtifactInScope(...args);
-      // The same ELF header with no appended archive: a probe of it alone
-      // finds no package.
       await writeFile(image, executable.subarray(0, 64));
       return inventory;
     };
@@ -1560,7 +1596,6 @@ describe("ReleaseExposureReader sibling map identity", () => {
 
   it("keeps a large PE beside a selected file with a late header unknown", async () => {
     const root = await createTestTempDirectory("rea-release-sibling-pe-");
-    // The PE signature sits past the 4 KiB probe of a map past its allowance.
     const image = Buffer.alloc(2 * 1024 * 1024);
     image.write("MZ", 0, "latin1");
     image.writeUInt32LE(8192, 60);
@@ -1637,8 +1672,6 @@ describe("ReleaseExposureReader acquisition and sibling review regressions", () 
     const actual = await vi.importActual<
       typeof import("./inventory/ArtifactInventory.js")
     >("./inventory/ArtifactInventory.js");
-    // Exercise real acquisition with a small cap instead of hashing 65,536
-    // members; verify the production allowance is forwarded separately.
     const acquire = vi.fn<typeof actual.inventoryArtifactInScope>(
       (path, options) =>
         actual.inventoryArtifactInScope(path, {
@@ -1945,7 +1978,6 @@ describe("ReleaseExposureReader nested packages in a host", () => {
       const executable = python310Archive("pe", [
         { name: "payload.json", typeCode: "x", compress: true, payload },
       ]);
-      // Past the two-byte zlib header, 0xff opens a block of reserved type 3.
       const stream = executable.indexOf(deflateSync(payload));
       if (corrupt) executable[stream + 2] = 0xff;
       await writeFile(join(root, "app.exe"), executable);
@@ -1979,25 +2011,49 @@ describe("ReleaseExposureReader nested packages in a host", () => {
         { name: "second.node", bytes: elf },
       ]),
     );
-    const reader = new ReleaseExposureReader();
-    try {
-      const result = await reader.inspect(
-        { path: root, max_file_bytes: 96 },
-        undefined,
-        () => undefined,
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.coverage).toBe("unknown");
-      expect(result.value.omitted).toContainEqual(
-        expect.objectContaining({ subject: "embedded package probes" }),
-      );
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const result = await reader.inspect(
+      { path: root, max_file_bytes: 96 },
+      undefined,
+      () => undefined,
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.coverage).toBe("unknown");
+    expect(result.value.omitted).toContainEqual(
+      expect.objectContaining({ subject: "embedded package probes" }),
+    );
   });
 });
 
 const withPostInventoryArchive = async <T>(
+  _archive: string,
+  wrap: (reader: ArtifactReader) => ArtifactReader,
+  run: () => Promise<T>,
+): Promise<T> => {
+  const wrappedReaders = new WeakMap<ArtifactReader, ArtifactReader>();
+  const wrapOnce = (reader: ArtifactReader): ArtifactReader => {
+    const cached = wrappedReaders.get(reader);
+    if (cached !== undefined) return cached;
+    const wrapped = wrap(reader);
+    wrappedReaders.set(reader, wrapped);
+    return wrapped;
+  };
+  inventoryMemberWrap.wrap = (members) => ({
+    ...members,
+    entryForOccurrence: (occurrenceId) => {
+      const bound = members.entryForOccurrence(occurrenceId);
+      if (bound === undefined) return undefined;
+      return { reader: wrapOnce(bound.reader), entry: bound.entry };
+    },
+  });
+  try {
+    return await run();
+  } finally {
+    inventoryMemberWrap.wrap = undefined;
+  }
+};
+
+const withPostInventoryFallbackArchive = async <T>(
   archive: string,
   wrap: (reader: ArtifactReader) => ArtifactReader,
   run: () => Promise<T>,
@@ -2087,60 +2143,56 @@ describe("ReleaseExposureReader packaged probe allowance", () => {
     );
     let firstOpens = 0;
     let secondOpens = 0;
-    const reader = new ReleaseExposureReader();
-    try {
-      const result = await withPostInventoryArchive(
-        archive,
-        (source) => {
-          const open = source.open.bind(source);
-          source.open = (entry, signal) => {
-            if (entry.path.endsWith("01-first.node")) {
-              firstOpens += 1;
-              if (firstOpens > 1) {
-                return Promise.resolve(
-                  Readable.from(
-                    (function* (): Generator<Buffer> {
-                      yield Buffer.alloc(4096);
-                      throw new Error("damaged image");
-                    })(),
-                  ),
-                );
-              }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const result = await withPostInventoryArchive(
+      archive,
+      (source) => {
+        const open = source.open.bind(source);
+        source.open = (entry, signal) => {
+          if (entry.path.endsWith("01-first.node")) {
+            firstOpens += 1;
+            if (firstOpens > 1) {
+              return Promise.resolve(
+                Readable.from(
+                  (function* (): Generator<Buffer> {
+                    yield Buffer.alloc(4096);
+                    throw new Error("damaged image");
+                  })(),
+                ),
+              );
             }
-            if (entry.path.endsWith("02-second.node")) secondOpens += 1;
-            return open(entry, signal);
-          };
-          return source;
-        },
-        () =>
-          reader.inspect(
-            { path: root, max_file_bytes: 8192 },
-            undefined,
-            () => undefined,
-          ),
-      );
-      if (!result.ok) throw result.error;
-      expect(firstOpens).toBe(2);
-      expect(secondOpens).toBe(2);
-      expect(result.value.limitations).toContainEqual(
-        expect.stringMatching(
-          /^Did not probe .*01-first\.node for an embedded package\.$/u,
+          }
+          if (entry.path.endsWith("02-second.node")) secondOpens += 1;
+          return open(entry, signal);
+        };
+        return source;
+      },
+      () =>
+        reader.inspect(
+          { path: root, max_file_bytes: 8192 },
+          undefined,
+          () => undefined,
         ),
-      );
-      expect(result.value.limitations).toContainEqual(
-        expect.stringMatching(
-          /^Did not probe .*02-second\.node for an embedded package\.$/u,
-        ),
-      );
-      expect(result.value.omitted).toContainEqual(
-        expect.objectContaining({
-          subject: "embedded package probes",
-          count: 2,
-        }),
-      );
-    } finally {
-      await reader.close();
-    }
+    );
+    if (!result.ok) throw result.error;
+    expect(firstOpens).toBe(2);
+    expect(secondOpens).toBe(2);
+    expect(result.value.limitations).toContainEqual(
+      expect.stringMatching(
+        /^Did not probe .*01-first\.node for an embedded package\.$/u,
+      ),
+    );
+    expect(result.value.limitations).toContainEqual(
+      expect.stringMatching(
+        /^Did not probe .*02-second\.node for an embedded package\.$/u,
+      ),
+    );
+    expect(result.value.omitted).toContainEqual(
+      expect.objectContaining({
+        subject: "embedded package probes",
+        count: 2,
+      }),
+    );
   });
 });
 
@@ -2153,7 +2205,6 @@ describe("ReleaseExposureReader unread packaged maps", () => {
       const executable = python310Archive("elf", [
         { name, typeCode: "x", compress: true, payload },
       ]);
-      // Past the two-byte zlib header, 0xff opens a block of reserved type 3.
       executable[executable.indexOf(deflateSync(payload)) + 2] = 0xff;
       await writeFile(join(root, "app"), executable);
       const scanned = await inspect(root);
@@ -2170,7 +2221,6 @@ describe("ReleaseExposureReader undecided PE members", () => {
     const root = await createTestTempDirectory("rea-release-exposure-pe-");
     const bytes = pe(0x8664, 64, 0x0002, false, { pdbPath: "app.pdb" });
     const image = Buffer.concat([bytes, Buffer.alloc(2 * 1024 * 1024)]);
-    // The complete optional header lies in the probe, but its magic is invalid.
     image.writeUInt16LE(0, 64 + 24);
     await writeFile(
       join(root, "app.exe"),
@@ -2197,7 +2247,6 @@ describe("ReleaseExposureReader undecided PE members", () => {
     "keeps a large PE member named %s with a late header undecided",
     async (name) => {
       const root = await createTestTempDirectory("rea-release-exposure-pe-");
-      // The PE signature sits past the retained prefix of an oversized member.
       const image = Buffer.alloc(2 * 1024 * 1024);
       image.write("MZ", 0, "latin1");
       image.writeUInt32LE(8192, 60);
@@ -2220,7 +2269,6 @@ describe("ReleaseExposureReader undecided PE members", () => {
 describe("ReleaseExposureReader undecided PE text", () => {
   it("still scans the text of a small undecided PE map member", async () => {
     const root = await createTestTempDirectory("rea-release-exposure-pe-");
-    // `MZ`, then ASCII whose bytes 60-63 point past the end of the member.
     const payload = Buffer.from(
       `MZ${"a".repeat(80)}\n-----BEGIN PRIVATE KEY-----\n${PLANTED_KEY}\n-----END PRIVATE KEY-----\n`,
       "latin1",
@@ -2232,24 +2280,14 @@ describe("ReleaseExposureReader undecided PE text", () => {
         { name: "payload.map", typeCode: "x", compress: false, payload },
       ]),
     );
-    const reader = new ReleaseExposureReader();
-    try {
-      const texts: string[] = [];
-      const result = await reader.inspect(
-        { path: target },
-        undefined,
-        (text) => {
-          texts.push(text);
-        },
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.coverage).toBe("unknown");
-      expect(texts.some((text) => text.includes("BEGIN PRIVATE KEY"))).toBe(
-        true,
-      );
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const texts: string[] = [];
+    const result = await reader.inspect({ path: target }, undefined, (text) => {
+      texts.push(text);
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value.coverage).toBe("unknown");
+    expect(texts.some((text) => text.includes("BEGIN PRIVATE KEY"))).toBe(true);
   });
 });
 
@@ -2459,14 +2497,12 @@ const bundled = async (
   return root;
 };
 
-/** One dictionary whose value objects are the given encoded objects. */
 const binaryPlist = (key: string, value: Buffer): Buffer =>
   binaryPlistFromObjects([
     Buffer.from([0xd1, 1, 2]),
     Buffer.concat([Buffer.from([0x50 | key.length]), Buffer.from(key)]),
     value,
   ]);
-/** Length-prefixed object body; every test value here exceeds the short form. */
 const plistObject = (type: number, length: number, body: Buffer): Buffer =>
   Buffer.concat([Buffer.from([(type << 4) | 0x0f, 0x10, length]), body]);
 
@@ -2490,17 +2526,13 @@ const textEncodingFixture = () => {
   };
 
   const visited = async (path: string) => {
-    const reader = new ReleaseExposureReader();
-    try {
-      const texts: string[] = [];
-      const result = await reader.inspect({ path }, undefined, (text) => {
-        texts.push(text);
-      });
-      if (!result.ok) throw result.error;
-      return { texts, members: result.value.text_members };
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const texts: string[] = [];
+    const result = await reader.inspect({ path }, undefined, (text) => {
+      texts.push(text);
+    });
+    if (!result.ok) throw result.error;
+    return { texts, members: result.value.text_members };
   };
 
   return { marker, inlineMap, utf16, visited };
@@ -3260,26 +3292,24 @@ describe("ReleaseExposureReader nested ASAR admission", () => {
       join(root, "app.asar"),
       asarHeaderBytes(`${" ".repeat(1100)}${json}`),
     );
-    const reader = new ReleaseExposureReader({
-      maximumBytes: 1024,
-      source: "runtime",
+    const reader = closedAfterTest(
+      new ReleaseExposureReader({
+        maximumBytes: 1024,
+        source: "runtime",
+      }),
+    );
+    const result = await reader.inspect(
+      { path: join(root, "app.asar") },
+      undefined,
+      () => undefined,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    expect(result.error.limit).toMatchObject({
+      setting: "asar.max_header_bytes",
+      effective_value: 1024,
     });
-    try {
-      const result = await reader.inspect(
-        { path: join(root, "app.asar") },
-        undefined,
-        () => undefined,
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
-      expect(result.error.limit).toMatchObject({
-        setting: "asar.max_header_bytes",
-        effective_value: 1024,
-      });
-    } finally {
-      await reader.close();
-    }
   });
 });
 
@@ -3418,17 +3448,20 @@ describe("ReleaseExposureReader source spellings", () => {
     expect(scanned.text_members).toEqual({ scanned: 1, skipped: 0 });
   });
 
-  it("keeps symlink traversal in a selected directory path", async () => {
-    const root = await createTestTempDirectory("rea-release-exposure-link-");
-    await mkdir(join(root, "real", "child"), { recursive: true });
-    await writeFile(join(root, "real", "notes.txt"), key);
-    await writeFile(join(root, "notes.txt"), "decoy\n");
-    await symlink(join(root, "real", "child"), join(root, "link"));
-    const selected = `${root}/link/..`;
-    const scanned = await inspect(selected);
-    expect(scanned.textLocations).toEqual([`${selected}/notes.txt`]);
-    expect(scanned.text_members).toEqual({ scanned: 1, skipped: 0 });
-  });
+  it.skipIf(process.platform === "win32")(
+    "preserves POSIX symlink parent traversal in a selected directory path",
+    async () => {
+      const root = await createTestTempDirectory("rea-release-exposure-link-");
+      await mkdir(join(root, "real", "child"), { recursive: true });
+      await writeFile(join(root, "real", "notes.txt"), key);
+      await writeFile(join(root, "notes.txt"), "decoy\n");
+      await symlink(join(root, "real", "child"), join(root, "link"));
+      const selected = `${root}/link/..`;
+      const scanned = await inspect(selected);
+      expect(scanned.textLocations).toEqual([`${selected}/notes.txt`]);
+      expect(scanned.text_members).toEqual({ scanned: 1, skipped: 0 });
+    },
+  );
 });
 
 describe("ReleaseExposureReader package traversal coverage", () => {
@@ -3450,7 +3483,6 @@ describe("ReleaseExposureReader package traversal coverage", () => {
     createdReaders.wrap = (source) => {
       const entries = source.entries.bind(source);
       source.entries = (signal, options) => {
-        // Inventory finished, so only this audit's own listing sees the gap.
         if (inventoried) {
           reported += 1;
           options?.onCoverage?.({ status: "unknown", limitations: [opaque] });
@@ -3559,30 +3591,26 @@ describe("ReleaseExposureReader unexpanded packages", () => {
     ]).bytes;
     expect(bundle.length).toBeLessThan(maxFileBytes);
     await writeFile(host, bundle);
-    const reader = new ReleaseExposureReader();
-    try {
-      const result = await reader.inspect(
-        { path: root, max_file_bytes: maxFileBytes },
-        undefined,
-        ignoreText,
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.coverage).toBe("unknown");
-      expect(result.value.omitted).toContainEqual(
-        expect.objectContaining({
-          subject: "embedded package probes",
-          count: 1,
-        }),
-      );
-      expect(result.value.pdb).toMatchObject({
-        examined: 2,
-        failed: 0,
-        paths: [pdbPath],
-        image_paths: [`${host}/bounded.dll`],
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const result = await reader.inspect(
+      { path: root, max_file_bytes: maxFileBytes },
+      undefined,
+      ignoreText,
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.coverage).toBe("unknown");
+    expect(result.value.omitted).toContainEqual(
+      expect.objectContaining({
+        subject: "embedded package probes",
+        count: 1,
+      }),
+    );
+    expect(result.value.pdb).toMatchObject({
+      examined: 2,
+      failed: 0,
+      paths: [pdbPath],
+      image_paths: [`${host}/bounded.dll`],
+    });
   });
 
   it("keeps a packaged PE header beyond the probe unresolved", async () => {
@@ -3809,15 +3837,28 @@ describe("ReleaseExposureReader unexpanded package PE reads", () => {
       join(root, "app.asar"),
       asarArchive([{ name: "native.node", bytes: elf }]),
     );
-    createdReaders.wrap = (reader, path) => {
-      if (path !== join(root, "app.asar")) return reader;
+    const wrappedReaders = new WeakMap<ArtifactReader, ArtifactReader>();
+    const wrapAsarReader = (reader: ArtifactReader): ArtifactReader => {
+      const existing = wrappedReaders.get(reader);
+      if (existing !== undefined) return existing;
       const open = reader.open.bind(reader);
       reader.open = (entry, signal) =>
         entry.path.endsWith("native.node")
           ? Promise.reject(new Error("member read failed"))
           : open(entry, signal);
+      wrappedReaders.set(reader, reader);
       return reader;
     };
+    inventoryMemberWrap.wrap = (members) => ({
+      ...members,
+      entryForOccurrence: (occurrenceId) => {
+        const bound = members.entryForOccurrence(occurrenceId);
+        if (bound === undefined) return undefined;
+        return { reader: wrapAsarReader(bound.reader), entry: bound.entry };
+      },
+    });
+    createdReaders.wrap = (reader, path) =>
+      path === join(root, "app.asar") ? wrapAsarReader(reader) : reader;
     try {
       const scanned = await inspect(root);
       expect(scanned.coverage).toBe("unknown");
@@ -3826,6 +3867,7 @@ describe("ReleaseExposureReader unexpanded package PE reads", () => {
       );
       expect(scanned.extractable.unreadable_members).toBe(1);
     } finally {
+      inventoryMemberWrap.wrap = undefined;
       createdReaders.wrap = undefined;
     }
   });
@@ -3847,7 +3889,6 @@ describe("ReleaseExposureReader unexpanded package PE reads", () => {
       const scanned = await inspect(root);
       expect(scanned.coverage).toBe("unknown");
       expect(scanned.limitations).toContain(
-        // A packaged member is named by its host file, then its "/" member path.
         `Could not read ${join(root, "app.dll")}/payload.bin to rule out a native image or package.`,
       );
     } finally {
@@ -3975,7 +4016,6 @@ describe("ReleaseExposureReader bounded listing and cleanup", () => {
       await expect(reader.close()).rejects.toMatchObject({
         cleanupIncomplete: true,
       });
-      // A failed Dir.close has no validity signal authorizing another native close.
       expect(directoryReads.closeHandles).toEqual([handle]);
       expect(result.error.cleanupIncomplete).toBe(true);
     } finally {
@@ -3992,19 +4032,15 @@ describe("ReleaseExposureReader bounded listing and cleanup", () => {
       join(root, "app.exe"),
       pe(0x8664, 64, 0x0002, false, { pdbPath: "C:\\build\\app.pdb" }),
     );
-    const reader = new ReleaseExposureReader();
-    try {
-      const result = await reader.inspect(
-        { path: root, max_file_bytes: 64 },
-        undefined,
-        ignoreText,
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.pdb).toMatchObject({ failed: 1, paths: [] });
-      expect(result.value.coverage).toBe("unknown");
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const result = await reader.inspect(
+      { path: root, max_file_bytes: 64 },
+      undefined,
+      ignoreText,
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.pdb).toMatchObject({ failed: 1, paths: [] });
+    expect(result.value.coverage).toBe("unknown");
   });
 
   it("stops reading a large parent directory at the sibling allowance", async () => {
@@ -4139,24 +4175,20 @@ describe("ReleaseExposureReader cleanup-bearing read failures", () => {
     await writeFile(join(root, "b.txt"), "first\n");
     await writeFile(join(root, "c.txt"), "second\n");
     const controller = new AbortController();
-    const reader = new ReleaseExposureReader();
+    const reader = closedAfterTest(new ReleaseExposureReader());
     const interrupted: ReleaseExposureScan[] = [];
-    try {
-      const result = await reader.inspect(
-        { path: root },
-        { signal: controller.signal },
-        () => controller.abort(new Error("stop")),
-        (scan) => interrupted.push(scan),
-      );
-      if (result.ok) throw new Error("expected cancellation");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(interrupted).toHaveLength(1);
-      expect(interrupted[0]?.coverage).toBe("unknown");
-      expect(interrupted[0]?.source_maps.without_sources).toBe(1);
-      expect(interrupted[0]?.limitations[0]).toContain("cancelled");
-    } finally {
-      await reader.close();
-    }
+    const result = await reader.inspect(
+      { path: root },
+      { signal: controller.signal },
+      () => controller.abort(new Error("stop")),
+      (scan) => interrupted.push(scan),
+    );
+    if (result.ok) throw new Error("expected cancellation");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(interrupted).toHaveLength(1);
+    expect(interrupted[0]?.coverage).toBe("unknown");
+    expect(interrupted[0]?.source_maps.without_sources).toBe(1);
+    expect(interrupted[0]?.limitations[0]).toContain("cancelled");
   });
 
   it("does not read cleanup-incomplete inventory as unknown coverage", async () => {
@@ -4243,51 +4275,47 @@ describe("ReleaseExposureReader same-name members", () => {
           })),
         }),
       );
-      const reader = new ReleaseExposureReader();
+      const reader = closedAfterTest(new ReleaseExposureReader());
       const texts: string[] = [];
       const inspect = () =>
         reader.inspect({ path: file }, undefined, (text) => {
           texts.push(text);
         });
-      try {
-        let shouldInterrupt = true;
-        const result =
-          listing === "complete"
-            ? await inspect()
-            : await withPostInventoryArchive(
-                file,
-                (source) => {
-                  const entries = source.entries.bind(source);
-                  source.entries = async function* (signal, options) {
-                    for await (const entry of entries(signal, options)) {
-                      yield entry;
-                      if (shouldInterrupt && entry.path === "config.txt") {
-                        shouldInterrupt = false;
-                        throw new Error("interrupted archive listing");
-                      }
+      let shouldInterrupt = true;
+      const result =
+        listing === "complete"
+          ? await inspect()
+          : await withPostInventoryFallbackArchive(
+              file,
+              (source) => {
+                const entries = source.entries.bind(source);
+                source.entries = async function* (signal, options) {
+                  for await (const entry of entries(signal, options)) {
+                    yield entry;
+                    if (shouldInterrupt && entry.path === "config.txt") {
+                      shouldInterrupt = false;
+                      throw new Error("interrupted archive listing");
                     }
-                  };
-                  return source;
-                },
-                inspect,
-              );
-        if (!result.ok) throw result.error;
-        expect(texts).toEqual(
-          listing === "complete"
-            ? ["", "first body", "second body"]
-            : ["", "second body"],
-        );
-        expect(result.value.coverage).toBe(
-          listing === "complete" ? "complete" : "unknown",
-        );
-        expect(result.value.text_members).toMatchObject(
-          listing === "complete"
-            ? { scanned: 3, skipped: 0 }
-            : { scanned: 2, skipped: 1 },
-        );
-      } finally {
-        await reader.close();
-      }
+                  }
+                };
+                return source;
+              },
+              inspect,
+            );
+      if (!result.ok) throw result.error;
+      expect(texts).toEqual(
+        listing === "complete"
+          ? ["", "first body", "second body"]
+          : ["", "second body"],
+      );
+      expect(result.value.coverage).toBe(
+        listing === "complete" ? "complete" : "unknown",
+      );
+      expect(result.value.text_members).toMatchObject(
+        listing === "complete"
+          ? { scanned: 3, skipped: 0 }
+          : { scanned: 2, skipped: 1 },
+      );
     },
   );
 });
@@ -4449,17 +4477,13 @@ const sourceMapSourcesStatus = (scan: ReleaseExposureScan) =>
     ?.status;
 
 const inspect = async (path: string, admission?: AsarHeaderAdmission) => {
-  const reader = new ReleaseExposureReader(admission);
-  try {
-    const textLocations: string[] = [];
-    const result = await reader.inspect({ path }, undefined, (_, location) => {
-      textLocations.push(location);
-    });
-    if (!result.ok) throw result.error;
-    return { ...result.value, textLocations };
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ReleaseExposureReader(admission));
+  const textLocations: string[] = [];
+  const result = await reader.inspect({ path }, undefined, (_, location) => {
+    textLocations.push(location);
+  });
+  if (!result.ok) throw result.error;
+  return { ...result.value, textLocations };
 };
 
 describe("ReleaseExposureReader inline map reads", () => {
@@ -4616,9 +4640,6 @@ describe("ReleaseExposureReader HTML base href script order", () => {
     const map = emptyModuleSourceMap().toString("base64");
     const dataUrl = `data:application/json;base64,${map}`;
     const script = `run();\n//# sourceMappingURL=${dataUrl}\n`;
-    // The reader records a page's script targets when it examines the page,
-    // so the page must precede its scripts in listing order for the targets
-    // to be examined as scripts.
     await writeFile(
       join(root, "a.html"),
       '<script src="before"></script><base href="./assets/"><script src="after"></script>',
@@ -4758,6 +4779,11 @@ describe("ReleaseExposureReader Node shebang scripts", () => {
     ["#!/usr/bin/env node"],
     ["#!/usr/bin/env node\r"],
     ["#!/usr/bin/env -S node --no-warnings"],
+    ["#!/usr/bin/env -S -S 'node --no-warnings'"],
+    ["#!/usr/bin/env -S --split-string 'node --no-warnings'"],
+    ["#!/usr/bin/env -S -S '-u NODE_OPTIONS' node"],
+    ["#!/usr/bin/env -S -S 'MODE=production' node"],
+    ["#!/usr/bin/env -S -S 'LABEL=${REA_AUDIT_LABEL} node --version'"],
     ["#!/usr/bin/env -S -u NODE_OPTIONS node"],
     ["#!/usr/bin/env -u NODE_OPTIONS node"],
     ["#!/usr/bin/env -C /srv/app node"],
@@ -4890,6 +4916,8 @@ describe("ReleaseExposureReader Node shebang scripts", () => {
     ["#!/usr/bin/env nodemon"],
     ["#!/opt/node/bin/python3 node"],
     ["#!/usr/bin/env -S LABEL='a node b' deno"],
+    ["#!/usr/bin/env -S -S 'deno run' node"],
+    ["#!/usr/bin/env -S --split-string= 'node --version'"],
     ["#!/usr/bin/env -S MODE=a\\_deno node"],
     ["#!/usr/bin/env -S MODE='unterminated node"],
   ])("does not read %j as JavaScript", async (shebang) => {
@@ -4933,7 +4961,7 @@ it.each([
   },
 );
 
-describe("ReleaseExposureReader env -S programs named by a variable", () => {
+describe("ReleaseExposureReader env -S interpreter expansion", () => {
   const script = (shebang: string): string =>
     `${shebang}\nrun();\n//# sourceMappingURL=data:application/json;base64,${embeddedSourceMap().toString("base64")}\n`;
 
@@ -4943,6 +4971,11 @@ describe("ReleaseExposureReader env -S programs named by a variable", () => {
   it.each([
     ["#!/usr/bin/env -S ${NODE_BIN}"],
     ['#!/usr/bin/env -S "${NODE_BIN}" --no-warnings'],
+    ['#!/usr/bin/env -S -S "LABEL=${REA_AUDIT_LABEL} node --version"'],
+    [
+      '#!/usr/bin/env -S --split-string="LABEL=${REA_AUDIT_LABEL} node --version"',
+    ],
+    ["#!/usr/bin/env -S -S \"'${NODE_BIN}'\""],
     ["#!/usr/bin/env -S MODE=production /opt/${RUNTIME}"],
   ])("leaves the maps of %j unassessed", async (shebang) => {
     const root = await shebangRoot();
@@ -5401,7 +5434,6 @@ describe("ReleaseExposureReader cumulative text allowance", () => {
   const MEMBERS_IN_ALLOWANCE =
     MAX_RELEASE_EXPOSURE_TEXT_BYTES / MAX_RELEASE_EXPOSURE_TEXT_MEMBER_BYTES;
 
-  /** Compressed text members, then one small member the allowance decides. */
   const packageRoot = async (bytes: Buffer): Promise<string> => {
     const root = await createTestTempDirectory("rea-release-exposure-text-");
     await writeFile(
@@ -5782,8 +5814,6 @@ it.for([false, true])(
       join(root, "b.js"),
       `//# ${"sourceMappingURL"}=${otherTarget}\n`,
     );
-    // The other spelling's map declaration routes both candidates through the
-    // map reader. That can create an exact guess after the HTML was admitted.
     await writeFile(
       join(root, "z.js"),
       `//# ${"sourceMappingURL"}=${scriptTarget}\n`,
@@ -5833,7 +5863,6 @@ it("keeps a distinct normalized sibling linker map beside a declared one", async
 });
 
 describe("ReleaseExposureReader expanded package member identity", () => {
-  // Split so the test file does not end with a map directive of its own.
   const inlineMapScript = `//# ${"sourceMappingURL"}=data:application/json;base64,${emptyModuleSourceMap().toString("base64")}\n`;
 
   it("matches an on-disk page's script target inside an expanded ASAR", async () => {
@@ -6036,5 +6065,166 @@ describe("ReleaseExposureReader embedded package recognition limits", () => {
     } finally {
       bunSpy.mockRestore();
     }
+  });
+});
+
+describe("ReleaseExposureReader inventory reuse regressions", () => {
+  it("reuses the inventory root descriptor on a selected archive without calling readStableArtifact", async () => {
+    const root = await createTestTempDirectory("rea-release-root-reuse-");
+    const archive = join(root, "app.asar");
+    await writeFile(archive, sourceMapArchive());
+    const real = stableRead.impl;
+    const calls: string[] = [];
+    stableRead.impl = async (...args) => {
+      calls.push(args[0]);
+      return (real as NonNullable<typeof real>)(...args);
+    };
+    try {
+      const scanned = await inspect(archive);
+      expect(calls).toEqual([]);
+      expect(scanned.source_maps.embedded).toBe(1);
+      expect(scanned.text_members.scanned).toBeGreaterThanOrEqual(2);
+    } finally {
+      stableRead.impl = real;
+    }
+  });
+
+  it("reuses the inventory AsarArtifactReader for directory ASAR members without reopening", async () => {
+    const root = await createTestTempDirectory("rea-release-dir-asar-reuse-");
+    const archive = join(root, "app.asar");
+    await writeFile(archive, sourceMapArchive());
+    const readerPaths: string[] = [];
+    createdReaders.wrap = (source, path) => {
+      readerPaths.push(path);
+      return source;
+    };
+    try {
+      const scanned = await inspect(root);
+      expect(readerPaths).not.toContain(archive);
+      expect(scanned.source_maps.embedded).toBe(1);
+    } finally {
+      createdReaders.wrap = undefined;
+    }
+  });
+
+  it("refuses an oversized selected file before hashing with file-size requirement", async () => {
+    const root = await createTestTempDirectory("rea-release-oversized-fast-");
+    const bigFile = join(root, "oversized.bin");
+    await writeFile(bigFile, Buffer.alloc(64, 0x41));
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const result = await reader.inspect(
+      { path: bigFile, max_file_bytes: 16 },
+      undefined,
+      ignoreText,
+    );
+    if (result.ok) throw new Error("Expected file-size limit failure");
+    expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      details: {
+        limit: { parameter: "max_file_bytes", required_value: 64 },
+      },
+    });
+  });
+
+  it("closes the container reader if a scoped member consumer throws before releasing", async () => {
+    const root = await createTestTempDirectory("rea-release-throw-cleanup-");
+    const archive = join(root, "app.asar");
+    await writeFile(archive, sourceMapArchive());
+    const closeSpy = vi.spyOn(AsarArtifactReader.prototype, "close");
+    const scope = new ArtifactResourceScope();
+    try {
+      await expect(
+        withArtifactInventoryMembersInScope(
+          archive,
+          { resourceScope: scope, retainRootSource: true },
+          () => Promise.reject(new Error("consumer aborted")),
+        ),
+      ).rejects.toThrow("consumer aborted");
+      expect(closeSpy).toHaveBeenCalled();
+    } finally {
+      closeSpy.mockRestore();
+      await scope.close();
+    }
+  });
+
+  it("classifies a selected PE executable whose e_lfanew lies past the initial probe prefix", async () => {
+    const root = await createTestTempDirectory("rea-release-shifted-pe-");
+    const executable = join(root, "shifted-app.exe");
+    const peOffset =
+      Math.max(4096, MAX_RELEASE_EXPOSURE_MEMBER_PROBE_BYTES) + 64;
+    await writeFile(executable, pe(0x8664, peOffset));
+    const scanned = await inspect(executable);
+    expect(scanned.native_images).toEqual([
+      {
+        format: "pe",
+        path: executable,
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      },
+    ]);
+    expect(scanned.pdb).toMatchObject({ examined: 1, failed: 0, paths: [] });
+  });
+
+  it("completes with coverage unknown when an ASAR companion .unpacked symlink fails inventory", async () => {
+    const root = await createTestTempDirectory("rea-release-unpacked-symlink-");
+    const archive = join(root, "app.asar");
+    await writeFile(
+      archive,
+      asarHeaderBytes(
+        JSON.stringify({
+          files: {
+            dist: {
+              files: { "notes.txt": { size: 12, unpacked: true } },
+            },
+          },
+        }),
+      ),
+    );
+    await symlink(join(root, "outside"), `${archive}.unpacked`);
+    const scanned = await inspect(archive);
+    expect(scanned.coverage).toBe("unknown");
+    expect(scanned.limitations.length).toBeGreaterThan(0);
+  });
+
+  it("does not misclassify a large fatCpuLookalike JVM class file as mach-o-universal", async () => {
+    const root = await createTestTempDirectory(
+      "rea-release-jvm-fat-lookalike-",
+    );
+    const classPath = join(root, "Lookalike.class");
+    await writeFile(classPath, javaClassFile(4096, true));
+    const scanned = await inspect(classPath);
+    expect(scanned.native_images).toEqual([]);
+  });
+
+  it("classifies a PyInstaller PE carrier whose e_lfanew lies at offset 8192", async () => {
+    const root = await createTestTempDirectory(
+      "rea-release-pyinstaller-pe8192-",
+    );
+    const exePath = join(root, "bundled.exe");
+    await writeFile(
+      exePath,
+      cArchiveExecutable({
+        carrier: "pe",
+        peHeaderOffset: 8192,
+        layout: "2.1",
+        pythonVersion: 39,
+        members: [
+          {
+            name: "app",
+            typeCode: "s",
+            payload: Buffer.from("print('ok')\n"),
+            compress: false,
+          },
+        ],
+      }),
+    );
+    const scanned = await inspect(exePath);
+    expect(scanned.native_images).toEqual([
+      {
+        format: "pe",
+        path: exePath,
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      },
+    ]);
+    expect(scanned.pdb).toMatchObject({ examined: 1, failed: 0, paths: [] });
   });
 });

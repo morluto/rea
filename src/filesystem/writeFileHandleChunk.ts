@@ -1,6 +1,5 @@
 import type { FileHandle } from "node:fs/promises";
 
-/** Write a complete chunk at the descriptor's current position. */
 export const writeFileHandleChunk = async (
   handle: FileHandle,
   chunk: Uint8Array,

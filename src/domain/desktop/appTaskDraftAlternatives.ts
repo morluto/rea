@@ -13,18 +13,8 @@ import {
 import { isXmlElement, resolvePointer } from "./viewPointer.js";
 import { selectorOf, spellCondition } from "./viewSelector.js";
 
-/** Other pointers a value's entry lists. */
 const MAX_ALTERNATIVES = 3;
 
-/**
- * The value's pointer naming its element another way, for an author to pick
- * a key without another export: the innermost member a pointer selects by a
- * condition, or one inside it its tag alone names, as an EPUB chapter's `h1`
- * by its `id`, by each other identifier or name-like attribute it holds, as
- * a shape by `draw:name` beside its `xml:id`, that names it alone among its
- * list's members of its tag, at most three. Never the attribute the pointer
- * reads, an id an ODF app numbers anew on each save, a time or a placeholder.
- */
 export const alternativePointers = (
   view: JsonValue | null,
   pointer: string,
@@ -36,7 +26,6 @@ export const alternativePointers = (
         ? selectorOf(unescapeJsonPointerToken(segments[index] ?? ""))
         : undefined;
     if (conditions === undefined) continue;
-    // A step its tag alone names, as an XHTML `h1` holding `id="chapter-two"`, gives way outward when nothing else names it.
     const tagOnly = conditions.every(({ prefix }) => prefix === "");
     const list = resolvePointer(
       view,

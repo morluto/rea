@@ -4,7 +4,6 @@ import { callPathInputSchema } from "../domain/callPathSchemas.js";
 import { evidenceInputSchema } from "../domain/evidenceReference.js";
 import { staticRuntimeCorrelationInputSchema } from "../domain/staticRuntimeCorrelation.js";
 
-/** Transport sources resolve to complete records before the pure algorithms run. */
 export const callPathRequestSchema = callPathInputSchema.extend({
   functions: z.array(evidenceInputSchema).min(1),
 });

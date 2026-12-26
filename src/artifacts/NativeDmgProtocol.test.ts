@@ -2,6 +2,8 @@ import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { build } from "plist";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import {
   NativeDmgArtifactReader,
   type NativeDmgHost,
@@ -27,8 +29,6 @@ it.skipIf(process.platform === "win32").each([false, true])(
         "Directory contains an entry name that is not valid UTF-8.",
       ],
     };
-    // APFS rejects invalid UTF-8 basenames at creation. Inject the directory
-    // owner's completed observation while retaining its real entry traversal.
     const entries = DirectoryArtifactReader.prototype.entries;
     const traversal = vi
       .spyOn(DirectoryArtifactReader.prototype, "entries")
@@ -165,31 +165,29 @@ it("uses the typed command cancellation owner for injected hosts and preserves p
           cancellation: { reason },
         })
       : physical;
-    const reader = new NativeDmgArtifactReader(
-      "/fixture/image.dmg",
-      {},
-      {
-        run: async () => {
-          throw failureCause;
+    const reader = closedAfterTest(
+      new NativeDmgArtifactReader(
+        "/fixture/image.dmg",
+        {},
+        {
+          run: async () => {
+            throw failureCause;
+          },
         },
-      },
+      ),
     );
-    try {
-      const result = (async () => {
-        for await (const _entry of reader.entries()) {
-          /* consume */
-        }
-      })();
-      const failure: unknown = await result.catch((cause: unknown) => cause);
-      expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-      if (!(failure instanceof ArtifactReaderFailure))
-        throw new Error("Expected typed failure");
-      expect(failure.reason).toBe(cancelled ? "cancelled" : "io");
-      expect(failure.cause).toBe(failureCause);
-      expect(failure.cancellation?.reason).toBe(cancelled ? reason : undefined);
-    } finally {
-      await reader.close();
-    }
+    const result = (async () => {
+      for await (const _entry of reader.entries()) {
+        /* consume */
+      }
+    })();
+    const failure: unknown = await result.catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+    if (!(failure instanceof ArtifactReaderFailure))
+      throw new Error("Expected typed failure");
+    expect(failure.reason).toBe(cancelled ? "cancelled" : "io");
+    expect(failure.cause).toBe(failureCause);
+    expect(failure.cancellation?.reason).toBe(cancelled ? reason : undefined);
   }
 });
 
@@ -206,7 +204,6 @@ it("reports an hdiutil retained while the reader closes, after its own cleanup c
       stderr: "hdiutil: verify failed - image not recognized",
       exitCode: 1,
     }),
-    // Nothing is retained before close; a command run during close is.
     close: async () => {
       closes += 1;
       if (closes === 2) throw retained;
@@ -221,7 +218,6 @@ it("reports an hdiutil retained while the reader closes, after its own cleanup c
     })(),
   ).rejects.toMatchObject({
     reason: "unsupported",
-    // hdiutil's verdict carries its facts, so it projects as a target failure.
     parseFailure: { kind: "unsupported", format: "dmg" },
   });
   const refused = await reader.close().catch((cause: unknown) => cause);
@@ -256,19 +252,17 @@ it("classifies a verify exit from its diagnostics when the command's cleanup the
     },
     close: async () => {},
   };
-  const reader = new NativeDmgArtifactReader("/fixture/image.dmg", {}, host);
-  try {
-    const failure = await (async () => {
-      for await (const _entry of reader.entries()) {
-        /* consume */
-      }
-    })().catch((cause: unknown) => cause);
-    expect(failure).toMatchObject({
-      reason: "unsupported",
-      exitCode: 1,
-      cause: exited,
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new NativeDmgArtifactReader("/fixture/image.dmg", {}, host),
+  );
+  const failure = await (async () => {
+    for await (const _entry of reader.entries()) {
+      /* consume */
+    }
+  })().catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({
+    reason: "unsupported",
+    exitCode: 1,
+    cause: exited,
+  });
 });

@@ -23,7 +23,6 @@ const selection = {
   resources,
 } as const;
 
-/** The selected adb whose launch fails with `failure`. */
 const launchFailing = (failure: unknown) => ({
   ...selection,
   launcher: async () => {
@@ -31,12 +30,10 @@ const launchFailing = (failure: unknown) => ({
   },
 });
 
-/** The host refuses to start adb with this errno. */
 const refusedWith = (code: string) =>
   launchFailing(spawnFailure(code, selection.binary));
 
 it("reports the fixed adb version-probe deadline", async () => {
-  // The owner's deadline outcome, without waiting out the fixed 10 s probe.
   const failure = await inspectAdbClient(
     launchFailing(
       new OwnedCommandFailure("timeout", "Command deadline elapsed."),
@@ -134,7 +131,6 @@ it("names any other not-started spawn errno without an exit code", async () => {
 
 it.each([
   ["EMFILE", true, { boundary: "host-capacity" }],
-  // `adb version` has fixed arguments, so only the environment can shrink.
   [
     "E2BIG",
     false,

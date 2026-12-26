@@ -1,3 +1,4 @@
+import { byPid } from "./ProcessOwnership.fixture.js";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -9,10 +10,8 @@ import {
   type ProcessTableEntry,
 } from "./ProcessOwnership.js";
 import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
-import { TOKEN_READ_RETRY_ATTEMPTS } from "./ProcessOwnershipObservation.js";
 
 const RUN_ID = "verifier-run";
-// The verifier's packaged CLI leader has exited; its child stays in the group.
 const LEADER = 100;
 
 const member = (pid: number): ProcessTableEntry => ({
@@ -25,61 +24,51 @@ const member = (pid: number): ProcessTableEntry => ({
 
 const PATH_PADDING = "malformed_procargs_path_padding";
 
-/**
- * Darwin host whose members stay in the leader's group until it is signaled.
- * `token` decides each member's run-token read by the 1-based batch number.
- */
 const darwinHost = (options: {
   readonly members: readonly number[];
   readonly token: (pid: number, batch: number) => ProcessRunTokenObservation;
   readonly identity?: (pid: number, batch: number) => string | undefined;
 }) => {
-  let signaled = false;
+  const groups = new Map<number, number>(
+    options.members.map((pid) => [pid, LEADER]),
+  );
   let tokenBatches = 0;
   const tokenReads: number[][] = [];
   const signalGroup = vi.fn((processGroupId: number) => {
-    if (processGroupId === LEADER) signaled = true;
+    for (const [pid, group] of groups)
+      if (group === processGroupId) groups.delete(pid);
   });
   const host: ProcessOwnershipHost = {
     platform: "darwin",
-    listProcesses: async () => (signaled ? [] : options.members.map(member)),
+    listProcesses: async () =>
+      [...groups].map(([pid, processGroupId]) => ({
+        ...member(pid),
+        processGroupId,
+      })),
     environment: async () => ({}),
     runTokens: async (entries) => {
       tokenBatches += 1;
       tokenReads.push(entries.map(({ pid }) => pid));
-      return new Map(
-        entries.map(({ pid }) => [pid, options.token(pid, tokenBatches)]),
-      );
+      return byPid(entries, ({ pid }) => options.token(pid, tokenBatches));
     },
     processIdentities: async (entries) =>
-      new Map<number, ProcessIdentityObservation>(
-        entries.map(({ pid }) => {
-          const identity =
-            options.identity?.(pid, tokenBatches) ?? `start-${String(pid)}`;
-          return [
-            pid,
-            signaled || pid === LEADER || !options.members.includes(pid)
-              ? { state: "absent", reason: "not-in-snapshot" }
-              : {
-                  state: "readable",
-                  identity,
-                  name: "node",
-                  lifecycle: { state: "observed", lifecycle: "non-zombie" },
-                  relation: {
-                    state: "observed",
-                    parentPid: LEADER,
-                    processGroupId: LEADER,
-                  },
-                },
-          ];
-        }),
-      ),
+      byPid(entries, ({ pid }): ProcessIdentityObservation => {
+        const processGroupId = groups.get(pid);
+        if (processGroupId === undefined)
+          return { state: "absent", reason: "not-in-snapshot" };
+        return {
+          state: "readable",
+          identity: options.identity?.(pid, tokenBatches) ?? `start-${pid}`,
+          name: "node",
+          lifecycle: { state: "observed", lifecycle: "non-zombie" },
+          relation: { state: "observed", parentPid: LEADER, processGroupId },
+        };
+      }),
     signalGroup,
   };
-  return { host, signalGroup, tokenReads };
+  return { host, signalGroup, tokenReads, groups };
 };
 
-// A verifier command sweeps with one evidence owner for its whole lifetime.
 const ownership = (sweep: boolean): OwnedProcessGroup => {
   const group = { runId: RUN_ID, leaderPid: LEADER, processGroupId: LEADER };
   return sweep
@@ -98,8 +87,6 @@ const unreadable: ProcessRunTokenObservation = {
   reason: PATH_PADDING,
 };
 
-// With a full sweep, batch 1 is the sweep and batch 2 the pre-signal group
-// check. Without one, the group check reads first.
 it.each([
   { sweep: false, groupCheck: 1 },
   { sweep: true, groupCheck: 2 },
@@ -133,7 +120,6 @@ it.each([false, true])(
 
     expect(result).toEqual({
       cleaned: false,
-      // The summary names the candidate from the native facts it carries.
       reason: expect.stringContaining(
         `live candidates 101=${PATH_PADDING} (name "node", ppid 100, pgid 100, identity start-101)`,
       ),
@@ -155,10 +141,7 @@ it.each([false, true])(
       ],
     });
     expect(signalGroup).not.toHaveBeenCalled();
-    // One read plus the bounded re-reads for the sweep and the group check.
-    expect(tokenReads).toHaveLength(
-      (1 + TOKEN_READ_RETRY_ATTEMPTS) * (sweep ? 2 : 1),
-    );
+    expect(tokenReads).toHaveLength(sweep ? 8 : 4);
 
     if (sweep) {
       readable = true;
@@ -172,46 +155,28 @@ it.each([false, true])(
 );
 
 it("accepts native absence after an unreadable token", async () => {
-  let exited = false;
-  const { host, signalGroup } = darwinHost({
+  const { host, signalGroup, groups } = darwinHost({
     members: [101],
     token: () => unreadable,
-    identity: (_pid, batch) => {
-      if (batch >= 1) exited = true;
+    identity: (pid, batch) => {
+      if (batch >= 1) groups.delete(pid);
       return undefined;
     },
   });
-  const listProcesses = host.listProcesses;
-  const exitingHost: ProcessOwnershipHost = {
-    ...host,
-    listProcesses: async () => (exited ? [] : listProcesses()),
-    processIdentities: async (entries, signal, credentials) =>
-      exited
-        ? new Map(
-            entries.map(({ pid }) => [
-              pid,
-              { state: "absent", reason: "not-in-snapshot" } as const,
-            ]),
-          )
-        : (host.processIdentities?.(entries, signal, credentials) ?? new Map()),
-  };
-
   await expect(
-    cleanupOwnedProcessGroup(ownership(false), exitingHost),
+    cleanupOwnedProcessGroup(ownership(false), host),
   ).resolves.toEqual({ cleaned: true, signaled: false });
+  expect(groups.size).toBe(0);
   expect(signalGroup).not.toHaveBeenCalled();
 });
 
 it.each([
   {
-    // The re-read's bracket straddles PID reuse; its own reads disagree.
     reuse: "during the re-read",
     replacement: () => (_pid: number, batch: number) =>
       batch >= 2 ? "start-101-reused" : undefined,
   },
   {
-    // The PID is reused before the re-read starts, so both of its identity
-    // reads agree; only the first-read generation can reject its token.
     reuse: "before the re-read",
     replacement: () => {
       let readsAfterFirstToken = 0;
@@ -241,9 +206,6 @@ it.each([
 );
 
 it("keeps a PID reuse found by the first read unresolved across token re-reads", async () => {
-  // Linux reports the vanished token with ESRCH, and the first read's exit
-  // check already sees a zombie replacement. That known change must not be
-  // re-read into the replacement's exited facts.
   let tokenReads = 0;
   let identityReadsAfterToken = 0;
   const signalGroup = vi.fn();
@@ -253,35 +215,33 @@ it("keeps a PID reuse found by the first read unresolved across token re-reads",
     environment: async () => ({}),
     runTokens: async (entries) => {
       tokenReads += 1;
-      return new Map(
-        entries.map(({ pid }) => [
-          pid,
-          { state: "unavailable", reason: "vanished", code: "ESRCH" } as const,
-        ]),
+      return byPid(
+        entries,
+        () =>
+          ({
+            state: "unavailable",
+            reason: "vanished",
+            code: "ESRCH",
+          }) as const,
       );
     },
     processIdentities: async (entries) =>
-      new Map<number, ProcessIdentityObservation>(
-        entries.map(({ pid }) => {
-          const replaced = tokenReads > 0 && ++identityReadsAfterToken > 1;
-          return [
-            pid,
-            {
-              state: "readable",
-              identity: replaced ? "start-101-reused" : "start-101",
-              lifecycle: {
-                state: "observed",
-                lifecycle: replaced ? "zombie" : "non-zombie",
-              },
-              relation: {
-                state: "observed",
-                parentPid: LEADER,
-                processGroupId: LEADER,
-              },
-            },
-          ];
-        }),
-      ),
+      byPid(entries, (): ProcessIdentityObservation => {
+        const replaced = tokenReads > 0 && ++identityReadsAfterToken > 1;
+        return {
+          state: "readable",
+          identity: replaced ? "start-101-reused" : "start-101",
+          lifecycle: {
+            state: "observed",
+            lifecycle: replaced ? "zombie" : "non-zombie",
+          },
+          relation: {
+            state: "observed",
+            parentPid: LEADER,
+            processGroupId: LEADER,
+          },
+        };
+      }),
     signalGroup,
   };
 
@@ -296,59 +256,14 @@ it("keeps a PID reuse found by the first read unresolved across token re-reads",
 });
 
 it("keeps a readable member that changes groups while another member's token is re-read", async () => {
-  // 101 is readable and owned on the first read; 102 needs one re-read.
-  // While cleanup waits for 102, 101 moves to group 200 and must not escape.
   const MOVED_GROUP = 200;
-  const groups = new Map([
-    [101, LEADER],
-    [102, LEADER],
-  ]);
-  let tokenBatches = 0;
-  const signalGroup = vi.fn((processGroupId: number) => {
-    for (const [pid, group] of groups)
-      if (group === processGroupId) groups.delete(pid);
-  });
-  const host: ProcessOwnershipHost = {
-    platform: "darwin",
-    listProcesses: async () =>
-      [...groups].map(([pid, processGroupId]) => ({
-        ...member(pid),
-        processGroupId,
-      })),
-    environment: async () => ({}),
-    runTokens: async (entries) => {
-      tokenBatches += 1;
-      if (tokenBatches === 2) groups.set(101, MOVED_GROUP);
-      return new Map(
-        entries.map(({ pid }) => [
-          pid,
-          pid === 102 && tokenBatches === 1 ? unreadable : owned,
-        ]),
-      );
+  const { host, signalGroup, groups } = darwinHost({
+    members: [101, 102],
+    token: (pid, batch) => {
+      if (batch === 2) groups.set(101, MOVED_GROUP);
+      return pid === 102 && batch === 1 ? unreadable : owned;
     },
-    processIdentities: async (entries) =>
-      new Map<number, ProcessIdentityObservation>(
-        entries.map(({ pid }) => {
-          const processGroupId = groups.get(pid);
-          return [
-            pid,
-            processGroupId === undefined
-              ? { state: "absent", reason: "not-in-snapshot" }
-              : {
-                  state: "readable",
-                  identity: `start-${String(pid)}`,
-                  lifecycle: { state: "observed", lifecycle: "non-zombie" },
-                  relation: {
-                    state: "observed",
-                    parentPid: LEADER,
-                    processGroupId,
-                  },
-                },
-          ];
-        }),
-      ),
-    signalGroup,
-  };
+  });
 
   await expect(
     cleanupOwnedProcessGroup(ownership(false), host),
@@ -380,7 +295,6 @@ it("reports only the persistent member when group members have mixed token outco
 });
 
 it("re-reads a member whose refresh turns unreadable within the same bound", async () => {
-  // 102 needs a re-read; 101's own second read, its refresh, is transient.
   let reads101 = 0;
   const { host, signalGroup } = darwinHost({
     members: [101, 102],

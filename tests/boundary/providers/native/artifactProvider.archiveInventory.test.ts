@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { createPackage, createPackageWithOptions } from "@electron/asar";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { asarHeaderBytes } from "../../../fixtures/asarHeader.js";
@@ -46,10 +46,16 @@ describe("artifact archive inventory", () => {
       provider: { id: "rea-artifact-graph" },
       subject: { identity: { format: "apk" } },
     });
+    const parseInventory = vi.spyOn(artifactInventoryResultSchema, "parse");
+    let inspected: Awaited<ReturnType<typeof runProviderAnalysis>>;
+    try {
+      inspected = await runProviderAnalysis(zipPath, "inspect_artifact", {});
+      expect(parseInventory).toHaveBeenCalledTimes(1);
+    } finally {
+      parseInventory.mockRestore();
+    }
     const inspectionEvidence = parseEvidence(
-      await runProviderAnalysis(zipPath, "inspect_artifact", {}).then(
-        projectCliAnalysisResult,
-      ),
+      projectCliAnalysisResult(inspected),
     );
     const inspection = artifactInspectionResultSchema.parse(
       inspectionEvidence.normalized_result,
@@ -67,13 +73,11 @@ describe("artifact archive inventory", () => {
     expect(inspectionEvidence.evidence_links).toEqual(
       inspection.evidence_links,
     );
-    // The graph is delivered once, in the nested inventory Evidence.
     expect(
       artifactInventoryResultSchema.parse(
         inspection.substeps[0]?.evidence.normalized_result,
-      ).occurrences,
-    ).toHaveLength(3);
-    // Occurrences name every logical path; neither Evidence repeats them.
+      ),
+    ).toEqual(zipResult);
     expect(inspectionEvidence.locations).toEqual([]);
     expect(inspection.substeps[0]?.evidence.locations).toEqual([]);
     expect(inspection.observations.map(({ kind }) => kind)).toEqual([
@@ -152,10 +156,6 @@ describe("artifact archive inventory", () => {
 });
 
 describe("ASAR inventory coverage", () => {
-  /**
-   * Electron packs members back to back after the header, so bytes no packed
-   * member covers are not exposed and leave coverage unknown.
-   */
   it("accounts for every ASAR byte after the header", async () => {
     const root = await createTestTempDirectory("rea-asar-coverage-");
     const source = join(root, "source");

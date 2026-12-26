@@ -11,8 +11,6 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-// Literal big-endian descriptors keep the expected values independent of the
-// fixture's integer writers and the parser's byte-order branch.
 const knownAbi = Buffer.from("00000000010203041020304080010203", "hex");
 const unknownAbi = Buffer.from("01000000010203041020304080010203", "hex");
 const extendedAbi = Buffer.concat([knownAbi, Buffer.from("01020304", "hex")]);
@@ -89,7 +87,6 @@ for (const { bits, ownership, machine } of [
           minor: 0x10203040,
           subminor: 0x80010203,
         });
-        // Unexpected lengths stay raw; no ABI values are invented or truncated.
         for (const index of [2, 3])
           expect(report.entries[index]?.gnu?.abi_tag).toBeNull();
         expect(report.entries[4]).toMatchObject({

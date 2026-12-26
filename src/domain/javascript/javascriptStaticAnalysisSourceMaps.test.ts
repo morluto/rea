@@ -65,6 +65,35 @@ describe("source map directives", () => {
   });
 
   it.each([
+    [
+      "https://fixture:placeholder@cdn.example.test:443/app.js.map?v=1#map",
+      "https://cdn.example.test:443/app.js.map?v=1#map",
+    ],
+    [
+      "http://fixture@cdn.example.test:80/app.js.map",
+      "http://cdn.example.test:80/app.js.map",
+    ],
+    [
+      "//fixture:placeholder@cdn.example.test/app.js.map",
+      "//cdn.example.test/app.js.map",
+    ],
+    ["maps/app@2x.js.map", "maps/app@2x.js.map"],
+    [
+      'data:application/json,{"version":3,"sources":["pkg@1.0/a.js"]}',
+      'data:application/json,{"version":3,"sources":["pkg@1.0/a.js"]}',
+    ],
+  ])("removes only URL userinfo from %s", (declared, expected) => {
+    expect(sourceMapUrls(`app();\n//# sourceMappingURL=${declared}`)).toEqual([
+      expected,
+    ]);
+    const script = "https://page.example.test/assets/app.js";
+    const intended = new URL(declared, script);
+    intended.username = "";
+    intended.password = "";
+    expect(new URL(expected, script).href).toBe(intended.href);
+  });
+
+  it.each([
     "//# \t",
     "//# sourceMappingURL \t",
     "//# sourceMappingURL= \t",

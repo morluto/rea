@@ -1,27 +1,21 @@
 import { z } from "zod";
 import { functionBodySchema } from "./functionBody.js";
+import { nativeByteReadSchema } from "./nativeByteRead.js";
 import { nativeInventoryRowsSchemas } from "./nativeInventory.js";
 import { containingProcedureResolutionSchema } from "./nativeObservation.js";
+import { procedureReferencesSchema } from "./procedureReferences.js";
 
-/**
- * One native operation's provider-neutral result contract with its exact fact
- * type. Readers name the contract they need; nothing selects one by catalog
- * order. Row schemas are lenient: fields they do not name are dropped from
- * the typed fact, while Evidence keeps the provider's source value.
- */
 export interface NativeOperationFactContract<Operation extends string, Fact> {
   readonly operation: Operation;
-  /** What the result holds, for failure messages. */
   readonly subject: string;
   readonly schema: z.ZodType<Fact>;
 }
 
-const factContract = <Operation extends string, Fact>(
+const factContract = <Operation extends string, Schema extends z.ZodType>(
   operation: Operation,
   subject: string,
-  schema: z.ZodType<Fact>,
-): NativeOperationFactContract<Operation, Fact> =>
-  Object.freeze({ operation, subject, schema });
+  schema: Schema,
+) => Object.freeze({ operation, subject, schema });
 
 export const listNamesFact = factContract(
   "list_names",
@@ -67,4 +61,14 @@ export const resolveContainingProcedureFact = factContract(
   "resolve_containing_procedure",
   "containing-procedure resolution",
   containingProcedureResolutionSchema,
+);
+export const procedureReferencesFact = factContract(
+  "procedure_references",
+  "procedure reference result",
+  procedureReferencesSchema,
+);
+export const readBytesFact = factContract(
+  "read_bytes",
+  "byte read",
+  nativeByteReadSchema,
 );

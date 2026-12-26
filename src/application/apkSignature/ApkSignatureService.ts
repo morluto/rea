@@ -17,13 +17,14 @@ import type { Evidence } from "../../domain/evidence.js";
 import { createAnalysisExecutionEvidence } from "../../domain/analysisObservation.js";
 import { err, type Result } from "../../domain/result.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
-import { parseAnalysisInput } from "../AnalysisInput.js";
+import {
+  callerAnalysisParameters,
+  parseAnalysisInput,
+} from "../AnalysisInput.js";
 
 const OPERATION = "inspect_apk_signature";
 
-/** Shared artifact validation and typed inline Evidence for CLI/MCP. */
 export class ApkSignatureService extends ArtifactProviderService<ApkSignaturePort> {
-  /** Preserve exact selected artifact identity and the decoded signing facts. */
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -32,6 +33,7 @@ export class ApkSignatureService extends ArtifactProviderService<ApkSignaturePor
       recordEvidence: undefined,
     },
   ): Promise<Result<Evidence, AnalysisError>> {
+    const selectedParameters = callerAnalysisParameters(rawInput);
     const input = parseAnalysisInput(
       OPERATION,
       rawInput,
@@ -63,7 +65,7 @@ export class ApkSignatureService extends ArtifactProviderService<ApkSignaturePor
     const completed = completeProviderEvidence(
       createAnalysisExecutionEvidence(
         OPERATION,
-        { path: input.value.path },
+        { ...selectedParameters(parameters), path: input.value.path },
         { ...execution, result: report.data },
         "observed",
       ),

@@ -1,5 +1,6 @@
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { BinaryReader } from "../binaryContainer.js";
+import { NonzeroByteCounts } from "../nonzeroByteCounts.js";
 import { decodeIso9660VolumeDate } from "./iso9660Dates.js";
 import {
   assertIso9660Volume,
@@ -46,19 +47,11 @@ export interface Iso9660VolumeDescriptorSet extends Omit<
 > {
   readonly jolietLevel: 1 | 2 | 3 | null;
   readonly jolietRoot: Iso9660DirectoryRecord | null;
-  /** The root of the tree to walk: Joliet when one was admitted. */
   readonly treeRoot: Iso9660DirectoryRecord;
   readonly nameSource: "primary" | "joliet";
   readonly elTorito: boolean;
   readonly bootCatalogSector: number | null;
-  /** Descriptors in the set, including the terminator. */
   readonly descriptorCount: number;
-  /**
-   * `complete` only when the walked tree is the image's only directory tree.
-   * The primary, Joliet and other supplementary hierarchies are separate and
-   * may list different files; equivalence is not established, so any tree
-   * left unwalked makes image-wide coverage `unknown`.
-   */
   readonly treeCoverage: "complete" | "unknown";
   readonly limitations: readonly string[];
 }
@@ -66,30 +59,38 @@ export interface Iso9660VolumeDescriptorSet extends Omit<
 const EL_TORITO_IDENTIFIER = "EL TORITO SPECIFICATION";
 const ROOT_RECORD_OFFSET = 156;
 const ROOT_RECORD_BYTES = 34;
+const RESERVED_DESCRIPTOR_RANGES: readonly (readonly [number, number])[] = [
+  [882, 883],
+  [1395, ISO9660_SECTOR_BYTES],
+];
 
-/** A fixed-width a-character or d-character field without its space padding. */
+const reservedDescriptorLimitations = (
+  label: "primary" | "Joliet supplementary",
+  sector: Buffer,
+  base: number,
+): string[] => {
+  const counts = new NonzeroByteCounts();
+  for (const [start, end] of RESERVED_DESCRIPTOR_RANGES)
+    counts.observe(sector.subarray(start, end), base + start);
+  return counts.firstNonzero === undefined
+    ? []
+    : [
+        `${String(counts.nonzeroBytes)} nonzero byte(s) in the ISO 9660 ${label} volume descriptor reserved fields, the first at offset ${String(counts.firstNonzero)}, were not interpreted.`,
+      ];
+};
+
 const textField = (bytes: Buffer, start: number, end: number): string =>
   bytes
     .subarray(start, end)
     .toString("latin1")
     .replace(/[ \0]+$/u, "");
 
-/**
- * The descriptor's 34-byte root record: a directory with identifier 0x00,
- * in one extent, on the volume the descriptor declares. A Joliet descriptor
- * may store that identifier as the UCS-2 bytes 00 00. Unlike records inside
- * directory extents, both halves of its data length must agree, as libarchive
- * requires of a descriptor's root record.
- */
 const rootRecord = (
   sector: Buffer,
   base: number,
   volume: Iso9660VolumeSetMember,
   kind: "primary" | "joliet",
 ): Iso9660DirectoryRecord => {
-  // The root field is 34 bytes and the volume set identifier starts on the
-  // next byte, so a longer length byte does not extend the record. Below 34
-  // the fixed fields do not fit.
   const declaredLength = sector[ROOT_RECORD_OFFSET] ?? 0;
   if (declaredLength < ROOT_RECORD_BYTES)
     throw iso9660Malformed(
@@ -97,9 +98,6 @@ const rootRecord = (
       base + ROOT_RECORD_OFFSET,
       "root_directory_record",
     );
-  // Joliet may store the root NUL as UCS-2: identifier length 2, bytes
-  // 00 00. The second byte is the first byte after the field. That form is
-  // the one-byte identifier 0x00. A primary root must already be that byte.
   const identifierLengthAt =
     ROOT_RECORD_OFFSET + ISO9660_DIRECTORY_RECORD_HEADER_BYTES - 1;
   const identifierAt =
@@ -154,7 +152,6 @@ const admitFileStructureVersion = (sector: Buffer, base: number): void => {
     );
 };
 
-/** The volume set size and this volume's sequence number within it. */
 const volumeSet = (sector: Buffer, base: number): Iso9660VolumeSetMember => {
   const size = readBothEndian16(sector, 120, base, "volume_set_size");
   const sequence = readBothEndian16(
@@ -211,7 +208,6 @@ const primaryVolume = (sector: Buffer, base: number) => {
   admitFileStructureVersion(sector, base);
   const set = volumeSet(sector, base);
   return {
-    /** Absolute image offset of the primary descriptor. */
     offset: base,
     systemIdentifier: textField(sector, 8, 40),
     volumeIdentifier: textField(sector, 40, 72),
@@ -232,38 +228,29 @@ const primaryVolume = (sector: Buffer, base: number) => {
   };
 };
 
-/** The supplementary descriptor fields that must repeat the primary's. */
 const SHARED_VOLUME_FIELDS = [
   ["volumeSpaceSize", 80, "volume_space_size"],
   ["volumeSetSize", 120, "volume_set_size"],
   ["volumeSequenceNumber", 124, "volume_sequence_number"],
 ] as const;
 
-/** What the descriptors before the terminator established. */
 interface DescriptorState {
   primarySector?: Buffer;
   primary: PrimaryVolume | undefined;
   joliet: {
     readonly level: 1 | 2 | 3;
-    /** Absolute image offset of the Joliet descriptor. */
     readonly offset: number;
     readonly volumeSpaceSize: number;
     readonly volumeSetSize: number;
     readonly volumeSequenceNumber: number;
     readonly root: Iso9660DirectoryRecord;
   } | null;
-  bootCatalogSector: number | null;
-  /** Joliet descriptors skipped as ineligible; the fallback follows selection. */
+  bootCatalog: { readonly sector: number; readonly offset: number } | null;
   readonly skippedJoliet: string[];
-  /** Other supplementary descriptors whose trees are not walked. */
   readonly unwalkedTrees: string[];
+  readonly reservedLimitations: string[];
 }
 
-/**
- * A Joliet tree is used only from a version-1 supplementary descriptor whose
- * volume flags declare registered escape sequences (bit 0 clear). Otherwise
- * the UCS-2 encoding is not established, so the primary tree is kept.
- */
 const jolietIneligibility = (sector: Buffer): string | null => {
   if (sector[6] !== 1)
     return `its descriptor version is ${String(sector[6])}, not 1`;
@@ -290,15 +277,15 @@ const recordDescriptor = (
         71,
       );
       if (
-        state.bootCatalogSector !== null &&
-        state.bootCatalogSector !== catalogSector
+        state.bootCatalog !== null &&
+        state.bootCatalog.sector !== catalogSector
       )
         throw iso9660Malformed(
-          `El Torito catalog sector ${String(catalogSector)} conflicts with the first declaration of sector ${String(state.bootCatalogSector)}`,
+          `El Torito catalog sector ${String(catalogSector)} conflicts with the first declaration of sector ${String(state.bootCatalog.sector)}`,
           base + 71,
           "boot_catalog_sector",
         );
-      state.bootCatalogSector = catalogSector;
+      state.bootCatalog ??= { sector: catalogSector, offset: base + 71 };
     }
     return;
   }
@@ -314,6 +301,9 @@ const recordDescriptor = (
     }
     state.primarySector = sector;
     state.primary = primaryVolume(sector, base);
+    state.reservedLimitations.push(
+      ...reservedDescriptorLimitations("primary", sector, base),
+    );
     return;
   }
   if (type === 3) return;
@@ -348,6 +338,9 @@ const recordDescriptor = (
     volumeSequenceNumber: set.sequence,
     root: rootRecord(sector, base, set, "joliet"),
   };
+  state.reservedLimitations.push(
+    ...reservedDescriptorLimitations("Joliet supplementary", sector, base),
+  );
 };
 
 const completedSet = (
@@ -363,7 +356,6 @@ const completedSet = (
       base,
       "type",
     );
-  // The volume space must hold at least the system area and this set.
   const setEnd =
     ISO9660_DESCRIPTOR_OFFSET / ISO9660_SECTOR_BYTES + descriptorCount;
   if (volume.volumeSpaceSize < setEnd)
@@ -372,8 +364,13 @@ const completedSet = (
       volume.offset + 80,
       "volume_space_size",
     );
-  const { joliet } = state;
-  // A Joliet tree describes this volume only if it declares the same volume.
+  const { joliet, bootCatalog } = state;
+  if (bootCatalog !== null && bootCatalog.sector >= volume.volumeSpaceSize)
+    throw iso9660Malformed(
+      `El Torito boot catalog sector ${String(bootCatalog.sector)} is outside the volume space of ${String(volume.volumeSpaceSize)} blocks`,
+      bootCatalog.offset,
+      "boot_catalog_sector",
+    );
   if (joliet !== null)
     for (const [key, at, field] of SHARED_VOLUME_FIELDS)
       if (joliet[key] !== volume[key])
@@ -383,8 +380,25 @@ const completedSet = (
           field,
         );
   const { offset: _offset, ...facts } = volume;
-  // Only one tree is walked; each other tree may list different files.
-  const unwalked = [
+  const volumeBytes = volume.volumeSpaceSize * ISO9660_SECTOR_BYTES;
+  const limitations = [
+    ...(volumeBytes > fileSize
+      ? [
+          `The primary volume descriptor declares ${String(volume.volumeSpaceSize)} blocks; the image holds ${String(fileSize)} bytes.`,
+        ]
+      : []),
+    ...(fileSize > volumeBytes
+      ? [
+          `${String(fileSize - volumeBytes)} byte(s) after the declared ISO 9660 volume space, starting at offset ${String(volumeBytes)}, were not exposed as entries.`,
+        ]
+      : []),
+    ...state.reservedLimitations,
+    ...state.skippedJoliet,
+    ...(state.joliet === null && state.skippedJoliet.length > 0
+      ? [
+          "Names come from the primary tree, and whether the skipped Joliet tree applies is unknown.",
+        ]
+      : []),
     ...(joliet === null
       ? []
       : [
@@ -398,34 +412,21 @@ const completedSet = (
     jolietRoot: joliet?.root ?? null,
     treeRoot: joliet?.root ?? volume.primaryRoot,
     nameSource: joliet === null ? "primary" : "joliet",
-    elTorito: state.bootCatalogSector !== null,
-    bootCatalogSector: state.bootCatalogSector,
+    elTorito: bootCatalog !== null,
+    bootCatalogSector: bootCatalog?.sector ?? null,
     descriptorCount,
-    treeCoverage:
-      unwalked.length > 0 || state.skippedJoliet.length > 0
-        ? "unknown"
-        : "complete",
-    limitations: [
-      ...(volume.volumeSpaceSize * ISO9660_SECTOR_BYTES > fileSize
-        ? [
-            `The primary volume descriptor declares ${String(volume.volumeSpaceSize)} blocks; the image holds ${String(fileSize)} bytes.`,
-          ]
-        : []),
-      ...state.skippedJoliet,
-      ...(state.joliet === null && state.skippedJoliet.length > 0
-        ? [
-            "Names come from the primary tree, and whether the skipped Joliet tree applies is unknown.",
-          ]
-        : []),
-      ...unwalked,
-    ],
+    treeCoverage: limitations.length === 0 ? "complete" : "unknown",
+    limitations,
   };
 };
 
-/**
- * Decode the volume descriptor set. `bytes` begins at sector 16 and holds
- * whole sectors; `fileSize` is the image size.
- */
+const descriptorExtent = (fileSize: number, start: number) => {
+  const availableBytes = Math.max(0, fileSize - start);
+  return availableBytes < ISO9660_SECTOR_BYTES
+    ? { extent: { availableBytes, requiredBytes: ISO9660_SECTOR_BYTES } }
+    : {};
+};
+
 export const parseIso9660VolumeDescriptors = (
   bytes: Buffer,
   fileSize: number,
@@ -436,14 +437,19 @@ export const parseIso9660VolumeDescriptors = (
       throw truncatedInput(
         ISO9660_FORMAT,
         "ISO 9660 image is truncated: it ends before its first volume descriptor",
-        { offset: fileSize, field: "volume_descriptor" },
+        {
+          offset: fileSize,
+          field: "volume_descriptor",
+          ...descriptorExtent(fileSize, ISO9660_DESCRIPTOR_OFFSET),
+        },
       );
     const state: DescriptorState = {
       primary: undefined,
       joliet: null,
-      bootCatalogSector: null,
+      bootCatalog: null,
       skippedJoliet: [],
       unwalkedTrees: [],
+      reservedLimitations: [],
     };
     const sectors = Math.floor(bytes.length / ISO9660_SECTOR_BYTES);
     const limit = ISO9660_LIMITS.descriptors;
@@ -453,7 +459,11 @@ export const parseIso9660VolumeDescriptors = (
         throw truncatedInput(
           ISO9660_FORMAT,
           "ISO 9660 image is truncated: the volume descriptor set has no terminator",
-          { offset: base, field: "volume_descriptor" },
+          {
+            offset: base,
+            field: "volume_descriptor",
+            ...descriptorExtent(fileSize, base),
+          },
         );
       const sector = bytes.subarray(
         index * ISO9660_SECTOR_BYTES,

@@ -56,8 +56,6 @@ it("reads a linked worktree's own branch and detached HEAD through shared Git re
     "gitdir: ../repository/.git\r\n",
   );
   expect(await readVcs(relativePointer)).toEqual(expectedGitHead(mainHead));
-  // A non-regular loose ref must remain unknown even when packed-refs has
-  // a readable value. The library's promise-API probe is not a source failure.
   await mkdir(join(repository, ".git", "refs", "heads", "main"));
   expect(await readVcs(repository)).toEqual(expectedUnknownVcs());
   const controller = new AbortController();

@@ -1,9 +1,7 @@
 import { Buffer } from "node:buffer";
 
-/** LZMA custom GUIDed-section definition GUID (display form). */
 export const GUID_LZMA_CUSTOM_DISPLAY = "ee4e5898-3914-4259-9d6e-dc7bd79403cf";
 
-/** GUID display string to the 16 raw little-endian bytes images carry. */
 export function guidBytes(display: string): Buffer {
   const parts = display.split("-");
   const bytes = Buffer.alloc(16, 0);
@@ -25,17 +23,14 @@ const payloadSum = (buffer: Buffer): number => {
 export interface FfsFileSpec {
   guid: string;
   typeCode: number;
-  /** File data; pad files normally have an empty payload. */
   payload: Buffer;
   alignmentExponent?: number;
-  /** File-integrity mode; "correct"/"wrong" set the 0x40 attribute bit. */
   fileChecksum?: "none" | "correct" | "wrong";
   erasePolarity?: boolean;
 }
 
 const NORMALIZED_COMPLETE_STATE = 0x07;
 
-/** Build one FFS file with the PI header width, checksum and state bits. */
 export function buildFfsFile(spec: FfsFileSpec): Buffer {
   const erasePolarity = spec.erasePolarity ?? true;
   const compactSize = 24 + spec.payload.length;
@@ -91,13 +86,8 @@ export interface BuiltFv {
 const aligned = (value: number, alignment: number): number =>
   Math.ceil(value / alignment) * alignment;
 
-/** FV header: 56 fixed bytes + one block pair + the {0,0} terminator. */
 const FV_HEADER_TEST_LENGTH = 72;
 
-/**
- * Build a complete firmware volume: terminated block map (FFS2, 16-bit-word
- * checksum), 8-aligned files, erase padding to the block boundary.
- */
 export function buildFv(spec: FvSpec, absoluteBase = 0): BuiltFv {
   const blockSize = spec.blockSize ?? 0x1000;
   const erase = spec.erase ?? (0xff as const);
@@ -148,13 +138,12 @@ export function buildFv(spec: FvSpec, absoluteBase = 0): BuiltFv {
       52,
     );
   header[54] = 0;
-  header[55] = 2; // EFI_FIRMWARE_VOLUME_HEADER.Revision
+  header[55] = 2;
   const mappedBlocks = Math.max(1, Math.ceil(declaredLength / blockSize));
   if (blockMapEntries === 1) {
     header.writeUInt32LE(mappedBlocks, 56);
     header.writeUInt32LE(blockSize, 60);
   } else {
-    // Distinct contiguous blocks whose total covers the declared volume.
     for (let entry = 0; entry < blockMapEntries; entry += 1) {
       header.writeUInt32LE(1, 56 + 8 * entry);
       header.writeUInt32LE(
@@ -163,7 +152,6 @@ export function buildFv(spec: FvSpec, absoluteBase = 0): BuiltFv {
       );
     }
   }
-  // The following block-map terminator pair stays zero.
   let wordSum = 0;
   for (let offset = 0; offset < headerLength; offset += 2) {
     if (offset === 50) {
@@ -186,7 +174,6 @@ export function buildFv(spec: FvSpec, absoluteBase = 0): BuiltFv {
   };
 }
 
-/** Plain (non-guided) section: 4-byte header + body, 4-byte aligned in a chain. */
 export function buildSection(typeCode: number, body: Buffer): Buffer {
   const size = 4 + body.length;
   const section = Buffer.concat([
@@ -209,7 +196,6 @@ export interface GuidedSectionSpec {
   attributes?: number;
 }
 
-/** GUIDed section: 24-byte header (definition GUID, DataOffset, Attributes) + payload. */
 export function buildGuidedSection(spec: GuidedSectionSpec): Buffer {
   const dataOffset = spec.dataOffset ?? 24;
   const size = dataOffset + spec.body.length;
@@ -225,7 +211,6 @@ export function buildGuidedSection(spec: GuidedSectionSpec): Buffer {
   return section.subarray(0, aligned(size, 4));
 }
 
-/** LZMA-custom guided section body: the raw `.lzma` stream bytes. */
 export function buildLzmaGuidedSection(compressed: Buffer): Buffer {
   return buildGuidedSection({
     definitionGuid: GUID_LZMA_CUSTOM_DISPLAY,
@@ -233,7 +218,6 @@ export function buildLzmaGuidedSection(compressed: Buffer): Buffer {
   });
 }
 
-/** Classic compression section: UncompressedLength u32 + CompressionType u8. */
 export function buildCompressionSection(
   compressed: Buffer,
   compressionType: number,
@@ -247,13 +231,11 @@ export function buildCompressionSection(
 
 export interface ImageSpec {
   volumes: readonly Buffer[];
-  /** Optional filler after concatenation, in bytes. */
   tailPad?: number;
   erase?: 0xff | 0x00;
   alignment?: number;
 }
 
-/** Concatenate volumes with erase padding between them into one image. */
 export function buildImage(spec: ImageSpec): Buffer {
   const align = spec.alignment ?? 0x1000;
   const erase = spec.erase ?? (0xff as const);

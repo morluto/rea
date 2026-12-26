@@ -29,9 +29,6 @@ let inferiorPid: number | undefined;
 let providerPid: number | undefined;
 let providerWatchdogPid: number | undefined;
 const rizinBinary = findRizinBinary();
-// The real-provider gate below runs only on Linux with Rizin 0.7.4. With
-// REA_REQUIRE_RIZIN=0.7.4, a missing or different Rizin, or another host,
-// fails instead of skipping it.
 assertRequiredRizin("RizinInferiorTty", rizinBinary);
 if (process.env.REA_REQUIRE_RIZIN === "0.7.4" && process.platform !== "linux")
   throw new Error(
@@ -320,7 +317,6 @@ it.skipIf(process.platform !== "linux")(
     expect(manager!.status(sessionId)?.state).toBe("closed");
     expect(providerPid).toBeDefined();
     await waitForPosixProcessStopped(providerPid!);
-    // The target was never signalled: it keeps running after owned cleanup.
     expect(inferiorPid).toBeDefined();
     await expectProcessRunning(inferiorPid);
     const stat = await readFile(`/proc/${inferiorPid!}/stat`, "utf8");

@@ -7,18 +7,10 @@ import {
 } from "../process/executableSearch.js";
 
 export interface WindowsExecutableLookup {
-  /** Windows-formatted working directory; defaults to the process CWD. */
   readonly cwd?: string;
-  /** Test seam for Windows paths when running on a non-Windows host. */
   readonly isFile?: (path: string) => boolean;
 }
 
-/**
- * Resolve a configured command against the captured child environment. A
- * path is resolved against `cwd`; a bare name must be found on PATH/PATHEXT,
- * and is never returned unresolved, because Windows would then also search
- * the current directory.
- */
 export const resolveWindowsProviderExecutable = (
   executable: string,
   environment: Readonly<NodeJS.ProcessEnv>,

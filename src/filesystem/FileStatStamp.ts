@@ -1,6 +1,5 @@
 import type { BigIntStats } from "node:fs";
 
-/** Metadata used by callers that compare device, inode, size and nanosecond times. */
 export type FileStatStamp = Readonly<
   Pick<BigIntStats, "dev" | "ino" | "size" | "mtimeNs" | "ctimeNs">
 >;

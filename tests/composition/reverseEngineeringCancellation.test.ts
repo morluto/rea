@@ -214,6 +214,9 @@ setInterval(() => {}, 1000);
     );
     await chmod(provider, 0o755);
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const service = new ReverseEngineeringService({
       environment: {
         REA_RIZIN_COMMAND: provider,

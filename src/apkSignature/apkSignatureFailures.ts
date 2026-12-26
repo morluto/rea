@@ -1,7 +1,7 @@
 import {
-  fixedAllowanceOptions,
-  fixedProducerInputAllowance,
-} from "../domain/fixedAllowanceRemediation.js";
+  APK_SIGNATURE_BUDGETS,
+  apkSignatureBudgetLimit,
+} from "../domain/apkSignature/apkSignatureQuery.js";
 import {
   ArtifactReaderFailure,
   stableArtifactInputFailure,
@@ -24,18 +24,11 @@ import type { ApkSchemeError } from "../domain/apkSignature/apkSignatureSchemes.
 import type { ApkSigningBlockError } from "../domain/apkSignature/apkSigningBlock.js";
 import type { ApkCentralDirectoryError } from "../domain/apkSignature/apkV1Signature.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import {
-  APK_SIGNATURE_LIMITS,
-  APK_SIGNATURE_PROVIDER_IDENTITY,
-} from "./ApkSignatureRelease.js";
+import { APK_SIGNATURE_PROVIDER_IDENTITY } from "./ApkSignatureRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_apk_signature";
 
-/**
- * Damaged archive or signing structures are the selected target's bytes, not
- * the request: a malformed target, at the offset where decoding failed.
- */
 const malformedApk = (
   path: string,
   detail: string,
@@ -48,7 +41,6 @@ const malformedApk = (
     ...(offset === undefined ? {} : { offset }),
   });
 
-/** Map a tagged signing-block framing failure to the shared analysis error algebra. */
 export const mapApkBlockError = (
   error: ApkSigningBlockError,
   path: string,
@@ -88,20 +80,21 @@ export const mapApkBlockError = (
         `Malformed APK Signing Block at byte ${String(error.offset)}: ${error.detail}.`,
         error.offset,
       );
+    case "truncated":
+      return new AnalysisTargetFailureError(OPERATION, path, error.failure, {
+        cause: error,
+      });
     case "limit": {
       const { name, maximum } = error.failure.limit;
       return parseLimitConstraint(OPERATION, "capacity", error, {
         legacyMaximumKey: name,
-        ...fixedAllowanceOptions(
-          `The APK Signing Block allowance of ${String(maximum)} pairs (this release has no runtime override)`,
-          "count",
-        ),
+        retryable: false,
+        limit: apkSignatureBudgetLimit("max_signing_block_pairs", maximum),
       });
     }
   }
 };
 
-/** Map a tagged signer/lineage decoding failure, naming the scheme it came from. */
 export const mapApkSchemeError = (
   error: ApkSchemeError,
   scheme: string,
@@ -113,16 +106,19 @@ export const mapApkSchemeError = (
       `Malformed APK Signature Scheme ${scheme} block: ${error.detail}.`,
     );
   const { name, maximum } = error.failure.limit;
+  const parameter =
+    name === "signers"
+      ? "max_signers"
+      : name === "lineage-nodes"
+        ? "max_lineage_nodes"
+        : "max_scheme_elements";
   return parseLimitConstraint(OPERATION, "capacity", error, {
     legacyMaximumKey: `max_${name.replace(/-/g, "_")}`,
-    ...fixedAllowanceOptions(
-      `The APK Signature Scheme ${scheme} allowance of ${String(maximum)} ${name} (this release has no runtime override)`,
-      "count",
-    ),
+    retryable: false,
+    limit: apkSignatureBudgetLimit(parameter, maximum),
   });
 };
 
-/** A central directory that cannot be walked leaves v1 presence unknown: refuse. */
 export const mapCentralDirectoryError = (
   error: ApkCentralDirectoryError,
   path: string,
@@ -136,66 +132,65 @@ export const mapCentralDirectoryError = (
   const { name, maximum } = error.failure.limit;
   return parseLimitConstraint(OPERATION, "capacity", error, {
     legacyMaximumKey: name,
-    ...fixedAllowanceOptions(
-      `The APK v1 allowance of ${String(maximum)} META-INF signing entries (this release has no runtime override)`,
-      "count",
-    ),
+    retryable: false,
+    limit: apkSignatureBudgetLimit("max_v1_signature_entries", maximum),
   });
 };
 
-/** More v1 signers than a signed APK carries: refused rather than decoded. */
-export const v1SignerCapacityError = (limit: number): AnalysisError =>
+export const v1SignerCapacityError = (
+  limit: number,
+  requiredSigners?: number,
+): AnalysisError =>
   new AnalysisResourceConstraintError(
     OPERATION,
     "capacity",
     `The archive pairs more than ${String(limit)} v1 signature blocks with .SF files.`,
     { max_v1_signers: limit },
-    fixedAllowanceOptions(
-      `The APK v1 allowance of ${String(limit)} signers (this release has no runtime override)`,
-      "count",
-    ),
+    {
+      retryable: false,
+      limit: apkSignatureBudgetLimit("max_v1_signers", limit, requiredSigners),
+    },
   );
 
-/** The decoded result would exceed the inline output budget. */
-export const apkOutputBudgetError = (projectedBytes: number): AnalysisError =>
+export const apkOutputBudgetError = (
+  reportedBytes: number,
+  maxOutputBytes = APK_SIGNATURE_BUDGETS.max_output_bytes.default_value,
+  exact = false,
+): AnalysisError =>
   new AnalysisResourceConstraintError(
     OPERATION,
     "capacity",
-    `The decoded signing report (${String(projectedBytes)} bytes) exceeds the ${String(APK_SIGNATURE_LIMITS.outputBytes)}-byte output budget.`,
-    { max_output_bytes: APK_SIGNATURE_LIMITS.outputBytes },
-    fixedAllowanceOptions(
-      "The decoded APK signing report allowance",
-      "report",
-      {
-        limit: APK_SIGNATURE_LIMITS.outputBytes,
-        unit: "bytes",
-      },
-    ),
+    `The decoded signing report (${String(reportedBytes)} bytes) exceeds the ${String(maxOutputBytes)}-byte output budget.`,
+    { max_output_bytes: maxOutputBytes },
+    {
+      retryable: false,
+      limit: apkSignatureBudgetLimit(
+        "max_output_bytes",
+        maxOutputBytes,
+        exact ? reportedBytes : undefined,
+      ),
+    },
   );
 
-/**
- * Map a read or analysis failure, keeping a failed descriptor close as a
- * cleanup fact bound to the error (its lease retried by the provider's
- * close()), as the other stable-read providers do.
- */
 export const apkSignatureFailure = (
   cause: unknown,
   path: string,
   identity?: { readonly sha256: string; readonly bytes: number },
+  maxFileBytes = APK_SIGNATURE_BUDGETS.max_file_bytes.default_value,
 ): AnalysisError =>
   projectStableArtifactFailure(
     cause,
-    primaryFailure(artifactFilePrimaryFacts(cause), path),
+    primaryFailure(artifactFilePrimaryFacts(cause), path, maxFileBytes),
     path,
     APK_SIGNATURE_PROVIDER_IDENTITY.id,
     OPERATION,
     identity,
   );
 
-/** Distinguish cancellation, access, integrity and limits for the primary failure. */
 const primaryFailure = (
   facts: ArtifactFilePrimaryFacts,
   path: string,
+  maxFileBytes: number,
 ): AnalysisError => {
   const { cause, origin } = facts;
   if (origin === "owned-or-classified" && cause instanceof AnalysisError)
@@ -204,41 +199,45 @@ const primaryFailure = (
     origin === "owned-or-classified" &&
     cause instanceof ArtifactReaderFailure
   )
-    return artifactReaderFailure(cause, path);
+    return artifactReaderFailure(cause, path, maxFileBytes);
   return (
     projectSelectedArtifactFileFailure(cause, OPERATION, path, "APK") ??
     adapterFailure(cause, path)
   );
 };
 
-/**
- * The reader owns the meaning of its tagged failures: only a path that is not
- * a regular file describes the caller's selection. I/O, an unavailable or
- * closed resource scope, and a non-byte stream are execution failures.
- */
 const artifactReaderFailure = (
   cause: ArtifactReaderFailure,
   path: string,
+  maxFileBytes: number,
 ): AnalysisError => {
   switch (cause.reason) {
     case "integrity":
       return readerIntegrityFailure(OPERATION, path, cause);
     case "cancelled":
       return artifactFileCancellationError(OPERATION, cause);
-    case "limit":
+    case "limit": {
+      const requiredBytes =
+        cause.observedBytes !== undefined &&
+        cause.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? Number(cause.observedBytes)
+          : undefined;
       return new AnalysisResourceConstraintError(
         OPERATION,
         "file-size",
         cause.message,
-        { max_input_bytes: APK_SIGNATURE_LIMITS.inputBytes },
+        { max_file_bytes: maxFileBytes },
         {
           cause,
-          ...fixedProducerInputAllowance(
-            APK_SIGNATURE_LIMITS.inputBytes,
-            "The APK signature input allowance",
+          retryable: false,
+          limit: apkSignatureBudgetLimit(
+            "max_file_bytes",
+            maxFileBytes,
+            requiredBytes,
           ),
         },
       );
+    }
     case "path":
       return stableArtifactInputFailure(cause, OPERATION);
     default:

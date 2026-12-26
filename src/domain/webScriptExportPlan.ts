@@ -5,25 +5,20 @@ import type {
 import { urlDeclaresQueryOrFragment } from "./urlComponents.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-// Literal URL path characters that are also portable filename characters.
-// Percent escapes remain isolated: decoding them could change path identity.
 const PORTABLE_SEGMENT = /^[A-Za-z0-9_~.!$&'()+,;=@-]+$/u;
 const RESERVED_SEGMENT = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
 
-/** One planned file, or an explicit missing source with no filesystem effect. */
 export interface PlannedWebScript {
   readonly script: CapturedWebScript;
   readonly record: ExportedWebScript;
 }
 
-/** Stable isolated identity shared by planning and destination collision fallback. */
 export const isolatedWebScriptPath = (
   source: CapturedWebScript["source"],
   index: number,
 ): string =>
   `isolated/source-${index + 1}-${sha256Hex(JSON.stringify(source))}.js`;
 
-/** Preserve safe URL layouts only when every captured path is unambiguous. */
 export const planWebScriptExport = (
   scripts: readonly CapturedWebScript[],
 ): readonly PlannedWebScript[] => {
@@ -107,9 +102,6 @@ const candidatePath = (script: CapturedWebScript): CandidatePath => {
   };
 };
 
-// Sort file paths with a separator that precedes every portable segment
-// character. Repetitions and descendants then follow their file prefix
-// contiguously, without allocating a string for every directory prefix.
 const conflictingPaths = (
   candidates: readonly CandidatePath[],
 ): Set<number> => {

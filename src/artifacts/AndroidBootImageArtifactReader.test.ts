@@ -3,6 +3,8 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { AndroidBootImageArtifactReader } from "./AndroidBootImageArtifactReader.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -20,17 +22,13 @@ const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-android-boot-", name, bytes);
 
 const openAll = async (path: string): Promise<ReadonlyMap<string, Buffer>> => {
-  const reader = new AndroidBootImageArtifactReader(path);
+  const reader = closedAfterTest(new AndroidBootImageArtifactReader(path));
   const out = new Map<string, Buffer>();
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    for (const entry of entries)
-      out.set(entry.path, await buffer(await reader.open(entry)));
-    return out;
-  } finally {
-    await reader.close();
-  }
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  for (const entry of entries)
+    out.set(entry.path, await buffer(await reader.open(entry)));
+  return out;
 };
 
 it("classifies boot and vendor_boot bytes by content, not by suffix", () => {
@@ -47,6 +45,29 @@ it("classifies boot and vendor_boot bytes by content, not by suffix", () => {
     { kind: "resource", format: "file" },
   );
 });
+
+it.each(["ANDROID", "VNDRBOO"])(
+  "reports a %s signature prefix cut before the final byte as truncated",
+  async (magic) => {
+    const bytes = Buffer.from(magic, "latin1");
+    expect(classifyArtifactBytesAtPath("boot.img", bytes)).toEqual({
+      kind: "container",
+      format: "android-boot-image",
+    });
+    const path = await writeCarrier("cut-signature.img", bytes);
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "android-boot-image",
+        detail: "header is truncated: 7 bytes available, at least 8 required",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 7, requiredBytes: 8 },
+      },
+    });
+  },
+);
 
 it("inventories and extracts a v0 image", async () => {
   const kernel = Buffer.from("kernel-bytes");
@@ -93,7 +114,6 @@ it("extracts a v2 DTB, a v4 signature, and compressed ramdisks as stored", async
     "v2.img",
     buildBootImage({
       version: 2,
-      // A decodable ELF64 little-endian x86-64 header, as classification requires.
       kernel: elf(2, 1, 62),
       ramdisk: Buffer.alloc(0),
       dtb,
@@ -255,9 +275,9 @@ it("keeps canonically equivalent ramdisk names distinct after normalization", as
 it("records an AVB footer without treating it as a child", async () => {
   const image = buildBootImage({ version: 3, cmdline: "console=tty0" });
   const path = await writeCarrier("avb.img", appendAvbFooter(image));
-  const root = (await scanCanonicalArtifactInventory(path)).occurrences.find(
-    (row) => row.logical_path === ".",
-  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("complete");
+  const root = snapshot.occurrences.find((row) => row.logical_path === ".");
   expect(root?.format_metadata).toMatchObject({
     avb_footer_present: true,
     avb_footer_size: 64,
@@ -272,20 +292,165 @@ it("records an AVB footer without treating it as a child", async () => {
     "trailing.img",
     Buffer.concat([image, Buffer.alloc(64)]),
   );
-  const trailing = (
-    await scanCanonicalArtifactInventory(unrecognized)
-  ).occurrences.find((row) => row.logical_path === ".");
+  const trailingSnapshot = await scanCanonicalArtifactInventory(unrecognized);
+  expect(trailingSnapshot.coverage.status).toBe("unknown");
+  expect(trailingSnapshot.limitations.join(" ")).toContain(
+    "64 trailing bytes follow the boot image and were not decoded as an AVB footer.",
+  );
+  const trailing = trailingSnapshot.occurrences.find(
+    (row) => row.logical_path === ".",
+  );
   expect(trailing?.format_metadata).toMatchObject({
     avb_footer_present: false,
     avb_footer_size: null,
   });
 });
 
+it("marks coverage unknown for nonzero bytes in AVB gaps around the vbmeta blob", async () => {
+  const image = buildBootImage({ version: 3 });
+  const vbmetaOffset = image.length + 4096;
+  const partitionSize = vbmetaOffset + 256 + 4096 + 64;
+  const clean = appendAvbFooter(image, {
+    vbmeta: Buffer.alloc(256, 0x56),
+    vbmetaOffset,
+    partitionSize,
+  });
+  expect(
+    (
+      await scanCanonicalArtifactInventory(
+        await writeCarrier("avb-clean.img", clean),
+      )
+    ).coverage.status,
+  ).toBe("complete");
+  const gapped = Buffer.from(clean);
+  gapped.fill(0x41, image.length, vbmetaOffset);
+  gapped.fill(0x42, vbmetaOffset + 256, partitionSize - 64);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("avb-gapped.img", gapped),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    `8192 nonzero byte(s) in Android boot image layout gaps or page padding, the first at offset ${String(image.length)}, were not exposed as entries.`,
+  );
+});
+
+it("marks coverage unknown for nonzero header and kernel page padding", async () => {
+  const clean = buildBootImage({
+    version: 0,
+    kernel: Buffer.from("kernel"),
+    ramdisk: Buffer.from("ramdisk"),
+  });
+  expect(
+    (
+      await scanCanonicalArtifactInventory(
+        await writeCarrier("v0-clean.img", clean),
+      )
+    ).coverage.status,
+  ).toBe("complete");
+  const padded = Buffer.from(clean);
+  padded.fill(0x44, 1700, 2048);
+  padded.fill(0x43, 2054, 4096);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("v0-padded.img", padded),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "2390 nonzero byte(s) in Android boot image layout gaps or page padding, the first at offset 1700, were not exposed as entries.",
+  );
+});
+
+it("marks coverage unknown for nonzero vendor_boot section padding and a gap past one scan chunk", async () => {
+  const vendor = buildVendorBootImage({
+    version: 4,
+    ramdisks: [{ name: "platform", type: 1, bytes: Buffer.from("platform") }],
+    dtb: Buffer.from("vendor-dtb"),
+  });
+  const paddedVendor = Buffer.from(vendor);
+  paddedVendor.fill(0x45, 4104, 8192);
+  const vendorSnapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("vendor-padded.img", paddedVendor),
+  );
+  expect(vendorSnapshot.coverage.status).toBe("unknown");
+  expect(vendorSnapshot.limitations).toContain(
+    "4088 nonzero byte(s) in Android boot image layout gaps or page padding, the first at offset 4104, were not exposed as entries.",
+  );
+
+  const image = buildBootImage({ version: 3 });
+  const vbmetaOffset = image.length + 70_000;
+  const bytes = appendAvbFooter(image, {
+    vbmeta: Buffer.alloc(256, 0x56),
+    vbmetaOffset,
+    partitionSize: vbmetaOffset + 256 + 64,
+  });
+  bytes[vbmetaOffset - 1] = 0x46;
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("avb-wide-gap.img", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    `1 nonzero byte(s) in Android boot image layout gaps or page padding, the first at offset ${String(vbmetaOffset - 1)}, were not exposed as entries.`,
+  );
+});
+
+it.each([
+  {
+    name: "a boot image with fewer than 64 trailing bytes",
+    image: () => buildBootImage({ version: 0, kernel: Buffer.from("kernel") }),
+    trailing: Buffer.alloc(10, 0xaa),
+    limitation:
+      "10 trailing bytes follow the boot image and are shorter than a 64-byte AVB footer.",
+  },
+  {
+    name: "a boot image with 128 non-AVB trailing bytes",
+    image: () => buildBootImage({ version: 0, kernel: Buffer.from("kernel") }),
+    trailing: Buffer.alloc(128, 0xaa),
+    limitation:
+      "128 trailing bytes follow the boot image and were not decoded as an AVB footer.",
+  },
+  {
+    name: "a vendor boot image with fewer than 64 trailing bytes",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        ramdisks: [{ name: "platform", type: 1, bytes: Buffer.from("ram") }],
+      }),
+    trailing: Buffer.alloc(16, 0xbb),
+    limitation:
+      "16 trailing bytes follow the boot image and are shorter than a 64-byte AVB footer.",
+  },
+  {
+    name: "a vendor boot image with 64 non-AVB trailing bytes",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        ramdisks: [{ name: "platform", type: 1, bytes: Buffer.from("ram") }],
+      }),
+    trailing: Buffer.alloc(64, 0xbb),
+    limitation:
+      "64 trailing bytes follow the boot image and were not decoded as an AVB footer.",
+  },
+])(
+  "marks coverage unknown for $name",
+  async ({ image, trailing, limitation }) => {
+    const clean = image();
+    const cleanPath = await writeCarrier("clean.img", clean);
+    expect(
+      (await scanCanonicalArtifactInventory(cleanPath)).coverage.status,
+    ).toBe("complete");
+    const trailingPath = await writeCarrier(
+      "trailing-bytes.img",
+      Buffer.concat([clean, trailing]),
+    );
+    const snapshot = await scanCanonicalArtifactInventory(trailingPath);
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations.join(" ")).toContain(limitation);
+  },
+);
+
 it("inventories an image whose final page padding is absent", async () => {
   const kernel = Buffer.from("kernel-bytes");
   const ramdisk = Buffer.from("ramdisk-bytes");
   const padded = buildBootImage({ version: 0, kernel, ramdisk });
-  // The ramdisk starts on page 2; drop only the zero padding after it.
   const unpadded = padded.subarray(0, 4096 + ramdisk.length);
   expect(padded.subarray(unpadded.length).every((byte) => byte === 0)).toBe(
     true,
@@ -353,7 +518,6 @@ it("finds an AVB footer before the final boot page boundary", async () => {
     ramdisk: Buffer.alloc(0),
   });
   const unpadded = padded.subarray(0, pageSize + kernel.length);
-  // avbtool append_vbmeta_image uses 4 KiB blocks independently of boot pages.
   const path = await writeCarrier(
     "early-footer.img",
     appendAvbFooter(unpadded, {
@@ -398,7 +562,6 @@ it("retains boot components with unknown coverage when optional trailing AVB foo
     kernel,
     ramdisk: Buffer.alloc(0),
   });
-  // Append an AVB footer whose original_image_size is smaller than dataEnd (non-overlap parse failure).
   const badFooter = Buffer.alloc(64);
   badFooter.write("AVBf", 0, "ascii");
   badFooter.writeUInt32BE(1, 4);
@@ -434,8 +597,6 @@ it("retains header metadata and other components when vendor ramdisk table parsi
     bootconfig,
   });
   const corrupted = Buffer.from(vendor);
-  // Header page (4096) + ramdisk page (4096) + dtb page (4096) = table at 12288.
-  // Corrupt entry 0's size so it overruns vendorRamdiskSize (non-overlap failure).
   corrupted.writeUInt32LE(0x10_0000, 12288);
   const path = await writeCarrier("bad-vendor-table.img", corrupted);
   const snapshot = await scanCanonicalArtifactInventory(path);
@@ -515,7 +676,6 @@ it("refuses an AVB footer whose vbmeta overlaps the boot header even when origin
   const badFooter = Buffer.alloc(64);
   badFooter.write("AVBf", 0, "ascii");
   badFooter.writeUInt32BE(1, 4);
-  // Both faults present: original_image_size < dataEnd AND vbmeta overlaps header at offset 0.
   badFooter.writeBigUInt64BE(16n, 12);
   badFooter.writeBigUInt64BE(0n, 20);
   badFooter.writeBigUInt64BE(16n, 28);
@@ -538,7 +698,6 @@ it("refuses a vendor ramdisk table with overlapping entries even when an entry a
   });
   const corrupted = Buffer.from(vendor);
   const entrySize = corrupted.readUInt32LE(2120);
-  // Entry 0 overruns vendorRamdiskSize AND entry 1 overlaps entry 0 at offset 0.
   corrupted.writeUInt32LE(0x10_0000, 8192);
   corrupted.writeUInt32LE(0, 8192 + entrySize + 4);
   const path = await writeCarrier("vendor-overrun-and-overlap.img", corrupted);
@@ -546,3 +705,98 @@ it("refuses a vendor ramdisk table with overlapping entries even when an entry a
     /overlaps entry/u,
   );
 });
+
+it.each([
+  {
+    name: "a v1 boot image with extra header bytes beyond the v1 structure",
+    image: () =>
+      buildBootImage({
+        version: 1,
+        headerSize: 2048,
+        kernel: Buffer.from("kernel"),
+        ramdisk: Buffer.alloc(0),
+      }),
+    children: ["kernel"],
+    limitation: "Header bytes after the v1 structure were not decoded.",
+  },
+  {
+    name: "a v4 boot image with extra header bytes beyond the v4 structure",
+    image: () =>
+      buildBootImage({
+        version: 4,
+        headerSize: 4096,
+        kernel: Buffer.from("kernel"),
+        ramdisk: Buffer.alloc(0),
+      }),
+    children: ["kernel"],
+    limitation: "Header bytes after the v4 structure were not decoded.",
+  },
+  {
+    name: "a v4 vendor boot image with extra header bytes beyond the v4 structure",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        headerSize: 4096,
+        ramdisks: [{ name: "one", bytes: Buffer.from("ramdisk-one") }],
+      }),
+    children: ["vendor_ramdisk/one"],
+    limitation: "Header bytes after the v4 structure were not decoded.",
+  },
+  {
+    name: "a v4 vendor boot image with oversized ramdisk table entries",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        entrySize: 124,
+        ramdisks: [{ name: "one", bytes: Buffer.from("ramdisk-one") }],
+      }),
+    children: ["vendor_ramdisk/one"],
+    limitation:
+      "Vendor ramdisk table entries are longer than the 108-byte v4 structure; trailing entry bytes were not decoded.",
+  },
+  {
+    name: "a v4 vendor boot image whose only oversized table entry is empty",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        entrySize: 124,
+        ramdisks: [{ name: "empty", bytes: Buffer.alloc(0) }],
+      }),
+    children: [],
+    limitation:
+      "Vendor ramdisk table entries are longer than the 108-byte v4 structure; trailing entry bytes were not decoded.",
+  },
+  {
+    name: "an AVB footer with nonzero reserved bytes",
+    image: () => {
+      const base = buildBootImage({
+        version: 0,
+        kernel: Buffer.from("kernel"),
+        ramdisk: Buffer.alloc(0),
+      });
+      const signed = appendAvbFooter(base);
+      signed[signed.length - 20] = 0x7f;
+      return signed;
+    },
+    children: ["kernel"],
+    limitation: (imageBytes: Buffer) =>
+      `1 nonzero byte(s) in AVB footer reserved bytes, the first at offset ${String(imageBytes.length - 20)}, were not decoded.`,
+  },
+])(
+  "keeps coverage unknown for $name",
+  async ({ image, children, limitation }) => {
+    const imageBytes = image();
+    const expectedLimitation =
+      typeof limitation === "function" ? limitation(imageBytes) : limitation;
+    const path = await writeCarrier("undecoded.img", imageBytes);
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations.join(" ")).toContain(expectedLimitation);
+    expect(
+      snapshot.occurrences
+        .filter((row) => row.logical_path !== ".")
+        .map((row) => row.logical_path)
+        .sort(),
+    ).toEqual(children);
+  },
+);

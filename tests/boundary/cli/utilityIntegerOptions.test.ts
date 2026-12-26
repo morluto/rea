@@ -6,7 +6,6 @@ import { describe, expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type CliResult } from "../../support/cli/cliFixture.js";
 
-// Numeric coercion reads each of these as 16 (or 10 for "1e1").
 const NON_DECIMAL_TEXT = ["0x10", "0b10000", "1e1", "+16", "16.0", " 16"];
 
 const nativeUi = (...flags: string[]): string[] => [
@@ -17,7 +16,6 @@ const nativeUi = (...flags: string[]): string[] => [
   ...flags,
 ];
 
-/** A present plist, so only option parsing can refuse at validation. */
 const plist = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-utility-options-");
   const path = join(root, "Info.plist");
@@ -45,7 +43,6 @@ const expectPastValidation = (result: CliResult): void => {
 };
 
 describe("utility command integer options", () => {
-  // The options share one parser, so one takes every malformed spelling.
   for (const [flag, field, values] of [
     ["--pid", "pid", NON_DECIMAL_TEXT],
     ["--window-id", "windowId", ["0x10"]],
@@ -55,7 +52,6 @@ describe("utility command integer options", () => {
     cliTest.for(values)(
       `rejects %j as a native UI ${flag} value`,
       async (value, { cli }) => {
-        // A later flag replaces the decimal --pid/--window-id defaults.
         const result = await cli.run({
           arguments: [...nativeUi(`${flag}=${value}`), "--json"],
         });

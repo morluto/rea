@@ -2,10 +2,8 @@ import { parseDolHeader, type DolHeader } from "./gamecubeDol.js";
 import { parseRawBinaryEntryPoint } from "./rawBinary.js";
 import { err, ok, type Result } from "./result.js";
 
-/** Architecture every admitted DOL establishes; callers cannot select another. */
 export const GAMECUBE_DOL_ARCHITECTURE = "powerpc";
 
-/** Admitted caller-selected DOL identity. Its entry comes from the header. */
 export interface GamecubeDolAdmission {
   readonly architecture: typeof GAMECUBE_DOL_ARCHITECTURE;
   readonly entryPoint: string;
@@ -13,20 +11,13 @@ export interface GamecubeDolAdmission {
   readonly header: DolHeader;
 }
 
-/** Why a DOL selection was refused, with its owning classification. */
 export interface GamecubeDolAdmissionRejection {
   readonly reason: string;
   readonly constraint: "load_selection_rejected" | "file_format_rejected";
 }
 
-/**
- * Validate a caller-selected DOL image. A caller `entry_point` is optional and
- * must equal the header entry; any other value is a selection conflict.
- */
 export const admitGamecubeDol = (input: {
-  /** Leading header bytes; the whole file is never required. */
   readonly bytes: Uint8Array;
-  /** Whole-file length; defaults to `bytes.length` when the file is fully supplied. */
   readonly fileSize?: number;
   readonly entryPoint?: unknown;
 }): Result<GamecubeDolAdmission, GamecubeDolAdmissionRejection> => {

@@ -23,7 +23,10 @@ import {
   runUninstall,
   systemUninstallHost,
 } from "../../../src/application/Uninstall.js";
-import { resolveMcpRegistrationClients } from "../../../src/application/McpRegistrationCatalog.js";
+import {
+  resolveMcpRegistrationClients,
+  type McpRegistrationSelection,
+} from "../../../src/application/McpRegistrationCatalog.js";
 import {
   prepareRegistration,
   verifyEffectiveRegistration,
@@ -50,7 +53,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** A current user registration beneath a system directory with its own files. */
 const layers = async (system: Record<string, string>) => {
   const home = await createTestTempDirectory("rea-opencode-system-");
   const user = join(home, ".config", "opencode", "opencode.json");
@@ -65,16 +67,40 @@ const layers = async (system: Record<string, string>) => {
     await resolveSupportedClients(home, platform, {}, systemPaths)
   ).find(({ name }) => name === "opencode");
   if (row === undefined) throw new Error("OpenCode row is missing");
-  const status = async () =>
+  const status = async (targetPlatform: NodeJS.Platform = platform) =>
     (
       await readClientRegistrationStatuses(home, command[1], {
-        platform,
+        platform: targetPlatform,
         environment: {},
         systemPaths,
         scope: "user",
       })
     ).find(({ client }) => client === "opencode");
-  return { home, user, directory, row, status, systemPaths };
+  const selectRegistration = (
+    { global, cwd }: Pick<McpRegistrationSelection, "global" | "cwd">,
+    resources: ArtifactResourceScope,
+  ) =>
+    resolveMcpRegistrationClients(
+      {
+        agents: ["opencode"],
+        global,
+        cwd,
+        home,
+        platform,
+        environment: {},
+        systemPaths,
+      },
+      resources,
+    );
+  return {
+    home,
+    user,
+    directory,
+    row,
+    status,
+    systemPaths,
+    selectRegistration,
+  };
 };
 
 it.each(["opencode.json", "opencode.jsonc"])(
@@ -215,7 +241,7 @@ it("leaves OpenCode unresolved when a system file cannot be parsed", async () =>
 });
 
 it("keeps the system files as separate layers under native replacement", async () => {
-  const { home, user, row } = await layers({
+  const { user, row } = await layers({
     "opencode.json": JSON.stringify({
       mcp: { rea: { type: "local", command, environment: { OLD: "1" } } },
     }),
@@ -228,10 +254,11 @@ it("keeps the system files as separate layers under native replacement", async (
     platform,
   );
   if (!effective.ok) throw new Error(effective.error.detail);
-  expect(effective.value.document?.servers.rea).not.toHaveProperty(
-    "environment",
-  );
-  expect(home).toBeTruthy();
+  expect(effective.value.document?.servers.rea).toEqual({
+    type: "local",
+    command,
+    disabled: false,
+  });
 });
 
 it.each(["OPENCODE_CONFIG", "a user symlink"])(
@@ -258,22 +285,14 @@ it.each(["OPENCODE_CONFIG", "a user symlink"])(
 );
 
 it("refuses a project registration the system entry would override", async () => {
-  const { home, systemPaths } = await layers({
+  const { home, selectRegistration } = await layers({
     "opencode.json": registration(["/system/node", "server.js"]),
   });
   const project = join(home, "project");
   await mkdir(join(project, ".git"), { recursive: true });
   const resources = new ArtifactResourceScope();
-  const selected = await resolveMcpRegistrationClients(
-    {
-      agents: ["opencode"],
-      global: false,
-      cwd: project,
-      home,
-      platform,
-      environment: {},
-      systemPaths,
-    },
+  const selected = await selectRegistration(
+    { global: false, cwd: project },
     resources,
   );
   if (!selected.ok) throw selected.error;
@@ -295,7 +314,6 @@ const preferences = (entry: readonly string[]) => ({
   mcp: { rea: { type: "local", command: [...entry], enabled: true } },
 });
 
-/** OpenCode on macOS with the given managed preference files. */
 const managed = async (files: {
   readonly machine?: Buffer | string;
   readonly user?: Buffer | string;
@@ -433,18 +451,10 @@ it.each(["re*", "r?a"])(
 );
 
 it("rechecks OpenCode's global policy during registration verification", async () => {
-  const { directory, home, systemPaths } = await layers({});
+  const { directory, home, selectRegistration } = await layers({});
   const resources = new ArtifactResourceScope();
-  const selected = await resolveMcpRegistrationClients(
-    {
-      agents: ["opencode"],
-      global: true,
-      cwd: home,
-      home,
-      platform,
-      environment: {},
-      systemPaths,
-    },
+  const selected = await selectRegistration(
+    { global: true, cwd: home },
     resources,
   );
   if (!selected.ok) throw selected.error;
@@ -488,22 +498,14 @@ it("lets a system deny outrank a user allow", async () => {
 });
 
 it("refuses a project registration a system policy blocks", async () => {
-  const { home, systemPaths } = await layers({
+  const { home, selectRegistration } = await layers({
     "opencode.json": JSON.stringify({ policies: [deny("rea")] }),
   });
   const project = join(home, "project");
   await mkdir(join(project, ".git"), { recursive: true });
   const resources = new ArtifactResourceScope();
-  const selected = await resolveMcpRegistrationClients(
-    {
-      agents: ["opencode"],
-      global: false,
-      cwd: project,
-      home,
-      platform,
-      environment: {},
-      systemPaths,
-    },
+  const selected = await selectRegistration(
+    { global: false, cwd: project },
     resources,
   );
   if (!selected.ok) throw selected.error;
@@ -552,20 +554,12 @@ it.each([
 ])(
   "rereads a system file created after %s selection (global %s): %s",
   async (_, global, late) => {
-    const { home, directory, systemPaths } = await layers({});
+    const { home, directory, selectRegistration } = await layers({});
     const project = join(home, "project");
     await mkdir(join(project, ".git"), { recursive: true });
     const resources = new ArtifactResourceScope();
-    const selected = await resolveMcpRegistrationClients(
-      {
-        agents: ["opencode"],
-        global,
-        cwd: project,
-        home,
-        platform,
-        environment: {},
-        systemPaths,
-      },
+    const selected = await selectRegistration(
+      { global, cwd: project },
       resources,
     );
     if (!selected.ok) throw selected.error;
@@ -585,23 +579,15 @@ it.each([
 it.each(["{}", undefined])(
   "refuses a project target that links to the system folder (system file %s)",
   async (content) => {
-    const { home, directory, systemPaths } = await layers(
+    const { home, directory, selectRegistration } = await layers(
       content === undefined ? {} : { "opencode.json": content },
     );
     const project = join(home, "project");
     await mkdir(join(project, ".git"), { recursive: true });
     await symlink(directory, join(project, ".opencode"));
     const resources = new ArtifactResourceScope();
-    const selected = await resolveMcpRegistrationClients(
-      {
-        agents: ["opencode"],
-        global: false,
-        cwd: project,
-        home,
-        platform,
-        environment: {},
-        systemPaths,
-      },
+    const selected = await selectRegistration(
+      { global: false, cwd: project },
       resources,
     );
     if (selected.ok)
@@ -683,15 +669,12 @@ it.each([
 ])(
   "tells a Windows user to check the owner behind %s",
   async (_case, content) => {
-    const { home, systemPaths } = await layers({ "opencode.json": content });
-    const status = (
-      await readClientRegistrationStatuses(home, command[1], {
-        platform: "win32",
-        environment: {},
-        systemPaths,
-        scope: "user",
-      })
-    ).find(({ client }) => client === "opencode");
+    const {
+      home,
+      systemPaths,
+      status: readStatus,
+    } = await layers({ "opencode.json": content });
+    const status = await readStatus("win32");
     expect(status?.remediation).toContain(windowsWarning);
     const row = (
       await resolveSupportedClients(home, "win32", {}, systemPaths)
@@ -772,17 +755,10 @@ it("reports ambiguity when OpenCode V1 and V2 select different legacy environmen
 });
 
 it("attaches the Windows ownership caution to an aligned system registration", async () => {
-  const { home, directory, systemPaths } = await layers({
+  const { directory, status } = await layers({
     "opencode.json": registration(command),
   });
-  const reported = (
-    await readClientRegistrationStatuses(home, command[1], {
-      platform: "win32",
-      environment: {},
-      systemPaths,
-      scope: "user",
-    })
-  ).find(({ client }) => client === "opencode");
+  const reported = await status("win32");
   expect(reported).toMatchObject({
     config_path: join(directory, "opencode.json"),
     state: "aligned",
@@ -793,19 +769,24 @@ it("attaches the Windows ownership caution to an aligned system registration", a
 it.each(["win32", "linux"] as const)(
   "matches OpenCode server policy case on %s",
   async (targetPlatform) => {
-    const { home, systemPaths } = await layers({
+    const { status } = await layers({
       "opencode.json": JSON.stringify({ policies: [deny("REA")] }),
     });
-    const reported = (
-      await readClientRegistrationStatuses(home, command[1], {
-        platform: targetPlatform,
-        environment: {},
-        systemPaths,
-        scope: "user",
-      })
-    ).find(({ client }) => client === "opencode");
+    const reported = await status(targetPlatform);
     expect(reported?.remediation?.includes("denies mcp.use") ?? false).toBe(
       targetPlatform === "win32",
     );
   },
 );
+
+it("preserves the decisive OpenCode rule in a large generated policy", async () => {
+  const policies = Array.from({ length: 150_000 }, () => deny("unrelated"));
+  policies.push(deny("rea"));
+  const { status } = await layers({
+    "opencode.json": JSON.stringify({ policies }),
+  });
+  expect(await status()).toMatchObject({
+    state: "stale",
+    remediation: expect.stringContaining("denies mcp.use"),
+  });
+});

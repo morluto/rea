@@ -29,12 +29,6 @@ import { artifactFileSizeConstraintFor } from "../providers/offlineArtifactFailu
 
 const OPERATION = "inspect_maven_gradle_metadata";
 
-/** Portable parser over one bounded, identity-checked POM or module-metadata file. */
-/**
- * Satisfies the application's MavenGradleMetadataPort structurally;
- * composition checks the fit, so this provider does not import the
- * application layer.
- */
 export class MavenGradleMetadataProvider {
   readonly identity = MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
@@ -89,23 +83,28 @@ const mavenGradleMetadataFailure = (
           return undefined;
         const { name, maximum, required } = failure.failure.limit;
         const field = REPORT_LIMIT_FIELDS.find((field) => field === name);
-        const limit =
+        const baseLimit =
           field === undefined
             ? undefined
             : mavenGradleReportLimit(field, maximum);
+        const isEarlyStopCount =
+          field === "xml_nodes" ||
+          field === "unresolved_records" ||
+          field === "repeated_variant_name_chars";
+        const limit =
+          baseLimit === undefined
+            ? undefined
+            : {
+                ...baseLimit,
+                ...(typeof required === "number" &&
+                (!isEarlyStopCount || required > baseLimit.maximum)
+                  ? { required_value: required }
+                  : {}),
+              };
         return parseLimitConstraint(OPERATION, "memory", failure, {
           path: input.path,
           retryable: false,
-          ...(limit === undefined
-            ? {}
-            : {
-                limit,
-                remediationAction:
-                  maximum < limit.maximum &&
-                  (required === undefined || required <= limit.maximum)
-                    ? `Pass a larger ${limit.parameter}${required === undefined ? "" : ` (at least ${String(required)})`} on the next call for the same document; no restart is required.`
-                    : `${limit.parameter} cannot exceed ${String(limit.maximum)}, which does not admit this document; select a document within that bound.`,
-              }),
+          ...(limit === undefined ? { limit: undefined } : { limit }),
         });
       },
       fileSize: artifactFileSizeConstraintFor(

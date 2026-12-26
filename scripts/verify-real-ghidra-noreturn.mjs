@@ -61,15 +61,12 @@ const workspace = workspaceFixture.path;
 let cleaned = true;
 let report;
 let verifierRun;
-// cc uses this command owner. A timeout stops its process group.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
 const { untilInterrupted, throwIfInterrupted } = commandInterruption;
 const finishCommandInterruption = () => commandInterruption.finish();
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
-// The workspace stays while an owned Ghidra process or server may still use
-// it: this cleanup confirms only once their cleanup was verified.
 workspaceFixture.releaseAfter(async () => {
   if (!cleaned)
     throw new Error(
@@ -185,9 +182,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       );
     }
 
-    // Exercise the actual Java server, authenticated transport, request queue and Evidence
-    // projection. This read-only TCP lane also runs where AF_UNIX is unavailable; it does
-    // not claim Windows authority or validation of the default Linux Unix-socket transport.
     const provider = new GhidraProvider(
       config.value,
       silentLogger,

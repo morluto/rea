@@ -58,7 +58,6 @@ const failed = (
   return result.error;
 };
 
-/** A decoded image whose descriptor walk stopped on a malformed descriptor. */
 const stopped = (bytes: Buffer) => {
   const image = parsed(bytes);
   const failure = image.metadata.descriptor_failure;
@@ -436,6 +435,46 @@ it("retains unknown algorithms, other majors, reserved bytes, and invalid text",
   });
 });
 
+const paddingWarning = "Descriptor padding contains non-zero bytes.";
+
+it.each([
+  AVB_DESCRIPTOR_TAG.PROPERTY,
+  AVB_DESCRIPTOR_TAG.HASHTREE,
+  AVB_DESCRIPTOR_TAG.HASH,
+  AVB_DESCRIPTOR_TAG.KERNEL_CMDLINE,
+  AVB_DESCRIPTOR_TAG.CHAIN_PARTITION,
+])(
+  "reports padding on descriptor tag %i and preserves the decoded fields",
+  (tag) => {
+    const bytes = sampleAndroidVbmeta();
+    const { offset, following } = descriptorHeaders(bytes).find(
+      (header) => header.tag === tag,
+    )!;
+    const last = offset + 16 + following - 1;
+    expect(bytes[last]).toBe(0);
+    const clean = parsed(bytes);
+    expect(clean.limitations).not.toContain(paddingWarning);
+    bytes[last] = 1;
+    const image = parsed(bytes);
+    expect(image.metadata).toEqual(clean.metadata);
+    expect(image.limitations).toContain(paddingWarning);
+  },
+);
+
+it("reports several padded descriptors once and distinguishes reserved fields", () => {
+  const bytes = sampleAndroidVbmeta();
+  for (const { offset, following, tag } of descriptorHeaders(bytes)) {
+    if (tag === AVB_DESCRIPTOR_TAG.HASH || tag === AVB_DESCRIPTOR_TAG.HASHTREE)
+      bytes[offset + 16 + following - 1] = 1;
+    if (tag === AVB_DESCRIPTOR_TAG.CHAIN_PARTITION) bytes[offset + 16 + 16] = 1;
+  }
+  const { limitations } = parsed(bytes);
+  expect(limitations.filter((line) => line === paddingWarning)).toHaveLength(1);
+  expect(limitations).toContain(
+    "A descriptor reserved field contains non-zero bytes.",
+  );
+});
+
 it("admits a descriptor table past the default count when the caller raises it", () => {
   const bytes = androidVbmetaDescriptorCountOverflow();
   expect(bytes.length).toBe(65_856);
@@ -473,13 +512,17 @@ it("admits a descriptor table past the default count when the caller raises it",
 });
 
 it("reports a declared extent the file cannot hold before any admission budget", () => {
-  // A raised budget cannot repair these inputs, so they never report a limit.
   const header = androidVbmetaHeader({
     authenticationDataBlockSize: DEFAULTS.authentication_block_bytes + 64,
   });
   expect(failed(header).failure).toMatchObject({
     kind: "truncated",
     field: "image",
+    offset: 256,
+    extent: {
+      availableBytes: 0,
+      requiredBytes: DEFAULTS.authentication_block_bytes + 64,
+    },
   });
   expect(
     failed(
@@ -488,7 +531,6 @@ it("reports a declared extent the file cannot hold before any admission budget",
       }),
     ).failure,
   ).toMatchObject({ kind: "malformed", field: "descriptors" });
-  // The same over-budget descriptor table, fully present, is a limit.
   const auxiliary = DEFAULTS.descriptor_bytes + 64;
   const fits = Buffer.concat([
     androidVbmetaHeader({
@@ -501,6 +543,45 @@ it("reports a declared extent the file cannot hold before any admission budget",
     failed(fits, fits.length, { ...DEFAULTS, auxiliary_block_bytes: auxiliary })
       .failure,
   ).toMatchObject({ kind: "limit", field: "descriptor bytes" });
+});
+
+it("reports the 256-byte header extent when AVB0 bytes end short", () => {
+  for (const available of [4, 100, 255]) {
+    expect(
+      failed(androidVbmetaHeader().subarray(0, available)).failure,
+    ).toMatchObject({
+      kind: "truncated",
+      format: "android-vbmeta",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: available, requiredBytes: 256 },
+    });
+  }
+});
+
+it("reports the image body extent past the header when the file ends short", () => {
+  const bytes = buildAndroidVbmeta({ hash: Buffer.alloc(64) });
+  expect(failed(bytes.subarray(0, 288)).failure).toMatchObject({
+    kind: "truncated",
+    format: "android-vbmeta",
+    offset: 256,
+    field: "image",
+    extent: { availableBytes: 32, requiredBytes: 64 },
+  });
+});
+
+it("refuses block sizes whose declared sum exceeds a safe integer", () => {
+  const maximum = ((BigInt(Number.MAX_SAFE_INTEGER) - 256n) / 64n) * 64n - 64n;
+  const bytes = androidVbmetaHeader({
+    authenticationDataBlockSize: Number(maximum),
+    auxiliaryDataBlockSize: Number(maximum),
+  });
+  expect(failed(bytes).failure).toMatchObject({
+    kind: "malformed",
+    format: "android-vbmeta",
+    field: "authentication block",
+    offset: 12,
+  });
 });
 
 it("refuses a raised-limit kernel cmdline too long to hex-encode as a capacity failure", () => {
@@ -847,4 +928,117 @@ it("keeps decoded descriptors when a later descriptor is malformed", () => {
   );
   expect(metadata.signatures_verified).toBe(false);
   expect(metadata.rollback_index).toBe("0");
+});
+
+it("reports overlapping hash and signature ranges inside the authentication block", () => {
+  const bytes = Buffer.concat([
+    androidVbmetaHeader({
+      authenticationDataBlockSize: 64,
+      hashOffset: 0,
+      hashSize: 32,
+      signatureOffset: 16,
+      signatureSize: 32,
+    }),
+    Buffer.alloc(64, 0xab),
+  ]);
+  const overlapping = parsed(bytes);
+  expect(overlapping.authenticationAccounted).toBe(false);
+  expect(overlapping.auxiliaryAccounted).toBe(true);
+  expect(overlapping.limitations).toContain(
+    "1 declared vbmeta authentication range(s), the first at file offset 272, overlap bytes already claimed by another declared authentication range.",
+  );
+  expect(overlapping.limitations).toContain(
+    "16 byte(s) in 1 range(s), the first at file offset 304, inside the vbmeta authentication block belong to neither the declared hash nor signature range and contain non-NUL data.",
+  );
+
+  const zeroTail = Buffer.from(bytes);
+  zeroTail.fill(0, 256 + 48, 256 + 64);
+  const overlapOnly = parsed(zeroTail);
+  expect(overlapOnly.authenticationAccounted).toBe(false);
+  expect(overlapOnly.limitations).toContain(
+    "1 declared vbmeta authentication range(s), the first at file offset 272, overlap bytes already claimed by another declared authentication range.",
+  );
+  expect(
+    overlapOnly.limitations.some((line) => line.includes("non-NUL data")),
+  ).toBe(false);
+});
+
+it("reports undeclared nonzero gap and trailing bytes inside the authentication block", () => {
+  const auth = Buffer.alloc(128, 0);
+  auth.fill(0x11, 0, 32);
+  auth.fill(0x5a, 32, 48);
+  auth.fill(0x22, 48, 64);
+  auth.fill(0x7e, 64, 128);
+  const bytes = Buffer.concat([
+    androidVbmetaHeader({
+      authenticationDataBlockSize: 128,
+      hashOffset: 0,
+      hashSize: 32,
+      signatureOffset: 48,
+      signatureSize: 16,
+    }),
+    auth,
+  ]);
+  const image = parsed(bytes);
+  expect(image.authenticationAccounted).toBe(false);
+  expect(image.auxiliaryAccounted).toBe(true);
+  expect(image.limitations).toContain(
+    "80 byte(s) in 2 range(s), the first at file offset 288, inside the vbmeta authentication block belong to neither the declared hash nor signature range and contain non-NUL data.",
+  );
+});
+
+it("keeps zero-padded authentication blocks and zero-size ranges accounted", () => {
+  const padded = parsed(
+    buildAndroidVbmeta({
+      hash: Buffer.alloc(32, 0x11),
+      signature: Buffer.alloc(16, 0x22),
+    }),
+  );
+  expect(padded.authenticationAccounted).toBe(true);
+  expect(padded.limitations).toEqual([
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+  ]);
+
+  const emptySignatureInsideHash = parsed(
+    buildAndroidVbmeta({
+      hash: Buffer.alloc(32, 0x11),
+      header: { signatureOffset: 16, signatureSize: 0 },
+    }),
+  );
+  expect(emptySignatureInsideHash.authenticationAccounted).toBe(true);
+  expect(emptySignatureInsideHash.limitations).toEqual([
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+  ]);
+
+  const allZeroBlock = parsed(
+    Buffer.concat([
+      androidVbmetaHeader({ authenticationDataBlockSize: 64 }),
+      Buffer.alloc(64, 0),
+    ]),
+  );
+  expect(allZeroBlock.authenticationAccounted).toBe(true);
+  expect(allZeroBlock.limitations).toEqual([
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+  ]);
+
+  const reversedAdjacent = parsed(
+    Buffer.concat([
+      androidVbmetaHeader({
+        authenticationDataBlockSize: 64,
+        hashOffset: 32,
+        hashSize: 32,
+        signatureOffset: 0,
+        signatureSize: 32,
+      }),
+      Buffer.alloc(64, 0xaa),
+    ]),
+  );
+  expect(reversedAdjacent.authenticationAccounted).toBe(true);
+  expect(reversedAdjacent.limitations).toEqual([
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+  ]);
 });

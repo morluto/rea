@@ -7,6 +7,8 @@ import {
 } from "./analysisResourceLimits.js";
 import {
   budgetedSummaryBytes,
+  budgetedSummaryBytesSteps,
+  failureEnvelope,
   failureEnvelopeBytes,
   currentAgentResultBudget,
   type AgentResultBudget,
@@ -48,11 +50,6 @@ it.each([
   },
 );
 
-/**
- * A record whose UTF-8 JSON is exactly `bytes` long. `text` is measured as
- * JSON encodes it: escapes take their escaped width, multibyte characters
- * their UTF-8 width.
- */
 const recordOfBytes = (bytes: number, text: string): JsonValue => {
   const base = { normalized_result: { text, padding: "" } };
   const used = Buffer.byteLength(JSON.stringify(base));
@@ -100,23 +97,38 @@ it.each(
 it("gives nested Evidence only the budget its envelope leaves", () => {
   const budget = { bytes: 8192, source: "runtime" } as const;
   const envelopeBytes = 1000;
-  const decideNested = (evidence: JsonValue) =>
-    budgetedSummaryBytes({
+  const fits = budget.bytes - envelopeBytes;
+  const failure = {
+    code: "resource_constraint",
+    message: 'Résumé: "fixture"\n😀',
+    details: { partial_observation: recordOfBytes(fits + 1, "plain") },
+  };
+  for (const envelope of [
+    envelopeBytes,
+    {
+      value: failureEnvelope(failure),
+      framingBytes: envelopeBytes - failureEnvelopeBytes(failure),
+    },
+  ]) {
+    const input = (bytes: number) => ({
       detail: undefined,
-      evidence,
+      evidence: recordOfBytes(bytes, "plain"),
       budget,
       retained: true,
       pageable: true,
-      envelopeBytes,
+      envelope,
     });
-  const fits = budget.bytes - envelopeBytes;
-  expect(decideNested(recordOfBytes(fits, "plain"))).toBeUndefined();
-  expect(decideNested(recordOfBytes(fits + 1, "plain"))).toBe(fits + 1);
-  // The envelope is measured without its partial observation.
-  const failure = {
-    code: "resource_constraint",
-    details: { partial_observation: recordOfBytes(fits + 1, "plain") },
-  };
+    expect(budgetedSummaryBytes(input(fits))).toBeUndefined();
+    expect(budgetedSummaryBytes(input(fits + 1))).toBe(fits + 1);
+    expect(budgetedSummaryBytesSteps(input(fits), true).next()).toEqual({
+      done: true,
+      value: undefined,
+    });
+    expect(budgetedSummaryBytesSteps(input(fits + 1), true).next()).toEqual({
+      done: true,
+      value: fits + 1,
+    });
+  }
   expect(failureEnvelopeBytes(failure)).toBe(
     Buffer.byteLength(
       JSON.stringify({ ...failure, details: { partial_observation: null } }),

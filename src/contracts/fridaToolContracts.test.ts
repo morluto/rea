@@ -1,146 +1,72 @@
 import { describe, expect, it } from "vitest";
 
-import { toolContract, TOOL_CONTRACTS } from "./toolContracts.js";
-import { FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION } from "./fridaToolContracts.js";
+import { toolContract } from "./toolContracts.js";
 import { isValidFridaRemoteAddress } from "../domain/fridaRemoteAddress.js";
 import { resolve } from "node:path";
 
-/** The contract admits only an absolute script file; the CLI resolves a relative one first. */
 const script = resolve("script.js");
 
-const contract = (name: string) => {
-  const found = TOOL_CONTRACTS.find((candidate) => candidate.name === name);
-  if (found === undefined) throw new Error(`Missing contract ${name}`);
-  return found.inputSchema;
-};
+const session_id = "00000000-0000-4000-8000-000000000001";
+const attach = { mode: "attach", pid: 7 };
+const spawn = { mode: "spawn", program: "app" };
+const inline = { source_kind: "inline", source: "" };
+const file = { source_kind: "file", path: script };
+const conflictingDevices = { device_id: "local", remote: { address: "host" } };
 
 describe("Frida tool contracts", () => {
-  it("documents Frida Core keepalive intervals in seconds", () => {
-    expect(FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION).toBe(
-      "Remote keepalive interval in seconds",
-    );
-  });
-
-  it("rejects incomplete or conflicting mode and source selectors", () => {
-    const start = contract("start_frida_session");
-    const load = contract("load_frida_script");
-    const instrument = contract("instrument_with_frida");
-    const processList = contract("list_frida_processes");
-
-    expect(start.safeParse({ mode: "attach", pid: 7 }).success).toBe(true);
-    expect(start.safeParse({ mode: "spawn", program: "app" }).success).toBe(
-      true,
-    );
+  it("requires a single target and at most one device for session start", () => {
+    const start = toolContract("start_frida_session").inputSchema;
+    for (const input of [attach, spawn])
+      expect(start.safeParse(input).success).toBe(true);
     for (const input of [
       { mode: "attach" },
-      { mode: "attach", pid: 7, program: "app" },
+      { ...attach, program: "app" },
       { mode: "spawn" },
-      { mode: "spawn", program: "app", pid: 7 },
-      {
-        mode: "attach",
-        pid: 7,
-        device_id: "local",
-        remote: { address: "host" },
-      },
+      { ...spawn, pid: 7 },
+      { ...attach, ...conflictingDevices },
     ])
-      expect(start.safeParse(input).success).toBe(false);
-
-    expect(
-      load.safeParse({
-        session_id: "00000000-0000-4000-8000-000000000001",
-        source_kind: "inline",
-        source: "",
-      }).success,
-    ).toBe(true);
-    expect(
-      load.safeParse({
-        session_id: "00000000-0000-4000-8000-000000000001",
-        source_kind: "file",
-        path: script,
-      }).success,
-    ).toBe(true);
-    for (const input of [
-      {
-        session_id: "00000000-0000-4000-8000-000000000001",
-        source_kind: "inline",
-      },
-      {
-        session_id: "00000000-0000-4000-8000-000000000001",
-        source_kind: "inline",
-        source: "",
-        path: script,
-      },
-      {
-        session_id: "00000000-0000-4000-8000-000000000001",
-        source_kind: "file",
-      },
-    ])
-      expect(load.safeParse(input).success).toBe(false);
-
-    expect(
-      instrument.safeParse({
-        mode: "attach",
-        pid: 7,
-        source_kind: "inline",
-        source: "",
-      }).success,
-    ).toBe(true);
-    expect(
-      instrument.safeParse({
-        mode: "spawn",
-        program: "app",
-        source_kind: "file",
-        path: script,
-      }).success,
-    ).toBe(true);
-    for (const input of [
-      {
-        mode: "attach",
-        pid: 7,
-        source_kind: "file",
-        path: script,
-        source: "",
-      },
-      { mode: "spawn", program: "app", source_kind: "inline" },
-      {
-        mode: "spawn",
-        program: "app",
-        pid: 7,
-        source_kind: "inline",
-        source: "",
-      },
-      {
-        mode: "attach",
-        source_kind: "inline",
-        source: "",
-        device_id: "local",
-        remote: { address: "host" },
-      },
-    ])
-      expect(instrument.safeParse(input).success).toBe(false);
-
-    expect(processList.safeParse({ device_id: "local" }).success).toBe(true);
-    expect(processList.safeParse({}).success).toBe(false);
-    expect(
-      processList.safeParse({ device_id: "local", remote: { address: "host" } })
-        .success,
-    ).toBe(false);
+      expect(start.safeParse(input).success, JSON.stringify(input)).toBe(false);
   });
 
-  it("publishes the Frida device, process, and session operations", () => {
-    expect(TOOL_CONTRACTS.map(({ name }) => name)).toEqual(
-      expect.arrayContaining([
-        "list_frida_devices",
-        "list_frida_processes",
-        "start_frida_session",
-        "load_frida_script",
-        "resume_frida_session",
-        "unload_frida_script",
-        "frida_session_status",
-        "close_frida_session",
-        "instrument_with_frida",
-      ]),
-    );
+  it("requires exactly the selected source when loading a script", () => {
+    const load = toolContract("load_frida_script").inputSchema;
+    for (const input of [inline, file])
+      expect(load.safeParse({ session_id, ...input }).success).toBe(true);
+    for (const input of [
+      { source_kind: "inline" },
+      { ...inline, path: script },
+      { source_kind: "file" },
+    ])
+      expect(
+        load.safeParse({ session_id, ...input }).success,
+        JSON.stringify(input),
+      ).toBe(false);
+  });
+
+  it("validates target, source and device independently for one-shot instrumentation", () => {
+    const instrument = toolContract("instrument_with_frida").inputSchema;
+    for (const input of [
+      { ...attach, ...inline },
+      { ...spawn, ...file },
+    ])
+      expect(instrument.safeParse(input).success).toBe(true);
+    for (const input of [
+      { ...attach, ...file, source: "" },
+      { ...spawn, source_kind: "inline" },
+      { ...spawn, pid: 7, ...inline },
+      { mode: "attach", ...inline },
+      { ...attach, ...inline, ...conflictingDevices },
+    ])
+      expect(instrument.safeParse(input).success, JSON.stringify(input)).toBe(
+        false,
+      );
+  });
+
+  it("requires one device for process discovery", () => {
+    const list = toolContract("list_frida_processes").inputSchema;
+    expect(list.safeParse({ device_id: "local" }).success).toBe(true);
+    expect(list.safeParse({}).success).toBe(false);
+    expect(list.safeParse(conflictingDevices).success).toBe(false);
   });
 
   it("declares target authority for every operation that changes instrumentation", () => {
@@ -152,11 +78,10 @@ describe("Frida tool contracts", () => {
       "close_frida_session",
       "instrument_with_frida",
     ] as const) {
-      const contract = TOOL_CONTRACTS.find(
-        (candidate) => candidate.name === name,
-      );
-      expect(contract?.effects.mutatesTarget).toBe(true);
-      expect(contract?.effects.idempotent).toBe(false);
+      expect(toolContract(name).effects, name).toMatchObject({
+        mutatesTarget: true,
+        idempotent: false,
+      });
     }
   });
 
@@ -170,13 +95,15 @@ describe("Frida tool contracts", () => {
     expect(isValidFridaRemoteAddress("127.0.0.1:")).toBe(false);
     expect(isValidFridaRemoteAddress("frida-target/path")).toBe(false);
     expect(isValidFridaRemoteAddress("user@frida-target")).toBe(false);
+    for (const value of [" ", "host\n", "host?query", "host#fragment"])
+      expect(isValidFridaRemoteAddress(value), value).toBe(false);
   });
 });
 
 it("keeps request defaults out of observed Frida policies", () => {
   const start = toolContract("start_frida_session");
   const identity = {
-    session_id: "00000000-0000-4000-8000-000000000001",
+    session_id,
     device_id: "fixture",
     target: "fixture",
     pid: 1,

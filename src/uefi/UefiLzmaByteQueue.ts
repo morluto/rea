@@ -16,7 +16,6 @@ export class UefiLzmaByteQueue {
     return true;
   }
 
-  /** Read a positive length after the caller has checked availability. */
   read(length: number): Buffer {
     const first = this.#chunks[this.#head]!;
     let result: Buffer;

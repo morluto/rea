@@ -13,6 +13,7 @@ import {
 } from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
+// distinct-adapter: CLI checks exit codes and flags, and compares packaged CLI/MCP workflow results; MCP boundary checks advertised schemas, hints and Mach-O subtype facts.
 const states = (
   rows: readonly { property: string; state: string }[],
 ): Record<string, string> =>
@@ -39,25 +40,24 @@ cliTest(
     const elfResponse = await call("inspect_binary_hardening", {
       path: elfPath,
     });
-    expect(elfResponse.isError).not.toBe(true);
-    for (const value of [elfResult.json, elfResponse.structuredContent]) {
-      const report = toolContract(
-        "inspect_binary_hardening",
-      ).outputSchema.parse(value).normalized_result;
-      expect(report.format).toBe("elf");
-      expect(states(report.images[0]?.rows ?? [])).toMatchObject({
-        pie: "enabled",
-        nx: "enabled",
-        relro: "partial",
-        stack_protector: "unknown",
-        cet_ibt_shstk: "unknown",
-      });
-    }
+    expect(elfResponse.isError, JSON.stringify(elfResponse.content)).not.toBe(
+      true,
+    );
+    const outputSchema = toolContract("inspect_binary_hardening").outputSchema;
+    const elfEvidence = outputSchema.parse(elfResult.json);
+    const report = elfEvidence.normalized_result;
     expect(
-      toolContract("inspect_binary_hardening").outputSchema.parse(
-        elfResult.json,
-      ).subject,
-    ).toMatchObject({ local_path: elfPath });
+      outputSchema.parse(elfResponse.structuredContent).normalized_result,
+    ).toEqual(report);
+    expect(report.format).toBe("elf");
+    expect(states(report.images[0]?.rows ?? [])).toMatchObject({
+      pie: "enabled",
+      nx: "enabled",
+      relro: "partial",
+      stack_protector: "unknown",
+      cet_ibt_shstk: "unknown",
+    });
+    expect(elfEvidence.subject).toMatchObject({ local_path: elfPath });
     expect((await readFile(elfPath)).equals(elfBytes)).toBe(true);
 
     const pePath = join(root, "app.exe");
@@ -67,9 +67,7 @@ cliTest(
       arguments: ["inspect-binary-hardening", pePath, "--json"],
     });
     expect(peResult.exitCode, peResult.stderr).toBe(0);
-    const peReport = toolContract(
-      "inspect_binary_hardening",
-    ).outputSchema.parse(peResult.json).normalized_result;
+    const peReport = outputSchema.parse(peResult.json).normalized_result;
     expect(states(peReport.images[0]?.rows ?? [])).toMatchObject({
       dynamic_base: "enabled",
       nx_compat: "enabled",
@@ -95,5 +93,88 @@ cliTest(
       rejected.json,
       "inspect_binary_hardening",
     );
+  },
+);
+
+cliTest(
+  "reports structured max_table_entries details.limit through CLI and MCP and accepts raised budget",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-hardening-table-limit-");
+    const path = join(root, "wide-dynamic");
+    const fixture = elfHardeningFixture();
+    const bytes = Buffer.concat([fixture, Buffer.alloc(65_537 * 16)]);
+    const programs = Number(bytes.readBigUInt64LE(32));
+    const dynamic = Array.from(
+      { length: bytes.readUInt16LE(56) },
+      (_, index) => programs + index * bytes.readUInt16LE(54),
+    ).find((at) => bytes.readUInt32LE(at) === 2);
+    if (dynamic === undefined) throw new Error("Fixture has no PT_DYNAMIC");
+    bytes.writeBigUInt64LE(BigInt(fixture.length), dynamic + 8);
+    bytes.writeBigUInt64LE(65_537n * 16n, dynamic + 32);
+    await writeFile(path, bytes);
+
+    const call = await cli.sharedMcpCall!();
+    const expected = {
+      code: "resource_constraint",
+      details: {
+        operation: "inspect_binary_hardening",
+        resource: "capacity",
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_table_entries",
+          effective_value: 65_536,
+          required_value: 65_537,
+          minimum: 1,
+          maximum: 1_048_576,
+          default_value: 65_536,
+          unit: "count",
+          applies_at: "next_call",
+        },
+      },
+    };
+    const rejectedCli = await cli.run({
+      arguments: ["inspect-binary-hardening", path, "--json"],
+    });
+    expect(rejectedCli.exitCode, rejectedCli.stderr).toBe(1);
+    expect(rejectedCli.json).toMatchObject({
+      ...expected,
+      details: {
+        ...expected.details,
+        limit: {
+          ...expected.details.limit,
+          cli_flag: "--max-table-entries",
+        },
+      },
+    });
+    const rejectedMcp = await call("inspect_binary_hardening", { path });
+    expect(rejectedMcp.isError).toBe(true);
+    const mcpError = parseMcpToolError(rejectedMcp).error;
+    expect(mcpError).toMatchObject({
+      ...expected,
+      details: {
+        ...expected.details,
+        refusal: {
+          kind: "adjustable_budget",
+          control: "max_table_entries",
+        },
+      },
+    });
+    expect(mcpError.details?.limit).not.toHaveProperty("cli_flag");
+
+    const raisedCli = await cli.run({
+      arguments: [
+        "inspect-binary-hardening",
+        path,
+        "--max-table-entries",
+        "65537",
+        "--json",
+      ],
+    });
+    expect(raisedCli.exitCode, raisedCli.stderr).toBe(0);
+    const raisedMcp = await call("inspect_binary_hardening", {
+      path,
+      max_table_entries: 65_537,
+    });
+    expect(raisedMcp.isError).not.toBe(true);
   },
 );

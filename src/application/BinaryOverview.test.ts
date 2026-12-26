@@ -28,7 +28,6 @@ it("uses the provider-owned overview without requesting complete inventories", a
       );
     },
   });
-  // A provider or a snapshot saved before the record existed omits it.
   expect(await tools.execute("binary_overview", {})).toEqual(
     ok({
       ...result,

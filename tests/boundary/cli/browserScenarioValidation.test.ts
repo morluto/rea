@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,20 +16,16 @@ const serveJson = async (
   command: string,
   input: unknown,
 ): Promise<unknown> => {
-  let stdout = "";
-  await registered.cli.serve([command, JSON.stringify(input), "--json"], {
-    env: {},
-    stdout: (text) => {
-      stdout += text;
-    },
-    exit: () => undefined,
-  });
+  const { stdout } = await serveInProcessCli(registered.cli, [
+    command,
+    JSON.stringify(input),
+    "--json",
+  ]);
   expect(registered.createProvider).not.toHaveBeenCalled();
   expect(registered.readSecret).not.toHaveBeenCalled();
   return JSON.parse(stdout) as unknown;
 };
 
-/** Register only the scenario commands, with a provider that must never run. */
 const registerValidatingCli = () => {
   const cli = createCommandCli();
   const createProvider = vi.fn((): never => {
@@ -181,8 +178,6 @@ it("rejects an undeclared secret reference without exposing any secret value", a
       ],
     },
   });
-  // The declaration is reported by identity only; no environment variable name
-  // or resolved value belongs in a validation reply.
   expect(serialized).not.toContain("SESSION_TOKEN");
   expect(serialized).not.toContain("environment_variable");
 });

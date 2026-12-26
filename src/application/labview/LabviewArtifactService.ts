@@ -13,9 +13,7 @@ import { observedFileEvidenceFor } from "../observedFileEvidence.js";
 
 const OPERATION = "inspect_labview_artifact";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
 export class LabviewArtifactService extends ArtifactProviderService<LabviewArtifactPort> {
-  /** Inspect one explicitly selected file without acquiring a binary session. */
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,

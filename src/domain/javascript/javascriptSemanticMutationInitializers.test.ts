@@ -158,9 +158,6 @@ describe("parameter references copied into function body bindings", () => {
   );
 });
 
-// A literal loop at program level orders its body against program-level code
-// by source position. Code in a function body or an instance field value runs
-// later, on a call or a construction, so source position proves nothing.
 it.each([
   ["const value = read(); for (const item of [1]) target = item;", "after"],
   ["for (const item of [1]) target = item; const value = read();", "before"],

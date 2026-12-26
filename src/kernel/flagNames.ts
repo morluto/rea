@@ -1,4 +1,3 @@
-/** List the names of set bits in the order declared by a 32-bit flag table. */
 export const flagNames = <Name extends string>(
   word: number,
   bits: Iterable<readonly [number, Name]>,

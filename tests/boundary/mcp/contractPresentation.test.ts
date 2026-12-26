@@ -9,7 +9,6 @@ import { BROWSER_SCENARIO_TOOL_CONTRACTS } from "../../../src/contracts/browserS
 import { ELECTRON_TOOL_CONTRACTS } from "../../../src/contracts/javascript/electronToolContracts.js";
 import { JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS } from "../../../src/contracts/javascript/javascriptRuntimeObservationToolContracts.js";
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
   prepareOwnedCommand,
@@ -63,18 +62,12 @@ const resultSchema = z.object({
   ),
 });
 
-it("preserves advertised schemas and handler meaning when presentation order changes", async () => {
-  const ordinary = await createApplicationMcpHarness({
-    serverOptions: { environment: {} },
-  });
-  const { tools: expected } = await ordinary.client
-    .listTools()
-    .finally(() => ordinary.close());
+const runPresentationFixture = async (order: "ordinary" | "reversed") => {
   const cancellation = new AbortController();
   const command = runOwnedCommand(
     {
       command: process.execPath,
-      arguments: [fixture, "reversed"],
+      arguments: [fixture, order],
       runId: randomUUID(),
       env: {
         ...process.env,
@@ -82,7 +75,6 @@ it("preserves advertised schemas and handler meaning when presentation order cha
       sweepTokenOwnedProcesses: true,
     },
     {
-      // A prepared catalog run needed about 32s on two CPU cores.
       timeoutMs: 60_000,
       diagnosticBytes: 16 * 1024 * 1024,
     },
@@ -93,20 +85,29 @@ it("preserves advertised schemas and handler meaning when presentation order cha
     await command;
   });
   const snapshot = await command;
-  const stdout = snapshot.stdout.text;
-  const result = resultSchema.parse(JSON.parse(stdout));
+  return resultSchema.parse(JSON.parse(snapshot.stdout.text));
+};
+
+it("preserves advertised schemas and handler meaning when presentation order changes", async () => {
+  const [ordinary, result] = await Promise.all([
+    runPresentationFixture("ordinary"),
+    runPresentationFixture("reversed"),
+  ]);
   const byName = <Tool extends { readonly name: string }>(
     tools: readonly Tool[],
   ) =>
     tools.toSorted((left, right) => left.name.localeCompare(right.name, "en"));
   const reversed = byName(result.catalog);
+  expect(ordinary.presentationOrder).toEqual(
+    TOOL_CONTRACTS.map(({ name }) => name),
+  );
   expect(result.presentationOrder).toEqual(
     TOOL_CONTRACTS.toReversed().map(({ name }) => name),
   );
   expect(reversed.map(({ name }) => name)).toEqual(
     byName(TOOL_CONTRACTS).map(({ name }) => name),
   );
-  expect(reversed).toEqual(byName(expected));
+  expect(reversed).toEqual(byName(ordinary.catalog));
   expect(
     reversed.filter(({ outputSchema }) => outputSchema !== undefined),
   ).toEqual([]);

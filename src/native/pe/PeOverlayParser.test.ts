@@ -31,14 +31,19 @@ const artifactFor = (bytes: Buffer): PeOverlay["artifact"] => ({
 const parse = (bytes: Buffer): PeOverlay =>
   parsePeOverlay(bytes, artifactFor(bytes));
 
-const failureDetail = (bytes: Buffer): string => {
+const parseFailure = (bytes: Buffer) => {
   try {
     parse(bytes);
   } catch (cause) {
     expect(cause).toBeInstanceOf(ParseFailureError);
-    if (cause instanceof ParseFailureError) return cause.failure.detail;
+    if (cause instanceof ParseFailureError) return cause.failure;
   }
   throw new Error("Expected a PE format failure");
+};
+
+const failureDetail = (bytes: Buffer): string => {
+  const failure = parseFailure(bytes);
+  return failure.detail;
 };
 
 describe("parsePeOverlay ranges", () => {
@@ -65,7 +70,6 @@ describe("parsePeOverlay ranges", () => {
 
   it("keeps the header anomaly when SizeOfHeaders ends before the section table", () => {
     const bytes = peOverlayImage({ trailing: ZIP_LOCAL_HEADER });
-    // OPTIONAL_HEADER_OFFSET (0x98) + 60 holds SizeOfHeaders.
     bytes.writeUInt32LE(0x100, 0x98 + 60);
     const report = parse(bytes);
     expect(report.size_of_headers).toBe(0x100);
@@ -294,11 +298,55 @@ describe("parsePeOverlay layout", () => {
     expect(failureDetail(bytes)).toBe(
       "PE section index 1 raw range 1024 + 256 leaves the artifact.",
     );
+    expect(parseFailure(bytes)).toMatchObject({
+      kind: "truncated",
+      format: "pe",
+      offset: 0x400,
+      field: "section[1].PointerToRawData",
+      extent: { availableBytes: 0, requiredBytes: 0x100 },
+    });
     const first = peOverlayImage({
-      fileSize: 0x200,
-      sections: [{ name: ".text", rawOffset: 0x400, rawSize: 0x10 }],
+      fileSize: 0x400,
+      sections: [{ name: ".text", rawOffset: 0x200, rawSize: 0x300 }],
     });
     expect(failureDetail(first)).toContain("section index 0");
+    expect(parseFailure(first)).toMatchObject({
+      kind: "truncated",
+      format: "pe",
+      offset: 0x200,
+      field: "section[0].PointerToRawData",
+      extent: { availableBytes: 0x200, requiredBytes: 0x300 },
+    });
+  });
+
+  it("rejects a non-dword SizeOfHeaders before reporting byte extents", () => {
+    expect(() =>
+      computePeOverlay(
+        {
+          sizeOfHeaders: -1,
+          sectionAlignment: 0x1000,
+          fileAlignment: 0x200,
+          sections: [],
+        },
+        0x400,
+        undefined,
+      ),
+    ).toThrow("PE SizeOfHeaders is not a file dword.");
+  });
+
+  it("reports SizeOfHeaders past the file with its byte extent", () => {
+    const bytes = peOverlayImage({
+      sizeOfHeaders: 0x200,
+      sections: [{ name: ".text", rawOffset: 0x200, rawSize: 0x200 }],
+    });
+    bytes.writeUInt32LE(0x500, 0x98 + 60);
+    expect(parseFailure(bytes)).toMatchObject({
+      kind: "truncated",
+      format: "pe",
+      offset: 0,
+      field: "SizeOfHeaders",
+      extent: { availableBytes: 0x400, requiredBytes: 0x500 },
+    });
   });
 
   it("leaves 7z unrecognized and reads a PE32+ image", () => {
@@ -429,7 +477,6 @@ describe("parsePeOverlay section budget", () => {
       declared,
       reported: PE_OVERLAY_MAX_REPORTED_SECTIONS,
     });
-    // The image end comes from the last, unlisted section.
     expect(report.image_end).toBe(0x2000 + declared * 0x200);
     expect(report.ranges).toEqual([
       expect.objectContaining({
@@ -501,7 +548,6 @@ describe("parsePeOverlay section budget", () => {
       reported: PE_OVERLAY_MAX_REPORTED_SECTIONS,
     });
 
-    // A bad section stops the stream where it sits, not after the whole table.
     const failingIndex = PE_OVERLAY_MAX_REPORTED_SECTIONS + 4;
     yielded = 0;
     expect(() =>

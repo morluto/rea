@@ -2,33 +2,13 @@ import { BinaryReader } from "../binaryContainer.js";
 import { ok, type Result } from "../result.js";
 import { decodeStrictUtf8, isStrictUtf8 } from "../strictUtf8.js";
 
-/**
- * Linux login-accounting records: `utmp`, `wtmp` and `btmp`.
- *
- * glibc's `struct utmp` does not have one layout. `ut_session` and `ut_tv` are
- * 32-bit where the ABI keeps 64-bit and 32-bit processes on the same files
- * (`bits/utmp.h` under `__WORDSIZE_TIME64_COMPAT32`) and `long` where it does
- * not. Read from glibc's own headers: `sysdeps/x86/bits/wordsize.h` defines that
- * macro as 1 and `sysdeps/aarch64/bits/wordsize.h` as 0, so an x86-64 record is
- * 384 bytes and an aarch64 record is 400.
- *
- * Record length cannot establish the layout at all, and not only because a length
- * can be a multiple of several record sizes: a truncated tail lets a larger record
- * explain any shorter length, so 384 bytes is one x86 record and also an aarch64
- * record missing its last 16 bytes. The caller states the profile it expects, and an
- * ambiguous file reports every profile instead of decoding.
- */
-
-/** The trailing reserved member both libcs reserve, in bytes. */
 const RESERVED_BYTES = 20;
 
-/** Fixed-width string sizes from glibc `bits/utmp.h`. */
 const LINE_BYTES = 32;
 const ID_BYTES = 4;
 const USER_BYTES = 32;
 const HOST_BYTES = 256;
 
-/** Offsets both layouts share; they diverge only in the session and time fields. */
 const TYPE_OFFSET = 0;
 const PID_OFFSET = 4;
 const LINE_OFFSET = 8;
@@ -44,7 +24,6 @@ export const UTMP_FORMAT = "utmp";
 
 export type UtmpSource = "utmp" | "wtmp" | "btmp";
 
-/** `ut_type` values from glibc `bits/utmp.h`. */
 export const UTMP_TYPES = {
   EMPTY: 0,
   RUN_LVL: 1,
@@ -75,19 +54,11 @@ export interface UtmpFormatProfile {
   readonly recordBytes: number;
   readonly byteOrder: "little" | "big";
   readonly sessionBytes: 4 | 8;
-  /**
-   * Padding that keeps the following `timeval` aligned when `ut_session` is
-   * narrower than it. musl names it `__ut_pad2` and, on a big-endian host, puts
-   * it *before* the session id so the pair stays in the host's own order.
-   */
   readonly sessionPadBytes: 0 | 4;
   readonly sessionPadBefore: boolean;
   readonly timeBytes: 4 | 8;
-  /** glibc 2.40 made the compatibility layout's 32-bit seconds unsigned. */
   readonly timestampSecondsUnsigned?: true;
-  /** glibc declares `ut_addr_v6` as `int32_t`, musl as `unsigned`. */
   readonly addressSigned: boolean;
-  /** The name the profile gives its trailing reserved member. */
   readonly reservedMemberName: string;
 }
 
@@ -118,16 +89,6 @@ const glibcTime32Layout: UtmpLayout = {
   reservedMemberName: "__glibc_reserved",
 };
 
-/**
- * Supported layouts.
- *
- * The `-time32` profiles share the `__WORDSIZE_TIME64_COMPAT32` shape used on
- * x86-64 and, byte-swapped, on the big-endian targets that define the macro
- * (`s390x`, big-endian `ppc64`). glibc 2.40 changed `tv_sec` from signed to
- * unsigned at the same offset. The file carries no version, so callers select
- * the `-unsigned` profile when they know the record uses that interpretation.
- * The glibc `-time64` family is the `long`-typed shape used on aarch64.
- */
 export const UTMP_FORMAT_PROFILES: readonly UtmpFormatProfile[] = Object.freeze(
   [
     ...endianProfiles("glibc-time32", glibcTime32Layout),
@@ -155,15 +116,9 @@ export const UTMP_FORMAT_PROFILES: readonly UtmpFormatProfile[] = Object.freeze(
 );
 
 export interface UtmpRecord {
-  /** Byte offset of this record from the start of the supplied file. */
   readonly fileOffset: number;
   readonly type: number;
-  /** Name of `type` when glibc defines one, so an unknown value stays readable. */
   readonly typeName: string | null;
-  /**
-   * Members after `ut_type` are `null` when a truncated tail does not hold them
-   * whole; `coverage.missing` names them, so an absent member is never a zero.
-   */
   readonly pid: number | null;
   readonly line: string | null;
   readonly id: string | null;
@@ -174,26 +129,13 @@ export interface UtmpRecord {
   readonly session: number | null;
   readonly timestampSeconds: number | null;
   readonly timestampMicroseconds: number | null;
-  /**
-   * `ut_addr_v6` as four words, in the record's own encoding.
-   *
-   * glibc declares the member `int32_t`, so its words are signed; musl declares it
-   * `unsigned`, so an all-ones word is `4294967295` rather than `-1`.
-   */
   readonly addressV6: readonly number[];
-  /** Fixed-width fields whose bytes were not well-formed UTF-8. */
   readonly undecodedFields: readonly UndecodedField[];
-  /**
-   * Which declared members the record's bytes held whole. A truncated tail keeps
-   * every member it reaches; the rest are named here and reported as `null`.
-   */
   readonly coverage: UtmpCoverage;
 }
 
 export interface UtmpCoverage {
-  /** Whether every member this reader models was present. */
   readonly complete: boolean;
-  /** The members the record's bytes did not reach, in record order. */
   readonly missing: readonly string[];
 }
 
@@ -226,30 +168,24 @@ export type UtmpIssue =
       readonly kind: "imprecise_field";
       readonly fileOffset: number;
       readonly field: string;
-      /** The stored value in decimal, so the exact fact survives the rounding. */
       readonly exact: string;
     }
   | {
       readonly kind: "unknown_format";
-      /** The unpublised profile name the caller supplied. */
       readonly name: string;
     }
   | {
       readonly kind: "invalid_record_budget";
-      /** The rejected value as the caller supplied it, including `NaN`. */
       readonly value: string;
     };
 
 export interface UtmpParseResult {
-  /** `null` only for an empty file, which carries no layout facts of its own. */
   readonly profile: UtmpFormatProfile | null;
   readonly source: UtmpSource;
   readonly records: readonly UtmpRecord[];
   readonly issues: readonly UtmpIssue[];
 }
 
-/** Default ceiling on retained records, so a large or hostile log cannot amplify
- * the bytes already loaded into an unbounded object graph. */
 export const UTMP_RECORD_LIMIT = 10_000;
 
 interface FieldLayout {
@@ -259,7 +195,6 @@ interface FieldLayout {
   readonly addressOffset: number;
 }
 
-/** Where the tail fields sit once `ut_session` and `ut_tv` take their ABI width. */
 export const utmpFieldLayout = (profile: UtmpFormatProfile): FieldLayout => {
   const sessionOffset =
     SESSION_OFFSET + (profile.sessionPadBefore ? profile.sessionPadBytes : 0);
@@ -277,17 +212,9 @@ export const utmpFieldLayout = (profile: UtmpFormatProfile): FieldLayout => {
   };
 };
 
-/** Reinterpret an unsigned read as the signed field the record declares. */
 const signed = (value: number | bigint, bits: 16 | 32 | 64): number =>
   Number(BigInt.asIntN(bits, BigInt(value)));
 
-/**
- * Keep a 64-bit field exact.
- *
- * A supplied file can carry a session id or timestamp outside Number's exact
- * range. Rounding it silently collapses two distinct records onto one value, so
- * the stored decimal is reported alongside the number every consumer reads.
- */
 const exactSigned = (
   word: number | bigint,
   bits: 32 | 64,
@@ -312,32 +239,19 @@ type DecodedField =
   | {
       readonly text: string;
       readonly decoded: false;
-      /** The field's bytes up to its terminator, built only when they are bad. */
       readonly hex: string;
     };
 
-/** A fixed-width member whose bytes were not well-formed UTF-8. */
 export interface UndecodedField {
   readonly field: string;
-  /**
-   * The member's bytes up to its terminator, losslessly.
-   *
-   * The readable `text` keeps only the longest valid prefix, so `alice` + `0xff` +
-   * `-admin` and a genuine `alice` would otherwise be indistinguishable.
-   */
   readonly hex: string;
 }
 
 const decodeFixedWidth = (raw: Buffer): DecodedField => {
   const end = raw.indexOf(0);
-  // glibc marks these members `__attribute_nonstring__`, so a field that fills
-  // its whole width is well formed without a terminator; only malformed UTF-8
-  // makes it unreadable.
   const used = end === -1 ? raw : raw.subarray(0, end);
   if (isStrictUtf8(used))
     return { text: decodeStrictUtf8(used, "preserve"), decoded: true };
-  // Malformed bytes: keep the longest valid prefix and mark the field, so one bad
-  // byte cannot abort the file or discard the records decoded before it.
   let prefix = used.length;
   while (prefix > 0 && !isStrictUtf8(used.subarray(0, prefix))) prefix -= 1;
   return {
@@ -346,25 +260,16 @@ const decodeFixedWidth = (raw: Buffer): DecodedField => {
         ? ""
         : decodeStrictUtf8(used.subarray(0, prefix), "preserve"),
     decoded: false,
-    // Only a malformed field needs its bytes kept, so the encoding cost stays off
-    // the path every valid record takes.
     hex: used.toString("hex"),
   };
 };
 
-/** One declared member of `struct utmp`: its name, offset and width. */
 interface UtmpMember {
   readonly name: string;
   readonly offset: number;
   readonly bytes: number;
 }
 
-/**
- * Every declared member in record order, from the profile's own layout. This is
- * the single description of where each member sits; decoding, coverage and the
- * tail rule all read it, so none of them carries its own offset arithmetic.
- * Struct padding after the reserved member is not a member.
- */
 export const utmpMembers = (
   profile: UtmpFormatProfile,
 ): readonly UtmpMember[] => {
@@ -397,10 +302,6 @@ export const utmpMembers = (
   ];
 };
 
-/**
- * Decode `examined` records starting at the profile's first record. A record
- * whose bytes end early keeps every member it holds whole and names the rest.
- */
 const decodeRecords = (
   reader: BinaryReader,
   profile: UtmpFormatProfile,
@@ -448,8 +349,6 @@ const decodeRecords = (
           : reader.u32(base + member.offset);
       return signed(word, bits);
     };
-    // `ut_session` and `ut_tv` take the ABI's width; a 64-bit value Number cannot
-    // hold exactly is reported beside the rounded one.
     const wide = (name: string, unsigned32 = false): number | null => {
       const member = present(name);
       if (member === undefined) return null;
@@ -503,12 +402,6 @@ const decodeRecords = (
   return records;
 };
 
-/**
- * Parse one login-accounting file under a chosen layout.
- *
- * Records decode independently, so a truncated tail or an unknown type keeps the
- * records before it inspectable instead of failing the whole file.
- */
 export const parseUtmpFile = (
   input: Uint8Array,
   options: {
@@ -535,9 +428,6 @@ export const parseUtmpFile = (
     return { ok: false, error: issues };
   }
 
-  // A caller can hold a structurally valid profile whose fields do not describe
-  // any published layout. The name is the identity, so resolve it and reject a
-  // name that is not published rather than dividing by its `recordBytes`.
   const requested = options.profile;
   const canonical =
     requested === undefined
@@ -556,9 +446,6 @@ export const parseUtmpFile = (
       issues,
     });
 
-  // A truncated tail lets a larger record explain any shorter length, so the
-  // length never proves the ABI on its own. Every profile stays a candidate —
-  // narrowing by divisibility would advertise an ABI the bytes do not establish.
   const profile = canonical;
   if (profile === undefined) {
     issues.push({
@@ -573,9 +460,6 @@ export const parseUtmpFile = (
   const reader = new BinaryReader(bytes, little, UTMP_FORMAT);
   const whole = Math.floor(input.byteLength / profile.recordBytes);
   const remainder = input.byteLength - whole * profile.recordBytes;
-  // A truncated tail is a record as soon as it holds `ut_type` whole: every
-  // later member it reaches is decoded and the rest are named in its coverage,
-  // so complete members are never dropped for the ones that are missing.
   const members = utmpMembers(profile);
   const typeMember = members[0]!;
   const tailDecodable = remainder >= typeMember.offset + typeMember.bytes;

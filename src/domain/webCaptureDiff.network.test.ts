@@ -131,7 +131,10 @@ describe("HTTP response and redirect facts", () => {
     before.network.requests[0]!.redirects[0]!.status = null;
     const changed = structuredClone(before);
     changed.network.requests[0]!.status = 204;
-    expect(compare(before, changed)).toMatchObject(modified);
+    expect(compare(before, changed)).toMatchObject({
+      ...modified,
+      reason: expect.stringContaining("response or redirect"),
+    });
   });
 
   it("compares repeated responses by correlated facts rather than request IDs or order", () => {
@@ -219,8 +222,6 @@ describe("passive network inventory changes", () => {
       expect(compare(limited, two)).toMatchObject(expected);
       expect(compare(two, limited)).toMatchObject(expected);
 
-      // A partial inventory can still contain more equal samples than the
-      // complete peer. Matching sets of values would lose this contradiction.
       const retainedTwo = {
         ...limited,
         network: { ...limited.network, requests: two.network.requests },
@@ -255,6 +256,7 @@ describe("passive network inventory changes", () => {
         status: "changed",
         total_changes: 1,
         changes: [{ change }],
+        reason: expect.stringContaining("response or redirect"),
       });
     expect(compare(after, after)).toMatchObject({
       status: "unknown",
@@ -362,7 +364,7 @@ describe("passive network coverage uncertainty", () => {
           status: "changed",
           total_changes: 1,
           changes: [{ identity: expect.stringMatching(/^net_/u), change }],
-          reason: null,
+          reason: expect.stringContaining("Network capture"),
         });
       expect(compare(after, after)).toMatchObject({
         status: "unknown",

@@ -5,10 +5,9 @@ import { WEB_SCRIPT_TOOL_CONTRACTS } from "../contracts/webScriptToolContracts.j
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import type { CliInstance } from "./types.js";
 
-/** Expose the same selected-context module trace through the CLI. */
 export const registerWebModuleCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -46,7 +45,6 @@ export const registerWebModuleCommands = (
         },
       },
     },
-    // CLI and MCP return the same trace Evidence, without a caller spelling.
     (input, { operation, signal }) =>
       finishAnalysisCommand(
         () => service.trace(input, { signal }),
@@ -54,6 +52,6 @@ export const registerWebModuleCommands = (
         "web-module-trace",
         operation,
         signal,
-      ).then(projectCliAnalysisResult),
+      ).then(cliOutcomeFromResult),
   );
 };

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
@@ -24,22 +24,18 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const withClient = async (
   verify: (client: Client) => Promise<void>,
 ): Promise<void> => {
   const session = createTestBinarySession(new ArtifactProvider(process.env));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "dylib-mcp-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "dylib-mcp-test",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     await verify(client);
   } finally {
     await client.close();
@@ -197,8 +193,6 @@ it("reports target kinds that artifact operations cannot inspect as unsupported"
   await withClient(async (client) => {
     for (const [path, operation, requirement] of [
       [plist, "decode_interface_builder", "requires an active .app bundle"],
-      // Elsewhere the session reports asset catalogs as unavailable on the
-      // host before the provider checks the target kind.
       ...(process.platform === "darwin"
         ? ([
             [plist, "inspect_asset_catalog", "requires an active .app bundle"],
@@ -262,7 +256,6 @@ it("traces a standalone Mach-O file whose name ends in .app", async () => {
   });
 });
 
-/** Trace `app` in `analyzed/`, next to a Mach-O dylib in `outside/`. */
 const traceBesideOutside = async (
   commands: readonly Uint8Array[],
   prepare: (analyzed: string) => Promise<void> = async () => {},
@@ -312,7 +305,6 @@ const traceBesideOutside = async (
   };
 };
 
-// Windows reads `\` as a separator, but a dyld component is a POSIX name.
 it.runIf(process.platform === "win32")(
   "does not read outside the root through backslashes in Windows dyld names",
   async () => {
@@ -349,7 +341,6 @@ it("follows relative symlinks only while they stay inside the root", async () =>
       dylibCommand(LC.LOAD_DYLIB, "@loader_path/link/secret.dylib"),
       dylibCommand(LC.LOAD_DYLIB, "@loader_path/sub/lib/libinner.dylib"),
     ],
-    // Windows stores these relative link texts as `..\outside` and `..\lib`.
     async (analyzed) => {
       await symlink("../outside", join(analyzed, "link"), "dir");
       await mkdir(join(analyzed, "lib"));
@@ -593,7 +584,6 @@ for (const [root, message] of [
   ["Contents/MacOS/outside", "resolves outside the analyzed root"],
 ] as const) {
   const needsFileSymlink = root === "Contents/MacOS/outside";
-  // File symlinks on Windows need Developer Mode or an elevated token.
   it.skipIf(process.platform === "win32" && needsFileSymlink)(
     `reports caller-selected root ${root} as invalid input`,
     async () => {

@@ -17,7 +17,6 @@ const relativePathSchema = z
     "Expected a normalized relative POSIX path without traversal",
   );
 
-/** Authority that produced one node observation or relationship. */
 const applicationEvidenceAuthoritySchema = z.enum([
   "artifact-bytes",
   "ast-static-analysis",
@@ -33,7 +32,6 @@ const applicationEvidenceAuthoritySchema = z.enum([
   "unknown",
 ]);
 
-/** Epistemic state kept separate from the evidence source. */
 const applicationFactStateSchema = z.enum([
   "observed",
   "inferred",
@@ -41,7 +39,6 @@ const applicationFactStateSchema = z.enum([
   "unavailable",
 ]);
 
-/** Confidence assigned without promoting inference into observation. */
 const applicationConfidenceSchema = z.enum([
   "exact",
   "high",
@@ -50,7 +47,6 @@ const applicationConfidenceSchema = z.enum([
   "unknown",
 ]);
 
-/** Why an artifact or source location was not available to an extractor. */
 const applicationUnavailableReasonSchema = z.enum([
   "not-applicable",
   "not-observed",
@@ -81,7 +77,6 @@ const availableArtifactSchema = z
       });
   });
 
-/** Explicit content-addressed artifact availability for one graph fact. */
 const applicationArtifactReferenceSchema = z.discriminatedUnion("available", [
   availableArtifactSchema,
   unavailableFactSchema,
@@ -107,7 +102,6 @@ const fileOffsetRangeSchema = z
       });
   });
 
-/** A deterministic artifact, source, runtime, package, or native location. */
 const applicationLocationSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("artifact-path"),
@@ -138,7 +132,6 @@ const applicationLocationSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Source-location availability and coordinates retained on each graph fact. */
 export const applicationGraphEvidenceLocationSchema = z.discriminatedUnion(
   "available",
   [
@@ -150,7 +143,6 @@ export const applicationGraphEvidenceLocationSchema = z.discriminatedUnion(
   ],
 );
 
-/** Versioned extractor coordinates attached to every graph fact. */
 const applicationExtractorSchema = z.strictObject({
   name: z.string().min(1),
   version: z.string().min(1),
@@ -172,7 +164,6 @@ const applicationLimitSchema = z.strictObject({
   ]),
 });
 
-/** Bounded collection coverage without treating omission as absence. */
 const coverageLimitsSchema = z.array(applicationLimitSchema);
 const omittedCountSchema = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 
@@ -204,21 +195,15 @@ export const applicationCoverageSchema = z.union([
 ]);
 export type ApplicationCoverage = z.infer<typeof applicationCoverageSchema>;
 
-/**
- * An application graph's coverage status: the shared coverage vocabulary plus
- * `unavailable`, for a graph whose producer could not run.
- */
 export const applicationCoverageStatusSchema = z.enum([
   ...coverageStatusSchema.options,
   "unavailable",
 ]);
 
-/** What an application graph's coverage says about its inputs: a graph whose producer could not run cannot tell. */
 export const applicationCoverageKnowledge = (
   status: z.infer<typeof applicationCoverageStatusSchema>,
 ): CoverageStatus => (status === "unavailable" ? "unknown" : status);
 
-/** Construct complete bounded coverage under the stated configured limits. */
 export const completeApplicationCoverage = (
   limits: ApplicationCoverage["limits"] = [],
 ): ApplicationCoverage =>
@@ -229,7 +214,6 @@ export const completeApplicationCoverage = (
     limits,
   });
 
-/** Construct partial non-truncated coverage without inventing omissions. */
 export const partialApplicationCoverage = (
   limits: ApplicationCoverage["limits"],
   omittedCount: number | null,
@@ -241,7 +225,6 @@ export const partialApplicationCoverage = (
     limits,
   });
 
-/** Construct limit-truncated coverage with a named bound. */
 export const truncatedApplicationCoverage = (
   limits: ApplicationCoverage["limits"],
   omittedCount: number | null,
@@ -265,7 +248,6 @@ const applicationGraphEvidenceBaseSchema = z.strictObject({
   evidence_ids: z.array(prefixedDigestSchema("ev")),
 });
 
-/** Shared provenance fields apart from the fact-specific evidence location. */
 export const applicationGraphEvidenceContextSchema =
   applicationGraphEvidenceBaseSchema.omit({ location: true });
 
@@ -366,7 +348,6 @@ const checkContextTraceability = (
     });
 };
 
-/** Whether a validated evidence context permits the fact's source location. */
 export const isCompatibleApplicationGraphEvidenceLocation = (
   evidence: Pick<ApplicationGraphEvidenceContext, "state">,
   location: z.infer<typeof applicationGraphEvidenceLocationSchema>,
@@ -410,7 +391,6 @@ const checkArtifactBacking = (
     });
 };
 
-/** Whether shared non-location provenance satisfies all context-level invariants. */
 export const isValidApplicationGraphEvidenceContext = (
   evidence: ApplicationGraphEvidenceContext,
 ): boolean => {
@@ -427,7 +407,6 @@ export const isValidApplicationGraphEvidenceContext = (
   return valid;
 };
 
-/** Provenance, authority, uncertainty, and bounds for one graph fact. */
 export const applicationGraphEvidenceSchema =
   applicationGraphEvidenceBaseSchema.superRefine((evidence, context) => {
     checkAuthorityState(evidence, context);
@@ -436,7 +415,6 @@ export const applicationGraphEvidenceSchema =
     checkArtifactBacking(evidence, context);
   });
 
-/** Stable node identifier strategies and their explicit scope. */
 export const applicationNodeIdentitySchema = z.discriminatedUnion("strategy", [
   z.strictObject({
     strategy: z.literal("content-digest"),
@@ -447,9 +425,7 @@ export const applicationNodeIdentitySchema = z.discriminatedUnion("strategy", [
     strategy: z.literal("source-map-original"),
     stability: z.literal("source-map-exact"),
     source_map_sha256: digestSchema,
-    // The exact `sources` entry; `""` is a legal relative reference.
     original_source: z.string(),
-    // Exact leaf-local root; null means omitted or explicitly null.
     source_root: z.string().nullable(),
     source_sha256: digestSchema.nullable(),
   }),
@@ -482,7 +458,6 @@ export const applicationNodeIdentitySchema = z.discriminatedUnion("strategy", [
     stability: z.literal("artifact-version"),
     artifact_sha256: digestSchema,
     namespace: nonEmptyTextSchema,
-    // The exact artifact-local value, such as `""` from `fetch("")`.
     key: z.string(),
   }),
   z.strictObject({
@@ -500,22 +475,18 @@ export const applicationNodeIdentitySchema = z.discriminatedUnion("strategy", [
   }),
 ]);
 
-/** Evidence coordinates attached to one graph observation or edge. */
 export type ApplicationGraphEvidence = z.infer<
   typeof applicationGraphEvidenceSchema
 >;
 
-/** Provenance shared by facts with the same non-location evidence. */
 export type ApplicationGraphEvidenceContext = z.infer<
   typeof applicationGraphEvidenceContextSchema
 >;
 
-/** Explicit stable identity strategy for one application entity. */
 export type ApplicationNodeIdentity = z.infer<
   typeof applicationNodeIdentitySchema
 >;
 
-/** Qualify a source interpretation while preserving its location and artifact identity. */
 export const qualifyJavaScriptLoaderEvidence = (
   evidence: ApplicationGraphEvidence,
   condition: string,

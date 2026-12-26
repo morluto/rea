@@ -14,7 +14,6 @@ const requestSchema = z.strictObject({
   member_count: z.int().min(1).max(MAXIMUM_ARTIFACT_READER_COUNT).optional(),
 });
 
-/** Parse untrusted captures in an owned heap and return one complete bounded reply. */
 const main = async (): Promise<void> => {
   const format = z.enum(["har", "saz", "qlog"]).parse(process.argv[3]);
   const request = requestSchema.parse(

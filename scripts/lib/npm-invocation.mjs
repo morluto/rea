@@ -1,6 +1,5 @@
 import { dirname, join } from "node:path";
 
-/** Preserve the caller's npm entry and arguments without invoking a shell. */
 export const npmInvocation = (arguments_, environment) => {
   const selectedEntry = environment.npm_execpath;
   if (

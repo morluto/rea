@@ -24,7 +24,6 @@ import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
 
 const dispatcher = fileURLToPath(new URL("../rea.mjs", import.meta.url));
 
-/** Exercise real Hopper annotation and malformed-input boundaries over MCP. */
 export async function verifyHopperBoundaryContracts(
   client,
   options,
@@ -305,7 +304,6 @@ export async function verifyHopperBoundaryContracts(
       { pattern: "[", mode: "regex" },
       /Invalid regex pattern/u,
     );
-    // Invalid calls must leave the same authenticated bridge usable.
     assert.equal(
       (await call("read_bytes", { address, length: 8 })).returned_bytes,
       8,
@@ -405,7 +403,6 @@ export async function verifyHopperBoundaryContracts(
   };
 }
 
-/** Prove actual document disposal and shared CLI/MCP behavior on disposable copies. */
 export async function verifyHopperLifecycleAndCli(
   client,
   options,
@@ -427,8 +424,6 @@ export async function verifyHopperLifecycleAndCli(
       await client.callTool({ name, arguments: args }, options),
       name,
     );
-  // Non-zero CLI exits keep the execFile-shaped code and stdout the refusal
-  // assertion reads. The process itself belongs to the command owner.
   const runCli = async (args) => {
     try {
       return await commands.exec(process.execPath, args, {
@@ -457,7 +452,23 @@ export async function verifyHopperLifecycleAndCli(
       procedure: entry.value,
       detail: "complete",
     });
-    const firstDocument = await call("current_document");
+    const requireSelectedTarget = async (path, documentCount, message) => {
+      assert.equal(
+        (await call("binary_session")).path,
+        path,
+        "binary_session did not select the opened target",
+      );
+      const document = await call("current_document");
+      const documents = await call("list_documents");
+      assert.ok(
+        documents.includes(document),
+        "list_documents omitted the current native document",
+      );
+      if (documentCount !== undefined)
+        assert.equal(documents.length, documentCount, message);
+      return { document, documentCount: documents.length };
+    };
+    const first = await requireSelectedTarget(primary);
     const linuxApplicationIsolation =
       process.platform === "linux"
         ? await verifyLinuxHopperLaunchIsolation({
@@ -469,10 +480,9 @@ export async function verifyHopperLifecycleAndCli(
           })
         : null;
     await call("open_binary", { path: secondary });
-    const secondDocument = await call("current_document");
-    assert.notEqual(firstDocument, secondDocument);
-    assert.ok(
-      !(await call("list_documents")).includes(firstDocument),
+    const { document: secondDocument } = await requireSelectedTarget(
+      secondary,
+      first.documentCount,
       "target switching retained the old native document",
     );
     const procedures = await call("list_procedures");
@@ -599,8 +609,9 @@ export async function verifyHopperLifecycleAndCli(
     assert.match(failure.message, /usable unsigned 64-bit range/u);
 
     await call("open_binary", { path: primary });
-    assert.ok(
-      !(await call("list_documents")).includes(secondDocument),
+    await requireSelectedTarget(
+      primary,
+      first.documentCount,
       "MCP or CLI cleanup retained the closed native document",
     );
     await call("close_binary");
@@ -639,7 +650,6 @@ const verifyBatchCancellation = async (client, options, procedures) => {
         signal: controller.signal,
         onprogress: (update) => {
           options.onprogress?.(update);
-          // Cancel between real decompilations, after Hopper served one item.
           if (update.message?.includes("Hopper bridge completed request")) {
             cancelled = true;
             controller.abort();

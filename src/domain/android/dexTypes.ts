@@ -34,11 +34,6 @@ const descriptorDimensionsWithinDexLimit = (value: string): boolean => {
   return readType(true) && index === value.length;
 };
 
-/**
- * The advertised pattern uses an unbounded repeat because grammar-constrained
- * providers reject large counted repeats; the refine keeps the DEX limit.
- * Hex parentheses keep v-mode portability.
- */
 export const dexTypeSchema = z
   .string()
   .regex(/^\[*(?:[ZBSCIJFD]|L[^;\x28\x29]+;)$/u)
@@ -47,7 +42,6 @@ export const dexTypeSchema = z
     "DEX arrays have at most 255 dimensions",
   );
 
-/** A DEX prototype; hex parentheses also keep the advertised class valid in v mode. */
 export const dexDescriptorSchema = z
   .string()
   .regex(

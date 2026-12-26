@@ -232,7 +232,6 @@ export const semanticFixtureGraph = (
 ): JavaScriptSemanticGraph =>
   createJavaScriptSemanticGraph(semanticFixtureInput(withUnknown));
 
-/** Resolve one fact's compact provenance without changing its stored shape. */
 export const resolveJavaScriptSemanticEvidence = (
   graph: Pick<JavaScriptSemanticGraph, "evidence_contexts">,
   reference: JavaScriptSemanticEvidenceReference,

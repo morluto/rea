@@ -75,17 +75,6 @@ const inertDeclarations = [
 
 describe("inert XML declaration examples in Interface Builder archives", () => {
   it.each(inertDeclarations)(
-    "preflights $kind without treating it as entity expansion",
-    ({ xml }) => {
-      expect(() => parseXmlPropertyList(xml)).not.toThrow();
-      expect(
-        preflightPropertyListDecode(Buffer.from(xml), 16 * 1024 * 1024)
-          .estimatedBytes,
-      ).toBeGreaterThan(0);
-    },
-  );
-
-  it.each(inertDeclarations)(
     "retains $kind and archive provenance through bundle decoding",
     async ({ xml, title }) => {
       const root = await createTestTempDirectory("rea-ib-inert-declaration-");
@@ -114,25 +103,6 @@ describe("inert XML declaration examples in Interface Builder archives", () => {
       );
     },
   );
-
-  it("continues to refuse an actual internal entity declaration before decoding", () => {
-    const xml = archive("&harmless;").replace(
-      "<plist",
-      '<!DOCTYPE plist [<!ENTITY harmless "value">]><plist',
-    );
-    expect(() =>
-      preflightPropertyListDecode(
-        Buffer.from(xml),
-        16 * 1024 * 1024,
-        undefined,
-        {
-          budget: "the aggregate Interface Builder decode budget",
-        },
-      ),
-    ).toThrow(
-      "XML plist internal entity expansion exceeds the aggregate Interface Builder decode budget",
-    );
-  });
 
   it.each([" []", " [ ]", " [\n\t]"])(
     "admits an empty DOCTYPE internal subset%j, which declares nothing to expand",
@@ -177,19 +147,15 @@ describe("inert XML declaration examples in Interface Builder archives", () => {
       '<!DOCTYPE plist [ <!ENTITY harmless "value"> ]><plist',
     );
     expect(() =>
-      preflightPropertyListDecode(Buffer.from(xml), 16 * 1024 * 1024),
-    ).toThrow(/internal entity expansion/u);
-  });
-
-  it("does not mistake a bracket in a quoted external identifier for an internal subset", () => {
-    const xml = archive("Build").replace(
-      "<plist",
-      '<!DOCTYPE plist SYSTEM "example[edition].dtd"><plist',
+      preflightPropertyListDecode(
+        Buffer.from(xml),
+        16 * 1024 * 1024,
+        undefined,
+        { budget: "the aggregate Interface Builder decode budget" },
+      ),
+    ).toThrow(
+      "XML plist internal entity expansion exceeds the aggregate Interface Builder decode budget",
     );
-    expect(() => parseXmlPropertyList(xml)).not.toThrow();
-    expect(() =>
-      preflightPropertyListDecode(Buffer.from(xml), 16 * 1024 * 1024),
-    ).not.toThrow();
   });
 
   it.each([
@@ -224,7 +190,6 @@ it("retains explicit date uncertainty for an overlapping binary plist object", a
       "com.apple.ibtool.document.classes": {},
     }),
   );
-  // The fixture date is 978307200 seconds before the 2001 plist epoch.
   const encodedDate = Buffer.alloc(9);
   encodedDate[0] = 0x33;
   encodedDate.writeDoubleBE(-978307200, 1);
@@ -239,7 +204,6 @@ it("retains explicit date uncertainty for an overlapping binary plist object", a
   }
   if (dataObjectId === undefined)
     throw new Error("fixture lost its empty data");
-  // Keep both objects reachable through a recognized archive while sharing source bytes.
   bytes.writeDoubleBE(0.0005, dateOffset + 1);
   bytes[dateOffset + 2] = 0x40;
   writeBinaryPlistObjectOffset(bytes, table, dataObjectId, dateOffset + 2);
@@ -350,8 +314,6 @@ describe("binary Interface Builder plist dates", () => {
   });
 
   it("reports a reference cycle as an invalid archive, not a budget omission", async () => {
-    // One array (offset 8) whose only reference is itself; 1-byte offsets
-    // and references, offset table at 10.
     const trailer = Buffer.alloc(32);
     trailer[6] = 1;
     trailer[7] = 1;

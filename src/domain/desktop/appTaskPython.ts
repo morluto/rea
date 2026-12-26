@@ -15,7 +15,6 @@ import {
   type ScreenExamples,
 } from "./appTaskScreen.js";
 
-/** The verifier's evaluator: the checks' semantics, kept equal to `evaluateTaskChecks`. */
 export const PYTHON_TASK_EVALUATOR = String.raw`
 MISSING = object()
 INDEX = re.compile(r"0|[1-9][0-9]*")
@@ -432,11 +431,9 @@ def evaluate(checks: list, views: dict) -> list:
     return results
 `;
 
-/** Seconds, as the verifier's constants spell them. */
 const pythonSeconds = (ms: number): string =>
   Number.isInteger(ms / 1000) ? `${String(ms / 1000)}.0` : String(ms / 1000);
 
-/** The verifier's reads of the app until its files settle, as `settledAppData` reads them for the witness. */
 const PYTHON_SETTLE = String.raw`
 
 def _files(answer) -> list:
@@ -490,11 +487,9 @@ async def _settled_views(url):
     return views, True, False
 `;
 
-/** Match the current generated verifier exactly before witnessing its task. Older evaluators require a new export. */
 export const sameTaskVerifier = (hosted: string, bundled: string): boolean =>
   hosted.includes("\nMISSING = object()\n") && hosted === bundled;
 
-/** The verifier artifact: a screen-judged task's judge, with the build's examples, or else reads of the app's state through its data/get once its files settle and the task's checks on them. */
 export const renderTaskVerifier = (
   task: DesktopTask,
   app: string,
@@ -508,7 +503,6 @@ export const renderTaskVerifier = (
   return renderScreenVerifier(task, app, examples);
 };
 
-/** The verifier of a task whose checks read files: the app's data/get once its files settle, then the checks. */
 const renderFileVerifier = (task: DesktopTask, app: string): string =>
   `"""Checks of the task ${task.name} against the ${app} app's state, exported by REA from a desktop application capture.
 
@@ -552,11 +546,9 @@ async def verify(mcp_url, env_url):
 ${task.readers === undefined ? "" : "    readers = await _reader_views(env_url, card)\n"}    return [{**result, "settled": settled, "read_cut": read_cut} for result in ${task.readers === undefined ? "evaluate(CHECKS, views)" : "evaluate_with_readers(CHECKS, views, readers)"}]
 `;
 
-/** The artifact folder of a task's verifier. */
 export const taskVerifierArtifact = (task: DesktopTask): string =>
   `${task.name}-check`;
 
-/** The task's steps, as agentenv's desktop example runs a computer-use agent and grades its outcome. */
 export const renderTaskSteps = (task: DesktopTask, app: string): string => {
   const steps = [
     { id: "env", type: "deploy_env", env_id: app },
@@ -593,6 +585,5 @@ export const renderTaskSteps = (task: DesktopTask, app: string): string => {
   return `[\n${steps.map((step) => `  ${JSON.stringify(step)}`).join(",\n")}\n]\n`;
 };
 
-/** The bundle's eval: its tasks, without the smoke task. */
 export const renderTaskEval = (tasks: readonly DesktopTask[]): string =>
   `tasks = [${tasks.map((task) => JSON.stringify(task.name)).join(", ")}]\n`;

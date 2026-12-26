@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { access } from "node:fs/promises";
 import { join } from "node:path";
@@ -31,28 +32,18 @@ const runCli = async (
       createProvider: () => provider,
     },
   );
-  let stdout = "";
-  await cli.serve(
-    [
-      "capture-browser-scenario",
-      JSON.stringify({
-        browser: { mode: "launch", executable_path: process.execPath },
-        start_url: { url: "http://127.0.0.1:3101/" },
-        actions: [
-          { step_id: "browse", action: "wait_for_timeout", duration_ms: 1 },
-        ],
-      }),
-      ...options,
-      "--json",
-    ],
-    {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => undefined,
-    },
-  );
+  const { stdout } = await serveInProcessCli(cli, [
+    "capture-browser-scenario",
+    JSON.stringify({
+      browser: { mode: "launch", executable_path: process.execPath },
+      start_url: { url: "http://127.0.0.1:3101/" },
+      actions: [
+        { step_id: "browse", action: "wait_for_timeout", duration_ms: 1 },
+      ],
+    }),
+    ...options,
+    "--json",
+  ]);
   return JSON.parse(stdout) as unknown;
 };
 
@@ -123,7 +114,6 @@ it.each(["complete", "summary"] as const)(
       captureScenario: async () => ok(capture),
       close: async () => {
         closed = true;
-        // Invoke only this command's newly installed listener in the shared worker.
         const installed = process
           .listeners("SIGINT")
           .filter((listener) => !listeners.has(listener));

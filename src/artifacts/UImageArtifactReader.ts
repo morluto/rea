@@ -1,6 +1,7 @@
 import { crc32 } from "node:zlib";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 
+import { hex32Digits } from "../domain/hex32Literal.js";
 import type {
   UImageEntryMetadata,
   UImageMetadata,
@@ -29,12 +30,11 @@ import {
 } from "../domain/uimageFormat.js";
 
 const PAYLOAD_PATH = "payload.bin";
-const READ_CHUNK_BYTES = 64 * 1024;
+const CRC_READ_BYTES = 256 * 1024;
 type UImageEntry = PositionalArtifactEntry & {
   readonly formatMetadata: UImageEntryMetadata;
 };
 
-/** Read a U-Boot legacy uImage without running, decompressing, or altering it. */
 export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadata> {
   override readonly format = "uimage" as const;
   readonly #integrity: ArtifactIntegrityPolicyName;
@@ -74,14 +74,12 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
     if (initial.size < UIMAGE_HEADER_SIZE + header.payloadSize)
       throw truncatedArtifact(
         "uimage",
-        `uImage is malformed: uImage payload is truncated: header declares ${header.payloadSize} payload bytes but only ${initial.size - UIMAGE_HEADER_SIZE} follow the header`,
+        `uImage is truncated: header declares ${header.payloadSize} payload bytes but only ${initial.size - UIMAGE_HEADER_SIZE} follow the header`,
         {
           availableBytes: initial.size - UIMAGE_HEADER_SIZE,
           requiredBytes: header.payloadSize,
         },
       );
-    // Admit the bounded size table first, then include those same bytes in the
-    // native CRC stream. No payload byte needs to be read twice for verification.
     let dataCrc32 = 0;
     let read = 0;
     let subImages: readonly UImageSubImage[] = [];
@@ -105,11 +103,16 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
       dataCrc32 = crc32(tablePrefix);
       read = tablePrefix.length;
     }
+    const scratch = Buffer.allocUnsafe(
+      Math.min(CRC_READ_BYTES, header.payloadSize - read),
+    );
     while (read < header.payloadSize) {
       this.assertOpen(signal);
+      const length = Math.min(scratch.length, header.payloadSize - read);
       const chunk = await readBytes(
         UIMAGE_HEADER_SIZE + read,
-        Math.min(READ_CHUNK_BYTES, header.payloadSize - read),
+        length,
+        length === scratch.length ? scratch : scratch.subarray(0, length),
       );
       dataCrc32 = crc32(chunk, dataCrc32);
       read += chunk.length;
@@ -128,18 +131,13 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
       formatMetadata: toMetadata(header, subImages.length, crcVerified),
       containerIntegrity: {
         algorithm: "crc32",
-        declared_crc32: crcHex(header.dataCrc32),
-        observed_crc32: crcHex(dataCrc32),
+        declared_crc32: hex32Digits(header.dataCrc32),
+        observed_crc32: hex32Digits(dataCrc32),
       },
     };
   }
 }
 
-/**
- * Coverage is complete only when the entries account for every file byte and
- * any size table split them. U-Boot does not pad a legacy image, so bytes past
- * the declared payload belong to no entry.
- */
 const uImageCoverage = (
   header: UImageHeaderFields,
   fileBytes: number,
@@ -168,13 +166,21 @@ const uImageCoverage = (
 
 const formatFailure = malformedArtifactFor("uimage", "uImage");
 
-const parseFailure = (failure: UImageParseError): ArtifactReaderFailure =>
-  failure._tag === "UImageCapacityFailure"
-    ? new ArtifactReaderFailure("limit", failure.message, {
-        boundary: "capacity",
-        cause: failure,
-      })
-    : formatFailure(failure.message, { cause: failure });
+const parseFailure = (failure: UImageParseError): ArtifactReaderFailure => {
+  if (failure._tag === "UImageCapacityFailure")
+    return new ArtifactReaderFailure("limit", failure.message, {
+      boundary: "capacity",
+      cause: failure,
+    });
+  if (failure._tag === "UImageTruncatedFailure")
+    return truncatedArtifact("uimage", failure.message, {
+      offset: 0,
+      field: "header",
+      availableBytes: failure.availableBytes,
+      requiredBytes: failure.requiredBytes,
+    });
+  return formatFailure(failure.message, { cause: failure });
+};
 
 const entryFor = (
   role: "payload" | "sub-image",
@@ -202,9 +208,6 @@ const entryFor = (
     sourcePath: path,
   };
 };
-
-const crcHex = (value: number): string =>
-  (value >>> 0).toString(16).padStart(8, "0");
 
 const toMetadata = (
   facts: UImageHeaderFields,

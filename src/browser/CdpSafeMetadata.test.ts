@@ -4,7 +4,6 @@ import { safeResponseMetadata as projectResponseMetadata } from "./CdpSafeMetada
 import { readCdpResponseReceived } from "./CdpNetworkEventFacts.js";
 import type { UnknownRecord } from "./CdpCaptureValues.js";
 
-/** Admit each raw response fixture through the production field owner. */
 const safeResponseMetadata = (
   requestId: string,
   url: string,
@@ -577,7 +576,6 @@ describe("safe CDP response metadata referrer policy", () => {
     ["future-policy, no-referrer", "no-referrer"],
     ["unsafe-url, NO-REFERRER", "unsafe-url"],
     ["origin,, no-referrer", "no-referrer"],
-    // CDP joins repeated field lines with LF.
     ["no-referrer\nstrict-origin", "strict-origin"],
     ["no-referrer\r\nfuture-policy", "no-referrer"],
     ["future-policy", null],
@@ -590,7 +588,6 @@ describe("safe CDP response metadata referrer policy", () => {
     ["NO-REFERRER, origin", "origin"],
     ["origin, \u212a", null],
     ["origin, \u017f", null],
-    // Legacy meta names do not declare a policy through the response header.
     ["never, always, default, origin-when-crossorigin", null],
     ["no-referrer, never, always", "no-referrer"],
     ['"no-referrer"', null],
@@ -639,6 +636,29 @@ describe("safe CDP response metadata referrer policy", () => {
     );
     expect(captured.response.content_length).toBe(expected);
   });
+
+  it.each<[string, number | null]>([
+    ["100\n100", 100],
+    ["100, 100", 100],
+    ["100,100\n 100 ", 100],
+    ["100\n200", null],
+    ["100, 200", null],
+    ["100\n", null],
+    ["100,", null],
+    ["100\n+100", null],
+    ["9007199254740992\n9007199254740992", null],
+  ])(
+    "declares repeated Content-Length %j only when every value matches",
+    (raw, expected) => {
+      const captured = safeResponseMetadata(
+        "request-length-repeated",
+        `${origin}/api`,
+        { headers: { "Content-Length": raw } },
+        new Set([origin]),
+      );
+      expect(captured.response.content_length).toBe(expected);
+    },
+  );
 });
 
 describe("Link context identity and display", () => {
@@ -785,8 +805,6 @@ describe("cross-origin policy value grammars", () => {
     ).response.policies;
 
   it.each([
-    // Fetch 3.7 writes the value ABNF with `%s`, so it is case-sensitive and every other
-    // spelling declares no policy; the internal check has nothing to enforce.
     ["same-origin", "same-origin"],
     ["same-site", "same-site"],
     ["cross-origin", "cross-origin"],
@@ -794,7 +812,6 @@ describe("cross-origin policy value grammars", () => {
     ["Same-Site", null],
     ["same-origin-ish", null],
     ["same_origin", null],
-    // `unsafe-none` is an embedder-policy value; it is never a resource policy.
     ["unsafe-none", null],
     ["same-site, same-origin", null],
   ] as const)(
@@ -807,8 +824,6 @@ describe("cross-origin policy value grammars", () => {
   );
 
   it.each([
-    // Fetch 3.6 declares one case-insensitive value and "determine nosniff" tests values[0]
-    // of the combined header, so a repeated line and a two-member list both still declare it.
     ["nosniff", "nosniff"],
     ["NOSNIFF", "nosniff"],
     [" nosniff ", "nosniff"],

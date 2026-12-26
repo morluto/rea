@@ -9,40 +9,53 @@ import type {
   YaraStringMatch,
 } from "../domain/yara/yaraMatches.js";
 
-/** Output of `yara -s -L -m -g` for one scanned file, read once here. */
 export interface YaraParsedMatches {
   readonly matches: readonly YaraRuleMatch[];
-  /** Every string match yara reported, listed or not. */
   readonly stringMatches: number;
   readonly listedStringMatches: number;
 }
 
-/** Where yara stdout stopped matching its documented line grammar. */
 export interface YaraOutputFailure {
-  /** One-based stdout line number. */
   readonly line: number;
   readonly reason: string;
+}
+
+export interface YaraOutputParser {
+  /** Accept one stdout chunk; a grammar failure is kept, never thrown. */
+  push(chunk: Buffer): void;
+  /** The parsed matches once stdout has ended. */
+  finish(): Result<YaraParsedMatches, YaraOutputFailure>;
 }
 
 const NEWLINE = 0x0a;
 const RULE_PREFIX =
   /^([A-Za-z_][A-Za-z0-9_]*) \[([A-Za-z0-9_,]*)\] \[(.*)\]$/su;
 const STRING_LINE = /^0x([0-9a-f]+):(\d+):(\$[A-Za-z0-9_]*): (.*)$/su;
-const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+export const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const DECIMAL = /^-?\d+$/u;
 
-const safeInteger = (text: string, radix: 10 | 16): number | undefined => {
+export const safeInteger = (
+  text: string,
+  radix: 10 | 16,
+): number | undefined => {
   const value = BigInt(radix === 16 ? `0x${text}` : text);
   return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : undefined;
 };
 
-/**
- * The escapes yara 4.x `cli/yara.c` `print_escaped_data` writes for a string
- * meta value (unchanged from v4.2.0 to v4.6.0): a backslash before a double
- * quote, a single quote or a backslash; the C escapes a, b, t, n, v, f and r
- * for bytes 0x07 to 0x0d; and a backslash with exactly three octal digits for
- * every other byte below 0x20 or at or above 0x7f.
- */
+export const integerMeta = (identifier: string, token: string): YaraMeta => {
+  const magnitude = safeInteger(token.replace(/^-/u, ""), 10);
+  return {
+    identifier,
+    type: "integer",
+    value:
+      magnitude === undefined
+        ? token
+        : token.startsWith("-")
+          ? -magnitude
+          : magnitude,
+  };
+};
+
 const META_ESCAPES: Readonly<Record<string, number>> = {
   '"': 0x22,
   "'": 0x27,
@@ -57,7 +70,6 @@ const META_ESCAPES: Readonly<Record<string, number>> = {
 };
 const META_OCTAL_ESCAPE = /^[0-3][0-7]{2}/u;
 
-/** Decode one quoted meta string as yara escapes it. */
 const decodeMetaString = (
   text: string,
   start: number,
@@ -88,7 +100,7 @@ const decodeMetaString = (
   return "unterminated meta string";
 };
 
-const metaValue = (identifier: string, bytes: Buffer): YaraMeta =>
+export const metaValue = (identifier: string, bytes: Buffer): YaraMeta =>
   isStrictUtf8(bytes)
     ? {
         identifier,
@@ -97,12 +109,10 @@ const metaValue = (identifier: string, bytes: Buffer): YaraMeta =>
       }
     : { identifier, type: "bytes", value: bytes.toString("hex") };
 
-/** Parse the bracketed meta list of one rule line. */
 export const parseYaraMeta = (text: string): YaraMeta[] | string => {
   const meta: YaraMeta[] = [];
   let index = 0;
   while (index < text.length) {
-    // yara prints integer meta as `name =value` and the others as `name=value`.
     const equals = text.indexOf("=", index);
     if (equals === -1) return "meta entry without a value";
     const identifier = text.slice(index, equals).trimEnd();
@@ -119,19 +129,8 @@ export const parseYaraMeta = (text: string): YaraMeta[] | string => {
       const token = text.slice(cursor, comma === -1 ? text.length : comma);
       if (token === "true" || token === "false")
         meta.push({ identifier, type: "boolean", value: token === "true" });
-      else if (DECIMAL.test(token)) {
-        const magnitude = safeInteger(token.replace(/^-/u, ""), 10);
-        meta.push({
-          identifier,
-          type: "integer",
-          value:
-            magnitude === undefined
-              ? token
-              : token.startsWith("-")
-                ? -magnitude
-                : magnitude,
-        });
-      } else return `invalid meta value ${JSON.stringify(token)}`;
+      else if (DECIMAL.test(token)) meta.push(integerMeta(identifier, token));
+      else return `invalid meta value ${JSON.stringify(token)}`;
       cursor += token.length;
     }
     if (cursor === text.length) break;
@@ -149,13 +148,7 @@ interface OpenRule {
   stringMatchCount: number;
 }
 
-/**
- * Incremental parser of one scan's stdout. Rule lines end with the scanned
- * path exactly as it was passed to yara, which keeps paths containing spaces
- * or brackets unambiguous. String matches beyond `maxListed` are counted but
- * not retained.
- */
-export class YaraMatchOutputParser {
+export class YaraMatchOutputParser implements YaraOutputParser {
   readonly #suffix: Buffer;
   readonly #listing: Budget;
   readonly #pending: Buffer[] = [];
@@ -208,7 +201,6 @@ export class YaraMatchOutputParser {
 
   #parseLine(raw: Buffer): void {
     this.#line += 1;
-    // yara on Windows writes CRLF line ends.
     const line = raw.at(-1) === 0x0d ? raw.subarray(0, -1) : raw;
     const fail = (reason: string) => {
       this.#failure = { line: this.#line, reason };
@@ -269,8 +261,7 @@ export class YaraMatchOutputParser {
   }
 }
 
-/** A stdout sink that feeds one parser and never rejects a write. */
-export const yaraMatchOutputSink = (parser: YaraMatchOutputParser): Writable =>
+export const yaraMatchOutputSink = (parser: YaraOutputParser): Writable =>
   new Writable({
     write(chunk: Buffer, _encoding, callback) {
       parser.push(chunk);
@@ -278,12 +269,6 @@ export const yaraMatchOutputSink = (parser: YaraMatchOutputParser): Writable =>
     },
   });
 
-/**
- * What a rule compile error means for the caller's repair. The kinds follow
- * libyara 4.x message text (`yr_compiler_get_error_message`); any other
- * message is `other` and keeps its text. Include errors cannot arise: rule
- * files with include directives are refused before yara starts.
- */
 export type YaraCompileErrorKind =
   | "syntax"
   | "undefined"
@@ -291,21 +276,14 @@ export type YaraCompileErrorKind =
   | "unreadable_file"
   | "other";
 
-/** One rule compile error; `source` is the file yara named. */
 export interface YaraCompileError {
   readonly kind: YaraCompileErrorKind;
-  /**
-   * The file yara named, or `null` with `line: null` when the text cannot be
-   * split into a file and line unambiguously; `message` then keeps it whole.
-   */
   readonly source: string | null;
   readonly line: number | null;
-  /** The rule yara named, when the error belongs to one. */
   readonly rule: string | null;
   readonly message: string;
 }
 
-/** Every diagnostic yara wrote to stderr, read once here. */
 export interface YaraDiagnostics {
   readonly warnings: readonly string[];
   readonly compileErrors: readonly YaraCompileError[];
@@ -313,20 +291,9 @@ export interface YaraDiagnostics {
     readonly path: string;
     readonly reason: string;
   }[];
-  /** Lines that match none of the documented forms, kept verbatim. */
   readonly unrecognized: readonly string[];
 }
 
-// yara 4.x cli/yara.c print_compiler_error writes exactly two forms:
-//   LEVEL: rule "RULE" in FILE(LINE): MESSAGE   (the error belongs to a rule)
-//   FILE(LINE): LEVEL: MESSAGE                  (it does not)
-// cli/common.c writes `error: could not open file: FILE` for a rule file it
-// cannot open. FILE is the path passed to yara, after any NAMESPACE: prefix.
-// A file name and a message can both contain `(N): `. A FILE yara was given
-// is matched exactly. Any other FILE (yara names only files it was given, as
-// rule files with includes are refused, so this is defensive) is split at
-// every `(N): ` that leaves a complete diagnostic; one such split is the
-// location, and several leave the location unknown.
 const RULE_DIAGNOSTIC_PREFIX = /^(error|warning): rule "([^"]*)" in /u;
 const LEVELS = ["error", "warning"] as const;
 type YaraLevel = (typeof LEVELS)[number];
@@ -340,7 +307,6 @@ interface Located {
   readonly rest: string;
 }
 
-/** Every `FILE(LINE): REST` split of `text`; a FILE yara was given wins. */
 const locations = (
   text: string,
   sources: readonly string[],
@@ -358,7 +324,6 @@ const locations = (
   return given.length > 0 ? given.slice(0, 1) : all;
 };
 
-/** Classify one compiler message by the libyara text that produced it. */
 export const yaraCompileErrorKind = (message: string): YaraCompileErrorKind =>
   message.startsWith("syntax error")
     ? "syntax"
@@ -368,10 +333,6 @@ export const yaraCompileErrorKind = (message: string): YaraCompileErrorKind =>
         ? "duplicate"
         : "other";
 
-/**
- * Classify yara stderr by line; scan errors must name the scanned path.
- * `ruleSources` are the rule file paths yara was given, matched exactly.
- */
 export const parseYaraDiagnostics = (
   stderr: string,
   scannedPath: string,
@@ -440,7 +401,6 @@ export const parseYaraDiagnostics = (
         : [{ located, level, message }];
     });
     if (candidates.length === 0) return false;
-    // A split that reads as an error keeps the line a compile error.
     const level = candidates.some(({ level }) => level === "error")
       ? "error"
       : "warning";

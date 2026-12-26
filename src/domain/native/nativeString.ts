@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { unavailableNativeFactSchema } from "./nativeFactAvailability.js";
 
-/** Typed string evidence shared by inventories and referenced function literals. */
+export const nativeStringLayoutSchema = z
+  .enum(["delphi_ansi_literal", "delphi_unicode_literal"])
+  .describe(
+    "Delphi string literal: a reference count of -1 and a length precede the text.",
+  );
+
 export const analysisStringSchema = z.object({
   address: z.string(),
   value: z.string(),
@@ -27,6 +32,7 @@ export const analysisStringSchema = z.object({
         ),
       termination: z.enum(["missing", "present_or_not_required"]),
       byte_length: z.int().min(0),
+      layout: nativeStringLayoutSchema.exactOptional(),
     })
     .exactOptional(),
 });

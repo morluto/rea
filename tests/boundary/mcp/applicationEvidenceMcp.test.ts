@@ -4,6 +4,8 @@ import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
 
@@ -154,7 +156,6 @@ async function runUnicodeSourceMapComparison(
   expect(validateOutput(reply.structuredContent)).toBe(true);
 }
 
-/** A project-ignored exclusion without the pattern that admission requires. */
 const exclusionWithoutPattern = {
   path: "vendor/removed.ts",
   entry_kind: "file",
@@ -200,15 +201,17 @@ async function runInlineWorkflowScenarios(
   const comparedInline = await harness.client.callTool({
     name: "compare_application_versions",
     arguments: {
-      ...JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
+      ...JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input,
     },
   });
   expect(comparedInline).toMatchObject({
     structuredContent: {
       normalized_result: {
         evidence_links: expect.arrayContaining([
-          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.left.evidence_id,
-          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.right.evidence_id,
+          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.left
+            .evidence_id,
+          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.right
+            .evidence_id,
         ]),
       },
     },
@@ -218,9 +221,11 @@ async function runInlineWorkflowScenarios(
     name: "compare_application_versions",
     arguments: {
       left_evidence_id:
-        JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.left.evidence_id,
+        JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.left
+          .evidence_id,
       right_evidence_id:
-        JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.right.evidence_id,
+        JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.right
+          .evidence_id,
     },
   });
   expect(idsRejected.isError).toBe(true);
@@ -337,8 +342,6 @@ async function assertRejectedEvidenceReferences(
       },
     });
     expect(parseMcpToolError(rejected)).toMatchObject({
-      // A recorded Evidence with the wrong operation or predicate is an
-      // invalid caller input, not a provider failure.
       error: {
         code: "invalid_request",
         category: "invalid_input",
@@ -364,13 +367,9 @@ async function assertRejectedSpoofedEvidence(client: Client): Promise<void> {
 
 describe("application workflow MCP parity", () => {
   it("traces and compares authenticated graph Evidence in the session", async () => {
-    const harness = await createApplicationMcpHarness();
-    try {
-      await runInlineWorkflowScenarios(harness);
-      await assertRejectedEvidenceReferences(harness.client, harness.session);
-      await assertRejectedSpoofedEvidence(harness.client);
-    } finally {
-      await harness.close();
-    }
+    const harness = closedAfterTest(await createApplicationMcpHarness());
+    await runInlineWorkflowScenarios(harness);
+    await assertRejectedEvidenceReferences(harness.client, harness.session);
+    await assertRejectedSpoofedEvidence(harness.client);
   });
 });

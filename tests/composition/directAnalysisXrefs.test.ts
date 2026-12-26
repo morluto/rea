@@ -2,6 +2,8 @@ import { join } from "node:path";
 import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
 import { parseConfig } from "../../src/config/parseConfig.js";
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../support/closedAfterTest.js";
 import { runDirectAnalysis } from "../../src/application/DirectAnalysis.js";
 import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
 import { readAnalysisSnapshot } from "../../src/application/binary/AnalysisSnapshotFiles.js";
@@ -497,57 +499,53 @@ describe("named Ghidra one-shot snapshot replay", () => {
   it("retains and replays named procedure_callers in session snapshots without re-running lookups", async () => {
     const [path] = await createBinarySessionTargets();
     const provider = ghidraSnapshotFixture();
-    const session = provider.createSession();
+    const session = closedAfterTest(provider.createSession());
     const opened = await session.open(path);
     if (!opened.ok) throw opened.error;
     const options = { snapshotContext: "one-shot-target" as const };
     const parameters = { procedure: "VirtualAlloc" };
-    try {
-      const first = await executeWithNativeSymbolSelection(
-        session,
-        "procedure_callers",
+    const first = await executeWithNativeSymbolSelection(
+      session,
+      "procedure_callers",
+      parameters,
+      (resolved) => session.execute("procedure_callers", resolved, options),
+      options,
+    );
+    if (!first.ok) throw first.error;
+    expect(first.value.result).toEqual(["0x180001000"]);
+    expect(first.value.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(
+          'REA resolved "VirtualAlloc" to KERNEL32.DLL::VirtualAlloc at EXTERNAL:0x4d (import_name)',
+        ),
+      ]),
+    );
+    const exported = session.exportAnalysisSnapshot();
+    if (!exported.ok) throw exported.error;
+    expect(exported.value.entries).toContainEqual(
+      expect.objectContaining({
+        operation: "procedure_callers",
         parameters,
-        (resolved) => session.execute("procedure_callers", resolved, options),
-        options,
-      );
-      if (!first.ok) throw first.error;
-      expect(first.value.result).toEqual(["0x180001000"]);
-      expect(first.value.limitations).toEqual(
-        expect.arrayContaining([
-          expect.stringContaining(
-            'REA resolved "VirtualAlloc" to KERNEL32.DLL::VirtualAlloc at EXTERNAL:0x4d (import_name)',
-          ),
-        ]),
-      );
-      const exported = session.exportAnalysisSnapshot();
-      if (!exported.ok) throw exported.error;
-      expect(exported.value.entries).toContainEqual(
-        expect.objectContaining({
-          operation: "procedure_callers",
-          parameters,
-        }),
-      );
-      const callsBeforeReplay = [...provider.calls];
-      const replay = await executeWithNativeSymbolSelection(
-        session,
-        "procedure_callers",
-        parameters,
-        (resolved) => session.execute("procedure_callers", resolved, options),
-        options,
-      );
-      if (!replay.ok) throw replay.error;
-      expect(replay.value.result).toEqual(["0x180001000"]);
-      expect(replay.value.limitations).toEqual(
-        expect.arrayContaining([
-          expect.stringContaining(
-            'REA resolved "VirtualAlloc" to KERNEL32.DLL::VirtualAlloc at EXTERNAL:0x4d (import_name)',
-          ),
-          expect.stringContaining("Loaded from a local REA analysis snapshot"),
-        ]),
-      );
-      expect(provider.calls).toEqual(callsBeforeReplay);
-    } finally {
-      await session.close();
-    }
+      }),
+    );
+    const callsBeforeReplay = [...provider.calls];
+    const replay = await executeWithNativeSymbolSelection(
+      session,
+      "procedure_callers",
+      parameters,
+      (resolved) => session.execute("procedure_callers", resolved, options),
+      options,
+    );
+    if (!replay.ok) throw replay.error;
+    expect(replay.value.result).toEqual(["0x180001000"]);
+    expect(replay.value.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(
+          'REA resolved "VirtualAlloc" to KERNEL32.DLL::VirtualAlloc at EXTERNAL:0x4d (import_name)',
+        ),
+        expect.stringContaining("Loaded from a local REA analysis snapshot"),
+      ]),
+    );
+    expect(provider.calls).toEqual(callsBeforeReplay);
   });
 });

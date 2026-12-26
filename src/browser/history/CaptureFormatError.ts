@@ -2,15 +2,8 @@ import { ParseFailureError } from "../../domain/parseFailure.js";
 import type { ArtifactLimitBoundary } from "../../domain/artifactOperationError.js";
 import type { ArtifactFixedLimit } from "../../resources/index.js";
 
-/** The ParseFailure format of a historical web network capture. */
 export const CAPTURE_FORMAT = "web-network-capture";
 
-/**
- * Each named capture decode budget: the public control that raises it (null
- * for a fixed allowance), the unit of its maximum, and the wire reason a
- * decoder child reports for it. Protobuf bodies decode in the parent and have
- * no wire reason; the mitmproxy bridge reports the same wire reasons.
- */
 export const CAPTURE_LIMITS = {
   "nesting-depth": {
     parameter: "max_nesting_depth",
@@ -51,10 +44,6 @@ export const CAPTURE_LIMITS = {
 } as const;
 export type CaptureLimitName = keyof typeof CAPTURE_LIMITS;
 
-/**
- * A capture budget a decoder child reports with a public parameter.
- * `zip-member-count` has its own reply and is not one of these budgets.
- */
 type CaptureReplyLimitName = {
   [
     Name in CaptureLimitName
@@ -72,23 +61,16 @@ const CAPTURE_REPLY_LIMITS = (
     CAPTURE_LIMITS[name].parameter !== null,
 );
 
-/** The limit whose wire reason a decoder child reported, if any. */
 export const captureLimitForReply = (
   reason: string,
 ): CaptureReplyLimitName | undefined =>
   CAPTURE_REPLY_LIMITS.find((name) => CAPTURE_LIMITS[name].reply === reason);
 
-/**
- * A fixed ceiling that the reader under a capture decoder named, and the
- * resource it bounds. The capture keeps the reader's ceiling instead of
- * attributing the refusal to one of its own budgets.
- */
 export interface CaptureFixedCeiling {
   readonly fixedAllowance: ArtifactFixedLimit;
   readonly boundary: ArtifactLimitBoundary;
 }
 
-/** Expected malformed, unsupported or oversized producer data at a historical decoder boundary. */
 export class CaptureFormatError extends ParseFailureError<
   "malformed" | "unsupported" | "limit"
 > {
@@ -147,15 +129,12 @@ export class CaptureFormatError extends ParseFailureError<
       typeof kind === "object" && "fixedAllowance" in kind ? kind : undefined;
   }
 
-  /** The reader-named fixed ceiling, for a limit that is not a capture budget. */
   readonly ceiling: CaptureFixedCeiling | undefined;
 
-  /** JSON pointer of the failing capture value; empty for the whole input. */
   get pointer(): string {
     return this.failure.field ?? "";
   }
 
-  /** The exhausted capture budget, for a `limit` failure that is not a fixed ceiling. */
   get limit():
     | { readonly name: CaptureLimitName; readonly maximum: number }
     | undefined {
@@ -167,7 +146,6 @@ export class CaptureFormatError extends ParseFailureError<
       : undefined;
   }
 
-  /** The reason a decoder child reports for this failure on the reply wire. */
   get replyReason():
     | "malformed"
     | "unsupported"

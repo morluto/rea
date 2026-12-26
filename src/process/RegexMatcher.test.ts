@@ -1,7 +1,8 @@
+import { getEventListeners } from "node:events";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { parseConfig } from "../config/parseConfig.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
   DEFAULT_REGEX_MATCHING_DEADLINE,
@@ -12,6 +13,7 @@ import {
   regexWorkerHeapRequestRecovery,
   DEFAULT_REGEX_WORKER_HEAP_REQUEST,
 } from "../config/regexWorkerHeapRequest.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   invalidRegexPatternError,
@@ -395,8 +397,6 @@ it("describes the effective heap and the configurable matching deadline", () => 
       "update_analysis_settings",
     ])
       expect(limitation).toContain(fact);
-    // Providers repeat this text per search operation; bounds and recovery
-    // stay with the errors below instead of every capability entry.
     expect(limitation).not.toContain(
       regexMatchingDeadlineRecovery(DEFAULT_REGEX_MATCHING_DEADLINE),
     );
@@ -689,4 +689,55 @@ it("defaults invalidRegexPatternError issue path to pattern and accepts a custom
       message: "Unclosed character class at index 0",
     },
   ]);
+});
+
+it("disposes queued regex worker abort listeners on cancellation and on worker grant", async () => {
+  const active = new AbortController();
+  const activeRuns = Array.from({ length: 4 }, () =>
+    matchRegexValues({
+      operation: "search_strings",
+      pattern: "^(a+)+$",
+      caseSensitive: true,
+      values: [`${"a".repeat(40)}b`],
+      signal: active.signal,
+    }).then(() => "active-settled" as const),
+  );
+  const queued = (signal: AbortSignal) =>
+    matchRegexValues({
+      operation: "search_strings",
+      pattern: "storage",
+      caseSensitive: true,
+      values: ["storage/read"],
+      signal,
+    });
+  const cancel = new AbortController();
+  const grant = new AbortController();
+  const anySpy = vi.spyOn(AbortSignal, "any");
+  const cancelled = queued(cancel.signal);
+  const granted = queued(grant.signal);
+  const [cancelSignal, grantSignal] = anySpy.mock.results.map(
+    (result) => result.value,
+  );
+  anySpy.mockRestore();
+  try {
+    expect(getEventListeners(cancelSignal, "abort")).toHaveLength(1);
+    expect(getEventListeners(grantSignal, "abort")).toHaveLength(1);
+    const reason = { caller: "cancelled while queued" };
+    cancel.abort(reason);
+    const result = await Promise.race([cancelled, ...activeRuns]);
+    if (result === "active-settled" || result.ok)
+      throw new Error("Expected cancellation before a worker became available");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
+    expect(getEventListeners(cancelSignal, "abort")).toEqual([]);
+    expect(getEventListeners(grantSignal, "abort")).toHaveLength(1);
+    active.abort();
+    await expect(granted).resolves.toEqual({ ok: true, value: [0] });
+    expect(getEventListeners(grantSignal, "abort")).toEqual([]);
+  } finally {
+    active.abort();
+    cancel.abort();
+    grant.abort();
+    await Promise.allSettled([...activeRuns, cancelled, granted]);
+  }
 });

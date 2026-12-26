@@ -2,10 +2,15 @@ import { describe, expect, it } from "vitest";
 import { fc, it as fcIt } from "@fast-check/vitest";
 
 import type { JsonValue } from "../domain/jsonValue.js";
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   carriesTargetContentMarker,
   encodeToolResult,
   errorTextWireBytes,
+  measureMcpResultWithinBudget,
+  mcpResultStringAllowance,
+  MCP_RESULT_STRING_LIMIT,
   TARGET_CONTENT_RESULT_META,
 } from "./toolResultEncoding.js";
 
@@ -14,22 +19,45 @@ const projectedResult = (candidate: JsonValue) => ({
   structuredContent: candidate,
 });
 
+const expectStructuredEncoding = (
+  candidate: JsonValue,
+  wire = JSON.stringify(projectedResult(candidate)),
+) => {
+  const bytes = Buffer.byteLength(wire);
+  expect(encodeToolResult(candidate, bytes)).toEqual({
+    ok: true,
+    text: JSON.stringify(candidate),
+    bytes,
+  });
+  expect(encodeToolResult(candidate, bytes - 1)).toMatchObject({
+    ok: false,
+    bytesAtLeast: bytes,
+    codeUnitsAtLeast: wire.length,
+    constraint: "receive-buffer",
+  });
+};
+
 describe("MCP result encoding budget", () => {
   it.each([
     { result: ["中文", "😀", "\ud800", '"\\\n'] },
+    { result: ['"'.repeat(64), "x".repeat(70_000), "\\😀".repeat(8192)] },
+    { result: "\\".repeat(64) + "é".repeat(70_000) + '"\n\ud800' },
     { result: "x".repeat(8191) + "😀" + '中文\n"'.repeat(20000) },
+    { result: { ['"é😀\u0000\\\ud800'.repeat(8_201)]: "end" } },
   ])("counts actual UTF-8 structured and escaped text bytes", (candidate) => {
-    const expected = Buffer.byteLength(
-      JSON.stringify(projectedResult(candidate)),
-    );
-    const encoded = encodeToolResult(candidate, expected);
-    if (!encoded.ok) throw new Error("Expected complete encoding");
-    expect(encoded.text).toBe(JSON.stringify(candidate));
-    expect(encoded.bytes).toBe(expected);
-    expect(encodeToolResult(candidate, expected - 1)).toMatchObject({
+    const result = projectedResult(candidate);
+    const wire = JSON.stringify(result);
+    const expected = Buffer.byteLength(wire);
+    expect(measureMcpResultWithinBudget(result, expected)).toEqual({
+      ok: true,
+      bytes: expected,
+    });
+    expect(measureMcpResultWithinBudget(result, expected - 1)).toEqual({
       ok: false,
       bytesAtLeast: expected,
+      constraint: "receive-buffer",
     });
+    expectStructuredEncoding(candidate, wire);
   });
 
   it.each([
@@ -43,6 +71,10 @@ describe("MCP result encoding budget", () => {
           content: [{ type: "text", text: JSON.stringify(candidate) }],
           isError: true,
         }),
+      );
+      expect(errorTextWireBytes(candidate, errorBytes)).toBe(errorBytes);
+      expect(errorTextWireBytes(candidate, errorBytes - 1)).toBeGreaterThan(
+        errorBytes - 1,
       );
       const encoded = encodeToolResult(candidate, errorBytes, "error-text");
       if (!encoded.ok) throw new Error("Expected complete encoding");
@@ -94,6 +126,22 @@ describe("MCP result encoding budget", () => {
     ).toBe(false);
   });
 
+  it("stops measuring an over-budget message before reading later tools", () => {
+    const result = {
+      tools: [
+        { name: "first", description: "x".repeat(512) },
+        {
+          get name(): string {
+            throw new Error("read beyond the page budget");
+          },
+        },
+      ],
+    };
+    const measured = measureMcpResultWithinBudget(result, 128);
+    expect(measured.ok).toBe(false);
+    if (!measured.ok) expect(measured.bytesAtLeast).toBeGreaterThan(128);
+  });
+
   it("stops before reading the remainder of an oversized result", () => {
     const candidate: JsonValue = { text: "x".repeat(1000000) };
     Object.defineProperty(candidate, "remainder", {
@@ -102,8 +150,6 @@ describe("MCP result encoding budget", () => {
         throw new Error("The remainder must not be read");
       },
     });
-    // Only an already-known first property is visited before exhausting the
-    // budget. The serializer's property discovery must not eagerly read values.
     expect(encodeToolResult(candidate, 1000)).toMatchObject({
       ok: false,
       constraint: "receive-buffer",
@@ -111,40 +157,43 @@ describe("MCP result encoding budget", () => {
   });
 });
 
-describe("error text wire size", () => {
-  it("measures complete escaped error wire bytes and ranks values that cannot fit", () => {
-    const value = { text: '中文"\n'.repeat(10_000) };
-    const expected = Buffer.byteLength(
-      JSON.stringify({
-        content: [{ type: "text", text: JSON.stringify(value) }],
-        isError: true,
-      }),
+describe("reserved single-string reply allowance", () => {
+  it("projects the refused string limit as a fixed ceiling with its narrowing step", () => {
+    const error = new AnalysisResourceConstraintError(
+      "inspect_fixture",
+      "transport",
+      "The complete response exceeds REA's reserved single-string limit.",
+      { constraint: "string-length" },
+      mcpResultStringAllowance("Page the retained Evidence instead."),
     );
-    expect(errorTextWireBytes(value, expected)).toBe(expected);
-    expect(errorTextWireBytes(value, expected - 1)).toBeGreaterThan(
-      expected - 1,
+    expect(error.remediationAction).toBeUndefined();
+    expect(error.fixedAllowance).toMatchObject({
+      name: "The MCP response single-string allowance",
+      kind: "capture",
+      limit: MCP_RESULT_STRING_LIMIT,
+      unit: "code_units",
+      narrowing: "Page the retained Evidence instead.",
+    });
+    const projected = projectAnalysisError(error);
+    expect(projected.details?.["refusal"]).toMatchObject({
+      kind: "fixed_ceiling",
+      allowance: "The MCP response single-string allowance",
+      allowance_kind: "capture",
+      limit: MCP_RESULT_STRING_LIMIT,
+      unit: "code_units",
+      narrowing: "Page the retained Evidence instead.",
+    });
+    expect(projected.remediation.action).toContain(
+      "Page the retained Evidence instead.",
     );
   });
 });
 
-describe("zero-allocation escaped JSON measurement parity", () => {
+describe("serialized fragment measurement parity", () => {
   fcIt.prop([fc.string({ unit: "binary-ascii" })])(
     "matches JSON.stringify and Buffer.byteLength across ASCII control and punctuation ranges",
     (sample) => {
-      const candidate = { value: sample };
-      const wire = JSON.stringify(projectedResult(candidate));
-      const expected = Buffer.byteLength(wire);
-      const encoded = encodeToolResult(candidate, expected);
-      expect(encoded).toEqual({
-        ok: true,
-        text: JSON.stringify(candidate),
-        bytes: expected,
-      });
-      expect(encodeToolResult(candidate, expected - 1)).toMatchObject({
-        ok: false,
-        bytesAtLeast: expected,
-        constraint: "receive-buffer",
-      });
+      expectStructuredEncoding({ value: sample });
     },
   );
 
@@ -162,19 +211,7 @@ describe("zero-allocation escaped JSON measurement parity", () => {
     "matches JSON.stringify across arbitrary UTF-16 code units including unpaired surrogates",
     (units) => {
       const sample = String.fromCharCode(...units);
-      const candidate = { [sample]: sample };
-      const wire = JSON.stringify(projectedResult(candidate));
-      const expected = Buffer.byteLength(wire);
-      const encoded = encodeToolResult(candidate, expected);
-      expect(encoded).toEqual({
-        ok: true,
-        text: JSON.stringify(candidate),
-        bytes: expected,
-      });
-      expect(encodeToolResult(candidate, expected - 1)).toMatchObject({
-        ok: false,
-        bytesAtLeast: expected,
-      });
+      expectStructuredEncoding({ [sample]: sample });
     },
   );
 
@@ -192,20 +229,6 @@ describe("zero-allocation escaped JSON measurement parity", () => {
       "\ud83d\ude80\ud800\ud83d\ude80",
       "éß€𐍈😀\ud800end",
     ];
-    for (const sample of edgeStrings) {
-      const candidate = { sample };
-      const expected = Buffer.byteLength(
-        JSON.stringify(projectedResult(candidate)),
-      );
-      expect(encodeToolResult(candidate, expected)).toEqual({
-        ok: true,
-        text: JSON.stringify(candidate),
-        bytes: expected,
-      });
-      expect(encodeToolResult(candidate, expected - 1)).toMatchObject({
-        ok: false,
-        bytesAtLeast: expected,
-      });
-    }
+    for (const sample of edgeStrings) expectStructuredEncoding({ sample });
   });
 });

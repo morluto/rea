@@ -9,6 +9,8 @@ import {
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -66,27 +68,25 @@ it.skipIf(process.platform === "win32")(
       "<plist><dict><key>CFBundleExecutable</key><string>Hopper</string><key>LSMinimumSystemVersion</key><string>13.0</string></dict></plist>";
     await writeFile(selected, plistSource);
     await symlink(selected, plist);
-    const host = systemMacHopperInstallHost(root, {}, async () => "15.0");
-    try {
-      await expect(resolveAppleBundleExecutable(app)).resolves.toEqual({
-        ok: true,
-        value: {
-          executable: await realpath(executable),
-          infoPlist: plist,
-          bundleExecutableSelection: {
-            canonical_path: app,
-            layout: "contents",
-            declared_executable: "Hopper",
-            info_plist_sha256: createHash("sha256")
-              .update(plistSource)
-              .digest("hex"),
-          },
+    const host = closedAfterTest(
+      systemMacHopperInstallHost(root, {}, async () => "15.0"),
+    );
+    await expect(resolveAppleBundleExecutable(app)).resolves.toEqual({
+      ok: true,
+      value: {
+        executable: await realpath(executable),
+        infoPlist: plist,
+        bundleExecutableSelection: {
+          canonical_path: app,
+          layout: "contents",
+          declared_executable: "Hopper",
+          info_plist_sha256: createHash("sha256")
+            .update(plistSource)
+            .digest("hex"),
         },
-      });
-      await expect(host.minimumSystemVersion(app)).resolves.toBe("13.0");
-    } finally {
-      await host.close();
-    }
+      },
+    });
+    await expect(host.minimumSystemVersion(app)).resolves.toBe("13.0");
   },
 );
 
@@ -386,7 +386,6 @@ describe("macOS Hopper installation", () => {
 const PACKAGE_URL =
   "https://www.hopperapp.com:443/downloader/public/Hopper-6.6.1-demo.dmg";
 
-/** The refusal detail carries the observed facts, independent of its wording. */
 const expectNamed = (
   result: Awaited<ReturnType<typeof installMacHopper>>,
   facts: readonly string[],
@@ -395,7 +394,6 @@ const expectNamed = (
   for (const fact of facts) expect(diagnostic).toContain(fact);
 };
 
-/** The fixture's macOS row with vendor fields such as `deployment_target`. */
 const macFeed = (
   host: FakeMacHopperHost,
   fields: Readonly<Record<string, unknown>>,
@@ -610,7 +608,6 @@ it("retains the exact DMG temporary root with its retry capability", async () =>
 it("refuses malformed UTF-8 release metadata before downloading or mounting the package", async () => {
   const host = new FakeMacHopperHost();
   const text = await feedText(host);
-  // Replacement decoding would produce valid JSON and hide the malformed transport byte.
   host.feedBytes = new Uint8Array([
     ...new TextEncoder().encode('{"vendor_note":"'),
     0xff,

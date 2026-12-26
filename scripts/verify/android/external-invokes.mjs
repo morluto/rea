@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { delimiter, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { artifactMcpCall } from "../../lib/artifact-e2e.mjs";
 import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
+import { registerVerifierMcpCleanup } from "../../lib/verifier-mcp-owner.mjs";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../lib/mcp-verification-environment.mjs";
 import {
   requireMcpOutput,
@@ -12,9 +12,11 @@ import {
 } from "../../lib/mcp-verifier-results.mjs";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import {
+  completeEvidenceCliArguments,
   completeEvidenceClient,
   completeEvidenceToolArguments,
 } from "../../lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 
 const operation = "trace_android_references";
 const className = "android.app.NotificationManager";
@@ -79,12 +81,14 @@ const cli = async (options, path, index, selector = input(path, index)) => {
     process.execPath,
     [
       options.entrypoint,
-      "trace-android-references",
-      path,
-      selector.class_name,
-      "--method-name",
-      selector.method_name,
-      ...(index === undefined ? [] : ["--overload-index", String(index)]),
+      ...(await completeEvidenceCliArguments([
+        "trace-android-references",
+        path,
+        selector.class_name,
+        "--method-name",
+        selector.method_name,
+        ...(index === undefined ? [] : ["--overload-index", String(index)]),
+      ])),
       "--json",
     ],
     {
@@ -104,21 +108,27 @@ const verifyApk = async (options, path, dexEntry) => {
     cliResults.push(
       check(await cli(options, path, index), digest, index, dexEntry),
     );
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [options.entrypoint, "mcp"],
+    arguments: [options.entrypoint, "mcp"],
     cwd: options.repository,
-    env: {
+    hostEnvironment: {
       ...options.environment,
       ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
     },
-    stderr: "pipe",
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
   const client = completeEvidenceClient(
     new Client({
       name: "rea-real-external-references",
       version: "1",
     }),
+  );
+  const cleanup = registerVerifierMcpCleanup(
+    options.fixture,
+    client,
+    transport,
   );
   await withVerifierCleanup(async () => {
     await client.connect(transport, { timeout: 30_000 });
@@ -179,7 +189,7 @@ const verifyApk = async (options, path, dexEntry) => {
       dexEntry,
     );
     assert.deepEqual(replay.normalized_result, cliResults[0].normalized_result);
-  }, [() => client.close(), () => transport.close()]);
+  }, cleanup);
   assert.equal(
     await sha256File(path),
     digest,
@@ -215,6 +225,7 @@ const verifyLimit = async (
 
 const checkSiteBudget = (value, digest) => {
   const evidence = parseEvidence(value);
+  assert.equal(evidence.operation, operation);
   assert.equal(evidence.subject.identity.sha256, digest);
   const result = evidence.normalized_result;
   assert.equal(result.total, 11);
@@ -254,22 +265,27 @@ const checkSiteBudget = (value, digest) => {
   return evidence;
 };
 
-/** Optional instruction positions cannot displace the complete caller inventory. */
 const verifySiteBudget = async (options, path, control) => {
   const digest = await sha256File(path);
   const first = checkSiteBudget(await cli(options, path, 0), digest);
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [options.entrypoint, "mcp"],
+    arguments: [options.entrypoint, "mcp"],
     cwd: options.repository,
-    env: {
+    hostEnvironment: {
       ...options.environment,
       ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
     },
-    stderr: "pipe",
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
   const client = completeEvidenceClient(
     new Client({ name: "rea-external-site-budget", version: "1" }),
+  );
+  const cleanup = registerVerifierMcpCleanup(
+    options.fixture,
+    client,
+    transport,
   );
   await withVerifierCleanup(async () => {
     await client.connect(transport, { timeout: 30_000 });
@@ -318,14 +334,13 @@ const verifySiteBudget = async (options, path, control) => {
       digest,
     );
     assert.deepEqual(replay.normalized_result, first.normalized_result);
-  }, [() => client.close(), () => transport.close()]);
+  }, cleanup);
   assert.equal(await sha256File(path), digest);
   console.log(
     "PASS site-heavy CLI/MCP complete11 callers, partial positions, bounded output, target replacement/recovery and awaited cleanup",
   );
 };
 
-/** Extend the existing real Android lane with reference-only targets, never target execution. */
 export const verifyAndroidExternalReferences = async (options) => {
   const {
     java,
@@ -336,8 +351,6 @@ export const verifyAndroidExternalReferences = async (options) => {
     environment,
     jvmArguments = [],
   } = options;
-  // The metadata verifier owns compiler selection and compiles both regressions
-  // into this exact classes directory before invoking this consumer.
   const result = await execute(
     java,
     [

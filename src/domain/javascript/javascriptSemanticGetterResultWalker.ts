@@ -62,7 +62,6 @@ export interface GetterResultResolvers {
   ) => readonly Reference[];
 }
 
-/** Branch syntax contributes alternatives without evaluating application code. */
 const resultBranches = (node: t.Node): readonly t.Node[] | undefined => {
   if (t.isConditionalExpression(node)) return [node.consequent, node.alternate];
   if (t.isLogicalExpression(node)) return [node.left, node.right];
@@ -78,12 +77,10 @@ const resultBranches = (node: t.Node): readonly t.Node[] | undefined => {
   return undefined;
 };
 
-/** Heritage, decorators and computed keys see the `this` around their definition. */
 const evaluatesInOuterThis = (owner: t.Node, child: t.Node): boolean =>
   (t.isClass(owner) && child === owner.superClass) ||
   javaScriptDefinitionExpression(owner, child);
 
-/** Each walk owns local aliases; getter-to-getter traversal belongs to the query worklist. */
 export class GetterResultWalker {
   readonly #pending: GetterWork[] = [];
   readonly #aliases = new Map<string, Set<string>>();
@@ -112,8 +109,6 @@ export class GetterResultWalker {
   #enqueue(create: () => GetterWork): void {
     if (!this.query.reserveResult()) return;
     const work = create();
-    // The fallback escapes receiver roots. Keeping local suffix permutations
-    // here would repeat the precise expansion inside a single getter.
     this.#pending.push(
       this.query.widening
         ? {
@@ -178,7 +173,6 @@ export class GetterResultWalker {
     ]);
     const previous = this.#cycle(current, identity);
     if (previous !== undefined) {
-      // Growing aliases can reach arbitrarily deep children of the same roots.
       if (current.path.length > previous.pathLength && !current.escapes)
         this.#enqueue(() => ({
           ...current,
@@ -240,7 +234,6 @@ export class GetterResultWalker {
     let owner = parents.get(child);
     while (owner !== undefined) {
       if (evaluatesInOuterThis(owner, child)) {
-        // A computed member key runs outside its class, not just its member.
         const body = parents.get(owner);
         child = t.isClassBody(body) ? parents.get(body)! : owner;
       } else if (

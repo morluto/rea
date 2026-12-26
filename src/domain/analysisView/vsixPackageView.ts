@@ -4,11 +4,9 @@ import { vsixPackageSchema } from "../vsix/vsixPackage.js";
 import { createSummaryTextBound } from "./analysisViewText.js";
 import { createSummaryReportProjector } from "./analysisViewParent.js";
 
-/** UTF-16 code-unit caps for summary text fields so summaries stay within the 32 KiB agent budget. */
 const SUMMARY_TEXT_UNITS = 200;
 const SUMMARY_DESCRIPTION_UNITS = 400;
 
-/** Package identity and counts; member rows and full text stay in the complete parent. */
 export const vsixPackageSummarySchema = vsixPackageSchema
   .pick({
     artifact: true,
@@ -34,7 +32,6 @@ export const vsixPackageSummarySchema = vsixPackageSchema
     limitation_count: z.int().nonnegative(),
   });
 
-/** Summarize retained VS Code extension package facts without reopening the .vsix. */
 export const projectVsixPackageView = createSummaryReportProjector(
   vsixPackageSchema,
   "VS Code extension package Evidence supports the summary view.",

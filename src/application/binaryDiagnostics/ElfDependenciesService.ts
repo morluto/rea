@@ -26,7 +26,6 @@ import {
 
 const OPERATION = "inspect_elf_dependencies";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class ElfDependenciesService extends BinaryDiagnosticService<ElfDependenciesPort> {
   async inspect(
     rawInput: unknown,

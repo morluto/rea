@@ -12,12 +12,18 @@ import { queryJavaScriptSemanticGraph } from "../../domain/javascript/javascript
 import {
   createJavaScriptSemanticGraphProjection,
   projectJavaScriptSemanticFileSteps,
+  fitJavaScriptSemanticFileProjection,
 } from "./JavaScriptSemanticGraphBuilder.js";
 import {
   createSemanticGraphProjectionState,
   addSemanticGraphUnknown,
 } from "./JavaScriptSemanticGraphConstruction.js";
 import { unknownSemanticEvidence } from "./JavaScriptSemanticGraphEvidence.js";
+import {
+  JAVASCRIPT_SEMANTIC_RELATION_FAMILIES,
+  JAVASCRIPT_SEMANTIC_UNKNOWN_REASONS,
+  javaScriptSemanticUnknownOmissionsSchema,
+} from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 
 const digest = "a".repeat(64);
 const application = { graph_id: `jag_${"b".repeat(64)}`, nodes: [] };
@@ -93,6 +99,58 @@ it("bounds unknowns independently of retained nodes and accounts for examined om
       }),
     ),
   ).toMatchObject({ status: "partial", coverage: { status: "partial" } });
+});
+
+it("aggregates omitted emissions before transfer and across repeated fits", () => {
+  const complete = fileProjection(
+    source("many.js", text.repeat(40)),
+    10_000,
+    10_000,
+  );
+  const maximumRows =
+    JAVASCRIPT_SEMANTIC_RELATION_FAMILIES.length *
+    JAVASCRIPT_SEMANTIC_UNKNOWN_REASONS.length;
+  expect(complete.unknowns.length).toBeGreaterThan(maximumRows);
+  const total = complete.unknowns.reduce(
+    (sum, unknown) =>
+      sum + (complete.unknownEmissionCounts?.[unknown.unknown_id] ?? 1),
+    (complete.omittedUnknownOccurrences ?? []).reduce(
+      (sum, row) => sum + row.occurrences,
+      0,
+    ),
+  );
+  const first = fitJavaScriptSemanticFileProjection(complete, {
+    nodes: 1,
+    unknowns: 8,
+  }).projection;
+  const second = fitJavaScriptSemanticFileProjection(first, {
+    nodes: 0,
+    unknowns: 0,
+  }).projection;
+  const repeated = fitJavaScriptSemanticFileProjection(second, {
+    nodes: 0,
+    unknowns: 0,
+  }).projection;
+  for (const projection of [first, second, repeated]) {
+    const omissions = javaScriptSemanticUnknownOmissionsSchema.parse(
+      projection.omittedUnknownOccurrences,
+    );
+    expect(
+      new Set(omissions.map((row) => `${row.family}:${row.reason}`)).size,
+    ).toBe(omissions.length);
+    expect(omissions.length).toBeLessThanOrEqual(maximumRows);
+    expect(
+      omissions.reduce((sum, row) => sum + row.occurrences, 0) +
+        projection.unknowns.reduce(
+          (sum, unknown) =>
+            sum + (projection.unknownEmissionCounts?.[unknown.unknown_id] ?? 1),
+          0,
+        ),
+    ).toBe(total);
+  }
+  expect(second.omittedUnknownOccurrences).toEqual(
+    repeated.omittedUnknownOccurrences,
+  );
 });
 
 it("keeps unknowns bounded even after their semantic nodes are dropped", () => {

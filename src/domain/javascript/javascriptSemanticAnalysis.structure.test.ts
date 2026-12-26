@@ -333,7 +333,6 @@ describe("JavaScript semantic analysis: class member keys", () => {
         marker(value?: number) {}
       }
     `);
-    // Abstract signatures, including computed keys, are erased.
     expect(ir.references.filter(({ name }) => name === "marker")).toEqual([]);
   });
 
@@ -425,8 +424,6 @@ describe("JavaScript semantic analysis: structure 2", () => {
       const target = { [key]() { return 1; } };
       class Holder { [key]() { return 2; } }
     `);
-    // The assignment is real, but its name is not knowable, so the only
-    // honest exported_name is the wildcard.
     expect(
       ir.moduleLinks
         .filter(({ kind }) => kind === "commonjs-export")
@@ -591,7 +588,6 @@ describe("CommonJS exports defined with Object.defineProperty", () => {
       "VERSION",
       "Client",
     ]);
-    // An accessor's result is not proven by the descriptor.
     expect(links.at(-1)).toMatchObject({
       localName: null,
       callableId: null,
@@ -700,7 +696,6 @@ describe("JavaScript semantic analysis: write references", () => {
     expect(roles("a")).toEqual(["write", "write"]);
     expect(roles("b")).toEqual(["write"]);
     expect(roles("c")).toEqual(["write"]);
-    // A catch binding is a declaration, so its only later use is a read.
     expect(roles("message")).toEqual(["read"]);
   });
 
@@ -715,14 +710,7 @@ describe("JavaScript semantic analysis: write references", () => {
     const roles = ir.references
       .filter(({ name }) => name === "total")
       .map(({ role }) => role);
-    expect(roles).toEqual([
-      "read",
-      "write", // total += 1
-      "read",
-      "write", // total++
-      "write", // total = 2
-      "read", // const observed = total
-    ]);
+    expect(roles).toEqual(["read", "write", "read", "write", "write", "read"]);
   });
 
   it("treats TypeScript parameter-property declarations as bindings rather than reads", () => {
@@ -742,11 +730,9 @@ describe("JavaScript semantic analysis: write references", () => {
     const referencesFor = (name: string) =>
       ir.references.filter((reference) => reference.name === name);
 
-    // Parameter properties are definitions, not source identifier reads.
     expect(referencesFor("x")).toEqual([]);
     expect(referencesFor("z")).toEqual([]);
 
-    // Actual reads in constructor body survive.
     expect(referencesFor("y")).toEqual([
       expect.objectContaining({
         name: "y",
@@ -754,7 +740,6 @@ describe("JavaScript semantic analysis: write references", () => {
       }),
     ]);
 
-    // Actual reads in parameter default values remain references.
     expect(referencesFor("seed")).toEqual([
       expect.objectContaining({
         name: "seed",

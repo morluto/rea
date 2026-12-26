@@ -16,7 +16,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_windows_shortcut";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class WindowsShortcutService extends BinaryDiagnosticService<WindowsShortcutPort> {
   inspect(
     rawInput: unknown,

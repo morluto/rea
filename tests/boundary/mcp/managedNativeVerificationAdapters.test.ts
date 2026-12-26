@@ -58,8 +58,6 @@ cliTest(
           rawResult: null,
         },
       );
-      // The record authenticates and the request has the advertised shape;
-      // rejection must identify the contradictory identities within that record.
       const input = managedApplicationGraphReferenceInputSchema.parse({
         managed_members: parseEvidence(JSON.parse(JSON.stringify(source))),
       });
@@ -156,7 +154,6 @@ cliTest(
   },
 );
 
-/** Authentic native Evidence whose operation the workflow cannot read symbols from. */
 const signatureEvidence = () =>
   createEvidence(
     {

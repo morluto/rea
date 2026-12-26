@@ -360,12 +360,10 @@ it("fits Go string_literals pages to the byte budget, respects fields, and deliv
     [...first.page.rows, ...second.page.rows].map((row) => row.index),
   ).toEqual(Array.from({ length: 15 }, (_, index) => index + 1));
 
-  // Selecting only small fields admits all 15 rows inside one page.
   const compact = readPage(0, ["reference_count"]);
   expect(compact.page.rows).toHaveLength(15);
   expect(compact.coverage.next_offset).toBeNull();
 
-  // A single row above the view byte budget still delivers alone and resumes cleanly.
   const huge = "é".repeat(600_000);
   const mixedValues = ["first", huge, "last"];
   const mixedItems = mixedValues.map((value, index) => ({
@@ -447,7 +445,6 @@ it("fits Go string_literals pages to the byte budget, respects fields, and deliv
   expect(mixedLast.page.rows.map((row) => row.value)).toEqual(["last"]);
   expect(mixedLast.coverage).toMatchObject({ total: 3, next_offset: null });
 
-  // Unavailable build_info still reports unavailable coverage.
   const unavailable = projectAnalysisView(input, {
     kind: "go",
     collection: "dependencies",

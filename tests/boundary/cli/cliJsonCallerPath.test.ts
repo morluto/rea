@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import {
   chmod,
@@ -37,14 +38,11 @@ const serveJson = async (
   command: string,
   input: unknown,
 ): Promise<unknown> => {
-  let stdout = "";
-  await cli.serve([command, JSON.stringify(input), "--json"], {
-    env: {},
-    stdout: (text) => {
-      stdout += text;
-    },
-    exit: () => undefined,
-  });
+  const { stdout } = await serveInProcessCli(cli, [
+    command,
+    JSON.stringify(input),
+    "--json",
+  ]);
   return JSON.parse(stdout) as unknown;
 };
 

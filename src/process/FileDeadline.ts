@@ -1,4 +1,6 @@
-/** How a wait for one file-system step ended. */
+import { addAbortListener } from "node:events";
+import { Deadline } from "../domain/deadline.js";
+
 export type FileStepOutcome<Value> =
   | { readonly status: "fulfilled"; readonly value: Value }
   | { readonly status: "rejected"; readonly cause: unknown }
@@ -7,15 +9,8 @@ export type FileStepOutcome<Value> =
       readonly by: "cancellation" | "deadline";
     };
 
-/** One deadline and abort listener shared by every step of a file task. */
 export interface FileDeadline {
-  /** How the deadline or cancellation ended the task, once one has. */
   readonly ended: "cancellation" | "deadline" | undefined;
-  /**
-   * Start one step, unless the task has already ended, and wait for it until
-   * it settles or the task ends. A file-system call cannot be cancelled, so a
-   * step the task stops waiting for keeps running until its mount answers.
-   */
   readonly run: <Value>(
     start: () => Promise<Value>,
   ) => Promise<FileStepOutcome<Value>>;
@@ -26,57 +21,97 @@ export const fileDeadline = (
   signal: AbortSignal | undefined,
   timeoutMs: number | undefined,
 ): FileDeadline => {
+  const budget =
+    timeoutMs === undefined ? undefined : Deadline.after(timeoutMs);
   let ended: "cancellation" | "deadline" | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let interrupt: ((by: "cancellation" | "deadline") => void) | undefined;
-  const interrupted = new Promise<"cancellation" | "deadline">((resolve) => {
-    interrupt = (by) => {
-      ended ??= by;
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-      resolve(by);
-    };
-  });
-  const cancel = (): void => interrupt?.("cancellation");
+  let abortListener: Disposable | undefined;
+  const disposeAbort = (): void => {
+    abortListener?.[Symbol.dispose]();
+    abortListener = undefined;
+  };
+  type Reason = "cancellation" | "deadline";
+  const waiters = new Set<(by: Reason) => void>();
+  const interrupt = (by: Reason): void => {
+    if (ended !== undefined) return;
+    ended = by;
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    disposeAbort();
+    for (const notify of waiters) notify(by);
+    waiters.clear();
+  };
+  const checkDeadline = () => {
+    if (ended === undefined && budget?.expired()) interrupt("deadline");
+    return ended;
+  };
+  const arm = (): void => {
+    if (budget !== undefined && checkDeadline() === undefined)
+      timer = setTimeout(arm, budget.remainingMs());
+  };
+  const cancel = (): void => {
+    if (checkDeadline() === undefined) interrupt("cancellation");
+  };
   if (signal?.aborted === true) {
-    cancel();
+    interrupt("cancellation");
   } else {
-    if (timeoutMs !== undefined)
-      timer = setTimeout(() => interrupt?.("deadline"), timeoutMs);
-    signal?.addEventListener("abort", cancel, { once: true });
+    arm();
+    if (ended === undefined && signal !== undefined)
+      abortListener = addAbortListener(signal, cancel);
   }
   return {
     get ended() {
-      return ended;
+      return checkDeadline();
     },
     run: async <Value>(start: () => Promise<Value>) => {
-      if (ended !== undefined)
-        return { status: "interrupted", by: ended } as const;
+      const stopped = checkDeadline();
+      if (stopped !== undefined)
+        return { status: "interrupted", by: stopped } as const;
       let step: Promise<Value>;
       try {
         step = start();
       } catch (cause) {
         return { status: "rejected", cause } as const;
       }
-      return Promise.race([
-        step.then(
-          (value): FileStepOutcome<Value> => ({ status: "fulfilled", value }),
-          (cause: unknown): FileStepOutcome<Value> => ({
-            status: "rejected",
-            cause,
-          }),
-        ),
-        interrupted.then((by): FileStepOutcome<Value> => ({
-          status: "interrupted",
-          by,
-        })),
-      ]);
+      let notify: ((by: Reason) => void) | undefined;
+      const promise = new Promise<Reason>((resolve) => {
+        if (ended !== undefined) resolve(ended);
+        else {
+          notify = resolve;
+          waiters.add(resolve);
+        }
+      });
+      try {
+        return await Promise.race([
+          step.then(
+            (value): FileStepOutcome<Value> => {
+              const by = checkDeadline();
+              return by === undefined
+                ? { status: "fulfilled", value }
+                : { status: "interrupted", by };
+            },
+            (cause: unknown): FileStepOutcome<Value> => ({
+              status: "rejected",
+              cause,
+            }),
+          ),
+          promise.then((by): FileStepOutcome<Value> => ({
+            status: "interrupted",
+            by,
+          })),
+        ]);
+      } finally {
+        if (notify !== undefined) waiters.delete(notify);
+      }
     },
     release: () => {
-      if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener("abort", cancel);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      disposeAbort();
     },
   };
 };

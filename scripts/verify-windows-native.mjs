@@ -7,6 +7,7 @@ import { once } from "node:events";
 import {
   access,
   copyFile,
+  lstat,
   mkdir,
   readFile,
   rename,
@@ -16,7 +17,9 @@ import {
   writeFile,
   open,
 } from "node:fs/promises";
-import { dirname, join, parse, resolve } from "node:path";
+import * as nodeFs from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, parse, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
@@ -55,25 +58,16 @@ const { PrivateRuntimeRootUnavailableError } = await import(
     join(packageRoot, "dist/domain/privateRuntimeRootUnavailableError.js"),
   )
 );
-// Windows children write beneath the root; a private root's DELETE handle would block them.
 const fixture = await VerifierFixture.open({
   prefix: "rea-native-conformance-",
   private: false,
 });
 const workspace = fixture.path;
-// A pwsh caller can supply module paths incompatible with Windows PowerShell.
-// Each independent observer must discover its own module path.
 const windowsPowerShellEnvironment = Object.fromEntries(
   Object.entries(process.env).filter(
     ([name]) => name.toLowerCase() !== "psmodulepath",
   ),
 );
-// Windows PowerShell observers call .NET members directly: no cmdlets,
-// pipelines, module autoloading, type-table updates or JSON serializer, which
-// made up most of the earlier ACL observer's 1.2-2.9s in-script time on hosted
-// runners. The deadline bounds a hung observer rather than the observation. It
-// must also cover a cold powershell.exe start on a starved runner: one run
-// printed nothing within 15s, and another ran the same phases ~20x slower.
 const windowsPowerShellObserverTimeoutMs = 60_000;
 const windowsPowerShellArguments = (script) => [
   "-NoProfile",
@@ -81,8 +75,6 @@ const windowsPowerShellArguments = (script) => [
   "-Command",
   script,
 ];
-// Shared prelude: fail on the first error and emit JSON booleans without
-// loading ConvertTo-Json.
 const windowsPowerShellObserverPrelude = String.raw`
   $ErrorActionPreference = 'Stop'
   function Format-JsonBoolean([bool]$value) { if ($value) { 'true' } else { 'false' } }
@@ -98,9 +90,6 @@ const observeWithWindowsPowerShell = (script, observerEnvironment) =>
       env: { ...windowsPowerShellEnvironment, ...observerEnvironment },
     },
   );
-// Independent private-runtime DACL observer. Every identity it reads is
-// requested and checked in SID form; it never resolves account names. Get-Acl
-// and the ETS Access property are avoided: Access requests NTAccount rules.
 const privateRuntimeAclObserver = String.raw`
   $clock = [Diagnostics.Stopwatch]::StartNew()
   function Trace-AclPhase([string]$phase) {
@@ -135,9 +124,6 @@ const privateRuntimeAclObserver = String.raw`
     ',"rootReadonly":' + (Format-JsonBoolean (([int][IO.File]::GetAttributes($p) -band 1) -ne 0)) + '}')
   Trace-AclPhase 'complete'
 `;
-// Keep account-name resolution out of the observer statically. The former
-// Update-TypeData guard reloaded PowerShell's type data at runtime; its phase
-// took 0.3-9.5s on hosted runners.
 assert.doesNotMatch(
   privateRuntimeAclObserver,
   /Get-Acl|\.Access\b|NTAccount|\.Translate\b/u,
@@ -227,8 +213,6 @@ const wait = async (child) => {
 const report = { ok: false, artifact: "verified", controls: {}, processes: {} };
 await withVerifierFixture(fixture, async () => {
   try {
-    // Exercise the loader in a process whose image is not named node.exe. The
-    // ordinary Windows lane otherwise cannot detect eager Node-API imports.
     const renamedHost = join(workspace, "rea-renamed-node.exe");
     const renamedHostFixture = join(workspace, "renamed-host.mjs");
     const loaderUrl = pathToFileURL(
@@ -252,6 +236,244 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       abiVersion: 1,
     });
     report.controls.renamedHostNodeApi = true;
+    const projectionRoot = join(
+      homedir(),
+      ".rea",
+      "cache",
+      "native",
+      "windows",
+    );
+    assert.equal(
+      native.call("cutter_bridge_verify_directory", [projectionRoot])
+        .privateDacl,
+      true,
+    );
+    const addonName = "rea-windows-x64.node";
+    const addonDigest = await sha256File(
+      join(packageRoot, "native", "windows", "build", addonName),
+    );
+    assert.equal(
+      native.imagePath,
+      join(projectionRoot, addonDigest, addonName),
+    );
+    assert.equal(await sha256File(native.imagePath), addonDigest);
+    report.controls.nativeProjectionRootPrivate = true;
+    const commands = await createVerifierCommands();
+    fixture.releaseAfter(() => commands.close());
+    const runWorker = (name, request, addonIdentity) => {
+      const worker = join(packageRoot, "scripts", name);
+      const payload = { addonPath: native.imagePath, addonIdentity, request };
+      return commands.exec(process.execPath, [worker], {
+        stdin: Buffer.from(`${JSON.stringify(payload)}\n`),
+        timeout: 60_000,
+        windowsHide: true,
+      });
+    };
+    const workerRefusal = async (name, addonIdentity) => {
+      try {
+        await runWorker(name, {}, addonIdentity);
+      } catch (cause) {
+        if (cause?.name !== "VerifierCommandExitError" || cause.code !== 1)
+          throw cause;
+        return cause.snapshot.stderr.text;
+      }
+      assert.fail(`${name} unexpectedly accepted the request`);
+    };
+    const sampled = await runWorker(
+      "windows-process-sample-worker.mjs",
+      {
+        pid: process.pid,
+        executable: process.execPath,
+        sha256: await sha256File(process.execPath),
+        include_threads: false,
+        include_modules: false,
+        max_threads: 1,
+        max_modules: 1,
+      },
+      native.imageIdentity,
+    );
+    assert.equal(JSON.parse(sampled.stdout).ok, true);
+    const observed = await workerRefusal(
+      "windows-native-ui-worker.mjs",
+      native.imageIdentity,
+    );
+    assert.doesNotMatch(observed, /other than the verified one/u);
+    report.controls.workersRetainVerifiedImageIdentity = true;
+    const foreignIdentity = {
+      ...native.imageIdentity,
+      fileId:
+        native.imageIdentity.fileId === "0".repeat(32)
+          ? "1".repeat(32)
+          : "0".repeat(32),
+    };
+    for (const worker of [
+      "windows-process-sample-worker.mjs",
+      "windows-native-ui-worker.mjs",
+    ]) {
+      const refused = await workerRefusal(worker, foreignIdentity);
+      assert.match(refused, /other than the verified one/u);
+    }
+    report.controls.workersRefuseForeignImageIdentity = true;
+    const junctionHome = join(workspace, "projection-junction-home");
+    const junctionTarget = join(workspace, "projection-junction-target");
+    await mkdir(junctionHome);
+    await mkdir(junctionTarget);
+    await symlink(junctionTarget, join(junctionHome, ".rea"), "junction");
+    const refusedLoad = await commands.exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import {requireWindowsNativeAuthority} from ${JSON.stringify(loaderUrl)};
+try { requireWindowsNativeAuthority(); process.stdout.write("loaded"); }
+catch (cause) { process.stdout.write(cause.failureStage + " " + cause.retryable); }`,
+      ],
+      {
+        env: { ...process.env, USERPROFILE: junctionHome, HOME: junctionHome },
+        timeout: 60_000,
+        windowsHide: true,
+      },
+    );
+    assert.equal(refusedLoad.stdout, "projection false", refusedLoad.stderr);
+    assert.deepEqual(await readdir(junctionTarget), []);
+    report.controls.refusedProjectionLoadsNothing = true;
+    const { WindowsNativeProjectionError, projectWindowsNativeArtifact } =
+      await import(
+        pathToFileURL(
+          join(packageRoot, "dist/windows/WindowsNativeProjection.js"),
+        )
+      );
+    const heldHome = join(workspace, "projection-held-home");
+    const heldEnvironment = {
+      execFileSync: (file, args, options) =>
+        execFileSync(file, [...args], options),
+      homedir: () => heldHome,
+      env: process.env,
+      fs: nodeFs,
+    };
+    const heldArtifact = Buffer.from("rea-native-projection-refusal");
+    const heldTarget = projectWindowsNativeArtifact(
+      heldArtifact,
+      heldEnvironment,
+    );
+    const readPrivateFixture = () =>
+      native.call("cutter_bridge_read_descriptor", [
+        dirname(heldTarget),
+        basename(heldTarget),
+        heldArtifact.length,
+      ]);
+    assert.deepEqual(readPrivateFixture(), heldArtifact);
+    await commands.exec(
+      "powershell.exe",
+      windowsPowerShellArguments(
+        windowsPowerShellObserverPrelude +
+          String.raw`
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+        $image = [IO.FileInfo]$env:REA_TEST_PROJECTION_IMAGE
+        foreach ($item in @($image, $image.Directory)) {
+          $acl = $item.GetAccessControl('Owner,Access')
+          if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+              !$user.Equals($acl.GetOwner([Security.Principal.SecurityIdentifier]))) {
+            throw 'Expected an owned projection fixture'
+          }
+          $acl.SetAccessRuleProtection($true, $true)
+          $acl.PurgeAccessRules($system)
+          $item.SetAccessControl($acl)
+          $rules = $item.GetAccessControl().GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+          if ($rules.Count -ne 1 -or !$user.Equals($rules[0].IdentityReference)) {
+            throw 'Expected only the fixture owner to retain access'
+          }
+        }
+      `,
+      ),
+      {
+        timeout: windowsPowerShellObserverTimeoutMs,
+        env: {
+          ...windowsPowerShellEnvironment,
+          REA_TEST_PROJECTION_IMAGE: heldTarget,
+        },
+      },
+    );
+    assert.throws(readPrivateFixture, /DACL/u);
+    assert.equal(
+      projectWindowsNativeArtifact(heldArtifact, heldEnvironment),
+      heldTarget,
+    );
+    assert.deepEqual(readPrivateFixture(), heldArtifact);
+    report.controls.cachedProjectionPermissionsRepaired = true;
+    await writeFile(heldTarget, "stale");
+    const heldReader = await startDeleteSharingDeniedReader(heldTarget);
+    try {
+      assert.throws(
+        () => projectWindowsNativeArtifact(heldArtifact, heldEnvironment),
+        WindowsNativeProjectionError,
+      );
+    } finally {
+      await stopDeleteSharingDeniedReader(heldReader);
+    }
+    assert.deepEqual(await readdir(dirname(heldTarget)), [
+      basename(heldTarget),
+    ]);
+    assert.equal(await readFile(heldTarget, "utf8"), "stale");
+    report.controls.refusedProjectionRemovesItsTemporaryFile = true;
+    const { supportedClients } = await import(
+      pathToFileURL(join(packageRoot, "dist/application/SupportedClients.js"))
+    );
+    const { configureClientConfiguration } = await import(
+      pathToFileURL(
+        join(packageRoot, "dist/application/SetupClientConfiguration.js"),
+      )
+    );
+    const configHome = join(workspace, "linked-config-home");
+    const [client] = supportedClients(configHome, "win32", {}, {}, "cursor");
+    assert(client);
+    const targetConfig = join(configHome, "settings.json");
+    const originalConfig = '{ "theme": "keep" }';
+    const createLinkedConfig = `
+      import { mkdir, symlink, writeFile } from "node:fs/promises";
+      import { dirname } from "node:path";
+      const [link, target, original] = process.argv.slice(1);
+      await mkdir(dirname(link), { recursive: true });
+      await writeFile(target, original);
+      await symlink(target, link, "file");
+    `;
+    await commands.exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        createLinkedConfig,
+        client.configPath,
+        targetConfig,
+        originalConfig,
+      ],
+      { timeout: 20_000 },
+    );
+    for (const [name, path] of [
+      ["link", client.configPath],
+      ["target", targetConfig],
+    ])
+      assert.deepEqual(
+        native.call("config_path_owner_is_current_user", [path]),
+        { owned: true },
+        `The Windows setup fixture ${name} must belong to the current user.`,
+      );
+    const configured = await configureClientConfiguration(client, {}, [
+      process.execPath,
+      join(packageRoot, "scripts/rea.mjs"),
+      "mcp",
+    ]);
+    assert.equal(configured.status, "configured", JSON.stringify(configured));
+    assert((await lstat(client.configPath)).isSymbolicLink());
+    const updatedConfig = JSON.parse(await readFile(targetConfig, "utf8"));
+    assert.equal(updatedConfig.theme, "keep");
+    assert(updatedConfig.mcpServers?.rea);
+    assert.equal(
+      await readFile(client.configPath + ".rea.backup", "utf8"),
+      originalConfig,
+    );
+    report.controls.ownedClientConfigSymlink = true;
     const sourceDirectory = join(workspace, "source");
     await mkdir(sourceDirectory);
     const source = join(sourceDirectory, "target.bin");
@@ -318,8 +540,6 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
     await mkdir(inheritingDirectory);
     await mkdir(threeTrusteesDirectory);
     await mkdir(unrelatedPrincipalDirectory);
-    const commands = await createVerifierCommands();
-    fixture.releaseAfter(() => commands.close());
     await commands.exec(
       "powershell.exe",
       windowsPowerShellArguments(
@@ -404,9 +624,6 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       },
     );
     report.controls.ordinaryDriveSeparatorsAndRequestedIdentity = true;
-    // An owned runtime's DELETE lease conflicts with a fresh parent admission.
-    // This produces a genuine sharing failure after successful authority caching,
-    // without another executable, and proves that no child runtime was created.
     const sharingParent = WindowsPrivateRuntime.create(
       workspace,
       "rea-sharing-parent-",
@@ -719,8 +936,6 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
           readbackRuntime.observation.path,
           "snapshot.bin",
         );
-        // Java RandomAccessFile uses read/write sharing without delete sharing.
-        // Exercise that independent Win32 reader contract without requiring Java.
         const readerDigest = observeWithWindowsPowerShell(
           String.raw`
           $stream = [IO.File]::Open($env:REA_SNAPSHOT_READER_PATH, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
@@ -756,9 +971,6 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       await withVerifierCleanup(async () => {
         await retryRuntime.snapshot(source, "snapshot.bin");
         holder = await startDeleteSharingDeniedReader(heldPath);
-        // The reader denies delete sharing. Cleanup must retain ownership when
-        // its handle-relative open receives ERROR_SHARING_VIOLATION (32) through
-        // the bounded automatic retries; a later explicit close must succeed.
         await assert.rejects(retryRuntime.close(), { win32Code: 32 });
         assert.equal(
           windowsPrivateRuntime(retryRuntime.observation.path),
@@ -803,9 +1015,6 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
         await transientRuntime.snapshot(source, "snapshot.bin");
         transientHolder =
           await startDeleteSharingDeniedReader(transientHeldPath);
-        // Keep the reader held through the first close attempt. Without retries,
-        // close rejects before the next event-loop turn; with retries, it remains
-        // pending until the caller releases this sharing conflict.
         let closeSettled = false;
         const closing = transientRuntime.close();
         void closing.then(
@@ -850,8 +1059,6 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
         asynchronousSnapshot: true,
         snapshotCancellation: true,
       };
-      // Paths are newline-separated: Windows file names cannot contain control
-      // characters, and the observer then needs no JSON parser.
       const readonlyChildren = JSON.parse(
         observeWithWindowsPowerShell(
           String.raw`
@@ -1049,9 +1256,6 @@ setInterval(()=>{},1000);\n`,
         unicodeNamesPreserved: true,
       });
       report.processes.windowsEnvironmentSemantics = true;
-      // Observed through this process's own id: a separate probe process would
-      // get its own processor group, so it cannot stand in for the process that
-      // spawns the child.
       const callerAffinity = JSON.parse(
         execFileSync(boundaryFixture, ["affinity", String(process.pid)], {
           encoding: "utf8",
@@ -1067,12 +1271,6 @@ setInterval(()=>{},1000);\n`,
       native.call("process_close", [affinityChild.handle]);
       assert.equal(observedAffinity.exitCode, 0);
       const childAffinity = JSON.parse(observedAffinity.output);
-      // Masks cross as hexadecimal strings because a mask can exceed the
-      // safe-integer range. Sharing one processor group makes the caller's mask
-      // applicable, so it must be inherited exactly. Windows placing the child in
-      // another group is only permitted when the caller asked for no bound of its
-      // own, which its group's whole active set establishes; a narrower mask has
-      // to fail the spawn rather than widen to that group's default.
       const sharedGroup =
         callerAffinity.singleProcessorGroup &&
         childAffinity.singleProcessorGroup &&

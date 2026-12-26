@@ -44,13 +44,10 @@ export const PROCESS_COMPARISON_EVIDENCE = compareProcessCaptureEvidence(
   { record: PROCESS_CAPTURE_RECONSTRUCTION, capture },
 ).evidence;
 
-/** Canonical inputs for comparison-composed investigation contracts. */
 export const INVESTIGATION_EXAMPLES = {
   compare_process_captures: {
-    input: {
-      left: PROCESS_CAPTURE_REFERENCE,
-      right: PROCESS_CAPTURE_RECONSTRUCTION,
-    },
+    left: PROCESS_CAPTURE_REFERENCE,
+    right: PROCESS_CAPTURE_RECONSTRUCTION,
   },
   find_changed_behavior: {
     comparisons: [

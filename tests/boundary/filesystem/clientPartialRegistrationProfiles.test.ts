@@ -43,8 +43,6 @@ it.each(["codebuddy", "workbuddy"] as const)(
       status: "unchanged",
     });
 
-    // This field has no established native interpretation in the documented
-    // stdio-only profile. Its presence does not erase the parsed REA launcher.
     const source = `${JSON.stringify({
       mcpServers: {
         rea: {

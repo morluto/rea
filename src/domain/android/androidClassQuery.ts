@@ -5,7 +5,6 @@ import {
   nameFilter,
 } from "../analysisView/analysisViewPageFields.js";
 
-/** Declared methods in the engine's order, each overload a row. */
 export const androidClassMethodsViewRequestSchema = z.strictObject({
   ...analysisViewPageFields("android-class"),
   facet: z.literal("methods"),
@@ -17,7 +16,6 @@ export const androidClassMethodsViewRequestSchema = z.strictObject({
     .describe("true selects only constructors; false excludes them"),
 });
 
-/** Declared fields with their encoded static final values. */
 export const androidClassFieldsViewRequestSchema = z.strictObject({
   ...analysisViewPageFields("android-class"),
   facet: z.literal("fields"),
@@ -31,14 +29,12 @@ export const androidClassFieldsViewRequestSchema = z.strictObject({
     ),
 });
 
-/** Inner class names. */
 export const androidClassInnerClassesViewRequestSchema = z.strictObject({
   ...analysisViewPageFields("android-class"),
   limit: z.int().positive().default(256),
   facet: z.literal("inner-classes"),
 });
 
-/** Symbols of the caller-selected R8/ProGuard mapping. */
 export const androidClassMappingSymbolsViewRequestSchema = z.strictObject({
   ...analysisViewPageFields("android-class"),
   facet: z.literal("mapping-symbols"),

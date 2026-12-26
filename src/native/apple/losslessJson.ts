@@ -1,10 +1,8 @@
 import { hasUnpairedSurrogate } from "../../kernel/hasUnpairedSurrogate.js";
 import { parseJsonStringLiteral } from "../../domain/jsonDuplicateMember.js";
 
-/** JSON container type a projection declined to materialize. */
 export type JsonContainerType = "array" | "object";
 
-/** A JSON value that keeps integer literals as decimal text. */
 export type LosslessJson =
   | { readonly kind: "null" }
   | { readonly kind: "boolean"; readonly value: boolean }
@@ -15,19 +13,10 @@ export type LosslessJson =
   | {
       readonly kind: "object";
       readonly members: Readonly<Record<string, LosslessJson>>;
-      /** Names of members the projection did not select, in source order. */
       readonly unlisted: readonly string[];
     }
-  /** A container whose type did not match the projection; syntax was checked, content was not kept. */
   | { readonly kind: "omitted"; readonly type: JsonContainerType };
 
-/**
- * Projection that selects which parts of a JSON value are materialized.
- *
- * Values outside the projection are syntax-checked without being retained, so
- * callers can bound allocation by the facts they actually consume. Budget
- * callbacks run before the corresponding item is parsed and may throw.
- */
 export type JsonShape =
   | { readonly kind: "any" }
   | { readonly kind: "scalar" }
@@ -39,14 +28,11 @@ export type JsonShape =
   | {
       readonly kind: "object";
       readonly members: Readonly<Record<string, JsonShape>>;
-      /** Shape for members not listed in `members`; absent means they are skipped. */
       readonly rest?: JsonShape;
       readonly beforeRest?: () => void;
-      /** When present, names of skipped members are kept; called with the new count first. */
       readonly beforeUnlisted?: (count: number) => void;
     };
 
-/** JSON text could not be parsed as a single complete value. */
 export class LosslessJsonFailure extends Error {
   constructor(
     message: string,
@@ -236,7 +222,6 @@ class Parser {
     return { kind: "array", items };
   }
 
-  /** Validate one value's syntax without retaining it. */
   private skipValue(depth: number): void {
     this.skipWhitespace();
     const ch = this.text[this.position];
@@ -270,14 +255,11 @@ class Parser {
     this.parseScalar();
   }
 
-  /** Validate once, then let V8 decode escapes without a per-escape fragment array. */
   private parseString(): string {
     const start = this.position;
     const escaped = this.skipString();
     const decoded: unknown = escaped
-      ? // A decoded JSON string cannot contain more code units than its literal.
-        // The input's byte allowance bounds this allocation, including dense escapes.
-        parseJsonStringLiteral(this.text.slice(start, this.position))
+      ? parseJsonStringLiteral(this.text.slice(start, this.position))
       : this.text.slice(start + 1, this.position - 1);
     if (typeof decoded !== "string")
       throw new LosslessJsonFailure("Expected a JSON string");
@@ -343,7 +325,6 @@ class Parser {
     }
   }
 
-  /** Advance over one number; returns whether it has a fraction or exponent. */
   private scanNumber(): boolean {
     if (this.text[this.position] === "-") this.position += 1;
     if (this.text[this.position] === "0") this.position += 1;

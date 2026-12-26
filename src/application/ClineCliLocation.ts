@@ -6,11 +6,6 @@ import {
   type ClientRootFailure,
 } from "./ClientConfigRoots.js";
 
-/**
- * Cline CLI's settings selection, shared by setup and explicit MCP
- * registration. Its override variables resolve against Cline's working
- * directory, so a relative one is refused like the other client roots.
- */
 export const resolveClineCliSettingsPath = (context: {
   readonly home: string;
   readonly platform: NodeJS.Platform;
@@ -53,10 +48,6 @@ export const resolveClineCliSettingsPath = (context: {
   const profile = environment.USERPROFILE?.trim();
   const drive = environment.HOMEDRIVE?.trim();
   const path = environment.HOMEPATH?.trim();
-  // Cline falls back to os.homedir(), then to the literal "~". On POSIX,
-  // a present HOME is returned by os.homedir() even if empty or "~".
-  // Otherwise use the supplied account home only when it was not selected
-  // from a rejected environment value; that value cannot prove the OS home.
   const rejectedHome = platform !== "win32" && environment.HOME !== undefined;
   const fallbackUncertain =
     (platform === "win32" &&

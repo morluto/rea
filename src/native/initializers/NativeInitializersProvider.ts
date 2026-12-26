@@ -7,9 +7,8 @@ import {
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import {
-  hasElfMagic,
+  claimsElfImage,
   BinaryFormatFailure,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
@@ -32,7 +31,6 @@ import { readMachoInitializers } from "./MachoInitializers.js";
 
 const OPERATION = "inspect_native_initializers";
 
-/** Portable ELF and Mach-O initializer reader over one stable regular file. */
 export class NativeInitializersProvider implements NativeInitializersPort {
   readonly identity = NATIVE_INITIALIZERS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -66,7 +64,6 @@ export class NativeInitializersProvider implements NativeInitializersPort {
   }
 }
 
-/** Decode one stable buffer. ELF is read whole; Mach-O uses the selected slice. */
 export const readNativeInitializers = async (
   bytes: Buffer,
   artifact: NativeInitializers["artifact"],
@@ -105,7 +102,7 @@ const inspectSelected = async (
   signal: AbortSignal | undefined,
   structureBytes: number | undefined,
 ): Promise<NativeInitializerInspection> => {
-  if (hasElfMagic(selected.bytes)) {
+  if (claimsElfImage(selected.bytes, container.length)) {
     if (selected.selection !== null)
       throw new BinaryFormatFailure(
         "malformed",
@@ -165,8 +162,12 @@ const nativeInitializersFailure = (
       path: input.path,
       description: "image",
       recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, input.path);
+        const structure = nativeStructureConstraint(
+          OPERATION,
+          failure,
+          input.path,
+        );
+        if (structure !== undefined) return structure;
         if (
           origin === "owned-or-classified" &&
           failure instanceof ArtifactReaderFailure &&

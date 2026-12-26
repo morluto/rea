@@ -177,3 +177,22 @@ it("keeps completed progress successful when the borrowed destination closes aft
   expect(destination.listenerCount("error")).toBe(0);
   expect(destination.listenerCount("close")).toBe(0);
 });
+
+it("reports a synchronous progress write failure and releases the borrowed output", async () => {
+  const failure = new Error("progress write refused");
+  const destination = new Writable({
+    write() {
+      throw failure;
+    },
+  });
+  const progress = new UpdateCommandProgress(destination);
+  const source = new PassThrough();
+  progress.pipe(source);
+  source.write("update");
+  source.end();
+  expect(await progress.close()).toBe(failure);
+  await nextTurn();
+  expect(destination.listenerCount("error")).toBe(0);
+  expect(destination.listenerCount("close")).toBe(0);
+  expect(destination.destroyed).toBe(false);
+});

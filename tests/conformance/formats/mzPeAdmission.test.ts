@@ -32,7 +32,6 @@ import {
   peHeaderFuseImage,
 } from "../../fixtures/electron/fuseImage.js";
 
-/** A valid DOS relocation owns dword60, even when those bytes point at planted PE data. */
 const relocationOwnedPointer = (bytes: Buffer): Buffer => {
   bytes.writeUInt16LE(bytes.length % 512, 2);
   bytes.writeUInt16LE(Math.ceil(bytes.length / 512), 4);
@@ -229,7 +228,6 @@ it("keeps a PE signature outside an inspected prefix unresolved until its requir
   await expect(
     readPeImageFromReader(recordedByteSource(bytes, prefix, reads)),
   ).resolves.toEqual(readPeImage(bytes));
-  // The shared PE owner reads the signature, then the fixed COFF record, once each.
   expect(reads.filter(({ offset }) => offset >= 128 && offset < 152)).toEqual([
     { offset: 128, length: 4 },
     { offset: 132, length: 20 },

@@ -7,7 +7,6 @@ import {
   ghidraMipsIncompleteDeclarationsReason,
 } from "./GhidraMipsProfile.js";
 
-/** Allegrex's ELF machine declaration, not a filename or inferred instruction. */
 export const isGhidraPspTarget = (target: BinaryTarget): boolean =>
   target.kind === "executable" &&
   target.format === "elf" &&
@@ -15,7 +14,6 @@ export const isGhidraPspTarget = (target: BinaryTarget): boolean =>
   target.mips !== undefined &&
   (target.mips.flags & 0x00ff0000) === 0x00a20000;
 
-/** Why the verified PSPSDK Allegrex declaration does not cover this PSP target. */
 export const ghidraPspUnsupportedReason = (
   metadata: MipsElfMetadata,
 ): string | null => {
@@ -28,16 +26,11 @@ export const ghidraPspUnsupportedReason = (
     return "The PSP Allegrex profile requires little-endian ELF32.";
   if (metadata.type !== 2)
     return "The PSP Allegrex profile supports static ET_EXEC only; PRX, shared and relocatable images require separate verification.";
-  // PSPSDK emits MIPS-II / Allegrex / EABI32 with NOREORDER. Do not accept
-  // unknown producer flags or treat this as proof of instruction semantics.
   if (metadata.flags !== 0x10a23001)
     return "The PSP Allegrex profile requires the verified PSPSDK ELF declaration 0x10a23001; other ISA/ABI/ASE flags are not inferred.";
   const abi = metadata.abiFlags;
   if (abi === undefined || abi === null)
     return "The PSP Allegrex profile requires an inspected separate MIPS ABI flags record; missing declarations are not inferred.";
-  // PSPDEV v20261001: GNU readelf 2.44 and the 24-byte record agree on
-  // MIPS II, 32-bit registers, single-precision hard float and flags1=1.
-  // This is a bounded producer declaration, not a claim about VFPU semantics.
   if (
     abi.version !== 0 ||
     abi.isaLevel !== 2 ||
@@ -55,7 +48,6 @@ export const ghidraPspUnsupportedReason = (
   return null;
 };
 
-/** Propagated with every PSP observation, including successful decompilation. */
 export const GHIDRA_PSP_LIMITATIONS = [
   "PSP/Allegrex analysis uses the caller-installed ghidra-allegrex extension. ELF declarations and selected instruction checks are not proof of runtime semantics.",
   "ghidra-allegrex does not model VFPU prefix effects completely in decompiled output. Verify vector behavior independently; pseudocode is not an execution oracle.",

@@ -4,7 +4,10 @@ import { AnalysisOutputError } from "../analysisErrorCore.js";
 import type { JsonValue } from "../jsonValue.js";
 import { invalidNativeOutput } from "./nativeProviderOutput.js";
 
-/** Parse the provider document-name array. */
+export const nativeDocumentNameSchema = z
+  .string()
+  .describe("Exact provider document or program identity.");
+
 export const parseDocuments = (
   value: JsonValue,
   operation = "list_documents",

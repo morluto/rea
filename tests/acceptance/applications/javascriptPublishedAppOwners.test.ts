@@ -37,14 +37,10 @@ const cases = [
     changed: true,
   },
 ] as const;
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    cases.map((test) => ({ ...test, surface })),
-  ),
-)(
-  "retains only the actually published $name app capability through $surface",
+cliTest.for(cases)(
+  "retains only the actually published $name app capability",
   async (test, { cli }) => {
-    const { surface, body, changed } = test;
+    const { body, changed } = test;
     const esm = "esm" in test && test.esm;
     const root = await createTestTempDirectory("rea-published-app-owner-");
     const prefix = esm
@@ -65,7 +61,7 @@ cliTest.for(
       "oracle.cjs": `const vm=require('node:vm');let changed=0;const app={setAppPath(){changed++}};const fixtureModule={exports:{}};vm.runInNewContext(${JSON.stringify(oracleBody)},{app,module:fixtureModule,exports:fixtureModule.exports});const value=fixtureModule.exports;if(value.app)value.app.setAppPath('./other');else if(value.change)value.change.call(app,'./other');console.log(JSON.stringify({changed:changed>0}));`,
     });
     expect(await runNodeJsonControl(root, "oracle.cjs")).toEqual({ changed });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root, {
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
       sourcePaths: [
         "app/package.json",
         `app/main.${esm ? "mjs" : "cjs"}`,

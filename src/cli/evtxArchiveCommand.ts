@@ -13,7 +13,6 @@ import {
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** One-shot publication keeps the complete inventory for later offline pages. */
 export const registerEvtxArchiveCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -38,7 +37,6 @@ export const registerEvtxArchiveCommand = (
     deliverWithService(createEvtxArchiveService, EVTX_ARCHIVE_PROVIDER.id),
   );
 
-/** One-shot log inspection that owns the file it opens. */
 const createEvtxArchiveService = () =>
   createArtifactInspectionService(
     EVTX_ARCHIVE_PROVIDER,

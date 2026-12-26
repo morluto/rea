@@ -1,8 +1,9 @@
 import { dirname, join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import {
@@ -19,10 +20,10 @@ import {
   createCacheProvider,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { callOk } from "../../support/mcp/toolResult.js";
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const discarded: EngineCloseReport = {
   checkpoint: {
@@ -32,8 +33,9 @@ const discarded: EngineCloseReport = {
   },
 };
 
-/** An engine whose next close releases edits a superseded save refused. */
-const discardingProvider = (): AnalysisProvider => {
+const discardingProvider = (
+  refusal?: ProviderCleanupError,
+): AnalysisProvider => {
   const provider = createCacheProvider([]);
   return {
     ...provider,
@@ -44,6 +46,11 @@ const discardingProvider = (): AnalysisProvider => {
         ...client,
         unsavedCloseReport: () => (reported ? null : discarded),
         close: () => {
+          if (refusal !== undefined) {
+            const failure = refusal;
+            refusal = undefined;
+            return Promise.resolve(err(failure));
+          }
           const report = reported ? null : discarded;
           reported = true;
           return Promise.resolve(ok(report));
@@ -57,25 +64,19 @@ it("reports a close that released refused checkpoint edits, with and without a s
   const [target] = await createBinarySessionTargets();
   const session = createTestBinarySession(discardingProvider());
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "close-binary-discard", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "close-binary-discard",
+    version: "1",
+  });
   const call = async (name: string, arguments_: Record<string, unknown>) =>
     (await callOk(client, name, arguments_)).structuredContent;
   const closeResult = (value: unknown) =>
     toolContract("close_binary").outputSchema.parse(value).result;
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
-    // The engine starts with the first analysis, not at open.
     await call("open_binary", { path: target });
     await call("address_name", { address: "0x1000" });
     expect(closeResult(await call("close_binary", {}))).toEqual(discarded);
 
-    // A snapshot saved before the close keeps its receipt beside the report.
     await call("open_binary", { path: target });
     await call("address_name", { address: "0x1000" });
     const snapshot = join(dirname(target), "snapshot.json");
@@ -91,16 +92,11 @@ it("keeps an ordinary close result null", async () => {
   const [target] = await createBinarySessionTargets();
   const session = createTestBinarySession(createCacheProvider([]));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "close-binary-null", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "close-binary-null",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
-    // Closing with nothing open also returns null, so the open must succeed.
     await callOk(client, "open_binary", { path: target });
     expect(
       (await callOk(client, "binary_session")).structuredContent,
@@ -122,14 +118,10 @@ const connected = async (provider: AnalysisProvider) => {
   const targets = await createBinarySessionTargets();
   const session = createTestBinarySession(provider);
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "close-binary-discard-paths", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "close-binary-discard-paths",
+    version: "1",
+  });
   const call = async (name: string, arguments_: Record<string, unknown>) =>
     (await client.callTool({ name, arguments: arguments_ })) as CallToolResult;
   return {
@@ -139,6 +131,74 @@ const connected = async (provider: AnalysisProvider) => {
       Promise.allSettled([client.close(), server.close(), session.close()]),
   };
 };
+
+it("reports active command stops without suggesting a close that would discard edits", async () => {
+  const provider = discardingProvider();
+  const { targets, call, dispose } = await connected({
+    ...provider,
+    createClient: (...args) => ({
+      ...provider.createClient(...args),
+      pendingCommandStops: () => [
+        { providerId: "second", unconfirmedStops: 1 },
+        { providerId: "first", unconfirmedStops: 2 },
+      ],
+    }),
+  });
+  try {
+    expect((await call("open_binary", { path: targets[0] })).isError).not.toBe(
+      true,
+    );
+    expect(
+      (await call("address_name", { address: "0x1000" })).isError,
+    ).not.toBe(true);
+    const status = await call("binary_session", {});
+    const { result } = toolContract("binary_session").outputSchema.parse(
+      status.structuredContent,
+    );
+    expect(result).toMatchObject({ open: true, cleanup_pending: true });
+    expect(result.active_command_cleanup).toEqual({
+      providers: [
+        { provider_id: "first", unconfirmed_stops: 2 },
+        { provider_id: "second", unconfirmed_stops: 1 },
+      ],
+    });
+    expect(result).not.toHaveProperty("cleanup_retry");
+    expect((await call("close_binary", {})).isError).not.toBe(true);
+  } finally {
+    await dispose();
+  }
+});
+
+it("does not offer a cleanup retry that would discard unsaved edits", async () => {
+  const { targets, call, dispose } = await connected(
+    discardingProvider(
+      new ProviderCleanupError("ghidra", ["/runtime/root"], {
+        reason: "checkpoint superseded",
+      }),
+    ),
+  );
+  try {
+    await call("open_binary", { path: targets[0] });
+    await call("address_name", { address: "0x1000" });
+    const failed = await call("close_binary", {});
+    const { error } = parseMcpToolError(failed);
+    expect(error.code).toBe("cleanup_incomplete");
+    expect(error.recovery).toBeUndefined();
+    const status = await call("binary_session", {});
+    expect(status.structuredContent).toMatchObject({
+      result: { cleanup_pending: true },
+    });
+    expect(status.structuredContent).not.toHaveProperty("result.cleanup_retry");
+    const released = await call("close_binary", {});
+    expect(
+      toolContract("close_binary").outputSchema.parse(
+        released.structuredContent,
+      ).result,
+    ).toEqual(discarded);
+  } finally {
+    await dispose();
+  }
+});
 
 it("refuses to replace a session whose edits would be released unsaved, until close_binary reports it", async () => {
   const { targets, call, dispose } = await connected(discardingProvider());
@@ -156,7 +216,6 @@ it("refuses to replace a session whose edits would be released unsaved, until cl
         action: expect.stringMatching(/^Call close_binary first/),
       },
     });
-    // The refused open kept the session and its engine.
     expect(
       (await call("address_name", { address: "0x1000" })).isError,
     ).not.toBe(true);
@@ -197,7 +256,6 @@ it("reports released edits on a close whose process-capture cleanup fails", asyn
 
 it("reports a GhidraProvider close's discard through its deferred client, on success and on a cleanup failure", async () => {
   const closes = [
-    // The JVM stopped and released the edits, then a runtime root remained.
     err(
       retainCloseOutcome(
         new ProviderCleanupError("ghidra", ["/runtime/root"], {
@@ -209,41 +267,33 @@ it("reports a GhidraProvider close's discard through its deferred client, on suc
     ok(null),
     ok(discarded),
   ];
-  const harness = await connectGhidraMcp(
-    "close-binary-ghidra-discard",
-    undefined,
-    {
+  const harness = closedAfterTest(
+    await connectGhidraMcp("close-binary-ghidra-discard", undefined, {
       close: () => Promise.resolve(closes.shift() ?? ok(null)),
-    },
+    }),
   );
   const call = (name: string, arguments_: Record<string, unknown>) =>
     harness.mcp.callTool({
       name,
       arguments: arguments_,
     }) as Promise<CallToolResult>;
-  try {
-    // The engine starts with the first analysis, not at open.
-    expect(
-      (await call("address_name", { address: "0x401000" })).isError,
-    ).not.toBe(true);
-    const failed = await call("close_binary", {});
-    expect(failed.isError).toBe(true);
-    expect(
-      parseMcpToolError(failed).error.details?.partial_observation,
-    ).toEqual(discarded);
-    // The retry releases the rest and does not report the discard again.
-    expect((await call("close_binary", {})).structuredContent).toEqual({
-      result: null,
-    });
+  expect(
+    (await call("address_name", { address: "0x401000" })).isError,
+  ).not.toBe(true);
+  const failed = await call("close_binary", {});
+  expect(failed.isError).toBe(true);
+  expect(parseMcpToolError(failed).error.details?.partial_observation).toEqual(
+    discarded,
+  );
+  expect((await call("close_binary", {})).structuredContent).toEqual({
+    result: null,
+  });
 
-    await call("open_binary", { path: process.execPath });
-    await call("address_name", { address: "0x401000" });
-    const closed = await call("close_binary", {});
-    expect(
-      toolContract("close_binary").outputSchema.parse(closed.structuredContent)
-        .result,
-    ).toEqual(discarded);
-  } finally {
-    await harness.close();
-  }
+  await call("open_binary", { path: process.execPath });
+  await call("address_name", { address: "0x401000" });
+  const closed = await call("close_binary", {});
+  expect(
+    toolContract("close_binary").outputSchema.parse(closed.structuredContent)
+      .result,
+  ).toEqual(discarded);
 });

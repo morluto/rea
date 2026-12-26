@@ -1,9 +1,5 @@
 import { testWaitDeadline } from "../support/testWait.js";
 
-/**
- * Fail if an operation settles, or the test's wait deadline passes, before it
- * reaches its controlled lifecycle boundary.
- */
 export const awaitAcknowledgement = async (
   acknowledgement: Promise<unknown>,
   operation: Promise<unknown>,

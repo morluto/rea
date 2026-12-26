@@ -1,4 +1,3 @@
-/** In-memory, provider-owned intermediate facts confined to one composed task. */
 export class AnalysisWorkScope {
   readonly #entries = new Map<object, unknown>();
   #closed = false;

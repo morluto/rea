@@ -46,6 +46,19 @@ const inferredParameterTypeSchema = z.strictObject({
   ordinal: z.int().min(0),
 });
 
+export const nativeParameterListSchema = z.strictObject({
+  basis: z
+    .enum(["signature", "recovered"])
+    .describe(
+      "signature: the provider fixed these parameters from the function's stored, non-default signature (see signature_source); that signature has no other fixed parameters. recovered: the decompiler inferred them from observed uses and may omit parameters.",
+    ),
+  variadic: z
+    .boolean()
+    .describe(
+      "Whether the provider's prototype is variadic. With signature basis, variable arguments follow the listed fixed parameters. With recovered basis, the fixed prefix may be incomplete. No storage is reported for variable arguments. false reports the selected prototype, not proof that the original source function is fixed-arity.",
+    ),
+});
+
 const jumpTableDataSourceSchema = z
   .object({
     address: z.string().min(1),
@@ -109,7 +122,6 @@ const prototypeConflictSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** One instruction-level disagreement between an inferred prototype and observed code. */
 export type NativePrototypeConflict = z.infer<typeof prototypeConflictSchema>;
 
 export const availableNativeApiBoundarySchema = z
@@ -120,7 +132,11 @@ export const availableNativeApiBoundarySchema = z
     calling_convention: z.string().min(1),
     return_type: inferredReturnTypeSchema,
     parameters: z.array(inferredParameterTypeSchema),
-    /** Omitted on older dossiers or providers without an instruction consistency check. */
+    parameter_list: nativeParameterListSchema
+      .exactOptional()
+      .describe(
+        "Absent when the provider did not report it, as in older Evidence; parameter completeness and variable arguments then remain unknown.",
+      ),
     prototype_conflicts: z.array(prototypeConflictSchema).exactOptional(),
     jump_tables: z.array(inferredJumpTableSchema),
     pseudocode: z
@@ -150,13 +166,11 @@ export const unavailableNativeApiBoundarySchema = z
   })
   .strict();
 
-/** Provider-neutral native API boundary observations attached to a function dossier. */
 export const nativeApiBoundarySchema = z.discriminatedUnion("available", [
   unavailableNativeApiBoundarySchema,
   availableNativeApiBoundarySchema,
 ]);
 
-/** One validated provider-neutral native API boundary observation. */
 export type NativeApiBoundary = z.infer<typeof nativeApiBoundarySchema>;
 
 const nativeApiInspectionSubstepSchema = z
@@ -171,7 +185,6 @@ const nativeApiInspectionSubstepSchema = z
   })
   .strict();
 
-/** Agent-facing projection of structured native API reconstruction substeps. */
 export const nativeApiInspectionResultSchema = z
   .object({
     procedure: z
@@ -187,7 +200,6 @@ export const nativeApiInspectionResultSchema = z
   })
   .strict();
 
-/** One validated agent-facing native API inspection result. */
 export type NativeApiInspectionResult = z.infer<
   typeof nativeApiInspectionResultSchema
 >;

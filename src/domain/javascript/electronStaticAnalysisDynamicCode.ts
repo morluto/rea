@@ -36,17 +36,10 @@ interface DynamicCodeInput {
   readonly cachedDataArgument: "named" | "positional";
 }
 
-/**
- * Record `vm.Script`/`vm.compileFunction` sites during the shared traversal.
- * Option objects may be rebound, so the `cachedData` lookup is deferred to the
- * same post-traversal step that settles the other Electron findings.
- */
 export const deferElectronDynamicCode = (
   node: t.Node,
   context: JavaScriptFindingContext,
 ): void => {
-  // Identity waits for the settled index; this admits only the two syntax shapes
-  // whose callee could name a `vm` member.
   const candidate =
     (t.isNewExpression(node) && syntacticMember(node.callee) === "Script") ||
     (t.isCallExpression(node) &&
@@ -61,7 +54,6 @@ const syntacticMember = (callee: t.Node): string | null => {
     : null;
 };
 
-/** Resolve the deferred `node:vm` compilations against the settled index. */
 export function* finishElectronDynamicCodeSteps(
   context: JavaScriptFindingContext,
   index: JavaScriptBindingIndex,
@@ -90,7 +82,6 @@ export function* finishElectronDynamicCodeSteps(
   pending.length = 0;
 }
 
-/** Resolve the complete callable through the shared built-in identity owner. */
 const vmMemberAt = (
   callee: t.Node,
   index: JavaScriptBindingIndex,
@@ -171,8 +162,6 @@ const sourceOf = (
   input: DynamicCodeInput,
   node: t.Node,
 ): ElectronDynamicCodeSource => {
-  // `cachedData = fs.readFileSync(<path>)` names the cache through the read's
-  // own argument; the call itself is not a path expression.
   const path = cachePathExpression(
     input.index,
     stableExpression(input.index, node) ?? node,
@@ -195,7 +184,6 @@ const sourceOf = (
       };
 };
 
-/** The path argument of a proven `fs` read that produced the cache value. */
 const cachePathExpression = (
   index: JavaScriptBindingIndex,
   node: t.Node,
@@ -220,10 +208,6 @@ const cachePathExpression = (
     : unwrapJavaScriptExpression(target).node;
 };
 
-/**
- * Follow one unrebound `const` to its sole initializer so a cache read into a
- * local name still names the artifact, exactly as the option-object owner does.
- */
 const stableExpression = (
   index: JavaScriptBindingIndex,
   node: t.Node,

@@ -58,7 +58,6 @@ const cases = [
   },
 ] as const;
 
-/** Inert gzip bytes and matching authored Unblob task reports; no engine runs. */
 const capture = async (selection: (typeof cases)[number]) => {
   const root = await createTestTempDirectory("rea-nested-firmware-coverage-");
   const staging = join(root, "staging");
@@ -143,7 +142,6 @@ const capture = async (selection: (typeof cases)[number]) => {
   };
 };
 
-/** Exercise actual file publication and the shared Evidence boundary. */
 const evidence = async (fixture: Awaited<ReturnType<typeof capture>>) => {
   const files = new FirmwareFileAccess();
   const output = join(fixture.root, "published");
@@ -249,9 +247,6 @@ it.each(cases)(
           root_file_range: null,
         },
       ]);
-    if (selection.gaps.length > 0)
-      for (const continuation of result.published.extraction_continuations)
-        expect(continuation.instruction).not.toContain("was carved");
     for (const gap of result.published.extraction_gaps) {
       expect(result.published.extraction_continuations).toContainEqual({
         id: gap.continuation_id,

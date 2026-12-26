@@ -6,7 +6,6 @@ import { toolContractMetadata, toolEffects } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import type { ToolContract } from "../toolContractTypes.js";
 
-/** Derived script artifacts from optional upstream recovery adapters. */
 export const JAVASCRIPT_RECOVERY_TOOL_CONTRACTS = [
   {
     name: "recover_javascript_sources",

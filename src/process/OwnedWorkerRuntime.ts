@@ -25,20 +25,15 @@ export interface OwnedWorkerRuntimeOptions {
   readonly launcher?: typeof spawnOwnedProviderProcess;
   readonly supervisorOptions?: ProviderProcessSupervisorOptions &
     ProviderProcessOutputTokenOptions;
-  /** Report request-stream failure at the lifecycle owner observation point. */
   readonly onInputFailure?: (cause: Error) => void;
-  /** Let a higher-level owner release its dependent resources before this root. */
   readonly retryCleanup?: () => Promise<void>;
-  /** Host that retries this runtime. Omitted runtimes share the process registry. */
   readonly cleanupRegistry?: WorkerCleanupRegistry;
 }
 
-/** A resource owner that can retry its own retained cleanup. */
 export interface RetainedWorkerCleanup {
   retryRetainedCleanup(): Promise<void>;
 }
 
-/** Retained worker resources one host retries before admitting another child. */
 export class WorkerCleanupRegistry {
   readonly #pending = new Set<RetainedWorkerCleanup>();
 
@@ -73,7 +68,6 @@ export class WorkerCleanupRegistry {
   }
 }
 
-/** Runtimes that were not given a host registry. */
 export const processWorkerCleanup = new WorkerCleanupRegistry();
 
 export class OwnedWorkerRuntimeCleanupError extends Error {
@@ -100,10 +94,6 @@ export class OwnedWorkerRuntimeCleanupError extends Error {
   }
 }
 
-/**
- * A root's cleanup attribution is stable even after this runtime is reused.
- * Errors read its release when asked; release is never pushed to them.
- */
 class OwnedWorkerRuntimeCleanupEpoch implements AnalysisCleanupReleaseClaim {
   #released = false;
   #runId: string | undefined;
@@ -129,13 +119,11 @@ class OwnedWorkerRuntimeCleanupEpoch implements AnalysisCleanupReleaseClaim {
   }
 }
 
-/** A runtime without a retained root has nothing left to release. */
 const releasedCleanupOwner = {
   cleanupResources: [],
   cleanupReleased: true,
 } as const satisfies AnalysisCleanupReleaseClaim & AnalysisCleanupResourceOwner;
 
-/** Attribute an error to the root epoch whose release completes its cleanup. */
 const bindCleanupOwner = (
   error: AnalysisError,
   epoch: OwnedWorkerRuntimeCleanupEpoch | undefined,
@@ -145,7 +133,6 @@ const bindCleanupOwner = (
   error.bindCleanupReleaseClaim(owner);
 };
 
-/** Own the private root and process lifecycle shared by sequential workers. */
 export class OwnedWorkerRuntime {
   readonly #registry: WorkerCleanupRegistry;
 
@@ -177,7 +164,6 @@ export class OwnedWorkerRuntime {
     return this.#root?.path;
   }
 
-  /** Exposes the exact supervisor so consumers retain their protocol policy. */
   get supervisor(): ProviderProcessSupervisor | undefined {
     return this.#supervisor;
   }
@@ -192,50 +178,38 @@ export class OwnedWorkerRuntime {
     return resources.length === 0 ? [] : resources;
   }
 
-  /** Whether this exact owner still retains an unconfirmed resource release. */
   get hasPendingCleanup(): boolean {
     return this.#registry.has(this);
   }
 
-  /** First error observed on the current child's request stream, if any. */
   get inputFailure(): Error | undefined {
     return this.#inputFailure;
   }
 
-  /** Failure observed at the current launcher call, without reclassifying its cause. */
   get launchFailure(): { readonly cause: unknown } | undefined {
     return this.#launchFailure;
   }
 
-  /** Keep a returned typed cleanup error live until this exact owner releases. */
   bindCleanupFailure(error: AnalysisError): void {
     bindCleanupOwner(error, this.#cleanupEpoch);
   }
 
-  /** Mark this still-owned runtime for retry before any consumer starts a child. */
   retainForCleanup(): void {
     this.#registry.add(this);
   }
 
-  /** Retry every retained runtime in this host's registry. */
   retryCohort(): Promise<void> {
     return this.#registry.retry();
   }
 
-  /** Called by the owning registry. Not a process-wide sweep. */
   retryRetainedCleanup(): Promise<void> {
     return this.#retryPending();
   }
 
-  /** Retry runtimes left on the process registry by owners that named no host. */
   static async retryPending(except?: OwnedWorkerRuntime): Promise<void> {
     await processWorkerCleanup.retry(except);
   }
 
-  /**
-   * Acquire one child and let the protocol owner complete its own handshake.
-   * Close waits for this entire callback, including a late handshake.
-   */
   start(
     spawnOptions: Omit<OwnedProviderProcessSpawnOptions, "cwd">,
     initialize?: (supervisor: ProviderProcessSupervisor) => Promise<void>,
@@ -277,7 +251,6 @@ export class OwnedWorkerRuntime {
     return acquisition;
   }
 
-  /** Attach protocol stdout while ensuring it is detached before process stop. */
   onStdout(listener: (chunk: Buffer | string) => void): void {
     const stream = this.#supervisor?.launch.process.stdout;
     if (stream === null || stream === undefined)
@@ -288,8 +261,12 @@ export class OwnedWorkerRuntime {
 
   stop(): Promise<ProviderProcessStopResult> {
     if (this.#stopAttempt !== undefined) return this.#stopAttempt;
-    const attempt = this.#stop();
-    this.#stopAttempt = attempt;
+    const attempt = beginCleanup<ProviderProcessStopResult>(
+      (pending) => {
+        this.#stopAttempt = pending;
+      },
+      () => this.#stop(),
+    );
     void attempt
       .finally(() => {
         if (this.#stopAttempt === attempt) this.#stopAttempt = undefined;
@@ -298,7 +275,6 @@ export class OwnedWorkerRuntime {
     return attempt;
   }
 
-  /** Stop the exact child before releasing its root; every failure is retryable. */
   close(): Promise<void> {
     this.#terminalCloseRequested = true;
     this.#closing = true;
@@ -308,8 +284,12 @@ export class OwnedWorkerRuntime {
 
   #ensureCloseAttempt(): Promise<void> {
     if (this.#closeAttempt !== undefined) return this.#closeAttempt;
-    const attempt = this.#close();
-    this.#closeAttempt = attempt;
+    const attempt = beginCleanup<void>(
+      (pending) => {
+        this.#closeAttempt = pending;
+      },
+      () => this.#close(),
+    );
     void attempt
       .finally(() => {
         if (this.#closeAttempt === attempt) this.#closeAttempt = undefined;
@@ -397,8 +377,6 @@ export class OwnedWorkerRuntime {
       },
       this.options.supervisorOptions,
     );
-    // A close may have begun while spawn was pending. Adopt the process first;
-    // close waits for this acquisition and then stops the exact adopted owner.
     if (this.#closing) throw new ProcessAdmissionError("runtime_closing");
     await initialize?.(this.#supervisor);
     if (this.#closing) throw new ProcessAdmissionError("runtime_closing");
@@ -507,4 +485,20 @@ export class OwnedWorkerRuntime {
       },
     );
   }
+}
+
+/** Publish before callbacks can reenter, but capture acquisition before start registers its own promise. */
+function beginCleanup<T>(
+  publish: (pending: Promise<T>) => void,
+  run: () => Promise<T>,
+): Promise<T> {
+  let begin!: () => void;
+  const pending = new Promise<T>((resolve, reject) => {
+    begin = () => {
+      void run().then(resolve, reject);
+    };
+  });
+  publish(pending);
+  begin();
+  return pending;
 }

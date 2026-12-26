@@ -15,13 +15,11 @@ import {
 } from "../../domain/native/kernelModule.js";
 import { elfReadBudgetLimit } from "../../domain/native/elfReadBudgets.js";
 import { KERNEL_MODULE_PROVIDER } from "../../domain/investigationProviders.js";
-import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import { parseKernelModuleFromHandle } from "./KernelModuleParser.js";
 
 const OPERATION = "inspect_kernel_module";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class KernelModuleProvider implements KernelModulePort {
   readonly identity = KERNEL_MODULE_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -67,15 +65,13 @@ const kernelModuleFailure = (
       description: "kernel module",
       fallbackMessage: "Kernel module inspection failed.",
       recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure);
+        const structure = nativeStructureConstraint(OPERATION, failure);
+        if (structure !== undefined) return structure;
         if (
           origin === "owned-or-classified" &&
           failure instanceof ArtifactReaderFailure &&
           failure.reason === "limit"
         ) {
-          // Caller-selected read and entry budgets name the bound to raise; a
-          // memory limit keeps only a ceiling its reader named.
           const textBudget = failure.boundary === "memory";
           return new AnalysisResourceConstraintError(
             OPERATION,

@@ -5,7 +5,6 @@ import { phaseGate } from "../../support/lifecycleHarness.js";
 
 import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 
-/** Keep real SDK objects recoverable even when a red ownership assertion fails. */
 const createSdkFixture = () => {
   const mcp = createTestMcp();
   const clientClose = Client.prototype.close;
@@ -62,8 +61,6 @@ it("joins an accepted late handshake and refuses to publish it after shutdown", 
     closing = fixture.mcp.close().then(() => {
       closeSettled = true;
     });
-    // The producer is held, so a shutdown with no pending acquisition would
-    // already settle through these promise continuations.
     await Promise.resolve();
     await Promise.resolve();
     expect(closeSettled).toBe(false);

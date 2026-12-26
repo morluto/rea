@@ -25,7 +25,6 @@ import {
   parseProviderJsonReport,
 } from "../ProviderOperationExecution.js";
 
-/** List local file pages exposed by the explicitly selected endpoint. */
 export const listElectronTargets = async (
   provider: ElectronObservationPort | undefined,
   input: ListElectronTargetsInput,
@@ -56,7 +55,6 @@ export const listElectronTargets = async (
   );
 };
 
-/** Inspect one local file page from the explicitly selected endpoint. */
 export const inspectElectronPage = async (
   provider: ElectronObservationPort | undefined,
   input: InspectElectronPageInput,
@@ -129,7 +127,6 @@ export const inspectElectronPage = async (
   );
 };
 
-/** Retained facts must describe the page and window the caller selected. */
 const pageSelectionFailure = (
   input: InspectElectronPageInput,
   report: ElectronPageInspection,

@@ -241,9 +241,7 @@ it("clears returned inspection and shutdown cleanup status only after socket rel
   });
   const result = await provider.inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -375,6 +373,9 @@ it.each(["upgrade rejection", "last waiter cancellation"] as const)(
     ] as const;
     const limits = { commandTimeoutMs: 5_000, handshakeTimeoutMs: 5_000 };
     const url = `ws://127.0.0.1:${String(address.port)}/devtools/browser/cold`;
+    callers[0].controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const pending = callers.map(({ controller, operation }) =>
       owner.acquireBrowserSocket(
         url,
@@ -451,7 +452,6 @@ it.each(["upgrade rejection", "last waiter cancellation"] as const)(
     await owner.retryPending();
     for (const failure of failures)
       expect(failure.cleanupIncomplete).toBe(false);
-    // Let the runner observe any abandoned rejection on the failed-close path.
     await new Promise<void>((resolve) => setImmediate(resolve));
   },
 );

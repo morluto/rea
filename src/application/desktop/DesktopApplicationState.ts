@@ -69,6 +69,7 @@ import {
   type RetainedContent,
 } from "./DesktopRetainedContent.js";
 import {
+  hasStatePath,
   indexState,
   observedFileAt,
   pathVersions,
@@ -84,14 +85,7 @@ import { isRecord } from "../../kernel/isRecord.js";
 
 const OPERATION = "inspect_desktop_application_state";
 
-/**
- * Readers for formats that need a tool or worker, supplied by composition. Each
- * database is staged with its retained log in a private directory the caller removes.
- * Expected format/read failures return an error result. Cancellation throws a typed
- * AnalysisCancelledError or ArtifactReaderFailure; cleanup failures retain their owner.
- */
 export interface DesktopStateReaders {
-  /** Command owner for staged inputs whose descriptor or directory cleanup failed. */
   readonly resources?: ArtifactResourceScope;
   readonly sqlite: (
     database: string,
@@ -118,7 +112,6 @@ interface AdmittedDesktopCapture {
   readonly capture: DesktopApplicationCapture;
 }
 
-/** Admit `capture.json` only as complete desktop capture Evidence. */
 export const readDesktopCapture = async (
   folder: string,
   signal: AbortSignal | undefined,
@@ -140,8 +133,6 @@ export const readDesktopCapture = async (
         );
       }
       const evidence = safeParseEvidence(loaded.value);
-      // A capture from another format revision is refused with the recreate
-      // guidance, not reported as some other kind of file.
       if (!evidence.ok && isUnsupportedEvidenceFormat(evidence.error))
         throw unsupportedEvidenceFormatError(evidence.error);
       if (
@@ -180,7 +171,6 @@ export const readDesktopCapture = async (
     const primary = outcome.ok
       ? cancelledBy(
           OPERATION,
-          // A completed outcome reaches here only after the caller aborted.
           carriedReason(signal?.reason),
         ).retainPartialObservation(outcome.value.evidence)
       : desktopOperationFailure(
@@ -231,10 +221,6 @@ const dconfGroups = (text: string, names: ReadonlySet<string>) => {
   return { groups: application, other_groups: others };
 };
 
-/**
- * Run a reader on verified bytes written to a private directory. A failed
- * removal keeps the directory's owner and is reported with the read's outcome.
- */
 const withStaged = async <Value>(
   files: readonly { readonly name: string; readonly bytes: Uint8Array }[],
   read: (paths: readonly string[]) => Promise<Value>,
@@ -267,8 +253,6 @@ const withStaged = async <Value>(
     root: {
       path: root.path,
       close: async () => {
-        // Descriptor retirement precedes removal. Keep this dependency with the
-        // staged owner so a command close retries both, in the same order.
         for (const lease of leases ?? []) await lease.release();
         await root.close();
       },
@@ -304,18 +288,12 @@ const dconfViewFailure = (
   stderr: dump.stderr,
 });
 
-/** One retained version's verified document, a gzip file's decompressed, with its format already detected. */
 interface ReadInput {
   readonly path: string;
   readonly bytes: Uint8Array;
   readonly version: Version;
 }
 
-/**
- * A sidecar's verified bytes to stage beside the database, or why the
- * database cannot be read: reading it without a sidecar it had could hide or
- * misstate committed rows.
- */
 const sidecarBytes = async (
   { path, version }: Pick<ReadInput, "path" | "version">,
   sidecar: (typeof SQLITE_SIDECARS)[number],
@@ -352,7 +330,6 @@ const sqliteView = async (
     return failed(
       "the capture did not confirm the database's retained version at this checkpoint",
     );
-  // The SQLite reader accepts an inactive rollback journal and refuses a hot one.
   const staged = [{ name: "state.db", bytes: input.bytes }];
   for (const sidecar of SQLITE_SIDECARS) {
     const bytes = await sidecarBytes(input, sidecar, context);
@@ -393,11 +370,9 @@ const dconfView = async (
     context.readers.resources,
   );
 
-/** A reader's result as a version's view or view_error. */
 const outcomeOf = (read: Result<JsonValue, string>): ViewOutcome =>
   read.ok ? { view: read.value, error: null } : failed(read.error);
 
-/** Read one retained version into JSON for its own format. */
 const viewOf = async (
   input: ReadInput,
   context: ViewContext,
@@ -422,14 +397,14 @@ const viewOf = async (
   }
 };
 
-const EMPTY_CHANGE = {
+const UNENUMERATED_CHANGE = {
   added: [],
   removed: [],
   changed: [],
   added_count: 0,
   removed_count: 0,
   changed_count: 0,
-  complete: true,
+  complete: false,
 };
 
 const changeBetween = (before: Version, after: Version): Change => {
@@ -439,19 +414,21 @@ const changeBetween = (before: Version, after: Version): Change => {
     from: before.checkpoint,
     to: after.checkpoint,
   };
-  if (!before.present) return { ...ends, kind: "created", ...EMPTY_CHANGE };
-  if (!after.present) return { ...ends, kind: "deleted", ...EMPTY_CHANGE };
+  if (!before.present)
+    return { ...ends, kind: "created", ...UNENUMERATED_CHANGE };
+  if (!after.present)
+    return { ...ends, kind: "deleted", ...UNENUMERATED_CHANGE };
   if (
     before.view_error !== null ||
     after.view_error !== null ||
     before.format === null ||
     after.format === null
   )
-    return { ...ends, kind: "unreadable", ...EMPTY_CHANGE };
+    return { ...ends, kind: "unreadable", ...UNENUMERATED_CHANGE };
   if (before.format !== after.format)
-    return { ...ends, kind: "format", ...EMPTY_CHANGE };
+    return { ...ends, kind: "format", ...UNENUMERATED_CHANGE };
   if (before.format === "binary")
-    return { ...ends, kind: "content", ...EMPTY_CHANGE };
+    return { ...ends, kind: "content", ...UNENUMERATED_CHANGE };
   const difference = diffStateViews(before.format, before.view, after.view);
   return {
     ...ends,
@@ -504,7 +481,6 @@ const hasDconfGroups = (version: Version): boolean => {
   );
 };
 
-/** Read every version of one path and derive its role and changes. */
 const describePath = async (
   capture: DesktopApplicationCapture,
   path: string,
@@ -545,6 +521,7 @@ const stateLimitations = (policy: DesktopViewPolicy) => [
   "Roles are inferred from state directories, open files, window titles, selected paths and dconf key names; a path can be misattributed.",
   "Views cover retained content only; a file that existed before the capture but outside the content roots has no starting view.",
   `SQLite views list at most ${String(policy.sqlite_rows)} rows of ${String(policy.sqlite_tables)} ordinary tables, text views ${String(policy.text_lines)} lines and XML views ${String(policy.xml_nodes)} nodes; changes between truncated views, or views with an unread table, are marked incomplete. Increase the corresponding --view-policy budget and retry the same capture; no restart is needed.`,
+  "Created, deleted, unreadable, format-change and binary changes do not enumerate added, removed or changed entries; they are marked incomplete, and their zero counts mean none were enumerated, not that nothing changed.",
   `Each projected SQLite table view is bounded at sqlite_view_bytes=${String(policy.sqlite_view_bytes)} UTF-8 JSON bytes. A refused table keeps its error; other tables remain readable. Raise sqlite_view_bytes in --view-policy on the next call for that refusal. The separate SQLite worker reply and value/record limits may refuse earlier and are not raised by view policy.`,
   `JSON and key file views read files of at most ${String(policy.parsed_bytes)} bytes and JSON nested at most ${String(policy.json_depth)} levels; only numbers JavaScript holds exactly are admitted. Increase parsed_bytes or json_depth in --view-policy for a budget refusal; byte budgets do not change numeric exactness or Evidence nesting.`,
   "dconf views keep only groups whose path names the application.",
@@ -552,7 +529,27 @@ const stateLimitations = (policy: DesktopViewPolicy) => [
   `A gzip file's view is its document's, read only when it is at most ${String(policy.zip_entry_bytes)} bytes and at most ${String(policy.zip_ratio)} times the file's size; a database inside one is not read, nor a gzip file inside an archive.`,
 ];
 
-/** Read a capture folder into the application's state view. */
+const selectedStatePaths = (
+  index: StateIndex,
+  paths: readonly string[],
+): readonly string[] => {
+  const selected = new Set<string>();
+  for (const path of paths) {
+    if (!hasStatePath(index, path))
+      throw new AnalysisInputError(
+        OPERATION,
+        {
+          userMessage: `Captured path ${JSON.stringify(path)} was not found.`,
+          remediationAction:
+            "Use an exact path from this capture's state view; no current filesystem path is substituted.",
+        },
+        [{ path: ["paths"], reason: "invalid_value" }],
+      );
+    selected.add(path);
+  }
+  return [...selected].sort();
+};
+
 const inspectState = async (
   source: string | AdmittedDesktopCapture,
   readers: DesktopStateReaders,
@@ -567,26 +564,11 @@ const inspectState = async (
   if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
   const names = applicationNames(capture);
   const facts = roleFacts(capture);
-  const index = indexState(capture);
-  const candidates = statePaths(index);
-  let selectedSet: Set<string> | undefined;
-  if (options.paths !== undefined) {
-    const candidateSet = new Set(candidates);
-    selectedSet = new Set<string>();
-    for (const selected of options.paths) {
-      if (!candidateSet.has(selected))
-        throw new AnalysisInputError(
-          OPERATION,
-          {
-            userMessage: `Captured path ${JSON.stringify(selected)} was not found.`,
-            remediationAction:
-              "Use an exact path from this capture's state view; no current filesystem path is substituted.",
-          },
-          [{ path: ["paths"], reason: "invalid_value" }],
-        );
-      selectedSet.add(selected);
-    }
-  }
+  const index = indexState(capture, options.paths);
+  const candidates =
+    options.paths === undefined
+      ? statePaths(index)
+      : selectedStatePaths(index, options.paths);
   const paths = await withRetainedContent(
     folder,
     async (content) => {
@@ -600,8 +582,7 @@ const inspectState = async (
       };
       const described: DesktopStatePath[] = [];
       for (const path of candidates)
-        if (selectedSet === undefined || selectedSet.has(path))
-          described.push(await describePath(capture, path, facts, context));
+        described.push(await describePath(capture, path, facts, context));
       return described;
     },
     policy.file_bytes,
@@ -649,11 +630,9 @@ const inspectState = async (
 
 export interface DesktopStateViewOptions {
   readonly viewPolicy?: DesktopViewPolicyInput | undefined;
-  /** Exact original captured paths; omission examines every retained path. */
   readonly paths?: readonly string[] | undefined;
 }
 
-/** Inspect one capture folder, returning its state view Evidence or a failure. */
 export const inspectDesktopApplicationState = async (
   source: string | AdmittedDesktopCapture,
   readers: DesktopStateReaders,

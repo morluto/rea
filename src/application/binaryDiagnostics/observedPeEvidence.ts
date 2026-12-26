@@ -9,7 +9,6 @@ import {
   type FileInspectionReport,
 } from "../observedFileEvidence.js";
 
-/** Bind a PE observation to the architecture supported by its machine and optional header. */
 export const observedPeEvidence = (
   report: FileInspectionReport & {
     readonly machine: number;

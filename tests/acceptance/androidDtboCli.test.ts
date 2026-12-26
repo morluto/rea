@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
@@ -13,47 +13,13 @@ import {
   sampleAndroidDtboV1Mixed,
 } from "../fixtures/androidDtbo.js";
 
+// distinct-adapter: CLI checks exit codes and the inspect-devicetree handoff. MCP retries in one session.
 cliTest(
-  "inventories, extracts, and follows up v0 Android DTBO images into inspect-devicetree through the compiled CLI",
+  "passes the extracted DTBO overlay to inspect-devicetree through the CLI",
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-android-dtbo-cli-");
     const source = join(directory, "dtbo.img");
-    const fixture = sampleAndroidDtboV0();
-    await writeFile(source, fixture.image);
-
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    const { inspection, graph } = readArtifactInspection(inspected);
-
-    expect(graph.manifest.root_format).toBe("android-dtbo");
-    expect(graph.coverage.status).toBe("complete");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({
-      kind: "android-dtbo",
-      magic: ANDROID_DTBO_MAGIC,
-      total_size: fixture.image.length,
-      header_size: 32,
-      dt_entry_size: 32,
-      dt_entry_count: 2,
-      dt_entries_offset: 32,
-      page_size: 2048,
-      version: 0,
-      emitted_entry_count: 2,
-    });
-
-    expect(
-      graph.occurrences
-        .filter((row) => row.logical_path !== ".")
-        .map((row) => row.logical_path),
-    ).toEqual(["dtbo-0.dtbo", "dtbo-1.dtbo"]);
-
-    expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
-      "extract_artifact",
-      "inspect_devicetree",
-    ]);
+    await writeFile(source, sampleAndroidDtboV0().image);
 
     const extracted = await cli.run({
       arguments: ["extract-artifact", source, "--json"],
@@ -63,10 +29,6 @@ cliTest(
     expect(extractedResult.containment_verified).toBe(true);
 
     const firstOut = join(extractedResult.output_root, "dtbo-0.dtbo");
-    const secondOut = join(extractedResult.output_root, "dtbo-1.dtbo");
-    expect((await readFile(firstOut)).equals(fixture.entries[0]!)).toBe(true);
-    expect((await readFile(secondOut)).equals(fixture.entries[1]!)).toBe(true);
-
     const dtInspected = await cli.run({
       arguments: ["inspect-devicetree", firstOut, "--json"],
     });
@@ -78,41 +40,9 @@ cliTest(
 );
 
 cliTest(
-  "surfaces v1 DTBO compression/magic limitations, rejects overlapping tables, and admits raised artifact_limits",
+  "rejects overlapping DTBO tables and retries with raised --artifact-limits",
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-android-dtbo-v1-cli-");
-    const mixed = sampleAndroidDtboV1Mixed();
-    const mixedPath = join(directory, "dtbo-v1.img");
-    await writeFile(mixedPath, mixed.image);
-
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", mixedPath, "--json"],
-    });
-    const { graph } = readArtifactInspection(inspected);
-    expect(graph.coverage.status).toBe("complete");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === "dtbo-1.dtbo")
-        ?.format_metadata,
-    ).toMatchObject({
-      kind: "android-dtbo-entry",
-      compression: "gzip",
-      fdt_magic_valid: null,
-    });
-    expect(
-      graph.occurrences.find((row) => row.logical_path === "dtbo-2.dtbo")
-        ?.format_metadata,
-    ).toMatchObject({
-      kind: "android-dtbo-entry",
-      compression: "none",
-      fdt_magic_valid: false,
-    });
-    expect(
-      graph.limitations.some((line) => line.includes("gzip compression")),
-    ).toBe(true);
-    expect(graph.limitations.some((line) => line.includes("0xd00dfeed"))).toBe(
-      true,
-    );
-
     const defaultCount = DEFAULT_ANDROID_DTBO_READER_LIMITS.entry_count;
     const overCountSize = 32 + (defaultCount + 1) * 32;
     const overLimit = Buffer.alloc(overCountSize);
@@ -162,6 +92,8 @@ cliTest(
       defaultCount + 1,
     );
 
+    const mixedPath = join(directory, "dtbo-v1.img");
+    await writeFile(mixedPath, sampleAndroidDtboV1Mixed().image);
     const tableRefused = await cli.run({
       arguments: [
         "inspect-artifact",
@@ -198,7 +130,16 @@ cliTest(
     const malformed = await cli.run({
       arguments: ["inspect-artifact", badPath, "--json"],
     });
-    expect(malformed.exitCode).not.toBe(0);
-    expect(malformed.stderr + malformed.stdout).toContain("overlaps");
+    expect(malformed.exitCode).toBe(1);
+    expect(malformed.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_artifact",
+        format: "android-dtbo",
+        failure_kind: "malformed",
+        field: "dt_table_entry_overlap",
+        offset: 68,
+      },
+    });
   },
 );

@@ -24,6 +24,12 @@ import {
   type ApiContractOperation,
 } from "./apiContract.js";
 import { asRecord } from "../../kernel/isRecord.js";
+import { openApiVersionMatch } from "./openApiIdentity.js";
+
+const FORMAT_DOCUMENT_KIND: Record<ApiContract["format"], string> = {
+  "openapi-json": "JSON",
+  "openapi-yaml": "YAML",
+};
 
 const methods = [
   "get",
@@ -46,7 +52,6 @@ const pathMetadata = new Set([
   "servers",
   "parameters",
 ]);
-// HTTP methods are case-sensitive tokens; additionalOperations preserves that spelling.
 const httpToken = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 
 interface OperationSlot {
@@ -77,7 +82,6 @@ type PathItemResolution =
       readonly sources: readonly PathItemSource[];
     };
 
-/** Own compact declarations and account for repeated path/pointer serialization before allocation. */
 class ContractInventory {
   readonly operations: ApiContract["operations"] = [];
   readonly references: ApiContract["path_item_references"] = [];
@@ -91,7 +95,6 @@ class ContractInventory {
   constructor(readonly artifact: ApiContractArtifact) {}
 
   reserve(bytes: number): Result<void, AnalysisError> {
-    // Includes object/index overhead and repeated escaped Evidence delivery, not just source bytes.
     return this.#retainedBytes.tryCharge(bytes)
       ? ok(undefined)
       : err(
@@ -118,7 +121,6 @@ class ContractInventory {
     pointer: string,
     message: string,
   ): Result<void, AnalysisError> {
-    // Multiple endpoint paths can reach the same malformed declaration.
     const known = this.#diagnosticPointers.get(code);
     if (known?.has(pointer)) return ok(undefined);
     const admitted = this.reserve(1024 + pointer.length * 12);
@@ -232,7 +234,6 @@ class ContractInventory {
         reason,
       });
     }
-    // Conflicts collapse endpoint rows, but diagnostics identify declarations.
     if (object === undefined)
       return this.diagnostic(
         "invalid-operation",
@@ -368,8 +369,6 @@ function* resolvePathItem(
       return ok({ reason: "invalid-target", sources });
     if (!reference.startsWith("#"))
       return ok({ reason: "external-reference", sources });
-    // Charge each hop and its decoded pointer before traversal. This also
-    // bounds repeated expansion when many paths reuse the same chain.
     const admitted = inventory.reserve(256 + reference.length * 24);
     if (!admitted.ok) return admitted;
     const pointer = localPointer(reference);
@@ -498,6 +497,7 @@ function* pathItemFields(
 
 interface ContractReportContext {
   readonly openapi: string;
+  readonly format: ApiContract["format"];
   readonly info: ApiContract["info"];
   readonly pathsState: ApiContract["source_coverage"]["paths_state"];
   examined: number;
@@ -517,7 +517,7 @@ const contractReport = (
     if (reference.state !== "resolved") unresolved++;
   return {
     contract_id: `api_contract_${artifact.sha256}`,
-    format: "openapi-json",
+    format: context.format,
     openapi: context.openapi,
     artifact,
     info: context.info,
@@ -541,7 +541,8 @@ const contractReport = (
       path_entries_examined: context.examined,
       reference_resolution: "same-document-path-items",
       schema_validation: "not-performed",
-      duplicate_json_members: "last-value-wins",
+      duplicate_json_members:
+        context.format === "openapi-yaml" ? "rejected" : "last-value-wins",
     },
     limitations: [
       ...(incomplete
@@ -554,7 +555,9 @@ const contractReport = (
       "Path Item resolution follows same-document JSON Pointer fragments. External, invalid, cyclic, missing or conflicting targets leave adjacent inline operations unknown.",
       "Transport userinfo credentials are excluded from reference URIs. credential_redacted marks the exclusion; an ambiguous credential span leaves the displayed reference unknown. Other reference text is preserved.",
       "This is a structural inventory, not full OpenAPI schema validation. operationId values are preserved without assuming uniqueness; operation_key matches exact method/path spelling, not semantic equivalence across APIs.",
-      "Source JSON members use last-value-wins parsing. Original bytes remain in the caller-selected artifact, identified by SHA-256; this Evidence does not embed the complete source document.",
+      context.format === "openapi-yaml"
+        ? "YAML is composed into the same JSON-compatible shape before this inventory; comments, anchors after alias expansion, tags and document styles are not retained. A repeated mapping key is rejected rather than resolved last-value-wins. Original bytes remain in the caller-selected artifact, identified by SHA-256; this Evidence does not embed the complete source document."
+        : "Source JSON members use last-value-wins parsing. Original bytes remain in the caller-selected artifact, identified by SHA-256; this Evidence does not embed the complete source document.",
     ],
   };
 };
@@ -569,7 +572,6 @@ function* collectPaths(
   for (const path in sourcePaths) {
     if (!Object.hasOwn(sourcePaths, path) || path.startsWith("x-")) continue;
     yield;
-    // Reserve expanded pointer/path strings before escaping or building a row.
     const admitted = inventory.reserve(512 + path.length * 16);
     if (!admitted.ok) return admitted;
     const pointer = `/paths/${escapeJsonPointerToken(path)}`;
@@ -592,31 +594,31 @@ function* collectPaths(
   return ok(undefined);
 }
 
-/** Enumerate offline declarations and same-document Path Items. */
 export function* parseApiContractSteps(
   value: unknown,
   artifact: ApiContractArtifact,
+  sourceFormat: ApiContract["format"] = "openapi-json",
 ): Generator<void, Result<ApiContract, AnalysisError>> {
   const root = asRecord(value);
+  const documentKind = FORMAT_DOCUMENT_KIND[sourceFormat];
   if (root === undefined || typeof root.openapi !== "string")
     return err(
       new AnalysisInputError(API_CONTRACT_OPERATION, undefined, [
         {
           path: ["path"],
           reason: "invalid_format",
-          message:
-            "Expected an OpenAPI JSON object with an openapi version string.",
+          message: `Expected an OpenAPI ${documentKind} document with an openapi version string.`,
         },
       ]),
     );
-  const version = /^3\.([012])\.(?:0|[1-9][0-9]*)$/u.exec(root.openapi);
+  const version = openApiVersionMatch(root.openapi);
   if (version === null)
     return err(
       unsupportedTarget(
         API_CONTRACT_OPERATION,
         artifact.path,
         "openapi",
-        "Only OpenAPI 3.0, 3.1 and 3.2 JSON documents are supported.",
+        `Only OpenAPI 3.0, 3.1 and 3.2 ${documentKind} documents are supported.`,
       ),
     );
   const inventory = new ContractInventory(artifact);
@@ -633,6 +635,7 @@ export function* parseApiContractSteps(
         : "absent";
   const context: ContractReportContext = {
     openapi: root.openapi,
+    format: sourceFormat,
     info: info.value,
     pathsState,
     examined: 0,

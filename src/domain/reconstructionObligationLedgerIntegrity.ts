@@ -14,7 +14,6 @@ import type {
 const isRequiredOpen = ({ required, status }: ReconstructionObligation) =>
   required && status !== "verified";
 
-/** Derive the ledger summary from the obligation facts. */
 export const summarizeReconstructionObligations = (
   obligations: readonly ReconstructionObligation[],
 ): ReconstructionObligationLedger["summary"] => ({
@@ -45,7 +44,6 @@ export const summarizeReconstructionObligations = (
   ),
 });
 
-/** Derive closure status from required obligations and their diagnostic facts. */
 export const reconstructionObligationLedgerStatus = (
   obligations: readonly ReconstructionObligation[],
   limitations: readonly string[],
@@ -115,7 +113,6 @@ export const reconstructionObligationDependencyGraph = (
     )
     .sort(obligationEdgeOrder);
 
-/** Evidence IDs provided by a binding, including its verifier result. */
 export const reconstructionObligationBindingEvidenceIds = (
   binding: ReconstructionObligation["binding"],
 ): string[] =>
@@ -129,7 +126,6 @@ export const reconstructionObligationBindingEvidenceIds = (
           : [binding.verifier.result_evidence_id]),
       ];
 
-/** Evidence attached to facts serialized on an obligation. */
 export const reconstructionObligationEvidenceIds = (
   obligations: readonly ReconstructionObligation[],
 ): string[] =>
@@ -163,7 +159,6 @@ export const hasReconstructionObligationDiagnostic = (
   code: ReconstructionObligation["diagnostics"][number]["code"],
 ): boolean => diagnostics.some((diagnostic) => diagnostic.code === code);
 
-/** Recompute the closure commitment from the fields carried by a ledger. */
 export const reconstructionObligationLedgerClosureDigest = (ledger: {
   readonly status: ReconstructionObligationLedger["status"];
   readonly coverage: ReconstructionObligationLedger["coverage"];
@@ -191,7 +186,6 @@ export const reconstructionObligationLedgerClosureDigest = (ledger: {
     "Reconstruction obligation ledger",
   );
 
-/** Count items per key; an item counts once under each distinct key it has. */
 const countBy = <Value extends string, Item>(
   items: readonly Item[],
   values: readonly Value[],

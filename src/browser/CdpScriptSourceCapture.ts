@@ -1,4 +1,4 @@
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
 import type { CdpConnection } from "./CdpConnection.js";
 import type { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
@@ -9,7 +9,6 @@ import {
   type CdpScriptSourceBudget,
 } from "./CdpScriptSourceBudget.js";
 
-/** One owner for passive page/Electron source admission and artifact creation. */
 export const capturePassiveCdpScriptSource = async (input: {
   readonly connection: CdpConnection;
   readonly sessionId: string | undefined;
@@ -32,7 +31,7 @@ export const capturePassiveCdpScriptSource = async (input: {
     );
   };
   const throwIfCancelled = () => {
-    if (input.signal?.aborted === true)
+    if (isAborted(input.signal))
       throw cancelledBy(input.operation, input.signal);
   };
   throwIfCancelled();

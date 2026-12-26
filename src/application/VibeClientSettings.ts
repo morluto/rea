@@ -4,7 +4,6 @@ import type { ClientConfigurationFileError } from "./ClientConfigurationFiles.js
 
 export const VIBE_ENABLE_MCP = "VIBE_ENABLE_MCP";
 
-// Pydantic boolean environment parsing treats these case-insensitive values as false.
 const falsyEnvValues = new Set(["0", "false", "f", "n", "no", "off"]);
 
 export const vibeMcpEnvDisabled = (

@@ -76,7 +76,6 @@ it.each([
       tasks: [],
       viewPolicy: { file_bytes: bytes },
     };
-    // Export acquisition stays independent: an unreadable view still ships its seed.
     const plain = await exportDesktopApplication(request, readers);
     if (plain instanceof Error) throw plain;
     expect(plain.parameters).toMatchObject({
@@ -87,8 +86,6 @@ it.each([
       before === HOME ? "/home/user" : before,
     );
 
-    // Run the actual emitted module's helpers without importing the app framework
-    // or defining/launching the computer app class.
     const driver = join(scratch, "read.py");
     await writeFile(
       driver,

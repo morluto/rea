@@ -1,12 +1,8 @@
-/** Ordered, nonoverlapping UTF-16 spans in a decoded JSON string. */
 export interface JsonStringSpan {
   readonly start: number;
   readonly end: number;
 }
 
-/** Map parsed string facts back to their original, validated JSON spelling.
- * `encoded` excludes the quotes; callers own JSON decoding and span validity.
- */
 export function* jsonStringSourceSpans(
   encoded: string,
   offset: number,

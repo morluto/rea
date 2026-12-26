@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import { constants } from "node:buffer";
 import { isAbortWithReason } from "../process/SignalAbort.js";
@@ -7,16 +8,13 @@ import type { FileHandle } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { getHeapStatistics } from "node:v8";
 
+import { asStream, flushable, getManyValues, none } from "stream-chain";
 import {
-  asStream,
-  flushable,
-  getFunctionList,
-  isFlushable,
-  isFunctionList,
-  none,
-} from "stream-chain";
-import fun from "stream-chain/fun.js";
-import parser from "stream-json/parser.js";
+  jsonParser,
+  type Token,
+  type TokenConsumer,
+  type TokenSource,
+} from "stream-json/parser.js";
 import streamValues from "stream-json/streamers/stream-values.js";
 import streamArray from "stream-json/streamers/stream-array.js";
 
@@ -43,7 +41,7 @@ import {
   measuredHeapConstraint,
 } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
-import { hostRangeErrorKind } from "../domain/parseFailure.js";
+import { hostCapacityFacts } from "../domain/parseFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 
 type JsonInputFileFailure =
@@ -51,11 +49,8 @@ type JsonInputFileFailure =
   | AnalysisResourceConstraintError;
 const READ_CHUNK_BYTES = 64 * 1024;
 const PACKED_TOKEN_PART_CODE_UNITS = 64 * 1024;
-// Retain native-parser speed for modest inputs while bounding its extra copies.
-// This selects an implementation; larger files remain accepted through streaming.
 const NATIVE_PARSE_READ_BUDGET = 8 * 1024 * 1024;
 
-/** Physical descriptor failure remains primary if cancellation arrives afterward. */
 export class JsonInputPhysicalReadFailure extends Error {
   readonly _tag = "JsonInputPhysicalReadFailure";
   readonly physicalCause: unknown;
@@ -65,7 +60,6 @@ export class JsonInputPhysicalReadFailure extends Error {
   }
 }
 
-/** Explicit cancellation fact; the caller's value is opaque and retained as data. */
 export class JsonInputCancellationFailure extends Error {
   readonly _tag = "JsonInputCancellationFailure";
   constructor(readonly reason: unknown) {
@@ -133,8 +127,9 @@ const withJsonInputPipeline = async <Value>(
   const cancel = (): void => {
     controller.abort(new JsonInputCancellationFailure(signal.reason));
   };
+  let subscription: Disposable | undefined;
   if (signal.aborted) cancel();
-  else signal.addEventListener("abort", cancel, { once: true });
+  else subscription = addAbortListener(signal, cancel);
   try {
     return await run(controller.signal);
   } catch (cause: unknown) {
@@ -146,11 +141,10 @@ const withJsonInputPipeline = async <Value>(
       throw controller.signal.reason;
     throw cause;
   } finally {
-    signal.removeEventListener("abort", cancel);
+    subscription?.[Symbol.dispose]();
   }
 };
 
-/** Node may combine its owned abort with a cooperative read cancellation. */
 const isOwnedJsonPipelineCancellation = (
   cause: unknown,
   cancellation: JsonInputCancellationFailure,
@@ -176,27 +170,20 @@ const isOwnedJsonPipelineCancellation = (
       if (!Array.isArray(failures)) return false;
       const count = failures.length;
       if (!Number.isSafeInteger(count) || count <= 0) return false;
-      // Cyclic or repeatedly shared aggregate graphs leave ownership unproven.
       seen.add(current);
       for (let index = 0; index < count; index += 1)
         pending.push(failures[index]);
     }
     return owned;
   } catch {
-    // Unreadable aggregate contents do not authorize replacing the failure.
     return false;
   }
 };
 
-/** Heap a whole-file native JSON.parse may need: the assembler's 64x container expansion plus byte and text copies. */
 export const nativeJsonParseRequiredBytes = (
   inputBytes: number,
   snapshot = false,
-): number =>
-  // The assembler estimate reserves up to 128 bytes per two-byte container.
-  // Allow that 64x expansion plus byte/text copies before native JSON.parse,
-  // whose individual container allocations cannot be intercepted.
-  (inputBytes * 72 + READ_CHUNK_BYTES) * (snapshot ? 2 : 1);
+): number => (inputBytes * 72 + READ_CHUNK_BYTES) * (snapshot ? 2 : 1);
 
 type JsonInputHeapSample = Pick<
   ReturnType<typeof getHeapStatistics>,
@@ -208,7 +195,6 @@ export interface JsonInputRuntimeProbes {
   readonly maxStringCodeUnits?: number;
 }
 
-/** Snapshot mode also reserves one projection for cooperative sealing bookkeeping. */
 const nativeParseFits = (
   inputBytes: number,
   snapshot = false,
@@ -218,7 +204,6 @@ const nativeParseFits = (
   nativeJsonParseRequiredBytes(inputBytes, snapshot) <=
     readHeap().total_available_size;
 
-/** One selected root member; repeated keys begin again with last-value semantics. */
 export interface JsonObjectMemberReader {
   readonly mode: "value" | "array";
   readonly begin: () => void;
@@ -226,13 +211,13 @@ export interface JsonObjectMemberReader {
   readonly reject: (cause: unknown) => void;
 }
 
-/** Scan selected members without retaining skipped subtrees or prior array items. */
 export const readJsonObjectFile = (
   path: string,
   operation: string,
   scans: readonly ReadonlyMap<string, JsonObjectMemberReader>[],
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
+  options: JsonObjectFileReadOptions = {},
 ): Promise<Result<void, JsonInputFileFailure>> =>
   withJsonInputFile(
     path,
@@ -281,14 +266,22 @@ export const readJsonObjectFile = (
           }
         return ok(undefined);
       }
-      for (const members of scans) {
+      const combined =
+        options.combineScans === true &&
+        scans.length > 1 &&
+        nativeJsonParseRequiredBytes(stats.size, true) <=
+          getHeapStatistics().total_available_size
+          ? combinedReaders(scans)
+          : undefined;
+      for (const members of combined === undefined ? scans : [combined]) {
         const hash = createHash("sha256");
         let rootObject = false;
         let depth = 0;
         let key: string | undefined;
         let consume:
-          | ((token: parser.Token) => typeof none | Promise<typeof none>)
+          | ((token: Token) => typeof none | Promise<typeof none>)
           | undefined;
+        const pack = packJsonScalars(operation, stats.size, path);
         await withJsonInputPipeline(signal, (pipelineSignal) =>
           pipeline(
             decodedChunks(
@@ -302,56 +295,58 @@ export const readJsonObjectFile = (
               },
               physicalRead,
             ),
-            asStream(
-              fun(
-                jsonTokenizers(operation, stats.size, path),
-                packJsonScalars(operation, stats.size, path),
-                (token: parser.Token): typeof none | Promise<typeof none> => {
-                  const opens =
-                    token.name === "startObject" || token.name === "startArray";
-                  const closes =
-                    token.name === "endObject" || token.name === "endArray";
-                  if (depth === 0) {
-                    rootObject = token.name === "startObject";
-                  } else if (
-                    rootObject &&
-                    depth === 1 &&
-                    token.name === "keyValue"
-                  ) {
-                    key = token.value;
-                  } else if (rootObject && depth === 1 && !closes) {
-                    const member =
-                      key === undefined ? undefined : members.get(key);
-                    consume = undefined;
-                    if (member !== undefined) {
-                      member.begin();
-                      if (
-                        member.mode === "array" &&
-                        token.name !== "startArray"
-                      ) {
-                        member.reject(
-                          new TypeError(`JSON member ${key} must be an array`),
-                        );
-                      } else {
-                        consume = memberConsumer(
-                          member,
-                          operation,
-                          stats.size,
-                          path,
-                        );
-                      }
+            selectedJsonTokenStream(
+              operation,
+              stats.size,
+              path,
+              signal,
+              (fragment): typeof none | Promise<typeof none> => {
+                const token = pack(fragment);
+                if (token === none) return none;
+                const opens =
+                  token.name === "startObject" || token.name === "startArray";
+                const closes =
+                  token.name === "endObject" || token.name === "endArray";
+                if (depth === 0) {
+                  rootObject = token.name === "startObject";
+                } else if (
+                  rootObject &&
+                  depth === 1 &&
+                  token.name === "keyValue"
+                ) {
+                  key = token.value;
+                } else if (rootObject && depth === 1 && !closes) {
+                  const member =
+                    key === undefined ? undefined : members.get(key);
+                  consume = undefined;
+                  if (member !== undefined) {
+                    member.begin();
+                    if (
+                      member.mode === "array" &&
+                      token.name !== "startArray"
+                    ) {
+                      member.reject(
+                        new TypeError(`JSON member ${key} must be an array`),
+                      );
+                    } else {
+                      consume = memberConsumer(
+                        member,
+                        operation,
+                        stats.size,
+                        path,
+                      );
                     }
-                    key = undefined;
                   }
-                  const selected = consume;
-                  if (opens) depth += 1;
-                  if (closes) depth -= 1;
-                  if (rootObject && depth === 1 && token.name !== "keyValue")
-                    consume = undefined;
-                  if (selected === undefined) return none;
-                  return selected(token);
-                },
-              ),
+                  key = undefined;
+                }
+                const selected = consume;
+                if (opens) depth += 1;
+                if (closes) depth -= 1;
+                if (rootObject && depth === 1 && token.name !== "keyValue")
+                  consume = undefined;
+                if (selected === undefined) return none;
+                return selected(token);
+              },
             ),
             pipelineSignal === undefined ? {} : { signal: pipelineSignal },
           ),
@@ -365,6 +360,23 @@ export const readJsonObjectFile = (
           throw new RegularFileChangedError(path);
         previousDigest = digest;
       }
+      if (combined !== undefined) {
+        const verification = createHash("sha256");
+        for await (const _ of decodedChunks(
+          handle,
+          stats.size,
+          path,
+          operation,
+          signal,
+          (bytes) => {
+            verification.update(bytes);
+          },
+          physicalRead,
+        )) {
+        }
+        if (verification.digest("hex") !== previousDigest)
+          throw new RegularFileChangedError(path);
+      }
       return ok(undefined);
     },
     {
@@ -373,6 +385,22 @@ export const readJsonObjectFile = (
     },
   );
 
+export interface JsonObjectFileReadOptions {
+  readonly combineScans?: boolean;
+}
+
+const combinedReaders = (
+  scans: readonly ReadonlyMap<string, JsonObjectMemberReader>[],
+): ReadonlyMap<string, JsonObjectMemberReader> | undefined => {
+  const combined = new Map<string, JsonObjectMemberReader>();
+  for (const scan of scans)
+    for (const [key, reader] of scan) {
+      if (combined.has(key)) return undefined;
+      combined.set(key, reader);
+    }
+  return combined;
+};
+
 const memberConsumer = (
   member: JsonObjectMemberReader,
   operation: string,
@@ -380,40 +408,31 @@ const memberConsumer = (
   path: string,
 ) => {
   let admit = admitJsonAssembly(operation, size, path);
-  const streamer: parser.TokenConsumer<{ readonly value: unknown }> =
+  const streamer: TokenConsumer<{ readonly value: unknown }> =
     member.mode === "array" ? streamArray() : streamValues();
-  const consume = fun(
-    (token: parser.Token) => admit(token),
-    streamer,
-    (row: unknown): typeof none | Promise<typeof none> => {
-      if (typeof row !== "object" || row === null || !("value" in row))
-        throw new Error("Unexpected JSON member parser result");
-      // The preceding array item has left the assembler; retain only what the
-      // consumer owns and use live headroom when admitting the next item.
-      admit = admitJsonAssembly(operation, size, path);
-      try {
-        const accepted = member.accept(row.value);
-        if (accepted instanceof Promise)
-          return accepted.then(
-            () => none,
-            (cause: unknown) => {
-              member.reject(cause);
-              return none;
-            },
-          );
-      } catch (cause: unknown) {
-        member.reject(cause);
-      }
-      return none;
-    },
-  );
-  return (token: parser.Token): typeof none | Promise<typeof none> => {
-    const consumed = consume(token);
-    return consumed instanceof Promise ? consumed.then(() => none) : none;
+  return (token: Token): typeof none | Promise<typeof none> => {
+    const row = streamer(admit(token));
+    if (row === none) return none;
+    if (typeof row !== "object" || row === null || !("value" in row))
+      throw new Error("Unexpected JSON member parser result");
+    admit = admitJsonAssembly(operation, size, path);
+    try {
+      const accepted = member.accept(row.value);
+      if (accepted instanceof Promise)
+        return accepted.then(
+          () => none,
+          (cause: unknown) => {
+            member.reject(cause);
+            return none;
+          },
+        );
+    } catch (cause: unknown) {
+      member.reject(cause);
+    }
+    return none;
   };
 };
 
-/** Parse strict UTF-8 JSON without requiring a whole-document string. */
 export const readJsonInputFile = (
   path: string,
   operation: string,
@@ -445,6 +464,19 @@ export const readJsonInputFile = (
         return native.ok && snapshot
           ? await sealOwnedJsonInput(native.value, operation, signal)
           : native;
+      const tokenize = createDecodedJsonTokenizer();
+      const pack = packJsonScalars(operation, stats.size, path, {
+        readHeap,
+        maxStringCodeUnits,
+      });
+      const admit = admitJsonAssembly(
+        operation,
+        stats.size,
+        path,
+        snapshot ? 2 : 1,
+        readHeap,
+      );
+      const assemble = streamValues();
       await withJsonInputPipeline(signal, (pipelineSignal) =>
         pipeline(
           decodedChunks(
@@ -456,24 +488,20 @@ export const readJsonInputFile = (
             undefined,
             physicalRead,
           ),
-          // Fuse synchronous token stages so only file chunks cross the async
-          // stream boundary. Admission still precedes scalar/value assembly.
           asStream(
-            fun(
-              jsonTokenizers(operation, stats.size, path),
-              packJsonScalars(operation, stats.size, path, {
-                readHeap,
-                maxStringCodeUnits,
-              }),
-              admitJsonAssembly(
+            flushable((chunk: string | typeof none): typeof none => {
+              const batch = classifyJsonTokens(
+                () => tokenize(chunk),
                 operation,
                 stats.size,
                 path,
-                snapshot ? 2 : 1,
-                readHeap,
-              ),
-              streamValues(),
-              (row: unknown): typeof none => {
+              );
+              if (batch === none) return none;
+              for (const fragment of getManyValues(batch)) {
+                const token = pack(fragment);
+                if (token === none) continue;
+                const row = assemble(admit(token));
+                if (row === none) continue;
                 if (
                   found ||
                   typeof row !== "object" ||
@@ -485,9 +513,9 @@ export const readJsonInputFile = (
                   throw new Error("Unexpected JSON parser result");
                 found = true;
                 value = row.value;
-                return none;
-              },
-            ),
+              }
+              return none;
+            }),
           ),
           pipelineSignal === undefined ? {} : { signal: pipelineSignal },
         ),
@@ -505,39 +533,63 @@ export const readJsonInputFile = (
   );
 };
 
-/** Keep parser failures inside the tokenizer while retaining synchronous stage fusion. */
-const jsonTokenizers = (
+const JSON_TOKENIZER_OPTIONS = {
+  jsonStreaming: false,
+  streamValues: false,
+  packKeys: false,
+  packStrings: false,
+  packNumbers: false,
+};
+
+const createDecodedJsonTokenizer = () =>
+  jsonParser(JSON_TOKENIZER_OPTIONS) as (
+    chunk: string | typeof none,
+  ) => ReturnType<TokenSource>;
+
+const classifyJsonTokens = <Value>(
+  tokenize: () => Value,
   operation: string,
   size: number,
   path: string,
-): parser.TokenSource => {
-  const tokenizer = parser({
-    jsonStreaming: false,
-    streamValues: false,
-    packKeys: false,
-    packStrings: false,
-    packNumbers: false,
-  });
-  if (!isFunctionList(tokenizer))
-    throw new Error("JSON tokenizer does not expose its processor stages");
-  return fun(
-    ...getFunctionList(tokenizer).map((processor) => {
-      const tokenize = (value: unknown): unknown => {
-        try {
-          return processor(value);
-        } catch (cause: unknown) {
-          const failure = jsonReadFailure(cause, operation, size, path);
-          if (failure !== undefined) throw failure;
-          // The pinned tokenizer reports grammar violations with plain Error;
-          // native runtime failures keep their distinct types and identities.
-          if (cause instanceof Error && cause.constructor === Error)
-            throw invalidJson(operation, cause.message, { cause });
-          throw cause;
+): Value => {
+  try {
+    return tokenize();
+  } catch (cause: unknown) {
+    const failure = jsonReadFailure(cause, operation, size, path);
+    if (failure !== undefined) throw failure;
+    if (cause instanceof Error && cause.constructor === Error)
+      throw invalidJson(operation, cause.message, { cause });
+    throw cause;
+  }
+};
+
+const selectedJsonTokenStream = (
+  operation: string,
+  size: number,
+  path: string,
+  signal: AbortSignal | undefined,
+  consume: (token: Token) => typeof none | Promise<typeof none>,
+) => {
+  const tokenize = createDecodedJsonTokenizer();
+  return asStream(
+    flushable(async (chunk: string | typeof none) => {
+      const tokens = classifyJsonTokens(
+        () => tokenize(chunk),
+        operation,
+        size,
+        path,
+      );
+      if (tokens === none) return none;
+      for (const token of getManyValues(tokens)) {
+        const accepted = consume(token);
+        if (accepted !== none) {
+          await accepted;
+          assertRegularFileActive(signal);
         }
-      };
-      return isFlushable(processor) ? flushable(tokenize) : tokenize;
+      }
+      return none;
     }),
-  ) as parser.TokenSource;
+  );
 };
 
 const jsonReadFailure = (
@@ -551,12 +603,7 @@ const jsonReadFailure = (
     cause instanceof AnalysisResourceConstraintError
   )
     return cause;
-  if (
-    hostRangeErrorKind(cause) === "host-capacity" &&
-    cause instanceof Error &&
-    (cause.message === "Invalid string length" ||
-      ("code" in cause && cause.code === "ERR_STRING_TOO_LONG"))
-  )
+  if (cause instanceof Error && hostCapacityFacts(cause).stringLimit)
     return new AnalysisResourceConstraintError(
       operation,
       "memory",
@@ -598,9 +645,20 @@ const packJsonScalars = (
   let kind: "keyValue" | "stringValue" | "numberValue" | undefined;
   let length = 0;
   let value = "";
-  let parts: string[] = [];
+  let parts: string | string[] = "";
   let partLength = 0;
-  return (token: parser.Token): parser.Token | typeof none => {
+  const appendPart = (part: string): void => {
+    if (typeof parts !== "string") parts.push(part);
+    else parts = parts === "" ? part : [parts, part];
+    partLength += part.length;
+  };
+  const takeParts = (): string => {
+    const text = typeof parts === "string" ? parts : parts.join("");
+    parts = "";
+    partLength = 0;
+    return text;
+  };
+  return (token: Token): Token | typeof none => {
     if (typeof token !== "object" || token === null || !("name" in token))
       throw new Error("Unexpected JSON parser token");
     switch (token.name) {
@@ -622,12 +680,8 @@ const packJsonScalars = (
         length += token.value.length;
         if (length > maxStringCodeUnits)
           throw new RangeError("Invalid string length");
-        parts.push(token.value);
-        partLength += token.value.length;
+        appendPart(token.value);
         if (partLength >= PACKED_TOKEN_PART_CODE_UNITS) {
-          // The tokenizer emits short fragments. Coalesce them before retaining
-          // a scalar so millions of substring/rope nodes cannot exhaust the heap
-          // before the native string-length constraint can be reported.
           requireStringAssemblyHeadroom(
             operation,
             inputFileBytes,
@@ -635,9 +689,7 @@ const packJsonScalars = (
             length,
             readHeap,
           );
-          value += parts.join("");
-          parts = [];
-          partLength = 0;
+          value += takeParts();
         }
         break;
       case "endKey":
@@ -651,12 +703,10 @@ const packJsonScalars = (
           length,
           readHeap,
         );
-        const packed = { name: kind, value: value + parts.join("") };
+        const packed = { name: kind, value: value + takeParts() };
         kind = undefined;
         length = 0;
         value = "";
-        parts = [];
-        partLength = 0;
         return packed;
       }
       default:
@@ -666,7 +716,6 @@ const packJsonScalars = (
   };
 };
 
-/** Admit the retained value graph before the upstream assembler grows it. */
 const admitJsonAssembly = (
   operation: string,
   inputFileBytes: number,
@@ -676,7 +725,7 @@ const admitJsonAssembly = (
 ) => {
   let projectedBytes = 0;
   let nextCheck = 0;
-  return (token: parser.Token): parser.Token => {
+  return (token: Token): Token => {
     if (typeof token !== "object" || token === null || !("name" in token))
       throw new Error("Unexpected JSON assembly token");
     if (token.name === "startObject" || token.name === "startArray") {
@@ -695,10 +744,6 @@ const admitJsonAssembly = (
     }
     if (projectedBytes >= nextCheck) {
       const heap = readHeap();
-      // Conservative capacity for containers, property/array slots and UTF-16
-      // values. Keep another whole projection available for container growth,
-      // plus the next chunk of estimates between samples. This is admission
-      // against live runtime headroom, not a fixed document-size policy.
       const requiredBytes =
         projectedBytes * retainedMultiplier + READ_CHUNK_BYTES;
       if (requiredBytes > heap.total_available_size)
@@ -730,8 +775,6 @@ const requireStringAssemblyHeadroom = (
 ): void => {
   if (stringCodeUnits < PACKED_TOKEN_PART_CODE_UNITS) return;
   const heap = readHeap();
-  // Concatenation or key interning may flatten the retained rope. Reserve its
-  // UTF-16 representation and the next coalesced part before that allocation.
   const requiredBytes = 2 * (stringCodeUnits + PACKED_TOKEN_PART_CODE_UNITS);
   if (requiredBytes > heap.total_available_size)
     throw measuredHeapConstraint(
@@ -830,7 +873,6 @@ const readPrefix = async (
       return { bytes: bytes.subarray(0, offset), complete: true };
     offset += read.bytesRead;
   }
-  // One byte beyond the admitted extent proves the selected file changed.
   return { bytes, complete: false };
 };
 

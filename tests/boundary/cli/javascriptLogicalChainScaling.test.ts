@@ -6,9 +6,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// Hand-written tokenizers dispatch through long short-circuit chains; the
-// CodeMirror 5 pug mode's `nextToken` has 38 operands. Work that doubled per
-// operand could not finish such a chain within any per-source deadline.
 const operands = 38;
 
 cliTest(

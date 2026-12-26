@@ -90,7 +90,6 @@ it.each(["file", "directory"] as const)(
     const root = await createTestTempDirectory("rea-extract-missing-");
     const source = join(root, "source");
     await mkdir(join(source, "z"), { recursive: true });
-    // Equal bytes share an artifact node, but both occurrences must be copied.
     const bytes = Buffer.from("same bytes\n");
     await writeFile(join(source, "a.txt"), bytes);
     await writeFile(join(source, "z", "missing.txt"), bytes);
@@ -220,7 +219,6 @@ it.each(["inventory", "materialization"] as const)(
             status: "unknown",
             limitations: [limitation],
           });
-        // A later complete observation must not erase established uncertainty.
         selection?.onCoverage?.({ status: "complete", limitations: [] });
       });
     try {
@@ -418,7 +416,6 @@ const inventoriedExtraction = async (source: string, output: string) => {
     );
 };
 
-/** Raw directory completeness belongs to inventory/materialization, not file target admission. */
 const extractDirectory = async (source: string, output: string) => {
   const materialize = await inventoriedExtraction(source, output);
   return materialize();

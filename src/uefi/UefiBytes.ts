@@ -2,22 +2,14 @@ import { Buffer } from "node:buffer";
 
 export const hexOffset = (value: number): string => `0x${value.toString(16)}`;
 
-/**
- * One bounded read-only window into a flash image or decoded stream.
- */
 export interface ScanRegion {
   readonly buffer: Buffer;
-  /** Local start inside `buffer` where the region begins (inclusive). */
   readonly start: number;
-  /** Local end inside `buffer` (exclusive). */
   readonly end: number;
-  /** Source-stream offset of `start`; published offsets add the local delta. */
   readonly origin: number;
-  /** Carrier logical path for decoded bytes. Omitted for the original image. */
   readonly sourceStream?: string;
 }
 
-/** Build a region over one full-image address range; bounds are clamped. */
 export function imageRegion(
   buffer: Buffer,
   start: number,
@@ -28,7 +20,6 @@ export function imageRegion(
   return { buffer, start: clampedStart, end: clampedEnd, origin: clampedStart };
 }
 
-/** Map a local position inside the region to its source-stream offset. */
 export function absoluteOffset(
   region: ScanRegion,
   localOffset: number,
@@ -36,7 +27,6 @@ export function absoluteOffset(
   return region.origin + (localOffset - region.start);
 }
 
-/** Map an source-stream offset back to its local position inside the region. */
 export function localOffsetOf(
   region: ScanRegion,
   absoluteAddress: number,
@@ -44,7 +34,6 @@ export function localOffsetOf(
   return absoluteAddress - region.origin + region.start;
 }
 
-/** Read bytes of one sub-range as a view; null when outside region bounds. */
 export function sliceRegion(
   region: ScanRegion,
   absoluteStart: number,
@@ -61,7 +50,6 @@ export function sliceRegion(
   return region.buffer.subarray(local, local + length);
 }
 
-/** Round up to the next multiple of `alignment`; zero stays zero. */
 export function alignUp(value: number, alignment: number): number {
   if (alignment <= 1) {
     return Math.max(0, value);
@@ -69,7 +57,6 @@ export function alignUp(value: number, alignment: number): number {
   return Math.ceil(value / alignment) * alignment;
 }
 
-/** Uniformity over a bounded window; out-of-window bytes read as absent. */
 export function isWindowUniform(
   buffer: Buffer,
   start: number,
@@ -104,4 +91,31 @@ export function isWindowUniform(
     }
   }
   return true;
+}
+
+export function nonErasedRangesOutside(
+  buffer: Buffer,
+  covered: readonly (readonly [start: number, length: number])[],
+): readonly { readonly start: number; readonly end: number }[] {
+  const ranges: { start: number; end: number }[] = [];
+  let mappedThrough = 0;
+  const note = (start: number, end: number): void => {
+    if (
+      end > start &&
+      !isWindowUniform(buffer, start, end, 0xff) &&
+      !isWindowUniform(buffer, start, end, 0x00)
+    )
+      ranges.push({ start, end });
+  };
+  for (const [start, length] of [...covered].sort(
+    (left, right) => left[0] - right[0],
+  )) {
+    note(mappedThrough, Math.min(start, buffer.length));
+    mappedThrough = Math.max(
+      mappedThrough,
+      Math.min(start + length, buffer.length),
+    );
+  }
+  note(mappedThrough, buffer.length);
+  return ranges;
 }

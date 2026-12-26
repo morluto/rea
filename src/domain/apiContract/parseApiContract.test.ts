@@ -342,8 +342,6 @@ it("diagnoses both malformed shared methods even when inline rows take precedenc
 });
 
 it("charges storage once for one malformed declaration reached by many paths", () => {
-  // A shared long pointer makes duplicate diagnostic charges observable while
-  // the reference traversal, reference rows and operations fit the allowance.
   const key = "s".repeat(4000);
   const reference = `#/components/pathItems/${key}`;
   const paths = (count: number) =>
@@ -635,7 +633,6 @@ it("does not count a partially traversed Path Item as examined on cancellation",
     );
     expect(partial.summary.operation_slots).toBe(partial.operations.length);
     expect(partial.source_coverage.status).toBe("partial");
-    // Every actual yield precedes completion of the second (last) Path Item.
     expect(partial.source_coverage.path_entries_examined).toBeLessThan(2);
     expect(partial.source_coverage.path_entries_examined).toBeLessThanOrEqual(
       partial.operations.length,

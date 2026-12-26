@@ -77,7 +77,6 @@ it("retains cancellation before decoder cleanup while compressed input is pendin
       settled,
       "descriptor read started",
     );
-    // The factory is a pass-through spy: observe genuine native decoder bytes.
     const created = vi.mocked(createInflateRaw).mock.results.at(-1);
     if (created?.type !== "return") throw new Error("Missing native decoder");
     const decoder = created.value;
@@ -255,8 +254,6 @@ it.each(cases)(
     await writeFile(
       path,
       dotnetBundleFixture([
-        // One physical read leaves the outer iterator suspended, with no
-        // outstanding prefetch. The separate EIO case covers that state.
         { path: "member", bytes: Buffer.alloc(1024, 65), compressed },
       ]).bytes,
     );
@@ -265,6 +262,9 @@ it.each(cases)(
       const entries = [];
       for await (const entry of reader.entries()) entries.push(entry);
       const controller = new AbortController();
+      controller.signal.addEventListener("abort", (event) => {
+        event.stopImmediatePropagation();
+      });
       const output = await reader.open(entries[0]!, controller.signal);
       const settled = finished(output).catch((cause: unknown) => cause);
       const errors: Error[] = [];
@@ -281,7 +281,6 @@ it.each(cases)(
       }
       const reason = reasonKind === "null" ? null : { stop: "idle member" };
       controller.abort(reason);
-      // Cancellation must not require a consumer to resume the iterator first.
       expect(output.destroyed).toBe(true);
       expect(await settled).toMatchObject({
         reason: "cancelled",
@@ -291,5 +290,68 @@ it.each(cases)(
       await reader.close();
     }
     await reader.close();
+  },
+);
+
+it.each([
+  ["close", "full"],
+  ["close", "short"],
+  ["cancel", "full"],
+  ["cancel", "short"],
+  ["complete", "short"],
+] as const)(
+  "handles %s after a %s first read of a multi-chunk .NET bundle gap",
+  async (interruption, firstRead) => {
+    const root = await createTestTempDirectory("rea-dotnet-gap-stop-");
+    const path = join(root, "host.exe");
+    const paddingAfter = Buffer.alloc(2 * 64 * 1024 + 1);
+    const fixture = dotnetBundleFixture([
+      { path: "member", bytes: Buffer.from("x"), paddingAfter },
+    ]);
+    await writeFile(path, fixture.bytes);
+    const handle = await open(path, "r");
+    const reader = new DotnetBundleArtifactReader(path, {
+      kind: "dotnet-bundle",
+      source: { handle, initial: await handle.stat() },
+      headerOffset: fixture.headerOffset,
+    });
+    const controller = new AbortController();
+    const read = handle.read.bind(handle);
+    let closing: Promise<void> | undefined;
+    let gapReads = 0;
+    handle.read = (async (
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: number,
+    ) => {
+      const inGap =
+        position >= fixture.headerOffset - paddingAfter.length &&
+        position < fixture.headerOffset;
+      const short = inGap && firstRead === "short" && gapReads === 0;
+      const result = await read(buffer, offset, short ? 1 : length, position);
+      if (inGap) {
+        gapReads += 1;
+        if (interruption === "close") closing ??= reader.close();
+        if (interruption === "cancel") controller.abort();
+      }
+      return result;
+    }) as typeof handle.read;
+    try {
+      const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
+      if (interruption === "complete") {
+        await expect(entries.next()).resolves.toMatchObject({ done: false });
+        await expect(entries.next()).resolves.toMatchObject({ done: true });
+        expect(gapReads).toBe(4);
+        return;
+      }
+      await expect(entries.next()).rejects.toMatchObject({
+        reason: interruption === "close" ? "unavailable" : "cancelled",
+      });
+      expect(gapReads).toBe(1);
+    } finally {
+      await (closing ?? reader.close());
+      await handle.close();
+    }
   },
 );

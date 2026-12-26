@@ -3,6 +3,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisOutputError,
+  AnalysisProtocolError,
   AnalysisCancelledError,
   AnalysisTimeoutError,
   AnalysisResourceConstraintError,
@@ -158,8 +159,6 @@ describe("agent recovery metadata", () => {
       },
     });
     expect(analysisErrorProjectionSchema.parse(duplicate)).toEqual(duplicate);
-    // A stale expected_revision cannot succeed unchanged: the caller re-reads
-    // the reported revision first.
     const conflict = projectAnalysisError(
       new UnknownRegistryError("revision-conflict", { currentRevision: 3 }),
     );
@@ -516,6 +515,35 @@ it("keeps a refusing provider's recovery on a target selection failure", () => {
     projectAnalysisError(new ProviderSelectionError(selection)).remediation
       .action,
   ).toBe(selection.userMessage);
+});
+
+it("names another provider for target_unsupported only from registry-offered ids", () => {
+  const inferred = projectAnalysisError(
+    new ProviderSelectionError({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ghidra", "ida"],
+    }),
+  );
+  expect(inferred.message).not.toContain("ghidra");
+  expect(inferred.message).not.toContain("Choose another provider");
+  expect(inferred.message).toContain(
+    "No other available provider has confirmed support for it. Open a supported extracted binary.",
+  );
+  expect(inferred.remediation.action).toBe(inferred.message);
+
+  const offered = projectAnalysisError(
+    new ProviderSelectionError({
+      reason: "target_unsupported",
+      requestedProviderId: "hopper",
+      candidateIds: ["hopper", "ghidra", "ida"],
+      offeredProviderIds: ["ghidra"],
+    }),
+  );
+  expect(offered.message).toContain("ghidra");
+  expect(offered.message).not.toContain("ida");
+  expect(offered.message).toContain("Choose another provider");
+  expect(offered.remediation.action).toBe(offered.message);
 });
 
 it.each([false, true])(
@@ -975,6 +1003,43 @@ describe("analysis error projection: unclassified failures", () => {
   });
 });
 
+describe("analysis error projection: default recovery", () => {
+  it.each([
+    [new AnalysisProtocolError("invalid provider reply"), "Review"],
+    [
+      new AnalysisOutputError("inspect_artifact", "incomplete report"),
+      "Review",
+    ],
+    [new AnalysisCancelledError("inspect_artifact"), "Start"],
+  ] as const)("separates recovery from the $0._tag outcome", (error, lead) => {
+    for (const caller of ["invocation", "continuing"] as const) {
+      const projected = projectAnalysisError(error, caller);
+      expect(projected.remediation.action).toBe(
+        error.ownPresentation().remediation,
+      );
+      expect(projected.remediation.action).not.toBe(projected.message);
+      expect(projected.remediation.action.split(" ")[0]).toBe(lead);
+      expect(projected.remediation.action).not.toContain("rea doctor");
+      expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(
+        true,
+      );
+    }
+  });
+
+  it("keeps an explicit recovery action on an unreadable result", () => {
+    const projected = projectAnalysisError(
+      new AnalysisOutputError("inspect_artifact", "incomplete report", {
+        userMessage: "The provider report is incomplete.",
+        remediationAction: "Select a complete report.",
+      }),
+    );
+    expect(projected).toMatchObject({
+      message: "The provider report is incomplete.",
+      remediation: { action: "Select a complete report." },
+    });
+  });
+});
+
 describe("analysis error projection: caller contract", () => {
   it("preserves the reported output constraint without exposing its internal cause", () => {
     const projected = projectAnalysisError(
@@ -1098,7 +1163,6 @@ describe("analysis error projection: caller contract", () => {
       details: { reason: "protocol_error" },
     });
     expect(projected.message).toMatch(/debugging-protocol exchange/u);
-    // The reason also covers REA's own protocol handling.
     expect(projected.message).not.toMatch(/endpoint/u);
     expect(projected.message).not.toContain("did not classify");
   });
@@ -1107,7 +1171,6 @@ describe("analysis error projection: caller contract", () => {
     expect(
       projectAnalysisError(new UnknownRegistryError("not-found")),
     ).toMatchObject({
-      // An unknown_id the session does not hold is the caller's selection.
       code: "invalid_request",
       category: "invalid_input",
       message: expect.stringMatching(
@@ -1359,7 +1422,6 @@ describe("analysis error projection: caller lifetime", () => {
       scope: "rea-invocation",
       environment: "REA_REGEX_MATCHING_DEADLINE_MS",
     });
-    // The error keeps its runtime facts for other projections.
     expect(error.limit).toEqual(limit);
   });
 
@@ -1438,7 +1500,6 @@ describe("analysis error projection: composed failures for a caller lifetime", (
     expect(projectAnalysisError(composed).message).toBe(
       `Only this request stopped. ${continuingOnly.userMessage}`,
     );
-    // After cleanup resolves, history keeps the composition-time snapshot.
     releaseOwnedCleanup(cleanup);
     for (const lifetime of ["continuing", "invocation"] as const)
       expect(child(lifetime)?.cleanup_history).toMatchObject({
@@ -1633,6 +1694,10 @@ it("distinguishes file budgets from a size beyond the parameter maximum", () => 
     8n,
   );
   expect(bounded.limit).toMatchObject({ required_value: 8 });
+  expect(bounded.reportedLimits).toEqual({
+    max_file_bytes: 4,
+    observed_file_bytes: 8,
+  });
   expect(bounded.fixedAllowance).toBeUndefined();
   const tooLarge = parameterFileSizeConstraint(
     "inspect_evtx_archive",
@@ -1641,6 +1706,9 @@ it("distinguishes file budgets from a size beyond the parameter maximum", () => 
     9n,
   );
   expect(tooLarge.limit).toBeUndefined();
+  expect(projectAnalysisError(tooLarge)).toMatchObject({
+    details: { reported_limits: { max_file_bytes: 4, observed_file_bytes: 9 } },
+  });
   expect(tooLarge.fixedAllowance).toMatchObject({
     kind: "input",
     limit: 8,
@@ -1649,4 +1717,18 @@ it("distinguishes file budgets from a size beyond the parameter maximum", () => 
   expect(projectAnalysisError(tooLarge).remediation.action).toContain(
     "complete artifact",
   );
+  for (const size of [undefined, 9_007_199_254_740_993n]) {
+    const error = parameterFileSizeConstraint(
+      "inspect_evtx_archive",
+      "File is too large",
+      limit,
+      size,
+    );
+    expect(error.reportedLimits).toEqual({ max_file_bytes: 4 });
+    if (size === undefined) expect(error.limit).toEqual(limit);
+    else {
+      expect(error.limit).toBeUndefined();
+      expect(error.fixedAllowance).toMatchObject({ limit: 8 });
+    }
+  }
 });

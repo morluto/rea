@@ -42,16 +42,12 @@ const [packageRootArgument, targetArgument, reportArgument] =
   fixtureArguments.filter(
     (argument) => !WINDOWS_GHIDRA_FIXTURE_FLAGS.includes(argument),
   );
-// Windows locks the loaded package-owned addon until the verifier exits.
-// Keep installation cleanup in a parent that never loads that addon.
 if (!internalWorkspace) {
-  // Windows children write beneath the root; a private root's DELETE handle would block them.
   const workspaceFixture = await VerifierFixture.open({
     prefix: "rea-packaged-ghidra-",
     private: false,
   });
   const ownedWorkspace = workspaceFixture.path;
-  // The package command owner releases the fixture after its commands close.
   const workspaceOwner = {
     path: ownedWorkspace,
     close: () => workspaceFixture.release(),
@@ -99,12 +95,9 @@ let commands;
 const closeCommands = () => commands?.close() ?? Promise.resolve();
 try {
   commands = await createPackageVerifierCommands({
-    // The parent owns removal after this process unloads the installed addon.
     workspace: { path: workspace, close: () => Promise.resolve() },
   });
   let packageRoot = resolve(packageRootArgument ?? ".");
-  // The default lane verifies the npm artifact in an isolated prefix. Explicit
-  // package roots support an already-installed artifact without a second install.
   if (packageRootArgument === undefined) {
     try {
       const packed = JSON.parse(
@@ -198,7 +191,6 @@ try {
   const runtimeParent = join(workspace, "runtime with spaces");
   await mkdir(runtimeParent);
   const callerDirectory = join(workspace, "caller cwd with spaces");
-  // Keep sorted for comparison with the final caller-directory listing.
   const scriptCollisions = [
     "ReaGhidraAnalysisOptions.java",
     "ReaGhidraApplySeeds.java",
@@ -493,7 +485,6 @@ try {
       await call("inspect_native_data_type", { type: "/undefined8" });
       await call("inspect_native_instruction", { address: procedure.address });
       await call("resolve_native_call_targets", { address: procedure.address });
-      // Explicit caller-selected targets need not contain our fixture instructions.
       const controlledTargets = [
         "rea-ghidra-windows.exe",
         "rea-ghidra-windows-x86.exe",
@@ -605,7 +596,6 @@ try {
       assert.deepEqual(await readdir(join(callerDirectory, name)), []);
     report.callerScriptCollisionsPreserved = true;
     report.runtimeCleanup = true;
-    // Only the parent can attest success after removing the installation.
     if (reportArgument !== undefined)
       await writeFile(reportArgument, `${JSON.stringify(report)}\n`);
     process.stdout.write(`${JSON.stringify(report)}\n`);

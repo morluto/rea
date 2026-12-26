@@ -60,7 +60,6 @@ interface PendingRecoveryCleanup {
   tree: SafeOutputTree | undefined;
 }
 
-/** Serialized recovery adapter retaining failed process, workspace and publication cleanup. */
 export class WakaruProvider implements JavaScriptRecoveryPort {
   readonly #resources = new ArtifactResourceScope();
   readonly #closeState = new QueuedProviderClose();
@@ -76,11 +75,9 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
       Record<string, string | undefined>
     > = process.env,
     readonly launcher?: WakaruLauncher,
-    /** The host Wakaru runs on; selects the supported-host gate and environment rules. */
     readonly host: HostPlatform = HOST_PLATFORM,
   ) {}
 
-  /** Recover selected scripts using validated reports and verified output bytes. */
   recover(
     input: JavaScriptRecoveryInput,
     options?: ExecutionOptions,
@@ -105,7 +102,6 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const pending = await this.#retire();
     if (pending !== undefined) return err(pending);
-    // Capture configuration after queue/cleanup admission; later requests may select updates.
     const environment = snapshotEnvironment(
       this.environment,
       this.host.platform,
@@ -255,8 +251,6 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
         if (root !== undefined) residuals.push(root);
         root = undefined;
       }
-      // Cleanup can settle after the caller cancels. Preserve the established
-      // physical outcome and record the exact later cancellation on its primary.
       const signal = options?.signal;
       if (signal?.aborted === true) {
         const analysisFailure =

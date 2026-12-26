@@ -21,16 +21,9 @@ const magicRead = (offset: number): ZstandardFrameRead => ({
   failureOffset: offset,
 });
 
-/**
- * Yield compressed slices whose boundaries never cross two frames. Node 22
- * stops a decode call at its first frame end, but its stream can accept later
- * frames in separate writes. Chunk boundaries may also split a frame.
- */
 export async function* zstandardFrameChunks(
   input: AsyncIterable<Uint8Array>,
 ): AsyncGenerator<Uint8Array> {
-  // Only inspected fields that span chunks are copied. Magic and skippable
-  // size are the widest inspected fields (four bytes).
   const header = new Uint8Array(ZSTANDARD_MAGIC_BYTES);
   const unread = new Uint8Array(0);
   let offset = 0;
@@ -68,7 +61,6 @@ export async function* zstandardFrameChunks(
         reads = zstandardFrameReads(kind, frameOffset);
       }
       let step = reads.next(field);
-      // A reserved/empty length never needs another input chunk.
       while (!step.done && step.value.length === 0) step = reads.next(unread);
       if (!step.done) {
         read = step.value;

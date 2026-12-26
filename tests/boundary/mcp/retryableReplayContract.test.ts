@@ -14,11 +14,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { structured } from "../../support/mcp/toolResult.js";
 
-/**
- * `retryable: true` promises that the unchanged request may succeed. Each
- * refusal here is deterministic, so replaying it unchanged shows whether that
- * promise holds: a retryable refusal must not fail the same way again.
- */
 const expectReplayContract = async (
   call: () => Promise<CallToolResult>,
 ): Promise<ReturnType<typeof parseMcpToolError>["error"]> => {

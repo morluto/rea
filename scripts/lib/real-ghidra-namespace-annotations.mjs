@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { inspectVerifierGhidraFromEnvironment } from "./ghidra-installation-inspection.mjs";
 
-/** Exercise qualified annotation names against real demangled C++ ABI symbols. */
 export async function verifyGhidraNamespaceAnnotations({
   call,
   evidence,
@@ -68,8 +67,6 @@ export async function verifyGhidraNamespaceAnnotations({
     assert.equal(ambiguous.code, "invalid_request");
     for (const { address } of entries)
       assert.ok(JSON.stringify(ambiguous.details.issues).includes(address));
-    // Search accepts the leaf spelling exact lookup accepts, keeping each
-    // procedure as one row under its qualified primary name.
     const leafMatches = await call("search_procedures", {
       detail: "complete",
       pattern: "^same$",
@@ -154,7 +151,6 @@ export async function verifyGhidraNamespaceAnnotations({
     }
     await verifyAddressNames(call, [entries[0], entries[2]], "function");
     await verifyAddressNames(call, globals, "label");
-    // Equal leaf names in different namespaces are distinct destinations.
     const shared = "rea_namespace_shared";
     assert.deepEqual(
       await call("set_addresses_names", {
@@ -276,8 +272,6 @@ async function verifyDuplicateAddressNames(call, evidence, procedures, names) {
         message,
       );
     };
-    // Object member order is not an ordering choice: each batch is decided
-    // from the names held before it, so both orders must agree.
     const batchName = `rea_batch_duplicate_${kind}`;
     const moved = `${name}_moved`;
     const competing = "duplicate_requested_name";
@@ -329,7 +323,6 @@ async function verifyDuplicateAddressNames(call, evidence, procedures, names) {
           reasons,
           message,
         );
-        // Each contested global name is reported once and names its requester.
         for (const [key, failure] of Object.entries(failures)) {
           const conflict = conflicts[failure.conflict];
           assert.equal(conflict.namespace, null, message);
@@ -356,7 +349,6 @@ async function verifyDuplicateAddressNames(call, evidence, procedures, names) {
       [],
       "A rejected competing name has no owner",
     );
-    // An explicit later call may take a name released by an earlier one.
     assert.equal(
       await call("set_address_name", { address: owner.address, name: moved }),
       true,
@@ -365,7 +357,6 @@ async function verifyDuplicateAddressNames(call, evidence, procedures, names) {
       await call("set_address_name", { address: duplicate.address, name }),
       true,
     );
-    // Ghidra symbol names are case-sensitive, so case variants do not compete.
     const cased = {
       [owner.address]: `${batchName}_Case`,
       [duplicate.address]: `${batchName}_case`,

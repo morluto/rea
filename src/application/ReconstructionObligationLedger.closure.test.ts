@@ -79,7 +79,6 @@ describe("reconstruction obligation ledger", () => {
     expect(
       obligation?.authority_references.map(({ evidence_id: id }) => id).sort(),
     ).toEqual([first.evidence_id, second.evidence_id].sort());
-    // The second capture's own uncertainty stays visible after the merge.
     expect(obligation?.unavailable_authority).toContain(
       "network: Second run only.",
     );
@@ -415,7 +414,6 @@ describe("reconstruction obligation manifest references", () => {
 describe("reconstruction obligation manifest reference controls", () => {
   it("withholds readiness when a manifest entry names absent Evidence", () => {
     const ledgerRequest = readyProcessLedgerRequest();
-    // A valid entry for the same case kind must not hide an absent reference.
     const absent = `ev_${"a".repeat(64)}`;
     const binding = ledgerRequest.manifest.bindings[0];
     if (binding === undefined) throw new Error("Expected binding");

@@ -1,29 +1,23 @@
-import type { Readable } from "node:stream";
-
+import { AUDIT_LOG_FILE_PARAMETER } from "../domain/artifactReaderLimits.js";
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import type {
-  RegionDecodeFailure,
-  RegionDecoder,
-} from "../domain/firmware/regionDecoder.js";
-import type { Result } from "../domain/result.js";
+  AuditLogDecodeFailure,
+  AuditLogDecoder,
+} from "../domain/linux/auditLogLines.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
-  ArtifactReaderFailure,
+  type ArtifactReaderFailure,
+  artifactReaderLimitFailure,
   readArtifactFileChunks,
-  artifactFixedLimitFailure,
-  type ArtifactFixedLimit,
-  malformedArtifact,
+  malformedArtifactFor,
+  truncatedArtifactFor,
   type ArtifactEntry,
-  type ArtifactReader,
   type ArtifactTraversalOptions,
-  ArtifactResourceScope,
-  assertArtifactReadActive,
-  ArtifactFileSource,
   yieldArtifactRead,
 } from "../resources/index.js";
-import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import { RootObservationArtifactReader } from "./RootObservationArtifactReader.js";
 
-type AuditLogFormat = "auditd-log" | "kubernetes-audit-log";
+type AuditLogFormat = keyof typeof AUDIT_LOG_FILE_PARAMETER;
 
 interface AuditLogInventory<Format extends AuditLogFormat> {
   readonly metadata: { readonly kind: Format };
@@ -32,30 +26,18 @@ interface AuditLogInventory<Format extends AuditLogFormat> {
 
 interface AuditLogDecoding<Format extends AuditLogFormat> {
   readonly label: string;
-  readonly fixedAllowance: ArtifactFixedLimit;
+  readonly fileBytes: number;
   readonly schema: {
     parse(metadata: unknown): Extract<ArtifactFormatMetadata, { kind: Format }>;
   };
-  createDecoder(
-    fileBytes: number,
-  ): Result<RegionDecoder<AuditLogInventory<Format>>, RegionDecodeFailure>;
+  createDecoder(): AuditLogDecoder<AuditLogInventory<Format>>;
 }
 
-/** Audit records describe their source. Only the root occurrence has metadata. */
 export abstract class AuditLogArtifactReader<
   Format extends AuditLogFormat,
-> implements ArtifactReader {
+> extends RootObservationArtifactReader {
   readonly format: Format;
-  readonly #scope = new ArtifactResourceScope();
-  readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation(
-    (signal) => this.#prepare(signal),
-    (signal) => this.#assertOpen(signal),
-  );
   readonly #decoding: AuditLogDecoding<Format>;
-  #metadata: ArtifactFormatMetadata | undefined;
-  #limitations: readonly string[] = [];
-  #closing = false;
 
   protected constructor(
     format: Format,
@@ -63,138 +45,65 @@ export abstract class AuditLogArtifactReader<
     admitted: StableRegularFileDescriptor | undefined,
     decoding: AuditLogDecoding<Format>,
   ) {
+    super(path, decoding.label, admitted);
     this.format = format;
     this.#decoding = decoding;
-    this.#source = new ArtifactFileSource(path, decoding.label, admitted);
-  }
-
-  formatMetadata(): ArtifactFormatMetadata | undefined {
-    return structuredClone(this.#metadata);
-  }
-
-  async prepareContainer(
-    expectedSha256: string,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    await this.#scope.run(async () => {
-      this.#assertOpen(signal);
-      await this.#source.bindSha256(expectedSha256, signal);
-    });
   }
 
   async *entries(
     signal?: AbortSignal,
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
-    await this.#scope.run(async () => {
-      this.#assertOpen(signal);
-      await this.#preparation.run(signal);
-      this.#assertOpen(signal);
-      await this.#source.read(signal);
-    });
-    // The log declares no members, so the root occurrence is the whole
-    // inventory; the coverage callback reports what the parse did not establish.
+    await this.prepareEntries(signal);
     const coverage =
-      this.#limitations.length === 0
+      this.limitations.length === 0
         ? { status: "complete" as const, limitations: [] }
-        : { status: "unknown" as const, limitations: [...this.#limitations] };
+        : { status: "unknown" as const, limitations: [...this.limitations] };
     options?.onCoverage?.(coverage);
-    // onCoverage may abort the supplied signal; cancellation queued during the
-    // await must resolve as cancelled rather than as a completed traversal.
     await yieldArtifactRead(signal);
   }
 
-  async open(entry: ArtifactEntry, _signal?: AbortSignal): Promise<Readable> {
-    return this.#scope.run(async () => {
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `${this.#decoding.label} declares no member to open for ${entry.path}`,
-      );
-    });
-  }
-
-  async close(): Promise<void> {
-    this.#closing = true;
-    await this.#scope.close();
-    await this.#source.close();
-    this.#metadata = undefined;
-  }
-
-  provenance(): readonly [] {
-    return [];
-  }
-
-  #assertOpen(signal?: AbortSignal): void {
-    assertArtifactReadActive(signal);
-    if (this.#closing)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `${this.#decoding.label} reader is closed`,
-      );
-  }
-
-  async #prepare(signal?: AbortSignal): Promise<void> {
+  protected async prepareObservation(signal?: AbortSignal): Promise<void> {
     const image = await this.#decode(signal);
     const metadata = this.#decoding.schema.parse(image.metadata);
-    // The final read re-verifies the source; publishing the inventory before it
-    // succeeds would leave `formatMetadata()` returning facts whose source
-    // identity was never confirmed.
-    await this.#source.read(signal);
-    this.#metadata = metadata;
-    this.#limitations = image.limitations;
+    await this.source.read(signal);
+    this.publishObservation(metadata, image.limitations);
   }
 
   async #decode(signal?: AbortSignal): Promise<AuditLogInventory<Format>> {
-    const { handle, initial } = await this.#source.read(signal);
-    const decoder = this.#decoding.createDecoder(initial.size);
-    if (!decoder.ok) throw this.#failure(decoder.error);
+    const { handle, initial } = await this.source.read(signal);
+    if (initial.size > this.#decoding.fileBytes)
+      throw artifactReaderLimitFailure(
+        AUDIT_LOG_FILE_PARAMETER[this.format],
+        this.#decoding.fileBytes,
+        "bytes",
+        initial.size,
+        "file-size",
+      );
+    const decoder = this.#decoding.createDecoder();
     if (initial.size > 0)
       for await (const chunk of readArtifactFileChunks(
         handle,
         { end: initial.size - 1, signal },
         () => `${this.#decoding.label} read cancelled`,
       ) as AsyncIterable<Buffer>) {
-        this.#assertOpen(signal);
-        // The scanner joins records line by line and keeps only aggregate
-        // facts, so each chunk's work is bounded and cancellation is never
-        // blocked on a whole-file buffer.
-        const written = decoder.value.write(chunk);
-        if (!written.ok) throw await this.#stableFailure(written.error, signal);
+        this.assertOpen(signal);
+        decoder.write(chunk);
       }
-    const image = decoder.value.finish();
-    if (!image.ok) throw await this.#stableFailure(image.error, signal);
+    const image = decoder.finish();
+    if (!image.ok) {
+      await this.source.read(signal);
+      throw this.#failure(image.error);
+    }
     return image.value;
   }
 
-  /**
-   * A decoder failure blames the bytes only once the source is shown to be
-   * unchanged; a source that shrank or was replaced reports that instead, so an
-   * analyst does not read "malformed" for a file that changed mid-read.
-   */
-  async #stableFailure(
-    failure: RegionDecodeFailure,
-    signal: AbortSignal | undefined,
-  ): Promise<ArtifactReaderFailure> {
-    await this.#source.read(signal);
-    return this.#failure(failure);
-  }
-
-  #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
-    if (failure.kind === "limit")
-      return artifactFixedLimitFailure(
-        { ...this.#decoding.fixedAllowance },
-        `${this.#decoding.label} exceeds a fixed limit: ${failure.message}`,
-        failure.boundary ?? "capacity",
-      );
-    return failure.kind === "malformed"
-      ? malformedArtifact(
+  #failure(failure: AuditLogDecodeFailure): ArtifactReaderFailure {
+    return failure.kind === "truncated"
+      ? truncatedArtifactFor(this.format, this.#decoding.label)(failure.message)
+      : malformedArtifactFor(
           this.format,
-          `${this.#decoding.label} is malformed: ${failure.message}`,
-        )
-      : new ArtifactReaderFailure(
-          "limit",
-          `${this.#decoding.label} exceeds a fixed limit: ${failure.message}`,
-          failure.boundary === undefined ? {} : { boundary: failure.boundary },
-        );
+          this.#decoding.label,
+        )(failure.message);
   }
 }

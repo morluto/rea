@@ -18,7 +18,6 @@ const expectedPresentLine = (line: string) => ({
   lines: [line],
 });
 
-/** A text file's lines, as a mind map exported to text keeps topics with the ids and times the app assigns. */
 const lines = (...added: string[]) =>
   [
     "# Weekend Trip",
@@ -301,7 +300,6 @@ describe("draftTaskFiles for added lines", () => {
 
 describe("draftTaskFiles for lines added to a text file longer than its view", () => {
   it("counts no lines a view cut short, since a count there is undecided", () => {
-    // Both views keep the first 5,000 lines of 5,001 or more, the new line among them.
     const long = (...added: string[]) =>
       [
         ...added,
@@ -321,7 +319,6 @@ describe("draftTaskFiles for lines added to a text file longer than its view", (
 });
 
 describe("draftTaskFiles guards of a document of commands and text, as LyX saves one", () => {
-  /** A LyX body: each heading and paragraph opened by a command and closed by `\end_layout`. */
   const report = (heading: string) =>
     [
       "\\begin_body",

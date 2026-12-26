@@ -1,3 +1,8 @@
+import {
+  phaseGate,
+  type PhaseGate,
+} from "../../../tests/support/lifecycleHarness.js";
+import { createSessionExecutable } from "../../../tests/fixtures/sessionExecutable.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,6 +20,7 @@ import { parseBinaryTarget } from "../BinaryTargetResolver.js";
 import { InvestigationRecords } from "../investigation/InvestigationRecords.js";
 import { AnalysisProviderRegistry } from "./AnalysisProviderRegistry.js";
 import { BinarySession } from "./BinarySession.js";
+import { combineBundleResourceClients } from "./BundleResourceSession.js";
 import { SessionProviderRouter } from "./SessionProviderRouter.js";
 import { bundleResourceRootSchema } from "../../domain/apple/bundleResourceRoot.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -27,10 +33,7 @@ import { err, ok } from "../../domain/result.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
-import {
-  createDeferred,
-  createTestProviderRouter,
-} from "../../../tests/fixtures/binarySession.js";
+import { createTestProviderRouter } from "../../../tests/fixtures/binarySession.js";
 import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const identity: ProviderIdentity = {
@@ -53,6 +56,42 @@ const binaryFixtureProfile = () =>
     { fixture: true },
   );
 
+const executeBinaryFixture: AnalysisClient["execute"] = async (operation) =>
+  ok(
+    createAnalysisExecution(
+      operation === "health" ? null : "fixture-name",
+      binaryIdentity,
+    ),
+  );
+
+const bundleRoot = async (prefix: string) => {
+  const rootPath = await createTestTempDirectory(prefix);
+  await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
+  return rootPath;
+};
+
+const resourceSession = (
+  factory: ConstructorParameters<typeof BinarySession>[2],
+) =>
+  new BinarySession(
+    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
+    new InvestigationRecords(),
+    factory,
+  );
+
+const switchingSession = (
+  binaryClient: AnalysisClient,
+  resourceClient: AnalysisClient,
+) =>
+  new BinarySession(
+    createTestProviderRouter(() => binaryClient, {
+      resolveAnalysisProfile: async () =>
+        ok({ profile: binaryFixtureProfile() }),
+    }),
+    new InvestigationRecords(),
+    { createClient: () => ({ client: resourceClient, capabilities: [] }) },
+  );
+
 const expectResourceSnapshotRefusal = (
   error: AnalysisError,
   operation: "export" | "import",
@@ -62,8 +101,6 @@ const expectResourceSnapshotRefusal = (
     _tag: "EvidenceIntegrityError",
     operation,
   });
-  // A snapshot does not apply to a resource-only session: the caller's
-  // selection, not a changed or forged snapshot.
   const projected = projectAnalysisError(error);
   expect(projected.code).toBe("invalid_request");
   expect(projected.category).toBe("invalid_input");
@@ -87,22 +124,34 @@ it.skipIf(process.platform === "win32")(
     );
     await writeFile(join(root, "regular"), "file");
     let created = false;
-    const session = new BinarySession(
-      SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-      new InvestigationRecords(),
-      {
-        createClient: () => {
-          created = true;
-          throw new Error("Invalid selection must not create a client");
-        },
+    const session = resourceSession({
+      createClient: () => {
+        created = true;
+        throw new Error("Invalid selection must not create a client");
       },
-    );
+    });
     const selected = `${root}/regular/../Fixture.app`;
     await expect(stat(selected)).rejects.toMatchObject({ code: "ENOTDIR" });
     expect((await session.openBundleResources(selected)).ok).toBe(false);
     expect(created).toBe(false);
   },
 );
+
+const cancelDuringClose = async <T>(
+  opening: Promise<T>,
+  gate: PhaseGate,
+  controller: AbortController,
+  reason: { phase: string },
+): Promise<T> => {
+  try {
+    await gate.reached(opening, reason.phase);
+    controller.abort(reason);
+  } finally {
+    gate.release();
+    await Promise.allSettled([opening]);
+  }
+  return opening;
+};
 
 it("opens a resource-only bundle without executable identity and keeps snapshot operations inapplicable", async () => {
   const rootPath = await createTestTempDirectory("rea-resource-session-");
@@ -129,16 +178,12 @@ it("opens a resource-only bundle without executable identity and keeps snapshot 
       return { ok: true, value: null };
     },
   };
-  const session = new BinarySession(
-    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-    new InvestigationRecords(),
-    {
-      createClient: (root) => {
-        openedRoot = root.canonicalPath;
-        return { client, capabilities: [] };
-      },
+  const session = resourceSession({
+    createClient: (root) => {
+      openedRoot = root.canonicalPath;
+      return { client, capabilities: [] };
     },
-  );
+  });
 
   const opened = await session.openBundleResources(rootPath);
   if (!opened.ok) throw opened.error;
@@ -203,16 +248,12 @@ it("keeps the exact caller reason for cancellation before resource-root resoluti
   const controller = new AbortController();
   controller.abort(reason);
   let clientCreated = false;
-  const session = new BinarySession(
-    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-    new InvestigationRecords(),
-    {
-      createClient: () => {
-        clientCreated = true;
-        throw new Error("pre-aborted call must not create a client");
-      },
+  const session = resourceSession({
+    createClient: () => {
+      clientCreated = true;
+      throw new Error("pre-aborted call must not create a client");
     },
-  );
+  });
   const result = await session.openBundleResources(rootPath, {
     signal: controller.signal,
   });
@@ -224,8 +265,7 @@ it("keeps the exact caller reason for cancellation before resource-root resoluti
 });
 
 it("retains ownership when an unhealthy resource client cannot be closed", async () => {
-  const rootPath = await createTestTempDirectory("rea-resource-cleanup-");
-  await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
+  const rootPath = await bundleRoot("rea-resource-cleanup-");
   let closeAttempts = 0;
   const client: AnalysisClient = {
     execute: async () => err(new ProviderAdapterError(identity.id, "health")),
@@ -236,11 +276,9 @@ it("retains ownership when an unhealthy resource client cannot be closed", async
         : { ok: true, value: null };
     },
   };
-  const session = new BinarySession(
-    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-    new InvestigationRecords(),
-    { createClient: () => ({ client, capabilities: [] }) },
-  );
+  const session = resourceSession({
+    createClient: () => ({ client, capabilities: [] }),
+  });
 
   const opened = await session.openBundleResources(rootPath);
   expect(opened.ok).toBe(false);
@@ -255,40 +293,33 @@ it("retains ownership when an unhealthy resource client cannot be closed", async
 });
 
 it("cancels a resource switch during prior-client retirement and closes its candidate", async () => {
-  const rootPath = await createTestTempDirectory("rea-resource-cancel-switch-");
-  await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
+  const rootPath = await bundleRoot("rea-resource-cancel-switch-");
 
-  const { promise: closing, resolve: closeStarted } = createDeferred<void>();
-  const { promise: closeGate, resolve: releaseClose } = createDeferred<void>();
+  const gate = phaseGate();
   let created = 0;
   let candidateCloseCalls = 0;
-  const session = new BinarySession(
-    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-    new InvestigationRecords(),
-    {
-      createClient: () => {
-        created += 1;
-        const candidate = created > 1;
-        return {
-          client: {
-            execute: async () => ({
-              ok: true,
-              value: createAnalysisExecution(null, identity),
-            }),
-            close: async () => {
-              if (candidate) candidateCloseCalls += 1;
-              else {
-                closeStarted();
-                await closeGate;
-              }
-              return { ok: true, value: null };
-            },
+  const session = resourceSession({
+    createClient: () => {
+      created += 1;
+      const candidate = created > 1;
+      return {
+        client: {
+          execute: async () => ({
+            ok: true,
+            value: createAnalysisExecution(null, identity),
+          }),
+          close: async () => {
+            if (candidate) candidateCloseCalls += 1;
+            else {
+              await gate.hold();
+            }
+            return { ok: true, value: null };
           },
-          capabilities: [],
-        };
-      },
+        },
+        capabilities: [],
+      };
     },
-  );
+  });
 
   expect((await session.openBundleResources(rootPath)).ok).toBe(true);
   const controller = new AbortController();
@@ -296,19 +327,7 @@ it("cancels a resource switch during prior-client retirement and closes its cand
   const opening = session.openBundleResources(rootPath, {
     signal: controller.signal,
   });
-  await Promise.race([
-    closing,
-    new Promise<never>((_, reject) =>
-      setTimeout(
-        () => reject(new Error("prior resource client close did not start")),
-        1_000,
-      ),
-    ),
-  ]);
-  controller.abort(reason);
-  releaseClose();
-
-  const result = await opening;
+  const result = await cancelDuringClose(opening, gate, controller, reason);
   expect(result).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisCancelledError" },
@@ -323,13 +342,8 @@ it("cancels a resource switch during prior-client retirement and closes its cand
 it.each([false, true])(
   "keeps cancellation primary through resource retirement retry (live cleanup: %s)",
   async (liveCleanup) => {
-    const rootPath = await createTestTempDirectory(
-      "rea-resource-cancel-close-failure-",
-    );
-    await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-    const { promise: closing, resolve: closeStarted } = createDeferred<void>();
-    const { promise: closeGate, resolve: releaseClose } =
-      createDeferred<void>();
+    const rootPath = await bundleRoot("rea-resource-cancel-close-failure-");
+    const gate = phaseGate();
     let created = 0;
     let oldCloseAttempts = 0;
     const cleanupFailure = liveCleanup
@@ -338,39 +352,34 @@ it.each([false, true])(
         })
       : new ProviderAdapterError(identity.id, "close_binary");
     let candidateCloseAttempts = 0;
-    const session = new BinarySession(
-      SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-      new InvestigationRecords(),
-      {
-        createClient: () => {
-          created += 1;
-          const candidate = created > 1;
-          return {
-            client: {
-              execute: async () => ({
-                ok: true,
-                value: createAnalysisExecution(null, identity),
-              }),
-              close: async () => {
-                if (candidate) {
-                  candidateCloseAttempts += 1;
-                  return { ok: true, value: null };
-                }
-                oldCloseAttempts += 1;
-                if (oldCloseAttempts === 1) {
-                  closeStarted();
-                  await closeGate;
-                }
-                if (oldCloseAttempts < 3) return err(cleanupFailure);
-                if (liveCleanup) releaseOwnedCleanup(cleanupFailure);
+    const session = resourceSession({
+      createClient: () => {
+        created += 1;
+        const candidate = created > 1;
+        return {
+          client: {
+            execute: async () => ({
+              ok: true,
+              value: createAnalysisExecution(null, identity),
+            }),
+            close: async () => {
+              if (candidate) {
+                candidateCloseAttempts += 1;
                 return { ok: true, value: null };
-              },
+              }
+              oldCloseAttempts += 1;
+              if (oldCloseAttempts === 1) {
+                await gate.hold();
+              }
+              if (oldCloseAttempts < 3) return err(cleanupFailure);
+              if (liveCleanup) releaseOwnedCleanup(cleanupFailure);
+              return { ok: true, value: null };
             },
-            capabilities: [],
-          };
-        },
+          },
+          capabilities: [],
+        };
       },
-    );
+    });
 
     expect((await session.openBundleResources(rootPath)).ok).toBe(true);
     const controller = new AbortController();
@@ -378,19 +387,7 @@ it.each([false, true])(
     const opening = session.openBundleResources(rootPath, {
       signal: controller.signal,
     });
-    await Promise.race([
-      closing,
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () => reject(new Error("resource close did not start")),
-          1_000,
-        ),
-      ),
-    ]);
-    controller.abort(reason);
-    releaseClose();
-
-    const result = await opening;
+    const result = await cancelDuringClose(opening, gate, controller, reason);
     if (result.ok) throw new Error("Expected failed resource switch");
     expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cleanupPrimary?.cause).toBe(reason);
@@ -410,47 +407,36 @@ it.each([false, true])(
 );
 
 it("keeps an earlier resource close failure primary when a later cleanup is cancelled", async () => {
-  const rootPath = await createTestTempDirectory(
-    "rea-resource-close-before-cancel-",
-  );
-  await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  const { promise: candidateClosing, resolve: candidateCloseStarted } =
-    createDeferred<void>();
-  const { promise: candidateCloseGate, resolve: releaseCandidateClose } =
-    createDeferred<void>();
+  const rootPath = await bundleRoot("rea-resource-close-before-cancel-");
+  const gate = phaseGate();
   let created = 0;
   let oldCloseAttempts = 0;
   const originalFailure = new ProviderAdapterError(identity.id, "close_binary");
-  const session = new BinarySession(
-    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-    new InvestigationRecords(),
-    {
-      createClient: () => {
-        created += 1;
-        const candidate = created > 1;
-        return {
-          client: {
-            execute: async () => ({
-              ok: true,
-              value: createAnalysisExecution(null, identity),
-            }),
-            close: async () => {
-              if (candidate) {
-                candidateCloseStarted();
-                await candidateCloseGate;
-                return { ok: true, value: null };
-              }
-              oldCloseAttempts += 1;
-              return oldCloseAttempts === 1
-                ? err(originalFailure)
-                : { ok: true, value: null };
-            },
+  const session = resourceSession({
+    createClient: () => {
+      created += 1;
+      const candidate = created > 1;
+      return {
+        client: {
+          execute: async () => ({
+            ok: true,
+            value: createAnalysisExecution(null, identity),
+          }),
+          close: async () => {
+            if (candidate) {
+              await gate.hold();
+              return { ok: true, value: null };
+            }
+            oldCloseAttempts += 1;
+            return oldCloseAttempts === 1
+              ? err(originalFailure)
+              : { ok: true, value: null };
           },
-          capabilities: [],
-        };
-      },
+        },
+        capabilities: [],
+      };
     },
-  );
+  });
 
   expect((await session.openBundleResources(rootPath)).ok).toBe(true);
   const controller = new AbortController();
@@ -458,19 +444,7 @@ it("keeps an earlier resource close failure primary when a later cleanup is canc
   const opening = session.openBundleResources(rootPath, {
     signal: controller.signal,
   });
-  await Promise.race([
-    candidateClosing,
-    new Promise<never>((_, reject) =>
-      setTimeout(
-        () => reject(new Error("candidate close did not start")),
-        1_000,
-      ),
-    ),
-  ]);
-  controller.abort(reason);
-  releaseCandidateClose();
-
-  const result = await opening;
+  const result = await cancelDuringClose(opening, gate, controller, reason);
   if (result.ok) throw new Error("Expected failed resource switch");
   expect(result.error).toBe(originalFailure);
   expect(result.error.cleanupPrimary).toBeUndefined();
@@ -479,27 +453,16 @@ it("keeps an earlier resource close failure primary when a later cleanup is canc
 });
 
 it("keeps cancellation primary when binary retirement fails before opening resources", async () => {
-  const rootPath = await createTestTempDirectory(
-    "rea-binary-close-cancel-resource-",
-  );
-  await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  const { promise: closing, resolve: closeStarted } = createDeferred<void>();
-  const { promise: closeGate, resolve: releaseClose } = createDeferred<void>();
+  const rootPath = await bundleRoot("rea-binary-close-cancel-resource-");
+  const gate = phaseGate();
   let binaryCloseAttempts = 0;
   let resourceCloseAttempts = 0;
   const binaryClient: AnalysisClient = {
-    execute: async (operation) => ({
-      ok: true,
-      value: createAnalysisExecution(
-        operation === "health" ? null : "fixture-name",
-        binaryIdentity,
-      ),
-    }),
+    execute: executeBinaryFixture,
     close: async () => {
       binaryCloseAttempts += 1;
       if (binaryCloseAttempts === 1) {
-        closeStarted();
-        await closeGate;
+        await gate.hold();
         return err(new ProviderAdapterError(binaryIdentity.id, "close_binary"));
       }
       return { ok: true, value: null };
@@ -512,17 +475,8 @@ it("keeps cancellation primary when binary retirement fails before opening resou
       return { ok: true, value: null };
     },
   };
-  const session = new BinarySession(
-    createTestProviderRouter(() => binaryClient, {
-      resolveAnalysisProfile: async () =>
-        ok({ profile: binaryFixtureProfile() }),
-    }),
-    new InvestigationRecords(),
-    {
-      createClient: () => ({ client: resourceClient, capabilities: [] }),
-    },
-  );
-  expect((await session.open(process.execPath)).ok).toBe(true);
+  const session = switchingSession(binaryClient, resourceClient);
+  expect((await session.open(await createSessionExecutable())).ok).toBe(true);
   expect((await session.execute("address_name", {})).ok).toBe(true);
 
   const controller = new AbortController();
@@ -530,16 +484,7 @@ it("keeps cancellation primary when binary retirement fails before opening resou
   const opening = session.openBundleResources(rootPath, {
     signal: controller.signal,
   });
-  await Promise.race([
-    closing,
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("binary close did not start")), 1_000),
-    ),
-  ]);
-  controller.abort(reason);
-  releaseClose();
-
-  const result = await opening;
+  const result = await cancelDuringClose(opening, gate, controller, reason);
   if (result.ok) throw new Error("Expected failed resource open");
   expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
   expect(result.error.cleanupPrimary?.cause).toBe(reason);
@@ -554,14 +499,8 @@ it("keeps cancellation primary when binary retirement fails before opening resou
 });
 
 it("keeps an earlier resource close failure primary when binary candidate cleanup is cancelled", async () => {
-  const rootPath = await createTestTempDirectory(
-    "rea-resource-close-before-binary-cancel-",
-  );
-  await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  const { promise: candidateClosing, resolve: candidateCloseStarted } =
-    createDeferred<void>();
-  const { promise: candidateCloseGate, resolve: releaseCandidateClose } =
-    createDeferred<void>();
+  const rootPath = await bundleRoot("rea-resource-close-before-binary-cancel-");
+  const gate = phaseGate();
   let resourceCloseAttempts = 0;
   let binaryCloseAttempts = 0;
   const originalFailure = new ProviderAdapterError(identity.id, "close_binary");
@@ -575,25 +514,18 @@ it("keeps an earlier resource close failure primary when binary candidate cleanu
     },
   };
   const binaryClient: AnalysisClient = {
-    execute: async (operation) => ({
-      ok: true,
-      value: createAnalysisExecution(
-        operation === "health" ? null : "fixture-name",
-        binaryIdentity,
-      ),
-    }),
+    execute: executeBinaryFixture,
     close: async () => {
       binaryCloseAttempts += 1;
       if (binaryCloseAttempts === 1) {
-        candidateCloseStarted();
-        await candidateCloseGate;
+        await gate.hold();
       }
       return { ok: true, value: null };
     },
   };
   const router = createTestProviderRouter(() => binaryClient);
   const route = router.initialRoute();
-  const parsedTarget = await parseBinaryTarget(process.execPath);
+  const parsedTarget = await parseBinaryTarget(await createSessionExecutable());
   if (!parsedTarget.ok) throw parsedTarget.error;
   const session = new BinarySession(router, new InvestigationRecords(), {
     createClient: () => ({ client: resourceClient, capabilities: [] }),
@@ -606,19 +538,7 @@ it("keeps an earlier resource close failure primary when binary candidate cleanu
     { target: parsedTarget.value, route },
     { signal: controller.signal },
   );
-  await Promise.race([
-    candidateClosing,
-    new Promise<never>((_, reject) =>
-      setTimeout(
-        () => reject(new Error("binary candidate close did not start")),
-        1_000,
-      ),
-    ),
-  ]);
-  controller.abort(reason);
-  releaseCandidateClose();
-
-  const result = await opening;
+  const result = await cancelDuringClose(opening, gate, controller, reason);
   if (result.ok) throw new Error("Expected failed binary open");
   expect(result.selection).toEqual({ kind: "none" });
   expect(result.error).toBe(originalFailure);
@@ -634,14 +554,8 @@ it("keeps an earlier resource close failure primary when binary candidate cleanu
 });
 
 it("keeps an earlier binary close failure primary when candidate cleanup is cancelled", async () => {
-  const rootPath = await createTestTempDirectory(
-    "rea-binary-close-before-cancel-",
-  );
-  await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  const { promise: candidateClosing, resolve: candidateCloseStarted } =
-    createDeferred<void>();
-  const { promise: candidateCloseGate, resolve: releaseCandidateClose } =
-    createDeferred<void>();
+  const rootPath = await bundleRoot("rea-binary-close-before-cancel-");
+  const gate = phaseGate();
   let binaryCloseAttempts = 0;
   let resourceCloseAttempts = 0;
   const originalFailure = new ProviderAdapterError(
@@ -649,13 +563,7 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
     "close_binary",
   );
   const binaryClient: AnalysisClient = {
-    execute: async (operation) => ({
-      ok: true,
-      value: createAnalysisExecution(
-        operation === "health" ? null : "fixture-name",
-        binaryIdentity,
-      ),
-    }),
+    execute: executeBinaryFixture,
     close: async () => {
       binaryCloseAttempts += 1;
       return binaryCloseAttempts === 1
@@ -668,23 +576,13 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
     close: async () => {
       resourceCloseAttempts += 1;
       if (resourceCloseAttempts === 1) {
-        candidateCloseStarted();
-        await candidateCloseGate;
+        await gate.hold();
       }
       return { ok: true, value: null };
     },
   };
-  const session = new BinarySession(
-    createTestProviderRouter(() => binaryClient, {
-      resolveAnalysisProfile: async () =>
-        ok({ profile: binaryFixtureProfile() }),
-    }),
-    new InvestigationRecords(),
-    {
-      createClient: () => ({ client: resourceClient, capabilities: [] }),
-    },
-  );
-  expect((await session.open(process.execPath)).ok).toBe(true);
+  const session = switchingSession(binaryClient, resourceClient);
+  expect((await session.open(await createSessionExecutable())).ok).toBe(true);
   expect((await session.execute("address_name", {})).ok).toBe(true);
 
   const controller = new AbortController();
@@ -692,19 +590,7 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
   const opening = session.openBundleResources(rootPath, {
     signal: controller.signal,
   });
-  await Promise.race([
-    candidateClosing,
-    new Promise<never>((_, reject) =>
-      setTimeout(
-        () => reject(new Error("resource candidate close did not start")),
-        1_000,
-      ),
-    ),
-  ]);
-  controller.abort(reason);
-  releaseCandidateClose();
-
-  const result = await opening;
+  const result = await cancelDuringClose(opening, gate, controller, reason);
   if (result.ok) throw new Error("Expected failed resource open");
   expect(result.error).toBe(originalFailure);
   expect(result.error.cleanupPrimary).toBeUndefined();
@@ -715,12 +601,8 @@ it("keeps an earlier binary close failure primary when candidate cleanup is canc
 });
 
 it("cancels a binary switch during resource retirement and retains null-subject Evidence", async () => {
-  const rootPath = await createTestTempDirectory("rea-resource-cancel-binary-");
-  await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
-  const { promise: closing, resolve: resourceCloseStarted } =
-    createDeferred<void>();
-  const { promise: closeGate, resolve: releaseResourceClose } =
-    createDeferred<void>();
+  const rootPath = await bundleRoot("rea-resource-cancel-binary-");
+  const gate = phaseGate();
   let resourceCloseAttempts = 0;
   const binaryClient: AnalysisClient = {
     execute: async (operation) => ({
@@ -738,24 +620,14 @@ it("cancels a binary switch during resource retirement and retains null-subject 
     execute: async (operation) => ok(resourceExecution(operation)),
     close: async () => {
       resourceCloseAttempts += 1;
-      resourceCloseStarted();
       if (resourceCloseAttempts === 1) {
-        await closeGate;
+        await gate.hold();
         return err(new ProviderAdapterError(identity.id, "close_binary"));
       }
       return { ok: true, value: null };
     },
   };
-  const session = new BinarySession(
-    createTestProviderRouter(() => binaryClient, {
-      resolveAnalysisProfile: async () =>
-        ok({ profile: binaryFixtureProfile() }),
-    }),
-    new InvestigationRecords(),
-    {
-      createClient: () => ({ client: resourceClient, capabilities: [] }),
-    },
-  );
+  const session = switchingSession(binaryClient, resourceClient);
   expect((await session.openBundleResources(rootPath)).ok).toBe(true);
   const observed = await session.execute("inspect_plist", {});
   if (!observed.ok) throw observed.error;
@@ -774,20 +646,10 @@ it("cancels a binary switch during resource retirement and retains null-subject 
 
   const controller = new AbortController();
   const reason = { phase: "resource-retirement" };
-  const opening = session.open(process.execPath, { signal: controller.signal });
-  await Promise.race([
-    closing,
-    new Promise<never>((_, reject) =>
-      setTimeout(
-        () => reject(new Error("resource client close did not start")),
-        1_000,
-      ),
-    ),
-  ]);
-  controller.abort(reason);
-  releaseResourceClose();
-
-  const result = await opening;
+  const opening = session.open(await createSessionExecutable(), {
+    signal: controller.signal,
+  });
+  const result = await cancelDuringClose(opening, gate, controller, reason);
   if (result.ok) throw new Error("Expected cancelled binary open");
   expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
   expect(result.error.cleanupPrimary?.cause).toBe(reason);
@@ -803,10 +665,7 @@ it("cancels a binary switch during resource retirement and retains null-subject 
 });
 
 it("tracks independent pending resource owners after a failed session replacement", async () => {
-  const rootPath = await createTestTempDirectory(
-    "rea-resource-pending-owners-",
-  );
-  await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
+  const rootPath = await bundleRoot("rea-resource-pending-owners-");
   const failures = [
     new ProviderCleanupError(identity.id, ["previous-reader"], {}),
     new ProviderCleanupError(identity.id, ["candidate-reader"], {}),
@@ -814,30 +673,25 @@ it("tracks independent pending resource owners after a failed session replacemen
   const released = [false, false];
   const closes = [0, 0];
   let created = 0;
-  const session = new BinarySession(
-    SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-    new InvestigationRecords(),
-    {
-      createClient: () => {
-        const index = created++;
-        const failure = failures[index];
-        if (failure === undefined)
-          throw new Error("Unexpected resource client");
-        return {
-          capabilities: [],
-          client: {
-            execute: async () => ok(createAnalysisExecution(null, identity)),
-            close: async () => {
-              closes[index] = (closes[index] ?? 0) + 1;
-              if (!released[index]) return err(failure);
-              releaseOwnedCleanup(failure);
-              return ok(null);
-            },
+  const session = resourceSession({
+    createClient: () => {
+      const index = created++;
+      const failure = failures[index];
+      if (failure === undefined) throw new Error("Unexpected resource client");
+      return {
+        capabilities: [],
+        client: {
+          execute: async () => ok(createAnalysisExecution(null, identity)),
+          close: async () => {
+            closes[index] = (closes[index] ?? 0) + 1;
+            if (!released[index]) return err(failure);
+            releaseOwnedCleanup(failure);
+            return ok(null);
           },
-        };
-      },
+        },
+      };
     },
-  );
+  });
   expect(await session.openBundleResources(rootPath)).toMatchObject({
     ok: true,
   });
@@ -867,7 +721,6 @@ it("tracks independent pending resource owners after a failed session replacemen
 
   released[1] = true;
   expect(await session.close()).toMatchObject({ ok: true });
-  // The retry closes only the failed owner; the released peer is not closed again.
   expect(closes[0]).toBe(closesAfterPreviousReleased[0]);
   expect(closes[1]).toBe((closesAfterPreviousReleased[1] ?? 0) + 1);
   expect(first.error.cleanupIncomplete).toBe(false);
@@ -909,7 +762,7 @@ it.each([false, true])(
       })),
       new InvestigationRecords(),
     );
-    const opened = await session.open(process.execPath);
+    const opened = await session.open(await createSessionExecutable());
     if (opened.ok) throw new Error("Expected failed candidate health");
     expect(opened.error.cleanupPrimary).toBe(primary);
     expect(opened.error.cleanupIncomplete).toBe(true);
@@ -925,13 +778,66 @@ it.each([false, true])(
   },
 );
 
+it("retries rejected bundle child closes without re-closing a released peer", async () => {
+  const root = await bundleRoot("rea-bundle-child-cleanup-");
+  const attempts = { artifact: 0, native: 0 };
+  const child = (
+    owner: keyof typeof attempts,
+    failures: number,
+  ): AnalysisClient => ({
+    execute: async (operation) => ok(resourceExecution(operation)),
+    close: async () => {
+      if (++attempts[owner] <= failures)
+        throw new Error(`${owner} close rejected`);
+      return ok(null);
+    },
+  });
+  const session = resourceSession({
+    createClient: () => ({
+      client: combineBundleResourceClients(
+        child("artifact", 1),
+        child("native", 2),
+      ),
+      capabilities: [],
+    }),
+  });
+  expect(await session.openBundleResources(root)).toMatchObject({ ok: true });
+
+  const first = await session.close();
+  if (first.ok) throw new Error("Expected both bundle child closes to reject");
+  expect(first.error.cause).toBeInstanceOf(AggregateError);
+  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(attempts).toEqual({ artifact: 1, native: 1 });
+  expect(await session.status()).toMatchObject({ cleanup_pending: true });
+
+  const second = await session.close();
+  if (second.ok)
+    throw new Error("Expected the native child close to reject again");
+  expect(first.error.cleanupIncomplete).toBe(true);
+  expect(second.error.cleanupIncomplete).toBe(true);
+  expect(attempts).toEqual({ artifact: 2, native: 2 });
+
+  expect(await session.close()).toMatchObject({ ok: true });
+  expect(await session.status()).toMatchObject({ cleanup_pending: false });
+  expect({
+    attempts,
+    firstIncomplete: first.error.cleanupIncomplete,
+    secondIncomplete: second.error.cleanupIncomplete,
+    firstProjectedCleanup: projectAnalysisError(first.error).details?.cleanup,
+    secondProjectedCleanup: projectAnalysisError(second.error).details?.cleanup,
+  }).toEqual({
+    attempts: { artifact: 2, native: 3 },
+    firstIncomplete: false,
+    secondIncomplete: false,
+    firstProjectedCleanup: undefined,
+    secondProjectedCleanup: undefined,
+  });
+});
+
 it.each([0, 1])(
   "retains unknown cleanup completion alongside a retryable owner (unknown owner: %s)",
   async (unknownOwner) => {
-    const rootPath = await createTestTempDirectory(
-      "rea-resource-mixed-cleanup-",
-    );
-    await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
+    const rootPath = await bundleRoot("rea-resource-mixed-cleanup-");
     const ownedFailure = new ProviderCleanupError(
       identity.id,
       ["owned-reader"],
@@ -946,29 +852,25 @@ it.each([0, 1])(
     );
     let created = 0;
     let released = false;
-    const session = new BinarySession(
-      SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-      new InvestigationRecords(),
-      {
-        createClient: () => {
-          const owner = created++;
-          return {
-            capabilities: [],
-            client: {
-              execute: async () => ok(createAnalysisExecution(null, identity)),
-              close: async () => {
-                if (!released)
-                  return err(
-                    owner === unknownOwner ? unknownFailure : ownedFailure,
-                  );
-                if (owner !== unknownOwner) releaseOwnedCleanup(ownedFailure);
-                return ok(null);
-              },
+    const session = resourceSession({
+      createClient: () => {
+        const owner = created++;
+        return {
+          capabilities: [],
+          client: {
+            execute: async () => ok(createAnalysisExecution(null, identity)),
+            close: async () => {
+              if (!released)
+                return err(
+                  owner === unknownOwner ? unknownFailure : ownedFailure,
+                );
+              if (owner !== unknownOwner) releaseOwnedCleanup(ownedFailure);
+              return ok(null);
             },
-          };
-        },
+          },
+        };
       },
-    );
+    });
     expect(await session.openBundleResources(rootPath)).toMatchObject({
       ok: true,
     });
@@ -1007,8 +909,6 @@ it.each([
       execute: async () => ok(createAnalysisExecution(null, binaryIdentity)),
       close: () => closeOwner("client"),
     };
-    // Exercise the public session close composition with independently owned
-    // file cleanup; the file owner's failure shape is the regression boundary.
     class SessionWithFileCleanup extends BinarySession {
       override closeFileResources() {
         return closeOwner("files");
@@ -1020,10 +920,13 @@ it.each([
       { createClient: () => ({ client, capabilities: [] }) },
     );
     if (targetKind === "binary") {
-      expect(await session.open(process.execPath)).toMatchObject({ ok: true });
+      expect(await session.open(await createSessionExecutable())).toMatchObject(
+        {
+          ok: true,
+        },
+      );
     } else {
-      const rootPath = await createTestTempDirectory("rea-resource-close-");
-      await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
+      const rootPath = await bundleRoot("rea-resource-close-");
       expect(await session.openBundleResources(rootPath)).toMatchObject({
         ok: true,
       });
@@ -1043,10 +946,7 @@ it.each([
 it.each(["health", "cancellation"] as const)(
   "updates early resource-open %s cleanup after its candidate retries",
   async (failureStage) => {
-    const rootPath = await createTestTempDirectory(
-      "rea-resource-early-cleanup-",
-    );
-    await writeFile(join(rootPath, "Info.plist"), "<plist><dict/></plist>");
+    const rootPath = await bundleRoot("rea-resource-early-cleanup-");
     const primary = new ProviderAdapterError(identity.id, "health");
     const cleanup = new ProviderCleanupError(
       identity.id,
@@ -1056,27 +956,23 @@ it.each(["health", "cancellation"] as const)(
     const controller = new AbortController();
     const reason = { stage: "candidate-health" };
     let closeAttempts = 0;
-    const session = new BinarySession(
-      SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
-      new InvestigationRecords(),
-      {
-        createClient: () => ({
-          capabilities: [],
-          client: {
-            execute: async () => {
-              if (failureStage === "health") return err(primary);
-              controller.abort(reason);
-              return ok(createAnalysisExecution(null, identity));
-            },
-            close: async () => {
-              if (++closeAttempts === 1) return err(cleanup);
-              releaseOwnedCleanup(cleanup);
-              return ok(null);
-            },
+    const session = resourceSession({
+      createClient: () => ({
+        capabilities: [],
+        client: {
+          execute: async () => {
+            if (failureStage === "health") return err(primary);
+            controller.abort(reason);
+            return ok(createAnalysisExecution(null, identity));
           },
-        }),
-      },
-    );
+          close: async () => {
+            if (++closeAttempts === 1) return err(cleanup);
+            releaseOwnedCleanup(cleanup);
+            return ok(null);
+          },
+        },
+      }),
+    });
     const opened = await session.openBundleResources(rootPath, {
       signal: controller.signal,
     });

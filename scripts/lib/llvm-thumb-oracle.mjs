@@ -1,15 +1,9 @@
-// Independent oracle for annotated Thumb fixtures: LLVM assembles each source
-// for its triple, the .text bytes must equal the fixture bytes, and
-// llvm-objdump gives the mnemonic at each instruction offset. Data the source
-// declares (an ARM `$d` mapping symbol) is not an instruction.
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/** Deadline and per-stream output capacity of each LLVM command. */
 const LLVM_COMMAND = { maxBuffer: 16 * 1024 * 1024, timeout: 120_000 };
 
-/** Bytes of the `.text` section of a little-endian ELF32 relocatable object. */
 const elf32Text = (object) => {
   assert.equal(
     object.readUInt32BE(0),
@@ -34,22 +28,10 @@ const elf32Text = (object) => {
   throw new Error("assembler output has no .text section");
 };
 
-/**
- * Assemble `fixture.source` for its triple, and for `fixture.cpu` and
- * `fixture.floatAbi` when it names them, and require its bytes to equal
- * `fixture.code`. Returns LLVM's mnemonic for each instruction, keyed by image
- * offset.
- *
- * `llvm.commands` is the caller's verifier command owner: each tool runs as an
- * owned process tree with a deadline. The files go in a new directory under
- * `llvm.workspace`, which the caller removes after closing that owner.
- */
 export const llvmThumbMnemonics = async (fixture, llvm) => {
   const directory = await mkdtemp(join(llvm.workspace, "thumb-oracle-"));
-  // Optional extensions such as MVE are enabled by the CPU, not the triple.
   const cpu = (flag) =>
     fixture.cpu === undefined ? [] : [`${flag}=${fixture.cpu}`];
-  // clang 19 refuses MVE under the default soft-float ABI.
   const floatAbi =
     fixture.floatAbi === undefined ? [] : [`-mfloat-abi=${fixture.floatAbi}`];
   const source = join(directory, "fixture.s");
@@ -86,8 +68,6 @@ export const llvmThumbMnemonics = async (fixture, llvm) => {
   );
   const mnemonics = new Map();
   for (const line of stdout.split("\n")) {
-    // `offset:` then data bytes, if any, then a tab and the mnemonic or, for
-    // data, a directive such as `.short`.
     const match = /^\s*([0-9a-f]+):[^\t]*\t(\.?[a-z][a-z0-9.]*)/u.exec(line);
     if (match !== null && !match[2].startsWith("."))
       mnemonics.set(

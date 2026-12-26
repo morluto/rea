@@ -9,7 +9,6 @@ import type {
 } from "../../domain/native/peOverlay.js";
 import type { Result } from "../../domain/result.js";
 
-/** Stable read and PE overlay decoding, independent of a disassembler session. */
 export interface PeOverlayPort {
   readonly identity: ProviderIdentity;
   close?(): Promise<void>;

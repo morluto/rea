@@ -10,21 +10,9 @@ import type {
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { RIZIN_PROVIDER_IDENTITY } from "./RizinProviderIdentity.js";
 
-/**
- * The first `-v` line Rizin and radare2 print: a plain tool token, a version,
- * any build tokens, then `@ <os>-<arch>-<bits>` and an optional `, <package>`.
- * Rizin 0.9.1 prints `rizin 0.9.1 @ darwin-arm-64, package: 0.9.1_2
- * (Homebrew)`; radare2 6.1.8 prints `radare2 6.1.8 +0 abi:110 @
- * darwin-arm_64`. A line such as `Warning: 123 …` identifies nothing.
- */
 const VERSION_BANNER =
   /^(?<tool>[A-Za-z][\w.+-]*) (?<version>\d[\w.+-]*)(?: [^\s@]+)* @ [A-Za-z0-9]+-[A-Za-z0-9]+[-_]\d+(?:, .*)?$/u;
 
-/**
- * Read the `-v` banner of the executable that REA_RIZIN_COMMAND selected.
- * radare2 also accepts REA's argument list, so another tool is recorded with
- * a limitation rather than refused.
- */
 export const identifyRizinTool = (
   banner: string,
 ): ProviderToolIdentification | undefined => {
@@ -45,7 +33,6 @@ export const identifyRizinTool = (
   };
 };
 
-/** Identify the selected tool; the service probes before every command. */
 export const RIZIN_VERSION_PROBE: ProviderVersionProbe = {
   arguments: ["-v"],
   identify: identifyRizinTool,
@@ -53,27 +40,20 @@ export const RIZIN_VERSION_PROBE: ProviderVersionProbe = {
     "No -v banner identified the tool that REA_RIZIN_COMMAND selected; the provider name Rizin is assumed from that setting, not observed.",
 };
 
-/** Default one-shot presentation to plain text while retaining plugin availability. */
 export const rizinCommand = (input: RizinInput): readonly string[] => [
   "-N",
   "-q",
   "-e",
   "scr.color=0",
-  // Rizin 0.9.1 refuses -e asm.arch= and -e asm.bits= at startup. Once the
-  // file is open it applies -a and -b, then the -e settings.
   ...(input.asm_arch === undefined ? [] : ["-a", input.asm_arch]),
   ...(input.asm_bits === undefined ? [] : ["-b", String(input.asm_bits)]),
   ...(input.asm_cpu === undefined ? [] : ["-e", `asm.cpu=${input.asm_cpu}`]),
-  // A format loader can claim a raw image. Rizin 0.9.1's AVR loader turns
-  // io.va off, so reads at the -m map return 0xff, and the BIOS loader moves
-  // the map. -n skips the loaders, and Rizin maps file offset 0 at the base.
   ...(input.base_address === undefined ? [] : ["-n", "-m", input.base_address]),
   "-c",
   input.command,
   absoluteCallerPath(input.path),
 ];
 
-/** What REA cannot attest about command outcomes and selected decoder/map inputs. */
 export const rizinCommandLimitations = (
   input: RizinInput,
 ): readonly string[] => [
@@ -93,16 +73,9 @@ export const rizinCommandLimitations = (
       ]),
 ];
 
-/**
- * Rizin's shell logs exactly these lines when it refuses a statement
- * (librz/core/cmd/cmd.c, unchanged from 0.6 through 0.9.1). Rizin then skips
- * the remaining statements and still exits 0. Other ERROR lines come from
- * commands that ran, so they are diagnostics rather than refusals.
- */
 const RIZIN_SHELL_REFUSALS: readonly {
   readonly line: RegExp;
   readonly reason: CommandRefusal["reason"];
-  /** The named command's capture group, when the line names one. */
   readonly command?: 1;
   readonly refused: (command: string | null) => string;
 }[] = [
@@ -131,7 +104,6 @@ const RIZIN_SHELL_REFUSALS: readonly {
   },
 ];
 
-/** The first Rizin shell refusal in a completed process's stderr. */
 export const rizinCommandRejection = (
   stderr: string,
 ): CommandRejection | undefined => {

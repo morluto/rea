@@ -2,9 +2,6 @@ import { z } from "zod";
 import { MAX_JSON_DEPTH } from "../jsonValue.js";
 import { SQLITE_DATABASE_OUTPUT_BYTES } from "../sqlite/sqliteDatabase.js";
 
-// The deepest supported view is a ZIP member in a captured version. Nested
-// archives are not interpreted. Count every enclosing property/array member
-// from the complete Evidence record to that member's view.
 const VIEW_ENVELOPE_DEPTH = [
   "normalized_result",
   "paths",
@@ -17,13 +14,10 @@ const VIEW_ENVELOPE_DEPTH = [
   "view",
 ].length;
 export const MAX_DESKTOP_JSON_VIEW_DEPTH = MAX_JSON_DEPTH - VIEW_ENVELOPE_DEPTH;
-// XML projects an element to {root:{attributes:{key:value},children:[...]}}:
-// root + attribute dictionary/value add three levels; each element child adds two.
 export const MAX_DESKTOP_XML_VIEW_DEPTH = Math.floor(
   (MAX_JSON_DEPTH - VIEW_ENVELOPE_DEPTH - 3) / 2,
 );
 
-/** Admission and retention for one desktop state view, shared with exported readers. */
 export const DESKTOP_VIEW_DEFAULTS = {
   file_bytes: 64 * 1024 * 1024,
   sqlite_tables: 64,
@@ -80,25 +74,21 @@ export const desktopViewPolicy = (
   return policy;
 };
 
-/** Keep refusals exact even when callers select a sub-MiB byte budget. */
 export const desktopViewByteDisplay = (bytes: number): string =>
   bytes % (1024 * 1024) === 0
     ? `${String(bytes / (1024 * 1024))} MiB`
     : `${String(bytes)} bytes`;
 
-/** Refusal shared by shipped seed checks and the generated file reader. */
 export const desktopViewFileLimitMessage = (
   policy: DesktopViewPolicy,
 ): string =>
   `larger than ${desktopViewByteDisplay(policy.file_bytes)}, the most the view reads`;
 
-/** Projected-table admission, independent of the SQLite worker's transport. */
 export const desktopSqliteViewLimitMessage = (
   policy: DesktopViewPolicy,
 ): string =>
   `SQLite table view exceeds sqlite_view_bytes=${String(policy.sqlite_view_bytes)} UTF-8 JSON bytes. Increase sqlite_view_bytes in --view-policy on the next call; no restart is needed. The separate SQLite value/record and worker reply limits remain fixed at ${String(SQLITE_DATABASE_OUTPUT_BYTES)} bytes and may refuse earlier.`;
 
-/** Assign the same effective policy to the exported Python reader. */
 export const pythonDesktopViewPolicy = (policy: DesktopViewPolicy): string => {
   const names: Record<keyof DesktopViewPolicy, string> = {
     file_bytes: "MAX_VIEW_BYTES",

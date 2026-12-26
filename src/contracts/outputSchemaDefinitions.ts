@@ -9,7 +9,6 @@ import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
 type Schema = Record<string, unknown>;
 
-/** Keywords that change how a reference resolves inside the subschema that holds them. */
 const RESOLUTION_KEYWORDS = new Set([
   "$id",
   "$anchor",
@@ -21,31 +20,9 @@ const RESOLUTION_KEYWORDS = new Set([
 const DEFINITION_KEYWORDS = ["$defs", "definitions"] as const;
 type DefinitionKeyword = (typeof DEFINITION_KEYWORDS)[number];
 const ALTERNATIVE_KEYWORDS = new Set(["anyOf", "oneOf"]);
-// Up to this serialized size an alternative stays inline: a reference and a
-// definition entry add about 45 bytes, and validators compile a small
-// alternative into little code. Measured on inspect_analysis_view, larger
-// alternatives as definitions cut the SDK validator's compile peak from about
-// 500 to 185 MiB while the schema shrank.
 export const INLINE_ALTERNATIVE_BYTES = 1024;
-// A definition name that is its own JSON Pointer token and URI fragment.
 const PLAIN_DEFINITION_NAME = /^[A-Za-z0-9_.-]+$/u;
 
-/**
- * Lay out a projected output schema so that clients' validators compile it
- * in bounded pieces. Validators such as Ajv compile each definition into its
- * own function, but a union with inline alternatives compiles into one
- * function that holds every alternative. For inspect_analysis_view that one
- * function covered every view result, and the MCP SDK's default validator
- * spent seconds and about 500 MiB compiling it.
- *
- * Each large union alternative becomes a definition of its own. Definitions
- * that are identical after this are merged, which also removes the copies
- * that Zod emits for equal schemas built separately.
- *
- * Moving a subschema keeps its meaning only when every reference resolves
- * against the root's definitions by a plain name and nothing re-scopes
- * resolution, so any other schema is returned unchanged.
- */
 export const shareOutputDefinitions = (root: Schema): Schema => {
   const keyword = definitionKeyword(root);
   if (keyword === undefined) return root;
@@ -166,7 +143,6 @@ const exceedsJsonLengthStep = (
   return exceedsJsonObjectLength(value as Record<string, unknown>, limit, used);
 };
 
-/** Short-circuiting check equivalent to `JSON.stringify(value).length > limit`. */
 const exceedsJsonLength = (value: unknown, limit: number): boolean =>
   exceedsJsonLengthStep(value, limit, { total: 0 });
 
@@ -355,8 +331,6 @@ const seedMergeState = (definitions: Schema, prefix: string): MergeState => {
     if (!Object.hasOwn(definitions, name)) continue;
     order.set(name, index++);
     const body = definitions[name];
-    // Zod emits equal schemas with the same key order. A body that differs
-    // only in key order stays separate, which costs bytes, not meaning.
     const text = JSON.stringify(body);
     const first = firstByBody.get(text);
     if (first === undefined) {
@@ -425,11 +399,6 @@ const runMergeRound = (
   return nextMerged;
 };
 
-/**
- * Merge definitions with identical bodies into the first of them, repeating
- * until no two remain identical, because a merge can make the definitions
- * that reference the merged ones identical too.
- */
 const mergeIdenticalDefinitions = (
   root: Schema,
   keyword: DefinitionKeyword,
@@ -437,7 +406,6 @@ const mergeIdenticalDefinitions = (
 ): Schema => {
   const definitions = root[keyword] as Schema;
   const state = seedMergeState(definitions, prefix);
-  // Each round finishes reading its incoming aliases before recording new ones.
   let roundMerged = state.finalAlias;
   while (roundMerged.size > 0)
     roundMerged = runMergeRound(state, roundMerged, prefix);

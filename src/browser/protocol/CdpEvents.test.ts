@@ -53,7 +53,7 @@ describe("registered Runtime and Debugger event payloads", () => {
     expect(event.registered.payload.runtime.success).toBe(true);
     expect(event.registered.payload.declarationBytes).toEqual({
       ok: true,
-      value: 136, // The compact fixture has 135 code units and one two-byte character.
+      value: 136,
     });
 
     const partial = receiveCdpEvent({
@@ -62,14 +62,12 @@ describe("registered Runtime and Debugger event payloads", () => {
     });
     if (partial.registered?.method !== "Debugger.scriptParsed")
       throw new TypeError("expected a registered script event");
-    // Passive capture keeps the partial facts; the active runtime refuses them.
     expect(partial.registered.payload.facts.scriptId).toBe("script-2");
     expect(partial.registered.payload.facts.contextKey).toBeNull();
     expect(partial.registered.payload.runtime.success).toBe(false);
   });
 
   it("reports an unserializable declaration's size as a failure instead of throwing", () => {
-    // Nesting that JSON.parse accepts but JSON.stringify cannot serialize.
     const nested = JSON.parse(
       `${'{"a":'.repeat(20_000)}0${"}".repeat(20_000)}`,
     ) as unknown;
@@ -176,7 +174,7 @@ describe("registered Target and WebMCP event payloads", () => {
     },
   );
 
-  it("reads an attached target's session, target ID and type", () => {
+  it("reads an attached target's session, target ID, type, debugger state, and context", () => {
     expect(
       receiveCdpEvent({
         method: "Target.attachedToTarget",
@@ -189,6 +187,55 @@ describe("registered Target and WebMCP event payloads", () => {
       sessionId: "child",
       targetId: "frame-1",
       targetType: "iframe",
+      waitingForDebugger: undefined,
+      browserContextId: undefined,
+      canAccessOpener: undefined,
+    });
+
+    expect(
+      receiveCdpEvent({
+        method: "Target.attachedToTarget",
+        params: {
+          sessionId: "popup-session",
+          waitingForDebugger: true,
+          targetInfo: {
+            targetId: "popup-1",
+            type: "page",
+            browserContextId: "ctx-1",
+            canAccessOpener: true,
+          },
+        },
+      }).registered?.payload,
+    ).toEqual({
+      sessionId: "popup-session",
+      targetId: "popup-1",
+      targetType: "page",
+      waitingForDebugger: true,
+      browserContextId: "ctx-1",
+      canAccessOpener: true,
+    });
+
+    expect(
+      receiveCdpEvent({
+        method: "Target.attachedToTarget",
+        params: {
+          sessionId: "popup-session",
+          waitingForDebugger: "true",
+          targetInfo: {
+            targetId: "popup-1",
+            type: "page",
+            browserContextId: 42,
+            canAccessOpener: "yes",
+          },
+        },
+      }).registered?.payload,
+    ).toEqual({
+      sessionId: "popup-session",
+      targetId: "popup-1",
+      targetType: "page",
+      waitingForDebugger: undefined,
+      browserContextId: undefined,
+      canAccessOpener: undefined,
     });
   });
 

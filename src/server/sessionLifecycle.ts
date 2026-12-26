@@ -18,10 +18,6 @@ import {
   type ArtifactResourceScope,
 } from "../resources/index.js";
 
-/**
- * The session whose target the lifecycle tools close or reset, and the
- * adapter-owned resources that close with it.
- */
 export interface SessionLifecycleOptions {
   readonly session: BinarySessionPort;
   readonly logger: Logger;
@@ -29,7 +25,6 @@ export interface SessionLifecycleOptions {
   readonly closeProcessResources: () => Promise<Result<null, AnalysisError>>;
 }
 
-/** Expected lifecycle failures keep the same typed result when a child rejects. */
 const closeResult = async <Value>(
   close: () => Promise<Result<Value, AnalysisError>>,
 ): Promise<Result<Value, AnalysisError>> => {
@@ -41,19 +36,11 @@ const closeResult = async <Value>(
   }
 };
 
-/** close_binary retries the session and process-capture cleanup it retains. */
 export const CLOSE_RETRY: AnalysisCleanupRetry = { operation: "close_binary" };
 
-/** The process-capture scope keeps failed leases for the next close_binary. */
 const retainedProcessCleanup = (error: AnalysisError): AnalysisError =>
   error.cleanupIncomplete ? error.bindCleanupRetry(CLOSE_RETRY) : error;
 
-/**
- * Close the session together with the process-capture resources it owns.
- * Both settle; a failed resource cleanup is kept for the next close_binary,
- * and what the session close completed (a saved snapshot, engine state
- * released unsaved) stays reported when only the resources failed.
- */
 export const closeWithProcessResources =
   ({
     logger,
@@ -90,8 +77,6 @@ export const closeWithProcessResources =
         analysisErrorWithCleanupDependencies(closed.error, resources.error),
         closed,
       );
-      // The session offers a retry only after retiring its target; a failed
-      // save keeps that target open and needs its own recovery first.
       return err(
         closed.error.cleanupRetry === undefined
           ? combined
@@ -99,9 +84,6 @@ export const closeWithProcessResources =
       );
     }
     if (resources.ok) return closed;
-    // The session closed: its snapshot and released-engine facts stay true.
-    // Those facts are this close's. The cleanup error is shared with any
-    // other close awaiting the same retry, so they are attached to a follower.
     return err(
       retainCloseOutcome(
         retainedProcessCleanup(processCaptureFailureForClose(resources.error)),
@@ -110,10 +92,6 @@ export const closeWithProcessResources =
     );
   };
 
-/**
- * Retry the adapter-owned cleanup a reset joins under the session's drain.
- * Retry keeps the shared artifact scope open for the next investigation.
- */
 export const resetCleanupRetry =
   (
     {

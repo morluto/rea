@@ -1,15 +1,11 @@
+import { hexLiteral } from "./hexLiteral.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
-/** Fixed size of a DOL header; section file data may start no earlier than this. */
 export const DOL_HEADER_SIZE = 0x100;
-/** Number of text (code) section slots in a DOL header. */
 export const DOL_TEXT_SECTION_COUNT = 7;
-/** Number of data section slots in a DOL header. */
 export const DOL_DATA_SECTION_COUNT = 11;
-/** Lowest load address a DOL section or BSS range may use. */
 export const DOL_MEMORY_START = 0x8000_0000;
-/** Exclusive end of the DOL load window (24 MiB cached RAM, GameCube and Wii MEM1). */
 export const DOL_RAM_END = 0x8180_0000;
 
 const TEXT_FILE_OFFSET_TABLE = 0x00;
@@ -22,7 +18,6 @@ const BSS_ADDRESS_FIELD = 0xd8;
 const BSS_SIZE_FIELD = 0xdc;
 const ENTRY_POINT_FIELD = 0xe0;
 
-/** One used code or data section, identified by its slot number within its kind. */
 export interface DolSection {
   readonly kind: "text" | "data";
   readonly index: number;
@@ -31,17 +26,10 @@ export interface DolSection {
   readonly size: number;
 }
 
-/** Validated DOL header: used sections in slot order, BSS, and entry point. */
 export interface DolHeader {
   readonly sections: readonly DolSection[];
   readonly bss: { readonly address: number; readonly size: number };
-  /** Canonical uninitialized ranges after subtracting loaded data sections. */
   readonly bssGaps: readonly DolHeader["bss"][];
-  /**
-   * Slot indexes of data sections whose load range BSS overlaps. Real DOLs do this
-   * (.sdata/.sdata2 live inside BSS), so callers must map BSS only into the gaps
-   * outside these data sections. BSS overlapping a text section is refused instead.
-   */
   readonly bssOverlaps: readonly number[];
   readonly entryPoint: number;
 }
@@ -52,7 +40,7 @@ interface SlotTables {
   readonly size: number;
 }
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
 const readSlots = (
   reader: BinaryReader,
@@ -75,11 +63,6 @@ const rangesOverlap = (
   sizeB: number,
 ): boolean => startA < startB + sizeB && startB < startA + sizeA;
 
-/**
- * Parse and validate the 256-byte DOL header; no section contents are read.
- * `bytes` may be only the leading header bytes; `fileSize` is the whole file
- * length used for section file-range bounds (defaults to `bytes.length`).
- */
 export const parseDolHeader = (
   bytes: Uint8Array,
   fileSize: number = bytes.length,
@@ -111,7 +94,6 @@ export const parseDolHeader = (
       size: DATA_SIZE_TABLE,
     }),
   ];
-  // A zero-size slot is unused, so its offset and address are never checked.
   const used = slots.filter((slot) => slot.size > 0);
   const label = (slot: DolSection): string => `${slot.kind} ${slot.index}`;
 
@@ -137,7 +119,6 @@ export const parseDolHeader = (
       );
   }
 
-  // Only text sections carry the 4-byte alignment rule the PowerPC core needs.
   for (const slot of used) {
     if (slot.kind !== "text") continue;
     for (const [field, value] of [
@@ -175,9 +156,6 @@ export const parseDolHeader = (
       `entry point ${hex(entryPoint)} is outside every used text section`,
     );
 
-  // BSS may overlap data sections (real .sdata/.sdata2 placement does), but never text.
-  // Bounds are checked in plain JS numbers, so address + size cannot wrap past 2^32;
-  // the RAM end check refuses anything at or above 0x81800000 first.
   const bssAddress = reader.u32(BSS_ADDRESS_FIELD);
   const bssSize = reader.u32(BSS_SIZE_FIELD);
   const bssOverlaps: number[] = [];

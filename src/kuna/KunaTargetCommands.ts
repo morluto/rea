@@ -51,6 +51,12 @@ import {
 } from "../providers/classifyProviderFailure.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import {
+  kunaFunctionBoundsArguments,
+  kunaFunctionBoundsChanged,
+  kunaFunctionBoundsCopy,
+  type KunaBoundsUse,
+} from "./KunaFunctionBounds.js";
 
 interface WorkspaceRoot {
   readonly root: PrivateRuntimeRoot;
@@ -58,19 +64,17 @@ interface WorkspaceRoot {
 }
 interface Workspace extends WorkspaceRoot {
   readonly input: string;
+  readonly boundsCopy: string;
   readonly bytes: number;
-  /** Leading bytes of the input kept while it was copied and hashed. */
   readonly prefix: Buffer;
 }
 
-/** The private input's size and the leading bytes kept from its verified copy. */
 export interface KunaInputHead {
   readonly bytes: number;
   readonly prefix: Buffer;
 }
 
 export interface KunaTargetCommandSnapshot extends ProviderProcessSnapshot {
-  /** Canonical, digest-checked private input used by this command. */
   readonly input: string;
 }
 
@@ -78,30 +82,21 @@ export interface KunaTargetCommandRequest {
   readonly installation: KunaInstallation;
   readonly operation: string;
   readonly arguments: (input: string) => readonly string[];
+  readonly functionBounds?: KunaBoundsUse;
   readonly outputBytes: number;
-  /** Parses stdout as it arrives instead of buffering it in the snapshot. */
   readonly stdout?: Writable;
   readonly deadline: KunaDeadline;
   readonly signal: AbortSignal;
-  /** Admission remains owned until the native process is proven stopped. */
   readonly releaseRun?: KunaRunRelease;
 }
 
-/** Own the digest-checked target copy and every command that can still use it. */
 const workspaceCopyFailure = (cause: unknown) =>
   new ProviderAdapterError(KUNA_PROVIDER_ID, "kuna:workspace", { cause });
 
-/**
- * How a failed workspace copy is reported. The shared classifier keeps typed
- * failures and the copy's cancellation; a copy whose descriptor cleanup failed
- * reports that cleanup with the copy's own failure as its primary.
- */
 const KUNA_WORKSPACE_COPY_DIALECT: ProviderFailureDialect = {
   providerId: KUNA_PROVIDER_ID,
   operation: "kuna:workspace",
   readCleanup: (read, primary) => {
-    // A completed copy's cleanup is the only failure; an unfinished plain
-    // read keeps its own failure as the primary.
     const reported =
       primary ??
       (read instanceof ArtifactFileCleanupFailure
@@ -126,11 +121,8 @@ const KUNA_WORKSPACE_COPY_DIALECT: ProviderFailureDialect = {
 
 export class KunaTargetCommands {
   readonly #resources = new ArtifactResourceScope();
-  readonly #retained: {
-    readonly error: ProviderCleanupError;
-    readonly process: AnalysisCleanupLease;
-  }[] = [];
-  readonly #roots: WorkspaceRoot[] = [];
+  readonly #retained = new Map<AnalysisCleanupLease, ProviderCleanupError>();
+  readonly #roots = new Set<WorkspaceRoot>();
   #workspace: Promise<Result<Workspace, AnalysisError>> | undefined;
   #closeAttempt: Promise<Result<null, ProviderCleanupError>> | undefined;
   #closing = false;
@@ -140,10 +132,13 @@ export class KunaTargetCommands {
     private readonly lifetime: {
       readonly signal: AbortSignal;
       readonly launcher?: KunaProcessLauncher;
-      /** Leading bytes in-process readers need, kept while the copy is hashed. */
       readonly inputPrefix?: KunaInputPrefix;
     },
   ) {}
+
+  get unconfirmedStops(): number {
+    return this.#retained.size;
+  }
 
   run(
     request: KunaTargetCommandRequest,
@@ -164,7 +159,6 @@ export class KunaTargetCommands {
     return this.#run(request);
   }
 
-  /** Establish the immutable input before waiting for a foreground run slot. */
   prepare(): Promise<Result<null, AnalysisError>> {
     if (this.#closing || this.lifetime.signal.aborted)
       return Promise.resolve(
@@ -184,11 +178,6 @@ export class KunaTargetCommands {
     );
   }
 
-  /**
-   * The verified input's size and kept leading bytes, establishing the input
-   * first. They come from the stream that was hashed, so they are exactly
-   * the bytes Kuna analyzes, and reading them opens no file.
-   */
   inputHead(operation: string): Promise<Result<KunaInputHead, AnalysisError>> {
     if (this.#closing || this.lifetime.signal.aborted)
       return Promise.resolve(
@@ -212,7 +201,7 @@ export class KunaTargetCommands {
   async #run(
     request: KunaTargetCommandRequest,
   ): Promise<Result<KunaTargetCommandSnapshot, AnalysisError>> {
-    const { releaseRun, ...options } = request;
+    const { releaseRun, functionBounds, ...options } = request;
     let retained = false;
     try {
       return await this.#admit(request.operation, async () => {
@@ -226,7 +215,16 @@ export class KunaTargetCommands {
           | undefined;
         const outcome = await runKunaCommand({
           ...options,
-          arguments: request.arguments(workspace.value.input),
+          arguments: [
+            ...request.arguments(workspace.value.input),
+            ...(functionBounds === undefined
+              ? []
+              : kunaFunctionBoundsArguments(
+                  this.target.functionBounds,
+                  workspace.value.boundsCopy,
+                  functionBounds,
+                )),
+          ],
           workspace: workspace.value.root.path,
           timeoutMs: request.deadline.ms,
           launcher: this.lifetime.launcher,
@@ -254,7 +252,7 @@ export class KunaTargetCommands {
             process,
             workspace.value.cleanup,
           ]);
-          this.#retained.push({ error: outcome.error, process });
+          this.#retained.set(process, outcome.error);
           retained = true;
           return err(outcome.error);
         }
@@ -274,7 +272,6 @@ export class KunaTargetCommands {
     }
   }
 
-  /** Called after the session signal aborts; failures keep their retry owners. */
   close(): Promise<Result<null, ProviderCleanupError>> {
     this.#closing = true;
     this.#closeAttempt ??= this.#closeCommands().finally(() => {
@@ -301,25 +298,24 @@ export class KunaTargetCommands {
       bindArtifactFileCleanup(cause, failure);
       failures.push(failure);
     }
-    for (const retained of [...this.#retained]) {
+    for (const [lease, error] of this.#retained) {
       try {
-        await retained.process.release();
-        this.#retained.splice(this.#retained.indexOf(retained), 1);
+        await lease.release();
+        this.#retained.delete(lease);
       } catch {
-        // The exact process lease remains available for the next retry.
+        failures.push(error);
       }
     }
-    failures.push(...this.#retained.map(({ error }) => error));
     const workspace = await this.#workspace;
-    if (this.#retained.length === 0) {
+    if (this.#retained.size === 0) {
       if (workspace?.ok === true) {
-        this.#roots.push(workspace.value);
+        this.#roots.add(workspace.value);
         this.#workspace = undefined;
       }
-      for (const owned of [...this.#roots])
+      for (const owned of this.#roots)
         try {
           await owned.cleanup.release();
-          this.#roots.splice(this.#roots.indexOf(owned), 1);
+          this.#roots.delete(owned);
         } catch (cause: unknown) {
           const failure = new ProviderCleanupError(
             KUNA_PROVIDER_ID,
@@ -418,6 +414,27 @@ export class KunaTargetCommands {
           ),
           owned,
         );
+      const boundsCopy = kunaFunctionBoundsCopy(root.path, this.target.path);
+      const { functionBounds } = this.target;
+      if (functionBounds !== undefined) {
+        let map: Awaited<ReturnType<typeof copyAndHash>>;
+        try {
+          map = await copyAndHash(functionBounds.path, boundsCopy, {
+            signal: this.lifetime.signal,
+            resources: copyResources,
+          });
+        } catch (cause: unknown) {
+          return await this.#workspaceFailure(
+            classifyProviderFailure(cause, KUNA_WORKSPACE_COPY_DIALECT),
+            owned,
+          );
+        }
+        if (map.sha256 !== functionBounds.sha256)
+          return await this.#workspaceFailure(
+            kunaFunctionBoundsChanged("kuna:workspace", functionBounds),
+            owned,
+          );
+      }
       try {
         await prepareProcessOwnershipInspection(this.lifetime.signal);
       } catch (cause: unknown) {
@@ -436,6 +453,7 @@ export class KunaTargetCommands {
       return ok({
         ...owned,
         input: await realpath(input),
+        boundsCopy,
         bytes: copied.bytes,
         prefix: copied.prefix,
       });
@@ -452,7 +470,6 @@ export class KunaTargetCommands {
     }
   }
 
-  /** Rollback and the original outcome share the exact root cleanup lease. */
   async #workspaceFailure(
     primary: AnalysisError,
     owned: WorkspaceRoot | undefined,
@@ -462,7 +479,7 @@ export class KunaTargetCommands {
       try {
         await owned.cleanup.release();
       } catch (cause: unknown) {
-        this.#roots.push(owned);
+        this.#roots.add(owned);
         const cleanup = new ProviderCleanupError(
           KUNA_PROVIDER_ID,
           [owned.root.path],

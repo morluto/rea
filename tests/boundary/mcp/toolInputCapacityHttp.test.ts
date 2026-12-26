@@ -37,8 +37,6 @@ const openHttp = async (
     { jsonSchemaValidator: createMcpSchemaValidation() },
   );
   const transport = new StreamableHTTPClientTransport(url, {
-    // SDK output-schema compilation can outlive an idle pooled socket on two
-    // CPUs. Keep this admission test independent of that client-side race.
     requestInit: { headers: { Connection: "close" } },
   });
   onTestFinished(() => client.close());
@@ -102,9 +100,6 @@ processTest(
       });
       const error = parseMcpToolError(result).error;
       if (count === 1_019) {
-        // Three root members and two address members fill the remaining five.
-        // Admitted source carriers reach the Evidence owner, which rejects
-        // the first invalid record without expanding every missing field.
         expect(error).toMatchObject({
           code: "evidence_integrity_mismatch",
           category: "integrity_mismatch",
@@ -126,8 +121,6 @@ processTest(
       left_bundle_path: join(root, "absent-left"),
       right_bundle_path: join(root, "absent-right"),
     };
-    // Prove this exact server is guarded before constructing the larger probe.
-    // A missing/regressed guard therefore fails on the bounded small fixture.
     const calibration = await client.callTool({
       name: "compare_bundles",
       arguments: {

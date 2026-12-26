@@ -35,10 +35,7 @@ import {
   type GoBinaryImage,
 } from "./GoBinaryImage.js";
 import { requireSelectedNativeImageFromReader } from "../domain/apple/machoSliceSelection.js";
-import {
-  BinaryResourceFailure,
-  isNativeStructureFailure,
-} from "../domain/binaryContainer.js";
+import { BinaryResourceFailure } from "../domain/binaryContainer.js";
 import {
   NATIVE_STRUCTURE_BYTES,
   nativeStructureConstraint,
@@ -47,12 +44,10 @@ import {
 const OPERATION = "inspect_go_binary";
 const HEADER_PREFIX_BYTES = 4096;
 
-/** The per-call control of an exhausted budget, while a larger value is selectable. */
 const budgetLimit = (
   parameter: keyof GoAnalysisBudgets,
   value: number,
 ): { readonly limit: AnalysisControlLimit } => ({
-  // At its maximum the generated recovery asks for a narrower request.
   limit: {
     control_kind: "parameter",
     parameter,
@@ -80,8 +75,8 @@ const failureFor = (
       path,
       description: "artifact",
       recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, path);
+        const structure = nativeStructureConstraint(OPERATION, failure, path);
+        if (structure !== undefined) return structure;
         if (failure instanceof BinaryResourceFailure) {
           const parameter =
             failure.boundary === "search"
@@ -89,8 +84,6 @@ const failureFor = (
               : failure.boundary === "build-info"
                 ? "max_build_info_bytes"
                 : undefined;
-          // Only the container's tables (max_structure_bytes, above) and these
-          // two Go budgets raise a resource failure here.
           if (parameter === undefined) return undefined;
           return parseLimitConstraint(
             OPERATION,
@@ -147,7 +140,6 @@ const outputLimit = (path: string, maximumBytes: number) =>
     },
   );
 
-/** Fixed reader boundaries plus unknowns left by the observed metadata. */
 const limitationsFor = (
   image: GoBinaryImage,
   stringLiterals: GoStringLiterals | undefined,
@@ -204,7 +196,6 @@ const limitationsFor = (
   ];
 };
 
-/** Locate image-relative build-info ranges in the selected file. */
 const inFile = (
   info: GoBinaryImage["build_info"],
   fileOffset: number,
@@ -242,7 +233,6 @@ const inFileStringLiterals = (
         })),
       };
 
-/** Stable in-process metadata inspection without subprocesses, temporary files or Go installation. */
 export class GoBinaryProvider implements GoBinaryPort {
   readonly identity = GO_BINARY_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
@@ -255,7 +245,6 @@ export class GoBinaryProvider implements GoBinaryPort {
     );
   }
 
-  /** Read complete compiler/module metadata while preserving original byte identity and source ranges. */
   async inspect(
     input: Omit<InspectGoBinaryInput, "detail">,
     options?: ExecutionOptions,

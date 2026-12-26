@@ -1,6 +1,6 @@
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi, onTestFinished } from "vitest";
 
 import {
   inventoryFirmwareOutput,
@@ -11,7 +11,10 @@ import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js"
 import { AnalysisCleanupLease } from "../../../src/resources/AnalysisCleanupLease.js";
 import { firmwareFailureDialect } from "../../../src/firmware/FirmwareFailures.js";
 import { classifyProviderFailure } from "../../../src/providers/classifyProviderFailure.js";
-import { FIRMWARE_LIMITS } from "../../../src/firmware/FirmwareRelease.js";
+import {
+  FIRMWARE_LIMITS,
+  extractionReportBytes,
+} from "../../../src/firmware/FirmwareRelease.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -28,7 +31,6 @@ import {
 import { createHash } from "node:crypto";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** Classify a raw firmware failure the way the firmware producers do. */
 const firmwareFailure = (
   cause: unknown,
   context: Parameters<typeof firmwareFailureDialect>[0],
@@ -90,6 +92,7 @@ it.each([
       path,
       engine: "binwalk",
       operation: "inspect_firmware_regions",
+      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
       execution: {
         stdout: { text: "", bytes: 0, observedBytes: 0 },
         stderr: { text: "", bytes: 0, observedBytes: 0 },
@@ -123,10 +126,7 @@ it.each([
         },
       },
     });
-    // Generic doctor advice is not presented as a repair for a missing report.
     expect(projected.message).not.toContain("rea doctor");
-    // Recorded arguments name a removed private workspace; recovery must not
-    // present them as a replayable command.
     expect(projected.remediation.action).toContain("diagnostics.report_state");
     expect(projected.remediation.action).toContain("cannot be replayed as-is");
     if (state === "oversized") {
@@ -175,7 +175,6 @@ it("orders extracted firmware paths by code point independently of host locale",
     Number.MAX_SAFE_INTEGER,
     "inspect_firmware_regions",
   );
-  // Locale collation would interleave case and place "ä" by language rules.
   expect(entries.map(({ relativePath }) => relativePath)).toEqual([
     "B.bin",
     "Lib/x.bin",
@@ -321,7 +320,6 @@ it("does not activate an abort-bound source during awaited destination setup", a
   const write = tree.write.bind(tree);
   const spy = vi.spyOn(tree, "write").mockImplementation(async (...args) => {
     controller.abort(reason);
-    // Yield a turn while the source has no consumer, reproducing the handoff.
     await new Promise<void>((resolve) => setImmediate(resolve));
     return write(...args);
   });
@@ -499,6 +497,7 @@ it.each([false, true])(
       path: "/work/report",
       engine: "binwalk",
       operation: "inspect_firmware_regions",
+      fileSizeCeiling: Number.MAX_SAFE_INTEGER,
       files,
       execution: {
         stdout: { text: "found output", bytes: 12, observedBytes: 12 },
@@ -556,6 +555,7 @@ it("retains the analysis timeout and command output while report cleanup is pend
     path: "/work/report",
     engine: "binwalk",
     operation: "inspect_firmware_regions",
+    fileSizeCeiling: Number.MAX_SAFE_INTEGER,
     files,
     deadline: {
       phase: "analysis",
@@ -602,4 +602,115 @@ it("retains the analysis timeout and command output while report cleanup is pend
     },
   });
   await files.close();
+});
+
+const extractionReport = async (
+  bytes: number,
+  maxOutputFiles: number,
+  exitCode: 0 | 1,
+  fileSizeCeiling = Number.MAX_SAFE_INTEGER,
+) => {
+  const root = await createTestTempDirectory("rea-firmware-report-");
+  const path = join(root, "report.json");
+  await writeFile(path, JSON.stringify("x".repeat(bytes - 2)));
+  const files = new FirmwareFileAccess();
+  onTestFinished(() => files.close());
+  return readFirmwareCommandReport({
+    path,
+    engine: "unblob",
+    operation: "extract_firmware",
+    fileSizeCeiling,
+    outputBudget: { bytes: 1024, entries: maxOutputFiles },
+    execution: {
+      stdout: { text: "", bytes: 0, observedBytes: 0 },
+      stderr: { text: "", bytes: 0, observedBytes: 0 },
+      exit_code: exitCode,
+      signal: null,
+      command: "/opt/unblob",
+      args: ["--report", path],
+      resource_limiter: "/usr/bin/prlimit",
+    },
+    files,
+  }).catch((cause: unknown) => cause);
+};
+
+it("allows an extraction report to grow with the files the caller permits", async () => {
+  const bytes = extractionReportBytes(1);
+  expect(bytes).toBeGreaterThan(FIRMWARE_LIMITS.reportBytes);
+  expect(await extractionReport(bytes, 1, 1)).toHaveLength(bytes - 2);
+  expect(await extractionReport(bytes + 1, 2, 0)).toHaveLength(bytes - 1);
+});
+
+it.each([0, 1] as const)(
+  "names the setting that allows a larger extraction report after exit %i",
+  async (exitCode) => {
+    const failure = await extractionReport(
+      extractionReportBytes(1) + 1,
+      1,
+      exitCode,
+    );
+    if (!(failure instanceof AnalysisError))
+      throw new Error("Expected a typed report failure");
+    const projected = projectAnalysisError(failure);
+    expect(projected).toMatchObject({
+      code: "unreadable_output",
+      retryable: false,
+      details: { diagnostics: { report_state: "oversized" } },
+    });
+    expect(projected.remediation.action).toContain(
+      `${String(extractionReportBytes(1))} bytes for max_output_files 1. For a larger report, increase max_output_files above 1.`,
+    );
+    expect(projected.remediation.action).not.toContain("no runtime override");
+    expect(projected.remediation.action).not.toContain("RLIMIT_FSIZE");
+    expect(projected.message.includes("exited successfully")).toBe(
+      exitCode === 0,
+    );
+  },
+);
+
+it.each([0, 1] as const)(
+  "names the inherited file-size limit that may have cut a report short after exit %i",
+  async (exitCode) => {
+    const inherited = 64 * 1024;
+    const failure = await extractionReport(inherited, 1, exitCode, inherited);
+    if (!(failure instanceof AnalysisError))
+      throw new Error("Expected a typed report failure");
+    const projected = projectAnalysisError(failure);
+    expect(projected).toMatchObject({
+      code: "unreadable_output",
+      details: { diagnostics: { report_state: "oversized" } },
+    });
+    expect(projected.remediation.action).toContain(
+      `REA inherited a ${String(inherited)}-byte file-size limit (RLIMIT_FSIZE)`,
+    );
+    expect(projected.remediation.action).not.toContain("max_output_files");
+    expect(
+      await extractionReport(inherited - 1, 1, exitCode, inherited),
+    ).toHaveLength(inherited - 3);
+  },
+);
+
+it("names both file limits when neither increase alone admits the report", async () => {
+  const reportBytes = extractionReportBytes(1) + 1;
+  const failure = await extractionReport(reportBytes, 1, 0, reportBytes);
+  if (!(failure instanceof AnalysisError))
+    throw new Error("Expected a typed report failure");
+  const projected = projectAnalysisError(failure);
+  expect(projected).toMatchObject({
+    code: "unreadable_output",
+    details: { diagnostics: { report_state: "oversized" } },
+  });
+  expect(projected.remediation.action).toContain("RLIMIT_FSIZE");
+  expect(projected.remediation.action).toContain(
+    "increase max_output_files above 1",
+  );
+  expect(await extractionReport(reportBytes, 2, 0, reportBytes)).toBeInstanceOf(
+    AnalysisError,
+  );
+  expect(
+    await extractionReport(reportBytes, 1, 0, reportBytes + 1),
+  ).toBeInstanceOf(AnalysisError);
+  expect(
+    await extractionReport(reportBytes, 2, 0, reportBytes + 1),
+  ).toHaveLength(reportBytes - 2);
 });

@@ -11,10 +11,7 @@ import { createIdaMcpConnection } from "../ida/IdaMcpConnection.js";
 import { IdaProvider } from "../ida/IdaProvider.js";
 import { KunaProvider } from "../kuna/KunaProvider.js";
 import type { Logger } from "pino";
-import {
-  auxiliaryAnalysisProviderDeclarations,
-  managedStaticProviderDeclaration,
-} from "./auxiliaryAnalysisProviders.js";
+import { auxiliaryAnalysisProviderDeclarations } from "./auxiliaryAnalysisProviders.js";
 import { AnalysisProviderRegistry } from "../application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../application/binary/BinarySessionComposition.js";
 import { LINUX_HOPPER_LAUNCHER_VERIFICATION } from "../application/LinuxHopper.js";
@@ -22,14 +19,6 @@ import { LazyAnalysisProvider } from "../application/binary/LazyAnalysisProvider
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { createBundleResourceFactory } from "./bundleResources.js";
 
-/**
- * Compose the target-switching runtime shared directly by CLI and MCP adapters.
- * This is the sole production wiring point, so both adapters share identical
- * provider selection, profile, lifecycle, and Evidence semantics. Only the
- * session's lifetime differs: a persistent session states shared provider
- * limitations once and references them (`sessionLimitations: "reference"`),
- * while a one-call session keeps them inline.
- */
 export const createBinarySession = (
   config: AppConfig,
   logger: Logger,
@@ -46,7 +35,6 @@ export const createBinarySession = (
     sessionLimitations,
   );
 
-/** Prefer byte-backed dispatch inspection while retaining deep symbol fallback. */
 export const createNativeDispatchBinarySession = (
   config: AppConfig,
   logger: Logger,
@@ -110,13 +98,6 @@ const composeDeepBinarySession = (
   );
 };
 
-/** Compose an execution-free managed session without native provider selection. */
-export const createManagedBinarySession = (): BinarySession =>
-  composeBinarySession(new AnalysisProviderRegistry([]), [
-    new LazyAnalysisProvider(managedStaticProviderDeclaration()),
-  ]);
-
-/** Compose native inspection utilities without candidates for deep analysis. */
 export const createNativeBinarySession = (
   selectedEnvironment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,

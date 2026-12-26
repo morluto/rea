@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { build, buildBinary } from "plist";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
@@ -216,7 +218,6 @@ it.each([
     'its $archiver is "MyArchiver" without an $objects table and $top roots',
     "inspect_plist",
   ],
-  // A UID projects as an object but is not the $top roots dictionary.
   [
     "plist with another archiver and a binary UID $top",
     Buffer.from(
@@ -304,7 +305,6 @@ it.each([
 );
 
 it("decodes an archive another keyed archiver wrote, as Foundation does", async () => {
-  // SceneKit writes .scn scenes with SCNKeyedArchiver; NSKeyedUnarchiver reads them.
   const root = await bundle();
   await writeFile(
     join(root, "Contents", "Resources", "Scene.scn"),
@@ -491,30 +491,28 @@ it.skipIf(process.platform === "win32")(
       join(bundlePath, "Contents", "Resources", "Model.plist"),
       Buffer.from(archive),
     );
-    const session = composeBinarySession(
-      new AnalysisProviderRegistry([], "auto", () => true),
-      [new ArtifactProvider(process.env, "darwin")],
+    const session = closedAfterTest(
+      composeBinarySession(
+        new AnalysisProviderRegistry([], "auto", () => true),
+        [new ArtifactProvider(process.env, "darwin")],
+      ),
     );
-    try {
-      const opened = await session.open(bundlePath);
-      if (!opened.ok) throw opened.error;
-      expect(session.activeTarget()).toMatchObject({
-        kind: "artifact",
-        format: "plist",
-        bundleInfoPlist: join(bundlePath, "Info.plist"),
-      });
-      const inspected = await session.execute("inspect_keyed_archive", {
-        path: "Contents/Resources/Model.plist",
-      });
-      if (!inspected.ok) throw inspected.error;
-      expect(inspected.value.result).toMatchObject({
-        archive_path: "Contents/Resources/Model.plist",
-        objects: expect.arrayContaining([
-          expect.objectContaining({ value: "value" }),
-        ]),
-      });
-    } finally {
-      await session.close();
-    }
+    const opened = await session.open(bundlePath);
+    if (!opened.ok) throw opened.error;
+    expect(session.activeTarget()).toMatchObject({
+      kind: "artifact",
+      format: "plist",
+      bundleInfoPlist: join(bundlePath, "Info.plist"),
+    });
+    const inspected = await session.execute("inspect_keyed_archive", {
+      path: "Contents/Resources/Model.plist",
+    });
+    if (!inspected.ok) throw inspected.error;
+    expect(inspected.value.result).toMatchObject({
+      archive_path: "Contents/Resources/Model.plist",
+      objects: expect.arrayContaining([
+        expect.objectContaining({ value: "value" }),
+      ]),
+    });
   },
 );

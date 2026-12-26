@@ -907,7 +907,6 @@ it.each([
     });
     const request = new RequestFixture("input");
     const response = new ResponseFixture(request, '{"value":"\\u79c1\\u5bc6"}');
-    // The flattened metadata cannot establish the producer's ordered Content-Type.
     response.headers = () => ({ "content-type": "application/octet-stream" });
     response.headersArray = async () => {
       response.headerReads += 1;
@@ -1038,7 +1037,6 @@ it.each([
   async ({ limit, limits }) => {
     const { collector, events } = harness(selection, undefined, "fixture", {
       ...limits,
-      // Exercise the byte boundary independently of redaction allocation.
       max_network_body_allocation_bytes: 16 * 1024 * 1024,
     });
     const admitted = "x".repeat(limit);
@@ -1105,58 +1103,68 @@ it("reserves redaction expansion before creating replacement copies", async () =
     state: "unavailable",
     reason: "body-allocation-limit",
   });
-  // Ordinary header values can still pass through the byte redactor.
   expect(redact.mock.calls.every(([value]) => value.length < 64 * 1024)).toBe(
     true,
   );
 });
 
-it("stamps when each request was observed, and the browser's own start and duration once it ends", async () => {
-  vi.useFakeTimers({ now: Date.parse("2026-10-24T05:00:00.250Z") });
-  const { collector, events } = harness({
-    request_body: false,
-    response_body: false,
-    header_values: false,
-  });
-  class TimedRequest extends RequestFixture {
-    constructor(
-      marker: string,
-      readonly startTime: number,
-      readonly responseEnd: number,
-    ) {
-      super(marker);
+it.each([
+  [0, -1],
+  [Number.MAX_VALUE, 0],
+  [Date.UTC(10_000, 0, 1), 12.5],
+])(
+  "retains request timing while omitting an unavailable or out-of-range start (%s, %s)",
+  async (invalidStart, responseEnd) => {
+    vi.useFakeTimers({ now: Date.parse("2026-10-24T05:00:00.250Z") });
+    const { collector, events } = harness({
+      request_body: false,
+      response_body: false,
+      header_values: false,
+    });
+    class TimedRequest extends RequestFixture {
+      constructor(
+        marker: string,
+        readonly startTime: number,
+        readonly responseEnd: number,
+      ) {
+        super(marker);
+      }
+      timing() {
+        return { startTime: this.startTime, responseEnd: this.responseEnd };
+      }
     }
-    timing() {
-      return { startTime: this.startTime, responseEnd: this.responseEnd };
+    const finished = new TimedRequest(
+      "timed",
+      Date.parse("2026-10-24T05:00:00.200Z"),
+      12.5,
+    );
+    const failed = new TimedRequest("untimed", invalidStart, responseEnd);
+    collector.request(finished);
+    collector.request(failed);
+    collector.finished(finished);
+    collector.failed(failed);
+    await collector.finish();
+    expect(events.filter(({ kind }) => kind === "request")).toEqual([
+      expect.objectContaining({ observed_at: "2026-10-24T05:00:00.250Z" }),
+      expect.objectContaining({ observed_at: "2026-10-24T05:00:00.250Z" }),
+    ]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: "request-finished",
+        started_at: "2026-10-24T05:00:00.200Z",
+        elapsed_ms: 12.5,
+      }),
+    );
+    const failure = events.find(({ kind }) => kind === "request-failed");
+    expect(failure).toBeDefined();
+    expect(failure).not.toHaveProperty("started_at");
+    if (responseEnd >= 0) {
+      expect(failure).toHaveProperty("elapsed_ms", responseEnd);
+    } else {
+      expect(failure).not.toHaveProperty("elapsed_ms");
     }
-  }
-  const finished = new TimedRequest(
-    "timed",
-    Date.parse("2026-10-24T05:00:00.200Z"),
-    12.5,
-  );
-  const failed = new TimedRequest("untimed", 0, -1);
-  collector.request(finished);
-  collector.request(failed);
-  collector.finished(finished);
-  collector.failed(failed);
-  await collector.finish();
-  expect(events.filter(({ kind }) => kind === "request")).toEqual([
-    expect.objectContaining({ observed_at: "2026-10-24T05:00:00.250Z" }),
-    expect.objectContaining({ observed_at: "2026-10-24T05:00:00.250Z" }),
-  ]);
-  expect(events).toContainEqual(
-    expect.objectContaining({
-      kind: "request-finished",
-      started_at: "2026-10-24T05:00:00.200Z",
-      elapsed_ms: 12.5,
-    }),
-  );
-  const failure = events.find(({ kind }) => kind === "request-failed");
-  expect(failure).toBeDefined();
-  expect(failure).not.toHaveProperty("started_at");
-  expect(failure).not.toHaveProperty("elapsed_ms");
-});
+  },
+);
 
 it.each([
   { name: "structural expansion", body: '{"token":1}', limit: 16 },

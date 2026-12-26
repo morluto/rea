@@ -29,7 +29,6 @@ interface ProjectedPath {
   readonly nodes: readonly ApplicationNode[];
 }
 
-/** Retain context-specific wrapper paths, then join only unique IPC records. */
 export const addElectronCallPaths = (
   context: JavaScriptArtifactGraphContext,
   ipc: ElectronIpcContext,

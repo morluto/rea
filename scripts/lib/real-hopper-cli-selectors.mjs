@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Compare exact native symbol and literal selectors through MCP and the real CLI. */
 export async function verifyHopperCliSelectors(call, runCli, dispatcher, path) {
   const procedures = await call("list_procedures");
   const delegate = procedures.find(
@@ -12,7 +11,6 @@ export async function verifyHopperCliSelectors(call, runCli, dispatcher, path) {
       command: "function",
       option: "procedure",
       operation: "analyze_function",
-      // MCP defaults to a summary; match the CLI's complete dossier.
       parameters: { procedure: delegate.value, detail: "complete" },
     },
     {

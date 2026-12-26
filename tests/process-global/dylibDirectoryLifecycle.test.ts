@@ -65,8 +65,6 @@ it.each([false, true])(
           ok: false,
           error: { cleanupIncomplete: true },
         });
-        // A rejected native close is unknown, so ownership remains retained;
-        // a second operation must not authorize another native close attempt.
         expect(fault.closes).toBe(1);
         await expect(fault.handle?.read()).resolves.toBeDefined();
       } else {

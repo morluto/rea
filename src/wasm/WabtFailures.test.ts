@@ -13,7 +13,6 @@ import {
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
 
-/** Classify a raw failure the way the provider does, through WABT's dialect. */
 const wabtFailure = (
   cause: unknown,
   ...dialect: Parameters<typeof wabtFailureDialect>
@@ -51,8 +50,6 @@ it.each(["configuration", "producer"] as const)(
     const failure = wabtFailure(cause, phase, "/module.wasm", {
       commandTimeoutMs: 1234,
     });
-    // The typed timeout stays the cleanup primary, so its control is the
-    // composite's own limit.
     expect(failure.cleanupPrimary?.cause).toBe(cause);
     const projected = projectAnalysisError(failure);
     expect(projected).toMatchObject({
@@ -224,8 +221,6 @@ it.each([
     expect(projected).toMatchObject({
       code: "capability_unavailable",
       retryable: false,
-      // No structured fact names the setting or distinguishes these
-      // refusals, so each keeps the setting and its errno-specific repair.
       remediation: { action: expect.stringContaining(action) },
     });
     expect(projected.remediation.action).toContain("REA_WABT_BIN_DIRECTORY");
@@ -348,7 +343,6 @@ it("keeps setup guidance when a version probe's output cannot be collected", () 
     wabtFailure(cause, "configuration", "/module.wasm"),
   );
   expect(projected).toMatchObject({ code: "capability_unavailable" });
-  // The setting name has no structured field on this refusal.
   expect(projected.remediation.action).toContain("REA_WABT_BIN_DIRECTORY");
 });
 

@@ -18,7 +18,6 @@ import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import { Utf8NdjsonLineBuffer } from "../process/Utf8NdjsonLineBuffer.js";
 import { RetryableClose } from "../kernel/RetryableClose.js";
 
-/** Match the native owner's ordinary spelling only for extended local drive paths. */
 const localDrivePath = (path: string): string =>
   path.replace(/^\\\\\?\\(?=[A-Za-z]:\\)/u, "");
 
@@ -36,7 +35,6 @@ const GUARDIAN_READINESS_BYTES = 4096;
 
 const readGuardianReadiness = async (stdout: Readable): Promise<string> => {
   const format = "android-workspace-guardian";
-  // The guardian's byte limit includes the LF that completes the record.
   const frames = new Utf8NdjsonLineBuffer(() => GUARDIAN_READINESS_BYTES - 1);
   for await (const chunk of stdout.iterator({ destroyOnReturn: false })) {
     if (!Buffer.isBuffer(chunk))
@@ -68,7 +66,6 @@ const readGuardianReadiness = async (stdout: Readable): Promise<string> => {
   );
 };
 
-/** The Android provider needs a path and a cleanup owner, regardless of host. */
 export interface JadxWorkspaceRoot {
   readonly path: string;
   readonly failureSignal?: AbortSignal;
@@ -99,7 +96,6 @@ const boundedWait = async <T>(
   }
 };
 
-/** A detached guardian retains native cleanup ownership without keeping its caller alive. */
 const releaseGuardianReferences = (
   child: ChildProcessWithoutNullStreams,
 ): void => {
@@ -161,8 +157,6 @@ class WindowsJadxWorkspaceRoot implements JadxWorkspaceRoot {
       );
       child.once("close", (code, signal) => resolve({ code, signal }));
     });
-    // The readiness iterator observes errors during startup. Keep the pipe's
-    // error handler after readiness, while child exit owns lifetime failure.
     child.stdout.on("error", () => undefined);
     const ready = readGuardianReadiness(child.stdout);
     try {
@@ -250,7 +244,6 @@ class WindowsJadxWorkspaceRoot implements JadxWorkspaceRoot {
   }
 }
 
-/** POSIX retains its in-process root; Windows keeps a detached native owner. */
 export const createJadxWorkspaceRoot = (
   platform: NodeJS.Platform,
 ): Promise<JadxWorkspaceRoot> =>

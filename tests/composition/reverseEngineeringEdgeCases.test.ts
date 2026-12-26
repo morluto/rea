@@ -1,6 +1,6 @@
 import { spawnFailure } from "../support/process/spawnFailure.js";
 import { createHash } from "node:crypto";
-import { readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import type { Stats } from "node:fs";
 
 import { expect, it, vi } from "vitest";
@@ -35,9 +35,48 @@ import {
 } from "../../src/process/OwnedCommand.js";
 import type { ProviderProcessSupervisor } from "../../src/process/ProviderProcess.js";
 import { REVERSE_ENGINEERING_TOOL_CONTRACTS } from "../../src/contracts/reverseEngineeringToolContracts.js";
+import { createDeferred } from "../fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 import { waitFor } from "../support/testWait.js";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
+
+const runTool = (
+  service: ReverseEngineeringService,
+  provider: "objdump" | "rizin",
+  input: { readonly path: string; readonly command_timeout_ms?: number },
+) =>
+  provider === "objdump"
+    ? service.inspectWithObjdump({ ...input, operation: "symbols" })
+    : service.executeRizinCommand({ ...input, command: "iI" });
+
+const retainedBy = (
+  stop: ProviderProcessSupervisor["stop"],
+  reason = "cleanup pending",
+  resources: readonly string[] = ["run-id", "pid:42"],
+) => {
+  const owner = { stop: vi.fn(stop) } as unknown as ProviderProcessSupervisor;
+  return {
+    owner,
+    failure: new OwnedCommandFailure(
+      "process",
+      reason,
+      providerSnapshot({ exitCode: null }),
+      reason,
+      undefined,
+      resources,
+      owner,
+    ),
+  };
+};
+
+const lossy = (text: string) => ({
+  text,
+  bytes: Buffer.byteLength(text) - 2,
+  observedBytes: Buffer.byteLength(text) - 2,
+  invalidUtf8: true as const,
+});
+const LOSSY_STDOUT = lossy("captured \ufffd output");
+const LOSSY_STDERR = lossy("diagnostic \ufffd output");
 
 registerSharedReverseEngineeringEdgeCaseTests();
 registerOwnedRizinCommandEvidenceTests({ sweepTokenOwnedProcesses: true });
@@ -45,7 +84,7 @@ registerOwnedRizinCommandEvidenceTests({ sweepTokenOwnedProcesses: true });
 it.each(["objdump", "rizin"] as const)(
   "retains %s output-limit Evidence when owned cleanup remains incomplete",
   async (provider) => {
-    const { directory, path } = await createArtifact();
+    const { path } = await createArtifact();
     const service = new ReverseEngineeringService({
       runOwned: async (_spawn, limits) => {
         expect(limits.diagnosticBytes).toBe(16 * 1024 * 1024);
@@ -63,45 +102,38 @@ it.each(["objdump", "rizin"] as const)(
         );
       },
     });
-    try {
-      const result =
-        provider === "objdump"
-          ? await service.inspectWithObjdump({ path, operation: "symbols" })
-          : await service.executeRizinCommand({ path, command: "iI" });
-      expect(result).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisOutputError",
-          cleanupIncomplete: true,
-          cleanup: {
-            reason: "owned descendant remains",
-            resources: ["run-id", "pid:42"],
-          },
-          partialObservation: {
-            normalized_result: {
-              stdout: "captured owned output",
-              exit_code: null,
-              signal: "SIGTERM",
-              output_truncated: true,
-              completion_status: "unknown",
-              artifact_sha256_after: null,
-              artifact_changed: null,
-            },
-            raw_result: null,
-            limitations: expect.arrayContaining([
-              expect.stringContaining("max_output_bytes=16777216"),
-            ]),
-          },
+    const result = await runTool(service, provider, { path });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisOutputError",
+        cleanupIncomplete: true,
+        cleanup: {
+          reason: "owned descendant remains",
+          resources: ["run-id", "pid:42"],
         },
-      });
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+        partialObservation: {
+          normalized_result: {
+            stdout: "captured owned output",
+            exit_code: null,
+            signal: "SIGTERM",
+            output_truncated: true,
+            completion_status: "unknown",
+            artifact_sha256_after: null,
+            artifact_changed: null,
+          },
+          raw_result: null,
+          limitations: expect.arrayContaining([
+            expect.stringContaining("max_output_bytes=16777216"),
+          ]),
+        },
+      },
+    });
   },
 );
 
 it("records pathless objdump architecture support as provider capability evidence", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   expect(objdumpCommand({ operation: "architectures" })).toEqual(["-i"]);
   const digest = vi.fn(async () => "a".repeat(64));
   const service = new CoreReverseEngineeringService({
@@ -112,41 +144,35 @@ it("records pathless objdump architecture support as provider capability evidenc
       runOwned: async () => ownedOutput("elf64-x86-64"),
     },
   });
-  try {
-    const result = await service.inspectWithObjdump({
-      operation: "architectures",
-    });
-    if (!result.ok) throw result.error;
-    expect(result.value.subject.identity.kind).toBe("unknown");
-    expect(result.value.parameters).not.toHaveProperty("path");
-    expect(result.value.parameters).not.toHaveProperty(
-      "artifact_sha256_before",
-    );
-    expect(result.value.normalized_result).toMatchObject({
-      artifact_sha256_after: null,
-      artifact_changed: null,
-    });
-    const contract = REVERSE_ENGINEERING_TOOL_CONTRACTS.find(
-      ({ name }) => name === "inspect_with_objdump",
-    );
-    expect(contract?.outputSchema.safeParse(result.value).success).toBe(true);
-    expect(digest).not.toHaveBeenCalled();
-    expect(
-      await service.inspectWithObjdump({ path, operation: "architectures" }),
-    ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
-    const ordinaryInspection = await service.inspectWithObjdump({
-      path,
-      operation: "file_headers",
-    });
-    expect(ordinaryInspection.ok).toBe(true);
-    expect(digest).toHaveBeenCalledTimes(2);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  const result = await service.inspectWithObjdump({
+    operation: "architectures",
+  });
+  if (!result.ok) throw result.error;
+  expect(result.value.subject.identity.kind).toBe("unknown");
+  expect(result.value.parameters).not.toHaveProperty("path");
+  expect(result.value.parameters).not.toHaveProperty("artifact_sha256_before");
+  expect(result.value.normalized_result).toMatchObject({
+    artifact_sha256_after: null,
+    artifact_changed: null,
+  });
+  const contract = REVERSE_ENGINEERING_TOOL_CONTRACTS.find(
+    ({ name }) => name === "inspect_with_objdump",
+  );
+  expect(contract?.outputSchema.safeParse(result.value).success).toBe(true);
+  expect(digest).not.toHaveBeenCalled();
+  expect(
+    await service.inspectWithObjdump({ path, operation: "architectures" }),
+  ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
+  const ordinaryInspection = await service.inspectWithObjdump({
+    path,
+    operation: "file_headers",
+  });
+  expect(ordinaryInspection.ok).toBe(true);
+  expect(digest).toHaveBeenCalledTimes(2);
 });
 
 it("uses the host environment when the service environment is omitted", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const key = "REA_REVERSE_TOOLS_ENV_FALLBACK_TEST";
   const previous = process.env[key];
   process.env[key] = "host-value";
@@ -172,23 +198,20 @@ it("uses the host environment when the service environment is omitted", async ()
   } finally {
     if (previous === undefined) delete process.env[key];
     else process.env[key] = previous;
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
 it.each(["cancellation", "deadline"] as const)(
   "interrupts a pending stat on %s and observes its eventual rejection",
   async (interruption) => {
-    const { directory, path } = await createArtifact();
+    const { path } = await createArtifact();
     const controller = new AbortController();
     let rejectStat: ((cause: Error) => void) | undefined;
-    let announceStat: (() => void) | undefined;
-    const statStarted = new Promise<void>((resolve) => {
-      announceStat = resolve;
-    });
+    const { promise: statStarted, resolve: announceStat } =
+      createDeferred<void>();
     const service = new ReverseEngineeringService({
       stat: async () => {
-        announceStat?.();
+        announceStat();
         return await new Promise<Stats>((_resolve, reject) => {
           rejectStat = reject;
         });
@@ -222,15 +245,12 @@ it.each(["cancellation", "deadline"] as const)(
       async () => {
         await resultPromise;
       },
-      async () => {
-        await rm(directory, { recursive: true, force: true });
-      },
     ]);
   },
 );
 
 it("handles cancellation that races with stat listener registration", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   let aborted = false;
   const signal = {
     get aborted() {
@@ -254,25 +274,21 @@ it("handles cancellation that races with stat listener registration", async () =
   const runOwned = vi.fn(async () => ownedOutput());
   const service = new ReverseEngineeringService({ stat, runOwned });
 
-  try {
-    const result = await service.inspectWithObjdump(
-      { path, operation: "file_headers" },
-      { signal },
-    );
+  const result = await service.inspectWithObjdump(
+    { path, operation: "file_headers" },
+    { signal },
+  );
 
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError" },
-    });
-    expect(stat).not.toHaveBeenCalled();
-    expect(runOwned).not.toHaveBeenCalled();
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError" },
+  });
+  expect(stat).not.toHaveBeenCalled();
+  expect(runOwned).not.toHaveBeenCalled();
 });
 
 it("handles a synchronous stat provider throw as an artifact input failure", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const stat = vi.fn(() => {
     throw Object.assign(new Error("stat failed before returning a promise"), {
       code: "ENOENT",
@@ -284,25 +300,21 @@ it("handles a synchronous stat provider throw as an artifact input failure", asy
     runOwned,
   });
 
-  try {
-    const result = await service.inspectWithObjdump({
-      path,
-      operation: "file_headers",
-    });
+  const result = await service.inspectWithObjdump({
+    path,
+    operation: "file_headers",
+  });
 
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisInputError" },
-    });
-    expect(stat).toHaveBeenCalledTimes(1);
-    expect(runOwned).not.toHaveBeenCalled();
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisInputError" },
+  });
+  expect(stat).toHaveBeenCalledTimes(1);
+  expect(runOwned).not.toHaveBeenCalled();
 });
 
 it("cancels a hash before it opens the file when the signal aborts during stat", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const controller = new AbortController();
   const stat = vi.fn(async () => {
     controller.abort("stop after stat");
@@ -311,21 +323,17 @@ it("cancels a hash before it opens the file when the signal aborts during stat",
   const runOwned = vi.fn(async () => ownedOutput());
   const service = new ReverseEngineeringService({ stat, runOwned });
 
-  try {
-    const result = await service.inspectWithObjdump(
-      { path, operation: "file_headers" },
-      { signal: controller.signal },
-    );
+  const result = await service.inspectWithObjdump(
+    { path, operation: "file_headers" },
+    { signal: controller.signal },
+  );
 
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError", cause: "stop after stat" },
-    });
-    expect(stat).toHaveBeenCalledTimes(1);
-    expect(runOwned).not.toHaveBeenCalled();
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError", cause: "stop after stat" },
+  });
+  expect(stat).toHaveBeenCalledTimes(1);
+  expect(runOwned).not.toHaveBeenCalled();
 });
 
 it("rejects malformed Rizin requests before touching the provider", async () => {
@@ -348,33 +356,27 @@ it("rejects malformed Rizin requests before touching the provider", async () => 
 });
 
 it("rejects new operations after service shutdown begins", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const runOwned = vi.fn(async () => ownedOutput());
   const service = new ReverseEngineeringService({ runOwned });
 
-  try {
-    await service.close();
-    const result = await service.executeRizinCommand({ path, command: "iI" });
+  await service.close();
+  const result = await service.executeRizinCommand({ path, command: "iI" });
 
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error._tag).toBe("AnalysisOutputError");
-      expect(result.error.message).toContain(
-        "Reverse-engineering service is closed.",
-      );
-    }
-    expect(runOwned).not.toHaveBeenCalled();
-  } finally {
-    await rm(directory, { recursive: true, force: true });
+  expect(result.ok).toBe(false);
+  if (!result.ok) {
+    expect(result.error._tag).toBe("AnalysisOutputError");
+    expect(result.error.message).toContain(
+      "Reverse-engineering service is closed.",
+    );
   }
+  expect(runOwned).not.toHaveBeenCalled();
 });
 
 it("rejects work after reaching the concurrent provider-operation limit", async () => {
-  const { directory, path } = await createArtifact();
-  let releaseProviders: (() => void) | undefined;
-  const providerGate = new Promise<void>((resolve) => {
-    releaseProviders = resolve;
-  });
+  const { path } = await createArtifact();
+  const { promise: providerGate, resolve: releaseProviders } =
+    createDeferred<void>();
   let providerCalls = 0;
   const service = new ReverseEngineeringService({
     runOwned: async () => {
@@ -400,31 +402,33 @@ it("rejects work after reaching the concurrent provider-operation limit", async 
     if (!rejected.ok) {
       expect(rejected.error._tag).toBe("AnalysisResourceConstraintError");
       expect(rejected.error).toBeInstanceOf(AnalysisResourceConstraintError);
-      if (rejected.error instanceof AnalysisResourceConstraintError)
+      if (rejected.error instanceof AnalysisResourceConstraintError) {
+        expect(rejected.error.retryable).toBe(true);
+        expect(rejected.error.recovery).toMatchObject({
+          measuredExhaustion: true,
+        });
         expect(rejected.error.reportedLimits).toMatchObject({
           max_concurrent_operations: 8,
           active_operations: 8,
         });
+      }
     }
     expect(providerCalls).toBe(0);
 
-    releaseProviders?.();
+    releaseProviders();
     const results = await Promise.all(admitted);
     expect(results.every((result) => result.ok)).toBe(true);
     expect(providerCalls).toBe(8);
   }, [
-    () => releaseProviders?.(),
+    () => releaseProviders(),
     async () => {
       await Promise.allSettled(admitted);
-    },
-    async () => {
-      await rm(directory, { recursive: true, force: true });
     },
   ]);
 });
 
 it("cancels when an AbortSignal becomes aborted during listener registration", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const controller = new AbortController();
   let abortedReads = 0;
   const signal = new Proxy(controller.signal, {
@@ -437,38 +441,28 @@ it("cancels when an AbortSignal becomes aborted during listener registration", a
   const runOwned = vi.fn(async () => ownedOutput());
   const service = new ReverseEngineeringService({ runOwned });
 
-  try {
-    const result = await service.inspectWithObjdump(
-      { path, operation: "file_headers" },
-      { signal },
-    );
+  const result = await service.inspectWithObjdump(
+    { path, operation: "file_headers" },
+    { signal },
+  );
 
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError" },
-    });
-    expect(abortedReads).toBe(2);
-    expect(runOwned).not.toHaveBeenCalled();
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError" },
+  });
+  expect(abortedReads).toBe(2);
+  expect(runOwned).not.toHaveBeenCalled();
 });
 
 it("drains an active provider operation before service shutdown resolves", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   let signal: AbortSignal | undefined;
-  let releaseRun!: () => void;
-  const runGate = new Promise<void>((resolve) => {
-    releaseRun = resolve;
-  });
-  let runStarted: (() => void) | undefined;
-  const started = new Promise<void>((resolve) => {
-    runStarted = resolve;
-  });
+  const { promise: runGate, resolve: releaseRun } = createDeferred<void>();
+  const { promise: started, resolve: runStarted } = createDeferred<void>();
   const service = new ReverseEngineeringService({
     runOwned: async (_spawn, _limits, options) => {
       signal = options?.signal;
-      runStarted?.();
+      runStarted();
       await runGate;
       return ownedOutput("finished");
     },
@@ -500,22 +494,20 @@ it("drains an active provider operation before service shutdown resolves", async
       await closing;
     },
     () => service.close(),
-    () => rm(directory, { recursive: true, force: true }),
   ]);
 });
 
 it("relays caller cancellation to the admitted provider signal", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const controller = new AbortController();
-  const addAbortListener = vi.spyOn(controller.signal, "addEventListener");
-  let announceStarted: (() => void) | undefined;
-  const started = new Promise<void>((resolve) => {
-    announceStarted = resolve;
-  });
-  let releaseRun!: () => void;
-  const runGate = new Promise<void>((resolve) => {
-    releaseRun = resolve;
-  });
+  const reason = new Error("cancel provider command");
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const { promise: started, resolve: announceStarted } = createDeferred<void>();
+  const { promise: runGate, resolve: releaseRun } = createDeferred<void>();
   let providerSignal: AbortSignal | undefined;
   const service = new CoreReverseEngineeringService({
     commands: createReverseEngineeringCommandPort(process.env),
@@ -523,7 +515,7 @@ it("relays caller cancellation to the admitted provider signal", async () => {
       lookup: findsNoExecutable,
       runOwned: async (_spawn, _limits, options) => {
         providerSignal = options?.signal;
-        announceStarted?.();
+        announceStarted();
         await runGate;
         return ownedOutput("captured");
       },
@@ -535,13 +527,9 @@ it("relays caller cancellation to the admitted provider signal", async () => {
   );
   await withVerifierCleanup(async () => {
     await awaitAcknowledgement(started, operation, "provider command");
-    controller.abort();
-    expect(addAbortListener).toHaveBeenCalledWith(
-      "abort",
-      expect.any(Function),
-      { once: true },
-    );
+    controller.abort(reason);
     expect(providerSignal?.aborted).toBe(true);
+    expect(providerSignal?.reason).toBe(reason);
     releaseRun();
     await expect(operation).resolves.toMatchObject({
       ok: false,
@@ -554,12 +542,11 @@ it("relays caller cancellation to the admitted provider signal", async () => {
       await operation;
     },
     () => service.close(),
-    () => rm(directory, { recursive: true, force: true }),
   ]);
 });
 
 it("passes an AbortSignal-like caller value through without relaying it", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const signal = {
     aborted: false,
     addEventListener: vi.fn(() => {
@@ -585,24 +572,20 @@ it("passes an AbortSignal-like caller value through without relaying it", async 
     processes: { lookup: findsNoExecutable, runOwned },
   });
 
-  try {
-    const result = await service.inspectWithObjdump(
-      { path, operation: "file_headers" },
-      { signal },
-    );
+  const result = await service.inspectWithObjdump(
+    { path, operation: "file_headers" },
+    { signal },
+  );
 
-    expect(result.ok).toBe(true);
-    expect(signal.addEventListener).not.toHaveBeenCalled();
-    expect(signal.removeEventListener).toHaveBeenCalledTimes(1);
-    expect(digest).toHaveBeenCalledTimes(2);
-    expect(runOwned).toHaveBeenCalledTimes(1);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  expect(result.ok).toBe(true);
+  expect(signal.addEventListener).not.toHaveBeenCalled();
+  expect(signal.removeEventListener).not.toHaveBeenCalled();
+  expect(digest).toHaveBeenCalledTimes(2);
+  expect(runOwned).toHaveBeenCalledTimes(1);
 });
 
 it("cancels after operation admission and before starting the artifact digest", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   let reads = 0;
   const signal = {
     get aborted() {
@@ -624,24 +607,20 @@ it("cancels after operation admission and before starting the artifact digest", 
     },
   });
 
-  try {
-    const result = await service.inspectWithObjdump(
-      { path, operation: "file_headers" },
-      { signal },
-    );
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError" },
-    });
-    expect(reads).toBeGreaterThanOrEqual(2);
-    expect(digestStarted).toBe(false);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  const result = await service.inspectWithObjdump(
+    { path, operation: "file_headers" },
+    { signal },
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError" },
+  });
+  expect(reads).toBeGreaterThanOrEqual(2);
+  expect(digestStarted).toBe(false);
 });
 
 it("preserves raw retained byte counts when output text replaces invalid UTF-8", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const snapshot = providerSnapshot({
     stdout: { text: "�", bytes: 1, observedBytes: 1, invalidUtf8: true },
     stderr: { text: "�", bytes: 2, observedBytes: 2, invalidUtf8: true },
@@ -657,27 +636,23 @@ it("preserves raw retained byte counts when output text replaces invalid UTF-8",
     },
   });
 
-  try {
-    const result = await service.executeRizinCommand({ path, command: "iI" });
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisCancelledError",
-        capturedOutput: {
-          stdout: "�",
-          stderr: "�",
-          stdout_bytes: 1,
-          stderr_bytes: 2,
-        },
+  const result = await service.executeRizinCommand({ path, command: "iI" });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisCancelledError",
+      capturedOutput: {
+        stdout: "�",
+        stderr: "�",
+        stdout_bytes: 1,
+        stderr_bytes: 2,
       },
-    });
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+    },
+  });
 });
 
 it("preserves the provider remediation when owned process preparation fails", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const remediation = new AnalysisCapabilityUnavailableError(
     "rizin",
     "execute_rizin_command",
@@ -696,20 +671,16 @@ it("preserves the provider remediation when owned process preparation fails", as
     },
   });
 
-  try {
-    const result = await service.executeRizinCommand({ path, command: "iI" });
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisCapabilityUnavailableError",
-        providerId: "rizin",
-        reason: remediation.reason,
-        userMessage: remediation.userMessage,
-      },
-    });
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  const result = await service.executeRizinCommand({ path, command: "iI" });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisCapabilityUnavailableError",
+      providerId: "rizin",
+      reason: remediation.reason,
+      userMessage: remediation.userMessage,
+    },
+  });
 });
 
 it.each([
@@ -718,21 +689,9 @@ it.each([
 ] as const)(
   "preserves a thrown %s cleanup reason while blocking new provider work",
   async (_label, cause, expectedReason) => {
-    const { directory, path } = await createArtifact();
-    const cleanupOwner = {
-      stop: vi.fn(async () => Promise.reject(cause)),
-    } as unknown as ProviderProcessSupervisor;
-    const runOwned = vi.fn<typeof runOwnedCommand>(async () => {
-      throw new OwnedCommandFailure(
-        "cancelled",
-        "command cancelled",
-        providerSnapshot({ exitCode: null }),
-        "cleanup pending",
-        undefined,
-        ["run-id", "pid:42"],
-        cleanupOwner,
-      );
-    });
+    const { path } = await createArtifact();
+    const { owner, failure } = retainedBy(async () => Promise.reject(cause));
+    const runOwned = vi.fn<typeof runOwnedCommand>().mockRejectedValue(failure);
     const service = new ReverseEngineeringService({ runOwned });
 
     try {
@@ -754,90 +713,33 @@ it.each([
       await expect(service.close()).rejects.toMatchObject({
         cleanup: { reason: expectedReason, resources: ["run-id", "pid:42"] },
       });
-      expect(cleanupOwner.stop).toHaveBeenCalledTimes(2);
+      expect(owner.stop).toHaveBeenCalledTimes(2);
       expect(runOwned).toHaveBeenCalledTimes(1);
     } finally {
       await service.close().catch(() => undefined);
-      await rm(directory, { recursive: true, force: true });
     }
   },
 );
 
-it("releases a retained provider owner after cleanup succeeds", async () => {
-  const { directory, path } = await createArtifact();
-  const cleanupOwner = {
-    stop: vi.fn(async () => ({ status: "verified-cleanup" as const })),
-  } as unknown as ProviderProcessSupervisor;
-  const runOwned = vi
-    .fn<typeof runOwnedCommand>()
-    .mockRejectedValueOnce(
-      new OwnedCommandFailure(
-        "cancelled",
-        "command cancelled",
-        providerSnapshot({ exitCode: null }),
-        "cleanup pending",
-        undefined,
-        ["run-id", "pid:42"],
-        cleanupOwner,
-      ),
-    )
-    .mockResolvedValue(providerSnapshot());
-  const service = new ReverseEngineeringService({ runOwned });
-
-  try {
-    const first = await service.executeRizinCommand({ path, command: "iI" });
-    expect(first.ok).toBe(false);
-    const recovered = await service.executeRizinCommand({
-      path,
-      command: "iI",
-    });
-
-    expect(recovered.ok).toBe(true);
-    expect(cleanupOwner.stop).toHaveBeenCalledTimes(1);
-    expect(runOwned).toHaveBeenCalledTimes(2);
-  } finally {
-    await service.close().catch(() => undefined);
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
 it("keeps a cleanup owner confirmed when a concurrent retry observed it incomplete", async () => {
-  const { directory, path } = await createArtifact();
-  let releaseVerifiedStop: () => void = () => undefined;
-  const verifiedStop = new Promise<{ status: "verified-cleanup" }>(
-    (resolve) => {
-      releaseVerifiedStop = () => resolve({ status: "verified-cleanup" });
-    },
-  );
+  const { path } = await createArtifact();
   type Stop = Awaited<ReturnType<ProviderProcessSupervisor["stop"]>>;
-  let releaseStaleStop: () => void = () => undefined;
-  const staleStop = new Promise<Stop>((resolve) => {
-    releaseStaleStop = () =>
-      resolve({ status: "incomplete", reason: "stale concurrent stop" });
-  });
-  const incomplete = (reason: string): Promise<Stop> =>
-    Promise.resolve({ status: "incomplete", reason });
-  const queued: Array<() => Promise<Stop>> = [];
+  const verifiedStop = createDeferred<Stop>();
+  const staleStop = createDeferred<Stop>();
+  const queued = [] as Promise<Stop>[];
   let stops = 0;
-  const cleanupOwner = {
-    stop: vi.fn(() => {
-      stops += 1;
-      return (queued.shift() ?? (() => incomplete("group remains")))();
-    }),
-  } as unknown as ProviderProcessSupervisor;
+  const { failure } = retainedBy(async () => {
+    stops += 1;
+    return (
+      (await queued.shift()) ?? {
+        status: "incomplete",
+        reason: "group remains",
+      }
+    );
+  }, "group remains");
   const runOwned = vi
     .fn<typeof runOwnedCommand>()
-    .mockRejectedValueOnce(
-      new OwnedCommandFailure(
-        "process",
-        "objdump cleanup could not be verified",
-        providerSnapshot({ exitCode: null }),
-        "group remains",
-        undefined,
-        ["run-id", "pid:42"],
-        cleanupOwner,
-      ),
-    )
+    .mockRejectedValueOnce(failure)
     .mockResolvedValue(providerSnapshot());
   const service = new ReverseEngineeringService({ runOwned });
   try {
@@ -849,84 +751,58 @@ it("keeps a cleanup owner confirmed when a concurrent retry observed it incomple
       ok: false,
       error: { cleanupIncomplete: true },
     });
-    // The first retry verifies the stop while a second, concurrent retry's
-    // stop reports the group as still present.
     const before = stops;
-    queued.push(
-      () => verifiedStop,
-      () => staleStop,
-    );
+    queued.push(verifiedStop.promise, staleStop.promise);
     const confirming = service.retryCleanup();
     await waitFor(() => expect(stops).toBe(before + 1));
     const stale = service.retryCleanup();
     await waitFor(() => expect(stops).toBe(before + 2));
-    releaseVerifiedStop();
+    verifiedStop.resolve({ status: "verified-cleanup" });
     expect(await confirming).toEqual({ ok: true, value: null });
-    // The concurrent stop reports only after the owner was confirmed.
-    releaseStaleStop();
+    staleStop.resolve({
+      status: "incomplete",
+      reason: "stale concurrent stop",
+    });
     await stale;
-    // The confirmed owner is gone: a later retry has nothing left to stop.
     expect(await service.retryCleanup()).toEqual({ ok: true, value: null });
     expect(stops).toBe(before + 2);
   } finally {
-    releaseVerifiedStop();
-    releaseStaleStop();
+    verifiedStop.resolve({ status: "verified-cleanup" });
+    staleStop.resolve({
+      status: "incomplete",
+      reason: "stale concurrent stop",
+    });
     await service.close().catch(() => undefined);
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
 it("stops an owner registered during cleanup retry before admitting another command", async () => {
-  const { directory, path } = await createArtifact();
-  let releaseFirst: () => void = () => undefined;
-  const firstHeld = new Promise<void>((resolve) => {
-    releaseFirst = resolve;
-  });
-  let releaseSecond: () => void = () => undefined;
-  const secondHeld = new Promise<void>((resolve) => {
-    releaseSecond = resolve;
-  });
-  let releaseVerifiedStop: (
-    value: Awaited<ReturnType<ProviderProcessSupervisor["stop"]>>,
-  ) => void = () => undefined;
-  const verifiedStop = new Promise<
-    Awaited<ReturnType<ProviderProcessSupervisor["stop"]>>
-  >((resolve) => {
-    releaseVerifiedStop = resolve;
-  });
-  const ownerA = {
-    stop: vi.fn(() => verifiedStop),
-  } as unknown as ProviderProcessSupervisor;
-  const ownerB = {
-    stop: vi.fn(async () => ({
-      status: "incomplete" as const,
-      reason: "owner b remains",
-    })),
-  } as unknown as ProviderProcessSupervisor;
-  const retained = (
-    reason: string,
-    resources: readonly string[],
-    owner: ProviderProcessSupervisor,
-  ) =>
-    new OwnedCommandFailure(
-      "process",
-      reason,
-      providerSnapshot({ exitCode: null }),
-      reason,
-      undefined,
-      resources,
-      owner,
-    );
+  const { path } = await createArtifact();
+  const { promise: firstHeld, resolve: releaseFirst } = createDeferred<void>();
+  const { promise: secondHeld, resolve: releaseSecond } =
+    createDeferred<void>();
+  const verifiedStop =
+    createDeferred<Awaited<ReturnType<ProviderProcessSupervisor["stop"]>>>();
+  const { owner: ownerA, failure: failureA } = retainedBy(
+    () => verifiedStop.promise,
+    "owner a remains",
+    ["owner-a", "pid:41"],
+  );
+  const { owner: ownerB, failure: failureB } = retainedBy(
+    async () => ({ status: "incomplete", reason: "owner b remains" }),
+    "owner b remains",
+    ["owner-b", "pid:42"],
+  );
   let entered = 0;
   const runOwned = vi.fn<typeof runOwnedCommand>(async () => {
     entered += 1;
     if (entered === 1) {
       await firstHeld;
-      throw retained("owner a remains", ["owner-a", "pid:41"], ownerA);
+      throw failureA;
     }
     if (entered === 2) {
       await secondHeld;
-      throw retained("owner b remains", ["owner-b", "pid:42"], ownerB);
+      throw failureB;
     }
     return providerSnapshot();
   });
@@ -960,7 +836,7 @@ it("stops an owner registered during cleanup retry before admitting another comm
         cleanup: { resources: ["owner-b", "pid:42"] },
       },
     });
-    releaseVerifiedStop({ status: "verified-cleanup" });
+    verifiedStop.resolve({ status: "verified-cleanup" });
     expect(await third).toMatchObject({
       ok: false,
       error: {
@@ -975,8 +851,6 @@ it("stops an owner registered during cleanup retry before admitting another comm
     });
     expect(entered).toBe(2);
     expect(ownerB.stop).toHaveBeenCalledTimes(1);
-    // The admission that observed the incomplete stop binds the cleanup error.
-    // A later retry keeps that owner and its resources.
     expect(await service.retryCleanup()).toMatchObject({
       ok: false,
       error: {
@@ -994,36 +868,25 @@ it("stops an owner registered during cleanup retry before admitting another comm
   } finally {
     releaseFirst();
     releaseSecond();
-    releaseVerifiedStop({ status: "verified-cleanup" });
+    verifiedStop.resolve({ status: "verified-cleanup" });
     await Promise.allSettled(pending);
     await service.close().catch(() => undefined);
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
 it("retains an objdump command's unverified process owner until a later inspection stops it", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   let stopped = false;
-  const cleanupOwner = {
-    stop: vi.fn(async () =>
+  const { owner, failure } = retainedBy(
+    async () =>
       stopped
-        ? { status: "verified-cleanup" as const }
-        : { status: "incomplete" as const, reason: "objdump group remains" },
-    ),
-  } as unknown as ProviderProcessSupervisor;
+        ? { status: "verified-cleanup" }
+        : { status: "incomplete", reason: "objdump group remains" },
+    "objdump group remains",
+  );
   const runOwned = vi
     .fn<typeof runOwnedCommand>()
-    .mockRejectedValueOnce(
-      new OwnedCommandFailure(
-        "process",
-        "objdump cleanup could not be verified",
-        providerSnapshot({ exitCode: null }),
-        "objdump group remains",
-        undefined,
-        ["run-id", "pid:42"],
-        cleanupOwner,
-      ),
-    )
+    .mockRejectedValueOnce(failure)
     .mockResolvedValue(providerSnapshot());
   const service = new ReverseEngineeringService({ runOwned });
 
@@ -1056,16 +919,15 @@ it("retains an objdump command's unverified process owner until a later inspecti
     });
     if (!recovered.ok) throw recovered.error;
     expect(first.error.cleanupIncomplete).toBe(false);
-    expect(cleanupOwner.stop).toHaveBeenCalledTimes(2);
+    expect(owner.stop).toHaveBeenCalledTimes(2);
     expect(runOwned).toHaveBeenCalledTimes(2);
   } finally {
     await service.close().catch(() => undefined);
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
 it("retains a capability failure when its injected owned runner also reports incomplete cleanup", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const capability = new AnalysisCapabilityUnavailableError(
     "rizin",
     "execute_rizin_command",
@@ -1096,7 +958,6 @@ it("retains a capability failure when its injected owned runner also reports inc
     if (first.ok) throw new Error("Expected the capability failure");
     expect(first.error._tag).toBe("AnalysisCapabilityUnavailableError");
     expect(first.error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
-    // The selected executable, as the command port resolves it here.
     const selected = createReverseEngineeringCommandPort(process.env).rizin({
       path,
       command: "iI",
@@ -1127,12 +988,11 @@ it("retains a capability failure when its injected owned runner also reports inc
     expect(runOwned).toHaveBeenCalledTimes(2);
   } finally {
     await service.close().catch(() => undefined);
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
 it("preserves a provider timeout when cancellation arrives during the final digest", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const controller = new AbortController();
   let digests = 0;
   const service = new ReverseEngineeringService({
@@ -1151,39 +1011,34 @@ it("preserves a provider timeout when cancellation arrives during the final dige
     },
   });
 
-  try {
-    const result = await service.executeRizinCommand(
-      { path, command: "iI" },
-      { signal: controller.signal },
-    );
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisTimeoutError",
-        capturedOutput: {
-          stdout: "partial timeout output",
-          stderr: "timeout diagnostic",
-        },
-        partialObservation: {
-          normalized_result: {
-            stdout: "partial timeout output",
-            completion_status: "unknown",
-          },
-          raw_result: null,
-          limitations: expect.arrayContaining([
-            expect.stringContaining("AnalysisTimeoutError"),
-          ]),
-        },
+  const result = await service.executeRizinCommand(
+    { path, command: "iI" },
+    { signal: controller.signal },
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisTimeoutError",
+      capturedOutput: {
+        stdout: "partial timeout output",
+        stderr: "timeout diagnostic",
       },
-    });
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+      partialObservation: {
+        normalized_result: {
+          stdout: "partial timeout output",
+          completion_status: "unknown",
+        },
+        raw_result: null,
+        limitations: expect.arrayContaining([
+          expect.stringContaining("AnalysisTimeoutError"),
+        ]),
+      },
+    },
+  });
 });
 
 it("classifies E2BIG as a provider command resource constraint", async () => {
-  const { directory, path } = await createArtifact();
-  // The owned supervisor rethrows the launcher's spawn error unchanged.
+  const { path } = await createArtifact();
   const runOwned = vi
     .fn<typeof runOwnedCommand>()
     .mockImplementationOnce(async (spawn) => {
@@ -1194,30 +1049,26 @@ it("classifies E2BIG as a provider command resource constraint", async () => {
     runOwned,
   });
 
-  try {
-    const result = await service.executeRizinCommand({ path, command: "iI" });
-    if (result.ok) throw new Error("Expected an argument-list constraint");
-    expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
-    expect(result.error).toMatchObject({
-      resource: "transport",
-      operation: "execute_rizin_command",
-      reportedLimits: {
-        spawn_error: "E2BIG",
-        argument_bytes: expect.any(Number),
-      },
-      retryable: false,
-    });
-    expect(result.error.cleanupIncomplete).toBe(false);
-    const retried = await service.executeRizinCommand({ path, command: "iI" });
-    expect(retried.ok).toBe(true);
-    expect(runOwned).toHaveBeenCalledTimes(2);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  const result = await service.executeRizinCommand({ path, command: "iI" });
+  if (result.ok) throw new Error("Expected an argument-list constraint");
+  expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+  expect(result.error).toMatchObject({
+    resource: "transport",
+    operation: "execute_rizin_command",
+    reportedLimits: {
+      spawn_error: "E2BIG",
+      argument_bytes: expect.any(Number),
+    },
+    retryable: false,
+  });
+  expect(result.error.cleanupIncomplete).toBe(false);
+  const retried = await service.executeRizinCommand({ path, command: "iI" });
+  expect(retried.ok).toBe(true);
+  expect(runOwned).toHaveBeenCalledTimes(2);
 });
 
 it("preserves completed command Evidence while its post-run digest awaits cleanup", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const service = new ReverseEngineeringService({
     runOwned: async () => {
       throw new OwnedCommandFailure(
@@ -1231,43 +1082,38 @@ it("preserves completed command Evidence while its post-run digest awaits cleanu
     },
   });
 
-  try {
-    const result = await service.executeRizinCommand({ path, command: "iI" });
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisOutputError",
-        partialObservation: {
-          normalized_result: {
-            exit_code: 0,
-            completion_status: "complete",
-            artifact_sha256_after: null,
-            artifact_changed: null,
-          },
-          raw_result: null,
-          limitations: expect.arrayContaining([
-            expect.stringContaining(
-              "owned provider cleanup was incomplete at observation time",
-            ),
-          ]),
+  const result = await service.executeRizinCommand({ path, command: "iI" });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisOutputError",
+      partialObservation: {
+        normalized_result: {
+          exit_code: 0,
+          completion_status: "complete",
+          artifact_sha256_after: null,
+          artifact_changed: null,
         },
+        raw_result: null,
+        limitations: expect.arrayContaining([
+          expect.stringContaining(
+            "owned provider cleanup was incomplete at observation time",
+          ),
+        ]),
       },
-    });
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+    },
+  });
 });
 
 it.each(["objdump", "rizin"] as const)(
   "keeps a %s post-run digest deadline and its recovery beside complete output",
   async (provider) => {
-    const { directory, path } = await createArtifact();
+    const { path } = await createArtifact();
     let digests = 0;
     const service = new ReverseEngineeringService({
       digest: async () => {
         digests += 1;
         if (digests === 1) return "a".repeat(64);
-        // The read finished, but the close a stalled mount holds did not.
         throw Object.assign(new Error("digest close reached the deadline"), {
           code: "ETIMEDOUT",
         });
@@ -1275,111 +1121,50 @@ it.each(["objdump", "rizin"] as const)(
       runOwned: async () => ownedOutput("observed"),
     });
 
-    try {
-      const result =
-        provider === "objdump"
-          ? await service.inspectWithObjdump({
-              path,
-              operation: "file_headers",
-              command_timeout_ms: 1_500,
-            })
-          : await service.executeRizinCommand({
-              path,
-              command: "iI",
-              command_timeout_ms: 1_500,
-            });
-      expect(digests).toBe(2);
-      expect(result).toMatchObject({
-        ok: true,
-        value: {
-          normalized_result: {
-            stdout: "observed",
-            completion_status: "complete",
-            artifact_sha256_after: null,
-            artifact_changed: null,
-          },
-          raw_result: null,
+    const result = await runTool(service, provider, {
+      path,
+      command_timeout_ms: 1_500,
+    });
+    expect(digests).toBe(2);
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        normalized_result: {
+          stdout: "observed",
+          completion_status: "complete",
+          artifact_sha256_after: null,
+          artifact_changed: null,
         },
-      });
-      if (!result.ok) return;
-      expect(result.value.limitations).toContain(
-        postRunArtifactDigestDeadline(provider, 1_500),
-      );
-      expect(result.value.limitations).not.toContain(
-        POST_RUN_ARTIFACT_UNREADABLE,
-      );
-      // The limitation names the setting that stopped the hash, its value
-      // and the error, so the caller can raise that setting.
-      const deadline = postRunArtifactDigestDeadline(provider, 1_500);
-      for (const fact of ["command_timeout_ms", "1500", "ETIMEDOUT"])
-        expect(deadline).toContain(fact);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+        raw_result: null,
+      },
+    });
+    if (!result.ok) return;
+    expect(result.value.limitations).toContain(
+      postRunArtifactDigestDeadline(provider, 1_500),
+    );
+    expect(result.value.limitations).not.toContain(
+      POST_RUN_ARTIFACT_UNREADABLE,
+    );
+    const deadline = postRunArtifactDigestDeadline(provider, 1_500);
+    for (const fact of ["command_timeout_ms", "1500", "ETIMEDOUT"])
+      expect(deadline).toContain(fact);
   },
 );
 
-it("records an explicit loss marker when provider bytes are invalid UTF-8", async () => {
-  const { directory, path } = await createArtifact();
-  const service = new ReverseEngineeringService({
-    runOwned: async () =>
-      providerSnapshot({
-        stdout: {
-          text: "captured � output",
-          bytes: 17,
-          observedBytes: 17,
-          invalidUtf8: true,
-        },
-      }),
-  });
-
-  try {
-    const result = await service.executeRizinCommand({ path, command: "iI" });
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value).toMatchObject({
-        normalized_result: { stdout: "captured � output" },
-        raw_result: null,
-      });
-      expect(result.value.limitations).toContainEqual(
-        expect.stringMatching(
-          /stdout bytes.*invalid or incomplete UTF-8.*replacement characters.*do not preserve the original bytes/iu,
-        ),
-      );
-    }
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
 it.each([
+  ["stdout only", { stdout: LOSSY_STDOUT }, "stdout"],
   [
     "stderr only",
     {
-      stderr: {
-        text: "diagnostic � output",
-        bytes: 22,
-        observedBytes: 22,
-        invalidUtf8: true,
-      },
+      stderr: LOSSY_STDERR,
     },
     "stderr",
   ],
   [
     "both streams",
     {
-      stdout: {
-        text: "captured � output",
-        bytes: 17,
-        observedBytes: 17,
-        invalidUtf8: true,
-      },
-      stderr: {
-        text: "diagnostic � output",
-        bytes: 22,
-        observedBytes: 22,
-        invalidUtf8: true,
-      },
+      stdout: LOSSY_STDOUT,
+      stderr: LOSSY_STDERR,
     },
     "stdout and stderr",
   ],
@@ -1387,53 +1172,41 @@ it.each([
     "stdout of a nonzero exit",
     {
       exitCode: 2,
-      stdout: {
-        text: "captured � output",
-        bytes: 17,
-        observedBytes: 17,
-        invalidUtf8: true,
-      },
+      stdout: LOSSY_STDOUT,
     },
     "stdout",
   ],
 ] as const)(
   "records invalid UTF-8 loss for %s",
   async (_label, overrides, streams) => {
-    const { directory, path } = await createArtifact();
+    const { path } = await createArtifact();
     const service = new ReverseEngineeringService({
       runOwned: async () => providerSnapshot(overrides),
     });
 
-    try {
-      const result = await service.executeRizinCommand({ path, command: "iI" });
-      expect(result.ok).toBe(true);
-      if (result.ok)
-        expect(result.value.limitations).toContainEqual(
-          expect.stringMatching(
-            new RegExp(
-              `${streams} bytes.*invalid or incomplete UTF-8.*replacement characters.*do not preserve the original bytes`,
-              "iu",
-            ),
+    const result = await service.executeRizinCommand({ path, command: "iI" });
+    expect(result.ok).toBe(true);
+    if (result.ok)
+      expect(result.value.limitations).toContainEqual(
+        expect.stringMatching(
+          new RegExp(
+            `${streams} bytes.*invalid or incomplete UTF-8.*replacement characters.*do not preserve the original bytes`,
+            "iu",
           ),
-        );
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+        ),
+      );
   },
 );
 
 it.each(["objdump", "rizin"] as const)(
   "preserves successful %s output-loss facts independently of process completion",
   async (provider) => {
-    const { directory, path } = await createArtifact();
+    const { path } = await createArtifact();
     const service = new ReverseEngineeringService({
       runOwned: async () => providerSnapshot({ diagnosticTruncated: true }),
     });
     try {
-      const result =
-        provider === "objdump"
-          ? await service.inspectWithObjdump({ path, operation: "symbols" })
-          : await service.executeRizinCommand({ path, command: "iI" });
+      const result = await runTool(service, provider, { path });
       if (!result.ok) throw result.error;
       expect(result.value.normalized_result).toMatchObject({
         exit_code: 0,
@@ -1447,7 +1220,6 @@ it.each(["objdump", "rizin"] as const)(
       );
     } finally {
       await service.close();
-      await rm(directory, { recursive: true, force: true });
     }
   },
 );
@@ -1455,15 +1227,10 @@ it.each(["objdump", "rizin"] as const)(
 it.each(["during", "after"] as const)(
   "keeps invalid UTF-8 flags when cancellation ends a command %s its run",
   async (when) => {
-    const { directory, path } = await createArtifact();
+    const { path } = await createArtifact();
     const controller = new AbortController();
     const snapshot = providerSnapshot({
-      stdout: {
-        text: "captured � output",
-        bytes: 17,
-        observedBytes: 17,
-        invalidUtf8: true,
-      },
+      stdout: LOSSY_STDOUT,
     });
     const service = new ReverseEngineeringService({
       runOwned: async () => {
@@ -1480,22 +1247,18 @@ it.each(["during", "after"] as const)(
       },
     });
 
-    try {
-      const result = await service.executeRizinCommand(
-        { path, command: "iI" },
-        { signal: controller.signal },
-      );
-      if (result.ok) throw new Error("Expected cancellation to end the call");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.capturedOutput).toMatchObject({
-        stdout: "captured � output",
-        stdout_invalid_utf8: true,
-      });
-      expect(result.error.capturedOutput).not.toHaveProperty(
-        "stderr_invalid_utf8",
-      );
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+    const result = await service.executeRizinCommand(
+      { path, command: "iI" },
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation to end the call");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.capturedOutput).toMatchObject({
+      stdout: "captured � output",
+      stdout_invalid_utf8: true,
+    });
+    expect(result.error.capturedOutput).not.toHaveProperty(
+      "stderr_invalid_utf8",
+    );
   },
 );

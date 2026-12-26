@@ -31,7 +31,6 @@ vi.mock("../../filesystem/RegularFile.js", async (importOriginal) => {
   return { ...actual, openRegularFile: vi.fn(actual.openRegularFile) };
 });
 
-// Fault injection for the snapshot write; other calls use the real filesystem.
 const snapshotFault = vi.hoisted(() => ({
   mkdir: undefined as Error | undefined,
   writeFile: undefined as Error | undefined,
@@ -148,8 +147,6 @@ it("reports one file selected under two letter cases as an input error", async (
   const lower = join(root, "bundle.js");
   const upper = join(root, "BUNDLE.js");
   await writeFile(lower, "module.exports = 1;\n");
-  // Only a case-insensitive filesystem, such as the default Windows and macOS
-  // ones, resolves both spellings to the selected file.
   if (
     !(await stat(upper).then(
       () => true,
@@ -192,7 +189,6 @@ it("reports one file selected twice as an input error", async () => {
       message: expect.stringContaining("collides with another selected input"),
     }),
   ]);
-  // The filesystem's own report stays attached for diagnosis.
   expect((failure as AnalysisInputError).cause).toMatchObject({
     code: "EEXIST",
   });

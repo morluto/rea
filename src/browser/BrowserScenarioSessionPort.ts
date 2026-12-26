@@ -27,11 +27,8 @@ export interface BrowserScenarioSessionPort {
     readonly items: readonly BrowserScenarioEvent[];
     readonly omissions: BrowserScenarioEventOmissions;
   };
-  /** Gaps in selected event families that prevent complete capture claims. */
   eventLimitations?(): readonly string[];
-  /** True only after selected event/body collection and privacy finalization settled. */
   captureFinalized?(): boolean;
-  /** Gaps in establishing the caller's declared initial storage state. */
   storageLimitations?(): readonly string[];
   perform(action: BrowserScenarioAction, signal?: AbortSignal): Promise<void>;
   capture(
@@ -43,13 +40,11 @@ export interface BrowserScenarioSessionPort {
   redactError(error: unknown): string;
 }
 
-/** Retain the exact release authority and its producer-owned diagnostic projection. */
 export type RetainBrowserScenarioCleanup = (
   lease: AnalysisCleanupLease,
   redactText?: (value: string) => string,
 ) => void;
 
-/** Acquire one scenario session whose lifecycle the caller owns. */
 export type BrowserScenarioSessionOpener = (
   scenario: BrowserScenario,
   options: {

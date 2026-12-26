@@ -1,12 +1,18 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import { inventoryArtifact } from "../../artifacts/inventory/ArtifactInventory.js";
+import { inventoryArtifact } from "../../../tests/fixtures/artifactInventory.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { artifactInventorySubject } from "../../domain/artifactInventoryEvidence.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import {
+  createEvidence,
+  evidenceSubjectInput,
+  type Evidence,
+} from "../../domain/evidence.js";
+import { createArtifactInspection } from "../../domain/artifactInspection.js";
+import { collectArtifactInventorySourceEvidence } from "./ArtifactInventorySources.js";
 import { ARTIFACT_GRAPH_PROVIDER } from "../../domain/investigationProviders.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
@@ -20,7 +26,6 @@ import {
 } from "./ArtifactComparisonEvidence.js";
 import {
   executeArtifactPathInspection,
-  retainedInArtifactScope,
   type ArtifactPathInspectionDependencies,
 } from "./ArtifactPathInspection.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -32,34 +37,77 @@ const inventoryEvidence = async (
   acquisitionLimits?: { maximumEntries: number; maximumBytes: number },
   evidenceLinks: readonly string[] = [],
 ): Promise<Evidence> => {
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const inventory = await inventoryArtifact(path, {
-      environment: {},
-      resourceScope,
-      ...(acquisitionLimits === undefined ? {} : { acquisitionLimits }),
-    });
-    return createEvidence(
-      artifactInventorySubject(path, inventory),
-      ARTIFACT_GRAPH_PROVIDER,
-      {
-        operation: "inventory_artifact",
-        parameters: {},
-        result: inventory,
-        rawResult: null,
-        evidenceLinks,
-        limitations: inventory.limitations,
-      },
-    );
-  } finally {
-    await resourceScope.close();
-  }
+  const inventory = await inventoryArtifact(path, {
+    environment: {},
+    ...(acquisitionLimits === undefined ? {} : { acquisitionLimits }),
+  });
+  return createEvidence(
+    artifactInventorySubject(path, inventory),
+    ARTIFACT_GRAPH_PROVIDER,
+    {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: inventory,
+      rawResult: null,
+      evidenceLinks,
+      limitations: inventory.limitations,
+    },
+  );
 };
 
 const build = async (root: string, files: readonly string[]) => {
   await mkdir(root, { recursive: true });
   for (const file of files) await writeFile(join(root, file), file);
 };
+
+it("uses known provenance before reading an inspection's embedded inventory", async () => {
+  const root = await createTestTempDirectory("rea-compare-provenance-");
+  await build(root, ["a.txt"]);
+  const inventory = await inventoryEvidence(root);
+  const inspection = createArtifactInspection(inventory);
+  const carrier = createEvidence(
+    evidenceSubjectInput(inventory.subject),
+    inventory.provider,
+    {
+      operation: "inspect_artifact",
+      parameters: {},
+      result: inspection,
+      evidenceLinks: inspection.evidence_links,
+    },
+  );
+  let reads = 0;
+  const observed = {
+    ...carrier,
+    get normalized_result() {
+      reads += 1;
+      return carrier.normalized_result;
+    },
+  };
+  const lookup = (id: string) =>
+    id === inventory.evidence_id ? inventory : undefined;
+  const expectedOrder = [inventory.evidence_id, carrier.evidence_id];
+  const fromLookup = collectArtifactInventorySourceEvidence([observed], lookup);
+  expect(fromLookup.map(({ evidence_id }) => evidence_id)).toEqual(
+    expectedOrder,
+  );
+  expect(fromLookup[0]).toBe(inventory);
+  const fromKnownRoots = collectArtifactInventorySourceEvidence(
+    [observed, inventory],
+    undefined,
+  );
+  expect(fromKnownRoots.map(({ evidence_id }) => evidence_id)).toEqual(
+    expectedOrder,
+  );
+  expect(reads).toBe(0);
+  const fromEmbedded = collectArtifactInventorySourceEvidence(
+    [observed],
+    undefined,
+  );
+  expect(fromEmbedded.map(({ evidence_id }) => evidence_id)).toEqual(
+    expectedOrder,
+  );
+  expect(reads).toBe(1);
+});
 
 it("collects a deep retained source chain in dependency order", async () => {
   const root = await createTestTempDirectory("rea-compare-depth-");
@@ -88,9 +136,14 @@ it("collects a deep retained source chain in dependency order", async () => {
     { inventoryPath: async () => ok(linkedInventory) },
   );
   if (!resolved.ok) throw resolved.error;
-  expect(
-    resolved.value.sourceEvidence?.map(({ evidence_id }) => evidence_id),
-  ).toEqual([...records.keys(), linkedInventory.evidence_id]);
+  const actual = resolved.value.sourceEvidence ?? [];
+  const expected = [...records.keys(), linkedInventory.evidence_id];
+  expect(actual).toHaveLength(expected.length);
+  const mismatch = expected.findIndex((id, i) => actual[i]?.evidence_id !== id);
+  if (mismatch !== -1)
+    expect(actual[mismatch]?.evidence_id, `source at index ${mismatch}`).toBe(
+      expected[mismatch],
+    );
 });
 
 it("keeps the completed left inventory when the right path fails", async () => {
@@ -156,13 +209,10 @@ it("compares a partial directory's summary as partial instead of refusing it", a
     (id) => records.get(id),
   );
   if (!sources.ok) throw sources.error;
-  // The summary resolves to its exact partial parent.
   expect(sources.value.left.evidence_id).toBe(partial.evidence_id);
   const compared = compareArtifactEvidence(sources.value);
   if (!compared.ok) throw compared.error;
   expect(compared.value.comparison.status).toBe("unknown");
-  // Each side reports unknown traversal coverage, then carries its source
-  // Evidence's own limitations under its side label.
   const { left, right } = sources.value;
   expect(left.limitations.length).toBeGreaterThan(0);
   expect(right.limitations.length).toBeGreaterThan(0);
@@ -189,10 +239,10 @@ it("settles a structural-artifact claim from two complete directory inventories"
   await build(original, ["a.txt", "b.txt"]);
   await build(same, ["a.txt", "b.txt"]);
   await build(changed, ["a.txt", "c.txt"]);
+  const left = await inventoryEvidence(original);
+  expect(left.subject.identity.kind).toBe("directory");
   const verify = async (reconstruction: string) => {
-    const left = await inventoryEvidence(original);
     const right = await inventoryEvidence(reconstruction);
-    expect(left.subject.identity.kind).toBe("directory");
     const compared = compareArtifactEvidence({ left, right });
     if (!compared.ok) throw compared.error;
     return verifyReconstruction(
@@ -208,7 +258,6 @@ it("settles a structural-artifact claim from two complete directory inventories"
           },
         ],
       },
-      // Identical trees at two paths are one path-free observation.
       createEvidenceBundle([
         ...new Map(
           [left, right, compared.value.evidence].map((record) => [
@@ -219,14 +268,11 @@ it("settles a structural-artifact claim from two complete directory inventories"
       ]),
     );
   };
-  // A confirmed difference fails the claim instead of leaving it unknown.
   const failed = await verify(changed);
   expect(failed.status).toBe("fail");
   expect(JSON.stringify(failed)).not.toContain(
     "Structural source artifact identity is unavailable.",
   );
-  // Identical trees at two paths are one observation, so they cannot serve
-  // as independent original and reconstruction sources.
   expect((await verify(same)).status).toBe("unknown");
 });
 
@@ -271,9 +317,13 @@ it("retries retained cleanup before starting later path inspections and blocks w
   const dir = join(base, "dir");
   await build(dir, ["a.txt"]);
   const scope = new ArtifactResourceScope();
-  const retained = retainedInArtifactScope(scope);
+  const retained = scope.forCloseOwners();
   let closeAttempts = 0;
   let allowClose = false;
+  onTestFinished(async () => {
+    allowClose = true;
+    await scope.close();
+  });
   let inspectCalls = 0;
 
   const dependencies: ArtifactPathInspectionDependencies = {
@@ -309,23 +359,13 @@ it("retries retained cleanup before starting later path inspections and blocks w
     },
   };
 
-  const first = await executeArtifactPathInspection(
-    dependencies,
-    dir,
-    {},
-    {},
-    retained,
-  );
+  const inspect = () =>
+    executeArtifactPathInspection(dependencies, dir, {}, {}, retained);
+  const first = await inspect();
   expect(first.ok).toBe(false);
   expect(inspectCalls).toBe(1);
 
-  const blocked = await executeArtifactPathInspection(
-    dependencies,
-    dir,
-    {},
-    {},
-    retained,
-  );
+  const blocked = await inspect();
   expect(blocked.ok).toBe(false);
   if (!blocked.ok)
     expect(projectAnalysisError(blocked.error).code).toBe("cleanup_incomplete");
@@ -333,15 +373,8 @@ it("retries retained cleanup before starting later path inspections and blocks w
   expect(inspectCalls).toBe(1);
 
   allowClose = true;
-  const recovered = await executeArtifactPathInspection(
-    dependencies,
-    dir,
-    {},
-    {},
-    retained,
-  );
+  const recovered = await inspect();
   expect(recovered.ok).toBe(true);
   expect(closeAttempts).toBe(2);
   expect(inspectCalls).toBe(2);
-  await scope.close();
 });

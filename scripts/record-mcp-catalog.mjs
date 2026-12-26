@@ -5,8 +5,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 
-// Runtime discovery is generated from the same canonical registrations, after
-// default identity has been recorded and before bundling.
 const compiled = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
 const read = (name) => import(pathToFileURL(join(compiled, name)).href);
 const [
@@ -33,7 +31,6 @@ const [
   read("contracts/promptToolFamilyScope.js"),
 ]);
 const recordCatalog = async () => {
-  // Catalog generation is independent of the host account and user configuration.
   const home = await mkdtemp(join(tmpdir(), "rea-mcp-catalog-"));
   const environment = {
     HOME: home,
@@ -82,17 +79,12 @@ const recordCatalog = async () => {
       ].jsonSchema.output({ target: "draft-2020-12" });
       return {
         ...tool,
-        // Deferred listings omit outputs and calls use canonical validation.
-        // An object root is enough for the SDK's legacy result codec. Keep
-        // other roots intact for wrapping, and the session schema for doctor.
         outputSchema:
           tool.name === "binary_session" || outputSchema.type !== "object"
             ? outputSchema
             : { type: "object" },
       };
     });
-    // Record the compact schemas a legacy client receives. The SDK stamps or
-    // wraps a non-object root before REA compacts that listing.
     const { client: compactClient } = await connectRecorder(
       { ...environment, REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
       "rea-catalog-recorder-compact",

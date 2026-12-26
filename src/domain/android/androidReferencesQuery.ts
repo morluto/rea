@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import { nameFilter } from "../analysisView/analysisViewPageFields.js";
 
-/** Fields of one reference row that a page may select. */
 export const androidReferenceFieldSchema = z.enum([
   "kind",
   "name",
@@ -28,7 +27,6 @@ const filters = {
   top_classes: nameFilter("Exact top_class names"),
 };
 
-/** One page of the retained using nodes, in the engine's order. */
 export const androidReferencesViewRequestSchema = z.strictObject({
   kind: z.literal("android-references"),
   facet: z.literal("references"),
@@ -42,7 +40,6 @@ export const androidReferencesViewRequestSchema = z.strictObject({
   ...filters,
 });
 
-/** Distinct top classes of the matching using nodes, sorted by name. */
 export const androidReferenceTopClassesViewRequestSchema = z.strictObject({
   kind: z.literal("android-references"),
   facet: z.literal("top-classes"),

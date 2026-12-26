@@ -1,7 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/** A source-only Electron application whose API values flow through aliases. */
 export const electronApiAliasSources = {
   main: String.raw`
 const { BrowserWindow } = require("electron");

@@ -14,32 +14,18 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { assertRequiredRizin } from "../../support/requiredRizin.js";
 import { createProviderEnvironmentMcpHarness } from "../../support/reverseDebuggerMcpTestHelpers.js";
 
-// Real-provider gate for execute_rizin_command's decoder and map inputs. It
-// runs the Rizin found on PATH and skips without one; put another Rizin's
-// bin directory first on PATH to check that version. With REA_REQUIRE_RIZIN
-// set to a version, a missing or different Rizin fails instead of skipping.
 const rizin = findRizin();
 assertRequiredRizin("RizinDecoderInputs", rizin);
 const banner = rizin === undefined ? "no Rizin on PATH" : versionBanner(rizin);
 
-// Cortex-M vector table head (SP 0x20002000, Reset 0x08000109), then the
-// Thumb instructions `bx lr` and `nop`.
 const CORTEX_M_IMAGE = Buffer.from([
   0x00, 0x20, 0x00, 0x20, 0x09, 0x01, 0x00, 0x08, 0x70, 0x47, 0x00, 0xbf,
 ]);
-// Thumb `msr primask, r0`, which only an M-profile decoder knows.
 const MSR_PRIMASK = Buffer.from([0x80, 0xf3, 0x10, 0x88]);
-// Thumb `bx lr; bx lr`, then `nop; nop`. As ARM32, the first word is invalid
-// and the second is `svclt 0xbf00`.
 const THUMB_RETURNS = Buffer.from([
   0x70, 0x47, 0x70, 0x47, 0x00, 0xbf, 0x00, 0xbf,
 ]);
-// 6502 `nop; rts`; no host decodes 6502 by default.
 const MOS_6502_IMAGE = Buffer.from([0xea, 0x60]);
-// Raw images that Rizin's loaders claim unless REA passes -n. Rizin 0.9.1's
-// AVR loader (bytes 1 and 3 look like rjmp) turns io.va off, so reads at the
-// -m map return 0xff. The BIOS loader (a jmp 16 bytes from the end of a 64 KiB
-// file) maps the file at another address in 0.7.4 and 0.9.1.
 const AVR_LIKE_IMAGE = Buffer.from(
   Array.from({ length: 64 }, (_, index) =>
     index === 1 || index === 3 ? 0xc0 : index,
@@ -63,7 +49,6 @@ const runRizin = async (
   image: Buffer,
 ) => {
   const directory = await mkdtemp(join(tmpdir(), "rea-rizin-decoder-"));
-  // The harness owns the directory, so it must exist before setup can fail.
   const { client } = await createProviderEnvironmentMcpHarness({
     directory,
     clientName: "real-rizin-decoder-inputs",
@@ -115,8 +100,6 @@ it.skipIf(rizin === undefined)(
       CORTEX_M_IMAGE,
     );
     expect(lines.slice(0, 3)).toEqual(["arm", "16", "cortexm"]);
-    // One map: file offset 0 at the base address, and nothing mapped below
-    // it or past its end.
     expect(mapsOf(lines[3])).toEqual([
       expect.objectContaining({ delta: 0, from: 0x08000000 }),
     ]);
@@ -160,7 +143,6 @@ it.skipIf(rizin === undefined)(
     expect(mapsOf(lines[0])).toEqual([
       expect.objectContaining({ delta: 0, from: 0x8000 }),
     ]);
-    // The command removed the map, so the map is not a fact of the result.
     expect(mapsOf(lines[1])).toEqual([]);
   },
 );
@@ -235,13 +217,9 @@ it.skipIf(rizin === undefined)(
       },
       MOS_6502_IMAGE,
     );
-    // Rizin exits 0, decodes with its default arch and names the value only
-    // on stderr. Evidence carries the limitation for this case.
     expect(unknown.lines[0]).toBe(plain.lines[0]);
     expect(unknown.stderr).toContain("rea-no-such-arch");
 
-    // ARM has no 8-bit mode. Rizin 0.9.1 keeps its default and reports the
-    // value on stderr; Rizin 0.7.4 uses 16 without a message.
     const unsupported = await runRizin(
       { command: "e asm.bits", asm_arch: "arm", asm_bits: 8 },
       CORTEX_M_IMAGE,
@@ -253,9 +231,6 @@ it.skipIf(rizin === undefined)(
 it.skipIf(rizin === undefined)(
   `admits only the widths that Rizin's arch plugins declare (${banner})`,
   async () => {
-    // Rizin applies a width that shares a bit with a declared one, so it
-    // would decode this Thumb `bx lr` as ARM32 at 17 with no message. REA
-    // rejects the width before it starts Rizin.
     const directory = await mkdtemp(join(tmpdir(), "rea-rizin-decoder-"));
     const { client } = await createProviderEnvironmentMcpHarness({
       directory,
@@ -285,8 +260,6 @@ it.skipIf(rizin === undefined)(
       );
     }
 
-    // The declared ARM widths 16 and 32 are applied as given and change the
-    // decoding. Rizin 0.7.4 and 0.9.1 print the same two ARM32 lines.
     const decode = async (bits: 16 | 32) =>
       runRizin(
         {
@@ -304,14 +277,7 @@ it.skipIf(rizin === undefined)(
     expect(arm32.lines).toEqual(["32", "invalid", "svclt 0xbf00"]);
     expect(arm32.stderr).toBe("");
 
-    // Every width that this Rizin's arch plugins declare is one REA admits,
-    // so a build with another width fails here rather than losing it. La
-    // prints a feature column, the widths and the plugin name: 0.9.1 has five
-    // feature letters and one space (`adAeI 16 32 64   arm`), 0.7.4 four and
-    // two (`adAe  16 32 64   arm`). Laj is not valid JSON in either version.
     const { lines: plugins } = await runRizin({ command: "La" }, THUMB_RETURNS);
-    // La prints no header, so every non-empty line is a plugin row. A row this
-    // parser does not read fails here rather than leaving its widths unchecked.
     const rows = plugins.filter((line) => line.trim() !== "");
     const parsed = rows.map((line) => ({
       line,

@@ -2,7 +2,6 @@ import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { stat } from "node:fs/promises";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 
-/** Admit the caller's file once, retaining the selection and the host's reason. */
 export const adbInputFileError = async (
   operation: string,
   field: "local_path" | "apk_path",

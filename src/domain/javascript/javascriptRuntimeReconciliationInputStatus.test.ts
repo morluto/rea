@@ -8,8 +8,6 @@ const status = (input: Input) => reconciliationInputCoverage(input).status;
 type Input = Parameters<typeof reconciliationInputCoverage>[0];
 type Coverage = JavaScriptApplicationGraph["coverage"];
 
-// Only the coverage facts the reading consumes; the rest of a parsed layer or
-// capture does not affect it.
 const layer = (coverage: Coverage): Input["layers"][number] =>
   ({ graph: { coverage } }) as unknown as Input["layers"][number];
 const capture = (

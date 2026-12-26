@@ -22,9 +22,7 @@ const EVIDENCE_ARCHITECTURES = {
   EM_MIPS: "mips",
 } as const;
 
-/** Shared CLI/MCP validation and Evidence composition for offline layout inspection. */
 export class BinaryLayoutService extends BinaryDiagnosticService<BinaryLayoutPort> {
-  /** Bind complete observations to the caller-selected artifact before creating Evidence. */
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -32,7 +30,6 @@ export class BinaryLayoutService extends BinaryDiagnosticService<BinaryLayoutPor
     return this.#inspect(rawInput, options, "inspect");
   }
 
-  /** Complete the owned one-shot lifecycle before validating and publishing Evidence. */
   inspectAndClose(
     rawInput: unknown,
     options?: ExecutionOptions,

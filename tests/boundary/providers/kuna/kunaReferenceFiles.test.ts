@@ -13,7 +13,6 @@ import {
 vi.mock("node:v8", { spy: true });
 
 const input = "/snapshot/program";
-// Fixture-only numeric placeholders preserve decimal u64 tokens in JSON text.
 const wire = (value: unknown) =>
   JSON.stringify(value).replace(/"@(\d+)"/gu, "$1");
 const node = (address: string, name: string) => ({
@@ -50,7 +49,6 @@ const graph = () => ({
   ],
 });
 
-/** Stream a graph through the reader in small pieces, as Kuna's stdout arrives. */
 const parseKunaCallGraph = async (text: string, selected: string) => {
   const bytes = Buffer.from(text);
   const chunks: Buffer[] = [];
@@ -205,7 +203,6 @@ it("admits the edge index while edges stream and refuses it under low headroom",
   });
   const heap = v8.getHeapStatistics();
   let samples = 0;
-  // Headroom runs out after the node rows have been admitted.
   vi.mocked(v8.getHeapStatistics).mockImplementation(() => ({
     ...heap,
     total_available_size:

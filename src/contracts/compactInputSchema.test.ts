@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  drafts,
   schemaBytes,
   validatorFor,
 } from "./advertisedSchemaValidator.fixture.js";
@@ -20,6 +21,28 @@ import { JsonSchemaReferences } from "./jsonSchemaReferences.js";
 
 const compactAtAdvertisedBudget = (schema: Record<string, unknown>) =>
   compactAdvertisedInputSchema(schema, ADVERTISED_INPUT_SCHEMA_MAX_BYTES);
+
+const ajv = validatorFor();
+const schemaUri = (dialect: (typeof drafts)[number]) =>
+  dialect === "draft-07"
+    ? "http://json-schema.org/draft-07/schema#"
+    : "https://json-schema.org/draft/2020-12/schema";
+
+const checkExpansion = (
+  dialect: (typeof drafts)[number],
+  source: Record<string, unknown>,
+  inputs: readonly unknown[],
+) => {
+  const { schema, presentation } = compactAtAdvertisedBudget(source);
+  expect(presentation).toBe("inline");
+  const serialized = JSON.stringify(schema);
+  expect(serialized).not.toContain('"$ref":');
+  expect(serialized).not.toContain('"$schema"');
+  const canonical = validatorFor(dialect).compile(source);
+  const advertised = validatorFor(dialect).compile(schema);
+  for (const input of inputs)
+    expect(advertised(input), JSON.stringify(input)).toBe(canonical(input));
+};
 
 const repeatedObservation = {
   type: "object",
@@ -102,21 +125,20 @@ describe("compact advertised input schema", () => {
       structuredClone(annotatedSchema),
     );
     expect(presentation).toBe("inline");
-    // Root guidance and dependency prose move to the tool description.
     expect(schema.description).toBeUndefined();
-    // Root defaults are named; nested field prose and defaults leave.
     expect(guidance).toEqual([
       "Root group guidance stays.",
       "When limits is provided, also provide query.",
       'Defaults: query="seed".',
     ]);
-    const query = (schema.properties as Record<string, unknown>)
-      .query as Record<string, unknown>;
-    expect(query).toEqual({ type: "string", minLength: 1 });
-    const limits = (schema.properties as Record<string, unknown>)
-      .limits as Record<string, unknown>;
-    expect(limits.description).toBeUndefined();
-    expect(limits.required).toEqual(["max_results"]);
+    expect(schema).toHaveProperty("properties.query", {
+      type: "string",
+      minLength: 1,
+    });
+    expect(schema).not.toHaveProperty("properties.limits.description");
+    expect(schema).toHaveProperty("properties.limits.required", [
+      "max_results",
+    ]);
     expect(schema).not.toHaveProperty("dependentRequired");
     expect(schema.required).toEqual(["query"]);
   });
@@ -161,7 +183,6 @@ describe("compact advertised input schema", () => {
     const { schema, presentation } = compactAtAdvertisedBudget(original);
     expect(presentation).toBe("inline");
     expect(schema.$defs).toBeUndefined();
-    const ajv = validatorFor();
     const canonical = ajv.compile(original);
     const compact = ajv.compile(schema);
     const observation = {
@@ -193,8 +214,6 @@ describe("compact advertised input schema", () => {
       },
       1_500,
     );
-    // Depth alone no longer forces a whole-schema reduction; only the
-    // branches past the limit are elided.
     expect(presentation).toBe("inline");
     expect(schemaDepth(schema)).toBeLessThanOrEqual(10);
     expect(schema).not.toHaveProperty("$schema");
@@ -203,8 +222,6 @@ describe("compact advertised input schema", () => {
   });
 
   it("keeps unconstrained JSON values accepting every value", () => {
-    // The portable dialect has no any-value form; the reduced presentation
-    // keeps such properties unconstrained rather than narrow them.
     const { schema, presentation } = compactAtAdvertisedBudget({
       type: "object",
       properties: {
@@ -219,7 +236,7 @@ describe("compact advertised input schema", () => {
       json_value: expect.anything(),
       literal: {},
     });
-    const validate = validatorFor().compile(schema);
+    const validate = ajv.compile(schema);
     for (const normalized_result of [
       null,
       true,
@@ -243,7 +260,7 @@ describe("compact advertised input schema", () => {
       },
     };
     const { schema } = compactAtAdvertisedBudget(original);
-    const validate = validatorFor().compile(schema);
+    const validate = ajv.compile(schema);
     expect(validate({ query: "a" })).toBe(false);
     expect(validate({ query: "abc" })).toBe(true);
     expect(validate({ query: "abcdef" })).toBe(false);
@@ -263,7 +280,6 @@ it("prunes deep branches without breaking closed objects, not, oneOf, or fitting
           required: ["child"],
           additionalProperties: false,
         };
-  // Closed chain: a pruned node must not require a property it now forbids.
   const closed = {
     type: "object",
     properties: { a: nest({ type: "string" }, 6) },
@@ -272,11 +288,10 @@ it("prunes deep branches without breaking closed objects, not, oneOf, or fitting
   };
   const prunedClosed = pruneSchemaBeyondDepth(closed);
   expect(prunedClosed).not.toBeUndefined();
-  const validateClosed = validatorFor().compile(prunedClosed!);
+  const validateClosed = ajv.compile(prunedClosed!);
   expect(
     validateClosed({ a: { child: { child: { child: { child: "x" } } } } }),
   ).toBe(true);
-  // Widening under `not` or `oneOf` can reject valid values: no pruning there.
   expect(
     pruneSchemaBeyondDepth({
       type: "object",
@@ -289,7 +304,6 @@ it("prunes deep branches without breaking closed objects, not, oneOf, or fitting
       properties: { deep: { oneOf: [nest({ type: "string" }, 8)] } },
     }),
   ).toBeUndefined();
-  // A branch that already fits keeps its rules when a sibling is pruned.
   const withEnum = {
     type: "object",
     properties: {
@@ -302,7 +316,6 @@ it("prunes deep branches without breaking closed objects, not, oneOf, or fitting
 });
 
 it("keeps pattern-admitted property names open in deep schemas", () => {
-  // Nesting past the dialect's depth limit prunes only the deep branches.
   let deep: Record<string, unknown> = { type: "string" };
   for (let level = 0; level < 12; level++)
     deep = { type: "object", properties: { next: deep } };
@@ -317,17 +330,12 @@ it("keeps pattern-admitted property names open in deep schemas", () => {
     10_000,
   );
   expect(presentation).toBe("inline");
-  const compact = validatorFor().compile(schema);
-  expect(validatorFor().compile(canonical)({ b: "ok" })).toBe(true);
+  const compact = ajv.compile(schema);
+  expect(ajv.compile(canonical)({ b: "ok" })).toBe(true);
   expect(compact({ b: "ok" })).toBe(true);
 });
 
 it("inlines the Kimi/Moonshot-rejected reference pattern from #9581", () => {
-  // Minimal trigger from morluto/rea#9581: Moonshot rejects a $ref whose
-  // target is a oneOf whose branches contain another $ref ("detected
-  // infinite recursion without termination condition"), even though none
-  // of these schemas actually recurse. The compact presentation inlines
-  // the whole shape, removing the locally reproduced rejected reference pattern.
   const trigger = {
     type: "object",
     properties: { c: { $ref: "#/$defs/u" } },
@@ -354,7 +362,6 @@ it("inlines the Kimi/Moonshot-rejected reference pattern from #9581", () => {
   expect(presentation).toBe("inline");
   expect(schema.$defs).toBeUndefined();
   expect(JSON.stringify(schema)).not.toContain('"$ref":');
-  const ajv = validatorFor();
   const canonical = ajv.compile(trigger);
   const compact = ajv.compile(schema);
   for (const [input, expected] of [
@@ -397,7 +404,7 @@ it.each([
     expect(
       advertisedInputDialectViolations({ name: "probe", inputSchema: schema }),
     ).toEqual([]);
-    const validate = validatorFor().compile(schema);
+    const validate = ajv.compile(schema);
     for (const value of valid) expect(validate({ value })).toBe(true);
     for (const value of invalid) expect(validate({ value })).toBe(false);
   },
@@ -432,35 +439,23 @@ describe("portable dialect unions", () => {
     };
     const { schema, presentation } = compactAtAdvertisedBudget(original);
     expect(presentation).toBe("inline");
-    const actions = (
-      schema.properties as Record<string, Record<string, unknown>>
-    ).actions;
-    if (actions === undefined) throw new Error("Missing actions property");
-    expect(actions.items).toEqual({
-      type: "object",
-      anyOf: [
-        {
-          type: "object",
-          properties: { kind: { type: "string", enum: ["click"] } },
-          required: ["kind"],
-        },
-        {
-          type: "object",
-          properties: {
-            kind: { type: "string", enum: ["type"] },
-            text: { type: "string" },
-          },
-          required: ["kind", "text"],
-        },
-      ],
-    });
-    const canonical = validatorFor().compile(original);
-    const advertised = validatorFor().compile(schema);
+    expect(schema).toHaveProperty("properties.actions.items.type", "object");
+    expect(schema).toHaveProperty("properties.actions.items.anyOf.length", 2);
+    expect(
+      advertisedInputDialectViolations({ name: "probe", inputSchema: schema }),
+    ).toEqual([]);
+    const canonical = ajv.compile(original);
+    const advertised = ajv.compile(schema);
     for (const value of [
       [],
       [{ kind: "click" }],
       [{ kind: "type", text: "ok" }],
       [{ kind: "other" }],
+      [{}],
+      [{ text: "ok" }],
+      [{ kind: "other", text: "ok" }],
+      [{ kind: "type" }],
+      [{ kind: "type", text: 1 }],
     ])
       expect(advertised({ actions: value })).toBe(
         canonical({ actions: value }),
@@ -477,16 +472,12 @@ describe("portable dialect unions", () => {
         },
       },
     });
-    const values = (
-      schema.properties as Record<string, Record<string, unknown>>
-    ).values;
-    if (values === undefined) throw new Error("Missing values property");
     expect(presentation).toBe("inline");
-    expect(values).toEqual({
+    expect(schema).toHaveProperty("properties.values", {
       type: "array",
       items: { anyOf: [{ type: "string" }, { type: "object" }] },
     });
-    const validate = validatorFor().compile(schema);
+    const validate = ajv.compile(schema);
     expect(validate({ values: ["text", {}] })).toBe(true);
   });
 
@@ -508,7 +499,6 @@ describe("portable dialect unions", () => {
         .map(({ detail }) => detail)
         .filter((detail) => detail === "type-list"),
     ).toEqual([]);
-    // A budget that forces reduction states each union as typed branches.
     const reduced = compactAdvertisedInputSchema(
       {
         ...canonical,
@@ -658,16 +648,14 @@ describe("compact input schema budget and reduction", () => {
       observations: { type: "array", items: { type: "object" } },
       label: { anyOf: [{ type: "string" }, { type: "null" }] },
     });
-    const validate = validatorFor().compile(schema);
+    const validate = ajv.compile(schema);
     expect(validate({ capture: {}, observations: [], label: null })).toBe(true);
     const observation = {
       captured_url: "https://example.test/",
       captured_at: "2026-10-25T00:00:00Z",
       status_code: 200,
     };
-    const canonicalObservations = validatorFor().compile(
-      original.$defs.observations,
-    );
+    const canonicalObservations = ajv.compile(original.$defs.observations);
     expect(canonicalObservations([observation])).toBe(true);
     expect(canonicalObservations(["text"])).toBe(false);
     expect(
@@ -726,10 +714,10 @@ describe("compact input schema budget and reduction", () => {
       count: { type: "integer" },
     });
   });
+});
 
+describe("compact input guidance and inline budget", () => {
   it("states the smallest example whose UTF-8 JSON fits the guidance budget", () => {
-    // 1,022 bytes of JSON: within the 1 KiB bound, though escaping the text
-    // again would count 1,026.
     const fits = { query: "a".repeat(1010) };
     const { guidance } = compactAdvertisedInputSchema(
       {
@@ -767,21 +755,8 @@ describe("compact input schema budget and reduction", () => {
     expect(guidance).toContain('Defaults: mode="local".');
   });
 
-  it("produces deterministic output for equal input", () => {
-    const schema = {
-      type: "object",
-      properties: {
-        before: structuredClone(repeatedObservation),
-        after: structuredClone(repeatedObservation),
-      },
-    };
-    expect(compactAtAdvertisedBudget(schema)).toEqual(
-      compactAtAdvertisedBudget(structuredClone(schema)),
-    );
-  });
-
-  it("keeps inline presentations under the measured provider budget", () => {
-    const { schema, presentation } = compactAtAdvertisedBudget({
+  it("keeps inline presentations deterministic and within the provider budget", () => {
+    const input = {
       type: "object",
       description: "Group guidance.",
       properties: {
@@ -793,9 +768,12 @@ describe("compact input schema budget and reduction", () => {
           properties: { rules: { type: "array", items: { type: "string" } } },
         },
       },
-    });
-    expect(presentation).toBe("inline");
-    expect(schemaBytes(schema)).toBeLessThanOrEqual(
+    };
+    const copy = structuredClone(input);
+    const result = compactAtAdvertisedBudget(input);
+    expect(result).toEqual(compactAtAdvertisedBudget(copy));
+    expect(result.presentation).toBe("inline");
+    expect(schemaBytes(result.schema)).toBeLessThanOrEqual(
       ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
     );
   });
@@ -810,10 +788,7 @@ it.each([
   "keeps embedded resource references scoped when inlining twice in %s with %s",
   (dialect, id) => {
     const source = {
-      $schema:
-        dialect === "draft-07"
-          ? "http://json-schema.org/draft-07/schema#"
-          : "https://json-schema.org/draft/2020-12/schema",
+      $schema: schemaUri(dialect),
       $id: "https://example.test/root.json",
       type: "object",
       definitions: {
@@ -832,16 +807,44 @@ it.each([
       },
       required: ["before", "after"],
     };
-    const compact = compactAtAdvertisedBudget(source);
-    expect(compact.presentation).toBe("inline");
-    expect(JSON.stringify(compact.schema)).not.toContain('"$ref":');
-    const createAjv = () => validatorFor(dialect);
-    const canonical = createAjv().compile(source);
-    const advertised = createAjv().compile(compact.schema);
-    for (const value of [7, "seven", null]) {
-      const input = { before: { value }, after: { value } };
-      expect(advertised(input)).toBe(canonical(input));
-    }
+    checkExpansion(
+      dialect,
+      source,
+      [7, "seven", null].map((value) => ({
+        before: { value },
+        after: { value },
+      })),
+    );
+  },
+);
+
+it.each(drafts)(
+  "keeps the embedded resource scope for a fragment target that contains a local reference in %s",
+  (dialect) => {
+    const source = {
+      $schema: schemaUri(dialect),
+      $id: "https://example.test/root.json",
+      type: "object",
+      definitions: {
+        leaf: { type: "string" },
+        nested: {
+          $id: "nested.json",
+          definitions: {
+            leaf: { type: "number" },
+            proxy: { $ref: "#/definitions/leaf" },
+          },
+        },
+      },
+      properties: {
+        child: { $ref: "nested.json#/definitions/proxy" },
+      },
+      required: ["child"],
+    };
+    checkExpansion(
+      dialect,
+      source,
+      [7, "seven", null].map((value) => ({ child: value })),
+    );
   },
 );
 
@@ -853,8 +856,8 @@ it("decodes URI fragments and JSON Pointer escapes through schema arrays", () =>
   };
   const result = compactAtAdvertisedBudget(source);
   expect(result.presentation).toBe("inline");
-  const canonical = validatorFor().compile(source);
-  const advertised = validatorFor().compile(result.schema);
+  const canonical = ajv.compile(source);
+  const advertised = ajv.compile(result.schema);
   for (const value of [7, "seven", null])
     expect(advertised({ value })).toBe(canonical({ value }));
 });
@@ -912,13 +915,10 @@ it("uses explicit reduction for Draft 7 reference siblings with conflicting clie
   expect(result.schema.properties).toEqual({ value: { type: "number" } });
 });
 
-it.each(["draft-2020-12", "draft-07"] as const)(
+it.each(drafts)(
   "removes embedded dialect declarations only after static expansion in %s",
   (dialect) => {
-    const $schema =
-      dialect === "draft-07"
-        ? "http://json-schema.org/draft-07/schema#"
-        : "https://json-schema.org/draft/2020-12/schema";
+    const $schema = schemaUri(dialect);
     const shared = { $ref: "#/definitions/value" };
     const source = {
       $schema,
@@ -939,18 +939,10 @@ it.each(["draft-2020-12", "draft-07"] as const)(
       ),
       required: ["string", "number"],
     };
-    const result = compactAtAdvertisedBudget(source);
-    expect(result.presentation).toBe("inline");
-    // Dialect declarations are not part of the portable dialect.
-    expect(JSON.stringify(result.schema)).not.toContain('"$schema"');
-    const createAjv = () => validatorFor(dialect);
-    const canonical = createAjv().compile(source);
-    const advertised = createAjv().compile(result.schema);
-    for (const value of [
+    checkExpansion(dialect, source, [
       { string: { value: "a" }, number: { value: 7 } },
       { string: { value: 7 }, number: { value: "a" } },
-    ])
-      expect(advertised(value)).toBe(canonical(value));
+    ]);
   },
 );
 
@@ -995,13 +987,11 @@ it("bounds an oversized root description while retaining an object input", () =>
     budget,
   );
   expect(schemaBytes(result.schema)).toBeLessThanOrEqual(budget);
-  const validate = validatorFor().compile(result.schema);
+  const validate = ajv.compile(result.schema);
   expect(validate({ value: "allowed" })).toBe(true);
   expect(validate("not an object")).toBe(false);
 });
 
-// An any-value property has no portable form, so these schemas take the
-// reduced projection independently of the budget.
 const reducedPresentation = (
   properties: Record<string, unknown>,
   $defs: Record<string, unknown> = {},
@@ -1019,8 +1009,8 @@ const reducedPresentation = (
   >;
   return {
     advertised,
-    validateCanonical: validatorFor().compile(canonical),
-    validateAdvertised: validatorFor().compile(result.schema),
+    validateCanonical: ajv.compile(canonical),
+    validateAdvertised: ajv.compile(result.schema),
   };
 };
 
@@ -1167,11 +1157,12 @@ describe("reduced array item presentation", () => {
       type: "object",
       properties: { view: { type: "string" } },
     });
-    const canonicalValidate = validatorFor().compile(canonical);
-    const advertisedValidate = validatorFor().compile(schema);
-    for (const input of [{}, { view: "x" }, { view: "y" }])
-      if (canonicalValidate(input))
-        expect(advertisedValidate(input)).toBe(true);
+    const canonicalValidate = ajv.compile(canonical);
+    const advertisedValidate = ajv.compile(schema);
+    for (const input of [{}, { view: "x" }, { view: "y" }]) {
+      expect(canonicalValidate(input)).toBe(input.view !== "y");
+      expect(advertisedValidate(input)).toBe(true);
+    }
   });
 });
 
@@ -1293,3 +1284,120 @@ describe("hasAdvertisedInputDialectViolation", () => {
     }
   });
 });
+
+it("falls back to a bounded input contract for a large literal union", () => {
+  const values = Array.from({ length: 150_000 }, (_, i) => String(i));
+  const { schema } = compactAtAdvertisedBudget({
+    type: "object",
+    properties: {
+      code: {
+        anyOf: [
+          { type: "string", enum: values },
+          { type: "string", const: "unknown" },
+        ],
+      },
+    },
+    required: ["code"],
+    additionalProperties: false,
+  });
+  expect(schemaBytes(schema)).toBeLessThanOrEqual(
+    ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+  );
+  expect(schema).toMatchObject({
+    properties: { code: { type: "string" } },
+    required: ["code"],
+  });
+});
+
+it("retains nested array item types when wide alternatives exceed the budget", () => {
+  const nested = { type: "array", items: { type: "integer" } };
+  const { schema } = compactAtAdvertisedBudget({
+    type: "object",
+    properties: {
+      code: {
+        type: "array",
+        items: { anyOf: Array.from({ length: 150_000 }, () => nested) },
+      },
+    },
+    required: ["code"],
+    additionalProperties: false,
+  });
+  expect(schemaBytes(schema)).toBeLessThanOrEqual(
+    ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+  );
+  expect(schema).toMatchObject({
+    properties: { code: { type: "array", items: nested } },
+    required: ["code"],
+  });
+});
+
+it.each(["$defs", "definitions"])(
+  "inlines sibling references when %s declares a definition named $id",
+  (keyword) => {
+    const mode = { type: "string", enum: ["fast", "full"] };
+    const result = compactAtAdvertisedBudget({
+      type: "object",
+      [keyword]: { $id: { type: "string" }, mode },
+      properties: { selected: { $ref: `#/${keyword}/mode` } },
+    });
+    expect(result.presentation).toBe("inline");
+    expect(result.schema.properties).toEqual({ selected: mode });
+  },
+);
+
+it("distinguishes a property named $id from a resource named properties", () => {
+  const references = new JsonSchemaReferences({
+    properties: {
+      $id: { type: "string" },
+      properties: {
+        $id: "nested.json",
+        properties: { mode: { type: "string" } },
+      },
+    },
+  });
+  expect(
+    references.resolve(references.rootScope, "#/properties/$id"),
+  ).toMatchObject({
+    kind: "target",
+    value: { type: "string" },
+  });
+  expect(
+    references.resolve(
+      references.rootScope,
+      "#/properties/properties/properties/mode",
+    ),
+  ).toEqual({
+    kind: "unresolved",
+    reason: "resource-boundary",
+  });
+});
+
+it.each([
+  ["draft-2020-12", "$defs"],
+  ["draft-07", "definitions"],
+] as const)(
+  "inlines a reference to an embedded resource by its identifier in %s",
+  (dialect, keyword) => {
+    const source = {
+      $schema: schemaUri(dialect),
+      $id: "https://example.test/root.json",
+      type: "object",
+      [keyword]: {
+        nested: {
+          $id: "nested.json",
+          type: "object",
+          properties: { value: { type: "number" } },
+          required: ["value"],
+          additionalProperties: false,
+        },
+      },
+      properties: { child: { $ref: "nested.json" } },
+      required: ["child"],
+      additionalProperties: false,
+    };
+    checkExpansion(dialect, source, [
+      { child: { value: 7 } },
+      { child: { value: "x" } },
+    ]);
+  },
+);

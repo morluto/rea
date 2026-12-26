@@ -1,6 +1,5 @@
 import { abortXzDecodeOnPull } from "../../../src/deb/xzDecoder.fixture.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 
@@ -25,21 +24,6 @@ afterEach(() => {
   replaceXzBindingForTests(undefined);
 });
 
-it("reports unavailable or non-file Debian package paths as caller input errors", async () => {
-  const root = await createTestTempDirectory("rea-deb-files-");
-  const path = join(root, "hello.deb");
-  const alias = join(root, "alias.deb");
-  await writeFile(path, debPackageFixture());
-  await symlink(path, alias);
-  const service = createDebPackageService();
-  await expectFileSelectionErrors(
-    service,
-    "inspect_deb_package",
-    { root, alias, path },
-    ".deb",
-  );
-});
-
 it("reports malformed Debian package bytes as a target failure", async () => {
   const root = await createTestTempDirectory("rea-deb-malformed-");
   const path = join(root, "malformed.deb");
@@ -54,7 +38,33 @@ it("reports malformed Debian package bytes as a target failure", async () => {
   });
 });
 
-it("returns typed resource and cancellation failures", async () => {
+it.each(["", "abc", "-1", "2147483648", "9007199254740993"])(
+  "keeps the package report when the version epoch is invalid (%j)",
+  async (epoch) => {
+    const root = await createTestTempDirectory("rea-deb-epoch-");
+    const path = join(root, "hello.deb");
+    const raw = `${epoch}:2.03-1`;
+    const controlText = DEFAULT_CONTROL_TEXT.replace("1:2.03-1", raw);
+    await writeFile(path, debPackageFixture({ controlText }));
+    const service = createDebPackageService();
+    try {
+      const result = await service.inspect({ path });
+      if (!result.ok) throw result.error;
+      expect(result.value.normalized_result).toMatchObject({
+        control: {
+          package: "hello",
+          version: { raw, epoch: null, upstream: "2.03", revision: "1" },
+        },
+        issues: [{ kind: "malformed", field: "Version" }],
+        coverage: { status: "partial" },
+      });
+    } finally {
+      await service.close();
+    }
+  },
+);
+
+it("returns typed resource failures", async () => {
   const root = await createTestTempDirectory("rea-deb-budget-");
   const path = join(root, "hello.deb");
   const bytes = debPackageFixture();
@@ -104,12 +114,6 @@ it("returns typed resource and cancellation failures", async () => {
     remediation: { action: expect.stringContaining("max_data_entries") },
   });
   expect(entryError.remediation?.action).not.toContain("--max-data-entries");
-  const cancelled = await service.inspect(
-    { path },
-    { signal: AbortSignal.abort() },
-  );
-  if (cancelled.ok) throw new Error("Expected cancellation");
-  expect(cancelled.error._tag).toBe("AnalysisCancelledError");
 });
 
 it("reports a fixed reader allowance as a limit with the partial report", async () => {

@@ -1,16 +1,19 @@
 import { z } from "zod";
 
-import type { AnalysisErrorProjection } from "../domain/analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 
-/** CLI label and input diagnostics surrounding the strict canonical error projection. */
+const cliInputReasonSchema = z.enum([
+  "invalid-json",
+  "read-failed",
+  "too-large",
+]);
+export type CliInputReason = z.infer<typeof cliInputReasonSchema>;
+
 export const analysisCliErrorEnvelopeSchema = z
   .object({
     error: z.string().min(1),
     input_path: z.string().optional(),
-    input_reason: z
-      .enum(["invalid-json", "read-failed", "too-large"])
-      .optional(),
+    input_reason: cliInputReasonSchema.optional(),
   })
   .passthrough()
   .superRefine((value, context) => {
@@ -29,41 +32,3 @@ export const analysisCliErrorEnvelopeSchema = z
       });
     }
   });
-
-/** The fields a CLI error envelope adds around its canonical projection. */
-export interface CliErrorEnvelopeFields {
-  readonly error: string;
-  readonly input_path?: string;
-  readonly input_reason?: "invalid-json" | "read-failed" | "too-large";
-}
-
-/**
- * A CLI error envelope split into the fields the command added and the
- * canonical projection they surround; undefined for any other value.
- */
-export const splitCliErrorEnvelope = (
-  value: unknown,
-):
-  | {
-      readonly envelope: CliErrorEnvelopeFields;
-      readonly projection: AnalysisErrorProjection;
-    }
-  | undefined => {
-  if (!analysisCliErrorEnvelopeSchema.safeParse(value).success)
-    return undefined;
-  // The original value, not the parsed copy, keeps the caller's own facts.
-  const {
-    error,
-    input_path: inputPath,
-    input_reason: inputReason,
-    ...projection
-  } = value as z.infer<typeof analysisCliErrorEnvelopeSchema>;
-  return {
-    envelope: {
-      error,
-      ...(inputPath === undefined ? {} : { input_path: inputPath }),
-      ...(inputReason === undefined ? {} : { input_reason: inputReason }),
-    },
-    projection: projection as unknown as AnalysisErrorProjection,
-  };
-};

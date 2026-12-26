@@ -7,20 +7,18 @@ import { composeBinarySession } from "../../../../src/application/binary/BinaryS
 import { decompileDirectoryIndexSchema } from "../../../../src/contracts/decompileDirectory.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
-import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createApplicationMcpHarness } from "../../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { setFakeKunaBehavior, writeFakeKuna } from "./fakeKuna.js";
-import { FUNCTIONS } from "./kunaSessionFixture.js";
+import { FUNCTIONS, writeKunaTarget } from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 
 it("retains each written function's producer across an export resume", async () => {
   const root = await createTestTempDirectory("rea-kuna-directory-provenance-");
   const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-  const target = join(root, "program");
   const output = join(root, "output");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const run = async (cache: string, resume: boolean) => {
     const provider = new KunaProvider(
       { REA_KUNA_COMMAND: kuna, REA_KUNA_CACHE_DIR: join(root, cache) },
@@ -75,7 +73,6 @@ it("retains each written function's producer across an export resume", async () 
   if (first?.relative_path === undefined)
     throw new Error("missing initial file");
   const before = digest(await readFile(join(output, first.relative_path)));
-  // Simulate an interrupted append after the committed failed observation.
   await appendFile(join(output, "decompile-journal.jsonl"), '{"kind":"func');
   await setFakeKunaBehavior(kuna, {
     functions: FUNCTIONS.map(({ name, addr }) => ({ name, addr })),
@@ -123,8 +120,6 @@ it("retains each written function's producer across an export resume", async () 
       provider_source: failed?.provider_source,
     }),
   );
-  // The descriptor is historical: the source cache can disappear while the
-  // verified output and its recorded source facts remain unchanged.
   await unlink(oldSource.source.path);
   const afterSourceRemoval = await run("clean", true);
   expect(
@@ -151,8 +146,6 @@ it("retains each written function's producer across an export resume", async () 
   expect(restored.functions.find((item) => item.address === "0x1000")).toEqual(
     first,
   );
-  // A file published before a journal append can be adopted on resume, but
-  // matching bytes do not identify the run that originally wrote the file.
   const journalPath = join(output, "decompile-journal.jsonl");
   const header = (await readFile(journalPath, "utf8")).split("\n")[0];
   await writeFile(journalPath, `${header}\n`);

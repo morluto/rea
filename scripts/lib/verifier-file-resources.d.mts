@@ -1,12 +1,10 @@
 import type { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 import type { RetainedResourceScope } from "../../src/ports/AnalysisProvider.js";
 
-/** Complete a prerequisite operation, including retained cleanup on failure. */
 export function withVerifierResourceOwner<T>(
   operation: (owner: RetainedResourceScope) => Promise<T>,
 ): Promise<T>;
 
-/** Hash one verifier input and transfer failed-close ownership to its scope. */
 export function hashVerifierFile(
   path: string,
   resources: Pick<ArtifactResourceScope, "retain">,

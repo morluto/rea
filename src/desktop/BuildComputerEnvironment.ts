@@ -9,16 +9,13 @@ import { windowsPathCandidates } from "../process/executableSearch.js";
 import { BUILD_COMPUTER_SETTINGS } from "../domain/desktop/buildComputerSettings.js";
 import { resolveProgram } from "./ProgramLookup.js";
 
-/** One of the build computer's settings. */
 export type BuildComputerSetting = (typeof BUILD_COMPUTER_SETTINGS)[number];
 
-/** The REA-owned folder `rea setup --desktop-build` packs runtime archives into. */
 export const buildComputerArchiveDirectory = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): string => reaCacheDirectory(environment, platform, "build-computer");
 
-/** The runtime archive packed for this REA version, named by that version. */
 export const defaultBuildComputerArchive = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -30,15 +27,9 @@ export const defaultBuildComputerArchive = (
     platform,
   );
 
-/** The agentenv-framework version `agent-env --version` reports, as `agent-env <version>`. */
 export const agentEnvReportedVersion = (stdout: string): string | undefined =>
   /^agent-env (\S+)\s*$/u.exec(stdout.trim())?.[1];
 
-/**
- * An absolute program on this host's PATH, never one a relative PATH entry
- * found. Windows searches PATH and PATHEXT as its launcher does; other hosts
- * search POSIX PATH.
- */
 export const programOnPath = async (
   program: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -57,7 +48,6 @@ export const programOnPath = async (
     : found.path;
 };
 
-/** Resolve a recorded command using the same empty-value fallback as runtime. */
 export const resolveBuildComputerProgram = (
   value: string | undefined,
   program: string,
@@ -73,18 +63,11 @@ const isFile = (path: string): Promise<boolean> =>
     () => false,
   );
 
-/** Where unset build settings are looked for; a test points both at its own folders. */
 export interface BuildComputerDefaults {
-  /** The folder holding the archive packed for this REA version. */
   readonly archiveDirectory?: string;
-  /** The PATH searched for `agent-env` and `docker`. */
   readonly searchPath?: string;
 }
 
-/**
- * Fill each unset build setting with its default: `agent-env` and `docker`
- * on PATH, and the archive packed for this REA version when it exists.
- */
 export const resolveBuildComputerEnvironment = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,

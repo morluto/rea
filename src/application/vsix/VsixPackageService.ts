@@ -15,7 +15,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_vsix_package";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class VsixPackageService extends ArtifactProviderService<VsixPackagePort> {
   inspect(
     rawInput: unknown,
@@ -51,7 +50,6 @@ const validReport = (
   if (
     report.artifact.bytes > input.max_file_bytes ||
     report.coverage.entries > input.max_entries ||
-    // VSIX manifest, extension manifest, default titles, and directory main manifest.
     report.coverage.examined_manifest_bytes > input.max_manifest_bytes * 4 ||
     (report.vsixmanifest?.bytes ?? 0) > input.max_manifest_bytes ||
     (report.package_json?.bytes ?? 0) > input.max_manifest_bytes ||

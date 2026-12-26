@@ -18,11 +18,6 @@ const observedType = (value: LosslessJson | undefined): string =>
       ? value.type
       : value.kind;
 
-/**
- * Typed field access that records every present value whose JSON type differs
- * from the documented one, so wrong-type input never reads as observed absence.
- * JSON `null` and a missing member both mean "not recorded".
- */
 export class FieldReader {
   readonly mismatches: AppleIpsTypeMismatch[] = [];
   readonly #integers = new WeakMap<RecordedInteger, bigint>();
@@ -30,9 +25,7 @@ export class FieldReader {
 
   constructor(readonly maximumIntegerTextBytes: number) {}
 
-  /** Reserve a safe decimal/hex upper bound before BigInt or string expansion. */
   #reserve(decimalCharacters: number, hexadecimal: boolean): number {
-    // log16(10) < 5/6. Include the 0x prefix; signs only enlarge this bound.
     const hexCharacters = hexadecimal
       ? Math.ceil((decimalCharacters * 5) / 6) + 2
       : 0;
@@ -84,7 +77,6 @@ export class FieldReader {
     return this.#retain(value, value.toString(), reserved);
   }
 
-  /** Charge each serialized appearance of a borrowed integer, without reinterpreting it. */
   retainIntegerReference(
     value: RecordedInteger | null,
   ): RecordedInteger | null {
@@ -151,8 +143,6 @@ export class FieldReader {
 
   index(value: LosslessJson | undefined, path: string): number | null {
     if (value?.kind === "integer") {
-      // Every uint32 fits in ten decimal digits, safely below Number's exact
-      // integer limit. Oversized source indices need no BigInt allocation.
       const index = value.decimal.length <= 10 ? Number(value.decimal) : NaN;
       if (Number.isInteger(index) && index >= 0 && index <= UINT32_MAX)
         return index === 0 ? 0 : index;
@@ -170,7 +160,6 @@ export class FieldReader {
     return null;
   }
 
-  /** Keep a recorded lookup separate from whether it resolves to an object. */
   resolveIndex(
     index: number | null,
     rows: readonly LosslessJson[],
@@ -204,7 +193,6 @@ export class FieldReader {
     return this.#matchesField(value, path, "object") ? value : null;
   }
 
-  /** An array element is always recorded, so `null` there is a mismatch too. */
   row(
     value: LosslessJson,
     path: string,

@@ -188,9 +188,6 @@ describe("formatDesktopExec", () => {
     const program = "/opt/app\\dir\\";
     const quoted = 'say "hi"\\';
     const argv = [program, "--title", quoted, "%U"];
-    // Command quoting doubles each backslash; the value layer doubles them
-    // again, which is the form gio accepts. One fewer level leaves a trailing
-    // backslash that escapes the closing quote.
     const escaped = String.raw`Exec="/opt/app\\\\dir\\\\" --title "say \\"hi\\"\\\\" %U`;
     const text = `[Desktop Entry]\nType=Application\nName=App\n${escaped}\n`;
 
@@ -231,21 +228,71 @@ describe("expandDesktopExec", () => {
         context,
         ["/home/ada/notes.txt"],
       ),
-    ).toEqual([
-      "editor",
-      "--icon",
-      "editor",
-      "--class=Editor",
-      "--from=/e.desktop",
-      "100%",
-      "/home/ada/notes.txt",
-    ]);
+    ).toEqual({
+      ok: true,
+      value: {
+        argv: [
+          "editor",
+          "--icon",
+          "editor",
+          "--class=Editor",
+          "--from=/e.desktop",
+          "100%",
+          "/home/ada/notes.txt",
+        ],
+        fileArgument: { kind: "standalone", index: 1 },
+      },
+    });
   });
 
   it("leaves out %i when the entry has no icon", () => {
     expect(
       expandDesktopExec(["editor", "%i"], { ...context, icon: null }, []),
-    ).toEqual(["editor"]);
+    ).toMatchObject({ ok: true, value: { argv: ["editor"] } });
+  });
+
+  it.each(["%f", "%u"])(
+    "keeps caller arguments separate from an embedded %s",
+    (field) => {
+      expect(
+        expandDesktopExec(
+          ["editor", `--file=${field}`, "--title=Notes"],
+          context,
+          ["--read-only"],
+        ),
+      ).toEqual({
+        ok: true,
+        value: {
+          argv: ["editor", "--file=", "--title=Notes", "--read-only"],
+          fileArgument: {
+            kind: "embedded",
+            index: 1,
+            prefix: "--file=",
+            suffix: "",
+          },
+        },
+      });
+    },
+  );
+
+  it("removes deprecated codes and keeps literal percent sequences", () => {
+    expect(
+      expandDesktopExec(
+        ["editor", "%d", "%D", "%n", "%N", "%v", "%m", "%%u", "title=%dnotes"],
+        context,
+        [],
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: { argv: ["editor", "%u", "title=notes"] },
+    });
+  });
+
+  it("refuses an unlisted code", () => {
+    expect(expandDesktopExec(["editor", "--name=%q"], context, [])).toEqual({
+      ok: false,
+      error: { code: "%q" },
+    });
   });
 });
 
@@ -367,3 +414,18 @@ it.each([
     ),
   ).toMatchObject({ ok: true, value: { terminal } });
 });
+
+it.each(["%F", "%U", "%i"])(
+  "refuses an embedded standalone Exec field %s",
+  (code) => {
+    const context = { name: "Notes", icon: "notes", location: null };
+    expect(
+      expandDesktopExec(["editor", `--selection=${code}`], context, [
+        "--read-only",
+      ]),
+    ).toEqual({
+      ok: false,
+      error: { code },
+    });
+  },
+);

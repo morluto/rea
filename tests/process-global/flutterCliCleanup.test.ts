@@ -14,7 +14,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...original };
 });
 
-/** Serve one command whose first snapshot-root removal fails and is retried on close. */
 const serveWithCleanupRetry = async (
   command: string,
   apk: string,
@@ -26,7 +25,6 @@ const serveWithCleanupRetry = async (
   interceptFlutterRootRemoval(async (root) => {
     roots.push(root);
     if (roots.length > 2) return realRm(root, { recursive: true, force: true });
-    // Deliver SIGINT to the command's own listener during the retry.
     if (roots.length === 2 && interrupt)
       for (const listener of process.listeners("SIGINT"))
         if (!inherited.has(listener)) listener("SIGINT");

@@ -1,4 +1,3 @@
-/** The build runtime's archive layout, interpreted by both doctor and the offline installer. */
 export const PYTHON_BUILD_ARCHIVE = String.raw`
 import json
 from pathlib import PurePosixPath

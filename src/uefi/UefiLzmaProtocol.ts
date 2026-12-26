@@ -1,3 +1,5 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
+import { addAbortListener } from "node:events";
 import { Buffer } from "node:buffer";
 import type { Readable } from "node:stream";
 import { z } from "zod";
@@ -47,11 +49,6 @@ export const lzmaReplySchema = z.discriminatedUnion("ok", [
 
 export type UefiLzmaReply = z.infer<typeof lzmaReplySchema>;
 
-/**
- * Encode `[u32BE jsonBytes][u32BE bodyBytes][jsonUtf8]` for framed stdio IPC.
- * Callers write any non-empty `body` directly after the header to avoid
- * copying up to 128 MiB payloads into a combined frame buffer.
- */
 export const encodeLzmaFrameHeader = (
   headerJson: string,
   bodyLength: number,
@@ -75,10 +72,6 @@ export interface LzmaFrameReadOptions {
   readonly onEof?: () => unknown;
 }
 
-/**
- * Framed byte-stream reader shared by the UEFI LZMA host session and stdio
- * worker, with high-water stream pause/resume backpressure.
- */
 export class LzmaFrameReader {
   readonly #queue = new UefiLzmaByteQueue();
   #ended = false;
@@ -134,6 +127,7 @@ export class LzmaFrameReader {
   }
 
   dispose(): void {
+    this.#ended = true;
     this.stream.off("data", this.#onData);
     this.stream.off("end", this.#onEnd);
     this.stream.off("error", this.#onError);
@@ -156,7 +150,7 @@ export class LzmaFrameReader {
     const { signal, onAbort, isClosed, onError, onEof, allowCleanEof } =
       options;
     while (this.#queue.available < length) {
-      if (signal?.aborted) throw onAbort ? onAbort() : signal.reason;
+      if (isAborted(signal)) throw onAbort ? onAbort() : signal.reason;
       if (this.#error !== undefined)
         throw onError ? onError(this.#error) : this.#error;
       if (this.#ended || isClosed?.() === true) {
@@ -169,13 +163,13 @@ export class LzmaFrameReader {
           this.#waiter = undefined;
           reject(onAbort ? onAbort() : signal?.reason);
         };
-        if (signal?.aborted) {
+        if (isAborted(signal)) {
           handleAbort();
           return;
         }
-        signal?.addEventListener("abort", handleAbort, { once: true });
+        const subscription = signal && addAbortListener(signal, handleAbort);
         this.#waiter = () => {
-          signal?.removeEventListener("abort", handleAbort);
+          subscription?.[Symbol.dispose]();
           resolve();
         };
       });

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { open, readFile } from "node:fs/promises";
 import { it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { readMipsElfMetadata } from "../../../src/application/MipsElfMetadata.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
@@ -116,7 +118,7 @@ for (const little of [true, false]) {
   it(`retains the dynamic PIE flag and refuses the shared-library lane (${little ? "LE" : "BE"})`, async () => {
     const bytes = fixture(little);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    view.setUint32(36, 0x70001005, little); // Standard MIPS32r2 o32, without MIPS16 ASE.
+    view.setUint32(36, 0x70001005, little);
     view.setUint32(100, 40, little);
     view.setUint32(104, 40, little);
     view.setUint32(280, 0x6ffffffb, little); // DT_FLAGS_1
@@ -212,7 +214,7 @@ it.each([3, 21])(
   async (count) => {
     const bytes = fixture(true);
     const base = 0x800000;
-    bytes.writeUInt32LE(0x70001007, 36); // Plain MIPS32 PIC: the standard shared lane.
+    bytes.writeUInt32LE(0x70001007, 36);
     bytes.copy(bytes, 1024, 256, 288);
     bytes.writeUInt16LE(count, 44);
     bytes.writeUInt32LE(base, 60);
@@ -236,7 +238,6 @@ it.each([3, 21])(
           ? [{ headerIndex: 20, virtualAddress: 0x200000 }]
           : []),
       ]);
-    // The lower address at header index 20 is past Ghidra's cutoff.
     assert.equal(ghidraMipsElfImageBase(target), "400000");
   },
 );
@@ -268,8 +269,6 @@ it("does not treat uncaptured ABI declaration headers as an inspected absence", 
     expectBinaryTargetError(admitted).reason,
     /truncated ELF section header table/u,
   );
-  // The specialized inspector still retains unknown source facts if used on
-  // damaged evidence; normal target admission refuses its impossible extent.
   const declarations = await inspectSource(path);
   assert.ok(declarations.ok);
   assert.equal(declarations.value.abiFlags, null);
@@ -408,18 +407,14 @@ it("does not equate complete dynamic REL coverage with coverage of another secti
 
 it("preserves the caller cancellation error during a bounded relocation scan", async () => {
   const target = await resolve(fixture(true, 8194));
-  const handle = await open(target.path, "r");
+  const handle = closedAfterTest(await open(target.path, "r"));
   const cancellation = new AnalysisCancelledError("open_binary");
   let checks = 0;
-  try {
-    await assert.rejects(
-      readMipsElfMetadata(handle, target.mips, () => {
-        checks += 1;
-        if (checks === 100) throw cancellation;
-      }),
-      (error) => error === cancellation,
-    );
-  } finally {
-    await handle.close();
-  }
+  await assert.rejects(
+    readMipsElfMetadata(handle, target.mips, () => {
+      checks += 1;
+      if (checks === 100) throw cancellation;
+    }),
+    (error) => error === cancellation,
+  );
 });

@@ -26,7 +26,6 @@ import {
   BinaryResourceFailure,
   binaryResourceAllowance,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import {
@@ -38,7 +37,6 @@ import {
 const OPERATION = "inspect_native_exports";
 const HEADER_PREFIX_BYTES = 4096;
 
-/** Portable export-table reader over one bounded, identity-checked regular file. */
 export class NativeExportsProvider implements NativeExportsPort {
   readonly identity = NATIVE_EXPORTS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -96,7 +94,6 @@ export class NativeExportsProvider implements NativeExportsPort {
   }
 }
 
-/** The control a parser inventory limit names; a declared table count is the complete need. */
 const inventoryLimit = (
   limit: NativeExportLimit,
   cause: BinaryResourceFailure,
@@ -141,11 +138,10 @@ const nativeExportsFailure = (
         artifactReadBudgetConstraint(OPERATION, failure, {
           max_file_bytes: input.max_file_bytes,
         }) ??
-        (isNativeStructureFailure(failure)
-          ? nativeStructureConstraint(OPERATION, failure, input.path)
-          : failure instanceof BinaryResourceFailure
-            ? exportInventoryConstraint(failure, input.path)
-            : undefined),
+        nativeStructureConstraint(OPERATION, failure, input.path) ??
+        (failure instanceof BinaryResourceFailure
+          ? exportInventoryConstraint(failure, input.path)
+          : undefined),
       fileSize: (failure) =>
         artifactFileCeilingConstraint(
           OPERATION,

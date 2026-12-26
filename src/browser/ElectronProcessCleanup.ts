@@ -11,14 +11,12 @@ import {
 import { systemProcessOwnershipHost } from "../process/ProcessOwnershipObservation.js";
 import { selectCapturedProcessGroupIds } from "../process/ProcessOwnershipProcessTree.js";
 
-/** The process operations an Electron cleanup uses on one host. */
 export interface ElectronCleanupHost {
   readonly platform: NodeJS.Platform;
   readonly terminateTree: typeof cleanupWindowsProcessTree;
   readonly processOwnershipHost?: ProcessOwnershipHost;
 }
 
-/** System process operations for the selected (by default the running) host. */
 export const systemElectronCleanupHost = (
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): ElectronCleanupHost => ({
@@ -27,7 +25,6 @@ export const systemElectronCleanupHost = (
   processOwnershipHost: systemProcessOwnershipHost,
 });
 
-/** Clean up an Electron launch. Windows signals a process only after lineage is verified. */
 export const cleanupElectronProcesses = async (
   ownership: PersistentOwnedProcessGroup,
   lineage: ProcessLineageObservation | undefined,
@@ -68,8 +65,6 @@ export const cleanupElectronProcesses = async (
         };
   }
   if (host.platform === "win32") {
-    // /t already includes descendants. Do not signal cached child PIDs again
-    // after awaiting root termination: they may have exited or been reused.
     const root = await host.terminateTree(ownership.leaderPid);
     return root.cleaned
       ? verifyFamilyRelease(ownership, root, host.processOwnershipHost)

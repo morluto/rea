@@ -2,6 +2,7 @@ import { z } from "zod";
 import { nativeAddressObservationSchema } from "../domain/native/nativeAddress.js";
 import {
   availableNativeApiBoundarySchema,
+  nativeParameterListSchema,
   unavailableNativeApiBoundarySchema,
 } from "../domain/native/nativeApiBoundary.js";
 import {
@@ -31,11 +32,11 @@ const ghidraJumpTable = jumpTable.extend({
   ),
 });
 
-/** Ghidra API facts carry canonical coordinates and HighFunction provenance. */
 export const ghidraNativeApiBoundary = z.discriminatedUnion("available", [
   unavailableNativeApiBoundarySchema,
   availableNativeApiBoundarySchema.extend({
     provenance: z.literal("ghidra-high-function"),
+    parameter_list: nativeParameterListSchema,
     jump_tables: z.array(ghidraJumpTable),
   }),
 ]);
@@ -49,7 +50,6 @@ const ghidraPcodeOperation = nativePcodeOperationSchema.extend({
   output: ghidraVarnode.nullable(),
 });
 
-/** Validate relationships only after each p-code observation has been admitted. */
 export const ghidraNativeValueFlow = z.discriminatedUnion("available", [
   unavailableNativeValueFlowSchema,
   availableNativeValueFlowSchema

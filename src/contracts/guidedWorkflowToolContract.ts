@@ -5,7 +5,6 @@ import {
   guidedWorkflowsOutputSchema,
 } from "./guidedWorkflowSchemas.js";
 
-/** Standalone contract for lazy CLI registration of `guided-workflows`. */
 export const GUIDED_WORKFLOWS_TOOL_CONTRACT = {
   name: "guided_workflows",
   cli: true,

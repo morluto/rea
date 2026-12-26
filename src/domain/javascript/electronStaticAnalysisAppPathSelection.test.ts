@@ -92,7 +92,6 @@ it.each(cases)(
     for (const [index, expected] of calls.entries()) {
       let changed = 0;
       const rendered: string[] = [];
-      // Record JavaScript member/capture behavior without executing Electron.
       runInNewContext(source, {
         flag: index === 1,
         require: () => ({

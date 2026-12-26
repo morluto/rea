@@ -26,7 +26,6 @@ const SEED = "envs/notes/seed/Documents/Budget.gnumeric";
 const CELLS =
   "/root/children/[name=gnm:Sheets]/children/[name=gnm:Sheet][>gnm:Name=Budget]/children/[name=gnm:Cells]/children";
 
-/** A Gnumeric workbook's XML with its rent, author and any comment as given. */
 const workbook = (
   rent: string,
   author: string,
@@ -42,12 +41,6 @@ const workbook = (
 </gnm:Workbook>
 `;
 
-/**
- * The notes capture of a host with the workbook, named in a window title,
- * saved before and after the user changed the rent and set the author to the
- * value the scrub writes, each save made by `save`, with any other files the
- * app kept unchanged by their home path.
- */
 const budgetCapture = (
   save: (text: string) => Buffer,
   comment = "",
@@ -100,7 +93,6 @@ const budgetCapture = (
 const gzipped = (text: string) => gzipSync(text);
 const plain = (text: string) => Buffer.from(text);
 
-/** The workbook's path in the capture's state view. */
 const budgetState = async (folder: string) => {
   const evidence = await inspectDesktopApplicationState(folder, readers);
   if (!("normalized_result" in evidence)) throw evidence;
@@ -115,7 +107,6 @@ const draftOf = async (folder: string) => {
   return drafted.normalized_result;
 };
 
-/** Export the capture with a task that checks the rent and the author the scrub writes. */
 const exportBudget = async (folder: string) => {
   const scratch = await createTestTempDirectory("desktop-gzip-task-");
   const task = join(scratch, "task.json");
@@ -149,6 +140,7 @@ const exportBudget = async (folder: string) => {
     { capture: folder, directory, name: undefined, tasks: [task] },
     readers,
   );
+  if (result instanceof Error) throw result;
   return { result, directory };
 };
 
@@ -177,15 +169,17 @@ describe("documents saved gzip-compressed", () => {
     const compressed = await draftOf(await budgetCapture(gzipped));
 
     expect(compressed).toEqual(await draftOf(await budgetCapture(plain)));
-    expect(
-      (compressed as { task: { checks: unknown[] } }).task.checks,
-    ).toContainEqual(
-      expect.objectContaining({
-        file: BUDGET,
-        pointer: `${CELLS}/[name=gnm:Cell][@Col=1]`,
-        value: "1350",
-      }),
-    );
+    expect(compressed).toMatchObject({
+      task: {
+        checks: expect.arrayContaining([
+          expect.objectContaining({
+            file: BUDGET,
+            pointer: `${CELLS}/[name=gnm:Cell][@Col=1]`,
+            value: "1350",
+          }),
+        ]),
+      },
+    });
   });
 
   it("ships the seed scrubbed inside and still gzip, copied as it is at boot, and checks the seed as shipped", async () => {
@@ -193,7 +187,6 @@ describe("documents saved gzip-compressed", () => {
       await budgetCapture(gzipped),
     );
 
-    if (result instanceof Error) throw result;
     expect(result.normalized_result).toMatchObject({
       scrubbed_files: [SEED],
       unscrubbed_files: [],
@@ -208,7 +201,6 @@ describe("documents saved gzip-compressed", () => {
       join(directory, "envs/notes/notes_app.py"),
       "utf8",
     );
-    // Boot respells text seeds as UTF-8, so the gzip workbook is not one of them.
     expect(module).toContain(
       'TEXT_SEEDS = frozenset([".config/notes/settings.ini"])',
     );
@@ -226,7 +218,6 @@ describe("documents saved gzip-compressed", () => {
       await budgetCapture(gzipped, "", kept),
     );
 
-    if (result instanceof Error) throw result;
     const recompressed = templates.map((home) => `envs/notes/seed/${home}`);
     expect(result.normalized_result).toMatchObject({
       scrubbed_files: [SEED],
@@ -264,7 +255,6 @@ describe("documents saved gzip-compressed", () => {
       await budgetCapture(gzipped, "", kept),
     );
 
-    if (result instanceof Error) throw result;
     expect(result.normalized_result).toMatchObject({
       scrubbed_files: [`envs/notes/seed/${registry}`, SEED],
       recompressed_files: [`envs/notes/seed/${template}`],
@@ -286,49 +276,38 @@ describe("documents saved gzip-compressed", () => {
 });
 
 describe("gzip seeds as shipped", () => {
-  it("checks a recompressed formerly unreadable seed as shipped and scrubs its document", async () => {
-    const save = (text: string) =>
-      gzipSync(text, { level: text.includes(">1200<") ? 9 : 0 });
-    const folder = await budgetCapture(save, "x".repeat(60_000));
-    const state = await budgetState(folder);
-    expect(state?.versions[0]).toMatchObject({
-      format: null,
-      compression: "gzip",
-    });
-    expect(state?.versions[0]?.view_error).toContain("expands more than");
-    const { result, directory } = await exportBudget(folder);
-    if (result instanceof Error) throw result;
-    expect(result.normalized_result).toMatchObject({
-      tasks: [{ failing_on_seed: ["rent"] }],
-      scrubbed_files: [SEED],
-    });
-    const shipped = await readFile(join(directory, SEED));
-    expect(openStateDocument(BUDGET, shipped)).toMatchObject({
-      format: "xml",
-      compression: "gzip",
-    });
-    expect(gunzipSync(shipped).toString("utf8")).toBe(
-      workbook("1200", "user@localhost", "x".repeat(60_000)),
-    );
-  });
-
-  it("keeps a seed the app stored uncompressed readable once scrubbed, where deflating it would pass the 100 times a view reads", async () => {
-    const stored = (text: string) => gzipSync(text, { level: 0 });
-    const comment = "x".repeat(60_000);
-
-    const { result, directory } = await exportBudget(
-      await budgetCapture(stored, comment),
-    );
-
-    if (result instanceof Error) throw result;
-    expect(result.normalized_result).toMatchObject({
-      tasks: [{ failing_on_seed: ["rent"] }],
-    });
-    const shipped = await readFile(join(directory, SEED));
-    expect(openStateDocument(BUDGET, shipped)).toMatchObject({
-      format: "xml",
-      compression: "gzip",
-    });
-    expect(openStateDocument(BUDGET, shipped)).not.toHaveProperty("error");
-  });
+  it.each([0, 9])(
+    "ships a readable scrubbed seed from gzip level %i even when recompression would exceed the ratio limit",
+    async (level) => {
+      const comment = "x".repeat(120_000);
+      const folder = await budgetCapture(
+        (text) =>
+          gzipSync(text, { level: text.includes(">1200<") ? level : 0 }),
+        comment,
+      );
+      const state = await budgetState(folder);
+      const seed = state?.versions[0];
+      if (level === 9) {
+        expect(seed).toMatchObject({ format: null, compression: "gzip" });
+        expect(seed?.view_error).toContain("expands more than");
+      } else
+        expect(seed).toMatchObject({
+          format: "xml",
+          compression: "gzip",
+          view_error: null,
+        });
+      const { result, directory } = await exportBudget(folder);
+      expect(result.normalized_result).toMatchObject({
+        tasks: [{ failing_on_seed: ["rent"] }],
+        scrubbed_files: [SEED],
+      });
+      const shipped = await readFile(join(directory, SEED));
+      const document = openStateDocument(BUDGET, shipped);
+      expect(document).toMatchObject({ format: "xml", compression: "gzip" });
+      expect(document).not.toHaveProperty("error");
+      expect(gunzipSync(shipped).toString("utf8")).toBe(
+        workbook("1200", "user@localhost", comment),
+      );
+    },
+  );
 });

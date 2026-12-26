@@ -148,7 +148,6 @@ it("publishes and executes all APK contracts with inline Evidence and no active 
     });
     const input = {
       path: apk,
-      // Inline Evidence opts out of any contract's summary delivery default.
       ...(Object.hasOwn(contract.inputSchema.shape, "detail")
         ? { detail: "complete" }
         : {}),
@@ -302,8 +301,6 @@ it("retains partial JADX replies when owned cleanup also fails", async () => {
 });
 
 it("cleans an active engine when the MCP client disconnects", async () => {
-  // Without a disconnect-driven stop, the operation deadline would also clean
-  // the stalled engine; keep it beyond any test deadline.
   const { provider, apk, launches } = await createJadxProtocolFixture(
     "stall",
     undefined,

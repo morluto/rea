@@ -126,8 +126,6 @@ const fixturePid = (root: string): Promise<number> =>
   });
 
 const waitForFinalization = async (root: string): Promise<number> => {
-  // The fixture writes the PID before it can receive SIGTERM, so once the
-  // marker exists the PID file is complete.
   await waitFor(() => access(join(root, "sigterm-received")));
   return fixturePid(root);
 };
@@ -410,8 +408,6 @@ captureTest(
       "rea-finalization-cli-cancel-",
     );
     const cliScenarioPath = join(cliRoot, "scenario.json");
-    // Match the other finalization cases' observation window. The old 300 ms
-    // deadline could signal the fixture before it installed its handlers.
     await writeFile(
       cliScenarioPath,
       JSON.stringify(
@@ -508,8 +504,6 @@ captureTest(
       controller.abort();
       await observedCall;
     });
-    // Start the fixture's readiness wait after the server begins this capture;
-    // SDK schema preparation before dispatch is not target startup time.
     await Promise.race([
       captureStarted,
       call.then(() => {

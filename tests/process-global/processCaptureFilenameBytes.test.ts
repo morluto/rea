@@ -25,8 +25,6 @@ afterEach(() => {
   vi.mocked(fs.opendir).mockImplementation(actualFs.opendir);
 });
 
-// macOS rejects these names at creation. Simulate only directory-entry bytes;
-// subsequent lookup, hashing, resource cleanup and coverage use production code.
 const injectNames = (names: Buffer[]): void => {
   vi.mocked(fs.opendir).mockImplementation(async (...args) => {
     expect(args[1]).toMatchObject({ encoding: "buffer" });

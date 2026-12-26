@@ -9,7 +9,7 @@ import {
   registerProcessShutdown,
   registerSignalShutdown,
 } from "../main/processShutdown.js";
-import { createManagedBinarySession } from "../composition/binary.js";
+import { createManagedBinarySession } from "../composition/managedSession.js";
 
 it("registers only signals for a listener and reports the signal exit status", () => {
   const signals = new EventEmitter();

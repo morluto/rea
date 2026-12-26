@@ -4,10 +4,6 @@ import pino from "pino";
 import { registerProcessCommands } from "../../../src/cli/processCommands.js";
 import { serveInProcessCli } from "./serveInProcessCli.js";
 
-/**
- * Run `compare-process-captures` in process on capture and trace
- * specification files, returning its JSON output.
- */
 export const compareProcessCaptureFiles = async (
   left: string,
   right: string,

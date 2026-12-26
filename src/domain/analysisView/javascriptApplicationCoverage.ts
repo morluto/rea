@@ -5,7 +5,6 @@ import { javaScriptSemanticGraphInputSchema } from "../javascript/javascriptSema
 import { javaScriptSourceSelectionSchema } from "../javascript/javascriptSourceSelection.js";
 import { javaScriptStaticCoverageSchema } from "../javascript/javascriptStaticCoverage.js";
 
-/** Source completeness is independent of exhausting a selected fact page. */
 export const javascriptApplicationSourceCoverageSchema = z.strictObject({
   source_selection: javaScriptSourceSelectionSchema.exactOptional(),
   application: applicationCoverageSchema,
@@ -20,7 +19,6 @@ export type JavaScriptApplicationSourceCoverage = z.infer<
   typeof javascriptApplicationSourceCoverageSchema
 >;
 
-/** Reuse retained coverage and count its unknowns once for every view. */
 export const javascriptApplicationSourceCoverage = (
   analysis: JavaScriptApplicationAnalysisResult,
 ): JavaScriptApplicationSourceCoverage => {
@@ -39,7 +37,6 @@ export const javascriptApplicationSourceCoverage = (
   };
 };
 
-/** Count only source-file observations; historical missing facts remain unmeasured. */
 export const javascriptStaticSourceCoverageSummary = (
   analysis: JavaScriptApplicationAnalysisResult,
 ) => {

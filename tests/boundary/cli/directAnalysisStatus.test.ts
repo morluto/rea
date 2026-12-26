@@ -3,10 +3,13 @@ import { createCatalogIdentity } from "../../../src/contracts/catalog/catalogIde
 import { contractsForToolFamilies } from "../../../src/contracts/toolFamilies.js";
 import { promptsForToolFamilies } from "../../../src/contracts/promptToolFamilyScope.js";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { runSessionStatus } from "../../../src/application/DirectAnalysisStatus.js";
 import { registerUtilityCommands } from "../../../src/cli/utilityCommands.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
-import { isCliOperationFailure } from "../../../src/cliLogging.js";
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
+import { ConfigurationError } from "../../../src/domain/configurationErrors.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -34,11 +37,67 @@ const createStatusCli = (
           readConfiguration,
           createBinarySession: () => session,
         }),
-      runProviderAnalysis: async () => ({ ok: false, error: null }),
+      runProviderAnalysis: () => {
+        throw new Error("Unexpected provider request");
+      },
     },
   );
   return cli;
 };
+
+it("keeps configuration failures typed until the status command renders them", async () => {
+  const readConfiguration = () => parseConfig({ REA_LOG_LEVEL: "invalid" });
+  const result = await runSessionStatus({
+    readConfiguration,
+    createBinarySession: () => {
+      throw new Error("Unexpected status session");
+    },
+  });
+  if (result.ok) throw new Error("Expected invalid configuration");
+  expect(result.error).toBeInstanceOf(ConfigurationError);
+  const session = closedAfterTest(createStatusSession());
+  const { exitCode, stdout } = await serveInProcessCli(
+    createStatusCli(session, readConfiguration),
+    ["capabilities", "--json"],
+  );
+  expect(exitCode).toBe(1);
+  expect(JSON.parse(stdout)).toMatchObject({
+    error: { code: "configuration_invalid", retryable: false },
+  });
+});
+
+it.each(["capabilities", "providers"])(
+  "keeps successful %s status even when it describes an error",
+  async (command) => {
+    const session = createStatusSession();
+    const error = {
+      code: "target_unavailable",
+      category: "unavailable",
+      message: "The original target is unavailable.",
+      retryable: false,
+      remediation: { action: "Check the original target." },
+    };
+    const status = vi.spyOn(session, "status").mockResolvedValueOnce({
+      open: false,
+      capabilities: [],
+      error,
+    });
+    try {
+      const { exitCode, stdout } = await serveInProcessCli(
+        createStatusCli(session),
+        [command, "--json", "--full-output"],
+      );
+      expect(exitCode).toBe(0);
+      expect(JSON.parse(stdout)).toMatchObject({
+        ok: true,
+        data: { error, server_identity: expect.any(Object) },
+      });
+    } finally {
+      status.mockRestore();
+      await session.close();
+    }
+  },
+);
 
 it.each(["capabilities", "providers"])(
   "reports failed %s finalization with the completed status",
@@ -54,15 +113,12 @@ it.each(["capabilities", "providers"])(
       .spyOn(session, "close")
       .mockResolvedValueOnce(err(cleanup));
     const cli = createStatusCli(session);
-    let stdout = "";
     try {
-      await cli.serve([command, "--json"], {
-        env: {},
-        stdout: (text) => {
-          stdout += text;
-        },
-        exit: () => {},
-      });
+      const { exitCode, stdout } = await serveInProcessCli(cli, [
+        command,
+        "--json",
+      ]);
+      expect(exitCode).toBe(1);
       const output: unknown = JSON.parse(stdout);
       expect(output).toMatchObject({
         code: "cleanup_incomplete",
@@ -75,7 +131,6 @@ it.each(["capabilities", "providers"])(
           },
         },
       });
-      expect(isCliOperationFailure(output)).toBe(true);
       expect(close).toHaveBeenCalledTimes(1);
     } finally {
       close.mockRestore();
@@ -130,14 +185,7 @@ it.each(["capabilities", "providers"])(
         REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
       }),
     );
-    let stdout = "";
-    await cli.serve([command, "--json"], {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => {},
-    });
+    const { stdout } = await serveInProcessCli(cli, [command, "--json"]);
     expect(JSON.parse(stdout)).toMatchObject({
       server_identity: { catalog: expected },
     });

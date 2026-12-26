@@ -10,8 +10,13 @@ import { setImmediate } from "node:timers/promises";
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { FitArtifactReader } from "./FitArtifactReader.js";
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
@@ -67,34 +72,30 @@ const firstEntry = async (reader: FitArtifactReader) => {
 it.each(["close", "cancel"] as const)(
   "refuses to finish a paused FIT inventory after %s",
   async (action) => {
-    const reader = new FitArtifactReader(
-      await writeFit("paused-inventory.itb", FIT_EXTERNAL),
+    const reader = closedAfterTest(
+      new FitArtifactReader(
+        await writeFit("paused-inventory.itb", FIT_EXTERNAL),
+      ),
     );
     const controller = new AbortController();
     const reason = { stage: "after final entry" };
     const iterator = reader.entries(controller.signal)[Symbol.asyncIterator]();
-    try {
-      expect((await iterator.next()).done).toBe(false);
-      expect((await iterator.next()).done).toBe(false);
-      if (action === "close") await reader.close();
-      else controller.abort(reason);
-      const failure: unknown = await iterator.next().then(
-        () => {
-          throw new Error("Expected the paused inventory to fail");
-        },
-        (cause: unknown) => cause,
-      );
-      expect(failure).toMatchObject(
-        action === "close"
-          ? { reason: "unavailable" }
-          : { reason: "cancelled" },
-      );
-      if (action === "cancel") {
-        if (!(failure instanceof ArtifactReaderFailure)) throw failure;
-        expect(failure.cause).toBe(reason);
-      }
-    } finally {
-      await reader.close();
+    expect((await iterator.next()).done).toBe(false);
+    expect((await iterator.next()).done).toBe(false);
+    if (action === "close") await reader.close();
+    else controller.abort(reason);
+    const failure: unknown = await iterator.next().then(
+      () => {
+        throw new Error("Expected the paused inventory to fail");
+      },
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject(
+      action === "close" ? { reason: "unavailable" } : { reason: "cancelled" },
+    );
+    if (action === "cancel") {
+      if (!(failure instanceof ArtifactReaderFailure)) throw failure;
+      expect(failure.cause).toBe(reason);
     }
   },
 );
@@ -252,43 +253,38 @@ it.each([
   "extracts byte-exact %s images that re-inventory as raw files",
   async (_mode, bytes) => {
     const path = await writeFit("boot.itb", bytes);
-    const resourceScope = new ArtifactResourceScope();
-    try {
-      const extracted = await extractArtifact({
-        inputPath: path,
-        inputFormat: "fit",
-        outputRoot: join(path, "..", "out"),
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope,
-      });
-      expect(extracted.containment_verified).toBe(true);
-      for (const [name, data] of [
-        ["kernel.bin", FIT_KERNEL],
-        ["fdt-1.bin", FIT_DEVICETREE],
-      ] as const)
-        expect(
-          Buffer.compare(
-            await readFile(join(extracted.output_root, "images", name)),
-            data,
-          ),
-        ).toBe(0);
-      const reinventoried = await scanCanonicalArtifactInventory(
-        extracted.output_root,
-      );
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "fit",
+      outputRoot: join(path, "..", "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    expect(extracted.containment_verified).toBe(true);
+    for (const [name, data] of [
+      ["kernel.bin", FIT_KERNEL],
+      ["fdt-1.bin", FIT_DEVICETREE],
+    ] as const)
       expect(
-        reinventoried.occurrences
-          .filter((row) => row.entry_kind === "file")
-          .map((row) => [row.logical_path, row.artifact_format])
-          .sort(),
-      ).toEqual([
-        // The stored flat_dt image is a devicetree in its own right.
-        ["images/fdt-1.bin", "devicetree"],
-        ["images/kernel.bin", "file"],
-      ]);
-    } finally {
-      await resourceScope.close();
-    }
+        Buffer.compare(
+          await readFile(join(extracted.output_root, "images", name)),
+          data,
+        ),
+      ).toBe(0);
+    const reinventoried = await scanCanonicalArtifactInventory(
+      extracted.output_root,
+    );
+    expect(
+      reinventoried.occurrences
+        .filter((row) => row.entry_kind === "file")
+        .map((row) => [row.logical_path, row.artifact_format])
+        .sort(),
+    ).toEqual([
+      ["images/fdt-1.bin", "devicetree"],
+      ["images/kernel.bin", "file"],
+    ]);
   },
 );
 
@@ -326,6 +322,36 @@ it("fails an embedded devicetree above 16 MiB with a fixed limit", async () => {
   await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
     reason: "limit",
     boundary: "memory",
+  });
+});
+
+it("reports a FIT devicetree header cut short after its magic as truncated", async () => {
+  const bytes = Buffer.alloc(32);
+  bytes.writeUInt32BE(0xd00dfeed, 0);
+  bytes.writeUInt32BE(64, 4);
+  bytes.writeUInt32BE(40, 8);
+  bytes.writeUInt32BE(40, 12);
+  bytes.writeUInt32BE(40, 16);
+  bytes.writeUInt32BE(17, 20);
+  bytes.writeUInt32BE(16, 24);
+  bytes.writeUInt32BE(0, 28);
+  const reader = closedAfterTest(
+    new FitArtifactReader(await writeFit("short-header.itb", bytes)),
+  );
+  await expect(collectEntries(reader)).rejects.toMatchObject({
+    reason: "truncated",
+    message:
+      "FIT devicetree is truncated: FDT header is truncated: 32 bytes, expected 40",
+    parseFailure: {
+      kind: "truncated",
+      format: "fit",
+      offset: 0,
+      field: "devicetree-header",
+      extent: {
+        availableBytes: 32,
+        requiredBytes: 40,
+      },
+    },
   });
 });
 
@@ -369,86 +395,73 @@ it("fails /images followed by a malformed structure, and reads a plain DTB as a 
 });
 
 it("rejects a changed carrier during extraction preparation", async () => {
-  const reader = new FitArtifactReader(
-    await writeFit("changed.itb", FIT_EMBEDDED),
+  const reader = closedAfterTest(
+    new FitArtifactReader(await writeFit("changed.itb", FIT_EMBEDDED)),
   );
-  try {
-    await expect(reader.prepareContainer("0".repeat(64))).rejects.toMatchObject(
-      { reason: "integrity" },
-    );
-  } finally {
-    await reader.close();
-  }
+  await expect(reader.prepareContainer("0".repeat(64))).rejects.toMatchObject({
+    reason: "integrity",
+  });
 });
 
 it("isolates returned declaration arrays from saved FIT facts", async () => {
-  const reader = new FitArtifactReader(
-    await writeFit("metadata-copy.itb", FIT_EXTERNAL),
+  const reader = closedAfterTest(
+    new FitArtifactReader(await writeFit("metadata-copy.itb", FIT_EXTERNAL)),
   );
-  try {
-    const entry = await firstEntry(reader);
-    if (entry.formatMetadata?.kind !== "fit-image")
-      throw new Error("Missing FIT image metadata");
-    const original = structuredClone(entry.formatMetadata);
-    entry.formatMetadata.unreadable_fields.push("load");
-    entry.formatMetadata.hash_algorithms[0] = "changed";
-    entry.formatMetadata.signature_algorithms.push("changed");
-    const fresh = await firstEntry(reader);
-    expect(fresh.formatMetadata).toEqual(original);
-    await expect(reader.open(entry)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-    const stream = await reader.open(fresh);
-    expect((await buffer(stream)).equals(FIT_KERNEL)).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const entry = await firstEntry(reader);
+  if (entry.formatMetadata?.kind !== "fit-image")
+    throw new Error("Missing FIT image metadata");
+  const original = structuredClone(entry.formatMetadata);
+  entry.formatMetadata.unreadable_fields.push("load");
+  entry.formatMetadata.hash_algorithms[0] = "changed";
+  entry.formatMetadata.signature_algorithms.push("changed");
+  const fresh = await firstEntry(reader);
+  expect(fresh.formatMetadata).toEqual(original);
+  await expect(reader.open(entry)).rejects.toMatchObject({
+    reason: "integrity",
+  });
+  const stream = await reader.open(fresh);
+  expect((await buffer(stream)).equals(FIT_KERNEL)).toBe(true);
 });
 
 it("rejects forged entries and changed carrier identity, then closes idempotently", async () => {
   const path = await writeFit("identity.itb", FIT_EXTERNAL);
-  const reader = new FitArtifactReader(path);
-  try {
-    const entry = await firstEntry(reader);
-    if (entry.formatMetadata?.kind !== "fit-image")
-      throw new Error("Missing FIT image metadata");
-    await expect(
-      reader.open({
-        ...entry,
-        formatMetadata: {
-          ...entry.formatMetadata,
-          unreadable_fields: ["load"],
-        },
-      }),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    await expect(
-      reader.open({ ...entry, byteOffset: 0 }),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    await expect(
-      reader.open({ ...entry, adapterKey: "fit:9" }),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    await writeFile(path, FIT_EMBEDDED);
-    await expect(reader.open(entry)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-  } finally {
-    await reader.close();
-    await reader.close();
-  }
+  const reader = closedAfterTest(new FitArtifactReader(path));
+  const entry = await firstEntry(reader);
+  if (entry.formatMetadata?.kind !== "fit-image")
+    throw new Error("Missing FIT image metadata");
+  await expect(
+    reader.open({
+      ...entry,
+      formatMetadata: {
+        ...entry.formatMetadata,
+        unreadable_fields: ["load"],
+      },
+    }),
+  ).rejects.toMatchObject({ reason: "integrity" });
+  await expect(reader.open({ ...entry, byteOffset: 0 })).rejects.toMatchObject({
+    reason: "integrity",
+  });
+  await expect(
+    reader.open({ ...entry, adapterKey: "fit:9" }),
+  ).rejects.toMatchObject({ reason: "integrity" });
+  await writeFile(path, FIT_EMBEDDED);
+  await expect(reader.open(entry)).rejects.toMatchObject({
+    reason: "integrity",
+  });
+  await reader.close();
+  await reader.close();
 });
 
 it("settles an active image stream when closed", async () => {
-  const reader = new FitArtifactReader(await writeFit("close.itb", LARGE_FIT));
-  try {
-    const stream = await reader.open(await firstEntry(reader));
-    await reader.close();
-    expect(stream.destroyed).toBe(true);
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "unavailable" });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new FitArtifactReader(await writeFit("close.itb", LARGE_FIT)),
+  );
+  const stream = await reader.open(await firstEntry(reader));
+  await reader.close();
+  expect(stream.destroyed).toBe(true);
+  await expect(
+    reader.entries()[Symbol.asyncIterator]().next(),
+  ).rejects.toMatchObject({ reason: "unavailable" });
 });
 
 it("keeps the cancellation reason before admission", async () => {
@@ -607,27 +620,22 @@ it("keeps FIT extraction bound to the admitted descriptor", async (context) => {
 });
 
 it("keeps the cancellation reason after an image stream was opened", async () => {
-  const reader = new FitArtifactReader(await writeFit("stream.itb", LARGE_FIT));
+  const reader = closedAfterTest(
+    new FitArtifactReader(await writeFit("stream.itb", LARGE_FIT)),
+  );
   const controller = new AbortController();
   const reason = { stage: "image consumption" };
-  try {
-    const stream = await reader.open(
-      await firstEntry(reader),
-      controller.signal,
-    );
-    controller.abort(reason);
-    await expect(
-      (async () => {
-        for await (const _chunk of stream) {
-          /* drain */
-        }
-      })(),
-    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-    await reader.close();
-    expect(stream.closed).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const stream = await reader.open(await firstEntry(reader), controller.signal);
+  controller.abort(reason);
+  await expect(
+    (async () => {
+      for await (const _chunk of stream) {
+        /* drain */
+      }
+    })(),
+  ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+  await reader.close();
+  expect(stream.closed).toBe(true);
 });
 
 it.each([null, { stage: "buffered image" }])(
@@ -715,17 +723,12 @@ artifactPreparationRecoveryCases({
   createReader: (path, admitted) => new FitArtifactReader(path, admitted),
 });
 
-/**
- * An image field the structure reader could not decode leaves the inventory
- * unknown, the same way `NtfsMftArtifactReader` reports a recorded limitation.
- */
 it("reports unknown coverage when an image field could not be decoded", async () => {
   const file = fitFixture({
     images: [
       {
         name: "kernel",
         data: FIT_KERNEL,
-        // Three cells is not a 1- or 2-cell address, so `load` stays undecoded.
         properties: {
           description: dtString("Linux kernel"),
           type: dtString("kernel"),
@@ -747,7 +750,6 @@ it("reports unknown coverage when an image field could not be decoded", async ()
   ).toContain("load");
   expect(root).toBeDefined();
   expect(snapshot.coverage).toMatchObject({ status: "unknown" });
-  // The reason travels with the status, so a coverage consumer can name the field.
   expect(
     snapshot.limitations.some(
       (line) => line.includes("kernel") && line.includes("load"),
@@ -756,7 +758,6 @@ it("reports unknown coverage when an image field could not be decoded", async ()
 });
 
 it("charges every image linked to one range against expanded_bytes", async () => {
-  // A kernel and two image-data links declare three copies of its bytes.
   const linked = (name: string) => ({
     name,
     data: Buffer.alloc(0),
@@ -785,19 +786,18 @@ it("charges every image linked to one range against expanded_bytes", async () =>
   } finally {
     await admitted.close();
   }
-  const refused = new FitArtifactReader(path, undefined, "fail", declared - 1);
-  try {
-    await expect(collectEntries(refused)).rejects.toMatchObject({
-      reason: "limit",
-      readerLimit: {
-        parameter: "artifact_limits.expanded_bytes",
-        effective_value: declared - 1,
-        required_value: declared,
-      },
-    });
-  } finally {
-    await refused.close();
-  }
+  const refused = closedAfterTest(
+    new FitArtifactReader(path, undefined, "fail", declared - 1),
+  );
+  await expect(collectEntries(refused)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "capacity",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: declared - 1,
+      required_value: declared,
+    },
+  });
 });
 
 const alignedExternalKernel = fitFixture({
@@ -812,7 +812,6 @@ const legacyExternalDevicetree = fitFixture({
   images: [
     {
       name: "fdt",
-      // A 113-byte blob needs three bytes in mkimage 2023.01.
       data: devicetreeFixture({
         name: "",
         properties: { abcdefgh: cells(0) },
@@ -822,7 +821,6 @@ const legacyExternalDevicetree = fitFixture({
   ],
   mode: "offset",
 });
-// A 108-byte blob distinguishes four- from eight-byte alignment.
 const devicetreeForAlignment = devicetreeFixture({
   name: "",
   properties: { xyz: cells(0) },
@@ -855,7 +853,6 @@ const unaccountedZeroPadding = (name: string, fit: Buffer, length: number) => ({
   complete: false,
 });
 
-/** Only exact mkimage padding of the last external image accounts for trailing bytes. */
 it.each([
   unaccountedZeroPadding("embedded with trailing bytes", FIT_EMBEDDED, 16),
   unaccountedZeroPadding("embedded with short zero bytes", FIT_EMBEDDED, 4),
@@ -943,7 +940,6 @@ it.each([
     });
     if (complete) expect(snapshot.limitations).not.toContain(message);
     else expect(snapshot.limitations).toContain(message);
-    // Image entries stay available either way.
     expect(
       snapshot.occurrences.some((row) =>
         row.logical_path.startsWith("images/"),
@@ -951,3 +947,272 @@ it.each([
     ).toBe(true);
   },
 );
+
+it.each([
+  ["zero", Buffer.alloc(64), null],
+  [
+    "nonzero",
+    Buffer.concat([Buffer.alloc(8), Buffer.from("HIDDEN"), Buffer.alloc(50)]),
+    { count: 6, first: 8 },
+  ],
+  [
+    "uncleared mkimage alignment",
+    Buffer.from([0x61, 0x74, 0]),
+    { count: 2, first: 0 },
+  ],
+] as const)(
+  "accounts for %s free space inside the FIT devicetree",
+  async (_name, slack, expected) => {
+    const start = FIT_EMBEDDED.length;
+    const fit = withTotalsize(
+      Buffer.concat([FIT_EMBEDDED, slack]),
+      start + slack.length,
+    );
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeFit("slack.itb", fit),
+    );
+    expect(snapshot.coverage).toMatchObject({
+      status: expected === null ? "complete" : "unknown",
+    });
+    const reported = snapshot.limitations.filter((text) =>
+      text.includes("no FDT block"),
+    );
+    expect(reported).toEqual(
+      expected === null
+        ? []
+        : [
+            `${String(expected.count)} nonzero bytes inside the FDT totalsize belong to no FDT block and were not decoded. The first is at file offset ${String(start + expected.first)}.`,
+          ],
+    );
+    expect(
+      snapshot.occurrences.some((row) =>
+        row.logical_path.startsWith("images/"),
+      ),
+    ).toBe(true);
+  },
+);
+
+const GAP_DATA = Buffer.from("FIT-INTERIOR-GAP-PROBE", "latin1");
+
+const positionedKernel = (
+  gap: number,
+  fill = 0,
+): { file: Buffer; store: number } => {
+  const build = (position: number) =>
+    fitFixture({
+      images: [
+        {
+          name: "kernel",
+          data: GAP_DATA,
+          properties: {
+            "data-position": cells(position),
+            "data-size": cells(GAP_DATA.length),
+          },
+        },
+      ],
+      mode: "position",
+    });
+  const store = Math.ceil(build(0).readUInt32BE(4) / 4) * 4;
+  const position = store + gap;
+  const placed = build(position);
+  const file = Buffer.alloc(position + GAP_DATA.length, fill);
+  placed.copy(file, 0, 0, store);
+  GAP_DATA.copy(file, position);
+  return { file, store };
+};
+
+it("reports a non-zero interior gap before the image data as unknown coverage", async () => {
+  const gap = 4096;
+  const { file, store } = positionedKernel(gap, 0x5a);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit("interior-gap.itb", file),
+  );
+  const start = file.readUInt32BE(4);
+  const message = `${String(store + gap - start)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(start)}, were not exposed as entries.`;
+  expect(snapshot.coverage).toMatchObject({ status: "unknown" });
+  expect(snapshot.limitations).toContain(message);
+  const kernel = snapshot.occurrences.find(
+    (row) => row.logical_path === "images/kernel.bin",
+  );
+  const offset = kernel?.source_location?.offset ?? -1;
+  expect(kernel).toMatchObject({
+    declared_size: GAP_DATA.length,
+    source_location: { offset: store + gap },
+  });
+  expect(file.subarray(offset, offset + GAP_DATA.length).equals(GAP_DATA)).toBe(
+    true,
+  );
+});
+
+it.each([
+  ["flush image data", 0],
+  ["the zero fill mkimage -p leaves before the image data", 4096],
+])("keeps a position-mode FIT with %s complete", async (_name, gap) => {
+  const { file } = positionedKernel(gap);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit("position.itb", file),
+  );
+  expect(snapshot.coverage).toMatchObject({ status: "complete" });
+  expect(
+    snapshot.limitations.some((line) =>
+      line.includes("between the FIT devicetree and its external image data"),
+    ),
+  ).toBe(false);
+});
+
+it.each([0, 1])(
+  "checks devicetree alignment bytes before the first external image (value %s)",
+  async (value) => {
+    const { file, store } = positionedKernel(16);
+    const start = store + 1;
+    const bytes = withTotalsize(file, start);
+    bytes[start] = value;
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeFit("devicetree-alignment.itb", bytes),
+    );
+    expect(snapshot.coverage).toMatchObject({
+      status: value === 0 ? "complete" : "unknown",
+    });
+    if (value !== 0)
+      expect(snapshot.limitations).toContain(
+        `15 byte(s) between the FIT devicetree and its external image data, starting at offset ${String(start)}, were not exposed as entries.`,
+      );
+  },
+);
+
+it("keeps FIT coverage unknown when a zero-fill check stops at early EOF", async () => {
+  const { file } = positionedKernel(16);
+  const start = file.readUInt32BE(4);
+  const path = await writeFit("short-gap-read.itb", file);
+  const descriptor = await openRegularFile(path, { symlinks: "reject" });
+  const reader = new FitArtifactReader(path, descriptor);
+  const read = descriptor.handle.read.bind(descriptor.handle);
+  let observedGapRead = false;
+  vi.spyOn(descriptor.handle, "read").mockImplementation(
+    async (...args: unknown[]) => {
+      if (args[3] === BigInt(start)) {
+        observedGapRead = true;
+        return { bytesRead: 0, buffer: Buffer.alloc(0) };
+      }
+      return Reflect.apply(read, descriptor.handle, args);
+    },
+  );
+  try {
+    const result = await collectEntriesWithCoverage(reader);
+    expect(observedGapRead).toBe(true);
+    expect(result.entries).toHaveLength(1);
+    expect(result.coverage).toContainEqual(
+      expect.objectContaining({
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          expect.stringContaining(`starting at offset ${String(start)}`),
+        ]),
+      }),
+    );
+  } finally {
+    await reader.close();
+    await descriptor.handle.close();
+  }
+});
+
+it("reports a gap between two external images as unknown coverage", async () => {
+  const first = Buffer.from("first image payload", "latin1");
+  const second = Buffer.from("second image payload", "latin1");
+  const build = (positions: [number, number]) =>
+    fitFixture({
+      images: [
+        {
+          name: "first",
+          data: first,
+          properties: {
+            "data-position": cells(positions[0] ?? 0),
+            "data-size": cells(first.length),
+          },
+        },
+        {
+          name: "second",
+          data: second,
+          properties: {
+            "data-position": cells(positions[1] ?? 0),
+            "data-size": cells(second.length),
+          },
+        },
+      ],
+      mode: "position",
+    });
+  const store = Math.ceil(build([0, 0]).readUInt32BE(4) / 4) * 4;
+  const positions: [number, number] = [store, store + first.length + 64];
+  const placed = build(positions);
+  const file = Buffer.alloc((positions[1] ?? 0) + second.length);
+  placed.copy(file, 0, 0, store);
+  first.copy(file, positions[0] ?? 0);
+  second.copy(file, positions[1] ?? 0);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit("between-images-gap.itb", file),
+  );
+  const message = `64 byte(s) between the FIT devicetree and its external image data, starting at offset ${String(store + first.length)}, were not exposed as entries.`;
+  expect(snapshot.coverage).toMatchObject({ status: "unknown" });
+  expect(snapshot.limitations).toContain(message);
+  const paths = snapshot.occurrences.map((row) => row.logical_path);
+  expect(paths).toContain("images/first.bin");
+  expect(paths).toContain("images/second.bin");
+});
+
+const alignedImagePair = (padding: number) => {
+  const first = Buffer.from("first image payload", "latin1");
+  const second = Buffer.from("second image payload", "latin1");
+  const build = (positions: [number, number]) =>
+    fitFixture({
+      images: [
+        {
+          name: "first",
+          data: first,
+          properties: {
+            "data-position": cells(positions[0]),
+            "data-size": cells(first.length),
+          },
+        },
+        {
+          name: "second",
+          data: second,
+          properties: {
+            "data-position": cells(positions[1]),
+            "data-size": cells(second.length),
+          },
+        },
+      ],
+      mode: "position",
+    });
+  const store = Math.ceil(build([0, 0]).readUInt32BE(4) / 4) * 4;
+  const aligned = Math.ceil((store + first.length) / 4) * 4;
+  const placed = build([store, aligned]);
+  const file = Buffer.alloc(aligned + second.length, padding);
+  placed.copy(file, 0, 0, store);
+  first.copy(file, store);
+  second.copy(file, aligned);
+  return {
+    file,
+    padStart: store + first.length,
+    padBytes: aligned - store - first.length,
+  };
+};
+
+it("keeps mkimage's zero alignment padding between external images complete", async () => {
+  const { file, padBytes } = alignedImagePair(0);
+  expect(padBytes).toBe(1);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit("aligned-pair.itb", file),
+  );
+  expect(snapshot.coverage).toMatchObject({ status: "complete" });
+});
+
+it("reports non-zero bytes in the alignment padding between external images", async () => {
+  const { file, padStart, padBytes } = alignedImagePair(0x5a);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit("dirty-pair.itb", file),
+  );
+  expect(snapshot.coverage).toMatchObject({ status: "unknown" });
+  expect(snapshot.limitations).toContain(
+    `${String(padBytes)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(padStart)}, were not exposed as entries.`,
+  );
+});

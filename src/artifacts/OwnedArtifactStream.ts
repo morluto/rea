@@ -1,3 +1,5 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
+import { addAbortListener } from "node:events";
 import { pipeline, Readable, Transform } from "node:stream";
 
 import {
@@ -15,14 +17,13 @@ export interface ArtifactMemberLifecycle {
   verify(check: (signal: AbortSignal) => Promise<unknown>): Promise<void>;
 }
 
-/** Close and caller cancellation share one ordering for a reader's member streams. */
 export class ArtifactStreamLifecycle {
   readonly #shutdown = new AbortController();
 
   constructor(private readonly label: string) {}
 
   get closed(): boolean {
-    return this.#shutdown.signal.aborted;
+    return isAborted(this.#shutdown.signal);
   }
 
   close(): void {
@@ -59,21 +60,14 @@ export class ArtifactStreamLifecycle {
             throw cancellationFailure(READER_CLOSED);
           throw cause;
         }
-        if (signal.aborted) throw cancellationFailure(signal.reason);
+        if (isAborted(signal)) throw cancellationFailure(signal.reason);
       },
     };
   }
 }
 
-/** Whether a decoded member's producer is between reads, reading, or failed. */
 export type DecodedMemberReadState = "idle" | "pending" | "failed";
 
-/**
- * Serve a member whose bytes are produced by decoding. A pending read or
- * decode owns its own cancellation failure; once the producer is idle (such
- * as paused on backpressure), caller cancellation destroys the source at once
- * so pipeline and reader.close() retire promptly.
- */
 export const decodedArtifactMemberSource = (
   { signal, cancellationFailure }: ArtifactMemberLifecycle,
   produce: (
@@ -91,13 +85,12 @@ export const decodedArtifactMemberSource = (
     if (readState === "idle" && !source.destroyed)
       source.destroy(cancellationFailure(signal.reason));
   };
-  signal.addEventListener("abort", onAbort, { once: true });
-  source.once("close", () => signal.removeEventListener("abort", onAbort));
-  if (signal.aborted) onAbort();
+  const listener = addAbortListener(signal, onAbort);
+  source.once("close", () => listener[Symbol.dispose]());
+  if (isAborted(signal)) onAbort();
   return source;
 };
 
-/** Verify the member's byte count and source before stream completion. */
 export const checkedArtifactMemberStream = (
   entry: ArtifactEntry,
   label: string,
@@ -128,9 +121,8 @@ export const checkedArtifactMemberStream = (
   });
 };
 
-/** Keep the carrier and buffered output owned through production and retirement. */
 export const ownArtifactStream = (
-  source: Readable,
+  source: Readable | undefined,
   output: Transform,
   {
     scope,
@@ -156,15 +148,12 @@ export const ownArtifactStream = (
   }
   let producerComplete = false;
   let sourceRetired = false;
-  const upstream: Readable = decode ?? source;
+  const upstream = decode ?? source;
   const cancelRetiredSourceDecode = (): boolean => {
-    // Once the source retires its abort listener is gone, while a decoder
-    // paused by a slow consumer can still hold undelivered output. It has
-    // not ended, so the output's final validation has not started.
     if (
       decode === undefined ||
       !sourceRetired ||
-      signal?.aborted !== true ||
+      !isAborted(signal) ||
       decode.destroyed ||
       decode.readableEnded
     )
@@ -174,52 +163,55 @@ export const ownArtifactStream = (
   };
   const canRetireOnAbort = (): boolean =>
     producerComplete ||
-    (upstream.readableEnded && !upstream.errored && output.writableLength > 0);
+    (upstream?.readableEnded === true &&
+      !upstream.errored &&
+      output.writableLength > 0);
   const onAbort = (): void => {
     if (cancelRetiredSourceDecode()) return;
-    // Active I/O and validation own failure precedence; cancellation also
-    // retires buffered output after production completes or when upstream
-    // has ended and output is stalled on readable backpressure before flush.
     if (!canRetireOnAbort() || output.destroyed) return;
     output.destroy(cancellationFailure(signal?.reason));
   };
   const onUpstreamEnd = (): void => {
-    if (signal?.aborted) onAbort();
+    if (isAborted(signal)) onAbort();
   };
   const retired = new Promise<void>((resolve) => {
     output.once("close", () => {
       streams?.delete(output);
       if (decode !== undefined) streams?.delete(decode);
-      signal?.removeEventListener("abort", onAbort);
-      upstream.removeListener("end", onUpstreamEnd);
+      listener?.[Symbol.dispose]();
+      upstream?.removeListener("end", onUpstreamEnd);
       resolve();
     });
   });
   if (decode !== undefined)
-    source.once("close", () => {
+    source?.once("close", () => {
       sourceRetired = true;
       cancelRetiredSourceDecode();
     });
-  signal?.addEventListener("abort", onAbort, { once: true });
-  upstream.once("end", onUpstreamEnd);
-  if (signal?.aborted) onAbort();
+  const listener =
+    signal === undefined ? undefined : addAbortListener(signal, onAbort);
+  upstream?.once("end", onUpstreamEnd);
+  if (isAborted(signal)) onAbort();
   output.once("finish", () => {
-    // A successful writable finish follows the transform's final validation.
-    // Pipeline retirement may follow later while readable bytes remain buffered.
     producerComplete = true;
-    if (signal?.aborted) onAbort();
+    if (isAborted(signal)) onAbort();
   });
   void scope
     .run(async () => {
       await Promise.all([
         new Promise<void>((resolve) => {
-          const onPipeline = (): void => {
+          const done = (): void => {
             producerComplete = true;
-            if (signal?.aborted) onAbort();
+            if (isAborted(signal)) onAbort();
             resolve();
           };
-          if (decode === undefined) pipeline(source, output, onPipeline);
-          else pipeline(source, decode, output, onPipeline);
+          if (source === undefined)
+            process.nextTick(() => {
+              if (output.destroyed) resolve();
+              else output.end(() => resolve());
+            });
+          else if (decode === undefined) pipeline(source, output, done);
+          else pipeline(source, decode, output, done);
         }),
         retired,
       ]);

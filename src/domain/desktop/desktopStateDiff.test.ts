@@ -115,7 +115,6 @@ describe("diffDesktopStates", () => {
   });
 
   it("counts paths whose parent a walk did not list as unconfirmed, not created or deleted", () => {
-    // /h/e could not be listed before and /h/d could not be listed after.
     const { differences, unconfirmed } = diffDesktopStates(
       walk(
         [
@@ -146,5 +145,14 @@ describe("isWithinAny", () => {
     expect(isWithinAny("/h/.config/app", ["/h/.config/app"])).toBe(true);
     expect(isWithinAny("/h/.config/app/x", ["/h/.config/app"])).toBe(true);
     expect(isWithinAny("/h/.config/apple", ["/h/.config/app"])).toBe(false);
+  });
+});
+
+it("stops at uncovered relative paths without inventing one-letter ancestors", () => {
+  const before = { ...walk([["old", file()]]), roots: new Set(["n"]) };
+  const after = walk([["new/item", file()]]);
+  expect(diffDesktopStates(before, after)).toEqual({
+    differences: [],
+    unconfirmed: 2,
   });
 });

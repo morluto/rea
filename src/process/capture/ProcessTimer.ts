@@ -1,10 +1,8 @@
 import { MAX_NODE_TIMER_DELAY_MS } from "../../domain/analysisResourceLimits.js";
-/** A timer owned by one process capture or replay endpoint. */
 export interface ProcessTimer {
   cancel(): void;
 }
 
-/** Injectable timer primitive for deterministic long-delay tests. */
 export type ProcessTimerScheduler = (
   callback: () => void,
   delayMs: number,
@@ -15,7 +13,6 @@ const systemTimerScheduler: ProcessTimerScheduler = (callback, delayMs) => {
   return { cancel: () => clearTimeout(timer) };
 };
 
-/** Schedule a delay using consecutive Node timers without shortening long waits. */
 export const scheduleProcessDelay = (
   delayMs: number,
   callback: () => void,
@@ -47,7 +44,6 @@ export const scheduleProcessDelay = (
   };
 };
 
-/** Create an owned interval that shares process-capture cancellation handling. */
 export const scheduleProcessInterval = (
   callback: () => void,
   intervalMs: number,

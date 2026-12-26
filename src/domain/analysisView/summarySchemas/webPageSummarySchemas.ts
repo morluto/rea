@@ -12,7 +12,6 @@ import {
   webPageViewRequestSchema,
 } from "../webPageView.js";
 
-/** Counts and small context of one retained inspect_web_page capture. */
 export const webPageSummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   artifact: artifactSchema.nullable(),
@@ -21,7 +20,6 @@ export const webPageSummaryViewResultSchema = z.strictObject({
   summary: webPageSummarySchema,
 });
 
-/** One page of a retained capture's DOM, accessibility, console, network, script or resource rows. */
 export const webPagePageViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
   artifact: artifactSchema.nullable(),

@@ -229,7 +229,6 @@ it("keeps empty filters, past-end pages, and byte-sources behavior intact", () =
     },
   });
 
-  // Verify byte-sources keeps its dedicated byte_limited page contract unchanged
   const byteSources = projectAnalysisView(parent, {
     kind: "function-matches",
     collection: "byte-sources",
