@@ -1,4 +1,5 @@
 import { throwIfCancelled } from "../domain/throwIfCancelled.js";
+import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { trimTrailing } from "../kernel/trimEdges.js";
 import { matchesMagic } from "../domain/binaryContainer.js";
@@ -29,8 +30,15 @@ import {
   tarStoredDataBytes,
   walkPaxRecords,
 } from "../domain/tarFormat.js";
-import { constants, gunzipSync, zstdDecompressSync } from "node:zlib";
+import { constants, zstdDecompressSync } from "node:zlib";
 
+import { inflateGzipMembers } from "../domain/compression/gzipMember.js";
+import {
+  isZstandardTruncationReason,
+  ZSTANDARD_WINDOW_LOG_MAX,
+  zstandardDecodedLength,
+} from "../domain/compression/zstandardExactFrame.js";
+import { zstandardFrameKind } from "../domain/compression/zstandardFrameWire.js";
 import { isGzip } from "../domain/desktop/gzipDocument.js";
 import { deb822Paragraphs } from "../domain/desktop/aptRepositories.js";
 import {
@@ -70,10 +78,8 @@ const memberNameTooLong = (length: number): DebPackageAllowanceFailure =>
     `ar member name of ${String(length)} bytes exceeds the ${String(MAX_AR_MEMBER_NAME_BYTES)}-byte name limit.`,
   );
 
-const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 const BZ2_MAGIC = Buffer.from("BZh", "ascii");
-const ZSTD_WINDOW_LOG_MAX = 27;
-const ZSTD_WINDOW_MAX_BYTES = 2 ** ZSTD_WINDOW_LOG_MAX;
+const ZSTD_WINDOW_MAX_BYTES = 2 ** ZSTANDARD_WINDOW_LOG_MAX;
 
 export const DEB_PACKAGE_LIMITATIONS = {
   readOnly:
@@ -387,8 +393,10 @@ const parseTar = (
   while (offset + TAR_BLOCK_BYTES <= bytes.length) {
     const header = bytes.subarray(offset, offset + TAR_BLOCK_BYTES);
     if (isZeroBlock(header)) {
-      for (const byte of bytes.subarray(offset + TAR_BLOCK_BYTES))
-        if (byte !== 0) result.trailingNonZeroBytes += 1;
+      result.trailingNonZeroBytes = nonZeroBytesFrom(
+        bytes,
+        offset + TAR_BLOCK_BYTES,
+      );
       return finish();
     }
     if (!tarHeaderChecksumMatches(header))
@@ -660,17 +668,43 @@ const detectCompression = (
   const fromName = debArchiveCompressionFromName(name);
   if (fromName !== "unknown" && fromName !== "none") return fromName;
   if (isGzip(bytes)) return "gzip";
-  if (matchesMagic(bytes, ZSTD_MAGIC)) return "zstd";
+  if (zstandardFrameKind(bytes, 0) === "zstd") return "zstd";
   if (hasXzMagic(bytes)) return "xz";
   if (matchesMagic(bytes, BZ2_MAGIC)) return "bzip2";
   return fromName === "none" ? "none" : "unknown";
 };
 
+const nonZeroBytesFrom = (bytes: Uint8Array, start: number): number => {
+  let count = 0;
+  for (const byte of bytes.subarray(start)) if (byte !== 0) count += 1;
+  return count;
+};
+
+interface ExpandedArchive {
+  readonly bytes: Uint8Array;
+  readonly trailingNonZeroBytes: number;
+}
+
+const unreadableStream = (
+  name: string,
+  format: "xz" | "gzip" | "Zstandard",
+  truncated: boolean,
+  cause?: unknown,
+) =>
+  new DebPackageFormatFailure(
+    truncated ? "truncated" : "malformed",
+    truncated
+      ? `${name} is a truncated ${format} stream.`
+      : `${name} is not a readable ${format} stream.`,
+    undefined,
+    cause === undefined ? undefined : { cause },
+  );
+
 const expandArchive = async (
   member: ParsedArMember,
   limit: number,
   signal: AbortSignal | undefined,
-): Promise<Uint8Array> => {
+): Promise<ExpandedArchive> => {
   throwIfCancelled(OPERATION, signal);
   const compression = detectCompression(member.name, member.bytes);
   const resource =
@@ -701,28 +735,41 @@ const expandArchive = async (
           "unsupported",
           `${member.name} is xz-compressed; the xz decoder is unavailable on this platform.`,
         );
-      throw new DebPackageFormatFailure(
-        decoded.error.kind,
-        decoded.error.kind === "truncated"
-          ? `${member.name} is a truncated xz stream.`
-          : `${member.name} is not a readable xz stream.`,
-        undefined,
-        decoded.error.kind === "malformed"
-          ? { cause: decoded.error.cause }
-          : undefined,
+      throw unreadableStream(
+        member.name,
+        "xz",
+        decoded.error.kind === "truncated",
+        decoded.error.kind === "malformed" ? decoded.error.cause : undefined,
       );
     }
-    return decoded.value;
+    return { bytes: decoded.value, trailingNonZeroBytes: 0 };
   }
-  if (compression === "gzip" || compression === "zstd") {
-    const format = compression === "gzip" ? "gzip" : "Zstandard";
+  const expanded = (bytes: Buffer, end: number): ExpandedArchive => ({
+    bytes,
+    trailingNonZeroBytes: nonZeroBytesFrom(member.bytes, end),
+  });
+  if (compression === "gzip") {
+    const inflated = inflateGzipMembers(member.bytes, limit);
+    if (!inflated.ok) {
+      if (inflated.error === "too_large") throw oversize(true);
+      throw unreadableStream(
+        member.name,
+        "gzip",
+        inflated.error === "truncated",
+      );
+    }
+    return expanded(inflated.value.output, inflated.value.end);
+  }
+  if (compression === "zstd") {
+    let decoded: ReturnType<typeof nodeCodecResult>;
     try {
-      return compression === "gzip"
-        ? gunzipSync(member.bytes, { maxOutputLength: limit })
-        : zstdDecompressSync(member.bytes, {
-            maxOutputLength: Math.max(1, limit),
-            params: { [constants.ZSTD_d_windowLogMax]: ZSTD_WINDOW_LOG_MAX },
-          });
+      decoded = nodeCodecResult(
+        zstdDecompressSync(member.bytes, {
+          info: true,
+          maxOutputLength: Math.max(1, limit),
+          params: { [constants.ZSTD_d_windowLogMax]: ZSTANDARD_WINDOW_LOG_MAX },
+        }),
+      );
     } catch (cause: unknown) {
       const code = reportedSystemCode(cause);
       if (code === "ERR_BUFFER_TOO_LARGE") throw oversize(true);
@@ -734,19 +781,24 @@ const expandArchive = async (
           undefined,
           { cause },
         );
-      const truncated = code === "Z_BUF_ERROR";
-      throw new DebPackageFormatFailure(
-        truncated ? "truncated" : "malformed",
-        truncated
-          ? `${member.name} is a truncated ${format} stream.`
-          : `${member.name} is not a readable ${format} stream.`,
-        undefined,
-        { cause },
+      throw unreadableStream(
+        member.name,
+        "Zstandard",
+        code === "Z_BUF_ERROR",
+        cause,
       );
     }
+    const end = zstandardDecodedLength(member.bytes, decoded.consumedBytes);
+    if (!end.ok)
+      throw unreadableStream(
+        member.name,
+        "Zstandard",
+        isZstandardTruncationReason(end.error.reason),
+      );
+    return expanded(decoded.buffer, end.value);
   }
   if (member.bytes.length > limit) throw oversize(false);
-  return member.bytes;
+  return { bytes: member.bytes, trailingNonZeroBytes: 0 };
 };
 
 const countNonEmptyLines = (text: string): number => {
@@ -1130,6 +1182,17 @@ export const parseDebPackage = async (
     };
   };
   if (parsedAr.error !== undefined) attachPartial(parsedAr.error, report());
+  let bytesAfterStreams = false;
+  const noteBytesAfterStream = (
+    { trailingNonZeroBytes }: ExpandedArchive,
+    memberName: string,
+  ): void => {
+    if (trailingNonZeroBytes === 0) return;
+    bytesAfterStreams = true;
+    limitations.push(
+      `${String(trailingNonZeroBytes)} non-zero byte(s) follow the compressed stream in ${memberName}; they were not inventoried.`,
+    );
+  };
   const noteTrailingBytes = (tar: TarParse, memberName: string): void => {
     if (tar.trailingNonZeroBytes > 0)
       limitations.push(
@@ -1143,10 +1206,11 @@ export const parseDebPackage = async (
         input.max_control_bytes,
         signal,
       );
-      examined_control_bytes = expanded.length;
+      noteBytesAfterStream(expanded, controlMember.name);
+      examined_control_bytes = expanded.bytes.length;
       const controlFiles = new Map<string, Uint8Array>();
       controlTar = parseTar(
-        expanded,
+        expanded.bytes,
         input.max_control_entries,
         controlMember.name,
         { resource: "max_control_bytes", maximum: input.max_control_bytes },
@@ -1169,11 +1233,17 @@ export const parseDebPackage = async (
         input.max_data_bytes,
         signal,
       );
-      examined_data_bytes = expanded.length;
-      dataTar = parseTar(expanded, input.max_data_entries, dataMember.name, {
-        resource: "max_data_bytes",
-        maximum: input.max_data_bytes,
-      });
+      noteBytesAfterStream(expanded, dataMember.name);
+      examined_data_bytes = expanded.bytes.length;
+      dataTar = parseTar(
+        expanded.bytes,
+        input.max_data_entries,
+        dataMember.name,
+        {
+          resource: "max_data_bytes",
+          maximum: input.max_data_bytes,
+        },
+      );
       noteTrailingBytes(dataTar, dataMember.name);
       if (dataTar.error !== undefined) attachPartial(dataTar.error, report());
     }
@@ -1261,6 +1331,7 @@ export const parseDebPackage = async (
     format_version !== null &&
     controlFilePresent &&
     dataMember !== undefined &&
+    !bytesAfterStreams &&
     (controlTar?.trailingNonZeroBytes ?? 0) === 0 &&
     (dataTar?.trailingNonZeroBytes ?? 0) === 0
       ? "complete"

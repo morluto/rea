@@ -242,6 +242,14 @@ The reader handles timeline commands, literal and constant pool pushes,
 variables, member access, common expressions and trace calls. It can also
 recover named functions with parameters, returns, forward conditionals,
 two-way branches and loops whose back edge reaches the start of the condition.
+If two forward branches each leave a single value at the same join,
+REA can show a conditional expression such as `return (ready ? 1 : 0);`.
+Only the selected arm runs. Both arms must stay free of statements and
+leave earlier operands intact. Nested choices follow the same rules.
+A call such as `ready ? yes() : no()` can stand on its own when both
+arms are calls or deletions. If either arm can select a timeline object,
+a computed property read must still avoid generated register names.
+
 A named function appears as an assignment where the action list defines
 it. An anonymous function stays in the expression that uses it. For
 example, a prototype assignment can appear as
@@ -260,12 +268,41 @@ the receiver itself as the constructor. For example, `new (view)();`
 constructs `view` directly. The string `"undefined"` names a property,
 so that call appears as `new (view)["undefined"]();`.
 
-Array and object initializers use the same argument order. For example,
+For arrays, REA prints the first value popped first. For example,
 pushing `30`, `20`, `10` and the count `3` before `InitArray` produces
 `[10, 20, 30]`. Literal collections can be nested. Object keys must be
 distinct string literals. Movies before version 7 compare keys without
 regard to case. A `__proto__` key or an element with a deferred read stops
 reconstruction.
+
+When a function builds an array from calls, REA saves each result in
+the order the calls run. For example, if the movie calls `right()` and
+then `left()`, the array holds the result of `left()` first.
+
+```actionscript
+var element2 = right();
+var element1 = left();
+trace([element1, element2]);
+```
+
+This requires a straight-line expression. REA stops if a temporary
+would hide another name or a call would move ahead of a pending read.
+It leaves calls inside object literals and argument lists unsupported.
+
+If the compiler has already saved the results in function registers,
+the array can read those slots directly. Repeated slots keep their
+positions. The reader stops when one array mixes register reads with
+new calls, or when a surrounding expression requires a constant.
+
+MTASC pushes object properties in source order. REA keeps that order so
+recompiling the listing with MTASC preserves the order in which a
+`for…in` loop visits the keys.
+
+MTASC rejects quoted keys in an object initializer. REA prints keys
+that MTASC accepts as property names without quotes, as in
+`{ get: 1, set: 2 }`. A key with a space or a keyword such as `class`
+stays quoted. To compile that case, assign the property separately
+with brackets, as in `colors["light blue"] = 15;`.
 
 From SWF 5 onward, a local declaration can appear with or without a value.
 `ActionDefineLocal2` produces `var temp;`. A later assignment stays on its
@@ -295,10 +332,19 @@ that writes back to the same register can appear as `register2++` or `register2-
 
 In a function, MTASC can enumerate an object with `ActionEnumerate2`.
 REA shows `for (var k in v)` when the loop saves each key in register
-zero, tests it against `null` and declares the local variable before the
-body. The back edge and any `continue` must return to the same key test.
-Nested loops keep their own key tests. If the temporary register is
-already in use, the listing stays unsupported.
+zero, tests it against `null` and declares a local key. If the loop
+copies the key to another register, REA can show `for (var register2 in v)`
+or reuse an existing name. The loop might run zero times, so a new key
+register alone cannot justify a read after the loop.
+
+The back edge and any `continue` must return to the same key test.
+A `break` must jump to a cleanup loop that discards the remaining keys
+through the final `null`. Nested loops keep their own key tests and
+cleanup. If a function starts a key loop immediately after a switch
+that saved its selector in register zero, the key test overwrites the
+selector, even for an empty object. REA requires a fresh store before
+reading that register again. Other uses of a live temporary register
+at the start of the loop remain unsupported.
 
 Other supported loops appear as `while`. The original source may have
 used another loop construct. A standalone increment or decrement
@@ -335,6 +381,13 @@ to slot 0 is local. A zero in the parameter table still means the argument
 has no assigned register. REA skips the listing if a generated name
 would hide a parameter. In SWF 6, this includes names that differ
 only by case, such as `Register2` and `register2`.
+
+If the active constant pool already contains `register2`, REA names
+the new function register `register2_`. This keeps a loop key called
+`register2` separate from a counter in slot 2. The name stays with the
+register if the pool changes. If a parameter or variable also uses the
+alternate name, reconstruction stops.
+
 A store leaves the saved value on the stack.
 A following read can use that name without repeating the expression.
 For stores inside a loop test, the listing puts the writes and an explicit
@@ -708,11 +761,17 @@ A test can start with debug records. A `continue` still targets the
 original start of the test, before those records.
 
 Apache Royale can place strict comparisons after the case bodies.
-REA follows a table that tests one register against distinct signed
-byte values in case order and ends with a jump to the default label.
-Each case must reach the next label or break to the same exit. The
-last case must skip the comparisons. For example, cases 10 and 80
-can share an exit without a dense table between them.
+REA follows a table that tests one register against distinct numbers
+or strings in case order. Numeric labels can be signed bytes, signed
+shorts, integers, unsigned integers or finite doubles. Two encodings
+of the same number count as a duplicate label.
+The table can jump to a default label
+or fall through to the shared exit. Without a default, the last case
+must jump directly over the table to that exit. Strict comparisons
+keep the number 10 separate from the string `"10"`. REA reads at most
+4,096 case values per table. Each case must reach the next label or
+break to the same exit. Adjacent labels such as `case 50` and `case 60`
+can share a body.
 
 For sparse case values, Haxe can emit a chain of comparisons instead
 of a switch table. A matching arm can leave the loop or continue to
@@ -835,8 +894,11 @@ return. A type or register number inside an initializer cannot introduce
 a branch. A missing or repeated catch initializer keeps the method opaque. Both
 paths can refer to the remaining locals in their original order. For example, `var local4 = null;`
 before `try` and `local4 = caught3;` inside `catch` name the same register.
-The reader accepts signed bytes, booleans, `NaN` and null initializers
-with a matching conversion. A local can also start with a public property
+The reader accepts signed bytes and shorts, booleans, `NaN` and null
+initializers with a matching conversion. For example, Apache Royale can
+encode `-32768` as a five-byte `pushshort` operand. REA reads both that
+sign-extended form and the shorter encoding in expressions, closures and
+catch initializers. A local can also start with a public property
 read followed by a coercion, or an integer calculation on a known register
 and a signed byte. The calculation must use `add_i`, `subtract_i` or
 `multiply_i` followed by conversion to `int`. The listing keeps these
@@ -893,6 +955,12 @@ A string conversion prints as `String(value)`. An object conversion prints
 as `AVM2.convert_o(value)`. It throws for `null` or `undefined` and leaves
 other values unchanged.
 
+In an XML literal, `AVM2.esc_xelem(value)` escapes element content and
+`AVM2.esc_xattr(value)` escapes an attribute value. Before an XML filter,
+`AVM2.checkfilter(rows)` keeps the input if it is an `XML` or `XMLList`
+and throws a `TypeError` otherwise. These helpers describe the bytecode.
+REA does not evaluate the XML or run the filter.
+
 A coercion to a string or object maps both `null` and `undefined` to `null`.
 The listing keeps
 `AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that
@@ -934,6 +1002,24 @@ inside the enclosing arm. The final cases of two nested switches can
 resume at the same instruction when earlier cases in both switches jump
 to it. More than 32 nested switches returns `limited`.
 
+A switch table can appear inside an `if` branch or a comparison in a
+sparse switch. Its labels must stay inside that branch. Haxe can leave
+two jumps in the bytecode. One follows a return in an earlier case.
+The other skips the `else` branch. When the first targets the second
+and the last case ends there, REA keeps the `else` outside the switch.
+
+If the switch and the branch end at the same instruction, the listing
+closes the switch first and shows the shared code once. That includes a
+shared final `returnvoid`. If every case returns or throws, the listing
+resumes at the branch end only if the last case ends there. A jump left
+after a return can confirm that boundary but cannot set it.
+A condition inside a case can also guard a second switch. Its last
+label and exit must fit inside the condition. The outer case can then
+continue with statements that run whether the condition holds or not.
+When the last case ends in another condition, REA can close both
+conditions at one instruction if an earlier jump after a return points
+there too. A jump after a return alone does not establish the exit.
+
 A loop body can end in a switch. When the cases jump to the loop test,
 `break` ends the switch. A `continue` before the switch skips all the cases.
 Every label must precede the test and the switch must close by that point.
@@ -964,6 +1050,19 @@ Reconstruction never executes a script.
 
 ### Extract embedded images
 
+Early movies can share one set of JPEG tables. For
+[`DefineBits`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=139),
+REA joins each image to the movie's single `JPEGTables` record.
+`conversion: "jpeg"` identifies the assembled file. It has no physical
+`source_location`. The normalized offset points to the image's start
+marker in the movie. The media allowance counts the full size of every
+assembled JPEG, including the reused tables. Missing, duplicate or
+invalid tables leave the image tag payload in `.bin`. Every 8-bit or 16-bit
+[quantization value](https://www.w3.org/Graphics/JPEG/itu-t81.pdf#page=44)
+must be nonzero. A
+[Huffman table](https://www.w3.org/Graphics/JPEG/itu-t81.pdf#page=54)
+must leave the all-ones code unused at every length.
+
 Each top-level [`DefineBitsJPEG2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=140)
 tag gets an occurrence such as `images/1.jpeg` in definition order.
 SWF 8 and later can also carry PNG or GIF89a data here. Select the
@@ -972,9 +1071,24 @@ REA checks the image header, dimensions and end marker without decoding
 the pixels. This does not establish that every scan or frame is intact.
 
 For `conversion: "embedded"`, the payload starts at the image signature.
-A pre-SWF 8 JPEG can have a stray end and start marker pair before the
-real start. REA skips that pair. Only an uncompressed movie can report
-a direct `source_location`. An unrecognized format or invalid header
+A JPEG can have a stray end and start marker pair before the real start.
+REA skips that pair. The pair can also sit inside the JPEG, between its
+tables and its frame header, where most image viewers stop reading. REA
+leaves those four bytes out of the saved image, records their position in
+`normalized_removed_markers_offset` and reports no `source_location`. The
+assembled JPEG counts toward the shared media allowance before any opacity
+mask. If it does not fit, the whole tag payload stays in a `.bin` file with
+`conversion: "limited"` and `conversion_limits`. Skipping a leading pair
+alone needs no copy. An uncompressed movie can still report a direct
+`source_location` for those bytes.
+
+The minimum movie versions are SWF 2 for `DefineBitsJPEG2`, SWF 3 for
+`DefineBitsJPEG3` and SWF 10 for `DefineBitsJPEG4`. In an older movie,
+a complete image tag stays in one file such as `images/1.bin` with
+`conversion: "unsupported"`. It includes the character ID and any
+opacity data. A missing image payload still reports `malformed`.
+
+An unrecognized format or invalid header
 leaves the complete tag payload in a `.bin` file with `conversion` set to
 `unsupported` or `malformed`. At matching paths, artifact comparison
 checks the tag code, character ID, bitmap format and any JPEG4 deblocking
@@ -1008,9 +1122,16 @@ rejected image if both bytes are present.
 
 For [`DefineBitsLossless`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=142)
 and [`DefineBitsLossless2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=144),
-`bitmap_format: 5` gives one four-byte record per pixel. REA exports an
-RGB or RGBA PNG in the same definition order as embedded images. For
-RGBA pixels, it reverses premultiplication and rounds to the nearest
+`bitmap_format: 5` gives one four-byte record per pixel. With
+`bitmap_format: 3`, each pixel selects one of up to 256 palette entries.
+REA skips padding at the end of each row and keeps the original tag
+if a pixel refers outside the palette. The older `DefineBitsLossless`
+also supports `bitmap_format: 4` (RGB555). REA scales each five-bit
+channel to the nearest eight-bit value and omits row padding.
+
+All three formats produce an RGB or RGBA PNG in the same definition
+order as embedded images. For RGBA pixels, REA reverses
+premultiplication and rounds to the nearest
 channel value. A fully transparent pixel becomes transparent black.
 
 A generated PNG reports `conversion: "png"` and no physical
@@ -1071,8 +1192,10 @@ two endpoints separately. For example, `morphs/1.start.svg` and
 `morphs/1.end.svg` show the first morph at ratios 0 and 65535. Both
 carry the same character ID. Check `morph_endpoint` to tell them apart.
 REA applies the shared style changes to each endpoint's geometry and
-uses its own bounds, line widths and colors. It exports solid fills and
-strokes. It does not interpolate intermediate frames.
+uses its own bounds, line widths and colors. Each SVG keeps its endpoint's
+matrix, stop positions and colors for [linear and radial gradients](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=151).
+Both tags support gradient fills. Tag 84 also supports gradient strokes.
+REA does not interpolate intermediate frames.
 
 If either endpoint cannot be converted, `morphs/1.bin` holds the complete
 tag payload. Morph numbering is independent of the static shapes above.
@@ -1107,8 +1230,9 @@ When the WAV would exceed that allowance, `conversion_limits` on the
 original sound lists each blocking parameter, its effective value and
 the minimum needed for this sound, including earlier conversions and WAV
 padding. Raise the listed values within the supported range and inspect
-again. Unsupported formats and mismatched sample counts keep their raw
-data without a limit warning.
+again. Defined codecs without a converter and mismatched sample counts
+keep their raw data without a limit warning. REA rejects a movie with a
+reserved event sound format (7–10 or 12–15) and reports the format number.
 
 `sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
 describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
@@ -1166,7 +1290,8 @@ and, for MP3, a signed `latency_seek`. A block may contain zero samples.
 
 If an MP3 block has fewer than four bytes, REA keeps the entire block.
 Missing counts are null and artifact comparison marks those fields as
-unreadable. A damaged header ends the previous stream. REA skips blocks
+unreadable. A header with an invalid length or nonzero reserved bits
+ends the previous stream. The limitation names the reason. REA skips blocks
 without a readable header on their timeline and keeps only the first block
 per frame in each stream. These cases mark coverage as `unknown` and leave
 later entries available when the tag boundaries are intact.

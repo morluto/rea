@@ -55,6 +55,7 @@ export {
   truncatedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
+  assertArtifactReadLength,
   readFailureError,
   artifactPrimaryCleanupLeases,
   assertProducedEntry,
@@ -189,6 +190,7 @@ export {
 export {
   isZipFileEntry,
   readBoundedZipMember,
+  readZipMemberData,
   zipMemberSize,
 } from "./boundedZipMember.js";
 export { RandomAccessZipReader } from "./RandomAccessZipReader.js";

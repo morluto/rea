@@ -25,7 +25,6 @@ import {
   type CliInputFailure,
   type CliOutcome,
   cliFailureOutcome,
-  cliOutcomeFromProjection,
   cliOutcomeFromResult,
 } from "../cliLogging.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
@@ -166,7 +165,7 @@ export const runCliJavaScriptApplicationAnalysis = async (
   }
   const outcome =
     host.callerLifetime === "invocation"
-      ? cliOutcomeFromProjection(
+      ? cliOutcomeFromResult(
           await finishAnalysisCommand(
             async () => result,
             host,

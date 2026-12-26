@@ -1,4 +1,5 @@
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { childFailureDiagnostics } from "../domain/analysisErrorProjection.js";
 import type { AnalysisResultWithSources } from "./investigation/recordEvidenceSources.js";
 import {
@@ -7,8 +8,12 @@ import {
 } from "../domain/analysisErrorPresentation.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { err, type Result } from "../domain/result.js";
-import type { AnalysisExecution } from "../ports/AnalysisProvider.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { err, ok, type Result } from "../domain/result.js";
+import type {
+  AnalysisExecution,
+  RetainedResourceScope,
+} from "../ports/AnalysisProvider.js";
 import type { BinarySessionPort } from "./binary/BinarySessionPort.js";
 import {
   analysisErrorWithCloseRejection,
@@ -47,23 +52,83 @@ export const directAnalysisCleanupFailure = (
 export const withSessionCleanup = async <Value, CleanupFailure = Value>(
   session: Pick<BinarySessionPort, "close">,
   operation: () => Promise<Value>,
-  onCleanupFailure: (value: Value, error: AnalysisError) => CleanupFailure,
+  onCleanupFailure: (
+    value: Value,
+    error: AnalysisError,
+    release?: AnalysisCleanupRelease,
+  ) => CleanupFailure,
+  retained?: {
+    readonly scope: RetainedResourceScope;
+    readonly resource: string;
+    readonly translateFailure: (cause: unknown) => AnalysisError;
+  },
 ): Promise<Value | CleanupFailure> => {
-  let value: Value;
-  try {
-    value = await operation();
-  } catch (cause: unknown) {
-    const closed = await session.close();
-    if (!closed.ok)
-      throw new AggregateError(
-        [cause, closed.error],
-        "Analysis and provider cleanup both failed",
-        { cause },
+  const release =
+    retained === undefined ? undefined : new AnalysisCleanupRelease();
+  const close = async () => {
+    let closed: Awaited<ReturnType<typeof session.close>>;
+    try {
+      closed = await session.close();
+    } catch (cause: unknown) {
+      closed = err(
+        cause instanceof AnalysisError
+          ? cause
+          : new ProviderCleanupError(
+              "rea",
+              ["binary-session"],
+              { reason: "binary session close rejected unexpectedly" },
+              { cause },
+            ),
       );
-    throw cause;
+    }
+    if (closed.ok) release?.confirm();
+    else release?.bindUnowned(closed.error);
+    return closed;
+  };
+  let outcome: Result<Value, unknown>;
+  try {
+    outcome = ok(await operation());
+  } catch (cause: unknown) {
+    outcome = err(cause);
   }
-  const closed = await session.close();
-  return closed.ok ? value : onCleanupFailure(value, closed.error);
+  const closed = await close();
+  if (!closed.ok && retained !== undefined) {
+    let failure = closed.error;
+    retained.scope.retain(
+      {
+        get cleanupResources() {
+          const resources = failure.cleanupResources;
+          return resources.length === 0 ? undefined : resources;
+        },
+        async close() {
+          const retried = await close();
+          if (!retried.ok) {
+            failure = retried.error;
+            throw failure;
+          }
+        },
+      },
+      retained.resource,
+    );
+  }
+  if (!outcome.ok) {
+    if (closed.ok) throw outcome.error;
+    const cause = new AggregateError(
+      [outcome.error, closed.error],
+      "Analysis and provider cleanup both failed",
+      { cause: outcome.error },
+    );
+    if (retained === undefined) throw cause;
+    throw failedOperation(
+      retained.translateFailure(outcome.error),
+      closed.error,
+      release,
+      cause,
+    );
+  }
+  return closed.ok
+    ? outcome.value
+    : onCleanupFailure(outcome.value, closed.error, release);
 };
 
 const failedFinalization = (
@@ -92,12 +157,35 @@ const failedFinalization = (
   return withInheritedCleanupOwnership(failure, error);
 };
 
+const failedOperation = (
+  primary: AnalysisError,
+  error: AnalysisError,
+  release: AnalysisCleanupRelease | undefined,
+  cause?: AggregateError,
+): AnalysisError => {
+  const failure = analysisErrorWithCloseRejection(
+    primary,
+    error,
+    "close_binary",
+    cause,
+  );
+  if (release !== undefined && !error.cleanupIncomplete) {
+    release.bind(failure);
+    withInheritedCleanupOwnership(failure, primary);
+  }
+  return failure;
+};
+
 export const managedAnalysisCleanupFailure = (
   result: Result<AnalysisExecution, AnalysisError>,
   error: AnalysisError,
-): Result<AnalysisExecution, AnalysisError> =>
-  err(
-    result.ok
-      ? failedFinalization(error, jsonValueSchema.parse(result.value))
-      : analysisErrorWithCloseRejection(result.error, error),
+  release?: AnalysisCleanupRelease,
+): Result<AnalysisExecution, AnalysisError> => {
+  if (!result.ok) return err(failedOperation(result.error, error, release));
+  const failure = failedFinalization(
+    error,
+    jsonValueSchema.parse(result.value),
   );
+  if (!error.cleanupIncomplete) release?.bind(failure);
+  return err(failure);
+};
