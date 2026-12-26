@@ -920,7 +920,8 @@ export const createCapabilityServices = (
         ...optionalFeatureObservers.map((observe) => observe()),
       ),
     createManagedBinarySession: async () => {
-      const { createManagedBinarySession } = await import("./binary.js");
+      const { createManagedBinarySession } =
+        await import("./managedSession.js");
       return createManagedBinarySession();
     },
     createArtifactPathInspection: async () => {

@@ -1,10 +1,10 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { afterEach, expect, it, vi } from "vitest";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
@@ -152,23 +152,24 @@ it("keeps a physical version failure primary when cancellation arrives after the
 it("finishes independent preparation before giving the version process its twenty-second deadline", async () => {
   vi.useFakeTimers();
   const client = provider();
-  const ready = createDeferred<void>();
-  vi.mocked(prepareOwnedCommand).mockImplementationOnce(() => ready.promise);
+  const ready = phaseGate();
+  vi.mocked(prepareOwnedCommand).mockImplementationOnce(() => ready.hold());
   vi.mocked(runOwnedCommand).mockImplementation(async (_spawn, limits) => {
     limits.observeCompleted?.(version);
     return version;
   });
   const pending = inspect(client);
   try {
+    await ready.reached(pending, "version preparation");
     await vi.advanceTimersByTimeAsync(21_000);
     expect(runOwnedCommand).not.toHaveBeenCalled();
-    ready.resolve();
+    ready.release();
     expect((await pending).ok).toBe(true);
     expect(vi.mocked(runOwnedCommand).mock.lastCall?.[1].timeoutMs).toBe(
       20_000,
     );
   } finally {
-    ready.resolve();
+    ready.release();
     await pending;
     await client.close();
   }
@@ -324,8 +325,7 @@ it("retries failed command peers without repeating successful helper cleanup", a
 
 it("joins preparation during close and retains a late helper handoff", async () => {
   const client = provider();
-  const ready = createDeferred<void>();
-  const entered = createDeferred<void>();
+  const ready = phaseGate();
   const cleanup = new ProviderCleanupError(
     "process-ownership",
     ["late-helper"],
@@ -335,24 +335,19 @@ it("joins preparation during close and retains a late helper handoff", async () 
     releaseOwnedCleanup(cleanup);
   });
   vi.mocked(prepareOwnedCommand).mockImplementationOnce(async () => {
-    entered.resolve();
-    await ready.promise;
+    await ready.hold();
     throw new DarwinProcessOwnershipInspectionError(
       "physical preparation failure",
       { cleanupFailure: cleanup, cleanupOwner: { close } },
     );
   });
   const pending = inspect(client);
-  let closed = false;
   let closing: Promise<void> | undefined;
   await withVerifierCleanup(async () => {
-    await awaitAcknowledgement(entered.promise, pending, "command preparation");
-    closing = client.close().then(() => {
-      closed = true;
-    });
-    await Promise.resolve();
-    expect(closed).toBe(false);
-    ready.resolve();
+    await ready.reached(pending, "command preparation");
+    closing = client.close();
+    expect(await Promise.race([closing, nextTurn("waiting")])).toBe("waiting");
+    ready.release();
     const result = await pending;
     if (result.ok) throw new Error("Expected preparation failure");
     expect(result.error._tag).not.toBe("AnalysisCancelledError");
@@ -361,13 +356,9 @@ it("joins preparation during close and retains a late helper handoff", async () 
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(runOwnedCommand).not.toHaveBeenCalled();
   }, [
-    () => ready.resolve(),
-    async () => {
-      await pending;
-    },
-    async () => {
-      await closing;
-    },
+    () => ready.release(),
+    () => pending,
+    () => closing,
     () => client.close(),
   ]);
 });

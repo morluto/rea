@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { SharedStartupAttempt } from "./SharedStartupAttempt.js";
 
@@ -50,16 +50,13 @@ it("retains the final cleanup result when all callers cancel together", async ()
 });
 
 it("does not lose an unexpected producer rejection after its final caller cancels", async () => {
-  let reject: ((cause: unknown) => void) | undefined;
-  const promise = new Promise<never>((_resolve, fail) => {
-    reject = fail;
-  });
+  const { promise, reject } = createDeferred<never>();
   const attempt = new SharedStartupAttempt(() => promise);
   const controller = new AbortController();
   const waiting = attempt.wait(controller.signal);
   controller.abort();
   const cause = new TypeError("Cleanup rejected");
-  reject?.(cause);
+  reject(cause);
   await expect(waiting).rejects.toBe(cause);
 });
 
