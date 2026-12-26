@@ -534,7 +534,7 @@ export const walkTar = async (
       }
       const sourcePath = name;
       const path = withoutCurrentDirectoryPrefix(name);
-      const role = memberRole(typeflag, storedName, sparse);
+      const role = memberRole(typeflag, name, sparse);
       const symlinkBytes =
         "member" in role && role.member === "symlink"
           ? paxLink === undefined
