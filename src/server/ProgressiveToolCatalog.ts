@@ -1,6 +1,6 @@
 import type { RegisteredTool } from "@modelcontextprotocol/server";
 import type { z } from "zod";
-import type { ToolFamilyId } from "../contracts/toolFamilyIds.js";
+import type { ToolSelectionId } from "../contracts/toolFamilyIds.js";
 import { err, ok } from "../domain/result.js";
 import {
   excludedFamilyRecovery,
@@ -152,7 +152,7 @@ export class ProgressiveToolCatalog {
 
   private exactNames(requested: readonly string[]) {
     const names = new Set<string>();
-    const excluded = new Map<ToolFamilyId, ExcludedToolFamily>();
+    const excluded = new Map<ToolSelectionId, ExcludedToolFamily>();
     const issues: AnalysisInputIssue[] = [];
     let unknown = false;
     for (const [index, name] of requested.entries()) {
@@ -161,14 +161,16 @@ export class ProgressiveToolCatalog {
       if (this.inventory.has(name)) continue;
 
       const reason = this.host.lookupFailure(name);
-      if (reason?.kind === "excluded") excluded.set(reason.family, reason);
+      if (reason?.kind === "excluded") excluded.set(reason.selector, reason);
       else unknown = true;
       issues.push({
         path: ["names", index],
         reason: "invalid_value",
         message:
           reason?.kind === "excluded"
-            ? `${name} needs the ${reason.family} family.`
+            ? reason.selector === reason.family
+              ? `${name} needs the ${reason.family} family.`
+              : `${name} needs the ${reason.selector} selector or the ${reason.family} family.`
             : name,
       });
     }

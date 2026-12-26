@@ -10,12 +10,11 @@ import {
 } from "../../domain/macosPkgFormat.js";
 import { malformedInput, unsupportedInput } from "../../domain/parseFailure.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { errorMessage } from "../../kernel/errorMessage.js";
 import { nodeCodecResult } from "../../kernel/nodeCodecResult.js";
+import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 import {
   chargeArtifactExpansion,
   ArtifactReaderFailure,
-  artifactReaderLimitFailure,
   malformedArtifact,
 } from "../../resources/index.js";
 
@@ -58,11 +57,6 @@ export const maxXarArchivedBytes = (
   );
 };
 
-export const extractedSizeExceedsBudget = (
-  declaredSize: number,
-  maxOutputBytes: number,
-): boolean => declaredSize > maxOutputBytes;
-
 export const extractedSizeLimitError = (
   path: string,
   declaredSize: number,
@@ -91,19 +85,8 @@ export const extractedSizeMismatchError = (
     { field: "extracted-size" },
   );
 
-export const isZlibOutputLimitError = (cause: unknown): boolean => {
-  const code =
-    typeof cause === "object" && cause !== null && "code" in cause
-      ? cause.code
-      : undefined;
-  if (code === "ERR_BUFFER_TOO_LARGE") return true;
-  const message = errorMessage(cause);
-  return (
-    /exceeding/iu.test(message) ||
-    /maxOutputLength/u.test(message) ||
-    /too small/iu.test(message)
-  );
-};
+export const isZlibOutputLimitError = (cause: unknown): boolean =>
+  reportedSystemCode(cause) === "ERR_BUFFER_TOO_LARGE";
 
 const inflateLimitError = (
   path: string,
@@ -169,20 +152,11 @@ export const inflateXarMemberBytes = (
   }
 };
 
-export const mapXarInflateStreamError = (
+const mapXarInflateStreamError = (
   cause: unknown,
-  maxOutputBytes: number,
   path: string,
 ): ArtifactReaderFailure => {
   if (cause instanceof ArtifactReaderFailure) return cause;
-  if (isZlibOutputLimitError(cause))
-    return artifactReaderLimitFailure(
-      "artifact_limits.expanded_bytes",
-      maxOutputBytes,
-      "bytes",
-      undefined,
-      "memory",
-    );
   const detail =
     cause instanceof Error
       ? `XAR member zlib inflate failed: ${path}: ${cause.message}`
@@ -233,7 +207,7 @@ export const createBoundedXarInflate = (
   const emit = inflate.emit.bind(inflate);
   inflate.emit = ((event: string | symbol, ...args: unknown[]) => {
     if (event === "error") {
-      const mapped = mapXarInflateStreamError(args[0], maxOutputBytes, path);
+      const mapped = mapXarInflateStreamError(args[0], path);
       return emit(event, mapped);
     }
     return emit(event, ...args);
