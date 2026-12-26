@@ -229,6 +229,11 @@ export const deriveEnvironmentState = async (
       view: {
         kind: "environment-state",
         template_rules: [...source.manifest.view.template_rules],
+        ...(source.manifest.view.max_projection_bytes === undefined
+          ? {}
+          : {
+              max_projection_bytes: source.manifest.view.max_projection_bytes,
+            }),
       },
     },
     (evidenceId) => (evidenceId === captureId ? capture.value : undefined),

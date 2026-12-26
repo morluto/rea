@@ -1,11 +1,15 @@
 import { constants as bufferConstants } from "node:buffer";
 import { timerDurationMsSchema } from "../analysisResourceLimits.js";
 import { z } from "zod";
-import { knownCoverageStatusSchema } from "../coverage.js";
+import {
+  coverageStatusSchema,
+  knownCoverageStatusSchema,
+} from "../coverage.js";
 import { localPathStringSchema } from "../localPath.js";
 import { digestSchema } from "../digests.js";
 
 export const DEFAULT_APKTOOL_STRING_LIMIT = 2_000;
+export const DEFAULT_APKTOOL_RESOURCE_ID_TABLE_BYTES = 512 * 1024;
 export const MAX_SELECTED_LOCALES = 20;
 export const DEFAULT_APKTOOL_TOTAL_STRINGS = 10_000;
 export const DEFAULT_APKTOOL_STRING_TABLE_BYTES = 8 * 1024 * 1024;
@@ -66,6 +70,20 @@ export const apktoolInputSchemas = {
       .default(true)
       .describe(
         "Project res/values/strings.xml entries using the selected string page and read budgets",
+      ),
+    include_resource_ids: z
+      .boolean()
+      .optional()
+      .describe(
+        "Include the ID declarations from Apktool's decoded res/values/public.xml",
+      ),
+    max_resource_id_table_bytes: z
+      .int()
+      .positive()
+      .max(bufferConstants.MAX_STRING_LENGTH)
+      .optional()
+      .describe(
+        `UTF-8 source byte budget for res/values/public.xml when include_resource_ids is true, default ${String(DEFAULT_APKTOOL_RESOURCE_ID_TABLE_BYTES)}. Raise it to retry a truncated table. Applies on the next decode.`,
       ),
     string_offset: z
       .int()
@@ -234,6 +252,28 @@ export const stringTableSchema = z.strictObject({
 
 export type StringTable = z.infer<typeof stringTableSchema>;
 
+export const APKTOOL_PUBLIC_RESOURCES_PATH = "res/values/public.xml";
+
+export const apktoolResourceIdSchema = z.strictObject({
+  type: z.string().min(1),
+  name: z.string().min(1),
+  id: z.string().regex(/^0[xX][0-9A-Fa-f]{8}$/u),
+});
+
+export type ApktoolResourceId = z.infer<typeof apktoolResourceIdSchema>;
+
+export const apktoolResourceIdTableSchema = z.strictObject({
+  source_path: z.literal(APKTOOL_PUBLIC_RESOURCES_PATH),
+  status: z.enum(["present", "missing", "truncated", "malformed"]),
+  coverage: coverageStatusSchema,
+  unparsed_count: z.int().nonnegative().nullable(),
+  entries: z.array(apktoolResourceIdSchema),
+});
+
+export type ApktoolResourceIdTable = z.infer<
+  typeof apktoolResourceIdTableSchema
+>;
+
 export const apktoolResultSchemas = {
   inspect_apktool_client: z.strictObject({
     client,
@@ -258,6 +298,7 @@ export const apktoolResultSchemas = {
       package_name: z.string().nullable(),
     }),
     manifest: z.string().nullable(),
+    resource_ids: apktoolResourceIdTableSchema.optional(),
     strings: z
       .array(
         z.strictObject({

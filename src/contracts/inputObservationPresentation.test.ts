@@ -1,10 +1,9 @@
 import { Ajv } from "ajv";
-import { Ajv2020 } from "ajv/dist/2020.js";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { z } from "zod";
 
-import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
+import { drafts, validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { BROWSER_TOOL_CONTRACTS } from "./browserToolContracts.js";
 import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
 import {
@@ -56,7 +55,7 @@ it("advertises complete observations as opaque objects only on the wire", () => 
     "properties.normalization.properties.rules.items.required",
     ["rule_id", "artifacts", "match", "replacement"],
   );
-  const validate = new Ajv2020({ strict: false }).compile(advertised);
+  const validate = validatorFor().compile(advertised);
   expect(validate({ before_scenario: {}, after_scenario: {} })).toBe(true);
   expect(validate({ before_scenario: "{}", after_scenario: {} })).toBe(false);
 
@@ -167,38 +166,35 @@ const referenceWideningCases: readonly {
   },
 ];
 
-it.each(
-  referenceWideningCases.flatMap((entry) =>
-    (["draft-2020-12", "draft-07"] as const).map((dialect) => ({
-      ...entry,
-      dialect,
-    })),
-  ),
-)(
-  "preserves $name through scoped normalization references in $dialect",
-  ({ name, schema, input, unchanged, dialect }) => {
-    const canonical: Record<string, unknown> = {
-      $schema:
-        dialect === "draft-07"
-          ? "http://json-schema.org/draft-07/schema#"
-          : "https://json-schema.org/draft/2020-12/schema",
-      type: "object",
-      ...schema,
-    };
-    const advertised = presentOutputJsonSchema(canonical);
-    const create = () => validatorFor(dialect);
-    expect(create().compile(canonical)(input), `${name} canonical`).toBe(true);
-    expect(create().compile(advertised)(input), `${name} advertised`).toBe(
-      true,
-    );
-    expect(advertised.default, `${name} literal data`).toEqual(
-      canonical.default,
-    );
-    if (unchanged)
-      expect(advertised.properties, name).toEqual(canonical.properties);
-    else expect(advertised.properties, name).not.toEqual(canonical.properties);
-  },
-);
+describe.each(drafts)("scoped normalization references in %s", (dialect) => {
+  const original = validatorFor(dialect);
+  const presented = validatorFor(dialect);
+  it.each(referenceWideningCases)(
+    "preserves $name",
+    ({ name, schema, input, unchanged }) => {
+      const canonical: Record<string, unknown> = {
+        $schema:
+          dialect === "draft-07"
+            ? "http://json-schema.org/draft-07/schema#"
+            : "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        ...schema,
+      };
+      const advertised = presentOutputJsonSchema(canonical);
+      expect(original.compile(canonical)(input), "canonical").toBe(true);
+      expect(presented.compile(advertised)(input), "advertised").toBe(true);
+      expect(advertised.default, `${name} literal data`).toEqual(
+        canonical.default,
+      );
+      if (unchanged)
+        expect(advertised.properties, name).toEqual(canonical.properties);
+      else
+        expect(advertised.properties, name).not.toEqual(canonical.properties);
+    },
+  );
+});
+
+const modern = validatorFor();
 
 it("keeps an upper contains bound from rejecting canonical items after referenced pattern widening", () => {
   const canonical = {
@@ -215,8 +211,8 @@ it("keeps an upper contains bound from rejecting canonical items after reference
   };
   const advertised = presentOutputJsonSchema(canonical);
   const input = { values: ["x", "y"] };
-  expect(new Ajv2020({ strict: false }).compile(canonical)(input)).toBe(true);
-  expect(new Ajv2020({ strict: false }).compile(advertised)(input)).toBe(true);
+  expect(modern.compile(canonical)(input)).toBe(true);
+  expect(modern.compile(advertised)(input)).toBe(true);
   expect(advertised).not.toHaveProperty("properties.values.maxContains");
 });
 
@@ -235,10 +231,8 @@ it.each([false, true])(
     };
     const advertised = presentOutputJsonSchema(canonical);
     const input = { flag: "😀", extra: "kept" };
-    expect(new Ajv2020({ strict: false }).compile(canonical)(input)).toBe(true);
-    expect(new Ajv2020({ strict: false }).compile(advertised)(input)).toBe(
-      true,
-    );
+    expect(modern.compile(canonical)(input)).toBe(true);
+    expect(modern.compile(advertised)(input)).toBe(true);
     expect(advertised).not.toHaveProperty("unevaluatedProperties");
   },
 );
@@ -257,8 +251,8 @@ it("retains item annotations when only the unsafe contains maximum leaves", () =
   };
   const advertised = presentOutputJsonSchema(canonical);
   const input = { values: ["😀"] };
-  expect(new Ajv2020({ strict: false }).compile(canonical)(input)).toBe(true);
-  expect(new Ajv2020({ strict: false }).compile(advertised)(input)).toBe(true);
+  expect(modern.compile(canonical)(input)).toBe(true);
+  expect(modern.compile(advertised)(input)).toBe(true);
   expect(advertised).toHaveProperty("properties.values.contains", {
     type: "string",
   });
@@ -281,42 +275,39 @@ it("keeps unaffected root property annotations strict when a child conditional w
     unevaluatedProperties: false,
   };
   const advertised = presentOutputJsonSchema(canonical);
-  const validate = new Ajv2020({ strict: false }).compile(advertised);
+  const validate = modern.compile(advertised);
   expect(validate({ child: true })).toBe(true);
   expect(validate({ child: true, unknown: "reject" })).toBe(false);
   expect(advertised.unevaluatedProperties).toBe(false);
   expect(advertised).not.toHaveProperty("properties.child.if");
 });
 
-it.each(["draft-07", "draft-2020-12"] as const)(
-  "observes reference sibling semantics in %s",
-  (dialect) => {
-    const canonical = {
-      $schema:
-        dialect === "draft-07"
-          ? "http://json-schema.org/draft-07/schema#"
-          : "https://json-schema.org/draft/2020-12/schema",
-      type: "object",
-      definitions: {
-        number: { type: "number" },
-        alias: { $ref: "#/definitions/number", pattern: "^😀$" },
-      },
-      properties: { value: { not: { $ref: "#/definitions/alias" } } },
-    };
-    const advertised = presentOutputJsonSchema(canonical);
-    const create = () =>
+it.each(drafts)("observes reference sibling semantics in %s", (dialect) => {
+  const canonical = {
+    $schema:
       dialect === "draft-07"
-        ? new Ajv({ strict: false, ignoreKeywordsWithRef: true })
-        : new Ajv2020({ strict: false });
-    const input = { value: "kept" };
-    expect(create().compile(canonical)(input)).toBe(true);
-    expect(create().compile(advertised)(input)).toBe(true);
-    if (dialect === "draft-07")
-      expect(advertised.properties).toEqual(canonical.properties);
-  },
-);
+        ? "http://json-schema.org/draft-07/schema#"
+        : "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    definitions: {
+      number: { type: "number" },
+      alias: { $ref: "#/definitions/number", pattern: "^😀$" },
+    },
+    properties: { value: { not: { $ref: "#/definitions/alias" } } },
+  };
+  const advertised = presentOutputJsonSchema(canonical);
+  const create = () =>
+    dialect === "draft-07"
+      ? new Ajv({ strict: false, ignoreKeywordsWithRef: true })
+      : validatorFor();
+  const input = { value: "kept" };
+  expect(create().compile(canonical)(input)).toBe(true);
+  expect(create().compile(advertised)(input)).toBe(true);
+  if (dialect === "draft-07")
+    expect(advertised.properties).toEqual(canonical.properties);
+});
 
-it.each(["draft-07", "draft-2020-12"] as const)(
+it.each(drafts)(
   "reduces only an affected reference to opaque data in %s",
   (dialect) => {
     const literal = {
@@ -375,7 +366,7 @@ it("does not treat unused definitions as validation dependencies", () => {
   };
   const advertised = presentOutputJsonSchema(canonical);
   expect(advertised).toHaveProperty("properties.value.not.type", "number");
-  const validate = new Ajv2020({ strict: false }).compile(advertised);
+  const validate = modern.compile(advertised);
   expect(validate({ value: "kept" })).toBe(true);
   expect(validate({ value: 1 })).toBe(false);
 });

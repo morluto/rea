@@ -20,6 +20,7 @@
         "scripts/clean-build-output.mjs",
         "scripts/bundle-runtime.mjs",
         "scripts/record-catalog-digests.mjs",
+        "scripts/record-runtime-metadata.mjs",
         "scripts/record-mcp-catalog.mjs",
         "scripts/record-cli-commands.mjs",
         "scripts/generate-package-metadata.mjs",
@@ -57,7 +58,7 @@
         "!docs/.vitepress/dist/**"
       ],
       "outputs": [],
-      "env": ["REA_TYPESCRIPT_COMPILER"]
+      "env": ["REA_TYPESCRIPT_COMPILER", "TSRS_BINARY"]
     },
     "metadata:check": {
       "inputs": [
@@ -82,6 +83,7 @@
         "package.json",
         "package-lock.json",
         "scripts/lib/module-layers.baseline.json",
+        "nix/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}",
         "scripts/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}",
         "src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}",
         "tests/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}",
@@ -130,6 +132,7 @@
         ".jscpd.json",
         "package.json",
         "package-lock.json",
+        "scripts/ci/duplicate-report-path.mjs",
         "scripts/ci/static-check-report.mjs",
         "src/**",
         "tests/**"
@@ -202,6 +205,7 @@
         "package-lock.json",
         "scripts/generate-skill-metadata.mjs",
         "scripts/lib/generated-file.mjs",
+        "scripts/lib/packaged-skill.mjs",
         "scripts/lib/verifier-source-loader.mjs",
         ".agents/skills/reverse-engineer-anything/**"
       ],

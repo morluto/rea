@@ -26,7 +26,6 @@ import {
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import {
   VSIX_PACKAGE_BUDGETS,
   VSIX_PACKAGE_FORMAT,
@@ -43,43 +42,23 @@ const vsixParseLimit = (
   cause: Parameters<typeof parseLimitConstraint>[2],
   input: InspectVsixPackageInput,
 ) => {
-  if (cause.failure.limit.name === "xml_nodes")
-    return parseLimitConstraint(OPERATION, "memory", cause, {
-      path: input.path,
-      ...fixedAllowanceOptions(
-        `The ${String(cause.failure.limit.maximum)}-node allowance for an extension.vsixmanifest document tree`,
-        "parser",
-        { limit: cause.failure.limit.maximum, unit: "nodes" },
-      ),
-    });
-  if (cause.failure.limit.name === "json_values")
-    return parseLimitConstraint(OPERATION, "memory", cause, {
-      path: input.path,
-      ...fixedAllowanceOptions(
-        `The ${String(cause.failure.limit.maximum)}-value allowance for a parsed extension/package.json`,
-        "parser",
-        { limit: cause.failure.limit.maximum, unit: "values" },
-      ),
-    });
-  const parameter = (
-    Object.keys(VSIX_PACKAGE_BUDGETS) as VsixPackageBudget[]
-  ).find((name) => name === cause.failure.limit.name);
+  const { name, maximum, required } = cause.failure.limit;
+  const parameter: VsixPackageBudget | undefined =
+    name === "xml_nodes" || name === "json_values"
+      ? `max_${name}`
+      : (Object.keys(VSIX_PACKAGE_BUDGETS) as VsixPackageBudget[]).find(
+          (key) => key === name,
+        );
   return parseLimitConstraint(
     OPERATION,
-    cause.failure.limit.name === "max_entries" ? "capacity" : "memory",
+    name === "max_entries" ? "capacity" : "memory",
     cause,
     {
       path: input.path,
       retryable: false,
       ...(parameter === undefined
         ? { limit: undefined }
-        : {
-            limit: vsixPackageBudgetLimit(
-              parameter,
-              cause.failure.limit.maximum,
-              cause.failure.limit.required,
-            ),
-          }),
+        : { limit: vsixPackageBudgetLimit(parameter, maximum, required) }),
     },
   );
 };

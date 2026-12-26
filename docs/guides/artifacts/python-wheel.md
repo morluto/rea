@@ -15,10 +15,11 @@ saves the complete Evidence as a new bundle and prints a summary view with the
 distribution name and version, file name tags, `WHEEL` fields, `RECORD` state
 counts, top-level names, coverage, and counts of requirements, entry points,
 native extensions, contents and limitations. MCP `detail: "summary"` returns
-the same summary and retains the complete Evidence in the session. With
-`detail` omitted, complete Evidence is returned when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the summary otherwise; `detail: "complete"` always returns everything.
+the same summary and retains the complete Evidence in the session.
+
+For automatic delivery and recovery, see the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Follow `delivery.next` when the result provides a retained-view call.
 
 The CLI resolves relative paths against the caller's working directory. MCP
 requires an absolute filesystem path and preserves that exact selection:
@@ -46,15 +47,48 @@ below another directory is ordinary content.
 
 `metadata` reports `Metadata-Version`, `Name`, `Version`, `Summary`,
 `Requires-Python`, `License`, `License-Expression`, and every `Requires-Dist`
-and `Provides-Extra` value from `METADATA`, as spelled. Field names match
+and `Provides-Extra` value from `METADATA`. Field names match
 without regard to case. Reading stops at the first blank line, where the
 description body begins. A field the format allows once that appears more than
 once is `null` and named in a limitation. Missing fields are `null`.
 
+Check the line before an indented continuation when a field looks short.
+For example, these lines give `summary: "first\nsecond"` and `version: "1"`.
+
+```text
+Summary: first
+ second
+Version: 1
+```
+
+Insert a line containing `missing colon` just before the indented line.
+The summary now ends at `first`. REA reports two omitted lines in
+`limitations` and resumes at `Version`. Insert a blank line instead and
+`version` becomes `null` because the description body has already begun.
+
 `wheel` reports `Wheel-Version`, `Generator`, `Root-Is-Purelib` (`true` or
 `false` without regard to case, otherwise `null`), `Build`, and every `Tag`
-from `WHEEL`. When the file name's expanded tag set differs from the `Tag`
-fields, a limitation says so.
+from `WHEEL`. REA preserves the spelling on both sides and ignores case when
+comparing the file name's expanded tag set with the declared `Tag` fields.
+A limitation reports differences between the two sets. If REA decodes
+`WHEEL` but finds no nonempty `Tag` field, it returns `wheel.tags: []` and
+reports that it could not check the file name's tags.
+
+To investigate a mismatch, compare complete triples. Each Python tag
+combines with every ABI and platform tag in the file name. For example,
+`demo-1.0-py2.py3-none-linux_x86_64.win_amd64.whl` expands to four triples.
+
+```text
+py2-none-linux_x86_64
+py2-none-win_amd64
+py3-none-linux_x86_64
+py3-none-win_amd64
+```
+
+If `wheel.tags` contains only the first and last triples, every individual
+label appears, but two combinations are missing. The inventory flags the
+disagreement. Check which combinations the publisher intended before
+using the file name to select a wheel.
 
 `entry_points` lists each `name = value` line of `entry_points.txt` with its
 `[group]`. Values are the declared object references as text; nothing is
@@ -71,16 +105,25 @@ outside `.dist-info` and `.data`.
 
 Each member's `record` state compares it with its `RECORD` row:
 
-| State                   | Meaning                                                                           |
-| ----------------------- | --------------------------------------------------------------------------------- |
-| `verified`              | The digest matches, along with any usable size declared in the row                |
-| `hash-mismatch`         | The bytes were hashed and the digest differs                                      |
-| `size-mismatch`         | The row's size differs from the member's size                                     |
-| `no-hash`               | The row has an empty hash field, as `RECORD` has for itself                       |
-| `unsupported-algorithm` | The row names an algorithm other than SHA-256, SHA-384 or SHA-512                 |
-| `not-listed`            | `RECORD` has no row for the member                                                |
-| `record-signature`      | A `RECORD.jws` or `RECORD.p7s` member, which `RECORD` does not list by design     |
-| `not-verified`          | Nothing was compared: no usable `RECORD`, an encrypted member, or the hash budget |
+| State                   | Meaning                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------ |
+| `verified`              | The digest matches, along with any usable size declared in the row             |
+| `hash-mismatch`         | The bytes were hashed and the digest differs                                   |
+| `size-mismatch`         | The row's size differs from the member's size                                  |
+| `no-hash`               | The row has an empty hash field, as `RECORD` has for itself                    |
+| `unsupported-algorithm` | The row names an algorithm other than SHA-256, SHA-384 or SHA-512              |
+| `not-listed`            | `RECORD` has no row for the member                                             |
+| `record-signature`      | A `RECORD.jws` or `RECORD.p7s` member, which `RECORD` does not list by design  |
+| `not-verified`          | No digest check due to missing record data, encryption, unknown size or budget |
+
+Check the hash field before interpreting `size-mismatch` counts. REA
+reports `no-hash` or `unsupported-algorithm` before comparing a row's size
+with the ZIP member's size. For example, take three unencrypted three-byte
+files whose `RECORD` rows each declare four bytes. With an empty hash, an
+unsupported algorithm and a SHA-256 hash respectively, only the third file
+gets `size-mismatch`. The inventory can report `coverage.status: "complete"`
+and `coverage.verified_bytes: 0` in this case. Compare the first two rows
+with `contents[].uncompressed_size` directly to find all three discrepancies.
 
 REA looks up the stored ZIP name first and falls back to the logical path
 only if no well-formed row names the stored member. For a member stored as
@@ -116,10 +159,26 @@ default (16 MiB maximum). Exceeding one of these budgets fails without a
 partial result and names the control to raise.
 
 `max_verified_bytes` bounds the total expanded member bytes hashed against
-`RECORD` (512 MiB by default, at most 4 GiB minus 1 byte). It bounds time, not
-memory: members are hashed as a stream. Members past the budget are reported as
-`not-verified`, coverage is `partial`, and a limitation gives their count; the
-call still succeeds. `0` skips hashing and returns the inventory and metadata.
+`RECORD` (512 MiB by default, at most 4 GiB minus 1 byte). REA hashes members
+as a stream. If a member exceeds the
+remaining budget, REA marks it `not-verified` and continues without spending
+those bytes. With three bytes left, REA can skip a nine-byte member and
+still verify a later three-byte member. Coverage is `partial` and a limitation
+counts the skipped members. Raise `--max-verified-bytes` to retry.
+
+A zero budget skips digest checks. REA still compares usable `RECORD` sizes
+with the ZIP sizes for unencrypted members with supported hashes, so
+`size-mismatch` can appear even when `coverage.verified_bytes` is zero.
+
+When `inspect-python-wheel --json` returns `unsupported_target`, check
+`details.failure_kind`. If the file contains only `PK`, the reader recognizes
+a partial ZIP signature and reports `truncated` with `details.field` set to
+`header`, 2 bytes available and 4 required. A file that holds the whole
+signature but ends inside the fixed ZIP record it opens is also `truncated`
+at `header`. `details.required_bytes` is that record's size, for example 30
+for a local file header. Retrieve the complete wheel.
+A file containing only `PKX` returns `unrecognized` because the third byte
+rules out the supported ZIP signatures. Check which file you selected.
 
 Invalid ZIP input, including a member whose data fails its ZIP checksum while
 being hashed, fails without a partial inventory. A missing, duplicated,

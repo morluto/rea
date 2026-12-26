@@ -212,23 +212,25 @@ it.each(["\n", "\r", "\r\n", "\u2028", "\u2029"])(
   },
 );
 
-it.each(["@loader_path_suffix", "@executable_path_suffix", "@loader_path\n"])(
-  "does not expand a lookalike path token %j",
-  async (token) => {
-    const name = `${token}/lib.dylib`;
-    const trace = await traceDylibLoading(
-      memoryView({
-        [MAIN]: executable({ dependencies: [dependency(name)] }),
-        "Contents/MacOS/lib.dylib": parsed(slice()),
-      }),
-      { roots: [MAIN] },
-    );
-    expect(edgeFor(trace, MAIN, name)).toMatchObject({
-      candidates: [{ source: "literal", path: name }],
-      resolution: { status: "undetermined", image: null },
-    });
-  },
-);
+it.each([
+  "@loader_path_suffix",
+  "@executable_path_suffix",
+  "@loader_path\n",
+  "\uFEFF@loader_path",
+])("does not expand a lookalike path token %j", async (token) => {
+  const name = `${token}/lib.dylib`;
+  const trace = await traceDylibLoading(
+    memoryView({
+      [MAIN]: executable({ dependencies: [dependency(name)] }),
+      "Contents/MacOS/lib.dylib": parsed(slice()),
+    }),
+    { roots: [MAIN] },
+  );
+  expect(edgeFor(trace, MAIN, name)).toMatchObject({
+    candidates: [{ source: "literal", path: name }],
+    resolution: { status: "undetermined", image: null },
+  });
+});
 
 describe("dyld path expansion", () => {
   it("searches the loading image's rpaths before its loaders'", async () => {
@@ -482,6 +484,13 @@ describe("dyld resolution outcomes: deriving path and weak-load outcomes", () =>
     expect(trace.findings[0]?.explanation).toContain(
       "Unmodeled environment overrides",
     );
+    expect(trace.findings[0]?.explanation).toContain(
+      "does not establish which image dyld will load",
+    );
+    expect(trace.edges[0]?.resolution).toEqual({
+      status: "conditional",
+      image: "Contents/Frameworks/libfound.dylib",
+    });
     expect(trace.coverage.status).toBe("partial");
   });
 });
@@ -710,6 +719,106 @@ describe("platform-less dylib compatibility", () => {
 });
 
 describe("dyld load order", () => {
+  it.each(["LC_LOAD_DYLIB", "LC_LAZY_LOAD_DYLIB", undefined] as const)(
+    "expands a sibling through the first chain that loads it (nested command: %s)",
+    async (command) => {
+      const [a, b] = ["Contents/MacOS/A.dylib", "Contents/MacOS/B.dylib"];
+      const nested = command === "LC_LOAD_DYLIB";
+      const trace = await traceDylibLoading(
+        memoryView({
+          [MAIN]: executable({
+            rpaths: ["@executable_path/fallback"],
+            dependencies: [
+              dependency("@loader_path/A.dylib"),
+              dependency("@loader_path/B.dylib"),
+            ],
+          }),
+          [a]: parsed(
+            slice({
+              rpaths: ["@loader_path/private"],
+              dependencies:
+                command === undefined
+                  ? []
+                  : [dependency("@loader_path/B.dylib", { command })],
+            }),
+          ),
+          [b]: parsed(
+            slice({ dependencies: [dependency("@rpath/leaf.dylib")] }),
+          ),
+          "Contents/MacOS/private/leaf.dylib": parsed(slice()),
+          "Contents/MacOS/fallback/leaf.dylib": parsed(slice()),
+        }),
+        { roots: [MAIN] },
+      );
+      expect(edgeFor(trace, b, "@rpath/leaf.dylib")).toMatchObject({
+        via: nested ? [MAIN, a, b] : [MAIN, b],
+        resolution: {
+          status: "resolved",
+          image: `Contents/MacOS/${nested ? "private" : "fallback"}/leaf.dylib`,
+        },
+        candidates: [{ rpath_owner: nested ? a : MAIN }],
+      });
+    },
+  );
+
+  it("keeps a definite sibling separate from the conditional chain that expands it", async () => {
+    const [a, b, c] = ["A", "B", "C"].map(
+      (name) => `Contents/MacOS/${name}.dylib`,
+    ) as [string, string, string];
+    const trace = await traceDylibLoading(
+      memoryView({
+        [MAIN]: executable({
+          dependencies: [
+            dependency("@loader_path/A.dylib"),
+            dependency("@loader_path/B.dylib"),
+          ],
+        }),
+        [a]: parsed(
+          slice({
+            rpaths: ["@loader_path/search", "@loader_path"],
+            dependencies: [
+              dependency("@rpath/B.dylib"),
+              dependency("@loader_path/C.dylib"),
+            ],
+          }),
+        ),
+        "Contents/MacOS/search/B.dylib": parsed(slice({ platform: 999 })),
+        [b]: parsed(
+          slice({
+            install_name: "@rpath/cached-B.dylib",
+            dependencies: [dependency("@rpath/missing.dylib")],
+          }),
+        ),
+        [c]: parsed(
+          slice({ dependencies: [dependency("@rpath/cached-B.dylib")] }),
+        ),
+      }),
+      { roots: [MAIN] },
+    );
+    expect(edgeFor(trace, a, "@rpath/B.dylib")).toMatchObject({
+      resolution: { status: "conditional", image: b },
+      candidates: [{ outcome: "undetermined" }, { outcome: "resolved" }],
+    });
+    expect(edgeFor(trace, MAIN, "@loader_path/B.dylib")).toMatchObject({
+      loader_conditional: false,
+      resolution: { status: "resolved", image: b },
+    });
+    expect(edgeFor(trace, b, "@rpath/missing.dylib")).toMatchObject({
+      loader_conditional: true,
+      via: [MAIN, a, b],
+      resolution: { status: "unresolved" },
+    });
+    expect(
+      trace.findings.find(({ kind }) => kind === "required-load-unresolved")
+        ?.explanation,
+    ).toContain("dependency-expansion chain");
+    expect(edgeFor(trace, c, "@rpath/cached-B.dylib")).toMatchObject({
+      loader_conditional: false,
+      resolution: { status: "resolved", image: b },
+      candidates: [{ source: "already-loaded" }],
+    });
+  });
+
   it("loads each image once per process and reuses matching install names", async () => {
     const a = "Contents/Frameworks/libA.dylib";
     const b = "Contents/Frameworks/libB.dylib";

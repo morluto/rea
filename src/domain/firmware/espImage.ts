@@ -13,11 +13,13 @@ import {
   type EspImageObservations,
   type ObservedSegmentHeader,
 } from "./espImageFacts.js";
+import { espChipForId } from "./espChips.js";
 import {
   ESP_APP_DESC_BYTES,
   ESP_FLASH_SECTOR_BYTES,
   ESP_IMAGE_DIGEST_BYTES,
   ESP_IMAGE_SEGMENT_HEADER_BYTES,
+  espImageHeaderChipId,
   firstUnerased,
   offsetText,
   u32,
@@ -79,7 +81,10 @@ const recognizeHeader = (
     return undefined;
   const count = prefix[1] ?? 0;
   if (count > ESP_IMAGE_MAX_SEGMENTS) return undefined;
-  if (count > 0 && prefix.length >= 16 && fileSize >= 16) {
+  const held = Math.min(prefix.length, fileSize);
+  const firstEsp8266SegmentEnd =
+    ESP8266_IMAGE_HEADER_BYTES + ESP_IMAGE_SEGMENT_HEADER_BYTES;
+  if (count > 0 && held >= firstEsp8266SegmentEnd) {
     const firstLoad = u32(prefix, 8);
     if (
       ESP8266_LOAD_REGIONS.some(
@@ -90,13 +95,16 @@ const recognizeHeader = (
       return "esp8266";
   }
   if (
-    fileSize < ESP_IMAGE_HEADER_BYTES ||
-    prefix.length < ESP_IMAGE_HEADER_BYTES
+    held < firstEsp8266SegmentEnd ||
+    (prefix[2] ?? 0) > LAST_SPI_MODE ||
+    !SPI_SPEEDS.has((prefix[3] ?? 0) & 0x0f)
   )
     return undefined;
-  return (prefix[2] ?? 0) > LAST_SPI_MODE ||
-    !SPI_SPEEDS.has((prefix[3] ?? 0) & 0x0f) ||
-    (prefix[23] ?? 0) > 1
+  if (fileSize < ESP_IMAGE_HEADER_BYTES)
+    return espChipForId(espImageHeaderChipId(prefix)) === undefined
+      ? undefined
+      : "esp-image";
+  return held < ESP_IMAGE_HEADER_BYTES || (prefix[23] ?? 0) > 1
     ? undefined
     : "esp-image";
 };
@@ -244,6 +252,7 @@ class StreamingEspImageDecoder<
   #segmentCount = 0;
   #checksum = CHECKSUM_SEED;
   #descriptorBytes = 0;
+  #firstNonzeroPadding: number | undefined;
   #checksumOffset: number | undefined;
   #storedChecksum: number | undefined;
   #imageSha256: string | undefined;
@@ -320,6 +329,7 @@ class StreamingEspImageDecoder<
         segments: this.#segments,
         descriptorBytes: this.#descriptor.subarray(0, this.#descriptorBytes),
         checksum: this.#checksum,
+        firstNonzeroPadding: this.#firstNonzeroPadding,
         checksumOffset: this.#checksumOffset,
         storedChecksum: this.#storedChecksum,
         imageSha256: this.#imageSha256,
@@ -381,6 +391,10 @@ class StreamingEspImageDecoder<
         this.#restFirstUnerased ??= firstUnerased(bytes, this.#position);
         break;
       case "padding":
+        if (this.#firstNonzeroPadding === undefined) {
+          const index = bytes.findIndex((byte) => byte !== 0);
+          if (index !== -1) this.#firstNonzeroPadding = this.#position + index;
+        }
         break;
     }
     if (

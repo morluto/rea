@@ -88,6 +88,22 @@ export interface FakeKunaBehavior {
   readonly stringDelayMs?: number;
   readonly stringPadding?: number;
   readonly stringStderrBytes?: number;
+  readonly segments?: readonly {
+    readonly start: number;
+    readonly hex: string;
+    readonly memory: number;
+    readonly fileOffset: number;
+  }[];
+  readonly fixups?: readonly {
+    readonly address: number;
+    readonly kind: "bind" | "rebase";
+    readonly symbol: string | null;
+    readonly target: number | null;
+    readonly file_bytes: string | null;
+    readonly returned: "file" | "applied" | "placeholder";
+  }[];
+  readonly fixupsUnread?: string;
+  readonly readExtentOff?: boolean;
 }
 
 const SCRIPT = String.raw`
@@ -96,8 +112,27 @@ const path = require("node:path");
 const behavior = JSON.parse(fs.readFileSync(__filename + ".json", "utf8"));
 fs.appendFileSync(__filename + ".calls", JSON.stringify({ pid: process.pid, at: Date.now(), argv: process.argv.slice(2), home: process.env.HOME, xdg: process.env.XDG_CACHE_HOME, path: process.env.PATH ?? null }) + "\n");
 const args = process.argv.slice(2);
-const functions = behavior.functions ?? [{ name: "main", addr: "0x1000" }, { name: "helper", addr: "0x1040" }];
+const detected = behavior.functions ?? [{ name: "main", addr: "0x1000" }, { name: "helper", addr: "0x1040" }];
 const hang = () => setInterval(() => {}, 1000);
+const mapOption = ["--boundaries", "--define-function"].find((option) => args.includes(option));
+const mapFile = args[args.indexOf(mapOption) + 1];
+const ranges = mapOption === undefined ? undefined : fs.readFileSync(mapFile.slice(1), "utf8").split("\n").filter((line) => line !== "" && !line.startsWith("#")).map((line) => {
+  const parsed = /^(0x[0-9a-f]+)-(0x[0-9a-f]+)(?:=(.+))?$/u.exec(line);
+  if (parsed === null) { process.stderr.write("error: --boundaries " + mapFile + ": 1 range does not parse, so none was applied\nusage: kuna functions <binary>\n                [--json]\n"); process.exit(2); }
+  return { addr: parsed[1], start: parseInt(parsed[1], 16), end: parseInt(parsed[2], 16), name: parsed[3] };
+});
+const bounded = (listed) => {
+  if (ranges === undefined) return { listed };
+  const strict = args.includes("--strict-boundaries");
+  const inside = (fn) => ranges.some(({ start, end }) => parseInt(fn.addr, 16) >= start && parseInt(fn.addr, 16) < end);
+  const outside = listed.filter((fn) => !inside(fn));
+  const declared = ranges.map(({ addr, start, end, name }) => ({ addr, name: name ?? "sub_" + start.toString(16), size: end - start }));
+  return {
+    listed: strict ? declared : [...declared, ...outside],
+    boundaries: { ranges: ranges.length, dropped_inside: listed.filter((fn) => inside(fn) && !ranges.some(({ addr }) => addr === fn.addr)).length, unlisted: outside.length, strict },
+  };
+};
+const functions = bounded(detected).listed;
 const whenReleased = (command, action) => {
   if (!behavior.gatedCommands?.includes(command)) { action(); return; }
   const waiting = setInterval(() => {
@@ -122,8 +157,9 @@ if (args[0] === "--version") {
   if (mode === "hang") hang();
   else if (mode === "not-json") process.stdout.write("functions: 2\n");
   else {
-    const listed = [...functions, ...(behavior.inventoryEntries ?? []), ...(behavior.inventoryImports === false ? [] : [{ name: "puts", addr: "0x2000" }])].map((fn) => ({ name: fn.name, address: parseInt(fn.addr, 16), address_hex: fn.addr, aliases: fn.aliases ?? [], object_location: null, size: fn.size ?? (fn.name === "puts" ? 0 : 16) }));
-    setTimeout(() => process.stdout.write(JSON.stringify({ binary: args[1], count: listed.length, total: listed.length, error: null, functions: listed }, null, 2) + "\n"), behavior.inventoryDelayMs ?? 0);
+    const found = bounded([...detected, ...(behavior.inventoryEntries ?? []), ...(behavior.inventoryImports === false ? [] : [{ name: "puts", addr: "0x2000" }])]);
+    const listed = found.listed.map((fn) => ({ name: fn.name, address: parseInt(fn.addr, 16), address_hex: fn.addr, aliases: fn.aliases ?? [], object_location: null, size: fn.size ?? (fn.name === "puts" ? 0 : 16) }));
+    setTimeout(() => process.stdout.write(JSON.stringify({ binary: args[1], count: listed.length, total: listed.length, error: null, boundaries: found.boundaries, functions: listed }, null, 2) + "\n"), behavior.inventoryDelayMs ?? 0);
   }
 } else if (args[0] === "strings") {
   if (behavior.strings === "exit-failure") { process.stderr.write("fixture string scan failed\n"); process.exit(7); }
@@ -211,6 +247,19 @@ if (args[0] === "--version") {
     if (mode === "noisy") process.stdout.write(Buffer.alloc(9 * 1024 * 1024, 0x20));
     if (mode !== "silent") process.stdout.write("wrote " + output + ": " + stem + ".c (" + c.length + " bytes); functions: " + reported + " ok, " + failed + " failed\n");
   }, behavior.delayMs ?? 0));
+} else if (args[0] === "read") {
+  // read <input> 0xADDR --addr --bytes N --json
+  const start = parseInt(args[2], 16);
+  const segment = (behavior.segments ?? []).find((entry) => start >= entry.start && start < entry.start + entry.memory);
+  if (segment === undefined) { process.stderr.write("error: no bytes mapped at " + args[2] + " in " + args[1] + ": no loaded segment covers it\n"); process.exit(1); }
+  const hex = (value) => "0x" + value.toString(16);
+  const end = Math.min(start + Number(args[5]), segment.start + segment.memory);
+  const fileEnd = segment.start + segment.hex.length / 2;
+  const image = segment.hex.padEnd(segment.memory * 2, "0").slice((start - segment.start) * 2, (end - segment.start) * 2);
+  const range = (from, to, source) => ({ start: from, start_hex: hex(from), end: to, end_hex: hex(to), size: to - from, source, file_offset: source === "file" ? segment.fileOffset + from - segment.start : null, segment: { index: 0 }, overlaps: [] });
+  const provenance = [...(start < fileEnd ? [range(start, Math.min(end, fileEnd), "file")] : []), ...(end > fileEnd ? [range(Math.max(start, fileEnd), end, "zero-fill")] : [])];
+  const fixups = (behavior.fixups ?? []).filter((slot) => slot.address + 8 > start && slot.address < end).map((slot) => ({ ...slot, address_hex: hex(slot.address), size: 8, addend: null, target_hex: slot.target === null ? null : hex(slot.target) }));
+  process.stdout.write(JSON.stringify({ binary: args[1], kind: "data", target: { address: start }, start, start_hex: hex(start), end, end_hex: hex(end), count: 1, bytes: end - start + (behavior.readExtentOff ? 1 : 0), truncated: false, notes: [], hex: image, rows: [{ address: start, size: 16, bytes: "", ascii: "" }], fixups_coverage: behavior.fixupsUnread === undefined ? "chained-fixups" : "partial", fixups_reason: behavior.fixupsUnread ?? null, fixups, provenance }, null, 2));
 } else if (args[0] === "decompile") {
   // decompile <input> <0xaddr> --addr: the single-function path.
   const fn = (behavior.standaloneFunctions ?? functions).find((candidate) => candidate.addr === args[2]);

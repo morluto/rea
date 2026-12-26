@@ -1,6 +1,8 @@
 import { getEventListeners } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { testWaitDeadline } from "../../tests/support/testWait.js";
 import {
   windowsObservationAuthority as authorityWith,
@@ -63,7 +65,10 @@ describe("Windows native UI helper runtime", () => {
 
   it("creates, observes, and closes a Windows UI worker cleanly", async () => {
     let cleaned = 0;
+    const authority = authorityWith({ nativeUi: true, protocolStdin: true });
     const launcher: WindowsUiWorkerLauncher = (payload) => {
+      expect(payload.addonPath).toBe(authority.imagePath);
+      expect(payload.addonIdentity).toEqual(authority.imageIdentity);
       expect(payload.request).toMatchObject({
         pid: 42,
         window_id: 100,
@@ -87,7 +92,7 @@ describe("Windows native UI helper runtime", () => {
       "observe_native_ui",
       {},
       5000,
-      () => authorityWith({ nativeUi: true, protocolStdin: true }),
+      () => authority,
       launcher,
     );
     expect(runtime.resources()).toEqual([]);
@@ -251,34 +256,30 @@ describe("Windows native UI helper runtime", () => {
     expect(
       provider.capabilities().every((cap) => cap.effects.launchesProcess),
     ).toBe(true);
-    const client = provider.createClient(peTarget);
-    try {
-      const result = await client.execute("observe_native_ui", {
-        pid: 4242,
-        window_id: 65536,
-        screenshot: false,
-        accessibility: true,
-      });
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value.provider.id).toBe("native-ui");
-      expect(result.value.result).toMatchObject({
-        target_sha256: peTarget.sha256,
-        initial: {
-          window: { class_name: "#32770", title: "Demo Dialog" },
-          nodes: [
-            expect.objectContaining({ role: "Window", class_name: "#32770" }),
-            expect.objectContaining({
-              role: "Button",
-              control_id: 1,
-              actions: ["Invoke"],
-            }),
-          ],
-        },
-      });
-    } finally {
-      await client.close();
-    }
+    const client = closedAfterTest(provider.createClient(peTarget));
+    const result = await client.execute("observe_native_ui", {
+      pid: 4242,
+      window_id: 65536,
+      screenshot: false,
+      accessibility: true,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.provider.id).toBe("native-ui");
+    expect(result.value.result).toMatchObject({
+      target_sha256: peTarget.sha256,
+      initial: {
+        window: { class_name: "#32770", title: "Demo Dialog" },
+        nodes: [
+          expect.objectContaining({ role: "Window", class_name: "#32770" }),
+          expect.objectContaining({
+            role: "Button",
+            control_id: 1,
+            actions: ["Invoke"],
+          }),
+        ],
+      },
+    });
   });
 
   it("stops waiting immediately on abort even if a hung worker never resolves result", async () => {

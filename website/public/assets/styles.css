@@ -1,6 +1,5 @@
 :root {
   color-scheme: light;
-  /* Built from the logo: ink #14191e, paper #edf2f6, cyan #02adfa. */
   --ink: #14191e;
   --muted: #56626d;
   --line: #dbe3ea;
@@ -14,7 +13,6 @@
   --button-hover: #2a333c;
   --button-text: #ffffff;
   --selection: #c8e6f7;
-  /* Article body text; components inside an article keep their own color. */
   --article-text: #3a4550;
   --font-latin: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial;
   --font-code: "SFMono-Regular", Consolas, "Liberation Mono";
@@ -222,7 +220,6 @@ section[id] {
 }
 @media (forced-colors: active) {
   .language-picker summary::after {
-    /* Keep the mask visible with the user's high-contrast text color. */
     forced-color-adjust: none;
     background-color: CanvasText;
   }
@@ -231,7 +228,7 @@ section[id] {
   position: absolute;
   inset-inline-end: 0;
   top: calc(100% + 0.5rem);
-  z-index: 12;
+  z-index: 21;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.15rem;
@@ -342,7 +339,9 @@ section[id] {
   background: var(--soft);
   color: var(--ink);
 }
-/* The switch needs the theme script, which marks the root element. */
+.theme-toggle:not([aria-label]) {
+  visibility: hidden;
+}
 :root:not([data-theme]) .theme-toggle,
 .theme-toggle[hidden],
 .theme-toggle .theme-sun,
@@ -671,7 +670,6 @@ pre code {
 .page-heading {
   padding-block: 4.3rem 2.7rem;
 }
-/* An illustration under the introduction of a guide or post. */
 .page-art {
   display: block;
   width: 100%;
@@ -744,7 +742,8 @@ pre code {
   outline-offset: -3px;
 }
 @media print {
-  .guide-search {
+  .guide-search,
+  .contributors-search {
     display: none;
   }
 }
@@ -817,6 +816,16 @@ pre code {
   top: 2rem;
   padding-top: 2.4rem;
   font-size: 0.875rem;
+}
+@media screen and (min-width: 641px) {
+  .contents {
+    max-height: calc(100svh - 4rem);
+    overflow-y: auto;
+    margin-inline: -0.5rem;
+    padding-inline: 0.5rem;
+    padding-bottom: 0.5rem;
+    scroll-padding-block: 0.5rem;
+  }
 }
 .contents p {
   font-weight: 600;
@@ -1066,15 +1075,25 @@ pre code {
   margin: 0;
 }
 .figure-viewport {
-  overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: 5px;
 }
 .explanatory-figure img {
   display: block;
   width: 100%;
-  min-width: 880px;
   height: auto;
+}
+@media screen {
+  .figure-viewport {
+    overflow-x: auto;
+  }
+  .explanatory-figure img {
+    min-width: 880px;
+  }
+  .th04-ring-figure img,
+  .ctf-mask-figure img {
+    min-width: 680px;
+  }
 }
 .explanatory-figure figcaption {
   max-width: 800px;
@@ -1137,7 +1156,8 @@ pre code {
   margin-bottom: 0;
 }
 .aegis-demo .button:disabled,
-[data-aegis-check]:disabled {
+[data-aegis-check]:disabled,
+[data-aegis-check][aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }
@@ -1486,10 +1506,6 @@ pre code {
 .th04-overview {
   margin-bottom: 3.2rem;
 }
-.th04-ring-figure img,
-.ctf-mask-figure img {
-  min-width: 680px;
-}
 .notion-channel {
   color: var(--accent);
   background: var(--soft);
@@ -1654,6 +1670,9 @@ pre code {
   background: var(--page);
   border-bottom: 1px solid var(--line);
 }
+.home-page-nav:where([open]) {
+  z-index: 21;
+}
 .home-page-nav > summary {
   display: flex;
   align-items: center;
@@ -1724,7 +1743,6 @@ pre code {
 .home-workflow[id] {
   scroll-margin-top: 5.25rem;
 }
-/* Newcomers see the step-by-step guide before the shortcuts below it. */
 .home-setup-agent > .home-expert-shortcut {
   margin: 0.5rem 0 1.25rem;
   color: var(--ink);
@@ -1749,8 +1767,7 @@ pre code {
     border: 0;
     z-index: 2;
   }
-  /* Without the script the sidebar starts closed; its summary opens it. */
-  .home-page-nav[open] > summary {
+  .home-page-nav[open] > summary:not(:focus) {
     display: none;
   }
   .home-nav-links {
@@ -1796,12 +1813,9 @@ pre code {
   max-width: 56rem;
   text-align: center;
 }
-/* The scene spans the window; keep it from widening the page. */
 main:has(.home-art) {
   overflow-x: clip;
 }
-/* A night scene behind the introduction: a paper boat on a canal becomes a
-   ship of light. Dark theme only, since the scene is a night sky. */
 .home-art {
   display: none;
 }
@@ -1825,7 +1839,6 @@ main:has(.home-art) {
   height: 100%;
   object-fit: cover;
   object-position: 15% bottom;
-  /* Dim the picture itself so its colour survives behind white text. */
   filter: brightness(0.62) saturate(1.12);
 }
 .home-art::before {
@@ -1852,8 +1865,6 @@ main:has(.home-art) {
 :root[data-theme="dark"] .home-intro .lede {
   color: rgb(236 240 244 / 88%);
 }
-/* Over the scene, the outlined links get a frosted fill so they stay legible
-   when the picture behind them is busy. */
 :root[data-theme="dark"] .home-intro .community-links a {
   border-color: rgb(237 242 246 / 16%);
   background: rgb(11 14 17 / 55%);
@@ -1873,16 +1884,12 @@ main:has(.home-art) {
     background-image: url("hero/paper-boat-end.jpg");
   }
 }
-/* A one-line teaser above the headline. The separator dot and the external
-   arrow are drawn here, so translations carry only the words. */
 .home-announcement {
   margin-block: -2.25rem 2.25rem;
   font-family: var(--font-mono);
   font-size: 1.0625rem;
   line-height: 1.6;
 }
-/* The teaser and its link wrap as two units, so a narrow screen puts
-   "learn more" on its own line instead of splitting a word. */
 .home-announcement a {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1947,7 +1954,6 @@ main:has(.home-art) {
     font-size: 0.9rem;
   }
 }
-/* A question to the reader between the introduction and the buttons. */
 .home-question {
   margin-block: 1.4rem 0;
   color: var(--ink);
@@ -1957,6 +1963,7 @@ main:has(.home-art) {
 }
 .home-intro h1 {
   margin-inline: auto;
+  overflow-wrap: anywhere;
   font-size: clamp(2.4rem, 5.6vw, 4.5rem);
   line-height: 1.04;
   letter-spacing: -0.035em;
@@ -1984,7 +1991,6 @@ main:has(.home-art) {
   max-width: 22rem;
   margin: 0.5rem 0 0;
 }
-/* Small community links under the hero buttons. */
 .community-links {
   display: flex;
   flex-wrap: wrap;
@@ -2018,7 +2024,6 @@ main:has(.home-art) {
     font-size: 0.85rem;
   }
 }
-/* Real REA sessions, one per showcase, switched by a row of tabs. */
 .showcase-tabs {
   display: grid;
   justify-items: center;
@@ -2081,7 +2086,6 @@ html[dir="rtl"] .showcase-progress {
 .showcase-tabs [role="tabpanel"] a:hover img {
   border-color: var(--line-strong);
 }
-/* The setup panel is the product window under the headline. */
 .home-setup {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
@@ -2141,7 +2145,6 @@ html[dir="rtl"] .showcase-progress {
   gap: 0.6rem 1.25rem;
   font-size: 0.85rem;
 }
-/* The label gets its own line so the platform links stay together. */
 .home-install-resources > span {
   flex-basis: 100%;
   color: var(--muted);
@@ -2794,7 +2797,6 @@ html[dir="rtl"] .showcase-progress {
   .home-hero {
     padding-block: 2.8rem;
   }
-  /* On phones the scene sits under the text instead of behind the headline. */
   :root[data-theme="dark"] .home-art {
     top: -2.8rem;
   }
@@ -2855,13 +2857,12 @@ html[dir="rtl"] .showcase-progress {
   .container {
     width: calc(100% - 2.5rem);
   }
-  /* Keep every link on one line; the row scrolls sideways when it is full. */
   .navigation {
     flex-wrap: nowrap;
     justify-content: flex-start;
     gap: 1.1rem;
-    margin-inline: -1.25rem;
-    padding-inline: 1.25rem;
+    margin: -7px -1.25rem;
+    padding: 7px 1.25rem;
     overflow-x: auto;
     font-size: 0.875rem;
     scrollbar-width: none;
@@ -3063,7 +3064,6 @@ html[dir="rtl"] .showcase-progress {
   }
 }
 
-/* Keep prose natural in each language while code and evidence stay left-to-right. */
 html:lang(zh),
 html:lang(ja),
 html:lang(ko),
@@ -3098,9 +3098,19 @@ html[dir="rtl"] .aegis-calculation {
   unicode-bidi: isolate;
   text-align: left;
 }
+html[dir="rtl"] .contributors-search input:not(:placeholder-shown) {
+  direction: ltr;
+  text-align: right;
+}
 html[dir="rtl"] .percent-display {
   direction: ltr;
   unicode-bidi: isolate;
+}
+html[dir="rtl"] .expert-rule span,
+html[dir="rtl"] .agent-percent-rule strong {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: right;
 }
 @media (min-width: 851px) {
   html[dir="rtl"]
@@ -3174,7 +3184,6 @@ html[dir="rtl"] .brand-name {
   }
 }
 
-/* Select fonts with the appropriate CJK glyph forms. */
 :lang(ja) {
   --font-sans:
     var(--font-latin), "Hiragino Sans", "Hiragino Kaku Gothic ProN",
@@ -3211,9 +3220,6 @@ html[dir="rtl"] .brand-name {
   --font-sans: var(--font-latin), sans-serif;
   --font-mono: var(--font-code), monospace;
 }
-/* The language offer floats above the page so content never shifts. */
-/* It shares the bottom edge with the back-to-top button, which returns once
-   the offer is accepted or dismissed. */
 body:has(.language-suggestion) .back-to-top {
   display: none;
 }
@@ -3411,8 +3417,11 @@ html[dir="rtl"] .scroll-progress {
     --muted: #333;
     --line: #ccc;
     --soft: #f4f6f8;
+    --raised: #f7f9fb;
+    --tint: #e0eff8;
     --accent: #000;
     --page: #fff;
+    --article-text: #3a4550;
   }
   .site-header,
   .site-footer,
@@ -3421,13 +3430,37 @@ html[dir="rtl"] .scroll-progress {
   .scroll-progress,
   .toast,
   .toc,
-  .anchor-btn {
+  .home-page-nav,
+  .anchor-btn,
+  .copy-button,
+  .showcase-tablist,
+  button,
+  .aegis-clock-controls :is(label, input, .aegis-clock-scale, .actions),
+  [data-aegis-check],
+  .dino-controls {
     display: none !important;
   }
   body {
     background: #fff;
     color: #000;
     font-size: 11pt;
+  }
+  :root[data-theme="dark"] .home-art {
+    display: none;
+  }
+  :root[data-theme="dark"] .home-intro :is(h1, .lede, .home-question) {
+    text-shadow: none;
+  }
+  :root[data-theme="dark"] .home-intro .lede,
+  :root[data-theme="dark"] .home-intro .community-links a,
+  :root[data-theme="dark"] .home-announcement a {
+    color: var(--ink);
+    text-shadow: none;
+  }
+  :root[data-theme="dark"] .home-intro .community-links a,
+  :root[data-theme="dark"] .home-announcement a {
+    border-color: var(--line);
+    background: none;
   }
   :where(:root[data-theme="dark"]) .article p,
   :where(:root[data-theme="dark"]) .article li,
@@ -3436,6 +3469,12 @@ html[dir="rtl"] .scroll-progress {
   .article li,
   .guide-route span {
     color: #000;
+  }
+  pre {
+    white-space: pre-wrap;
+  }
+  pre code {
+    overflow-wrap: anywhere;
   }
   .agent-terminal,
   :where(:root[data-theme="dark"]) .agent-terminal,

@@ -1,5 +1,6 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
@@ -25,6 +26,23 @@ async function fixture() {
   await workflowGit(root, ["commit", "-qm", "fixture"]);
   return root;
 }
+
+it("reads the old and staged sources in one Git batch", async () => {
+  const root = await fixture();
+  const path = join(root, "old file.ts");
+  await writeFile(path, "// legacy\nexport const a = 2;\n");
+  await workflowGit(root, ["add", "."]);
+  await writeFile(path, "// unstaged\n");
+  const trace = join(root, "trace.log");
+  await executeWorkflowFixture(
+    process.execPath,
+    [resolve("scripts/lint/new-comments.mjs"), "--staged"],
+    { cwd: root, env: { ...process.env, GIT_TRACE: trace } },
+  );
+  const calls = await readFile(trace, "utf8");
+  expect(calls.match(/git cat-file --batch/gu)).toHaveLength(1);
+  expect(calls).not.toContain("git ls-tree");
+});
 
 it("locates real JS and TS comments including inline blocks without interpreting sample text", async () => {
   const root = await fixture();
@@ -53,6 +71,89 @@ it("locates real JS and TS comments including inline blocks without interpreting
   await expect(lint(root, "--staged")).rejects.toMatchObject({
     code: 1,
     stderr: expect.stringContaining("new.mts:5:30: new inline"),
+  });
+});
+
+it("checks HTML and template comments without treating examples or data as code", async () => {
+  const root = await fixture();
+  const page = join(root, "page.html");
+  const template = join(root, "header.html.tmpl");
+  const clean = [
+    "<!-- website:theme:start -->",
+    "<!-- prettier-ignore -->",
+    "<!-- SPDX-License-Identifier: MIT -->",
+    "<pre><code>// example</code></pre>",
+    '<div title="<!-- value -->">/* literal */</div>',
+    '<script type="application/json">{"example":"// text"}</script>',
+    '<script src="app.js">// fallback data</script>',
+    "<script>/** @type {number} */ const count = 1;</script>",
+    '<script>const url = "https://example.test/";</script>',
+    '<style>p::before { content: "/* text */"; }</style>',
+    "<style>/* stylelint-disable color-no-hex */</style>",
+    "<!-- website:theme:end -->",
+  ].join("\n");
+  await writeFile(page, clean);
+  await writeFile(template, "<script>start()</script>");
+  await expect(lint(root)).resolves.toMatchObject({ stderr: "" });
+  await writeFile(template, "<script>start(); // note\n</script>");
+  await writeFile(
+    page,
+    [
+      "<!-- history -->",
+      '<template><script type="module">',
+      "  // context",
+      "</script></template>",
+      "<noscript>",
+      "<!-- fallback -->",
+      "<style>p { /* color */ color: red }</style>",
+      "</noscript>",
+    ].join("\r\n"),
+  );
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringMatching(
+      /header\.html\.tmpl:1:18: new inline.*page\.html:1:1: new standalone.*page\.html:3:3: new standalone.*page\.html:6:1: new standalone.*page\.html:7:12: new inline/su,
+    ),
+  });
+});
+
+it("loads only the comment parsers needed by each invocation", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "workflow.yml"), "name: test # note\n");
+  await workflowGit(root, ["add", "workflow.yml"]);
+  await workflowGit(root, ["commit", "-qm", "workflow"]);
+
+  const trace = join(root, "parser-loads.mjs");
+  await writeFile(
+    trace,
+    `import { registerHooks } from "node:module";
+     const requested = new Set();
+     registerHooks({
+       resolve(id, context, next) {
+         if (id === "@babel/parser" || id === "yaml") requested.add(id);
+         return next(id, context);
+       }
+     });
+     process.on("exit", () => process.stderr.write([...requested].sort().join(",")));`,
+  );
+  const check = (...args: string[]) =>
+    executeWorkflowFixture(
+      process.execPath,
+      [
+        "--import",
+        pathToFileURL(trace).href,
+        resolve("scripts/lint/new-comments.mjs"),
+        ...args,
+      ],
+      { cwd: root },
+    );
+  expect((await check("--staged")).stderr).toBe("");
+  expect((await check("--audit", "old file.ts")).stderr).toBe("@babel/parser");
+  expect((await check("--audit", "workflow.yml")).stderr).toBe("yaml");
+  await expect(check("--audit")).resolves.toMatchObject({
+    stdout: "old file.ts:1:1: standalone\nworkflow.yml:1:12: inline\n",
+    stderr: "@babel/parser,yaml",
   });
 });
 
@@ -129,6 +230,258 @@ it("distinguishes Python and native comments from directives and literal data", 
     "test.hpp:2:1: standalone",
     "test.swift:4:1: standalone",
     "tool.py:6:1: standalone",
+  ]);
+});
+
+it("preserves Ruby magic comments without exempting prose or inactive directives", async () => {
+  const root = await fixture();
+  const samples = {
+    "header.rb": [
+      "#!/usr/bin/env ruby",
+      "# encoding: utf-8",
+      "# frozen_string_literal: true",
+      "puts 'ok'",
+      "# warn_indent: false",
+      "# shareable_constant_value: literal",
+      "DATA = []",
+    ],
+    "modeline.rb": [
+      "# -*- coding: utf-8; mode: ruby; frozen_string_literal: true -*-",
+      "# shareable_constant_value: experimental_copy",
+      "# shareable_constant_value: experimental_everything",
+      "# shareable_constant_value: none",
+    ],
+    "simple.rb": [
+      "# -*- frozen_string_literal: true -*-",
+      "# warn_indent: true",
+    ],
+    "quoted.rb": [
+      '# frozen-string-literal: "true"',
+      "puts 'ok' # warn_indent: true",
+    ],
+  };
+  for (const [name, lines] of Object.entries(samples))
+    await writeFile(join(root, name), lines.join("\n"));
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).resolves.toMatchObject({ stderr: "" });
+
+  await writeFile(
+    join(root, "notes.rb"),
+    [
+      "# -*- frozen_string_literal: true; note -*-",
+      "# warn_indent: true for the next method",
+      "# shareable_constant_value: sometimes",
+      "puts 'ok' # shareable_constant_value: literal",
+      "# frozen_string_literal: true",
+    ].join("\n"),
+  );
+  await workflowGit(root, ["add", "notes.rb"]);
+  await workflowGit(root, ["commit", "-qm", "record Ruby comments"]);
+  const { stdout } = await lint(root, "--audit", "notes.rb");
+  expect(stdout.trim().split("\n")).toEqual([
+    "notes.rb:1:1: standalone",
+    "notes.rb:2:1: standalone",
+    "notes.rb:3:1: standalone",
+    "notes.rb:4:11: inline",
+    "notes.rb:5:1: standalone",
+  ]);
+});
+
+it("checks build and fixture sources while preserving directives, literals and assembly operands", async () => {
+  const root = await fixture();
+  const samples = {
+    "config.toml": ['value = """', "# data", '"""', "count = 1 # note"],
+    "fixture.sol": [
+      "// SPDX-License-Identifier: MIT",
+      'string constant data = "// literal";',
+      "/* note */",
+      "contract Example {} // note",
+    ],
+    "layout.ld": ["SECTIONS { .text : { *(.text) } }", "/* note */"],
+    "probe.S": [
+      "#define VALUE 42",
+      '  .asciz "/* data */"',
+      "  mov r0, #VALUE // note",
+      "  .word 1 /* note */",
+    ],
+    "route.rb": [
+      "# frozen_string_literal: true",
+      'puts "# data" # note',
+      "=begin",
+      "note",
+      "=end",
+    ],
+    "verify.go": [
+      "//go:build linux",
+      "// +build linux",
+      "",
+      "package main",
+      "var s = `// data`",
+      "// note",
+    ],
+  };
+  for (const [file, lines] of Object.entries(samples))
+    await writeFile(join(root, file), lines.join("\n"));
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("probe.S:3:18: new inline"),
+  });
+  await workflowGit(root, ["commit", "-qm", "record fixture sources"]);
+  const { stdout } = await lint(root, "--audit", ...Object.keys(samples));
+  expect(stdout.trim().split("\n")).toEqual([
+    "config.toml:4:11: inline",
+    "fixture.sol:3:1: standalone",
+    "fixture.sol:4:21: inline",
+    "layout.ld:2:1: standalone",
+    "probe.S:3:18: inline",
+    "probe.S:4:11: inline",
+    "route.rb:2:15: inline",
+    "route.rb:3:1: standalone",
+    "verify.go:6:1: standalone",
+  ]);
+});
+
+it("checks Makefiles and fixture languages without treating literals or indices as prose", async () => {
+  const root = await fixture();
+  const samples = {
+    "App.csproj": [
+      "<Project><![CDATA[<!-- data -->]]>",
+      "<!-- note -->",
+      "</Project>",
+    ],
+    "Main.smali": [
+      'const-string v0, "a\\"#data" # note',
+      "const/16 v0, '#'",
+      "# note",
+    ],
+    Makefile: [
+      "VALUE := literal\\#value # note",
+      "all:",
+      "\t@echo '# data' # note",
+    ],
+    "arm.s": [
+      "movz x0, #0x20 // note",
+      "movk x0, #0x40, lsl #16",
+      '.ascii "; # // data"',
+      "/* note */",
+      "svc # 0",
+      "mov x0, # 4",
+    ],
+    "gnu.s": [
+      "nop; ret",
+      ".type marker, @function",
+      ".byte 97 # note",
+      ".byte 'a # note",
+      ".byte '#",
+      ".byte '\\n # note",
+    ],
+    "module.wat": [
+      '(module (func (;0;) (export ";; data (; data ;)"))',
+      "  (; outer (; inner ;) end ;)",
+      "  ;; note",
+      ")",
+    ],
+    "other.cfg": ["# unrelated syntax"],
+    "probe.s": ['.setcpu "6502"', "lda #7 ; note", "; note"],
+    "proguard.cfg": ["-repackageclasses 'a#b' # note", "# note"],
+  };
+  for (const [file, lines] of Object.entries(samples))
+    await writeFile(join(root, file), lines.join("\n"));
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("module.wat:2:3: new standalone"),
+  });
+  await workflowGit(root, ["commit", "-qm", "record fixture comments"]);
+  const { stdout } = await lint(root, "--audit", ...Object.keys(samples));
+  expect(stdout.trim().split("\n")).toEqual([
+    "App.csproj:2:1: standalone",
+    "Main.smali:1:29: inline",
+    "Main.smali:3:1: standalone",
+    "Makefile:1:25: inline",
+    "Makefile:3:17: inline",
+    "arm.s:1:16: inline",
+    "arm.s:4:1: standalone",
+    "gnu.s:3:10: inline",
+    "gnu.s:4:10: inline",
+    "gnu.s:6:11: inline",
+    "module.wat:2:3: standalone",
+    "module.wat:3:3: standalone",
+    "probe.s:2:8: inline",
+    "probe.s:3:1: standalone",
+    "proguard.cfg:1:25: inline",
+    "proguard.cfg:2:1: standalone",
+  ]);
+});
+
+it("checks shell, hook and CSS notes without treating script or stylesheet data as prose", async () => {
+  const root = await fixture();
+  await mkdir(join(root, ".husky"));
+  const samples = {
+    ".husky/pre-commit": ["# note", "echo ok"],
+    ".husky/pre-push": ["echo ok # note"],
+    "build.bash": ["echo a#b # note"],
+    "build.bat": [":: note", "rem SPDX-License-Identifier: MIT"],
+    "run.sh": [
+      "#!/bin/sh",
+      "# shellcheck disable=SC2086",
+      'echo "$#" "${name#prefix}" "# data"',
+      "cat <<'END'",
+      "# data",
+      "END",
+      "# note",
+      "echo ok # note",
+    ],
+    "run.ps1": [
+      "#Requires -Version 7",
+      "$s = @'",
+      "# data",
+      "'@",
+      "<# multi",
+      "line #>",
+      "$s # note",
+    ],
+    "run.cmd": [
+      "@echo off",
+      "echo rem data",
+      "echo ok ^& rem data",
+      "@REM note",
+      "echo ok & rem note",
+    ],
+    "site.css": [
+      'a { content: "/* data */"; color: #fff; }',
+      "/* note",
+      " */",
+      "a { /* note */ color: red; }",
+      "/* stylelint-disable-next-line color-no-hex */",
+      "/*# sourceMappingURL=site.css.map */",
+    ],
+  };
+  for (const [file, lines] of Object.entries(samples))
+    await writeFile(join(root, file), lines.join("\r\n"));
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged")).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringMatching(
+      /pre-commit:1:1: new standalone.*run\.sh:8:9: new inline.*site\.css:4:5: new inline/su,
+    ),
+  });
+  await workflowGit(root, ["commit", "-qm", "record scripts and styles"]);
+  const { stdout } = await lint(root, "--audit", ...Object.keys(samples));
+  expect(stdout.trim().split("\n")).toEqual([
+    ".husky/pre-commit:1:1: standalone",
+    ".husky/pre-push:1:9: inline",
+    "build.bash:1:10: inline",
+    "build.bat:1:1: standalone",
+    "run.cmd:4:1: standalone",
+    "run.cmd:5:11: inline",
+    "run.ps1:5:1: standalone",
+    "run.ps1:7:4: inline",
+    "run.sh:7:1: standalone",
+    "run.sh:8:9: inline",
+    "site.css:2:1: standalone",
+    "site.css:4:5: inline",
   ]);
 });
 

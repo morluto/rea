@@ -25,6 +25,9 @@ const WINDOWS_RESERVED_DEVICE_NAME = new RegExp(
   "iu",
 );
 
+export const isWindowsReservedDeviceName = (name: string): boolean =>
+  WINDOWS_RESERVED_DEVICE_NAME.test(name);
+
 export const isPortablePathSegment = (segment: string): boolean =>
   segment.length > 0 &&
   segment !== "." &&
@@ -33,5 +36,5 @@ export const isPortablePathSegment = (segment: string): boolean =>
   !segment.includes("\0") &&
   windowsDestinationPathIssue(segment) === undefined &&
   !WINDOWS_RESERVED_FILENAME_CHARACTER.test(segment) &&
-  !WINDOWS_RESERVED_DEVICE_NAME.test(segment) &&
+  !isWindowsReservedDeviceName(segment) &&
   !hasWindowsTrailingDotOrSpace(segment);

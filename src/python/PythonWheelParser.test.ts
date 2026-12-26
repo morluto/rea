@@ -4,8 +4,11 @@ import { join } from "node:path";
 import { ZipReader } from "@zip.js/zip.js";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { bufferByteSource } from "../domain/byteSource.js";
@@ -332,6 +335,7 @@ it("reports undecodable, repeated and unparsed metadata without guessing values"
   );
   expect(report.metadata).toMatchObject({ name: null, version: "1.2.3" });
   expect(report.wheel).toBeNull();
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.noTags);
   expect(report.limitations).toEqual(
     expect.arrayContaining([
       WHEEL_LIMITATIONS.repeatedFields(`${DIST_INFO}/METADATA`, ["name"]),
@@ -365,6 +369,36 @@ it("stops folding wheel headers at malformed lines and resumes at the next field
       WHEEL_LIMITATIONS.unparsedLines(`${DIST_INFO}/WHEEL`, 2),
     ]),
   );
+});
+
+it.each(["", "Tag:  \t\n"])(
+  "reports no usable compatibility tags in a decoded WHEEL with %j",
+  async (field) => {
+    const report = await parse(
+      await pythonWheelFixture({
+        members: { [`${DIST_INFO}/WHEEL`]: `Wheel-Version: 1.0\n${field}` },
+      }),
+    );
+    expect(report.wheel).toMatchObject({ wheel_version: "1.0", tags: [] });
+    expect(report.limitations).toContain(WHEEL_LIMITATIONS.noTags);
+    expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+  },
+);
+
+it("compares expanded wheel tags without losing their original spelling", async () => {
+  const tags = ["py2-NONE-Any", "Py3-none-ANY", "py3-none-any"];
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/WHEEL`]: `Wheel-Version: 1.0\n${tags.map((tag) => `Tag: ${tag}\n`).join("")}`,
+    },
+  });
+  const report = await parse(bytes, {
+    path: "/artifacts/demo_pkg-1.2.3-PY2.py3-None-any.whl",
+  });
+  expect(report.filename?.python_tags).toEqual(["PY2", "py3"]);
+  expect(report.wheel?.tags).toEqual(tags);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.noTags);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
 });
 
 it("reports file name tags that differ from WHEEL and a name that is not a wheel's", async () => {
@@ -533,6 +567,22 @@ it("stops ZIP enumeration at the entry budget and reports the declared total", a
   );
 });
 
+it("verifies a member whose local header omits its CRC32", async () => {
+  const path = "demo_pkg/cli.py";
+  const text = "x = 1\n";
+  const bytes = Buffer.from(
+    await pythonWheelFixture({ members: { [path]: text } }),
+  );
+  const local = bytes.indexOf(path) - 30;
+  const central = bytes.lastIndexOf(path) - 46;
+  bytes.writeUInt16LE(0, local + 6);
+  bytes.writeUInt16LE(0, central + 8);
+  bytes.writeUInt32LE(0, local + 14);
+  bytes.writeUInt32LE(text.length, local + 18);
+  bytes.writeUInt32LE(text.length, local + 22);
+  expect(stateOf(await parse(bytes), path)).toBe("verified");
+});
+
 it("fails without partial success when a member's data does not match its checksum", async () => {
   const bytes = Buffer.from(
     await pythonWheelFixture({
@@ -591,6 +641,59 @@ it("refuses bytes that are not a ZIP as another format", async () => {
   });
 });
 
+it("distinguishes incomplete ZIP records from a missing directory at an entry boundary", async () => {
+  await expectZipPackageShortfall("python-wheel", parse);
+});
+
+it.each(["P", "PK", "PK\x03", "PK\x07"])(
+  "reports a ZIP signature cut inside %j as a truncated header",
+  async (signature) => {
+    const bytes = Buffer.from(signature, "latin1");
+    const failure: unknown = await parse(bytes).catch(
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
+      constructor: ParseFailureError,
+      failure: {
+        kind: "truncated",
+        format: "python-wheel",
+        detail: "Python wheel ends inside its four-byte ZIP signature.",
+        offset: 0,
+        field: "header",
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: 4,
+        },
+      },
+    });
+  },
+);
+
+it("keeps a short retained prefix of a longer file unrecognized", async () => {
+  const bytes = Buffer.from("PK example");
+  const failure: unknown = await parsePythonWheel(
+    bufferByteSource(bytes, 2),
+    fixtureArtifact(defaults.path, bytes),
+    defaults,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({
+    constructor: ParseFailureError,
+    failure: { kind: "unrecognized", format: "python-wheel" },
+  });
+});
+
+it("keeps a non-ZIP short prefix unrecognized", async () => {
+  for (const bytes of [Buffer.from("PKX"), Buffer.from("XY")]) {
+    const failure: unknown = await parse(bytes).catch(
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
+      constructor: ParseFailureError,
+      failure: { kind: "unrecognized", format: "python-wheel" },
+    });
+  }
+});
+
 it("reports unknown coverage when the central directory leaves bytes unaccounted", async () => {
   const packed = Buffer.from(await pythonWheelFixture());
   const eocd = packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
@@ -608,6 +711,21 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
   expect(
     report.limitations.some((line) =>
       line.includes("does not account for 64 byte"),
+    ),
+  ).toBe(true);
+});
+
+it("reports unknown coverage for bytes appended after the EOCD", async () => {
+  const packed = Buffer.from(await pythonWheelFixture());
+  const bytes = Buffer.concat([packed, Buffer.alloc(64, 0xaa)]);
+  const report = await parse(bytes);
+  expect(report.coverage.status).toBe("unknown");
+  expect(report.record_states.verified).toBe(6);
+  expect(
+    report.limitations.some((line) =>
+      line.includes(
+        `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(packed.length)}`,
+      ),
     ),
   ).toBe(true);
 });
@@ -671,33 +789,29 @@ it("reads a wheel file through the provider and names the budget that stopped it
   const path = join(root, PYTHON_WHEEL_FIXTURE_NAME);
   const bytes = await pythonWheelFixture();
   await writeFile(path, bytes);
-  const provider = new PythonWheelProvider();
-  try {
-    const read = await provider.inspect(
-      inspectPythonWheelInputSchema.parse({ path }),
-    );
-    if (!read.ok) throw read.error;
-    expect(read.value).toMatchObject({
-      artifact: { path, bytes: bytes.length },
-      record_states: { verified: 6 },
-    });
-    const refused = await provider.inspect(
-      inspectPythonWheelInputSchema.parse({ path, max_metadata_bytes: 8 }),
-    );
-    if (refused.ok) throw new Error("expected the metadata budget refusal");
-    expect(projectAnalysisError(refused.error)).toMatchObject({
-      code: "resource_constraint",
-      details: {
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_metadata_bytes",
-          effective_value: 8,
-          minimum: 1,
-          maximum: 16 * 1024 * 1024,
-        },
+  const provider = closedAfterTest(new PythonWheelProvider());
+  const read = await provider.inspect(
+    inspectPythonWheelInputSchema.parse({ path }),
+  );
+  if (!read.ok) throw read.error;
+  expect(read.value).toMatchObject({
+    artifact: { path, bytes: bytes.length },
+    record_states: { verified: 6 },
+  });
+  const refused = await provider.inspect(
+    inspectPythonWheelInputSchema.parse({ path, max_metadata_bytes: 8 }),
+  );
+  if (refused.ok) throw new Error("expected the metadata budget refusal");
+  expect(projectAnalysisError(refused.error)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: {
+        control_kind: "parameter",
+        parameter: "max_metadata_bytes",
+        effective_value: 8,
+        minimum: 1,
+        maximum: 16 * 1024 * 1024,
       },
-    });
-  } finally {
-    await provider.close();
-  }
+    },
+  });
 });

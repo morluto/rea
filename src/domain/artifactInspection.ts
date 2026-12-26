@@ -11,6 +11,7 @@ import {
   artifactIntegrityPairOf,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
+  artifactSha1PairSchema,
 } from "./artifactIntegrity.js";
 import { z } from "zod";
 import { basename } from "node:path";
@@ -21,6 +22,7 @@ import {
   type ArtifactInventoryResult,
 } from "./artifactGraph.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import { likelyFirmwareMembers } from "./firmware/firmwareArchiveMembers.js";
 import { isJavaScriptSourcePath } from "./javascript/javascriptArtifactFiles.js";
 import { isJavaScriptApplicationFormat } from "./javascript/javascriptApplicationFormats.js";
 import { admitRawBinary } from "./rawBinary.js";
@@ -29,6 +31,8 @@ import {
   type StandaloneArtifactFormat,
 } from "./artifactFormatRecognition.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
+import { jarLookup } from "./java/jarClassSelection.js";
+import { isZipJvmArchiveFormat } from "./zipPackageFormat.js";
 import {
   evidenceSchema,
   immutableEvidence,
@@ -36,6 +40,7 @@ import {
   type Evidence,
 } from "./evidence.js";
 import { offsetText } from "./firmware/espImageStructures.js";
+import type { EspImageMetadata } from "./formatMetadata/firmwareMetadata.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -75,6 +80,7 @@ const inspectionContradictionBaseSchema = z.strictObject({
 const inspectionContradictionSchema = z.union([
   inspectionContradictionBaseSchema.extend(artifactSha256PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
+  inspectionContradictionBaseSchema.extend(artifactSha1PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   inspectionContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
 ]);
@@ -164,11 +170,16 @@ export const createArtifactInspection = (
   inventoryInput: unknown,
   rootImage?: ArtifactInspectionRootImage,
   rootPath?: ArtifactInspectionRootPath,
+  parsedInventory?: ArtifactInventoryResult,
 ): ArtifactInspectionResult => {
   const inventoryEvidence = parseInventoryEvidence(inventoryInput);
-  const inventory = artifactInventoryResultSchema.parse(
-    inventoryEvidence.normalized_result,
-  );
+  const inventory =
+    parsedInventory !== undefined &&
+    parsedInventory === inventoryEvidence.normalized_result
+      ? parsedInventory
+      : artifactInventoryResultSchema.parse(
+          inventoryEvidence.normalized_result,
+        );
   const observations = allObservations(
     inventory,
     inventoryEvidence.evidence_id,
@@ -443,9 +454,13 @@ const formatProbes = (
         ]
       : [];
   if (format === "bflt") return bfltProbes(inventory);
-  if (format === "esp-image") return espFlashDumpProbes(inventory);
-  if (format === "esp-flash-image") return espFlashImageProbes(inventory);
-  if (format === "zip") return zipPackageProbes(inventory);
+  if (format === "esp-image" || format === "esp-flash-image")
+    return espImageProbes(inventory);
+  if (format === "zip" || isZipJvmArchiveFormat(format))
+    return format === "zip"
+      ? [...zipPackageProbes(inventory), ...firmwareProbes(inventory)]
+      : zipPackageProbes(inventory);
+  if (format === "tar") return firmwareProbes(inventory);
   if (format === "fit") return fitProbes(inventory);
   if (
     format === "swf" &&
@@ -549,30 +564,95 @@ const bfltProbes = (
   ];
 };
 
+const jvmExtractionHint = (inventory: ArtifactInventoryResult): string => {
+  if (inventory.manifest.root_format !== "jar")
+    return "Use occurrence_ids to extract a class or embedded archive, then open the extracted file separately.";
+  const { storedName } = jarLookup(inventory);
+  const hasClassFile = inventory.occurrences.some(
+    (row) => row.entry_kind === "file" && storedName(row)?.endsWith(".class"),
+  );
+  return hasClassFile
+    ? 'Use jar_class with one or more JVM internal names and a Java release, for example {"internal_name":"app/Main","java_release":17}, or use occurrence_ids for exact stored files. Open the extracted file separately.'
+    : "Use occurrence_ids from the inventory to extract files, then open each extracted file separately.";
+};
+
 const zipPackageProbes = (
   inventory: ArtifactInventoryResult,
-): ArtifactInspectionResult["next_probes"] =>
-  inventory.occurrences.some(
-    ({ logical_path, entry_kind }) =>
-      logical_path === "extension.vsixmanifest" && entry_kind === "file",
+): ArtifactInspectionResult["next_probes"] => {
+  const probes: ArtifactInspectionResult["next_probes"] = [];
+  if (
+    inventory.occurrences.some(
+      ({ logical_path, entry_kind }) =>
+        logical_path === "extension.vsixmanifest" && entry_kind === "file",
+    )
   )
-    ? [
-        {
-          operation: "inspect_vsix_package",
-          rationale:
-            "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
-          authority: "artifact-bytes",
-        },
-      ]
-    : [];
+    probes.push({
+      operation: "inspect_vsix_package",
+      rationale:
+        "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
+      authority: "artifact-bytes",
+    });
+  const format = inventory.manifest.root_format;
+  if (
+    isZipJvmArchiveFormat(format) &&
+    inventory.coverage.status === "complete" &&
+    inventory.occurrences.some(
+      (row) => row.parent_occurrence_id !== null && row.entry_kind === "file",
+    )
+  )
+    probes.push(extractionProbe(jvmExtractionHint(inventory)));
+  return probes;
+};
 
-const espFlashDumpProbes = (
+const firmwareProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] => {
+  const { named, largestExtractable } = likelyFirmwareMembers(inventory);
+  if (named.items.length === 0) return [];
+  const names = [
+    ...named.items.map(({ logical_path: path }) =>
+      JSON.stringify(basename(path)),
+    ),
+    ...(named.omitted === 0 ? [] : [`${String(named.omitted)} more`]),
+  ].join(", ");
+  return [
+    {
+      operation: "extract_firmware",
+      rationale: `If this is a device update, such as one for a router or camera, unpack the original file. ${names} may be the firmware. Unblob opens the layers inside it, such as a compressed file system, and returns the programs it finds. Needs Linux and Unblob.`,
+      authority: "artifact-bytes",
+    },
+    ...(largestExtractable === undefined
+      ? []
+      : [
+          extractionProbe(
+            `Without Unblob, or for a small chip's program, extract occurrence ${largestExtractable.occurrence_id} on its own, then use inspect_artifact on that file.`,
+          ),
+        ]),
+  ];
+};
+
+const hasBuildDigest = (image: EspImageMetadata | null): boolean => {
+  const descriptor = image?.descriptor;
+  return (
+    descriptor?.kind === "app" &&
+    descriptor.app_elf_sha256 !== null &&
+    descriptor.app_elf_sha256 !== "0".repeat(64)
+  );
+};
+
+const espImageProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
   const root = artifactRootOccurrence(inventory)?.format_metadata;
-  if (root?.kind !== "esp-image") return [];
+  if (root?.kind !== "esp-image" && root?.kind !== "esp-flash-image") return [];
+  if (root.kind === "esp-flash-image") {
+    const nvs = espNvsProbes(inventory);
+    return root.apps.some(({ facts }) => hasBuildDigest(facts.image))
+      ? [...nvs, espBuildProbe]
+      : nvs;
+  }
   const dump = root.flash_dump;
-  if (dump === null) return [];
+  if (dump === null) return hasBuildDigest(root) ? [espBuildProbe] : [];
   const offset = offsetText(dump.flash_offset);
   return [
     {
@@ -583,7 +663,14 @@ const espFlashDumpProbes = (
   ];
 };
 
-const espFlashImageProbes = (
+const espBuildProbe: ArtifactInspectionResult["next_probes"][number] = {
+  operation: "inspect_artifact",
+  rationale:
+    "Skip this step unless you have the build ELF. Supply its absolute path. Compare the ELF result's subject.identity.sha256 with the app's app_elf_sha256. Even if they match, check addresses and bytes before using symbols.",
+  authority: "artifact-bytes",
+};
+
+const espNvsProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
   const nvs = inventory.occurrences.find(
@@ -692,24 +779,52 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "elf",
     "pe",
     "plist",
+    "windows-shortcut",
+    "jvm-class",
+    "sqlite",
+    "evtx",
+    "nettrace",
+    "windows-minidump",
+    "python-pyc",
+    "delphi-map",
+    "maven-pom",
+    "openapi-json",
   ];
 
 const directoryProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const present = new Set(
-    inventory.occurrences
-      .filter(
-        ({ entry_kind, artifact_format }) =>
-          entry_kind !== "symlink" ||
-          !isJavaScriptApplicationFormat(artifact_format),
-      )
-      .map(({ artifact_format }) => artifact_format),
-  );
-  const members = DIRECTORY_MEMBER_FORMATS.filter((memberFormat) =>
-    present.has(memberFormat),
-  );
-  return uniqueOperations(members.flatMap(directoryMemberProbes));
+  const present = new Set<ArtifactInventoryResult["manifest"]["root_format"]>();
+  let wasmCandidate = false;
+  for (const {
+    entry_kind,
+    artifact_format,
+    logical_path,
+  } of inventory.occurrences) {
+    if (
+      entry_kind === "symlink" &&
+      isJavaScriptApplicationFormat(artifact_format)
+    )
+      continue;
+    present.add(artifact_format);
+    if (
+      entry_kind === "file" &&
+      artifact_format === "file" &&
+      logical_path.toLowerCase().endsWith(".wasm")
+    )
+      wasmCandidate = true;
+  }
+  const probes = DIRECTORY_MEMBER_FORMATS.filter((format) =>
+    present.has(format),
+  ).flatMap(directoryMemberProbes);
+  if (wasmCandidate)
+    probes.push({
+      operation: "inspect_wasm_artifact",
+      rationale:
+        "Validate and inspect a .wasm file from the directory without executing it. The filename alone does not establish a WebAssembly module.",
+      authority: "artifact-bytes",
+    });
+  return uniqueOperations(probes);
 };
 
 const directoryMemberProbes = (
@@ -778,7 +893,11 @@ const probesForFormat = (
         authority: "artifact-bytes",
       },
     ];
-  if (format === "uefi" || isStandaloneArtifactFormat(format))
+  if (
+    format === "jvm-class" ||
+    format === "uefi" ||
+    isStandaloneArtifactFormat(format)
+  )
     return [
       {
         ...STANDALONE_FORMAT_READERS[format],
@@ -789,10 +908,25 @@ const probesForFormat = (
 };
 
 const STANDALONE_FORMAT_READERS = {
+  "jvm-class": {
+    operation: "inspect_jvm_members",
+    rationale:
+      'Open this class with open_binary. Select "fields", "methods" or "interfaces" for declarations, "class_constants" for stored class and array names, or "references" for symbolic member references. Each table includes original byte ranges.',
+  },
   evtx: {
     operation: "inspect_evtx_archive",
     rationale:
       "Inventory EVTX file, chunk and record headers without decoding event XML or contacting the source system.",
+  },
+  nettrace: {
+    operation: "inspect_nettrace",
+    rationale:
+      "List the .NET runtime events recorded in this saved trace, with counts by provider and any events the recorder lost, without contacting a running process.",
+  },
+  "windows-minidump": {
+    operation: "inspect_windows_minidump",
+    rationale:
+      "List recorded threads, exception details, module names and present memory ranges from this saved dump.",
   },
   uefi: {
     operation: "inspect_uefi_firmware",
@@ -819,6 +953,21 @@ const STANDALONE_FORMAT_READERS = {
     rationale:
       "Decode the pyc header and marshalled code objects without importing or running them.",
   },
+  "maven-pom": {
+    operation: "inspect_maven_gradle_metadata",
+    rationale:
+      "Read the Maven project coordinates and declared dependencies without resolving or building the project.",
+  },
+  "openapi-json": {
+    operation: "inspect_api_contract",
+    rationale:
+      "List OpenAPI methods, paths and operation IDs without sending requests.",
+  },
+  "delphi-map": {
+    operation: "inspect_delphi_map",
+    rationale:
+      "Look up recorded public symbols, source lines, and detailed segments by MAP coordinate.",
+  },
   devicetree: {
     operation: "inspect_devicetree",
     rationale:
@@ -840,7 +989,7 @@ const STANDALONE_FORMAT_READERS = {
       "Inventory RSRC blocks, section codings and heap presence without executing the artifact.",
   },
 } as const satisfies Record<
-  "uefi" | StandaloneArtifactFormat,
+  "jvm-class" | "uefi" | StandaloneArtifactFormat,
   { readonly operation: string; readonly rationale: string }
 >;
 
@@ -949,7 +1098,9 @@ const allUnexploredBranches = (
     ...nextProbes.map((probe) =>
       branch(
         "format-specific-analysis-required",
-        `${probe.operation} was not run by provider-neutral artifact inspection.`,
+        probe.operation === "inspect_artifact"
+          ? "This inspection covered only the selected input."
+          : `${probe.operation} was not run by provider-neutral artifact inspection.`,
         probe,
         evidenceId,
       ),

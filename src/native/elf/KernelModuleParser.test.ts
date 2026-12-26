@@ -1,8 +1,7 @@
 import { createHash, type Hash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
-import { createDeferred } from "../../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { yieldArtifactRead } from "../../resources/index.js";
 import {
@@ -1033,12 +1032,13 @@ it.each(
       kcrctab: crc32Array([0x12345678], true),
     };
     const bytes = kernelModuleFixture(fixtureInput);
-    const scanBytes = kernelModuleFixture({
-      ...fixtureInput,
-      ...(sectionName === "__version_ext_names"
-        ? { versionExtCrcs: Buffer.alloc(0) }
-        : {}),
-    });
+    const scanBytes =
+      sectionName === "__version_ext_names"
+        ? kernelModuleFixture({
+            ...fixtureInput,
+            versionExtCrcs: Buffer.alloc(0),
+          })
+        : bytes;
     const expectedDigest = createHash("sha256")
       .update(
         "ksymtabStrings" in fixtureInput
@@ -1050,8 +1050,7 @@ it.each(
     const runWithPause = async (abortAtCheckpoint: boolean) => {
       const controller = new AbortController();
       const abortReason = new Error(`cancelled in ${sectionName} padding`);
-      const checkpoint = createDeferred<void>();
-      const release = createDeferred<void>();
+      const gate = phaseGate();
       let reads = 0;
       let checkpoints = 0;
       let sectionHashed = false;
@@ -1090,20 +1089,15 @@ it.each(
         inspectKernelModuleInputSchema.parse({ path: artifactPath }),
         controller.signal,
         async () => {
-          if (sectionHashed && hashing.size === 0) checkpoints += 1;
-          if (sectionHashed && hashing.size === 0 && checkpoints === 1) {
-            checkpoint.resolve();
-            await release.promise;
+          if (sectionHashed && hashing.size === 0) {
+            checkpoints += 1;
+            if (checkpoints === 1) await gate.hold();
           }
           await yieldArtifactRead(controller.signal);
         },
       );
       try {
-        await awaitAcknowledgement(
-          checkpoint.promise,
-          pending,
-          `${sectionName} scan checkpoint`,
-        );
+        await gate.reached(pending, `${sectionName} scan checkpoint`);
         const pausedReads = reads;
         await expect(
           Promise.race([pending, setImmediate("waiting")]),
@@ -1112,7 +1106,7 @@ it.each(
         expect(checkpoints).toBe(1);
         if (abortAtCheckpoint) {
           controller.abort(abortReason);
-          release.resolve();
+          gate.release();
           await expect(pending).rejects.toMatchObject({
             reason: "cancelled",
             cancellation: { reason: abortReason },
@@ -1120,12 +1114,12 @@ it.each(
           expect(reads).toBe(pausedReads);
           return null;
         }
-        release.resolve();
+        gate.release();
         const report = kernelModuleSchema.parse(await pending);
         expect(checkpoints).toBe(kind === "unterminated" ? 1 : 2);
         return report;
       } finally {
-        release.resolve();
+        gate.release();
         await pending.catch(() => undefined);
         digestSpy.mockRestore();
         updateSpy.mockRestore();
@@ -1133,8 +1127,9 @@ it.each(
     };
 
     await runWithPause(true);
-    await runWithPause(false);
-    const completed = await parse(bytes);
+    const scanned = await runWithPause(false);
+    const completed =
+      sectionName === "__version_ext_names" ? await parse(bytes) : scanned;
     expect(completed?.ksymtab?.kcrctab).toMatchObject({
       status: "unsupported",
       entry_bytes: null,

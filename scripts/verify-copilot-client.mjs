@@ -1,3 +1,4 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import assert from "node:assert/strict";
 import { verifyClientSetupAndReadSkillBody } from "./verify/clients/setup.mjs";
@@ -95,6 +96,7 @@ await withVerifierCleanup(async () => {
     await Promise.all([mkdir(account), mkdir(profile), mkdir(workspace)]);
     await initializeClientVerifierRepository(commands, workspace);
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH,
       NODE_OPTIONS: process.env.NODE_OPTIONS,
       HOME: account,

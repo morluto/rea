@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { appendFile, truncate } from "node:fs/promises";
 
 import { prefetchMetadataSchema } from "../domain/formatMetadata/androidAndSystemMetadata.js";
@@ -13,6 +15,8 @@ import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInv
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { PREFETCH_HEADER_READ_BYTES } from "../domain/windows/prefetchFormat.js";
 import { prefetchFixture, writePrefetch } from "./windows/Prefetch.fixture.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { recognizeFullBuffer } from "../../tests/fixtures/artifactFormatRecognition.js";
 
 const PARSED_VERSIONS = ["17", "23"] as const;
 
@@ -39,59 +43,47 @@ const inventory = async (
 it.each(PARSED_VERSIONS)(
   "reports the v%s header without enumerating members",
   async (version) => {
-    const reader = await readerFor(prefetchFixture({ version }));
-    try {
-      expect((await inventory(reader)).length).toBeGreaterThan(0);
-      expect(reader.formatMetadata()).toMatchObject({
-        kind: "windows-prefetch",
-        version,
-        file_bytes: prefetchFixture({ version }).length,
-        executable_name: "GOOGLE.EXE",
-        executable_path_hash: "1a2b3c4d",
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      await readerFor(prefetchFixture({ version })),
+    );
+    expect((await inventory(reader)).length).toBeGreaterThan(0);
+    expect(reader.formatMetadata()).toMatchObject({
+      kind: "windows-prefetch",
+      version,
+      file_bytes: prefetchFixture({ version }).length,
+      executable_name: "GOOGLE.EXE",
+      executable_path_hash: "1a2b3c4d",
+    });
   },
 );
 
 it("reports the v23 run count and last-run presence as declared", async () => {
-  const reader = await readerFor(
-    prefetchFixture({ version: "23", runCount: 12 }),
+  const reader = closedAfterTest(
+    await readerFor(prefetchFixture({ version: "23", runCount: 12 })),
   );
-  try {
-    await inventory(reader);
-    expect(reader.formatMetadata()).toMatchObject({
-      run_count: 12,
-      run_time_slots: 1,
-    });
-  } finally {
-    await reader.close();
-  }
+  await inventory(reader);
+  expect(reader.formatMetadata()).toMatchObject({
+    run_count: 12,
+    run_time_slots: 1,
+  });
 });
 
 it("reports the v17 run count from its own offset", async () => {
   const bytes = prefetchFixture({ version: "17", runCount: 7 });
   bytes.writeUInt32LE(99, 0x98);
-  const reader = await readerFor(bytes);
-  try {
-    await inventory(reader);
-    expect(reader.formatMetadata()).toMatchObject({
-      run_count: 7,
-      run_time_slots: 1,
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(await readerFor(bytes));
+  await inventory(reader);
+  expect(reader.formatMetadata()).toMatchObject({
+    run_count: 7,
+    run_time_slots: 1,
+  });
 });
 
 it("names the undecoded fields in its one limitation", async () => {
-  const reader = await readerFor(prefetchFixture({ version: "23" }));
-  try {
-    expect((await inventory(reader)).join(" ")).toContain("not decoded");
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    await readerFor(prefetchFixture({ version: "23" })),
+  );
+  expect((await inventory(reader)).join(" ")).toContain("not decoded");
 });
 
 it.each([
@@ -173,85 +165,92 @@ it("reads only the header and retains the size of a padded capture", async () =>
 });
 
 it("calls a truncated newer-generation capture truncated, not unsupported", async () => {
-  const reader = await readerFor(
-    prefetchFixture({ version: "26" }).subarray(0, 60),
+  const reader = closedAfterTest(
+    await readerFor(prefetchFixture({ version: "26" }).subarray(0, 60)),
   );
-  try {
-    await expect(inventory(reader)).rejects.toMatchObject({
-      reason: "truncated",
-      parseFailure: { field: "common_header", offset: 0 },
-      message: expect.stringContaining(
-        "ends inside the Prefetch header",
-      ) as unknown,
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(inventory(reader)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: { field: "common_header", offset: 0 },
+    message: expect.stringContaining(
+      "ends inside the Prefetch header",
+    ) as unknown,
+  });
 });
 
 it("rejects an executable name that is not well-formed UTF-16", async () => {
-  const reader = await readerFor(
-    prefetchFixture({ version: "23", name: "\uDC00GOOGLE.EXE" }),
+  const reader = closedAfterTest(
+    await readerFor(
+      prefetchFixture({ version: "23", name: "\uDC00GOOGLE.EXE" }),
+    ),
   );
-  try {
-    await expect(inventory(reader)).rejects.toMatchObject({
-      reason: "malformed",
-      parseFailure: { field: "executable_name", offset: 16 },
-      message: expect.stringContaining("ill-formed UTF-16") as unknown,
-    });
-    expect(reader.formatMetadata()).toBeUndefined();
-  } finally {
-    await reader.close();
-  }
+  await expect(inventory(reader)).rejects.toMatchObject({
+    reason: "malformed",
+    parseFailure: { field: "executable_name", offset: 16 },
+    message: expect.stringContaining("ill-formed UTF-16") as unknown,
+  });
+  expect(reader.formatMetadata()).toBeUndefined();
 });
 
 it("keeps a leading U+FEFF in a recorded executable name", async () => {
-  const reader = await readerFor(
-    prefetchFixture({ version: "23", name: "﻿GOOGLE.EXE" }),
+  const reader = closedAfterTest(
+    await readerFor(prefetchFixture({ version: "23", name: "﻿GOOGLE.EXE" })),
   );
-  try {
-    await inventory(reader);
-    expect(reader.formatMetadata()).toMatchObject({
-      executable_name: "﻿GOOGLE.EXE",
-    });
-  } finally {
-    await reader.close();
-  }
+  await inventory(reader);
+  expect(reader.formatMetadata()).toMatchObject({
+    executable_name: "﻿GOOGLE.EXE",
+  });
 });
 
 it("recognizes a checksum-bearing MAM header as the same container", async () => {
-  const reader = await readerFor(
-    prefetchFixture({
-      version: "23",
-      compressed: true,
-      checksum: true,
-    }).subarray(0, 12),
+  const reader = closedAfterTest(
+    await readerFor(
+      prefetchFixture({
+        version: "23",
+        compressed: true,
+        checksum: true,
+      }).subarray(0, 12),
+    ),
   );
-  try {
-    await expect(inventory(reader)).rejects.toMatchObject({
-      reason: "unsupported",
-      parseFailure: { field: "mam_header", offset: 0 },
-      message: expect.stringContaining("MAM") as unknown,
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(inventory(reader)).rejects.toMatchObject({
+    reason: "unsupported",
+    parseFailure: { field: "mam_header", offset: 0 },
+    message: expect.stringContaining("MAM") as unknown,
+  });
 });
 
 it("calls a file that ends inside the MAM header truncated, not unsupported", async () => {
-  const reader = await readerFor(
-    prefetchFixture({ version: "23", compressed: true }).subarray(0, 5),
+  const reader = closedAfterTest(
+    await readerFor(
+      prefetchFixture({ version: "23", compressed: true }).subarray(0, 5),
+    ),
   );
-  try {
-    await expect(inventory(reader)).rejects.toMatchObject({
-      reason: "truncated",
-      parseFailure: { field: "mam_header", offset: 0 },
-      message: expect.stringContaining("MAM container header") as unknown,
-    });
-    expect(reader.formatMetadata()).toBeUndefined();
-  } finally {
-    await reader.close();
-  }
+  await expect(inventory(reader)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: { field: "mam_header", offset: 0 },
+    message: expect.stringContaining("MAM container header") as unknown,
+  });
+  expect(reader.formatMetadata()).toBeUndefined();
+});
+
+it("claims a MAM magic-only capture as Prefetch and resolves the file as Prefetch", async () => {
+  const bytes = Buffer.from("MAM", "latin1");
+  expect(recognizeFullBuffer(bytes)).toMatchObject({
+    state: "recognized",
+    format: "windows-prefetch",
+  });
+  const path = await writePrefetch("MAM-magic-only.pf", bytes);
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "windows-prefetch" },
+  });
+});
+
+it("keeps a MAM prefix with another version byte outside Prefetch", () => {
+  const bytes = Buffer.from([0x4d, 0x41, 0x4d, 0x00]);
+  expect(recognizeFullBuffer(bytes)).not.toMatchObject({
+    state: "recognized",
+    format: "windows-prefetch",
+  });
 });
 
 it("does not read a MAM prefix without the container version byte as Prefetch", async () => {
@@ -264,25 +263,24 @@ it("does not read a MAM prefix without the container version byte as Prefetch", 
 });
 
 it("calls a checksum-bearing capture ending inside the MAM header truncated", async () => {
-  const reader = await readerFor(
-    prefetchFixture({
-      version: "23",
-      compressed: true,
-      checksum: true,
-    }).subarray(0, 10),
+  const reader = closedAfterTest(
+    await readerFor(
+      prefetchFixture({
+        version: "23",
+        compressed: true,
+        checksum: true,
+      }).subarray(0, 10),
+    ),
   );
-  try {
-    await expect(inventory(reader)).rejects.toMatchObject({
-      reason: "truncated",
-      parseFailure: { field: "mam_header", offset: 0 },
-      message: expect.stringContaining("MAM container header") as unknown,
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(inventory(reader)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: { field: "mam_header", offset: 0 },
+    message: expect.stringContaining("MAM container header") as unknown,
+  });
 });
 
 it.each([
+  ["before the version byte", 3],
   ["inside the version byte", 4],
   ["inside the uncompressed-size field", 5],
   ["after the compression byte but inside the size field", 6],
@@ -313,57 +311,39 @@ it.each([
 ] as const)(
   "keeps the last-run timestamp unknown when a v%s capture ends before 0x%i",
   async (version, offset) => {
-    const reader = await readerFor(
-      prefetchFixture({ version }).subarray(0, offset + 4),
+    const reader = closedAfterTest(
+      await readerFor(prefetchFixture({ version }).subarray(0, offset + 4)),
     );
-    try {
-      await inventory(reader);
-      expect(reader.formatMetadata()).toMatchObject({ run_time_slots: null });
-    } finally {
-      await reader.close();
-    }
+    await inventory(reader);
+    expect(reader.formatMetadata()).toMatchObject({ run_time_slots: null });
   },
 );
 
 it("reports a truncated header as a format failure", async () => {
-  const reader = await readerFor(
-    prefetchFixture({ version: "23" }).subarray(0, 40),
+  const reader = closedAfterTest(
+    await readerFor(prefetchFixture({ version: "23" }).subarray(0, 40)),
   );
-  try {
-    await expect(inventory(reader)).rejects.toBeInstanceOf(
-      ArtifactReaderFailure,
-    );
-  } finally {
-    await reader.close();
-  }
+  await expect(inventory(reader)).rejects.toBeInstanceOf(ArtifactReaderFailure);
 });
 
 it("does not claim bytes that lack a Prefetch signature", async () => {
   const bytes = Buffer.alloc(128, 0x41);
   bytes.write("MZ", 0);
-  const reader = await readerFor(bytes);
-  try {
-    await expect(inventory(reader)).rejects.toMatchObject({
-      parseFailure: { field: "version", offset: 0 },
-      message: expect.stringContaining("No Prefetch generation") as unknown,
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(await readerFor(bytes));
+  await expect(inventory(reader)).rejects.toMatchObject({
+    parseFailure: { field: "version", offset: 0 },
+    message: expect.stringContaining("No Prefetch generation") as unknown,
+  });
 });
 
 it("locates a malformed signature after a valid generation", async () => {
   const bytes = prefetchFixture({ version: "23" });
   bytes.write("BAD!", 4);
-  const reader = await readerFor(bytes);
-  try {
-    await expect(inventory(reader)).rejects.toMatchObject({
-      reason: "malformed",
-      parseFailure: { field: "signature", offset: 4 },
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(await readerFor(bytes));
+  await expect(inventory(reader)).rejects.toMatchObject({
+    reason: "malformed",
+    parseFailure: { field: "signature", offset: 4 },
+  });
 });
 
 it("inventories a .pf file as windows-prefetch end to end", async () => {

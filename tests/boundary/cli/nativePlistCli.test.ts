@@ -28,6 +28,31 @@ describe.skipIf(process.platform !== "darwin")(
   "native plist CLI selection",
   () => {
     cliTest(
+      "reports a cut binary plist header as truncated through native inspection",
+      async ({ cli }) => {
+        const directory = await createTestTempDirectory(
+          "rea-short-binary-plist-",
+        );
+        for (const signature of ["bplist", "bplist0"]) {
+          const path = join(directory, signature + ".plist");
+          await writeFile(path, signature);
+          const result = await inspectPlist(cli, path);
+          expect(result.exitCode, result.stderr).toBe(1);
+          expect(result.json).toMatchObject({
+            code: "unsupported_target",
+            details: {
+              format: "plist",
+              failure_kind: "truncated",
+              field: "header",
+              offset: 0,
+              available_bytes: signature.length,
+              required_bytes: 8,
+            },
+          });
+        }
+      },
+    );
+    cliTest(
       "inspects an outside plist only as its own target",
       async ({ cli }) => {
         const directory = await createTestTempDirectory("rea-plist-cli-scope-");

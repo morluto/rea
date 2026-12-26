@@ -816,14 +816,19 @@ const acquireRegexWorker = async (
     return idle;
   }
   return new Promise<PooledRegexWorker | undefined>((resolve, reject) => {
+    let abortSubscription: Disposable | undefined;
+    const disposeAbort = (): void => {
+      abortSubscription?.[Symbol.dispose]();
+      abortSubscription = undefined;
+    };
     const waiter: RegexWorkerWaiter = {
       heapMiB,
       grant: (entry: PooledRegexWorker) => {
-        signal?.removeEventListener("abort", onAbort);
+        disposeAbort();
         resolve(entry);
       },
       fail: (cause: unknown) => {
-        signal?.removeEventListener("abort", onAbort);
+        disposeAbort();
         reject(
           cause instanceof Error ? cause : new Error("Regex worker failed"),
         );
@@ -832,11 +837,17 @@ const acquireRegexWorker = async (
     const onAbort = (): void => {
       const index = regexWorkerWaiters.indexOf(waiter);
       if (index !== -1) regexWorkerWaiters.splice(index, 1);
+      disposeAbort();
       resolve(undefined);
     };
     regexWorkerWaiters.push(waiter);
-    if (signal?.aborted) onAbort();
-    else signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal !== undefined) {
+      if (signal.aborted) {
+        onAbort();
+      } else {
+        abortSubscription = addAbortListener(signal, onAbort);
+      }
+    }
     serveRegexWaiters();
   });
 };

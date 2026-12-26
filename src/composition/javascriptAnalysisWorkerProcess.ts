@@ -3,7 +3,7 @@ import { moduleResolutionModeForJavaScriptReference } from "../domain/javascript
 import { parseJavaScriptSource } from "../domain/javascript/javascriptSourceParser.js";
 import {
   analyzeParsedJavaScriptStaticSourceSteps,
-  memberMutationRefusedJavaScriptStaticAnalysis,
+  memberMutationRefusedJavaScriptStaticAnalysisSteps,
 } from "../domain/javascript/javascriptStaticAnalysis.js";
 import type { JavaScriptStaticAnalysis } from "../domain/javascript/javascriptStaticAnalysisTypes.js";
 import { isJavaScriptMemberMutationRefusal } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
@@ -25,7 +25,7 @@ import {
   projectJavaScriptSemanticFileSteps,
   fitJavaScriptSemanticFileProjection,
 } from "../application/javascript/JavaScriptSemanticGraphBuilder.js";
-import { completeJavaScriptAnalysisSteps } from "../application/javascript/JavaScriptAnalysisControl.js";
+import { runAnalysisSteps } from "../application/javascript/JavaScriptAnalysisScheduler.js";
 import {
   serveJavaScriptAnalysisWorker,
   type JavaScriptSourceWorkerAnalyzer,
@@ -75,7 +75,7 @@ const analyze: JavaScriptSourceWorkerAnalyzer = async (
     file.path,
     "static-import",
   );
-  const ir = await completeJavaScriptAnalysisSteps(
+  const ir = await runAnalysisSteps(
     analyzeParsedJavaScriptSemanticsSteps(
       parsed,
       resolutionMode,
@@ -105,10 +105,9 @@ const analyze: JavaScriptSourceWorkerAnalyzer = async (
       { measuredExhaustion: true },
     );
   await callbacks.phase("projection");
-  const projection: JavaScriptSemanticFileProjection =
-    await completeJavaScriptAnalysisSteps(
-      projectJavaScriptSemanticFileSteps(file, ir, capacity, callPaths),
-    );
+  const projection: JavaScriptSemanticFileProjection = await runAnalysisSteps(
+    projectJavaScriptSemanticFileSteps(file, ir, capacity, callPaths),
+  );
   const fit = callbacks.projectionFit?.();
   if (fit !== undefined) {
     const transfer = measureJavaScriptAnalysisTransfer(module, projection);
@@ -168,9 +167,9 @@ const staticCheckpoint = async (
       : { resultBudgetBytes, callPaths: reused.call_paths };
   }
   let facts: JavaScriptStaticAnalysis;
-  let lexicalIndex: JavaScriptReceiverIndex;
+  let lexicalIndex: JavaScriptReceiverIndex | undefined;
   try {
-    lexicalIndex = await completeJavaScriptAnalysisSteps(
+    lexicalIndex = await runAnalysisSteps(
       indexJavaScriptBindingsWithReceiversSteps(
         parsed.program,
         undefined,
@@ -178,7 +177,7 @@ const staticCheckpoint = async (
         memberMutationAllowance,
       ),
     );
-    facts = await completeJavaScriptAnalysisSteps(
+    facts = await runAnalysisSteps(
       analyzeParsedJavaScriptStaticSourceSteps(
         source,
         parsed,
@@ -193,7 +192,14 @@ const staticCheckpoint = async (
       isJavaScriptMemberMutationRefusal(cause)
     )
       await callbacks.checkpoint(
-        memberMutationRefusedJavaScriptStaticAnalysis(source, parsed, cause),
+        await runAnalysisSteps(
+          memberMutationRefusedJavaScriptStaticAnalysisSteps(
+            source,
+            parsed,
+            cause,
+            lexicalIndex,
+          ),
+        ),
       );
     throw cause;
   }

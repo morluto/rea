@@ -1,12 +1,121 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Writable } from "node:stream";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { expect } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { createCli } from "../../../src/cli.js";
+import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
+import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
+
+cliTest.for([
+  { kind: "report", flags: ["--token-limit", "1"] },
+  { kind: "schema", flags: ["--schema", "--token-offset", "0"] },
+])(
+  "mcp add omits the full $kind for an empty TOON window",
+  async ({ flags }, { cli }) => {
+    const home = await createTestTempDirectory("rea-mcp-window-");
+    const environment = await registrationEnvironment(home);
+    const result = await cli.run({
+      arguments: [
+        "mcp",
+        "add",
+        "--agent",
+        "cursor",
+        "--command",
+        "node example.js",
+        "--format",
+        "toon",
+        "--filter-output",
+        "missing",
+        ...flags,
+      ],
+      cwd: home,
+      environment,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
+  },
+);
+
+cliTest(
+  "mcp add keeps help and version available with JSON Lines selected",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-mcp-jsonl-discovery-");
+    const environment = await registrationEnvironment(home);
+    for (const flag of ["--help", "-h", "--version"]) {
+      const result = await cli.run({
+        arguments: ["mcp", "add", "--format=jsonl", flag],
+        cwd: home,
+        environment,
+      });
+      expect(result.exitCode, flag).toBe(0);
+      if (flag === "--version")
+        expect(result.stdout).toMatch(/^\d+\.\d+\.\d+/u);
+      else expect(result.stdout).toContain("Usage: rea mcp add");
+    }
+  },
+);
+
+cliTest(
+  "mcp add rejects JSON Lines before creating or replacing settings",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-mcp-jsonl-");
+    const environment = await registrationEnvironment(home);
+    const path = join(home, ".cursor", "mcp.json");
+    const run = (...flags: string[]) =>
+      cli.run({
+        arguments: [
+          "mcp",
+          "add",
+          "--agent",
+          "cursor",
+          "--command",
+          "node example.js",
+          ...flags,
+        ],
+        cwd: home,
+        environment,
+      });
+    const rejected = {
+      exitCode: 1,
+      json: {
+        $rea: "jsonl/v1",
+        type: "error",
+        result: {
+          error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
+          remediation: { action: expect.stringContaining("--format json") },
+        },
+      },
+    };
+    const first = await run("--format=jsonl");
+    await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(first).toMatchObject(rejected);
+    await mkdir(join(home, ".cursor"), { recursive: true });
+    const original = '{"existing":true}\n';
+    await writeFile(path, original);
+    expect(
+      await run("--format", "jsonl", "--filter-output", "clients"),
+    ).toMatchObject(rejected);
+    expect(await readFile(path, "utf8")).toBe(original);
+    await expect(access(path + ".rea.backup")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await run("--schema", "--format=jsonl")).toMatchObject(rejected);
+    expect((await run("--help")).stdout).toContain(
+      "--format <toon|json|yaml|md>",
+    );
+    expect(await run("--format=jsonl", "--json")).toMatchObject({
+      exitCode: 0,
+      json: { ok: true, clients: [{ client: "cursor", status: "configured" }] },
+    });
+  },
+);
 
 cliTest(
   "packaged mcp add advertises named schemas without changing settings",
@@ -88,9 +197,11 @@ cliTest(
         "--agent",
         "amp",
         "--no-global",
+        "--timings",
         flag,
       ]);
       expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stderr).not.toContain("rea_timings");
       expect(await readFile(path, "utf8")).toBe(original);
     }
     const registered = await run(["mcp", "add", "--agent", "amp", "--json"]);
@@ -156,6 +267,7 @@ cliTest(
     const path = join(home, ".config", "amp", "settings.json");
     await writeFile(path, "{malformed");
     const partial = await run([
+      "--timings",
       "mcp",
       "add",
       "--agent",
@@ -165,6 +277,9 @@ cliTest(
       "ok",
     ]);
     expect(partial.exitCode).toBe(1);
+    expect(JSON.parse(partial.stderr)).toMatchObject({
+      rea_timings: { version: 1, command_ms: expect.any(Number) },
+    });
     expect(partial.json).toMatchObject({
       ok: false,
       clients: [
@@ -199,3 +314,104 @@ cliTest(
     );
   },
 );
+
+cliTest(
+  "mcp add reports timing on stderr for registration and validation failures",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-mcp-timing-");
+    const clock = "let tick = 0; performance.now = () => ++tick;";
+    const environment = await registrationEnvironment(home, {
+      NODE_OPTIONS: `--import=data:text/javascript;base64,${Buffer.from(clock).toString("base64")}`,
+    });
+    const run = (...flags: string[]) =>
+      cli.run({
+        arguments: [
+          "mcp",
+          "add",
+          "--agent",
+          "cursor",
+          "--command",
+          "node example.js",
+          "--json",
+          "--timings",
+          ...flags,
+        ],
+        cwd: home,
+        environment,
+      });
+    const success = await run("--full-output");
+    expect(success.exitCode, success.stderr).toBe(0);
+    expect(success.json).toMatchObject({
+      ok: true,
+      meta: {
+        command: "mcp add",
+        duration: expect.stringMatching(/^[1-9]\d*ms$/u),
+      },
+    });
+    const failed = await run("--bad-flag");
+    expect(failed.exitCode).toBe(1);
+    expect(failed.json).toMatchObject({ code: "VALIDATION_ERROR" });
+    const disabled = await run("--bad-flag", "--no-timings");
+    expect(disabled).toMatchObject({
+      exitCode: 1,
+      stdout: failed.stdout,
+      stderr: "",
+    });
+    for (const result of [success, failed]) {
+      expect(result.stderr.trim().split("\n")).toHaveLength(1);
+      const record = JSON.parse(result.stderr);
+      expect(record).toMatchObject({
+        rea_timings: { version: 1, command_ms: expect.any(Number) },
+      });
+      expect(record.rea_timings.command_ms).toBeGreaterThan(0);
+    }
+  },
+);
+
+it("includes the supplied stdout writer in mcp add timing", async () => {
+  const argv = [
+    "mcp",
+    "add",
+    "--agent",
+    "cursor",
+    "--bad-flag",
+    "--json",
+    "--timings",
+  ];
+  const delivery = phaseGate();
+  const destination = new Writable({
+    write(_chunk, _encoding, callback) {
+      void delivery.hold(undefined).then(() => callback());
+    },
+  });
+  const output = createCliResultOutput(
+    parseCliOutputArguments(argv),
+    destination,
+  );
+  if (output === undefined) throw new Error("Expected valid output options");
+  const cli = createCli({}, output);
+  let now = 100;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const fallback = vi.fn();
+  const exit = vi.fn();
+  const registration = cli.serve(argv, { stdout: fallback, exit });
+  try {
+    await delivery.reached(registration, "MCP registration stdout write");
+    expect(stderr).not.toHaveBeenCalled();
+    now = 300;
+    delivery.release(undefined);
+    await registration;
+    expect(fallback).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(stderr).toHaveBeenCalledExactlyOnceWith(
+      `${JSON.stringify({ rea_timings: { version: 1, command_ms: 200 } })}\n`,
+    );
+  } finally {
+    delivery.release(undefined);
+    await registration.catch(() => {});
+    stderr.mockRestore();
+    clock.mockRestore();
+    destination.destroy();
+  }
+});

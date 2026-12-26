@@ -34,6 +34,7 @@ import {
   type AsarHeaderAdmission,
 } from "../config/asarHeaderAdmission.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 type ElectronFileOperation =
@@ -299,12 +300,17 @@ const asarFiles = async (
       throwIfAborted(signal);
       if (!sameRegularFileState(identity, afterRead))
         throw new Error("ASAR identity changed during header read");
-      const parsed: unknown = JSON.parse(
+      const parsed = parseJsonWithDuplicatePolicy(
         decodeStrictUtf8(json, "strip-signature"),
+        "reject",
       );
-      if (!isRecord(parsed) || !isRecord(parsed.files))
+      if (
+        !parsed.ok ||
+        !isRecord(parsed.value) ||
+        !isRecord(parsed.value.files)
+      )
         throw new Error("ASAR header has no file tree");
-      return { files: parsed.files, jsonBytes, headerBytes };
+      return { files: parsed.value.files, jsonBytes, headerBytes };
     },
   );
   throwIfAborted(signal);

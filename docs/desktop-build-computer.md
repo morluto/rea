@@ -37,10 +37,15 @@ recorded instead. It records `REA_AGENT_ENV_COMMAND`, `REA_DOCKER_COMMAND` and
 `REA_BUILD_COMPUTER_REA_ARCHIVE` as absolute paths in that client's REA
 registration, keeping a value the registration already has other than an
 archive setup packed for an earlier REA version, and refreshes the skill.
-`--install-agentenv` runs `uv tool install agentenv-framework==0.9.1485`
-when `uv` is on `PATH`, and otherwise prints the command. Setup never
-installs Docker or Node.js and never runs `sudo`. Restart the client
-afterwards.
+
+`--install-agentenv` also selects desktop build setup, even if you omit
+`--desktop-build`. Review the runtime archive and client settings in the
+plan before approving it. If the required agentenv version is already
+installed, setup skips installation. Otherwise it runs
+`uv tool install agentenv-framework==0.9.1485` when `uv` is on `PATH`, or
+prints the command. To manage agentenv yourself, use `--desktop-build` alone.
+Setup never installs Docker or Node.js and never runs `sudo`. Restart the
+client afterwards.
 
 Doctor is read-only and checks, in order: a Linux amd64 or arm64 host,
 Node.js, procps `ps`, the Docker CLI, a Docker daemon reachable without
@@ -269,10 +274,10 @@ progress notifications continue meanwhile. Given `screenshot` with a
 `region`, `format` or `quality`, REA then takes one with them, a `region`
 cropping that frame rather than capturing the screen again. The result holds
 `computer_id`, agentenv's `sandbox_id`, the environment name or bundle folder,
-`extra_packages`, what the request named beside the app for the export to
-install too (an archive install's `extra_packages` or a `.deb`'s
-`dependencies`, empty otherwise), and the screenshot's frame as structured
-content beside its image.
+and `extra_packages`. The list comes from the request's `extra_packages` for
+an archive, AppImage, or tarball, or from `dependencies` for a local package
+file. It is empty for a repository or bundle source. The result includes
+the screenshot frame as structured content beside its image.
 
 A failed start returns the last 16 KiB of the helper's stderr, where a failing
 build prints its error, and its exit status; a cancelled one stops the helper,

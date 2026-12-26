@@ -70,6 +70,7 @@ jobs:
       qualification_run_id: ${{ steps.qualification.outputs.run_id }}
       code: ${{ steps.plan.outputs.code }}
       comment_merge: ${{ steps.comments.outputs.merge }}
+      comment_base: ${{ steps.comment_baseline.outputs.base }}
       build_cache: >-
         ${{ steps.plan.outputs.runtime == 'true' ||
            steps.plan.outputs.package == 'true' ||
@@ -97,6 +98,7 @@ jobs:
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
+      apple_test_selection: ${{ steps.plan.outputs.apple_test_selection }}
       apple_suites: ${{ steps.plan.outputs.apple_suites }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
@@ -128,6 +130,9 @@ jobs:
       typed_lint_files: ${{ steps.plan.outputs.typed_lint_files }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: &checkout-http-stall
+          GIT_HTTP_LOW_SPEED_LIMIT: "1"
+          GIT_HTTP_LOW_SPEED_TIME: "30"
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           fetch-depth: ${{ (env.CI_FULL == 'true' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.REA_CI_FULL_ON_PUSH != 'true') || (github.event_name == 'schedule' && github.event.schedule != '23 1,5,7,11,13,17,19,23 * * *')) && 1 || 0 }}
@@ -136,6 +141,7 @@ jobs:
             /.nvmrc
             /scripts/ci/
             /scripts/lib/
+            /scripts/verify/source-tokens.mjs
             ${{ github.event_name == 'pull_request' && env.CI_FULL != 'true' && env.PR_CLASSIFIER_INPUTS || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -173,6 +179,17 @@ jobs:
           CI_REPOSITORY: ${{ github.repository }}
           CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CI_BASELINE_EVENT: schedule
+        run: node scripts/ci/baseline.mjs
+      - name: Find the last successful push for comment checks
+        id: comment_baseline
+        if: github.event_name == 'push' && inputs.source_sha == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+          CI_REPOSITORY: ${{ github.repository }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CI_BASELINE_EVENT: push
+          CI_PUSH_BEFORE: ${{ github.event.before }}
         run: node scripts/ci/baseline.mjs
       - name: Prepare parser for TypeScript line deletions
         id: comments
@@ -229,27 +246,55 @@ jobs:
         run: test "${CHANGES_RESULT}" = "success"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && inputs.source_sha == '')) && 2 || 1 }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
-      - name: Validate source architecture before dependency installation
-        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''
-        run: node scripts/verify/architecture-guards.mjs
       - name: Cache npm package downloads
         id: npm-cache
         uses: ./.github/actions/npm-cache
         with:
           save: "true"
       - run: npm ci
+        env: &npm-install-env
+          UV_THREADPOOL_SIZE: &npm-install-workers >-
+            ${{ runner.os == 'Linux' && runner.arch == 'ARM64' &&
+                steps.npm-cache.outputs.cache-hit == 'true' && '1' ||
+                runner.os != 'macOS' && env.UV_THREADPOOL_SIZE || '4' }}
+          NODE_OPTIONS: &npm-install-options >-
+            ${{ (runner.os == 'macOS' || (runner.os == 'Linux' && runner.arch == 'ARM64')) &&
+                steps.npm-cache.outputs.cache-hit == 'true' &&
+                format('--max-semi-space-size=16{0}', env.NODE_OPTIONS && format(' {0}', env.NODE_OPTIONS) || '') ||
+                env.NODE_OPTIONS }}
+      - name: Validate source architecture
+        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''
+        run: node scripts/verify/architecture-guards.mjs
       - name: Reject new source commentary
         if: github.event_name == 'pull_request'
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"
-          npm run lint:comments -- --staged HEAD^1
+          node --run lint:comments -- --staged HEAD^1
+      - name: Check source comments landed on main
+        if: github.event_name == 'push' && inputs.source_sha == ''
+        env:
+          PUSH_BASE: ${{ github.event.before }}
+          CHECKED_BASE: ${{ needs.changes.outputs.comment_base }}
+        run: |
+          check_comments_since() {
+            if ! git cat-file -e "$1^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$1"
+            fi
+            node --run lint:comments -- --staged "$1"
+          }
+          check_comments_since "${PUSH_BASE:?}"
+          if [[ -z "$CHECKED_BASE" ]]; then
+            echo "::warning::No verified earlier push. Only the current push was checked for comments."
+          elif [[ "$CHECKED_BASE" != "$PUSH_BASE" ]]; then
+            check_comments_since "$CHECKED_BASE"
+          fi
       - name: Restore static task cache
         if: needs.changes.outputs.code == 'true'
         id: static-cache
@@ -282,9 +327,9 @@ jobs:
       - if: needs.changes.outputs.code == 'true'
         run: npm run check:ci:fast
       - name: Run typed lint on changed files
+        id: typed_lint
         if: >-
           needs.changes.outputs.tier == 'fast' &&
-          needs.changes.outputs.code == 'true' &&
           needs.changes.outputs.typed_lint_files != '[]'
         env:
           CI_TYPED_LINT_FILES: ${{ needs.changes.outputs.typed_lint_files }}
@@ -301,7 +346,11 @@ jobs:
           path: .turbo/cache/
           key: ${{ steps.static-cache.outputs.cache-primary-key }}
       - name: Upload complete static diagnostics
-        if: always() && needs.changes.outputs.code == 'true'
+        if: >-
+          always() &&
+          (needs.changes.outputs.code == 'true' ||
+           steps.typed_lint.outcome == 'success' ||
+           steps.typed_lint.outcome == 'failure')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ github.run_attempt == 1 && 'static-check-reports' || format('static-check-reports-attempt-{0}', github.run_attempt) }}
@@ -326,6 +375,7 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env: *npm-install-env
       - name: Restore deep static task cache
         id: static-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -340,6 +390,8 @@ jobs:
           CI_STATIC_CONTEXT_SCRIPT: check:ci:deep:tasks
         run: npm run ci:static-context
       - name: Run deep static checks
+        env:
+          GOMEMLIMIT: "3GiB"
         run: npm run check:ci:deep:job
       - name: Save validated deep static task cache
         if: >-
@@ -396,15 +448,21 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env: *npm-install-env
       - name: Run source tests without waiting for build
+        id: source
         timeout-minutes: 13
-        run: npm run test:fast -- --reporter=default --reporter=blob
+        run: node --run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
         env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
           VITEST_BLOB_LABEL: source
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (success() || steps.source.outcome == 'failure') }}
         with:
           name: vitest-report-source
+          compression-level: &report-compression >-
+            ${{ needs.changes.outputs.tier == 'full' && 4 ||
+                needs.changes.outputs.test_mode == 'full' && 5 || 6 }}
           overwrite: true
           path: .vitest/blob/*
           include-hidden-files: true
@@ -441,13 +499,21 @@ jobs:
       - run: npm ci
         env:
           npm_config_audit: ${{ runner.os != needs.build.outputs.npm_os || runner.arch != needs.build.outputs.npm_arch }}
+          UV_THREADPOOL_SIZE: *npm-install-workers
+          NODE_OPTIONS: *npm-install-options
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-test-runtime
           path: .
+      - name: Restore the test distribution
+        if: needs.build.outputs.packed_runtime == 'true'
+        run: |
+          tar -xmf rea-test-dist.tar dist
+          rm rea-test-dist.tar
       - name: Run complete portable suite with coverage
+        id: full
         if: needs.changes.outputs.tier == 'full'
-        run: npm run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary
+        run: node --run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary
         env:
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - name: Run built-dependent tests for fast feedback
@@ -455,9 +521,10 @@ jobs:
         if: needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
         run: >-
           node scripts/ci/test-group.mjs fast-built "${MATRIX_SHARD}"
-          --reporter=default --reporter=blob --reporter=./scripts/ci/test-progress-reporter.mjs
+          --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs --reporter=./scripts/ci/test-progress-reporter.mjs
         env:
           MATRIX_SHARD: ${{ matrix.shard }}
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
           VITEST_BLOB_LABEL: built-${{ strategy.job-index }}
           REA_SHARD_DEADLINE_SECONDS: ${{ steps.budget.outputs.deadline }}
           REA_SHARD_JOURNAL: ${{ runner.temp }}/shard.jsonl
@@ -472,16 +539,20 @@ jobs:
           overwrite: true
           retention-days: 7
       - name: Run the tests this pull request affects
+        id: selected
         if: needs.changes.outputs.test_mode == 'selected'
-        run: node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=blob
+        run: node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
         env:
           MATRIX_SHARD: ${{ matrix.shard }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: >-
+          !cancelled() && (success() || steps.full.outcome == 'failure' ||
+          steps.built.outcome == 'failure' || steps.selected.outcome == 'failure')
         with:
           name: vitest-report-built-${{ strategy.job-index }}
+          compression-level: *report-compression
           path: .vitest/blob/*
           include-hidden-files: true
           if-no-files-found: error
@@ -513,6 +584,7 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env: *npm-install-env
       - name: Require mutation targets in the checker projects
         run: npm run verify:mutation-targets
       - name: Reuse portable build outputs across runs
@@ -544,6 +616,7 @@ jobs:
     name: Build package
     needs: changes
     outputs:
+      packed_runtime: ${{ steps.runtime.outputs.path == 'rea-test-dist.tar' }}
       npm_os: ${{ runner.os }}
       npm_arch: ${{ runner.arch }}
       apple_test_gate: ${{ steps.apple-tests.outputs.apple }}
@@ -570,11 +643,12 @@ jobs:
         with:
           save: ${{ runner.os == 'Linux' && runner.arch == 'X64' }}
       - run: npm ci
+        env: *npm-install-env
       - name: Confirm whether selected tests require macOS
         id: apple-tests
         if: needs.changes.outputs.confirm_apple_tests == 'true'
         env:
-          CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
+          CI_TEST_SELECTION: ${{ needs.changes.outputs.apple_test_selection }}
         run: node scripts/ci/darwin-gated-tests.mjs --confirm-selected >> "$GITHUB_OUTPUT"
       - name: Confirm affected Windows x64 tests
         if: needs.changes.outputs.windows_test_candidates != ''
@@ -587,26 +661,9 @@ jobs:
         with:
           save: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - run: npm run test:prepare
-      - name: Restore Knip analysis cache
-        if: needs.changes.outputs.code == 'true'
-        id: knip-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules/.cache/knip
-          key: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-${{ github.sha }}
-          restore-keys: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-
       - name: Check unused files, exports and dependencies
         if: needs.changes.outputs.code == 'true'
         run: node scripts/run-turbo.mjs run knip
-      - name: Save Knip analysis cache
-        if: >-
-          success() && needs.changes.outputs.code == 'true' &&
-          steps.npm-cache.outputs.can-save == 'true' &&
-          steps.knip-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules/.cache/knip
-          key: ${{ steps.knip-cache.outputs.cache-primary-key }}
       - name: Find available trusted timing history
         id: history
         if: >-
@@ -619,6 +676,7 @@ jobs:
           CI_REPOSITORY_ID: ${{ github.repository_id }}
           CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CI_TIMING_TIER: ${{ needs.changes.outputs.tier }}
+          CI_TEST_MODE: ${{ needs.changes.outputs.test_mode }}
         run: node scripts/ci/test-history.mjs
       - name: Download previous timing report
         if: fromJSON(steps.history.outputs.run-ids || '[]')[0] != null
@@ -647,15 +705,33 @@ jobs:
           run-id: ${{ fromJSON(steps.history.outputs.run-ids)[2] }}
           github-token: ${{ github.token }}
           path: .cache/ci-test-history/previous-3
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: >-
+      - name: Prepare the test distribution
+        id: runtime
+        if: &publish-test-runtime >-
           (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm') ||
           needs.changes.outputs.sqlite == 'true'
+        env:
+          RELEASE_SOURCE: ${{ inputs.source_sha }}
+        run: |
+          if [[ -n "$RELEASE_SOURCE" ]]; then
+            echo "path=dist/" >> "$GITHUB_OUTPUT"
+          else
+            if command -v zstd >/dev/null; then
+              tar --use-compress-program='zstd -5 --long=27' -cf rea-test-dist.tar dist
+              echo "zip_level=1" >> "$GITHUB_OUTPUT"
+            else
+              tar -cf rea-test-dist.tar dist
+            fi
+            echo "path=rea-test-dist.tar" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: *publish-test-runtime
         with:
           name: rea-test-runtime
+          compression-level: ${{ steps.runtime.outputs.zip_level || '6' }}
           overwrite: true
           path: |
-            dist/
+            ${{ steps.runtime.outputs.path }}
             skills/
             .cache/ci-test-history/test-results.json
             .cache/ci-test-history/previous-*/test-results.json
@@ -680,45 +756,52 @@ jobs:
           name: rea-build-cache
           overwrite: true
           path: .cache/ci-build-cache/
+          compression-level: 0
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
 
-      - name: Identify the advertised schema engine interpreter
+      - name: Identify advertised schema engine versions
         if: needs.changes.outputs.advertised_schema_checks == 'true'
-        id: schema-python
-        run: python3 -c 'import sys; print(f"version={sys.version_info[0]}.{sys.version_info[1]}")' >> "$GITHUB_OUTPUT"
+        id: schema-versions
+        run: |
+          python3 -c 'import sys; print(f"python={sys.version_info[0]}.{sys.version_info[1]}")' >> "$GITHUB_OUTPUT"
+          go_version=$(GOTOOLCHAIN=local GOFLAGS="" go env GOVERSION) || go_version=unknown
+          echo "go=$go_version" >> "$GITHUB_OUTPUT"
       - name: Restore advertised schema engines
         if: needs.changes.outputs.advertised_schema_checks == 'true'
         id: schema-engines
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rea-schema-engines
-          key: rea-schema-engines-v1-${{ runner.os }}-${{ runner.arch }}-py${{ steps.schema-python.outputs.version }}-${{ hashFiles('scripts/verify/advertised-schemas/requirements.txt') }}
+          key: rea-schema-engines-v2-${{ runner.os }}-${{ runner.arch }}-py${{ steps.schema-versions.outputs.python }}-${{ steps.schema-versions.outputs.go }}-${{ hashFiles('scripts/verify/advertised-schemas/requirements.txt', 'scripts/verify/advertised-schemas/regexp.go') }}
       - name: Install advertised schema engines
         if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
         run: |
           python3 -m venv ~/.cache/rea-schema-engines
           ~/.cache/rea-schema-engines/bin/pip install --disable-pip-version-check --no-input --require-hashes -r scripts/verify/advertised-schemas/requirements.txt
-      - name: Save advertised schema engines
-        if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/rea-schema-engines
-          key: ${{ steps.schema-engines.outputs.cache-primary-key }}
       - name: Check advertised schemas with client engines and validators
         if: needs.changes.outputs.advertised_schema_checks == 'true'
         env:
           REA_REQUIRE_SCHEMA_ENGINES: "1"
           SCHEMA_CHECK_OPTIONS: ${{ needs.changes.outputs.tier == 'full' && '--complete' || '' }}
         run: |
+          GOCACHE="$HOME/.cache/rea-schema-engines/go-build" \
           REA_SCHEMA_ENGINES_PYTHON="$HOME/.cache/rea-schema-engines/bin/python" \
-            node scripts/verify-advertised-schemas.mjs $SCHEMA_CHECK_OPTIONS
+            node scripts/verify-advertised-schemas.mjs ${SCHEMA_CHECK_OPTIONS:+"$SCHEMA_CHECK_OPTIONS"}
+      - name: Save advertised schema engines
+        if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rea-schema-engines
+          key: ${{ steps.schema-engines.outputs.cache-primary-key }}
 
   sqlite-runtime:
     needs: [changes, static, build]
     if: needs.changes.outputs.sqlite == 'true'
     uses: ./.github/workflows/sqlite-runtime.yml
+    with:
+      packed_runtime: ${{ needs.build.outputs.packed_runtime == 'true' }}
 
   test:
     name: Portable tests
@@ -748,6 +831,12 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true' && success()
+        with:
+          sparse-checkout: |
+            .github
+            scripts
+            src
+            tests
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.changes.outputs.code == 'true' && success()
         with:
@@ -758,9 +847,14 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - if: needs.changes.outputs.code == 'true' && success()
+        env:
+          npm_config_ignore_scripts: "true"
+          UV_THREADPOOL_SIZE: "1"
+          NODE_OPTIONS: *npm-install-options
         run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: steps.inputs.outcome == 'success' && !cancelled()
+        id: report_blobs
+        if: success() && !cancelled()
         with:
           path: .vitest/blob
           pattern: vitest-report-*
@@ -768,18 +862,17 @@ jobs:
       - name: Merge coverage, JUnit, and timing reports
         id: merge
         if: >-
-          !cancelled() && steps.inputs.outcome == 'success' &&
+          success() && !cancelled() &&
           needs.changes.outputs.tier == 'full'
         env:
-          NODE_OPTIONS: "--max-old-space-size=6144"
+          NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=32"
         run: >-
-          npm run test:ci:merge --
+          node --run test:ci:merge --
           --coverage.reportsDirectory=coverage
           --coverage.reporter=text
-          --coverage.reporter=json-summary
-          --coverage.reporter=lcov
-          --reporter=dot
-          --reporter=junit
+          --coverage.reporter="$PWD/scripts/ci/coverage-files-reporter.mjs"
+          --reporter=minimal --silent=false
+          --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
           --outputFile.junit=test-results.xml
@@ -787,12 +880,14 @@ jobs:
       - name: Merge fast-suite JUnit and timing reports
         id: merge-fast
         if: >-
-          !cancelled() && steps.inputs.outcome == 'success' &&
+          success() && !cancelled() &&
           needs.changes.outputs.tier == 'fast'
+        env:
+          NODE_OPTIONS: "--max-semi-space-size=32"
         run: >-
-          npm exec -- vitest --merge-reports
-          --reporter=dot
-          --reporter=junit
+          node node_modules/vitest/vitest.mjs --merge-reports
+          --reporter=minimal --silent=false
+          --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
           --outputFile.junit=test-results.xml
@@ -808,7 +903,7 @@ jobs:
           merge-multiple: true
       - name: Summarize slowest test files
         id: test-report
-        if: steps.inputs.outcome == 'success' && !cancelled()
+        if: steps.report_blobs.outcome == 'success' && !cancelled()
         env:
           SOURCE_REQUIRED: ${{ needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' }}
           SOURCE_RESULT: ${{ needs.test-source.result }}
@@ -828,6 +923,7 @@ jobs:
         if: needs.changes.outputs.code == 'true' && !cancelled() && hashFiles('test-results.json') != ''
         with:
           name: test-results
+          compression-level: *report-compression
           overwrite: true
           path: |
             test-results.xml
@@ -880,8 +976,8 @@ jobs:
 
   windows-native-build:
     name: Build bundled Windows x64 native controls
-    needs: [changes, static]
-    if: needs.changes.outputs.runtime == 'true' || needs.changes.outputs.windows_test_candidates != ''
+    needs: [changes, static, build]
+    if: needs.changes.outputs.runtime == 'true' || needs.build.outputs.windows_curated == 'true' || needs.changes.outputs.evm == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     steps:
@@ -950,7 +1046,7 @@ jobs:
             .cache/windows-process-boundary/
           key: ${{ steps.windows-native-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: &windows-curated-artifacts needs.changes.outputs.package == 'true' || needs.changes.outputs.windows_test_candidates != ''
+        if: &windows-curated-artifacts needs.build.outputs.windows_curated == 'true'
         with:
           name: windows-native-inspection-fixture
           path: .cache/windows-native-inspection-fixture/
@@ -1004,6 +1100,7 @@ jobs:
           assert.equal(process.arch, process.env.EXPECTED_CI_ARCHITECTURE);
           console.log(JSON.stringify({ platform: process.platform, architecture: process.arch, node: process.version }));"
       - run: npm ci
+        env: *npm-install-env
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-build-cache
@@ -1015,7 +1112,7 @@ jobs:
       - run: npm run verify:windows-native:artifact
       - name: Verify NativeAOT diagnostic applicability on this host
         run: npm run test:focused -- tests/evaluation/package/nativeAotDiagnostics.test.ts
-      - run: npm run verify:package
+      - run: node --run verify:package
         env:
           npm_config_cache: ${{ steps.npm-cache.outputs.path }}
           REA_VERIFIED_PACKAGE_DIRECTORY: ${{ needs.changes.outputs.tier == 'full' && matrix.platform == 'linux' && matrix.architecture == 'x64' && '.cache/verified-package' || '' }}
@@ -1028,6 +1125,7 @@ jobs:
         with:
           name: verified-release-package
           path: .cache/verified-package/
+          compression-level: 0
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
@@ -1053,6 +1151,8 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env:
+          NODE_OPTIONS: *npm-install-options
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-build-cache
@@ -1074,27 +1174,25 @@ jobs:
           node scripts/verify/apple/legacy-simulator.mjs
           node scripts/verify/apple/dispatch.mjs
           node scripts/verify/apple/interface-builder.mjs
+      - name: Discover Apple test phases
+        id: apple-inventory
+        if: matrix.suite == 'tests'
+        run: node scripts/ci/apple-native-test-inventory.mjs --github-output >> "$GITHUB_OUTPUT"
       - name: Run native Apple, iNES, and process boundary regressions
         if: matrix.suite == 'tests'
-        run: >-
-          npm run test:focused --
-          tests/acceptance/inesContainer.test.ts
-          tests/boundary/filesystem/inesArtifact.test.ts
-          tests/boundary/filesystem/inesCancellation.test.ts
-          tests/boundary/providers/hopper/bridgeBootstrapCleanup.test.ts
-          tests/boundary/providers/hopper/bridgeTargetLease.integration.test.ts
-          tests/boundary/filesystem/installScript.test.ts
-          tests/boundary/mcp/nativeSignatureTargetBindingMcp.test.ts
-          src/process/capture/FilesystemSnapshot.test.ts
-          tests/process-global/filesystemSnapshotFallbackCancellation.test.ts
-          tests/boundary/process/directAnalysisSignals.test.ts
-          tests/boundary/process/processCaptureLifecycle.test.ts
-          tests/boundary/mcp/sessionMcp.test.ts
-      - name: Run every macOS-gated test
+        env:
+          TEST_FILES: ${{ steps.apple-inventory.outputs.compiler }}
+        run: &apple-focused-tests |
+          read -r -a tests <<< "${TEST_FILES:?}"
+          npm run test:focused -- "${tests[@]}"
+      - name: Build the packaged process ownership helper for the artifact tests
         if: matrix.suite == 'tests'
-        run: |
-          tests="$(node scripts/ci/darwin-gated-tests.mjs)"
-          npm run test:focused -- $tests
+        run: node scripts/ci/prepare-apple-test-helper.mjs
+      - name: Run macOS artifact tests with the packaged helper
+        if: matrix.suite == 'tests'
+        env:
+          TEST_FILES: ${{ steps.apple-inventory.outputs.packaged }}
+        run: *apple-focused-tests
 
   reconstruction-readiness:
     name: Reconstruction readiness
@@ -1112,6 +1210,7 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env: *npm-install-env
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
       - name: Verify static CLI/MCP journeys and synthetic report conformance
@@ -1217,6 +1316,8 @@ jobs:
         run: node scripts/verify-windows-native-inspection.mjs
       - name: Run curated Windows capability tests
         if: matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'
+        env:
+          REA_CI_WINDOWS_CURATED: "1"
         run: >-
           npx vitest run --coverage.enabled=false
           --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
@@ -1248,7 +1349,9 @@ jobs:
           tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts
           tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts
           tests/boundary/android/workspaceGuardianRetry.test.ts
+          tests/boundary/process/jadxStartup.test.ts
           tests/acceptance/setup/homeDirectoryFallback.test.ts
+          tests/acceptance/setup/skillPathRecoveryCli.test.ts
           tests/boundary/filesystem/javascriptApplicationWorkflows.test.ts
           tests/boundary/filesystem/webScriptManifestPaths.test.ts
           tests/boundary/process/ProcessEvidence.host.test.ts
@@ -1269,6 +1372,11 @@ jobs:
           tests/boundary/providers/ghidra/ghidraClientTransport.test.ts
           tests/boundary/mcp/ghidraInventoryMcp.test.ts
           tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts
+          tests/boundary/providers/ghidra/ghidraClient.test.ts
+          tests/boundary/providers/startupCloseWaiters.test.ts
+          tests/boundary/filesystem/ghidraExecutableHeader.test.ts
+          tests/boundary/filesystem/ghidraInstallationProperties.test.ts
+          tests/boundary/providers/ghidra/ghidraLaunchOutcome.test.ts
           tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts
           tests/boundary/providers/ghidra/ghidraLauncher.test.ts
           tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts
@@ -1296,7 +1404,7 @@ jobs:
         env:
           CI_TEST_SELECTION: ${{ needs.build.outputs.windows_test_selection }}
         run: >-
-          node scripts/ci/test-group.mjs selected 1/1
+          node scripts/ci/test-group.mjs windows-selected 1/1
           --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.suite == 'capabilities' && needs.changes.outputs.test_mode == 'selected'
@@ -1403,6 +1511,7 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env: *npm-install-env
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
       - name: Check documented numeric limits
@@ -1443,13 +1552,14 @@ jobs:
       remote_cache_write: ${{ inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) }}
 
   evm:
-    needs: [changes, static, build]
+    needs: [changes, static, build, windows-native-build]
     if: needs.changes.outputs.evm == 'true'
     secrets:
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
     uses: ./.github/workflows/real-evm-interface.yml
     with:
       build_cache_artifact: rea-build-cache
+      windows_native_artifact: windows-native-controls
       remote_cache_write: ${{ inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) }}
 
   apk_signature:
@@ -1632,13 +1742,18 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-http-stall
         with:
           filter: blob:none
           sparse-checkout: |
             .nvmrc
             scripts/ci
           sparse-checkout-cone-mode: false
+      - name: Provision pinned Node for the final CI gate
+        id: gate-node
+        run: bash scripts/ci/install-required-node.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.gate-node.outputs.fallback == 'true'
         with:
           package-manager-cache: false
           node-version-file: .nvmrc

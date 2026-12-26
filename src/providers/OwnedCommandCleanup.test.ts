@@ -1,7 +1,7 @@
 import { systemProcessOwnershipHost } from "../process/ProcessOwnershipObservation.js";
 import { access, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { assert, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   processInspectionCancellationError,
@@ -38,13 +38,19 @@ it.each([false, true])(
           preparationFailure: file.failure,
         })
       : file.failure;
+    const observeCommandStop = vi.fn();
     const errors = retainOwnedCommandCleanup(
       cause,
-      { retain: (owner) => retained.push(owner), run: (work) => work() },
+      {
+        retain: (owner) => retained.push(owner),
+        run: (work) => work(),
+        observeCommandStop,
+      },
       "fixture",
       "inspect",
     );
     expect(errors).toHaveLength(1);
+    expect(observeCommandStop).not.toHaveBeenCalled();
     expect(retained).toHaveLength(1);
     expect(errors[0]?.cleanupIncomplete).toBe(true);
     expect(errors[0]?.cleanupResources).toEqual([file.path]);
@@ -198,13 +204,11 @@ it.each([undefined, NaN, false])(
   "keeps the all-cancel batch and exact caller reason %s",
   (reason) => {
     const batch = new ProcessOwnershipIdentityBatchFailure(
-      [
-        {
-          pid: 42,
-          requestIndex: 0,
-          cause: new ProcessOwnershipInspectionCancelled(reason),
-        },
-      ],
+      [41, 42].map((pid, requestIndex) => ({
+        pid,
+        requestIndex,
+        cause: new ProcessOwnershipInspectionCancelled(reason),
+      })),
       new Map([[43, { state: "unavailable", reason: "unknown" }]]),
     );
     const error = processInspectionCancellationError(batch, "inspect");
@@ -212,7 +216,7 @@ it.each([undefined, NaN, false])(
     expect(error?.cause).toBe(reason);
     expect(error?.diagnostics).toEqual({
       retained_observation_count: 1,
-      rejected_request_count: 1,
+      rejected_request_count: 2,
     });
     expect(
       processInspectionCancellationError(
@@ -228,26 +232,11 @@ it("retains only explicit mixed cancellations once without an ambient abort", as
   const batch = new ProcessOwnershipIdentityBatchFailure(
     [
       { pid: 42, requestIndex: 0, cause: file.failure },
-      {
-        pid: 43,
-        requestIndex: 1,
-        cause: new ProcessOwnershipInspectionCancelled(undefined),
-      },
-      {
-        pid: 44,
-        requestIndex: 2,
-        cause: new ProcessOwnershipInspectionCancelled(undefined),
-      },
-      {
-        pid: 45,
-        requestIndex: 3,
-        cause: new ProcessOwnershipInspectionCancelled(NaN),
-      },
-      {
-        pid: 46,
-        requestIndex: 4,
-        cause: new ProcessOwnershipInspectionCancelled(NaN),
-      },
+      ...[undefined, undefined, NaN, NaN].map((reason, index) => ({
+        pid: 43 + index,
+        requestIndex: index + 1,
+        cause: new ProcessOwnershipInspectionCancelled(reason),
+      })),
     ],
     new Map(),
   );
@@ -356,8 +345,7 @@ it("preserves the actual plain preparation fact through the command and adapter 
   const command: unknown = await prepareOwnedCommand().catch(
     (failure: unknown) => failure,
   );
-  expect(command).toBeInstanceOf(OwnedCommandFailure);
-  if (!(command instanceof OwnedCommandFailure)) throw command;
+  assert.instanceOf(command, OwnedCommandFailure);
   expect(command.preparationFailure).toBe(fact);
   const error = processInspectionCancellationError(command, "inspect");
   expect(error?.inspectionFailure).toBe(fact);

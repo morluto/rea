@@ -17,21 +17,32 @@ if (
   arguments_.some((argument) => /^--(?:project|exclude)(?:=|$)/u.test(argument))
 )
   throw new Error("Test groups cannot override their project inventory");
+// Only the outer built runner owns the job deadline. A test can itself
+// launch another group, which must not install a competing deadline.
+const deadline =
+  group === "built" || group === "fast-built"
+    ? process.env.REA_SHARD_DEADLINE_SECONDS
+    : undefined;
+delete process.env.REA_SHARD_DEADLINE_SECONDS;
 let runner;
 let environment = process.env;
-if (group === "selected") {
+if (group === "selected" || group === "windows-selected") {
   const [shard, ...rest] = arguments_;
   const plan = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
-  if (plan.mode !== "selected" || !testShards("fast", plan).includes(shard))
+  const validShard =
+    plan.mode === "selected"
+      ? testShards("fast", plan).includes(shard)
+      : group === "windows-selected" && shard === "1/1";
+  if (!validShard)
     throw new Error(`No selected test group ${shard ?? ""} in this plan`);
   if (rest.some((argument) => /^--shard(?:=|$)/u.test(argument)))
     throw new Error("Selected test groups are already sharded");
   runner = [
     resolve("scripts/run-exact-tests.mjs"),
-    "ci-selected",
+    plan.mode === "full" ? "ci-windows-gated" : "ci-selected",
     `--shard=${shard}`,
     ...rest,
-    ...plan.files,
+    ...(plan.mode === "selected" ? plan.files : []),
   ];
   environment = {
     ...process.env,
@@ -75,7 +86,7 @@ if (group === "selected") {
   }[group];
   if (!projects)
     throw new Error(
-      "Expected source, built, fast-built, selected or focused-selected tests",
+      "Expected source, built, fast-built, selected, windows-selected or focused-selected tests",
     );
   runner = [
     resolve("node_modules/vitest/vitest.mjs"),
@@ -84,13 +95,6 @@ if (group === "selected") {
     ...arguments_,
   ];
 }
-// Only the outer built runner owns the job deadline. A test can itself
-// launch another group, which must not install a competing deadline.
-const deadline =
-  group === "built" || group === "fast-built"
-    ? process.env.REA_SHARD_DEADLINE_SECONDS
-    : undefined;
-delete process.env.REA_SHARD_DEADLINE_SECONDS;
 const remaining =
   deadline === undefined ? undefined : Number(deadline) * 1000 - Date.now();
 if (

@@ -42,6 +42,7 @@ import {
   assertArtifactSelectedSource,
   admitAsarHeader,
   readAsarHeader,
+  asarHeaderSlack,
   type AsarHeaderExtents,
 } from "../resources/index.js";
 import {
@@ -92,6 +93,7 @@ export class AsarArtifactReader implements ArtifactReader {
     const generation = this.#snapshotGeneration;
     let paths: readonly AsarListedEntry[];
     let extents: AsarHeaderExtents | undefined;
+    let firstNonzeroPadding: number | undefined;
     try {
       await this.prepareContainer(undefined, signal);
       paths = await this.#withSnapshotOperation(async () => {
@@ -105,6 +107,7 @@ export class AsarArtifactReader implements ArtifactReader {
           jsonBytes: admitted.jsonBytes,
         };
         this.#extents = extents;
+        firstNonzeroPadding = admitted.firstNonzeroPadding;
         assertAsarReadActive(signal);
         try {
           return await readAsarListing(
@@ -165,7 +168,7 @@ export class AsarArtifactReader implements ArtifactReader {
       yield entry;
     }
     this.#assertInventoryActive(generation, signal);
-    options?.onCoverage?.(asarCoverage(paths, extents));
+    options?.onCoverage?.(asarCoverage(paths, extents, firstNonzeroPadding));
   }
 
   #assertInventoryActive(generation: number, signal?: AbortSignal): void {
@@ -182,9 +185,8 @@ export class AsarArtifactReader implements ArtifactReader {
     let admission:
       | {
           readonly ok: true;
-          readonly value: Awaited<ReturnType<typeof admitAsarHeader>> & {
-            readonly header: unknown;
-          };
+          readonly value: AsarHeaderExtents &
+            Awaited<ReturnType<typeof readAsarHeader>>;
         }
       | { readonly ok: false; readonly cause: unknown };
     try {
@@ -199,7 +201,7 @@ export class AsarArtifactReader implements ArtifactReader {
         ok: true,
         value: {
           ...extents,
-          header: await readAsarHeader(headerHandle, extents, signal),
+          ...(await readAsarHeader(headerHandle, extents, signal)),
         },
       };
     } catch (cause: unknown) {
@@ -849,6 +851,7 @@ const packedStart = (
 const asarCoverage = (
   listed: readonly AsarListedEntry[],
   extents: AsarHeaderExtents | undefined,
+  firstNonzeroPadding: number | undefined,
 ): ArtifactReaderTraversal => {
   if (extents === undefined)
     return {
@@ -856,30 +859,53 @@ const asarCoverage = (
       limitations: ["ASAR header extents were not established."],
     };
   const dataStart = 8 + extents.headerBytes;
-  const members = listed.flatMap((facts) => {
-    if (facts.kind !== "file" || facts.unpacked || facts.size === null)
-      return [];
+  const members: { offset: number; size: number }[] = [];
+  let unreadableMembers = 0;
+  for (const facts of listed) {
+    if (facts.kind !== "file" || facts.unpacked) continue;
     const offset = packedStart(facts, extents);
-    return offset !== undefined &&
-      Number.isSafeInteger(offset) &&
-      offset <= extents.archiveBytes &&
-      facts.size <= extents.archiveBytes - offset
-      ? [{ offset, size: facts.size }]
-      : [];
-  });
+    if (
+      facts.size === null ||
+      offset === undefined ||
+      !Number.isSafeInteger(offset) ||
+      offset > extents.archiveBytes ||
+      facts.size > extents.archiveBytes - offset
+    )
+      unreadableMembers += 1;
+    else members.push({ offset, size: facts.size });
+  }
   const unaccounted = unaccountedBytes(
     dataStart,
     extents.archiveBytes,
     members,
   );
-  return unaccounted.firstOffset === null
-    ? { status: "complete", limitations: [] }
-    : {
-        status: "unknown",
-        limitations: [
+  const headerSlack = asarHeaderSlack(extents);
+  const limitations = [
+    ...(firstNonzeroPadding === undefined
+      ? []
+      : [
+          `The first nonzero byte in ASAR JSON alignment padding is at file offset ${String(firstNonzeroPadding)}.`,
+        ]),
+    ...(headerSlack === null
+      ? []
+      : [
+          `${String(headerSlack.bytes)} byte(s) in the ASAR header pickle, the first at offset ${String(headerSlack.offset)}, follow the JSON header and its 4-byte alignment padding and were not examined.`,
+        ]),
+    ...(unaccounted.firstOffset === null
+      ? []
+      : [
           `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie after the ASAR header outside every readable packed member and were not exposed as entries.`,
-        ],
-      };
+        ]),
+    ...(unreadableMembers === 0
+      ? []
+      : [
+          `${String(unreadableMembers)} packed ASAR member(s) could not be read because the declared offset is missing or invalid, the declared size is unreadable, or the declared range extends outside the archive.`,
+        ]),
+  ];
+  return {
+    status: limitations.length === 0 ? "complete" : "unknown",
+    limitations,
+  };
 };
 
 type AsarEntryState = {

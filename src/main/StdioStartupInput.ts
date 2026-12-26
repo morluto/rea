@@ -10,8 +10,8 @@ import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 export const ownStdioStartupInput = (
   input: Readable,
   stop: (failure?: AnalysisError) => void,
-): { handoff(): void; resume(): void; close(): void } => {
-  const chunks: Buffer[] = [];
+): { handoff(): readonly Buffer[]; close(): void } => {
+  let chunks: Buffer[] = [];
   let retainedBytes = 0;
   let tail: Buffer | undefined;
   let tailBytes = 0;
@@ -20,10 +20,15 @@ export const ownStdioStartupInput = (
   const detach = (): void => {
     input.off("data", onData);
     input.off("end", onEnd);
-    input.off("close", onEnd);
+    input.off("close", onClose);
     input.off("error", onError);
   };
-  const onEnd = (): void => stop();
+  const onEnd = (): void => {
+    if (retainedBytes === 0) stop();
+  };
+  const onClose = (): void => {
+    if (!input.readableEnded) stop();
+  };
   const onError = (cause: Error): void =>
     stop(
       new AnalysisOutputError(
@@ -86,26 +91,24 @@ export const ownStdioStartupInput = (
   };
   input.on("data", onData);
   input.on("end", onEnd);
-  input.on("close", onEnd);
+  input.on("close", onClose);
   input.on("error", onError);
-  if (input.readableEnded || input.destroyed) queueMicrotask(onEnd);
+  if (input.readableEnded) queueMicrotask(onEnd);
+  else if (input.destroyed) queueMicrotask(onClose);
   return {
     handoff: () => {
-      if (closed || handedOff) return;
+      if (closed || handedOff) return [];
       input.pause();
       detach();
       if (tail !== undefined && tailBytes > 0)
         chunks.push(tail.subarray(0, tailBytes));
       tail = undefined;
       tailBytes = 0;
-      for (let index = chunks.length - 1; index >= 0; index -= 1)
-        input.unshift(chunks[index]!);
-      chunks.length = 0;
+      const buffered = chunks;
+      chunks = [];
       retainedBytes = 0;
       handedOff = true;
-    },
-    resume: () => {
-      if (handedOff && !closed) input.resume();
+      return buffered;
     },
     close: () => {
       if (closed) return;

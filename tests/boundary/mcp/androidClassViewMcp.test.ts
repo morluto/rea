@@ -32,6 +32,7 @@ const inspected = (count: number) => {
       reported_signature: `${name}(): void`,
       overload_index: index < 2 ? index : index < 6 ? index - 2 : 0,
       is_constructor: index < 2,
+      access_flags: [],
       dex_descriptor: descriptor,
     };
   });

@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { access } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { PrivateRuntimeRootUnavailableError } from "../../../src/domain/privateRuntimeRootUnavailableError.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
@@ -279,59 +281,57 @@ it.each([
     const reason = { phase: "source-map root finalization" };
     let path: string | undefined;
     let denyNextClose = denyCleanup;
-    const decoder = realDecoder({
-      createRuntime: async () => {
-        const root = await PrivateRuntimeRoot.create();
-        path = root.path;
-        return {
-          path: root.path,
-          close: async () => {
-            if (cancel) controller.abort(reason);
-            if (denyNextClose) {
-              denyNextClose = false;
-              throw new Error("controlled source-map cleanup denial");
-            }
-            await root.close();
-          },
-        };
-      },
+    const decoder = closedAfterTest(
+      realDecoder({
+        createRuntime: async () => {
+          const root = await PrivateRuntimeRoot.create();
+          path = root.path;
+          return {
+            path: root.path,
+            close: async () => {
+              if (cancel) controller.abort(reason);
+              if (denyNextClose) {
+                denyNextClose = false;
+                throw new Error("controlled source-map cleanup denial");
+              }
+              await root.close();
+            },
+          };
+        },
+      }),
+    );
+    const response = await decoder.trace(input, {
+      signal: controller.signal,
     });
-    try {
-      const response = await decoder.trace(input, {
-        signal: controller.signal,
-      });
-      if (response.ok) throw new Error("Expected interrupted finalization");
-      const { error } = response;
-      const report = error.partialObservation;
-      expect(report).toMatchObject({
-        source_map_sha256: fixture.sourceMap.file.sha256,
-        url_context: input.url,
-        lookup: { requested: input.position },
-        matches: [{ state: "mapped", content: { text: "original" } }],
-      });
-      expect(error).toMatchObject({ operation: "trace_web_source_location" });
-      expect(projectAnalysisError(error)).toMatchObject({
-        details: { partial_observation: report },
-      });
-      if (cancel) {
-        const primary = error.cleanupPrimary ?? error;
-        expect(primary._tag).toBe("AnalysisCancelledError");
-        expect(primary.cause).toBe(reason);
-      }
-      if (path === undefined) throw new Error("runtime not acquired");
-      expect(error.cleanupIncomplete).toBe(denyCleanup);
-      if (denyCleanup) {
-        expect(error.cleanupResources).toEqual([path]);
-        await expect(access(path)).resolves.toBeUndefined();
-        await decoder.close();
-        expect(error.cleanupIncomplete).toBe(false);
-        expect(error.cleanupResources).toEqual([]);
-        expect(error.partialObservation).toEqual(report);
-      }
-      await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await decoder.close();
+    if (response.ok) throw new Error("Expected interrupted finalization");
+    const { error } = response;
+    const report = error.partialObservation;
+    expect(report).toMatchObject({
+      source_map_sha256: fixture.sourceMap.file.sha256,
+      url_context: input.url,
+      lookup: { requested: input.position },
+      matches: [{ state: "mapped", content: { text: "original" } }],
+    });
+    expect(error).toMatchObject({ operation: "trace_web_source_location" });
+    expect(projectAnalysisError(error)).toMatchObject({
+      details: { partial_observation: report },
+    });
+    if (cancel) {
+      const primary = error.cleanupPrimary ?? error;
+      expect(primary._tag).toBe("AnalysisCancelledError");
+      expect(primary.cause).toBe(reason);
     }
+    if (path === undefined) throw new Error("runtime not acquired");
+    expect(error.cleanupIncomplete).toBe(denyCleanup);
+    if (denyCleanup) {
+      expect(error.cleanupResources).toEqual([path]);
+      await expect(access(path)).resolves.toBeUndefined();
+      await decoder.close();
+      expect(error.cleanupIncomplete).toBe(false);
+      expect(error.cleanupResources).toEqual([]);
+      expect(error.partialObservation).toEqual(report);
+    }
+    await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
@@ -342,54 +342,52 @@ it.each([false, true])(
     const reason = new Error("cancel after codec refusal");
     let path: string | undefined;
     let denyNextClose = denyCleanup;
-    const decoder = realDecoder({
-      createRuntime: async () => {
-        const root = await PrivateRuntimeRoot.create();
-        path = root.path;
-        return {
-          path: root.path,
-          close: async () => {
-            controller.abort(reason);
-            if (denyNextClose) {
-              denyNextClose = false;
-              throw new Error("controlled refusal cleanup denial");
-            }
-            await root.close();
-          },
-        };
-      },
+    const decoder = closedAfterTest(
+      realDecoder({
+        createRuntime: async () => {
+          const root = await PrivateRuntimeRoot.create();
+          path = root.path;
+          return {
+            path: root.path,
+            close: async () => {
+              controller.abort(reason);
+              if (denyNextClose) {
+                denyNextClose = false;
+                throw new Error("controlled refusal cleanup denial");
+              }
+              await root.close();
+            },
+          };
+        },
+      }),
+    );
+    const response = await decoder.trace(
+      { ...input, text: "{" },
+      { signal: controller.signal },
+    );
+    if (response.ok) throw new Error("Expected malformed-map refusal");
+    const { error } = response;
+    const primary = error.cleanupPrimary ?? error;
+    expect(primary).toMatchObject({
+      _tag: "AnalysisInputError",
+      operation: "trace_web_source_location",
+      issues: [{ reason: "invalid_format" }],
     });
-    try {
-      const response = await decoder.trace(
-        { ...input, text: "{" },
-        { signal: controller.signal },
-      );
-      if (response.ok) throw new Error("Expected malformed-map refusal");
-      const { error } = response;
-      const primary = error.cleanupPrimary ?? error;
-      expect(primary).toMatchObject({
-        _tag: "AnalysisInputError",
-        operation: "trace_web_source_location",
-        issues: [{ reason: "invalid_format" }],
-      });
-      const cancellation = primary.secondaryFailures.find(
-        ({ _tag }) => _tag === "AnalysisCancelledError",
-      );
-      expect(cancellation?.cause).toBe(reason);
-      expect(error.partialObservation).toBeUndefined();
-      if (path === undefined) throw new Error("runtime not acquired");
-      expect(error.cleanupIncomplete).toBe(denyCleanup);
-      if (denyCleanup) {
-        expect(error.cleanupResources).toEqual([path]);
-        await expect(access(path)).resolves.toBeUndefined();
-        await decoder.close();
-        expect(error.cleanupIncomplete).toBe(false);
-        expect(error.cleanupResources).toEqual([]);
-      }
-      await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
+    const cancellation = primary.secondaryFailures.find(
+      ({ _tag }) => _tag === "AnalysisCancelledError",
+    );
+    expect(cancellation?.cause).toBe(reason);
+    expect(error.partialObservation).toBeUndefined();
+    if (path === undefined) throw new Error("runtime not acquired");
+    expect(error.cleanupIncomplete).toBe(denyCleanup);
+    if (denyCleanup) {
+      expect(error.cleanupResources).toEqual([path]);
+      await expect(access(path)).resolves.toBeUndefined();
       await decoder.close();
+      expect(error.cleanupIncomplete).toBe(false);
+      expect(error.cleanupResources).toEqual([]);
     }
+    await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
@@ -737,7 +735,7 @@ it("removes the private request when launching the codec fails", async () => {
 
 it("applies new maps and a reduced decode limit without relaunching the session codec", async () => {
   const launcher = vi.fn(launchRealCodec);
-  const decoder = new SourceMapDecoder({ launcher }, true);
+  const decoder = closedAfterTest(new SourceMapDecoder({ launcher }, true));
   const map = JSON.parse(input.text);
   const next = {
     ...input,
@@ -747,27 +745,23 @@ it("applies new maps and a reduced decode limit without relaunching the session 
       mappings: "AAAA,CAAC",
     }),
   };
-  try {
-    const first = await decoder.trace(input);
-    const second = await decoder.trace(next);
-    if (!first.ok) throw first.error;
-    if (!second.ok) throw second.error;
-    expect(second.value).not.toEqual(first.value);
-    expect(JSON.stringify(second.value)).toContain("different.ts");
+  const first = await decoder.trace(input);
+  const second = await decoder.trace(next);
+  if (!first.ok) throw first.error;
+  if (!second.ok) throw second.error;
+  expect(second.value).not.toEqual(first.value);
+  expect(JSON.stringify(second.value)).toContain("different.ts");
 
-    const limited = await decoder.trace({
-      ...next,
-      limits: { decoded_records: 1 },
-    });
-    if (limited.ok) throw new Error("Expected a decoded-records refusal");
-    expect(projectAnalysisError(limited.error).details?.limit).toMatchObject({
-      parameter: "source_map_limits.decoded_records",
-    });
-    expect(launcher).toHaveBeenCalledOnce();
+  const limited = await decoder.trace({
+    ...next,
+    limits: { decoded_records: 1 },
+  });
+  if (limited.ok) throw new Error("Expected a decoded-records refusal");
+  expect(projectAnalysisError(limited.error).details?.limit).toMatchObject({
+    parameter: "source_map_limits.decoded_records",
+  });
+  expect(launcher).toHaveBeenCalledOnce();
 
-    expect(await decoder.trace(next)).toEqual(second);
-    expect(launcher).toHaveBeenCalledTimes(2);
-  } finally {
-    await decoder.close();
-  }
+  expect(await decoder.trace(next)).toEqual(second);
+  expect(launcher).toHaveBeenCalledTimes(2);
 });

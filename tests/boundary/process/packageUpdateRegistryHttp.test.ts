@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { request, type IncomingHttpHeaders } from "node:http";
 import { join } from "node:path";
@@ -47,10 +48,10 @@ const httpRequest = (
     pending.end();
   });
 
-const registryRequest = async (
-  target: string,
-  method = "GET",
-  upstreamFailure?: Error,
+const observeRegistry = async (
+  archive: string,
+  observe: (registry: URL, tarball: string) => Promise<HttpReply>,
+  expectedFailure?: Error | RegExp,
 ): Promise<HttpReply> => {
   const root = await createTestTempDirectory("rea-registry-http-");
   const packageRoot = join(root, "package");
@@ -65,32 +66,79 @@ const registryRequest = async (
       join(packageRoot, "dist", "generatedPackageMetadata.js"),
       'export const generated = { version: "6.0.0" };\n',
     ),
-    writeFile(tarball, "archive"),
+    writeFile(tarball, archive),
   ]);
   const finished = new Error("HTTP observation completed");
   let reply: HttpReply | undefined;
-  await expect(
-    verifyPackageUpdate({
-      prefix: join(root, "prefix"),
-      packageRoot,
-      tarball,
-      workspace: root,
-      environment: {},
-      commands: {
-        async exec(_command, _arguments, options) {
-          const selected = options?.env?.npm_config_registry;
-          if (selected === undefined)
-            throw new Error("Verifier did not select its local registry");
-          reply = await httpRequest(new URL(selected), target, method);
-          throw finished;
-        },
+  const operation = verifyPackageUpdate({
+    prefix: join(root, "prefix"),
+    packageRoot,
+    tarball,
+    workspace: root,
+    environment: {},
+    commands: {
+      async exec(_command, _arguments, options) {
+        const selected = options?.env?.npm_config_registry;
+        if (selected === undefined)
+          throw new Error("Verifier did not select its local registry");
+        reply = await observe(new URL(selected), tarball);
+        throw finished;
       },
-    }),
-  ).rejects.toBe(upstreamFailure ?? finished);
+    },
+  });
+  if (expectedFailure instanceof RegExp)
+    await expect(operation).rejects.toThrow(expectedFailure);
+  else await expect(operation).rejects.toBe(expectedFailure ?? finished);
   if (reply === undefined)
     throw new Error("Registry response was not observed");
   return reply;
 };
+
+const registryRequest = (
+  target: string,
+  method = "GET",
+  upstreamFailure?: Error,
+) =>
+  observeRegistry(
+    "archive",
+    (registry) => httpRequest(registry, target, method),
+    upstreamFailure,
+  );
+
+it("reuses the verified download for retries across multiple hash chunks", async () => {
+  const archive = "abc🚀".repeat(160_000);
+  const reply = await observeRegistry(archive, async (registry, tarball) => {
+    const metadata = await httpRequest(registry, "/rea-agents", "GET");
+    expect(JSON.parse(metadata.body) as unknown).toMatchObject({
+      versions: {
+        "6.0.0": {
+          dist: { integrity: `sha512-${hash("sha512", archive, "base64")}` },
+        },
+      },
+    });
+    const first = await httpRequest(registry, "/release.tgz", "GET");
+    expect(first.body).toBe(archive);
+    await writeFile(tarball, "replacement");
+    return httpRequest(registry, "/release.tgz", "GET");
+  });
+  expect(reply.status).toBe(200);
+  expect(reply.headers["content-length"]).toBe(
+    String(Buffer.byteLength(archive)),
+  );
+  expect(reply.body).toBe(archive);
+});
+
+it("rejects a changed archive before serving the first download", async () => {
+  const reply = await observeRegistry(
+    "archive",
+    async (registry, tarball) => {
+      await writeFile(tarball, "changed");
+      return httpRequest(registry, "/release.tgz", "GET");
+    },
+    /Package archive changed during update verification/u,
+  );
+  expect(reply.status).toBe(500);
+});
 
 it.each([
   ["/unlisted?x=a%20b&x=2", "/unlisted?x=a%20b&x=2"],
@@ -144,6 +192,11 @@ it.each([
     expect(JSON.parse(reply.body) as unknown).toMatchObject({
       name: "rea-agents",
       "dist-tags": { latest: "6.0.0" },
+      versions: {
+        "6.0.0": {
+          dist: { integrity: `sha512-${hash("sha512", "archive", "base64")}` },
+        },
+      },
     });
   else expect(reply.body).toBe(body);
 });

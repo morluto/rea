@@ -18,8 +18,6 @@ const PREFIX_PATTERNS = [
   /^rea-static-deep-v1-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
   /^rea-portable-build-v2-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
   /^rea-windows-build-v1-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
-  /^knip-meta-v1-[A-Za-z0-9]+-$/u,
-  /^knip-meta-v2-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
 ];
 
 /** Validate one family's selection scope before examining cache entries. */
@@ -29,7 +27,7 @@ function validateRetentionFamily({ prefix, keepKey }, keepGenerations) {
     !PREFIX_PATTERNS.some((pattern) => pattern.test(prefix))
   )
     throw new Error(
-      "Cache retention prefix must be one Turbo family or versioned Knip metadata family for one OS and architecture, or one legacy Knip family for one OS",
+      "Cache retention prefix must be one Turbo family for one OS and architecture",
     );
   if (!Number.isSafeInteger(keepGenerations) || keepGenerations < 1)
     throw new Error("Cache retention must keep at least one generation");
@@ -121,15 +119,18 @@ function selectFamilyDeletions(caches, { prefix, keepKey, keepGenerations }) {
       throw new Error(
         `Refusing to evaluate a cache outside ${prefix}: ${entry.key}`,
       );
-  const newestByRestoreScope = new Map();
+  const protectedIds = new Set();
+  const restoreScopes = new Map();
   for (const entry of entries.toSorted(byNewest)) {
     const scope = `${entry.ref}\n${entry.version}`;
-    const newest = newestByRestoreScope.get(scope) ?? [];
-    if (newest.length >= keepGenerations) continue;
-    newest.push(entry.id);
-    newestByRestoreScope.set(scope, newest);
+    const state = restoreScopes.get(scope) ?? { count: 0, keys: new Set() };
+    if (state.keys.size >= keepGenerations) continue;
+    if (state.count < keepGenerations || !state.keys.has(entry.key))
+      protectedIds.add(entry.id);
+    state.count += 1;
+    state.keys.add(entry.key);
+    restoreScopes.set(scope, state);
   }
-  const protectedIds = new Set([...newestByRestoreScope.values()].flat());
   if (keepKey !== undefined)
     for (const entry of entries)
       if (entry.key === keepKey) protectedIds.add(entry.id);
@@ -263,19 +264,8 @@ function familyWithKeepKey(env, prefixName, keepName) {
 
 function familiesFromEnv(env) {
   const families = [
-    familyWithKeepKey(
-      env,
-      "CACHE_DEEP_ARM64_PREFIX",
-      "CACHE_DEEP_ARM64_KEEP_KEY",
-    ),
-    familyWithKeepKey(env, "CACHE_PREFIX", "CACHE_KEEP_KEY"),
     familyWithKeepKey(env, "CACHE_DEEP_PREFIX", "CACHE_DEEP_KEEP_KEY"),
-    familyWithKeepKey(env, "CACHE_KNIP_PREFIX", "CACHE_KNIP_KEEP_KEY"),
-    familyWithKeepKey(
-      env,
-      "CACHE_KNIP_ARM64_PREFIX",
-      "CACHE_KNIP_ARM64_KEEP_KEY",
-    ),
+    familyWithKeepKey(env, "CACHE_PREFIX", "CACHE_KEEP_KEY"),
     ...[
       env.CACHE_PORTABLE_PREFIX,
       env.CACHE_PORTABLE_ARM64_PREFIX,
@@ -312,6 +302,11 @@ async function githubRequest(method, endpoint, env) {
 
 async function main() {
   const env = process.env;
+  if (
+    env.CACHE_RETENTION_DRY_RUN !== undefined &&
+    !["true", "false"].includes(env.CACHE_RETENTION_DRY_RUN)
+  )
+    throw new Error("CACHE_RETENTION_DRY_RUN must be true or false");
   const dryRun = env.CACHE_RETENTION_DRY_RUN === "true";
   const report = await retainCaches({
     repository: validateRepository(env.CI_REPOSITORY),

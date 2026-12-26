@@ -21,18 +21,16 @@ from retained Evidence. `rea environment-export` writes the same pair as a
 bundle folder; see [Export a bundle](#export-a-bundle).
 
 ```sh
-rea inspect-web-network-capture /absolute/session.har har --detail complete --format json > capture.json
-rea inspect-analysis-view view.json --format json > manifest.json
-rea environment-serve manifest.json --evidence capture.json --port 8765
+rea inspect-web-network-capture /absolute/session.har har --detail complete --format json > /absolute/capture.json
 ```
 
-The first command inspects the capture; the second projects the
-[environment manifest](guides/web/web-network-captures.md#environment-manifest) view from
-it, where `view.json` wraps the capture Evidence as the inline source:
+The first command saves complete capture Evidence. Save the following
+request as `/absolute/view.json` before projecting the
+[environment manifest](guides/web/web-network-captures.md#environment-manifest).
 
 ```json
 {
-  "source": { "kind": "inline", "evidence": { "evidence_id": "ev_…" } },
+  "source": { "kind": "evidence-file", "path": "/absolute/capture.json" },
   "view": {
     "kind": "environment-manifest",
     "template_rules": ["after-uid-literal", "opaque-token", "sibling-variance"]
@@ -40,14 +38,15 @@ it, where `view.json` wraps the capture Evidence as the inline source:
 }
 ```
 
-The third command serves that manifest from the state it derives from the
-capture; see [Serve from the state](#serve-from-the-state). Both files must
-contain complete Evidence. Use `--detail complete` to save the full capture
-even when it exceeds the output budget. Set `source.evidence` in `view.json`
-to the entire contents of `capture.json`.
-A `view.json` can also name the capture file as
-`{"kind": "evidence-file", "path": "capture.json"}`, which projects it as
-retained Evidence instead of charging the whole capture as inline input.
+Project the manifest and start the server:
+
+```sh
+rea inspect-analysis-view /absolute/view.json --format json > /absolute/manifest.json
+rea environment-serve /absolute/manifest.json --evidence /absolute/capture.json --port 8765
+```
+
+The server derives its state from the capture. See
+[Serve from the state](#serve-from-the-state).
 
 ## Build a bundle in one step
 
@@ -89,6 +88,11 @@ name it `.har`.
   refused; pass `--name`.
 - `--package-tarball` works as for the export, and `--capture-timeout-ms`
   as for `inspect-web-network-capture`.
+- `--max-projection-bytes` sets the budget each of the manifest and state
+  projections may use (96 MiB by default, at most 1 GiB). A manifest that
+  exceeds it refuses the build and names the flag; a state that exceeds it is
+  reported as unavailable and the bundle serves replay. The value is recorded in
+  the manifest's `view`, so a served bundle derives its state within it.
 - `--dry-run` runs every stage and prints the report with `status: "planned"`
   and the files a build would write, but writes nothing and does not check the
   directory, which may then be omitted. It reads and hashes a
@@ -235,8 +239,9 @@ bundle as `--detail complete --format json` writes it, so the bundle is the one
 `environment-build` writes from that file. `output_directory` must be an
 absolute path that does not exist yet, whose parent does; the tool creates it
 and refuses an existing directory, empty or not. `name`, `template_rules`,
-`package_tarball` and `dry_run` work as `--name`, `--template-rule`,
-`--package-tarball` and `--dry-run` do, and retained Evidence has no file to
+`package_tarball`, `max_projection_bytes` and `dry_run` work as `--name`,
+`--template-rule`, `--package-tarball`, `--max-projection-bytes` and
+`--dry-run` do, and retained Evidence has no file to
 name the environment after, so a loopback or IP origin needs `name`. Unlike
 `--dry-run`, `dry_run` still checks `output_directory`. Destination refusals
 name `export_environment_bundle`; the others name their stage as
@@ -474,7 +479,11 @@ bytes in base64, never a lossy decoding. A retained base64 body is decoded only 
 tools are accepted and ignored: nothing is written, and no call changes what a
 later call returns. Arguments the tool's input schema does not name are
 refused by the MCP server as invalid arguments, so a misspelled parameter never
-degrades into an omitted one.
+degrades into an omitted one. If a call fails this check, read the JSON in
+the error's text block. It gives the `invalid_request` code, the tool name
+in `details.operation` and the validation diagnostic in `details.issues`.
+Call `tools/list` on the same environment and check the tool's input schema
+before trying again. The rejected call makes no change to the environment.
 
 Replay is not emulation. A served environment does not establish the
 application's authorization model, response semantics or state transitions,
@@ -699,8 +708,9 @@ does not infer repeated-parameter semantics. A repeated-query write is refused
 before it can change state for the same reason.
 
 List counters retain their recorded number or digit-string representation.
-Changing a digit-string counter preserves its observed zero-padding width;
-query-total inference remains limited to canonical decimal counts. Path matching
+A digit string with leading zeros keeps its recorded width. Otherwise a count
+can shrink from `"10"` to `"9"`. Query-total inference remains limited to
+canonical decimal counts. Path matching
 uses the same segment parser as extraction, preserving empty internal segments.
 
 An item or list view that always spells a clock field otherwise than the
@@ -742,7 +752,7 @@ tools.
 state views report `method-replay` and coverage counts them as recorded reads.
 
 A line establishes whole-collection membership only from the beginning:
-`offset`, `start`, `_start` and `page` must be zero when present. Positive or
+`offset`, `skip`, `start`, `_start` and `page` must be zero when present. Positive or
 malformed positions do not by themselves establish whole membership. A separate
 query model may describe supported paging; an empty later page cannot start
 returning earlier entities merely because it was empty in the capture.
@@ -763,6 +773,10 @@ every MCP session and `data/get` then see:
 | bulk `update` or `delete` | A `DELETE`, `PUT` or `PATCH` at a collection, or a `POST` to it plus `delete`, `remove` or `destroy`, applies its effect to every entity the body names, as recorded: an array of ids or of objects carrying the id field, at the root or as the body's one array member (`{"IDs": […], "Read": true}`).                                                                                            |
 | `document`                | Merges the body into the plan's document object, or replaces it for `PUT`.                                                                                                                                                                                                                                                                                                                          |
 
+When a document write echoes the request body without returning the full
+updated document, the call must include each recorded member with its
+recorded value. Otherwise the reply would describe a different change.
+
 An update's unsent changes follow the plan's rules. A `held-clock` is a clock
 the client sends back as it read it and the application stamps anew (Ghost's
 `updated_at`): the call must send the entity's value and the field takes the
@@ -778,7 +792,11 @@ there (Miniflux's `PUT /v1/entries/{id}/bookmark` stars and unstars).
 
 Its answer has the status and content type of the plan's recorded response,
 with the written entity or its identity rendered in, no body, or the recorded
-body. A call whose body is not an object, sends a member the capture did not
+body. A bulk write cannot reuse a recorded body that uses target ids as
+object keys (for example, `{"1":"deleted","2":"deleted"}`). A later call
+may name different targets.
+
+A call whose body is not an object, sends a member the capture did not
 show stored, sends a fixed member with another value or a member of another
 JSON type, or lacks a required member is a tool error naming the accepted
 members; so is a call sending query parameters other than the exemplar's (they
@@ -953,11 +971,11 @@ The state starts as a projection of recorded reads and changes only through
 served write tools and the data plane. List and document calls answer from the
 state only for the lines their views checked, and every recorded view answers
 from recordings; item calls answer for any held entity but render only the
-envelope one recording carried. Values copied outside entity objects, derived
-values and counters other than those that count a list stay as recorded, and a
-served write changes only the one entity or document it writes: side effects
-on counters, relations and copies of entities in other collections, reordering
-after an update and referential rules on delete are not modelled. An exported
+envelope one recording carried. Values copied outside entity objects, derived values and counters other than
+list counts stay as recorded. A write updates the entities or documents covered
+by that tool. The model omits secondary effects on counters, relations and
+copies in other collections. It also omits reordering after an update and
+referential rules on delete. An exported
 bundle carries no state file: its server derives the state at startup, as the
 export does to predict what it serves.
 
@@ -1028,7 +1046,10 @@ state, in the shape of the serve command's stopped document.
 
 Export uses the shared output-tree owner to check directory identities around
 exclusive creates, verify written bytes, and reject unowned entries before
-reporting success. It does not delete an inspectable partial folder on failure.
+reporting success. Before publication, a failed write attempts to remove the
+partial folder; when that removal is verified the destination can be retried,
+and when it cannot be verified the error reports the incomplete cleanup and
+the destination must be inspected before retrying.
 Node's portable pathname APIs leave a syscall-boundary race, so the output's
 parent directories must be trusted. On POSIX output files use mode `0600`;
 Windows inherits ACLs and REA does not establish owner-only access there. Choose
@@ -1082,7 +1103,7 @@ captured application and must not be published without the rights to it.
 
 ## Measure fidelity against the application
 
-An environment agrees with its own capture by construction. What matters to an agent is how it answers the calls the
+An environment can be compared with the recorded requests and responses. What matters to an agent is how it answers the calls the
 capture did not make, what it shows after a write, and how it fails. `rea environment-compare` measures that against the
 application itself:
 
@@ -1097,6 +1118,8 @@ makes no network call: whoever records the probes drives the application with it
 resets the environment's state, takes the requests in the order they were made (record order when any lacks a start time), matches each to the manifest tool of the
 same method whose path template fits with the most literal segments (a format-rule parameter must fit its format once
 percent-decoded). A path argument is the raw segment, which the environment decodes once.
+For example, `Caf%C3%A9` and `Caf%c3%a9` match the same collection segment.
+Collection selection prefers the exact spelling when both are available.
 It answers the call as the served environment would, and compares that answer with the application's.
 
 A re-seeded application holds the same entities under other ids, so the comparison maps them. Objects in the two answers
@@ -1222,7 +1245,8 @@ a manifest projected from a different capture is refused before any port is
 opened. The state is derived once, in-process and before binding, from the
 already authenticated capture: it is projected as retained Evidence, so the
 capture's strings are not charged again as inline view input, and the view's
-96 MiB budget bounds the derivation. Because authentication covers the capture's records, a manifest whose
+projection budget bounds the derivation: the manifest's recorded
+`max_projection_bytes`, or 96 MiB when it records none. Because authentication covers the capture's records, a manifest whose
 parent check passes cites only records the capture retains. The server keeps
 only the cited records' request lines and response text in memory, plus the
 live state when it serves from one: the derived initial state, or one

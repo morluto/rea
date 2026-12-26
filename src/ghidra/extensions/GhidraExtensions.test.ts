@@ -7,6 +7,7 @@ import { open, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { parseEnvironment } from "../../config/environment.js";
 import { parseConfig } from "../../config/parseConfig.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
@@ -130,9 +131,9 @@ describe("optional Ghidra extension boundary", () => {
     });
   });
   it("validates configuration paths rather than ignoring an unsupported value", () => {
-    expect(parseConfig({ REA_GHIDRA_NATIVEAOT_JAR: "relative.jar" }).ok).toBe(
-      false,
-    );
+    expect(
+      parseEnvironment({ REA_GHIDRA_NATIVEAOT_JAR: "relative.jar" }).ok,
+    ).toBe(false);
   });
   it("commits the configured artifact and snapshots its exact bytes exclusively", async () => {
     const { extension, bytes, path } = await artifact();

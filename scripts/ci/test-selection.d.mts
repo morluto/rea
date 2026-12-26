@@ -1,3 +1,4 @@
+export const SELECTION_CAP: number;
 export type TestSelectionPlan =
   | {
       readonly version: 3;

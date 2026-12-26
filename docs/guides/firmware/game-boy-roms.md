@@ -4,9 +4,18 @@
 cartridge ROM (`.gb`, `.gbc`) offline. The file name does not matter.
 Recognition reads the boot logo at `0x104`: at least its first 24 bytes, the
 half every boot ROM compares, must match. REA compares SHA-256 digests and
-does not carry the logo bytes. A file that has those logo bytes but ends
-before the header does (`0x150`) is refused as truncated, and the refusal
-names the offset where the file ends.
+does not carry the logo bytes. A file shorter than `0x11C` bytes cannot
+supply those 24 bytes, so the Game Boy reader cannot recognize it.
+
+For a recognized image, distinguish two kinds of short capture:
+
+- Below `0x150` bytes, inspection fails with `truncated` in the `header`
+  field. The counts start at file offset zero. For example, a file ending
+  at `0x140` has 320 bytes available and needs 336 to finish the header.
+  Obtain the complete image before retrying.
+- With a complete header but fewer bytes than the declared ROM size, REA
+  returns the inventory with `unknown` coverage. `program.bin` contains
+  only the bytes present in the file.
 
 Nothing is executed, decompressed or patched. A checksum, logo or size
 disagreement is reported and left unchanged.
@@ -20,8 +29,9 @@ Root `format_metadata` (`kind: "game-boy-rom"`) holds the header at
 - `entry_hex`: the four bytes at `0x100`, where the boot ROM hands over.
   `entry_jump_target` is the address of a `JP a16` there, after an optional
   `NOP`, or null.
-- `nintendo_logo`: `match`, `top-half` or `mismatch`. `top-half` means the
-  first 24 bytes match and the rest do not. The Game Boy Color boot ROM
+- `nintendo_logo`: `match` or `top-half`. `top-half` means the first 24 bytes
+  match and the rest do not. Recognition requires that first half, so a
+  recognized image never reports `mismatch`. The Game Boy Color boot ROM
   compares only the first half; the original Game Boy compares all 48 bytes.
 - `title_raw_hex` (the 16 bytes at `0x134`) and `title`. When the CGB flag is
   set and `0x13F..0x143` holds four uppercase letters or digits, those bytes
@@ -69,7 +79,7 @@ separately toward `artifact_limits.expanded_bytes`.
 Coverage is `complete` only when nothing below applies. Otherwise coverage is
 `unknown` and a limitation names the cause:
 
-- The logo matches only in its first half, or not at all.
+- The logo's second half differs from the boot logo.
 - The declared header or global checksum differs from the computed one.
 - The file is shorter than the declared ROM size (the limitation names the
   offset where the file ends) or longer (it names the offset where the

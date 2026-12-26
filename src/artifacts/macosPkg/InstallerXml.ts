@@ -45,7 +45,7 @@ const resolveXmlLimits = (
 const parseUtf8Xml = (
   bytes: Buffer,
   rootName: string,
-  rootElement: string,
+  rootElements: readonly string[],
   maxXmlNodes: number = MACOS_PKG_MAX_METADATA_XML_NODES,
 ): Result<Element, MacosPkgParseError> => {
   let text: string;
@@ -96,16 +96,18 @@ const parseUtf8Xml = (
         },
       ),
     );
-  if (root.tagName !== rootElement)
+  if (!rootElements.includes(root.tagName))
     return err(
       malformedInput(
         MACOS_PKG_FORMAT,
-        `${rootName} XML root is not <${rootElement}>`,
+        `${rootName} XML root is not ${rootElements.map((name) => `<${name}>`).join(" or ")}`,
         { field: rootName },
       ),
     );
   return ok(root);
 };
+
+const DISTRIBUTION_ROOT_ELEMENTS = ["installer-gui-script", "installer-script"];
 
 const UINT32_MAX = 0xffff_ffff;
 
@@ -169,7 +171,7 @@ export const parseDistributionXml = (
   const root = parseUtf8Xml(
     bytes,
     "Distribution",
-    "installer-gui-script",
+    DISTRIBUTION_ROOT_ELEMENTS,
     maxXmlNodes,
   );
   if (!root.ok) return root;
@@ -191,10 +193,20 @@ export const parseDistributionXml = (
       retained + choices.length + 1,
     );
   retained += choices.length;
-  const osVersionElements = childElements(
-    childElement(installer, "allowed-os-versions") ?? installer,
-    "os-version",
-  );
+  const volumeCheck = childElement(installer, "volume-check");
+  const volumeCheckOsVersions =
+    volumeCheck === undefined
+      ? undefined
+      : childElement(volumeCheck, "allowed-os-versions");
+  const osVersionElements = [
+    ...childElements(
+      childElement(installer, "allowed-os-versions") ?? installer,
+      "os-version",
+    ),
+    ...(volumeCheckOsVersions === undefined
+      ? []
+      : childElements(volumeCheckOsVersions, "os-version")),
+  ];
   if (retained + osVersionElements.length > remainingRecords)
     return metadataRecordLimit(
       "Distribution",
@@ -218,55 +230,121 @@ export const parseDistributionXml = (
     installation_check_script_bytes: scriptLength(
       childElement(installer, "installation-check"),
     ),
-    volume_check_script_bytes: scriptLength(
-      childElement(installer, "volume-check"),
-    ),
+    volume_check_script_bytes: scriptLength(volumeCheck),
   });
 };
+
+type PackageInfoFacts = Omit<MacosPkgMetadata["packages"][number], "path">;
+
+interface DeclaredBundle {
+  readonly element: Element;
+  readonly parentIndex: number | null;
+}
+
+const declaredBundles = (info: Element): DeclaredBundle[] => {
+  const direct = childElements(info, "bundle");
+  const referenced = new Set([
+    null,
+    ...direct.map((element) => attributeOf(element, "path")),
+  ]);
+  const roots = [
+    ...direct,
+    ...childElements(info, "bundle-version")
+      .flatMap((element) => childElements(element, "bundle"))
+      .filter((element) => !referenced.has(attributeOf(element, "path"))),
+  ];
+  const declared: DeclaredBundle[] = [];
+  const pending = roots
+    .map((element): DeclaredBundle => ({ element, parentIndex: null }))
+    .reverse();
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const parentIndex = declared.length;
+    declared.push(next);
+    for (const element of childElements(next.element, "bundle").reverse())
+      pending.push({ element, parentIndex });
+  }
+  return declared;
+};
+
+const installScripts = (
+  info: Element,
+): Pick<PackageInfoFacts, "preinstall" | "postinstall" | "install_scripts"> => {
+  const elements = childElements(info).flatMap((element) =>
+    element.tagName === "scripts" ? childElements(element) : [element],
+  );
+  const declared = elements.flatMap((element) => {
+    const kind = element.tagName;
+    return kind === "preinstall" || kind === "postinstall"
+      ? [
+          {
+            kind,
+            file: attributeOf(element, "file"),
+            component_id: attributeOf(element, "component-id"),
+          } as const,
+        ]
+      : [];
+  });
+  const packageScript = (tag: "preinstall" | "postinstall") => {
+    const candidates = declared.filter(
+      ({ kind, file }) => kind === tag && file !== null,
+    );
+    const own = candidates.find(({ component_id: id }) => id === null);
+    return (own ?? candidates[0])?.file ?? null;
+  };
+  const kinds = new Set(declared.map(({ kind }) => kind));
+  const needsList =
+    declared.length > kinds.size ||
+    declared.some(({ component_id: id, file }) => id !== null || file === null);
+  return {
+    preinstall: packageScript("preinstall"),
+    postinstall: packageScript("postinstall"),
+    ...(needsList ? { install_scripts: declared } : {}),
+  };
+};
+
+export const packageInfoRecordCount = ({
+  bundles,
+  install_scripts: scripts,
+}: {
+  readonly bundles: readonly unknown[];
+  readonly install_scripts?: readonly unknown[];
+}): number => 1 + bundles.length + (scripts?.length ?? 0);
 
 export const parsePackageInfoXml = (
   bytes: Buffer,
   limits?: Partial<InstallerXmlLimits>,
-): Result<
-  Omit<MacosPkgMetadata["packages"][number], "path">,
-  MacosPkgParseError
-> => {
+): Result<PackageInfoFacts, MacosPkgParseError> => {
   const budget = resolveXmlLimits(limits);
   const { remainingRecords, maxXmlNodes } = budget;
   if (remainingRecords < 1)
     return metadataRecordLimit("PackageInfo", budget, 1);
-  const root = parseUtf8Xml(bytes, "PackageInfo", "pkg-info", maxXmlNodes);
+  const root = parseUtf8Xml(bytes, "PackageInfo", ["pkg-info"], maxXmlNodes);
   if (!root.ok) return root;
   const info = root.value;
-  const bundleElements = childElements(info, "bundle");
-  const totalRecords = 1 + bundleElements.length;
+  const bundles = declaredBundles(info);
+  const scripts = installScripts(info);
+  const totalRecords = packageInfoRecordCount({ bundles, ...scripts });
   if (totalRecords > remainingRecords)
     return metadataRecordLimit("PackageInfo", budget, totalRecords);
-  const scripts = childElement(info, "scripts");
-  const scriptFile = (tag: "preinstall" | "postinstall"): string | null => {
-    const holder = scripts ?? info;
-    const element = childElement(holder, tag);
-    return element === undefined ? null : attributeOf(element, "file");
-  };
   return ok({
     identifier: attributeOf(info, "identifier"),
     version: attributeOf(info, "version"),
     install_location: attributeOf(info, "install-location"),
     auth: attributeOf(info, "auth"),
     postinstall_action: attributeOf(info, "postinstall-action"),
-    bundles: bundleElements.map((element) => {
-      const bundle = {
+    bundles: bundles.map(({ element, parentIndex }) => {
+      const shortVersion = attributeOf(element, "CFBundleShortVersionString");
+      return {
         id: attributeOf(element, "id"),
         path: attributeOf(element, "path"),
         cf_bundle_identifier: attributeOf(element, "CFBundleIdentifier"),
         cf_bundle_version: attributeOf(element, "CFBundleVersion"),
+        ...(shortVersion === null
+          ? {}
+          : { cf_bundle_short_version: shortVersion }),
+        ...(parentIndex === null ? {} : { parent_index: parentIndex }),
       };
-      const shortVersion = attributeOf(element, "CFBundleShortVersionString");
-      return shortVersion === null
-        ? bundle
-        : { ...bundle, cf_bundle_short_version: shortVersion };
     }),
-    preinstall: scriptFile("preinstall"),
-    postinstall: scriptFile("postinstall"),
+    ...scripts,
   });
 };

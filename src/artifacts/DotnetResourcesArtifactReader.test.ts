@@ -259,6 +259,70 @@ it("counts separate data gaps once and reports the first absolute offset", async
   ]);
 });
 
+const sectionFields = (bytes: Buffer, resources: number) => {
+  const dataPointer = bytes.indexOf(Buffer.of(2, 0x61, 0)) - 4;
+  return {
+    dataPointer,
+    positions: dataPointer - resources * 4,
+    names: dataPointer + 4,
+  };
+};
+
+it("reports a name record that the hash table no longer lists", async () => {
+  const bytes = dotnetResourcesFile({
+    a: resourceInt32(1),
+    b: resourceInt32(1),
+  });
+  expect((await inspect(bytes)).coverage).toEqual([
+    { status: "complete", limitations: [] },
+  ]);
+  const { positions, names } = sectionFields(bytes, 2);
+  const listed = [0, 1].find(
+    (index) => bytes.readInt32LE(positions + index * 4) === 0,
+  )!;
+  bytes.writeInt32LE(0, positions + (1 - listed) * 4);
+  const shared = names + 3;
+  const lastValue = bytes.length - 5;
+  bytes.writeInt32LE(0, shared);
+  const result = await inspect(bytes.subarray(0, lastValue));
+  expect([...new Set(result.entries.map(({ path }) => path))]).toEqual(["a"]);
+  expect(result.coverage[0]?.status).toBe("unknown");
+  expect(result.coverage[0]?.limitations.at(-1)).toBe(
+    `7 byte(s) in 1 range(s) of the name section, the first at offset ${String(names + 7)}, belong to no name the hash table lists; resources they name may be missing from the entries.`,
+  );
+});
+
+it("reports bytes between the last name record and the data section", async () => {
+  const original = dotnetResourcesFile({ a: resourceInt32(1) });
+  const { dataPointer, names } = sectionFields(original, 1);
+  const bytes = Buffer.concat([
+    original.subarray(0, names + 7),
+    Buffer.from("HIDDEN"),
+    original.subarray(names + 7),
+  ]);
+  bytes.writeInt32LE(original.readInt32LE(dataPointer) + 6, dataPointer);
+  const result = await inspect(bytes);
+  expect(result.contents.get("a")?.equals(Buffer.of(1, 0, 0, 0))).toBe(true);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        `6 byte(s) in 1 range(s) of the name section, the first at offset ${String(names + 7)}, belong to no name the hash table lists; resources they name may be missing from the entries.`,
+      ],
+    },
+  ]);
+
+  bytes.writeInt32LE(9999, names + 3);
+  expect((await inspect(bytes)).coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "1 name table record(s) are malformed or point outside the data section.",
+      ],
+    },
+  ]);
+});
+
 it.each([
   resourceSerialized("Contoso.Point", Buffer.from("DATA")),
   { type: 0x22, payload: Buffer.from("DATA") },
@@ -479,4 +543,46 @@ it("auto-detects a magic-only resource set and reports its short header as trunc
     reason: "truncated",
     parseFailure: { kind: "truncated", format: "dotnet-resources" },
   });
+});
+
+it.each([2, 3])(
+  "auto-detects a resource set cut after %i magic bytes and reports it as truncated",
+  async (length) => {
+    const bytes = Buffer.from([0xce, 0xca, 0xef, 0xbe]).subarray(0, length);
+    const path = await createTestTempFile(
+      "rea-dotnet-resources-cut-magic-",
+      "resources.bin",
+      bytes,
+    );
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { format: "dotnet-resources" },
+    });
+    const result = await inspect(bytes);
+    expect(result.entries).toEqual([]);
+    expect(result.failure).toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "dotnet-resources",
+        detail: "magic extends past the end of the resource set",
+        offset: 0,
+        field: "magic",
+        extent: { availableBytes: length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it.each([
+  ["a lone first magic byte", [0xce]],
+  ["a longer file that leaves the magic", [0xce, 0xca, 0xef, 0x00, 1, 0, 0, 0]],
+])("does not auto-detect %s as a resource set", async (_, values) => {
+  const path = await createTestTempFile(
+    "rea-dotnet-resources-near-magic-",
+    "resources.bin",
+    Buffer.from(values),
+  );
+  const target = await parseBinaryTarget(path);
+  expect(target.ok && target.value.format === "dotnet-resources").toBe(false);
 });

@@ -155,6 +155,9 @@ app Android, firmware e attività di runtime e di rete registrate. Vedi
 [bersagli supportati e requisiti](../reference/supported-targets.md) e le
 [guide](https://rea.tools/it/guides/).
 
+Il tuo agente può anche guardare dentro un programma mentre è in esecuzione, per
+esempio per leggerne la memoria, con Frida oppure, su Linux, con GDB o Rizin.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Per la decompilazione nativa, scegli un provider che supporti il formato del tuo

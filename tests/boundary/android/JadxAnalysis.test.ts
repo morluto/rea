@@ -15,7 +15,7 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { ANDROID_JNI_REPORT_BYTES } from "../../../src/domain/android/androidJniBindings.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import {
-  ANDROID_MAPPING_LIMITS,
+  resolveAndroidMappingLimits,
   type AndroidMappingSource,
 } from "../../../src/domain/android/androidMapping.js";
 import { parseProguardMapping } from "../../../src/domain/android/proguardMapping.js";
@@ -34,6 +34,7 @@ const summary = {
       signature: "choose(String): void",
       dex_descriptor: "(Ljava/lang/String;)V",
       is_constructor: false,
+      access_flags: ["native", "static"],
       def_pos: 0,
     },
     {
@@ -42,6 +43,7 @@ const summary = {
       signature: "choose(int): void",
       dex_descriptor: "(I)V",
       is_constructor: false,
+      access_flags: [],
       def_pos: 0,
     },
   ],
@@ -107,6 +109,7 @@ it.each([undefined, "unrelated.Class"])(
                 examined_methods: 1,
               },
               unknowns: [],
+              jna_registrations: [],
               manifest_splits: {
                 status: "observed",
                 required_split_types: [],
@@ -662,8 +665,12 @@ it("publishes exact DEX prototypes instead of discarding bridge metadata", async
   );
   expect(result).toMatchObject({
     methods: [
-      { name: "choose", dex_descriptor: "(Ljava/lang/String;)V" },
-      { name: "choose", dex_descriptor: "(I)V" },
+      {
+        name: "choose",
+        access_flags: ["native", "static"],
+        dex_descriptor: "(Ljava/lang/String;)V",
+      },
+      { name: "choose", access_flags: [], dex_descriptor: "(I)V" },
     ],
   });
 });
@@ -1206,12 +1213,12 @@ const parsedMapping = parseProguardMapping(
     "com.example.app.LoginActivity$Callback -> a.a$a:",
     "com.example.app.Session -> a.b:",
   ].join("\n"),
-  ANDROID_MAPPING_LIMITS,
 );
 if (!parsedMapping.ok) throw new Error(JSON.stringify(parsedMapping.error));
 const mapping: AndroidMappingSource = {
   file: { path: "/tmp/mapping.txt", sha256: "b".repeat(64), bytes: 256 },
   mapping: parsedMapping.value,
+  limits: resolveAndroidMappingLimits(),
 };
 const obfuscatedSummary = {
   full_name: "a.a",
@@ -1227,6 +1234,7 @@ const obfuscatedSummary = {
       signature: "a(String): void",
       dex_descriptor: "(Ljava/lang/String;)V",
       is_constructor: false,
+      access_flags: [],
       def_pos: 0,
     },
     {
@@ -1235,6 +1243,7 @@ const obfuscatedSummary = {
       signature: "a(int): void",
       dex_descriptor: "(I)V",
       is_constructor: false,
+      access_flags: [],
       def_pos: 0,
     },
     {
@@ -1243,6 +1252,7 @@ const obfuscatedSummary = {
       signature: "m0do(): void",
       dex_descriptor: "()V",
       is_constructor: false,
+      access_flags: [],
       def_pos: 0,
     },
   ],

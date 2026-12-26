@@ -3,6 +3,8 @@ import { buffer, text } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   buildWxapkg,
@@ -18,6 +20,8 @@ import {
   WXAPKG_LAST_MARK,
 } from "../domain/wxapkgFormat.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 
 const writePackage = (bytes: Buffer): Promise<string> =>
@@ -27,12 +31,10 @@ const withReader = async <T>(
   bytes: Buffer,
   use: (reader: WxapkgArtifactReader) => Promise<T>,
 ): Promise<T> => {
-  const reader = new WxapkgArtifactReader(await writePackage(bytes));
-  try {
-    return await use(reader);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new WxapkgArtifactReader(await writePackage(bytes)),
+  );
+  return await use(reader);
 };
 
 const members: readonly WxapkgMember[] = [
@@ -643,3 +645,78 @@ it("names truncation when member data runs past the file", async () => {
     "wxapkg is truncated:",
   );
 });
+
+it("reports an encrypted package cut before the last V1MMWX byte as truncated", async () => {
+  const bytes = Buffer.from("V1MMW", "latin1");
+  expect(classifyArtifactBytesAtPath("package.wxapkg", bytes)).toEqual({
+    kind: "container",
+    format: "wxapkg",
+  });
+  const path = await writePackage(bytes);
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "wxapkg" },
+  });
+  const reader = closedAfterTest(new WxapkgArtifactReader(path));
+  await expect(list(reader)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "wxapkg",
+      detail:
+        "wxapkg is truncated: V1MMWX magic is cut short: 5 bytes available, 6 required",
+      offset: 0,
+      field: "magic",
+      extent: { availableBytes: 5, requiredBytes: 6 },
+    },
+  });
+});
+
+it("keeps shorter and different V1MMWX prefixes unrecognized", () => {
+  for (const bytes of [
+    Buffer.from("V1MM", "latin1"),
+    Buffer.concat([Buffer.from("V1MMWY", "latin1"), Buffer.alloc(8)]),
+  ])
+    expect(classifyArtifactBytesAtPath("package.wxapkg", bytes).format).toBe(
+      "file",
+    );
+});
+
+it.each([1, 2, 3, 4, 5])(
+  "keeps a %i-byte V1MMWX prefix of a longer file unrecognized",
+  (length) => {
+    expect(
+      recognizeArtifactFormat({
+        prefix: Buffer.from("V1MMWX", "latin1").subarray(0, length),
+        fileSize: 64,
+        espFlashLayout: false,
+      })?.format,
+    ).not.toBe("wxapkg");
+  },
+);
+
+it.each([true, false])(
+  "reports a short wxapkg at the smallest possible layout (count included: %s)",
+  async (includes) => {
+    const bytes = buildWxapkg([{ path: "app.js", data: "message" }], {
+      indexLengthIncludesFileCount: includes,
+    });
+    const tableEnd = includes ? 36 : 32;
+    for (const [length, field, requiredBytes] of [
+      [19, "member_table", tableEnd],
+      [tableEnd + 2, "data_region", tableEnd + 7],
+    ] as const) {
+      await withReader(bytes.subarray(0, length), async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "truncated",
+          parseFailure: {
+            kind: "truncated",
+            field,
+            offset: 0,
+            extent: { availableBytes: length, requiredBytes },
+          },
+        });
+      });
+    }
+  },
+);

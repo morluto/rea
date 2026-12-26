@@ -30,8 +30,15 @@ export default targetFailureReaders([
       ...withoutMz(peImportImage),
       {
         name: "partial-mz-signature",
-        kind: "malformed",
+        kind: "truncated",
         bytes: () => Buffer.from("M"),
+        facts: {
+          format: "native-binary",
+          field: "header",
+          offset: 0,
+          available_bytes: 1,
+          required_bytes: 28,
+        },
         identity: true,
       },
       {

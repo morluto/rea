@@ -5,7 +5,7 @@ import type {
   ClientRegistrationConnectionProfile,
   NativeStdioIncompatibility,
 } from "./ClientRegistrationProfile.js";
-import { dirname, join, posix, resolve, win32 } from "node:path";
+import { join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { err, ok, type Result } from "../domain/result.js";
@@ -15,6 +15,7 @@ import {
   appendCallerPath,
   hasParentTraversal,
   isQualifiedCallerPath,
+  windowsShellDrivePath,
 } from "../filesystem/callerPath.js";
 import {
   absoluteClientRoot,
@@ -84,20 +85,10 @@ export const piAgentDirectory = ({
   env,
 }: ClientPathContext): string => {
   const paths = platform === "win32" ? win32 : posix;
-  let directory = env.PI_CODING_AGENT_DIR;
+  const directory = env.PI_CODING_AGENT_DIR;
   if (!directory) return paths.join(home, ".pi", "agent");
-  if (
-    platform === "win32" &&
-    directory.startsWith("/") &&
-    !directory.startsWith("//") &&
-    !directory.includes("\\")
-  ) {
-    const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/iu.exec(
-      directory,
-    );
-    if (drive !== null)
-      directory = `${drive[1]?.toUpperCase()}:\\${drive[2]?.replaceAll("/", "\\") ?? ""}`;
-  }
+  const drivePath = windowsShellDrivePath(directory, platform);
+  if (drivePath !== undefined) return drivePath.replaceAll("/", "\\");
   if (directory === "~") return home;
   if (
     directory.startsWith("~/") ||

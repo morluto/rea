@@ -14,7 +14,9 @@ import {
   type McpToolsListPageBudget,
   mcpToolsListPageBudgetRecovery,
 } from "../config/mcpToolsListPageBudget.js";
-import { measureMcpResultWithinBudget } from "./toolResultEncoding.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
+
+const PAGE_SIZING_CHECKPOINT_BYTES = 64 * 1_024;
 
 type ToolListCursor = {
   readonly v: 1;
@@ -46,9 +48,6 @@ const decodeToolListCursor = (raw: string): ToolListCursor | undefined => {
     return undefined;
   }
 };
-
-const toolListDigest = (tools: readonly unknown[]): string =>
-  digestCanonicalValue(tools, "tools/list");
 
 const toolsListCursorError = (
   message: JSONRPCResultResponse,
@@ -107,100 +106,77 @@ const pageToolsListMessage = (
     },
   }) as JSONRPCMessage;
 
-const verifiedPage = (
+const pageFromOffset = async (
   message: JSONRPCResultResponse,
   tools: readonly unknown[],
-  offset: number,
-  end: number,
-  digest: string,
-  budget: McpToolsListPageBudget,
-): JSONRPCMessage => {
-  let pageEnd = end;
-  let paged = pageToolsListMessage(
-    message,
-    tools.slice(offset, pageEnd),
-    pageEnd < tools.length
-      ? encodeToolListCursor({ v: 1, offset: pageEnd, digest })
-      : undefined,
-  );
-  const wholeCatalogAlreadyMeasured = offset === 0;
-  let fits =
-    (!wholeCatalogAlreadyMeasured || pageEnd !== tools.length) &&
-    measureMcpResultWithinBudget(paged, budget.bytes).ok;
-  while (!fits && pageEnd - offset > 1) {
-    pageEnd -= 1;
-    paged = pageToolsListMessage(
-      message,
-      tools.slice(offset, pageEnd),
-      encodeToolListCursor({ v: 1, offset: pageEnd, digest }),
-    );
-    fits = measureMcpResultWithinBudget(paged, budget.bytes).ok;
-  }
-  if (!fits) {
-    if (wholeCatalogAlreadyMeasured || pageEnd === tools.length)
-      return toolsListPageBudgetError(
-        message,
-        budget,
-        advertisedToolName(tools[offset]),
-      );
-    const finalPage = pageToolsListMessage(
-      message,
-      tools.slice(offset),
-      undefined,
-    );
-    if (measureMcpResultWithinBudget(finalPage, budget.bytes).ok)
-      return finalPage;
-    return toolsListPageBudgetError(
-      message,
-      budget,
-      advertisedToolName(tools[offset]),
-    );
-  }
-  return paged;
-};
-
-const pageFromOffset = (
-  message: JSONRPCResultResponse,
-  tools: readonly unknown[],
-  offset: number,
-  digest: string,
-  budget: McpToolsListPageBudget,
-): JSONRPCMessage => {
-  const dummyCursor = encodeToolListCursor({
-    v: 1,
-    offset: 999_999,
+  {
+    offset,
     digest,
-  });
-  const estimatedEnvelope = jsonByteLength(
-    pageToolsListMessage(message, [], dummyCursor),
-  );
-  let bytes = estimatedEnvelope;
+    signal,
+  }: {
+    readonly offset: number;
+    readonly digest: () => string;
+    readonly signal: AbortSignal | undefined;
+  },
+  budget: McpToolsListPageBudget,
+): Promise<JSONRPCMessage | undefined> => {
+  const available =
+    budget.bytes - jsonByteLength(pageToolsListMessage(message, [], undefined));
   let end = offset;
+  let bytes = 0;
+  let nextCheckpoint = PAGE_SIZING_CHECKPOINT_BYTES;
   while (end < tools.length) {
-    const toolSize = jsonByteLength(tools[end] ?? null);
-    const nextBytes = bytes + toolSize + (end === offset ? 0 : 1);
-    if (nextBytes > budget.bytes && end > offset) break;
-    bytes = nextBytes;
-    end += 1;
-    if (bytes > budget.bytes) break;
+    const separator = Number(end > offset);
+    const remaining = available - bytes - separator;
+    if (remaining < 0) break;
+    const size = jsonByteLength(tools[end] ?? null, remaining);
+    if (size > remaining) break;
+    bytes += size + separator;
+    end++;
+    if (signal !== undefined && bytes >= nextCheckpoint) {
+      await dispatchQueuedInterrupts();
+      if (signal.aborted) return undefined;
+      nextCheckpoint = bytes + PAGE_SIZING_CHECKPOINT_BYTES;
+    }
   }
-  const nextCursor =
-    end < tools.length
-      ? encodeToolListCursor({ v: 1, offset: end, digest })
-      : undefined;
-  const envelope = jsonByteLength(
-    pageToolsListMessage(message, [], nextCursor),
+  if (signal !== undefined) {
+    await dispatchQueuedInterrupts();
+    if (signal.aborted) return undefined;
+  }
+  if (end === tools.length && available >= 0)
+    return offset === 0
+      ? message
+      : pageToolsListMessage(message, tools.slice(offset), undefined);
+  while (end > offset) {
+    const nextCursor = encodeToolListCursor({
+      v: 1,
+      offset: end,
+      digest: digest(),
+    });
+    const cursorBytes = jsonByteLength({ nextCursor }) - 1;
+    if (bytes + cursorBytes <= available)
+      return pageToolsListMessage(
+        message,
+        tools.slice(offset, end),
+        nextCursor,
+      );
+    end--;
+    if (end > offset) bytes -= jsonByteLength(tools[end] ?? null) + 1;
+  }
+  return toolsListPageBudgetError(
+    message,
+    budget,
+    advertisedToolName(tools[offset]),
   );
-  if (bytes - estimatedEnvelope + envelope <= budget.bytes)
-    return pageToolsListMessage(message, tools.slice(offset, end), nextCursor);
-  return verifiedPage(message, tools, offset, end, digest, budget);
 };
 
-export const paginateToolsList = (
+export const paginateToolsList = async (
   message: JSONRPCMessage,
   cursor: string | undefined,
   budget: McpToolsListPageBudget = DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET,
-): JSONRPCMessage => {
+  signal?: AbortSignal,
+): Promise<JSONRPCMessage | undefined> => {
+  if (signal?.aborted) return undefined;
   if (
     !isJSONRPCResultResponse(message) ||
     !isRecord(message.result) ||
@@ -208,12 +184,9 @@ export const paginateToolsList = (
   )
     return message;
   const tools = message.result.tools as readonly unknown[];
-  if (
-    cursor === undefined &&
-    measureMcpResultWithinBudget(message, budget.bytes).ok
-  )
-    return message;
-  const digest = toolListDigest(tools);
+  let catalogDigest: string | undefined;
+  const digest = () =>
+    (catalogDigest ??= digestCanonicalValue(tools, "tools/list"));
   let offset = 0;
   if (cursor !== undefined) {
     const parsed = decodeToolListCursor(cursor);
@@ -222,7 +195,7 @@ export const paginateToolsList = (
         message,
         "Invalid tools/list cursor. Restart tools/list without a cursor.",
       );
-    if (parsed.digest !== digest)
+    if (parsed.digest !== digest())
       return toolsListCursorError(
         message,
         "The tool catalog changed while listing tools. Restart tools/list without a cursor.",
@@ -234,9 +207,5 @@ export const paginateToolsList = (
       );
     offset = parsed.offset;
   }
-  if (cursor !== undefined && offset === 0) {
-    const fits = measureMcpResultWithinBudget(message, budget.bytes);
-    if (fits.ok) return message;
-  }
-  return pageFromOffset(message, tools, offset, digest, budget);
+  return pageFromOffset(message, tools, { offset, digest, signal }, budget);
 };

@@ -323,13 +323,13 @@ int main(void) { CheckpointRecord record = { 3, 11 }; return rea_checkpoint_leaf
           assert.notDeepEqual(published, initialManifest);
           const refused = requireMcpToolError(await other.raw("close_binary"));
           assert.equal(refused.code, "cleanup_incomplete");
-          assert.deepEqual(refused.recovery, {
-            kind: "retry_cleanup",
-            operation: "close_binary",
-          });
+          assert.equal(refused.recovery, undefined);
+          assert.match(refused.remediation.action, /discards those edits/);
           assert.match(refused.remediation.action, /edits were not saved/);
           assert.deepEqual(await manifest(), published);
-          await other.call("close_binary");
+          const released = await other.call("close_binary");
+          assert.equal(released.checkpoint.status, "discarded");
+          assert.equal(released.checkpoint.reason, "superseded");
           assert.deepEqual(await manifest(), published);
         } finally {
           await other.close();

@@ -1,6 +1,6 @@
+import { CliOutcome, cliFailureOutcome } from "../cliLogging.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   withEvidenceCallerInputPath,
   type Evidence,
@@ -10,7 +10,10 @@ import {
   FILE_STRINGS_PROVIDER,
 } from "../domain/investigationProviders.js";
 import { ok } from "../domain/result.js";
-import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../contracts/native/binaryDiagnosticsToolContracts.js";
+import {
+  BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+  FIRMWARE_VECTOR_TABLE_DESCRIPTION,
+} from "../contracts/native/binaryDiagnosticsToolContracts.js";
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import {
@@ -79,6 +82,22 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/dwarfUnits.js")
         ).createDwarfUnitsService(),
       "rea-dwarf-units",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_delphi_map"),
+    callerPathHelp(
+      "Inspect recorded symbols, source lines, or detailed segments in a local Delphi MAP",
+      "Local UTF-8 MAP file",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/delphiMap.js")
+        ).createDelphiMapService(),
+      "rea-delphi-map",
     ),
   );
   registerContractCommand(
@@ -230,6 +249,22 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/appleIps.js")
         ).createAppleIpsService(),
       "rea-apple-ips",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_provisioning_profile"),
+    callerPathHelp(
+      "Decode an Apple provisioning profile and compare it with the app's signed entitlements",
+      "Local .mobileprovision or .provisionprofile file, app bundle directory, or IPA",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/provisioningProfile.js")
+        ).createProvisioningProfileService(),
+      "rea-provisioning-profile",
     ),
   );
   registerContractCommand(
@@ -405,6 +440,22 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_windows_minidump"),
+    callerPathHelp(
+      "Inspect streams, threads and modules in a recorded Windows minidump",
+      "Local Windows minidump (.dmp) file",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/windowsMinidump.js")
+        ).createWindowsMinidumpService(),
+      "rea-windows-minidump",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_windows_shortcut"),
     callerPathHelp(
       "Inspect a Windows Shell Link (.lnk) without resolving or executing the target",
@@ -538,8 +589,13 @@ export const registerBinaryDiagnosticsCommands = (
         signal: context.signal,
       });
       return result.ok
-        ? withEvidenceCallerInputPath(result.value, callerTargetPath(context))
-        : projectAnalysisError(result.error);
+        ? new CliOutcome(
+            withEvidenceCallerInputPath(
+              result.value,
+              callerTargetPath(context),
+            ),
+          )
+        : cliFailureOutcome(result.error);
     },
   );
   registerContractCommand(
@@ -571,8 +627,13 @@ export const registerBinaryDiagnosticsCommands = (
         signal: context.signal,
       });
       return result.ok
-        ? withEvidenceCallerInputPath(result.value, callerTargetPath(context))
-        : projectAnalysisError(result.error);
+        ? new CliOutcome(
+            withEvidenceCallerInputPath(
+              result.value,
+              callerTargetPath(context),
+            ),
+          )
+        : cliFailureOutcome(result.error);
     },
   );
   registerContractCommand(
@@ -668,6 +729,11 @@ export const registerBinaryDiagnosticsCommands = (
           description:
             "Contiguous prefix bytes examined by header and opcode detectors (default 4 MiB)",
         },
+        max_pointer_comparisons: {
+          name: "max-pointer-comparisons",
+          description:
+            "Work allowed for checking Cortex-M load addresses (default 268435456)",
+        },
       },
     },
     inspectWithService(
@@ -683,8 +749,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_firmware_vector_table"),
     {
-      description:
-        "Decode an ARM M-profile, ARM A/R, RISC-V mtvec, AVR, or M68000 interrupt/exception vector table without executing it",
+      description: FIRMWARE_VECTOR_TABLE_DESCRIPTION,
       ...pathWithEvidence,
       fields: {
         path: { description: "Local firmware binary or flash dump" },

@@ -1,15 +1,17 @@
+import {
+  MAVEN_POM_NAMESPACE_PREFIX,
+  MavenProjectIdentity,
+  decodeMavenGradleText,
+} from "../domain/java/mavenPomIdentity.js";
 import { nonBlankString as gradleText } from "../domain/nonBlankString.js";
 import { MavenGradleUnresolvedCollector } from "./MavenGradleUnresolvedCollector.js";
 import { Budget } from "../domain/budget.js";
-import {
-  decodeXmlPlistText,
-  XmlPlistTextDecodeError,
-} from "../domain/propertyListXmlText.js";
+import { XmlPlistTextDecodeError } from "../domain/propertyListXmlText.js";
 import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { trimEdges } from "../kernel/trimEdges.js";
 import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
-import type { Element, Node } from "@xmldom/xmldom";
+import type { Element } from "@xmldom/xmldom";
 
 import {
   isXmlElement,
@@ -19,7 +21,6 @@ import {
   parseXmlDocumentWithinNodeLimit,
   xmlChildElements,
   xmlChildrenNamed,
-  xmlFirstChildNamed,
 } from "../domain/xmlDocument.js";
 import {
   mavenGradleReportLimits,
@@ -64,20 +65,8 @@ const soleNamed = (element: Element, local: string): Element | undefined => {
   return match;
 };
 
-const MAVEN_POM_NAMESPACE_PREFIX = "http://maven.apache.org/POM/";
 const MAVEN_POM_MODEL_VERSIONS: readonly string[] = ["4.0.0", "4.1.0"];
 const MAVEN_4_MODEL_VERSION = "4.1.0";
-
-const isMavenProjectRoot = (root: Node | null): root is Element => {
-  if (!isXmlElement(root) || root.localName !== "project") return false;
-  if (root.namespaceURI?.startsWith(MAVEN_POM_NAMESPACE_PREFIX) === true)
-    return true;
-  return (
-    (root.namespaceURI === null || root.namespaceURI === "") &&
-    (xmlFirstChildNamed(root, "modelVersion", "") !== undefined ||
-      xmlFirstChildNamed(root, "artifactId", "") !== undefined)
-  );
-};
 
 const admit = (
   allowance: MavenGradleReportLimitField,
@@ -176,6 +165,16 @@ const gradleObjects = (
       `Gradle module metadata ${field}[${String(index)}] is not a JSON object.`,
     );
   });
+
+const gradleCapabilities = (value: unknown, field: string) =>
+  gradleObjects(value, field).map((capability) => ({
+    group: gradleStringField(capability.group, `${field}.group`),
+    name: gradleStringField(capability.name, `${field}.name`),
+    version:
+      capability.version === null
+        ? null
+        : gradleStringField(capability.version, `${field}.version`),
+  }));
 
 const gradleVersionOf = (
   value: unknown,
@@ -277,7 +276,9 @@ const parseMavenDependencies = <
 
 const parsePom = (xml: string, limits: MavenGradleReportLimits) => {
   const limitations: string[] = [...BASE_LIMITATIONS];
+  const identity = new MavenProjectIdentity();
   const parsed = parseXmlDocumentWithinNodeLimit(xml, {
+    observeElement: identity.observe,
     lineEndings: "normalize",
     maximumNodes: limits.xml_nodes,
   });
@@ -295,7 +296,7 @@ const parsePom = (xml: string, limits: MavenGradleReportLimits) => {
         )
       : malformedMetadata("Maven POM is not well-formed XML.");
   const root = parsed.value.documentElement;
-  if (!isMavenProjectRoot(root))
+  if (!isXmlElement(root) || !identity.matched)
     throw unsupportedMetadata(
       "Selected XML document is not a Maven project POM.",
     );
@@ -468,6 +469,15 @@ const parseGradleDependency = <
     bom_import: false,
     platform,
     ...(category === null ? {} : { requested_category: category }),
+    ...(origin === "variant-constraints" ||
+    value.requestedCapabilities === undefined
+      ? {}
+      : {
+          requested_capabilities: gradleCapabilities(
+            value.requestedCapabilities,
+            "requestedCapabilities",
+          ),
+        }),
   };
 };
 
@@ -554,7 +564,15 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
   admit("dependency_rows", limits.dependency_rows, rowCount);
   let exclusions = 0;
   let rejectedVersions = 0;
-  for (const { rows } of variants)
+  let capabilities = 0;
+  for (const { variant, rows } of variants) {
+    capabilities += gradleArray(variant.capabilities, "capabilities").length;
+    for (const row of rows[0])
+      if (isRecord(row))
+        capabilities += gradleArray(
+          row.requestedCapabilities,
+          "requestedCapabilities",
+        ).length;
     for (const collection of rows)
       for (const row of collection) {
         if (!isRecord(row)) continue;
@@ -565,7 +583,9 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
             "version.rejects",
           ).length;
       }
+  }
   admit("exclusions", limits.exclusions, exclusions);
+  admit("capabilities", limits.capabilities, capabilities);
   admit("rejected_versions", limits.rejected_versions, rejectedVersions);
   const dependencies: MavenGradleDependency<"variant-dependencies">[] = [];
   const dependency_management: MavenGradleDependency<"variant-constraints">[] =
@@ -635,6 +655,14 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
       name,
       category,
       usage,
+      ...(variant.capabilities === undefined
+        ? {}
+        : {
+            capabilities: gradleCapabilities(
+              variant.capabilities,
+              "capabilities",
+            ),
+          }),
       available_at:
         available === null
           ? null
@@ -681,7 +709,7 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
  */
 const decodeMetadataText = (bytes: Uint8Array): string => {
   try {
-    return decodeXmlPlistText(bytes, ["iso-8859-1"]);
+    return decodeMavenGradleText(bytes);
   } catch (cause: unknown) {
     if (!(cause instanceof XmlPlistTextDecodeError)) throw cause;
     if (cause.reason === "unsupported-encoding")

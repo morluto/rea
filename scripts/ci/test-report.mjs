@@ -1,17 +1,22 @@
 import { execFileSync } from "node:child_process";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { z } from "zod";
 
-import {
-  isDarwinGatedTestSource,
-  isWindowsX64GatedTestSource,
-} from "./darwin-gated-tests.mjs";
 import { compareSelectionShadow } from "./selection-shadow.mjs";
+import { summaryCell, summaryTextLine } from "./summary-text.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
 const root = process.cwd();
+const checkoutRoot = `${await realpath(root)}${sep}`;
+const readSkippedSource = async (name) => {
+  const target = await realpath(join(root, name));
+  if (!target.startsWith(checkoutRoot))
+    throw new Error(`Skipped test source is outside the checkout: ${name}`);
+  return readFile(target, "utf8");
+};
 const historyDirectory = join(root, ".cache/ci-test-history");
 const historyPath = join(historyDirectory, "test-results.json");
 const windowsSelectionDirectory = join(root, ".cache");
@@ -108,9 +113,11 @@ if (passed && verifyInventory) {
       `Incomplete ${selected ? "selected" : "portable"} test inventory: ${JSON.stringify({ missing, unexpected, duplicateFiles: actual.length - actualSet.size })}`,
     );
   if (skippedFiles.length === files.length) {
+    const { isDarwinGatedTestSource } =
+      await import("./darwin-gated-tests.mjs");
     const gated = await Promise.all(
       files.map(async ({ name }) =>
-        isDarwinGatedTestSource(await readFile(join(root, name), "utf8")),
+        isDarwinGatedTestSource(await readSkippedSource(name)),
       ),
     );
     const appleSelected = selected && process.env.CI_APPLE_SELECTED === "true";
@@ -122,10 +129,12 @@ if (passed && verifyInventory) {
         (_, index) => !appleSelected || !gated[index],
       );
     }
-  } else if (selected) {
+  } else if (selected && skippedFiles.length > 0) {
+    const { isWindowsX64GatedTestSource } =
+      await import("./darwin-gated-tests.mjs");
     const gated = await Promise.all(
       skippedFiles.map(async ({ name }) =>
-        isWindowsX64GatedTestSource(await readFile(join(root, name), "utf8")),
+        isWindowsX64GatedTestSource(await readSkippedSource(name)),
       ),
     );
     windowsTestFiles = skippedFiles
@@ -205,7 +214,7 @@ const summary = [
   "",
   ...(selection
     ? [
-        `Portable tests: ${selected ? `${selection.files.length} selected files` : "complete suite"}. ${selection.reason}.`,
+        `Portable tests: ${selected ? `${selection.files.length} selected files` : "complete suite"}. ${summaryTextLine(selection.reason)}.`,
         "",
       ]
     : []),
@@ -231,7 +240,7 @@ const summary = [
       ]
     : []),
   ...(skippedFiles.length ? [""] : []),
-  ...skippedFiles.map(({ name }) => `- ${name.replaceAll("|", "\\|")}`),
+  ...skippedFiles.map(({ name }) => `- ${summaryCell(name)}`),
   "",
   publishesHistory
     ? "Successful timing history is available."
@@ -244,10 +253,7 @@ const summary = [
   ...files
     .toSorted((left, right) => right.durationMs - left.durationMs)
     .slice(0, 20)
-    .map(
-      ({ name, durationMs }) =>
-        `| ${name.replaceAll("|", "\\|")} | ${durationMs} |`,
-    ),
+    .map(({ name, durationMs }) => `| ${summaryCell(name)} | ${durationMs} |`),
   "",
 ].join("\n");
 if (process.env.GITHUB_STEP_SUMMARY) {

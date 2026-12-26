@@ -342,6 +342,7 @@ it("requires each retained view operation's declared parent Evidence predicate",
     "inspect_native_instruction",
     "trace_feature",
     "batch_decompile",
+    "capture_native_ui_scenario",
     "read_bytes",
   ]);
   const requiredPredicate = (operation: string) => {
@@ -559,9 +560,20 @@ it.each(["inspect_binary_layout", "inspect_byte_entropy"] as const)(
 it("native pseudocode pages do not split surrogate pairs", () => {
   const original = functionDossierSchema.parse(ghidraFunctionDossier());
   const parent = nativeParent({ ...original, pseudocode: "ab😀cd" });
-  expect(
-    projectAnalysisView(parent, nativePage("pseudocode", 3, 2)),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
+  for (const [offset, limit, field] of [
+    [3, 2, "offset"],
+    [2, 1, "limit"],
+  ] as const) {
+    expect(
+      projectAnalysisView(parent, nativePage("pseudocode", offset, limit)),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [{ path: ["view", field], reason: "invalid_value" }],
+      },
+    });
+  }
   const safe = projectAnalysisView(parent, nativePage("pseudocode", 2, 3));
   if (!safe.ok) throw safe.error;
   expect(safe.value).toMatchObject({
@@ -633,6 +645,21 @@ it("projects layout summary, facet, item, and stable pages", () => {
   if (!indexed.ok) throw indexed.error;
   expect(indexed.value.view_digest).not.toBe(data.value.view_digest);
   expect(indexed.value.view_digest).not.toBe(parent.evidenceId.slice(3));
+  expect(
+    projectAnalysisView(parent, layoutItem("sections", { index: 3 })),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      issues: [
+        {
+          path: ["view", "selector", "index"],
+          reason: "out_of_range",
+          minimum: 0,
+          maximum: 2,
+        },
+      ],
+    },
+  });
   const page = projectAnalysisView(parent, {
     kind: "page",
     collection: "sections",

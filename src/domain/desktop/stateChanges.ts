@@ -388,9 +388,10 @@ export const diffStateViews = (
       : compareViews(format, before, after);
   const flagged = format === "text" || format === "xml" || format === "sqlite";
   const partial =
-    format === "zip"
+    format === "binary" ||
+    (format === "zip"
       ? zipLeavesOut(before) || zipLeavesOut(after)
-      : flagged && (truncatedView(before) || truncatedView(after));
+      : flagged && (truncatedView(before) || truncatedView(after)));
   return partial ? { ...difference, complete: false } : difference;
 };
 

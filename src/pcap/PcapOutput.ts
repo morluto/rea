@@ -56,6 +56,20 @@ const protocolFailure = (reason: string): never => {
   throw new AnalysisProtocolError(`Invalid packet-capture output: ${reason}`);
 };
 
+const WIRESHARK_WHOLE_FILE_TYPES: ReadonlySet<string> = new Set([
+  "ber",
+  "json",
+  "m_module",
+  "mime",
+  "mp4",
+  "rfc7468",
+  "ruby_marshal",
+  "tnef",
+]);
+
+export const isWiresharkWholeFileType = (fileType: string): boolean =>
+  WIRESHARK_WHOLE_FILE_TYPES.has(fileType);
+
 export interface CapinfosMetadata {
   readonly fileType: string;
   readonly encapsulation: string;

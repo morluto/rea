@@ -104,6 +104,12 @@ type FactGroupsRequest = z.infer<typeof javascriptFactGroupsViewRequestSchema>;
 type FactRow = z.infer<typeof javascriptFactRowSchema>;
 type FactGroupRow = z.infer<typeof javascriptFactGroupRowSchema>;
 type FactWhere = FactRequest["where"];
+const FACT_SCAN_BATCH_SIZE = 512;
+
+const factScanCheckpoint = (cooperative: boolean) => {
+  let visited = 0;
+  return () => cooperative && ++visited % FACT_SCAN_BATCH_SIZE === 0;
+};
 
 const observationPath = (
   observation: ApplicationNode["observations"][number],
@@ -135,14 +141,20 @@ const factsIndexes = new WeakMap<
   { readonly nodes: readonly ApplicationNode[]; readonly index: FactsIndex }
 >();
 
-const buildFactsIndex = (nodes: readonly ApplicationNode[]): FactsIndex => {
+function* buildFactsIndexSteps(
+  nodes: readonly ApplicationNode[],
+  cooperative: boolean,
+): Generator<void, FactsIndex> {
+  const checkpoint = factScanCheckpoint(cooperative);
   const all: FactEntry[] = [];
   const byKind = new Map<string, number[]>();
   const byPath = new Map<string, number[]>();
   const byKindAndPath = new Map<string, Map<string, number[]>>();
   for (const node of nodes) {
+    if (checkpoint()) yield;
     let kindPaths = byKindAndPath.get(node.kind);
     for (const observation of node.observations) {
+      if (checkpoint()) yield;
       const ordinal = all.length;
       all.push({ node, observation });
       appendToMapList(byKind, node.kind, ordinal);
@@ -158,12 +170,13 @@ const buildFactsIndex = (nodes: readonly ApplicationNode[]): FactsIndex => {
     }
   }
   return { all, byKind, byPath, byKindAndPath };
-};
+}
 
-const getFactsIndex = (
+function* getFactsIndexSteps(
   nodes: readonly ApplicationNode[],
   cacheOwner: object | undefined,
-): FactsIndex | undefined => {
+  cooperative = false,
+): Generator<void, FactsIndex | undefined> {
   if (
     cacheOwner === undefined ||
     !isImmutableJsonSnapshot(cacheOwner) ||
@@ -172,10 +185,10 @@ const getFactsIndex = (
     return undefined;
   const cached = factsIndexes.get(cacheOwner);
   if (cached !== undefined && cached.nodes === nodes) return cached.index;
-  const index = buildFactsIndex(nodes);
+  const index = yield* buildFactsIndexSteps(nodes, cooperative);
   factsIndexes.set(cacheOwner, { nodes, index });
   return index;
-};
+}
 
 const projectFactProperties = (
   properties: FactRow["properties"],
@@ -456,12 +469,14 @@ const factSelection = (where: FactWhere) => {
   return { paths, kinds, properties };
 };
 
-const forEachMatchingFact = (
+function* scanMatchingFactSteps(
   nodes: readonly ApplicationNode[],
   index: FactsIndex | undefined,
   { paths, kinds, properties }: NonNullable<ReturnType<typeof factSelection>>,
   visit: (node: ApplicationNode, observation: FactEntry["observation"]) => void,
-): void => {
+  cooperative = false,
+): Generator<void, void> {
+  const checkpoint = factScanCheckpoint(cooperative);
   const accept: typeof visit =
     properties === null
       ? visit
@@ -474,11 +489,17 @@ const forEachMatchingFact = (
       accept(node, observation);
     const buckets = collectMatchingBuckets(index, kinds, paths);
     if (buckets === undefined) {
-      for (const entry of index.all) acceptEntry(entry);
+      for (const entry of index.all) {
+        acceptEntry(entry);
+        if (checkpoint()) yield;
+      }
       return;
     }
     if (buckets.length <= 1) {
-      for (const ordinal of buckets[0] ?? []) acceptEntry(index.all[ordinal]!);
+      for (const ordinal of buckets[0] ?? []) {
+        acceptEntry(index.all[ordinal]!);
+        if (checkpoint()) yield;
+      }
       return;
     }
     const nextOrdinal = mergeBucketOrdinals(
@@ -489,13 +510,17 @@ const forEachMatchingFact = (
       let ordinal = nextOrdinal();
       ordinal !== undefined;
       ordinal = nextOrdinal()
-    )
+    ) {
       acceptEntry(index.all[ordinal]!);
+      if (checkpoint()) yield;
+    }
     return;
   }
   for (const node of nodes) {
+    if (checkpoint()) yield;
     if (kinds !== null && !kinds.has(node.kind)) continue;
     for (const observation of node.observations) {
+      if (checkpoint()) yield;
       if (paths !== null) {
         const path = observationPath(observation);
         if (path === null || !paths.has(path)) continue;
@@ -503,14 +528,15 @@ const forEachMatchingFact = (
       accept(node, observation);
     }
   }
-};
+}
 
-export const projectJavaScriptFacts = (
+export function* projectJavaScriptFactSteps(
   nodes: readonly ApplicationNode[],
   view: FactRequest,
   cacheOwner?: object,
   pageEnvelope?: JsonValue,
-): { readonly rows: FactRow[]; readonly total: number } => {
+  cooperative = false,
+): Generator<void, { readonly rows: FactRow[]; readonly total: number }> {
   const selection = factSelection(view.where);
   if (selection === null) return { rows: [], total: 0 };
   const keys = [...new Set(view.property_keys)];
@@ -518,7 +544,7 @@ export const projectJavaScriptFacts = (
     pageEnvelope === undefined
       ? undefined
       : createRowByteBudget(pageEnvelope, "retain");
-  const index = getFactsIndex(nodes, cacheOwner);
+  const index = yield* getFactsIndexSteps(nodes, cacheOwner, cooperative);
   if (index !== undefined && selection.properties === null)
     return projectIndexedFacts(
       index,
@@ -530,24 +556,47 @@ export const projectJavaScriptFacts = (
     );
   const rows: FactRow[] = [];
   let total = 0;
-  forEachMatchingFact(nodes, index, selection, (node, observation) => {
-    total += 1;
-    if (
-      total <= view.offset ||
-      rows.length >= view.limit ||
-      (budget !== undefined && !budget.canAdmitMore())
-    )
-      return;
-    const row = buildFactRow(
-      node,
-      observation,
-      keys,
-      view.include_available_property_keys,
-    );
-    if (budget === undefined || budget.admit(row as unknown as JsonValue))
-      rows.push(row);
-  });
+  yield* scanMatchingFactSteps(
+    nodes,
+    index,
+    selection,
+    (node, observation) => {
+      total += 1;
+      if (
+        total <= view.offset ||
+        rows.length >= view.limit ||
+        (budget !== undefined && !budget.canAdmitMore())
+      )
+        return;
+      const row = buildFactRow(
+        node,
+        observation,
+        keys,
+        view.include_available_property_keys,
+      );
+      if (budget === undefined || budget.admit(row as unknown as JsonValue))
+        rows.push(row);
+    },
+    cooperative,
+  );
   return { rows, total };
+}
+
+export const projectJavaScriptFacts = (
+  nodes: readonly ApplicationNode[],
+  view: FactRequest,
+  cacheOwner?: object,
+  pageEnvelope?: JsonValue,
+): { readonly rows: FactRow[]; readonly total: number } => {
+  const steps = projectJavaScriptFactSteps(
+    nodes,
+    view,
+    cacheOwner,
+    pageEnvelope,
+  );
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };
 
 const factGroupPage = <Group>(
@@ -563,12 +612,13 @@ const factGroupPage = <Group>(
     : [...groups].sort(compare).slice(offset, end);
 };
 
-export const projectJavaScriptFactGroups = (
+export function* projectJavaScriptFactGroupSteps(
   nodes: readonly ApplicationNode[],
   view: FactGroupsRequest,
   cacheOwner?: object,
   pageEnvelope?: JsonValue,
-): { readonly rows: FactGroupRow[]; readonly total: number } => {
+  cooperative = false,
+): Generator<void, { readonly rows: FactGroupRow[]; readonly total: number }> {
   const selection = factSelection(view.where);
   if (selection === null) return { rows: [], total: 0 };
   const keys = [...new Set(view.group_by)];
@@ -581,9 +631,9 @@ export const projectJavaScriptFactGroups = (
       lastNodeId: string;
     }
   >();
-  forEachMatchingFact(
+  yield* scanMatchingFactSteps(
     nodes,
-    getFactsIndex(nodes, cacheOwner),
+    yield* getFactsIndexSteps(nodes, cacheOwner, cooperative),
     selection,
     (node, observation) => {
       const { properties } = observation;
@@ -609,7 +659,9 @@ export const projectJavaScriptFactGroups = (
         }
       }
     },
+    cooperative,
   );
+  if (cooperative && groups.size > FACT_SCAN_BATCH_SIZE) yield;
   const budget =
     pageEnvelope === undefined
       ? undefined
@@ -626,4 +678,4 @@ export const projectJavaScriptFactGroups = (
       rows.push(row);
   }
   return { rows, total: groups.size };
-};
+}

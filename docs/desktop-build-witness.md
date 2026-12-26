@@ -16,8 +16,9 @@ grades the witness with the same checks the exported verifier runs.
 | `check_build_task`         | Grades a task against the app's live state; with a `stage`, files the check in the witness                               |
 | `measure_build_task`       | Runs a bundle's task in fresh computers for a model and records how hard it is in the bundle                             |
 
-Like the computer tools, these are MCP-only and act on a `computer_id` from
-`start_build_computer`.
+These tools use MCP. Pass the `computer_id` from `start_build_computer`
+for tools that act on a live computer. `measure_build_task` takes the absolute
+path to an exported bundle and runs the task in fresh computers.
 
 REA's skill walks an agent from a request such as "build me an Inkscape
 environment where the agent changes a poster's headline" to a witnessed
@@ -75,86 +76,27 @@ See [desktop builds](https://github.com/morluto/rea/blob/main/.agents/skills/rev
    `mark_build_checkpoint` `seed`.
 4. Make the change the task will ask for, save it, and
    `mark_build_checkpoint` `end`.
-5. `stop_build_capture`. The app is closed and the capture finishes. The
-   result lists the checkpoints with their counts, the package and the
-   sources the capture found, its limitations and the draft: each file under
-   the paths the export owns that changed between `seed` and `end`, with its
-   net change and, for XML files, archives, JSON and key files, its `values`,
-   the values the change added, changed and removed with what each was and
-   became, at the pointer a check names it by; suggested checks with a
-   placeholder prompt; and `guards`, optional checks that the rest kept its
-   seed values: like siblings' fields, each line kept beside new text, and
-   the count of a list whose members were only edited. The draft's
-   [task section](desktop-application-tasks.md#describe-the-change) describes
-   each. `notes`, each with a `code` and a `message`, say why a draft has no
-   files: `no_change` when no file under the home changed between them and
-   nor did the app's dconf keys; `unowned_changes` when files changed but
-   none under the owned paths, listing up to five in `files` with their
-   roles, desktop files last, and counting the rest in `more`;
-   `uncheckable_changes` when the app's keys in dconf were read and changed,
-   listing the database in `files`, since no check reads dconf (a version
-   the capture kept no copy of, as it keeps none of the database at the
-   start, is `unreadable_changes`, not an empty key list);
-   `unreadable_changes` when a dconf database changed but REA could not read
-   it, such as without `dconf-cli` or when a present version's bytes were
-   not retained, with the read `error`, so whose keys changed is unknown;
-   and `no_document` when no file has the document role.
-   `unowned_changes` and `no_document` point at `state_paths`. They also say,
-   for a drafted `file`, why its suggestions are thin: `by_position`,
-   `view_state_only`, `long_text`, `cut_view`, `unreadable_view`,
-   `volatile_lines`, `generated_reference` or `read_as_text`.
-6. Write the task: its name, the prompt in the user's own words naming the
-   app (a solving agent's own shell cannot see the computer's files, and the
-   export's limitations say when a prompt names neither the app's title,
-   environment nor package), and checks
-   that hold after the change and not on the seed, from the suggestions,
-   `values` and any `guards` worth keeping.
-7. `export_build_environment` with the tasks and a new or empty `directory`.
-   Each task is `{"task", "end_checkpoint"}`, its end `end` by default; a
-   later task's change made on top of the last, and marked `end-<task name>`,
-   is checked there, and `stop_build_capture`'s `later_drafts` drafts it from
-   the end before it. A checkpoint `near-<task name>` taken after a near miss
-   of that task's change must fail one of its checks. An end the capture did
-   not take is refused before anything runs.
-   The export runs inside the computer with `--seed-checkpoint seed
-   --end-checkpoint end` and each task's `--task-end`, so it seeds what was
-   saved at `seed`, scrubs the
-   computer's host name and user from it, and refuses a task whose checks
-   all pass on the seed. It also passes `--synthetic-seed`, since the agent
-   made the seed for the task, so the README does not call it the user's real
-   data. When the seed holds exactly one document and the app's desktop entry
-   takes files, the bundle's app opens that document at launch. A file moved
-   to the desktop Trash is not seeded, and the export's limitations name what
-   the Trash held at `seed`. The limitations and the README also name the
-   folders where files changed during the capture that the bundle neither
-   owns nor seeds, such as settings that keep a first-run wizard away, up to
-   eight collapsed to their top folder, such as `~/.config/MuseScore`, and a
-   count of the rest; capture again with them in `state_paths` to own them.
-   Lock files the app holds while it runs, such as LibreOffice's profile
-   `.lock` and its document lock `.~lock.<name>#`, GnuCash's
-   `<book>.LCK` or Grisbi's `.<file>.lock` beside its file, are left out of
-   the seed, since a copied one can keep the app from starting or saving. The
-   limitations and README list them after "Left out of the seed". A project's
-   `Cargo.lock` or `yarn.lock`, a document or a path in `state_paths`, and app
-   logs that are not locks are seeded. The limitations name seeded
-   WebKit or Chromium storage and caches too, which the app keeps for its
-   own running. When the application held files open in a folder whose
-   starting content the capture did not retain, a limitation names the
-   folder and the seed files in it. For a
-   `.deb` app that no apt source the capture found offers, the export takes
-   the request's URL with `--package-url`; one apt offers installs from apt.
-   Either way the request's `dependencies` reach the export as
-   `--extra-package`, as an archive request's `extra_packages` do, so a
-   runtime piece the agent named, such as MyPaint's `librsvg2-common`, is
-   installed beside the app; the limitations and the README list them,
-   except the app itself and dependencies the bundle already names for a
-   `.deb` it installs from the file. REA lists the bundle's files
-   with their sizes and SHA-256 in the computer, into a file beside the
-   bundle that it reads through `data/get`, since a large bundle's list
-   outgrows a command's output; it then brings the files back through the
-   driver's `data/get` in answers of at most 8 MiB, and checks and writes
-   each answer into the folder before asking for the next, so one answer at
-   a time is held; a failure leaves no partial folder.
+5. Call `stop_build_capture`. Review the checkpoints, package sources,
+   limitations, and [task draft](desktop-application-tasks.md#describe-the-change).
+   If the draft reports unowned document changes, capture again with those
+   paths in `state_paths`.
+6. Write the task prompt and checks from the draft. Name the app in the
+   prompt. For file-based tasks, all checks must pass at the selected end,
+   and at least one must fail conclusively on the seed.
+7. Call `export_build_environment` with the tasks and an absolute path to a
+   new or empty `directory`. Each entry contains `task` and can set
+   `end_checkpoint`, which defaults to `end`. Use an `end-<task name>`
+   checkpoint for a later task. The capture's `later_drafts` compare each
+   later end with the preceding end. If present, `near-<task name>` must
+   fail at least one check.
+
+   Export uses the `seed` checkpoint and marks the seed as synthetic.
+   Check the bundle's limitations for excluded files and
+   [host identity handling](desktop-application-export.md#host-name-and-user).
+   See [package inputs](desktop-application-export.md#applications-from-a-deb-file)
+   for dependency handling. If export reports incomplete cleanup, check
+   the reported path before retrying.
+
 8. `close_build_computer`.
 
 A checkpoint name is lowercase letters, digits, dot, dash and underscore; the
@@ -213,20 +155,21 @@ cancels the call in progress on it and refuses the calls still waiting.
 ## Witness
 
 Start a fresh computer from the exported folder with `start_build_computer`
-and `{"kind": "bundle", "path": ...}`; agentenv boots the app with the seed,
-on the seed's document when the export opens one. When the computer never
+and `{"source":{"kind":"bundle","path":"/absolute/path/to/bundle"}}`.
+AgentEnv boots the app with the seed and opens the seed document when the
+bundle declares one. When the computer never
 gets ready and the bundle's seed holds lock files, the start's error names
 them: delete them from the bundle, or export again, which leaves them out.
 A bundle records no state directories, so the error names only files by a
 profile lock's name and LibreOffice's document locks.
 Then, with the task exactly as exported:
 
-| `stage`       | Before it                                                         | Its checks must              |
-| ------------- | ----------------------------------------------------------------- | ---------------------------- |
-| `seed`        | nothing; give `directory`, a new or empty folder for the record   | fail at least once           |
-| `after_edit`  | the task done through the app from its prompt alone               | all pass                     |
-| `near_miss`   | a change that is almost right, such as a misspelled line          | fail at least once           |
-| `after_reset` | `act_on_build_computer` with `action: "reset"` as the last change | each come out as on the seed |
+| `stage`       | Before it                                                           | Its checks must              |
+| ------------- | ------------------------------------------------------------------- | ---------------------------- |
+| `seed`        | nothing; give an absolute `directory` path to a new or empty folder | fail at least once           |
+| `after_edit`  | the task done through the app from its prompt alone                 | all pass                     |
+| `near_miss`   | a change that is almost right, such as a misspelled line            | fail at least once           |
+| `after_reset` | `act_on_build_computer` with `action: "reset"` as the last change   | each come out as on the seed |
 
 `check_build_task` reads the app's `data/get`, takes the views it returns
 beside the files and evaluates each check with REA's evaluator, the one the

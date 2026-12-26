@@ -4,7 +4,6 @@ import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import pino from "pino";
 import { z } from "zod";
 import { afterEach, expect, it, vi } from "vitest";
-import { rm } from "node:fs/promises";
 
 import { registerReverseEngineeringCommands } from "../../../src/cli/reverseEngineeringCommands.js";
 import {
@@ -193,7 +192,7 @@ it("lists objdump architectures without inventing an artifact path", async () =>
 });
 
 it("promotes only complete production cleanup-only Evidence after CLI cleanup retry", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const owner = {
     stop: vi.fn(async () => ({ status: "verified-cleanup" as const })),
   } as unknown as ProviderProcessSupervisor;
@@ -256,12 +255,11 @@ it("promotes only complete production cleanup-only Evidence after CLI cleanup re
     expect(owner.stop).toHaveBeenCalledOnce();
   } finally {
     await service.close().catch(() => undefined);
-    await rm(directory, { recursive: true, force: true });
   }
 });
 
 it("preserves an operation timeout and unknown partial Evidence after cleanup retry", async () => {
-  const { directory, path } = await createArtifact();
+  const { path } = await createArtifact();
   const owner = {
     stop: vi.fn(async () => ({ status: "verified-cleanup" as const })),
   } as unknown as ProviderProcessSupervisor;
@@ -324,7 +322,6 @@ it("preserves an operation timeout and unknown partial Evidence after cleanup re
     });
   } finally {
     await service.close().catch(() => undefined);
-    await rm(directory, { recursive: true, force: true });
   }
 });
 

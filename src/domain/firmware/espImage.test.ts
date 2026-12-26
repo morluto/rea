@@ -71,6 +71,12 @@ describe("ESP image recognition", () => {
     ["an ESP32-C3 app", APP, "esp-image"],
     ["an image cut after its first header", APP.subarray(0, 40), "esp-image"],
     ["a header alone", APP.subarray(0, 24), "esp-image"],
+    ["a header cut one byte before its end", APP.subarray(0, 23), "esp-image"],
+    [
+      "a header cut after both chip ID and possible ESP8266 segment header",
+      APP.subarray(0, 16),
+      "esp-image",
+    ],
     ["an ESP8266 v1 image", esp8266Image(), "esp8266"],
     ["an ESP8266 image led by eboot", esp8266Image(0x4010_f000), "esp8266"],
     ["an ESP8266 v3 image led by IROM", esp8266Image(0x4020_1010), "esp8266"],
@@ -92,7 +98,11 @@ describe("ESP image recognition", () => {
     ["a flash speed outside the enum", changed(3, 0x23)],
     ["a hash_appended byte of 2", changed(23, 2)],
     ["an unaligned first segment length", changed(28, 0x21)],
-    ["fewer than 24 bytes", APP.subarray(0, 23)],
+    ["fewer than four header bytes", APP.subarray(0, 3)],
+    ["only the shared flash fields", APP.subarray(0, 4)],
+    ["a possibly incomplete ESP8266 segment header", APP.subarray(0, 15)],
+    ["an unknown chip in a short header", changed(13, 0xff).subarray(0, 23)],
+    ["a short ESP8266 image header", esp8266Image().subarray(0, 8)],
     [
       "an x86 jump stub",
       Buffer.from([0xe9, 0x0d, 0x01, 0xb4, 0x09, ...Buffer.alloc(59)]),
@@ -898,6 +908,27 @@ const esp8266 = (bytes: Uint8Array, chunkBytes?: number) => {
 };
 
 const ESP8266 = esp8266ImageOf({ segments: ESP8266_SEGMENTS });
+
+it.each([
+  ["ESP32", image, espImage({ segments: [], hashAppended: false }), 29],
+  ["ESP8266", esp8266, ESP8266, 77],
+] as const)(
+  "locates nonzero %s padding without changing the checksum",
+  (_, read, original, offset) => {
+    const clean = read(original);
+    expect(clean.coverage).toBe("complete");
+    const bytes = Buffer.from(original);
+    bytes[offset] = 0x41;
+    bytes[offset + 1] = 0xff;
+    const decoded = read(bytes, 1);
+    expect(decoded).toEqual(read(bytes, bytes.length));
+    expect(decoded.metadata).toEqual(clean.metadata);
+    expect(decoded.coverage).toBe("unknown");
+    expect(decoded.limitations).toContain(
+      `The first nonzero byte in the padding before the ESP image checksum is at file offset 0x${offset.toString(16)}.`,
+    );
+  },
+);
 
 describe("ESP8266 image decoding", () => {
   it("reports repeated addresses even if both segment payloads are identical", () => {

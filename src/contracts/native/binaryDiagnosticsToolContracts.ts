@@ -1,4 +1,9 @@
 import {
+  DELPHI_MAP_OPERATION,
+  delphiMapSchema,
+  inspectDelphiMapInputSchema,
+} from "../../domain/native/delphiMap.js";
+import {
   inspectUniffiLibraryInputSchema,
   uniffiLibrarySchema,
 } from "../../domain/native/uniffiLibrary.js";
@@ -70,11 +75,19 @@ import {
   evidenceEffects,
   toolEffects,
 } from "../toolEffects.js";
+import {
+  inspectProvisioningProfileInputSchema,
+  provisioningProfileReportSchema,
+} from "../../domain/apple/provisioningProfile.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import {
   inspectPeResourcesInputSchema,
   peResourcesSchema,
 } from "../../domain/native/peResources.js";
+import {
+  inspectWindowsMinidumpInputSchema,
+  windowsMinidumpSchema,
+} from "../../domain/native/windowsMinidump.js";
 import {
   inspectPeCertificatesInputSchema,
   peCertificatesSchema,
@@ -151,6 +164,9 @@ export const inspectByteEntropyRequestSchema =
 export const inspectFileStringsRequestSchema =
   inspectFileStringsInputSchema.extend({ detail: analysisDetailSchema });
 
+export const FIRMWARE_VECTOR_TABLE_DESCRIPTION =
+  "Decode an ARM M-profile, ARM A/R, RISC-V mtvec, Atmel AVR, or Motorola 68000 interrupt/exception vector table from local firmware without opening a session or executing code. AVR base, slot and target addresses are in bytes.";
+
 export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
   {
     name: "inspect_devicetree",
@@ -159,7 +175,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_devicetree", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect an explicit local flattened devicetree blob (FDT v16, v17 and later versions backwards compatible with v17) without execution or external tools. Returns validated header, memory reservations, full node/property tree with bounded raw hex, derived standard strings, cells and parent-sized reg tuples, aliases and selected single-cell phandle references with unresolved targets. Binding-specific arrays, overlays and runtime hardware remain unknown. Malformed structure or exhausted named budgets fails without partial success. Complete detail returns all Evidence inline; summary retains it for inspect_analysis_view kind devicetree, collections nodes, properties (requires exact path), reservations and references, with offset/limit pagination.",
+      "Read a local FDT offline (v16, v17 or compatible). Inspect the header, reservations, nodes, properties, bounded hex, strings, cells, parent-sized reg tuples, aliases and selected phandle references, including unresolved ones. Bindings, overlays and hardware state stay unknown. Malformed structure or exhausted budgets fail. Page inspect_analysis_view kind devicetree by offset/limit over nodes, properties (exact path required), reservations or references.",
     inputSchema: inspectDevicetreeInputSchema.extend({
       detail: analysisDetailSchema,
     }),
@@ -198,7 +214,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_overlay", evidenceEffects),
     kind: "native-provider",
     description:
-      "Report the overlay appended after a PE32/PE32+ image without executing it. Image end is the maximum of SizeOfHeaders and every contributing section's declared PointerToRawData plus SizeOfRawData; each section also records its loader-rounded pointer, which does not shorten that end. Zero-size and uninitialized sections are listed and do not extend that end. present is false when no bytes follow the image. A security directory that passes extent checks and lies inside the overlay is split into certificate_table and other ranges. Each other range has its offset, size, SHA-256, a fixed 4096-byte Shannon entropy sample, the first 16 bytes, and a leading format when a bounded content probe identifies one. Packers are not identified, signatures are not verified, and section slack is not treated as overlay. Reads one stable local regular file.",
+      "Find PE32/PE32+ bytes after the larger of SizeOfHeaders and the last declared raw section end (PointerToRawData + SizeOfRawData). Ignore loader rounding, empty and uninitialized sections and section slack. If present, separate a bounded certificate_table from other ranges. Report offsets, sizes, SHA-256, 4096-byte entropy samples, first 16 bytes and recognized leading formats. No execution, packer detection or signature verification.",
     inputSchema: inspectPeOverlayInputSchema,
     outputSchema: evidenceResultOf(peOverlaySchema),
     examples: [
@@ -251,7 +267,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_elf_notes", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect one explicit local ELF32/ELF64 image's PT_NOTE program headers and SHT_NOTE sections without executing it or opening a disassembler. Returns note-table file ranges, owners, types, descriptor SHA-256 and hex previews, plus GNU build-id, ABI-tag and gold-version fields, Linux CORE process, mapping, signal, and auxv notes, Android .note.android.ident API-level and NDK version/build fields, and unverified FDO packaging and dlopen declarations when those descriptors match. A missing table is observed absence of those declarations, not proof the image never carried notes in another container. Reads a stable regular file. Malformed ELF structure and exhausted table-walk budgets return no partial success. An invalid or over-budget FDO descriptor retains raw note evidence with a decoding issue. Portable on supported Node hosts; no debug package or catalog is required.",
+      "Read local ELF32/ELF64 PT_NOTE and SHT_NOTE ranges, owners, types, descriptor SHA-256 and hex previews offline. Decodes GNU build-id, ABI-tag and gold versions, Linux CORE including auxv, Android .note.android.ident API-level and NDK and unverified FDO package and dlopen declarations. Absence applies only here. Bad ELF or table limits fail. Invalid or oversized FDO keeps raw Evidence with a decoding issue.",
     inputSchema: inspectElfNotesInputSchema,
     outputSchema: evidenceResultOf(elfNotesSchema),
     examples: [
@@ -268,7 +284,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_dwarf_units", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect DWARF 2 through 5 compile-unit headers and the unit DIE in one explicit local ELF, Mach-O, or PE image without executing the image or opening a disassembler. Reads .debug_info, .debug_abbrev, .debug_str, .debug_line_str, and .debug_str_offsets, including compressed ELF sections. Returns name, comp_dir, producer, language, and dwo_name with file offsets, paged by offset and limit. A unit that cannot be framed, or a declared .debug_info that was not read, gives partial coverage. Absent .debug_info applies to this file only and does not establish that a separate debug file is absent. Child DIEs, types, line tables, and location expressions are not read. A .dSYM bundle is not opened; pass the DWARF file inside it. Universal Mach-O requires architecture.",
+      "Page DWARF 2–5 compile units in ELF (including compressed sections), Mach-O or PE by offset/limit. Uses .debug_info, .debug_abbrev, .debug_str, .debug_line_str and .debug_str_offsets. Read the unit header and root DIE for name, comp_dir, producer, language, dwo_name and file offsets. Unreadable units give partial coverage. Missing .debug_info says nothing about separate files. No child DIEs, types, lines or expressions. Pass the file inside a .dSYM and select architecture for universal Mach-O.",
     inputSchema: inspectDwarfUnitsInputSchema,
     outputSchema: evidenceResultOf(dwarfUnitsSchema),
     examples: [
@@ -279,13 +295,30 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: DELPHI_MAP_OPERATION,
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata(DELPHI_MAP_OPERATION, evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Read UTF-8 RAD Studio MAP publics (default), lines or segments. Use exact hexadecimal segment:offset or case-sensitive public symbol. Preserves aliases, source tables, segment sizes and attributes. Malformed rows give partial coverage. Missing tables set page.table_present=false. Confirm the executable and address conversion separately.",
+    inputSchema: inspectDelphiMapInputSchema,
+    outputSchema: evidenceResultOf(delphiMapSchema),
+    examples: [
+      {
+        title: "Look up publics at a recorded MAP address",
+        input: { path: "/artifacts/program.map", address: "0001:00001000" },
+      },
+    ],
+  },
+  {
     name: "identify_native_toolchain",
     availability: "standalone",
     cli: true,
     ...toolContractMetadata("identify_native_toolchain", evidenceEffects),
     kind: "native-provider",
     description:
-      "Identify whether a local ELF, PE or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml, D or Fortran (gfortran, Intel or LLVM Flang), including stripped images without DWARF, without executing it or needing the compiler. Searches up to max_scan_bytes of the image, data sections before code, for listed runtime symbol names, runtime messages, mangled names, source paths and producer strings, and returns each observed marker with file offset, section or segment, and matched text. The verdict is derived from those markers only: a language needs two distinct markers, one strong; more than one supported language, too few markers, or none is unknown. A version is reported only when a marker states it. examined_bytes, partial coverage and stopped_by show what was searched and which of max_scan_bytes or max_version_bytes stopped it. Universal Mach-O requires architecture. Go and Rust use inspect_go_binary and inspect_rust_binary; DWARF producers use inspect_dwarf_units.",
+      "Check ELF, PE or Mach-O offline for Nim, Zig, Haskell (GHC), OCaml, D or Fortran (gfortran, Intel or LLVM Flang) markers, even when stripped. Returns matching symbols, messages, paths and producers with offsets, sections and explicit versions. Attribution needs one language and two distinct markers, one strong. Otherwise unknown. Scan data before code within max_scan_bytes and bound version text with max_version_bytes. Check examined_bytes and stopped_by for partial coverage. Universal Mach-O needs architecture. For Go, Rust or DWARF use inspect_go_binary, inspect_rust_binary or inspect_dwarf_units.",
     inputSchema: identifyNativeToolchainInputSchema,
     outputSchema: evidenceResultOf(nativeToolchainSchema),
     examples: [
@@ -302,7 +335,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_elf_debug_link", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect one explicit local ELF32/ELF64 image for separate debug-file linkage without executing it or opening a disassembler. Returns .gnu_debuglink file name and CRC32, .gnu_debugaltlink file name and build-id, the GNU build-id, conventional lookup path strings, and .gnu_debugdata presence, file offset, and size. An optional candidate_path verifies that one caller-selected file by debuglink CRC32 and build-id equality. The verdict is matches, does_not_match, or cannot_verify. Lookup paths are not opened. The xz MiniDebugInfo payload is not decoded. A missing section is observed absence only when section names are complete, not proof the image never carried that linkage. Reads stable regular files; malformed ELF headers and exhausted note budgets return no partial success. Portable on supported Node hosts.",
+      "Read local ELF32/ELF64 .gnu_debuglink, .gnu_debugaltlink, build IDs, lookup paths and .gnu_debugdata ranges offline. Verify only candidate_path by CRC32 and build ID (matches, does_not_match or cannot_verify). Never opens suggested paths or decodes MiniDebugInfo. Absence requires complete section names and applies only here. Bad headers or note limits fail.",
     inputSchema: inspectElfDebugLinkInputSchema,
     outputSchema: evidenceResultOf(elfDebugLinkSchema),
     examples: [
@@ -360,7 +393,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_macho_function_starts", evidenceEffects),
     kind: "native-provider",
     description:
-      "Decode LC_FUNCTION_STARTS and LC_DATA_IN_CODE for one thin Mach-O or one selected universal slice: paged function-start VM addresses and data-in-code entries (offset, length, kind, owning start). Counts cover every entry. Duplicate commands, tables outside __LINKEDIT, truncated ULEB128, non-monotonic or out-of-text addresses, and data-in-code entries that leave their section are limitations. A missing command is observed absence. No execution or disassembler. A universal file requires architecture. A table larger than max_entries fails without partial success.",
+      "Page LC_FUNCTION_STARTS VM addresses and LC_DATA_IN_CODE entries in Mach-O offline. Select architecture for a universal file. Counts cover all entries. Reports missing or duplicate commands, bad __LINKEDIT ranges, truncated ULEB128 and malformed addresses. Tables over max_entries fail.",
     inputSchema: inspectMachoFunctionStartsInputSchema,
     outputSchema: evidenceResultOf(machoFunctionStartsSchema),
     examples: [
@@ -381,7 +414,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_apple_ips", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect a local Apple .ips crash report for process, exception/termination, thread, image and lossless register facts with deterministic classification. Crash parsing supports bug_type string 309; other types, including 288 stackshots, return no crash result. join_path derives static addresses only when image UUID and architecture match a Mach-O slice; it does not symbolicate or read dSYMs. Missing/truncated bodies fail without partial success. No target execution, atos, disassembler or Xcode required.",
+      "Read process, exception, thread, image and register facts from Apple .ips crash reports (bug_type 309 only). join_path derives static addresses on a Mach-O UUID and architecture match. No symbolication or dSYM reads. Missing or truncated bodies fail.",
     inputSchema: inspectAppleIpsInputSchema,
     outputSchema: evidenceResultOf(appleIpsSchema),
     examples: [
@@ -399,13 +432,37 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: "inspect_provisioning_profile",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_provisioning_profile", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Decode an Apple provisioning profile (.mobileprovision, .provisionprofile) on any OS: signer, expiry, devices, developer certificates, entitlement allowlist, likely distribution, and whether its property list matches DER-Encoded-Profile. Select an app bundle directory or IPA to also compare the entitlements in the executable's signature with the allowlist; a bundle without a profile returns profile null. For an IPA with extensions, bundle_path selects another bundle. Certificates and signatures are reported, not verified. No target execution or Xcode required.",
+    inputSchema: inspectProvisioningProfileInputSchema,
+    outputSchema: evidenceResultOf(provisioningProfileReportSchema),
+    examples: [
+      {
+        title: "Compare an app's entitlements with its profile",
+        input: { path: "/artifacts/App.app" },
+      },
+      {
+        title: "Decode an extension's profile in an IPA",
+        input: {
+          path: "/artifacts/App.ipa",
+          bundle_path: "Payload/App.app/PlugIns/Widget.appex",
+        },
+      },
+    ],
+  },
+  {
     name: "inspect_kernel_module",
     availability: "standalone",
     cli: true,
     ...toolContractMetadata("inspect_kernel_module", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect an uncompressed local ELF32/64 ET_REL Linux kernel module for ordered .modinfo entries, classic __versions and CONFIG_EXTENDED_MODVERSIONS (__version_ext_names/__version_ext_crcs) CRCs, __ksymtab_strings and raw __kcrctab/__kcrctab_gpl section ranges/digests with unproven layout, module/init/exit section facts and appended signature ranges/digests. No execution, struct module decoding, struct kernel_symbol PREL32/pointer relocation resolution or certificate validation. Missing known sections describe this image only. gzip/xz/zstd require external decompression; extract_artifact does not decode those module containers. Malformed headers or exhausted entry budgets fail without partial success. Portable on supported Node hosts.",
+      "Read uncompressed ELF32/64 ET_REL Linux modules offline. Inspect ordered .modinfo, classic __versions and CONFIG_EXTENDED_MODVERSIONS CRCs (__version_ext_names, __version_ext_crcs), __ksymtab_strings, raw __kcrctab and __kcrctab_gpl ranges and hashes, lifecycle sections and signature ranges and hashes. No kernel_symbol structure decoding, PREL32 or pointer relocation resolution or certificate validation. Absence applies only here. Decompress gzip/xz/zstd externally first. Malformed headers or entry limits fail.",
     inputSchema: inspectKernelModuleInputSchema,
     outputSchema: evidenceResultOf(kernelModuleSchema),
     examples: [
@@ -423,7 +480,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_elf_dependencies", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect one explicit local ELF32/ELF64 ET_EXEC or ET_DYN image's load-time dynamic dependencies without executing it, invoking the dynamic loader, or opening a disassembler. Returns ordered DT_NEEDED libraries (duplicates preserved), DT_SONAME, DT_RPATH and DT_RUNPATH as written including $ORIGIN/$LIB/$PLATFORM tokens, decoded DT_FLAGS and DT_FLAGS_1, PT_INTERP, GNU version requirements and definitions, derived per-namespace version maxima, and undefined .dynsym imports joined to library@version when known. A missing PT_DYNAMIC is an observed empty inventory. Relocatable objects use inspect_kernel_module; core dumps use inspect_recorded_crash. Reads a stable regular file; cyclic version chains and exhausted named budgets return no partial success. Unreadable strings or missing tables are reported as partial coverage with issues; complete coverage never retains issues. Omitted detail uses the agent result budget and can return a retained summary. Detail complete requests the full Evidence inline. Select detail summary to retain complete Evidence and return identity, counts and source coverage. Query inspect_analysis_view kind elf-dependencies, collection needed, versions, definitions, maxima or imports, with exact names, name_prefixes, original indices, fields and matching-row pagination (coverage.total counts every match); collection issues takes original indices and pagination only. Portable on supported Node hosts.",
+      "Read ELF32/ELF64 ET_EXEC or ET_DYN dependencies without loading code. Inspect ordered DT_NEEDED (including duplicates), DT_SONAME, DT_RPATH, DT_RUNPATH with literal $ORIGIN, $LIB and $PLATFORM tokens, DT_FLAGS and DT_FLAGS_1, PT_INTERP, GNU versions, namespace maxima and .dynsym imports with known library@version. No PT_DYNAMIC means an empty inventory. Missing tables or unreadable strings give partial coverage. Cycles or exhausted budgets fail. Use inspect_kernel_module for relocatables and inspect_recorded_crash for cores. Page inspect_analysis_view kind elf-dependencies over needed, versions, definitions, maxima or imports by names, name_prefixes, indices or fields. coverage.total counts matches. issues supports only indices and paging.",
     inputSchema: inspectElfDependenciesRequestSchema,
     outputSchema: analysisDetailOutputSchemaOf(
       elfDependenciesSchema,
@@ -494,7 +551,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_file_strings", evidenceEffects),
     kind: "native-provider",
     description:
-      'List printable strings in one explicit local file offline, in any format, without a provider session, execution or external tools. Returns file-wide SHA-256 and each string with its file offset, byte length, encoding and character count, for an optional offset/length window. Encodings: utf-8 (ASCII included), utf-16le and utf-16be (default utf-8 and utf-16le); UTF-16 is scanned at both byte alignments and admits only printable Latin-1 code units. Decoding is strict: an ill-formed sequence ends a string and nothing is replaced. min_length counts characters (default 4). A value keeps at most 256 characters. Complete Evidence has one row per string; omitted detail returns it only within the agent result budget and otherwise the retained summary: string count per encoding and the first 64 strings. inspect_analysis_view view {kind:"file-strings",offset,limit} pages the retained strings by index. A window is limited to 32,768 strings; the refusal names a window length that fits. The entire file is read even for a window. Use list_strings for analyzed binaries with cross-references.',
+      "Read printable strings and SHA-256 offline from any file. Even with an offset/length window the whole file is read. Returns byte offset, bytes, encoding, character count and up to 256 characters per match. Defaults to utf-8 (includes ASCII) and utf-16le. Also supports utf-16be. UTF-16 checks both alignments for printable Latin-1. Invalid sequences end a string. min_length counts characters (default 4). Above 32,768 matches the refusal suggests a smaller window. Summary gives encoding counts and first 64 matches. Page inspect_analysis_view kind file-strings by offset/limit. Use list_strings for cross-references.",
     inputSchema: inspectFileStringsRequestSchema,
     outputSchema: fileStringsOutputSchema,
     examples: [
@@ -538,7 +595,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_imports", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect local PE32/PE32+ standard and delay-load imports without execution. Returns DLL/named/ordinal imports, ILT/IAT RVAs, descriptors and a pefile-compatible standard-table import hash only when its row sequence is complete and comparable. Missing declarations do not establish no API use; loaded IAT, bound snapshots and forward resolution remain unknown. Unreadable names/thunks or missing tables yield partial coverage; malformed headers or exhausted budgets fail. No Windows SDK or disassembler required. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary of image identity, imphash, coverage and one name/function-count/delay-load row per DLL; inspect_analysis_view kind evidence-json pages the complete record.",
+      "Read PE32/PE32+ standard and delay imports offline by DLL, name or ordinal, with ILT/IAT RVAs and descriptors. Only comparable complete standard tables get a pefile-compatible imphash. API use, loaded IAT, bound snapshots and forward resolution remain unknown. Missing tables or unreadable entries give partial coverage. Bad headers or exhausted budgets fail. Summary includes identity, hash, coverage and per-DLL counts and delay flags. Page inspect_analysis_view kind evidence-json.",
     inputSchema: inspectPeImportsInputSchema.extend({
       detail: analysisDetailSchema,
     }),
@@ -577,7 +634,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_uniffi_library", evidenceEffects),
     kind: "native-provider",
     description:
-      "Recover the interface a Rust library exposes through UniFFI from its PE or ELF exports, without loading or calling it. Groups the UniFFI scaffolding symbols by namespace into objects (named by their free and clone functions) with constructors and methods, free functions and callback interfaces, and reads the contract version and each item's API checksum from function bodies that only return that constant (x86, x86-64, arm64). NAMESPACE and UDL_FILE metadata buffers are decoded; other metadata kinds are listed by kind code. Argument and return types are not recovered. A method that two object names could own is listed under the longer one and counted as a limitation. Unsupported formats and exhausted budgets fail without partial success. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained per-namespace counts; inspect_analysis_view kind evidence-json pages the complete record.",
+      "Read Rust UniFFI interfaces from PE or ELF exports without loading code. Lists objects, constructors, methods, functions and callbacks by namespace. Reads constant-return versions and checksums on x86, x86-64 and arm64. Decodes NAMESPACE and UDL_FILE, lists other metadata by kind. Argument and return types stay unknown. Ambiguous methods use the longer object name with a limitation. Unsupported formats or exhausted budgets fail. Summary counts each namespace. Page inspect_analysis_view kind evidence-json.",
     inputSchema: inspectUniffiLibraryInputSchema.extend({
       detail: analysisDetailSchema,
     }),
@@ -615,13 +672,30 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: "inspect_windows_minidump",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_windows_minidump", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Read one Windows minidump (MDMP) offline without attaching or downloading symbols. Inspect stream RVA ranges, SystemInfo, threads, AMD64 integer registers, exceptions, modules and recorded MemoryList and Memory64List ranges with SHA-256. IDs and paths describe the dump only. Unrecorded memory and uninterpreted streams stay unknown. Truncated, overlapping, duplicate or incomplete streams and exhausted budgets fail.",
+    inputSchema: inspectWindowsMinidumpInputSchema,
+    outputSchema: evidenceResultOf(windowsMinidumpSchema),
+    examples: [
+      {
+        title: "Inspect recorded minidump threads, exception and modules",
+        input: { path: "/artifacts/crash.dmp" },
+      },
+    ],
+  },
+  {
     name: "inspect_native_exports",
     availability: "standalone",
     cli: true,
     ...toolContractMetadata("inspect_native_exports", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect PE/ELF exports without execution or an analysis engine; use inspect_macho for Mach-O. Returns named/ordinal/forwarded PE exports (ordinal, RVA, address) or defined ELF dynamic symbols with binding/type/version, preserving aliases, hidden versions and raw-name qualifications. Without SHT_DYNSYM, ELF uses PT_DYNAMIC with DT_HASH or DT_GNU_HASH; an indeterminate symbol count is unsupported. Readable fallback version indices and hidden flags are retained; unresolved version names or unreadable entries make coverage partial. An empty complete inventory means no declared exports. detail summary retains full Evidence for inspect_analysis_view kind native-exports, collection exports/issues, with exact names, name_prefixes, indices, fields and paging; coverage.total counts every match, so limit 1 returns a count. source_index is parent-scoped.",
+      "Read PE exports (names, ordinals, forwarders, RVAs, addresses) or defined ELF dynamic symbols (binding, type, version) offline. Preserves aliases, hidden versions and raw-name qualifications. Without SHT_DYNSYM use PT_DYNAMIC and DT_HASH or DT_GNU_HASH. Unknown counts fail. Unresolved version names or unreadable entries give partial coverage. Page inspect_analysis_view kind native-exports over exports or issues by names, name_prefixes, indices and fields. source_index is parent-scoped. coverage.total counts matches. Use inspect_macho for Mach-O.",
     inputSchema: inspectNativeExportsRequestSchema,
     outputSchema: analysisDetailOutputSchemaOf(
       nativeExportsSchema,
@@ -703,7 +777,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_esp_nvs", evidenceEffects),
     kind: "native-provider",
     description:
-      "Decode an ESP-IDF v1/v2 Non-Volatile Storage (NVS) flash partition or a 4096-byte aligned slice of a raw ESP flash dump without executing code or decrypting keys. Verifies page-header, item-header, and variable-payload IEEE CRC32 checksums (seeded with 0xFFFFFFFF), reconstructs namespace tables, primitive integers (u8..u64, i8..i64), UTF-8 strings (sz), v1 single-page blobs, and v2 multi-chunk BLOB_IDX/BLOB_DATA records, recovers slot-by-slot past damaged item headers, and flags corrupt or XTS-AES encrypted pages explicitly. Complete detail returns decoded entries inline, up to max_entries if supplied. Summary detail, including automatic summaries over the agent result budget, retains complete Evidence for inspect_analysis_view kind esp-nvs (collections entries, pages, namespaces, anomalies) or evidence-json.",
+      "Read ESP-IDF v1/v2 NVS partitions or 4096-byte aligned flash slices offline. Verify IEEE CRC32 (seed 0xFFFFFFFF) on headers and variable payloads. Read namespaces, integers (u8..u64, i8..i64), UTF-8 strings and single-page or chunked blobs (BLOB_IDX, BLOB_DATA). Skip damaged slots and flag corrupt or XTS-AES encrypted pages without decryption. max_entries limits inline rows only. Decoding still covers the partition. Use retained Evidence for all decoded entries. Page inspect_analysis_view kind esp-nvs over entries, pages, namespaces or anomalies, or use evidence-json.",
     inputSchema: inspectEspNvsInputSchema.extend({
       detail: analysisDetailSchema,
     }),
@@ -737,7 +811,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), 128-byte aligned ARM M-profile vector-table load-base candidates, instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins, and ELF dynamic tables left in headerless images (such as objcopy -O binary output from a PIE link) with the load base, dynamic symbols, and relocations they imply. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
+      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), ARM M-profile vector tables with a load base checked against the program's own function pointers, instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins, and ELF dynamic tables left in headerless images (such as objcopy -O binary output from a PIE link) with the load base, dynamic symbols, and relocations they imply. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
     inputSchema: inspectFirmwareArchitectureCandidatesInputSchema,
     outputSchema: evidenceResultOf(firmwareArchitectureCandidatesSchema),
     examples: [
@@ -753,8 +827,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("inspect_firmware_vector_table", evidenceEffects),
     kind: "native-provider",
-    description:
-      "Decode an ARM M-profile (armv6-m, armv7-m, armv7e-m, armv8-m.base, armv8-m.main, armv8.1-m.main), classic ARM A/R (arm-a-r), RISC-V mtvec (riscv), Atmel AVR (avr), or Motorola 68000 (m68k) interrupt/exception vector table from a local firmware binary at an explicit base_address and optional vector_table_offset without opening a session or executing code. Reports InitialSP/InitialSSP, profile-specific architectural system exceptions, ARM A/R A32 B/LDR pc,[pc,#imm12]/MOV pc,#imm exception instructions (resolving in-slice literal pool handler pointers and Thumb bit-0 interworking), RISC-V JAL/C.J/AUIPC+JALR jump slots with trap_entry_address, AVR 2-byte RJMP and 4-byte JMP/RETI flash jump slots, M68000 big-endian exception/autovector/TRAP/user device vectors (flagging odd code/stack addresses), and shared default-handler stubs. Optional svd_xml binds external IRQ numbers to CMSIS-SVD peripheral interrupt names within max_svd_xml_nodes and max_svd_expanded_chars; unmapped IRQs keep name: null. Complete detail returns all decoded slots inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind firmware-vector-table (collections arm_entries, arm_ar_slots, riscv_slots, avr_slots, m68k_entries, shared_handler_groups, anomalies) or evidence-json.",
+    description: `${FIRMWARE_VECTOR_TABLE_DESCRIPTION} Supply base_address and optional vector_table_offset. Reports initial stack pointers, exceptions, handler addresses, shared stubs and anomalies for the chosen profile, including ARM literal-pool targets and Thumb state, RISC-V trap_entry_address, AVR jump slots and odd M68000 addresses. Optional CMSIS-SVD svd_xml names external IRQs within max_svd_xml_nodes and max_svd_expanded_chars. Unmapped names are null. For large CLI results use delivery.next or delivery.rerun and save with --evidence_output. Page inspect_analysis_view kind firmware-vector-table over arm_entries, arm_ar_slots, riscv_slots, avr_slots, m68k_entries, shared_handler_groups or anomalies, or use evidence-json.`,
     inputSchema: inspectFirmwareVectorTableInputSchema.extend({
       detail: analysisDetailSchema,
     }),
@@ -788,7 +861,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_firmware_mmio", evidenceEffects),
     kind: "native-provider",
     description:
-      "Find the MMIO peripheral addresses a raw firmware image accesses, by linear disassembly at an explicit base_address without executing code. arm-thumb, arm-a32 and xtensa resolve PC-relative literal-pool loads (LDR, LDR.W, L32R) to in-image 32-bit pointers; riscv32/riscv64, mips32le/mips32be, ppc32be and arm64 pair high and low immediates (LUI/AUIPC, LIS, ADRP with ADDI/ORI/ADD or a load/store) into loads, stores and address materializations, with MIPS KSEG1 physical addresses. Addresses are classified by optional CMSIS-SVD svd_xml peripherals and registers, image bounds, and architectural maps (Cortex-M PPB/SCS blocks and peripheral bus, Espressif buses, RISC-V/PowerPC/ARM64 apertures) and grouped by peripheral. mmio_only (default true) drops RAM, flash and unclassified addresses. Summary retains complete Evidence for inspect_analysis_view kind firmware-mmio, collections accesses, peripheral_groups and anomalies.",
+      "Report possible peripheral accesses from static firmware instructions at base_address. Uses literal pools or paired immediates for the selected architecture. Groups loads, stores and addresses by peripheral using image bounds, architecture maps (including MIPS KSEG1 physical addresses) and optional CMSIS-SVD svd_xml registers. mmio_only defaults to true and excludes RAM, flash and unclassified addresses. Page inspect_analysis_view kind firmware-mmio over accesses, peripheral_groups or anomalies.",
     inputSchema: inspectFirmwareMmioInputSchema.extend({
       detail: analysisDetailSchema,
     }),
