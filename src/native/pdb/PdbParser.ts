@@ -54,8 +54,21 @@ const TYPE_STREAM = 2;
 const ID_STREAM = 4;
 const EMPTY = Buffer.alloc(0);
 
-const storedNameBytes = (bytes: Buffer): number =>
-  isStrictUtf8(bytes) ? bytes.length : bytes.length * 2;
+const JSON_ESCAPED_CONTROL_BYTES = 6;
+const JSON_ESCAPED_QUOTE_BYTES = 2;
+
+const storedNameBytes = (bytes: Buffer): number => {
+  if (!isStrictUtf8(bytes)) return bytes.length * 2;
+  let size = 0;
+  for (const byte of bytes)
+    size +=
+      byte < 0x20
+        ? JSON_ESCAPED_CONTROL_BYTES
+        : byte === 0x22 || byte === 0x5c
+          ? JSON_ESCAPED_QUOTE_BYTES
+          : 1;
+  return size;
+};
 
 const storedName = (bytes: Buffer): PdbStoredName => {
   const text = decodeUtf8PreservingBomOrNull(bytes);
@@ -68,12 +81,29 @@ const readStream = async (
   stream: MsfStream,
   span: MsfByteRange,
 ): Promise<Buffer> => {
-  const parts: Buffer[] = [];
-  for (const range of msfStreamRanges(stream, blockSize, span))
-    parts.push(
-      await readAdmittedRange("PDB", handle, range.offset, range.length),
+  const ranges = [...msfStreamRanges(stream, blockSize, span)];
+  if (ranges.length === 1)
+    return readAdmittedRange(
+      "PDB",
+      handle,
+      ranges[0]!.offset,
+      ranges[0]!.length,
     );
-  return parts.length === 1 ? parts[0]! : Buffer.concat(parts);
+  const joined = Buffer.allocUnsafe(
+    ranges.reduce((total, range) => total + range.length, 0),
+  );
+  let written = 0;
+  for (const range of ranges) {
+    const part = await readAdmittedRange(
+      "PDB",
+      handle,
+      range.offset,
+      range.length,
+    );
+    joined.set(part, written);
+    written += part.length;
+  }
+  return joined;
 };
 
 const readContainer = async (handle: StableArtifactHandle) => {

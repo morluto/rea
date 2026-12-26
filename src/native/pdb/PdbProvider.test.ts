@@ -212,6 +212,22 @@ describe("PDB modules and unread content", () => {
     ).toHaveLength(1);
   });
 
+  it("counts the JSON escapes of control bytes in a valid UTF-8 name against max_text_bytes", async () => {
+    const stored = withDbi({
+      modules: [{ name: Buffer.from([0x01, 0x01, 0x61]), objectFile: "a.lib" }],
+    });
+    const page = { offset: 0, limit: 1 };
+    const required = 6 + 6 + 1 + Buffer.byteLength("a.lib");
+    expect(
+      await refusal(stored, { ...page, max_text_bytes: required - 1 }),
+    ).toMatchObject({
+      limit: { parameter: "max_text_bytes", required_value: required },
+    });
+    expect(
+      (await report(stored, { ...page, max_text_bytes: required })).modules,
+    ).toHaveLength(1);
+  });
+
   it.each([
     ["short directory", pdbStreams().slice(0, 3)],
     ["empty stream", [...pdbStreams().slice(0, 3), Buffer.alloc(0)]],
@@ -225,7 +241,8 @@ describe("PDB modules and unread content", () => {
 
   it("names max_text_bytes with the bytes the selected page needs", async () => {
     const page = { offset: 0, limit: 1 };
-    const required = "C:\\src\\main.obj".length * 2;
+    const escaped = "C:\\src\\main.obj".length + 2;
+    const required = escaped * 2;
     expect(
       await refusal(pdbFile(), { ...page, max_text_bytes: required - 1 }),
     ).toMatchObject({
