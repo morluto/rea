@@ -48,8 +48,9 @@ exceeds the agent result budget. The MCP transport limit still applies.
 rea inspect-oci-image-layout /absolute/path/to/busybox.oci --detail complete --json
 ```
 
-The CLI resolves relative paths against the caller's working directory. MCP
-requires an absolute filesystem path and preserves that exact selection:
+The CLI resolves relative paths against the caller's working directory; MCP requires
+an absolute filesystem path. See the shared [caller-selected paths](../../reference/mcp-contracts.md#caller-selected-paths) contract for
+the recorded selection:
 
 ```json
 {
@@ -215,5 +216,5 @@ hash preserved as a partial observation.
 This workflow does not decompress or list layer contents. Tar image layouts are
 not inspected.
 
-Evidence parameters retain only caller-selected controls; execution resolves
-omitted budgets from the documented defaults.
+Evidence retains only caller-selected controls; execution resolves omitted budgets
+from the documented defaults. See the shared [per-call resource policy](../../reference/limits-and-recovery.md#per-call-resource-policies-and-selection).

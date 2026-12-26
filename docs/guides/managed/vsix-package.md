@@ -40,8 +40,9 @@ with `--evidence_output` to save the complete report as a bundle.
 rea inspect-vsix-package /absolute/path/to/demo.hello-1.2.3.vsix --detail summary --evidence_output /absolute/path/vsix.json --json
 ```
 
-The CLI resolves relative paths against the caller's working directory. MCP
-requires an absolute filesystem path and preserves that exact selection:
+The CLI resolves relative paths against the caller's working directory; MCP requires
+an absolute filesystem path. See the shared [caller-selected paths](../../reference/mcp-contracts.md#caller-selected-paths) contract for
+the recorded selection:
 
 ```json
 {
@@ -229,4 +230,5 @@ unsupported. This workflow does not install extensions, verify signatures, or
 execute bundled code. Package identity and contributes metadata are
 publisher-provided and do not establish extension safety.
 
-Evidence parameters retain only caller-selected controls; execution resolves omitted budgets from the documented defaults.
+Evidence retains only caller-selected controls; execution resolves omitted budgets
+from the documented defaults. See the shared [per-call resource policy](../../reference/limits-and-recovery.md#per-call-resource-policies-and-selection).

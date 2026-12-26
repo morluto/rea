@@ -99,11 +99,9 @@ All three reports keep `phandle: 7` on the reference. In the last case,
 `limitations` identifies the conflicting declarations. In the second,
 the tree simply has no declaration for 7.
 
-With `detail` omitted, the CLI returns complete Evidence inline when it fits the
-[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
-MCP uses the same budget when the session retains Evidence and offers
-`inspect_analysis_view` for paging. Other MCP sessions return complete Evidence
-subject to the transport limit.
+When `detail` is omitted, delivery follows the shared
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget), including
+the CLI `--evidence_output` handoff and MCP paging through `inspect_analysis_view`.
 
 Above the budget, REA can return a summary with delivery facts. Follow
 `delivery.next` when present to page the complete report. If the summary is

@@ -21,8 +21,9 @@ For automatic delivery and recovery, see the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 Follow `delivery.next` when the result provides a retained-view call.
 
-The CLI resolves relative paths against the caller's working directory. MCP
-requires an absolute filesystem path and preserves that exact selection:
+The CLI resolves relative paths against the caller's working directory; MCP requires
+an absolute filesystem path. See the shared [caller-selected paths](../../reference/mcp-contracts.md#caller-selected-paths) contract for
+the recorded selection:
 
 ```json
 {
@@ -186,4 +187,5 @@ encrypted or non-UTF-8 metadata member succeeds with the inventory and an
 explicit limitation. Metadata, requirements and entry points are
 publisher-provided and do not establish runtime behavior or package safety.
 
-Evidence parameters retain only caller-selected controls; execution resolves omitted budgets from the documented defaults.
+Evidence retains only caller-selected controls; execution resolves omitted budgets
+from the documented defaults. See the shared [per-call resource policy](../../reference/limits-and-recovery.md#per-call-resource-policies-and-selection).

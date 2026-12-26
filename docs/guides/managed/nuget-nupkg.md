@@ -29,8 +29,9 @@ the budget or the summary cannot be retained, follow
 error to read the retained package inventory. Explicit `detail: "complete"`
 bypasses the agent budget. The MCP transport limit still applies.
 
-The CLI resolves relative paths against the caller's working directory. MCP
-requires an absolute filesystem path and preserves that exact selection:
+The CLI resolves relative paths against the caller's working directory; MCP requires
+an absolute filesystem path. See the shared [caller-selected paths](../../reference/mcp-contracts.md#caller-selected-paths) contract for
+the recorded selection:
 
 ```json
 {
@@ -204,4 +205,5 @@ roles are folder conventions in ZIP names. Package identity, license,
 repository, and dependency metadata are publisher-provided and do not establish
 package safety.
 
-Evidence parameters retain only caller-selected controls; execution resolves omitted budgets from the documented defaults.
+Evidence retains only caller-selected controls; execution resolves omitted budgets
+from the documented defaults. See the shared [per-call resource policy](../../reference/limits-and-recovery.md#per-call-resource-policies-and-selection).

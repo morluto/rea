@@ -13,8 +13,9 @@ signature trailer. It does not require a Linux host or the `modinfo` program.
 rea inspect-kernel-module /absolute/path/to/module.ko --json
 ```
 
-The CLI resolves relative paths against the caller's working directory. MCP
-requires an absolute filesystem path and preserves that exact selection:
+The CLI resolves relative paths against the caller's working directory; MCP requires
+an absolute filesystem path. See the shared [caller-selected paths](reference/mcp-contracts.md#caller-selected-paths) contract for
+the recorded selection:
 
 ```json
 {
