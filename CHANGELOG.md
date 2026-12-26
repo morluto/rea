@@ -34,7 +34,7 @@
 
 - Start a managed-only session without loading Ghidra, Hopper, IDA and Kuna implementations. [#15080](https://github.com/morluto/rea/issues/15080).
 
-- Name the MFC base classes of programs built with MFC 4.2, such as `mmc.exe` and `eudcedit.exe`, and list the classes that `inspect-mfc-classes` left out of `mfc42u.dll` and the 64-bit `certmgr.dll`. Thanks @Plastic-time.
+- Name the MFC base classes of programs built with MFC 4.2, such as `mmc.exe` and `eudcedit.exe`, and list the classes that `inspect-mfc-classes` left out of `mfc42u.dll` and the 64-bit `certmgr.dll`. [#25376](https://github.com/morluto/rea/pull/25376). Thanks @Plastic-time.
 
 - Skip building JavaScript comparison examples when a CLI or MCP session does not request them. [#15080](https://github.com/morluto/rea/issues/15080).
 
