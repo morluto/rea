@@ -1,6 +1,6 @@
 import { countedFindings, readBaseline } from "./counted-findings.mjs";
 
-const { owners, counts: baseline } = readBaseline(
+const { owners, counts } = readBaseline(
   "./provider-failure-classifier-baseline.json",
 );
 const ownerFiles = new Set(owners);
@@ -29,7 +29,7 @@ const isClassifier = (node) =>
   node.params.some(isUnknownParameter) &&
   namesAnalysisError(node.returnType?.typeAnnotation);
 
-export default {
+export const createRule = (baseline) => ({
   meta: {
     type: "problem",
     docs: {
@@ -57,4 +57,6 @@ export default {
       "Program:exit": findings.report,
     };
   },
-};
+});
+
+export default createRule(counts);

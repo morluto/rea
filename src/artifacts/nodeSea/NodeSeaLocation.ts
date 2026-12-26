@@ -712,8 +712,27 @@ const scanElfNoteTable = async (
     const nul = name.indexOf(0);
     const owner = name.toString("latin1", 0, nul < 0 ? name.length : nul);
     if (owner === RESOURCE_NAME) {
-      if (framing === "truncated-descriptor")
-        throw truncatedFailure(NODE_SEA_ELF_DESCRIPTOR_TRUNCATED);
+      if (framing === "truncated-descriptor") {
+        const start = note.offset + cursor;
+        const remaining = note.length - cursor;
+        throw truncatedArtifact(
+          "node-sea",
+          NODE_SEA_ELF_DESCRIPTOR_TRUNCATED,
+          remaining < descriptor
+            ? {
+                field: "elf_note",
+                offset: start,
+                availableBytes: remaining,
+                requiredBytes: descriptor + descsz,
+              }
+            : {
+                field: "elf_note_descriptor",
+                offset: start + descriptor,
+                availableBytes: remaining - descriptor,
+                requiredBytes: descsz,
+              },
+        );
+      }
       admitBlobBytes(carrier, descsz);
       found.push({ offset: note.offset + cursor + descriptor, length: descsz });
     }

@@ -1,4 +1,5 @@
-import type { z } from "zod";
+import { z } from "zod";
+import { isRecord } from "../../kernel/isRecord.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   ownedView,
@@ -10,9 +11,10 @@ import type { AnalysisError } from "../analysisErrorBase.js";
 import { evidenceLocalTarget, type Evidence } from "../evidence.js";
 import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
 import { err, ok, type Result } from "../result.js";
-import { ownedJsonValueSchema } from "../jsonValue.js";
+import { ownedJsonValueSchema, type JsonValue } from "../jsonValue.js";
 import { EvidenceIntegrityError } from "../evidenceErrors.js";
 import type { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
+import type { SafeParseOutcome } from "../zodCollectionSteps.js";
 
 export const validateAnalysisViewSubject = (
   subject: Evidence["subject"] | undefined,
@@ -55,7 +57,9 @@ export interface AnalysisViewParent {
 }
 import {
   canBorrowParsedJsonSnapshot,
+  freezeOwnedJsonSnapshotSteps,
   freezeOwnedJsonTreeSnapshot,
+  immutableJsonSnapshotMember,
   isImmutableJsonSnapshot,
 } from "../immutableJson.js";
 
@@ -85,6 +89,85 @@ export const createAnalysisViewResultReader = <Value>(parser: {
     return ok(frozen);
   };
 };
+
+const REPORT_ROWS_PER_CHECKPOINT = 128;
+
+export const createReportStepsReader = <Report extends Record<string, unknown>>(
+  parse: (
+    source: unknown,
+    cacheKey: object | undefined,
+  ) => Generator<void, SafeParseOutcome<Report>>,
+) => {
+  const checked = new WeakMap<object, Report>();
+  return function* readReport(
+    parent: AnalysisViewParent,
+  ): Generator<void, Result<Report, AnalysisError>> {
+    const source = parent.normalizedResult;
+    const cacheKey =
+      parent.sealedResult === true &&
+      typeof source === "object" &&
+      source !== null &&
+      isImmutableJsonSnapshot(source)
+        ? source
+        : undefined;
+    const known = cacheKey === undefined ? undefined : checked.get(cacheKey);
+    if (known !== undefined) return ok(known);
+    const parsed = yield* parse(source, cacheKey);
+    if (!parsed.success)
+      return err(analysisViewResultInputError(source, parsed.error));
+    if (cacheKey !== undefined) {
+      if (parsed.data !== cacheKey)
+        yield* freezeOwnedJsonSnapshotSteps(parsed.data as JsonValue);
+      checked.set(cacheKey, parsed.data);
+    }
+    return ok(parsed.data);
+  };
+};
+
+export const createReportArrayReader = <
+  Field extends string,
+  Report extends Record<Field, unknown[]> & Record<string, unknown>,
+>({
+  schema,
+  header,
+  field,
+  row,
+}: {
+  readonly schema: z.ZodType<Report>;
+  readonly header: z.ZodType<Omit<Report, Field>>;
+  readonly field: Field;
+  readonly row: z.ZodType<Report[Field][number]>;
+}) =>
+  createReportStepsReader<Report>(function* (source, cacheKey) {
+    if (!isRecord(source) || !Array.isArray(source[field]))
+      return schema.safeParse(source);
+    const rawRows: readonly unknown[] = source[field];
+    const parsedHeader = header.safeParse(source);
+    const issues = parsedHeader.success ? [] : [...parsedHeader.error.issues];
+    const sourceRows = immutableJsonSnapshotMember(cacheKey, field);
+    const rows: Report[Field][number][] = [];
+    for (const [index, entry] of rawRows.entries()) {
+      if (index > 0 && index % REPORT_ROWS_PER_CHECKPOINT === 0) yield;
+      const parsed = row.safeParse(entry);
+      if (parsed.success) {
+        const original = immutableJsonSnapshotMember(sourceRows, String(index));
+        rows.push(
+          canBorrowParsedJsonSnapshot(original, parsed.data)
+            ? original
+            : parsed.data,
+        );
+      } else {
+        for (const issue of parsed.error.issues)
+          issues.push({ ...issue, path: [field, index, ...issue.path] });
+      }
+    }
+    if (!parsedHeader.success || issues.length > 0)
+      return { success: false, error: new z.ZodError(issues) };
+    return {
+      success: true,
+      data: { ...parsedHeader.data, [field]: rows } as Report,
+    };
+  });
 
 export const createReportProjector = <
   Report,

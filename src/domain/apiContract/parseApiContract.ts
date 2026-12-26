@@ -24,6 +24,7 @@ import {
   type ApiContractOperation,
 } from "./apiContract.js";
 import { asRecord } from "../../kernel/isRecord.js";
+import { openApiVersionMatch } from "./openApiIdentity.js";
 
 const FORMAT_DOCUMENT_KIND: Record<ApiContract["format"], string> = {
   "openapi-json": "JSON",
@@ -610,7 +611,7 @@ export function* parseApiContractSteps(
         },
       ]),
     );
-  const version = /^3\.([012])\.(?:0|[1-9][0-9]*)$/u.exec(root.openapi);
+  const version = openApiVersionMatch(root.openapi);
   if (version === null)
     return err(
       unsupportedTarget(

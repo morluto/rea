@@ -187,10 +187,11 @@ const assertStatusCatalogIdentity = async (
 
 const catalogProfiles = [
   {
-    name: "all families explicitly selected",
+    name: "all families explicitly selected across pages",
     cliParity: true,
     environment: {
       REA_MCP_TOOL_FAMILIES: TOOL_FAMILY_IDS.join(","),
+      REA_MCP_TOOLS_LIST_PAGE_BYTES: "32768",
       REA_MCP_OUTPUT_SCHEMA_PROFILE: undefined,
     },
     identity: DEFAULT_CATALOG_IDENTITY,
@@ -233,6 +234,16 @@ it("recognizes a hot/cold initial catalog and its inventory identity", async () 
     },
   });
   expect(result.healthy).toBe(true);
+  expect(result.catalog).toMatchObject({
+    profiles: {
+      tool_catalog: "hot-cold",
+      input_schema: "compact",
+      output_schema: "off",
+    },
+    complete: true,
+    output_schema_json_bytes: 0,
+    largest_output_schema: null,
+  });
   expect(result.inventory?.tools).toMatchObject({
     expected: HOT_TOOL_NAMES.size + 1,
     observed: HOT_TOOL_NAMES.size + 1,
@@ -252,7 +263,7 @@ it("recognizes a hot/cold initial catalog and its inventory identity", async () 
   await assertCliCatalogIdentity(environment, identity);
 });
 
-describe("production MCP doctor", () => {
+describe("production MCP doctor catalog identity", () => {
   it("reuses immutable compiled profile digests and preserves custom-budget identity", async () => {
     await promisify(execFile)(
       process.execPath,
@@ -262,8 +273,11 @@ describe("production MCP doctor", () => {
         `
         import assert from "node:assert/strict";
         import { createCatalogIdentity, createCatalogDigests } from "./dist/contracts/catalog/catalogIdentity.js";
-        import { RECORDED_CATALOG_DIGEST_PROFILES as profiles } from "./dist/contracts/catalog/recordedCatalogDigests.js";
+        import { readFile } from "node:fs/promises";
+        import { RECORDED_CATALOG_DIGEST_PROFILES as profiles, RECORDED_DEFAULT_CATALOG_IDENTITY as recorded } from "./dist/contracts/catalog/recordedCatalogDigests.js";
         import { COMPACT_INPUT_SCHEMA_BUDGET_BYTES as budgetBytes } from "./dist/contracts/mcpSchemaPresentation.js";
+        const catalog = JSON.parse(await readFile("dist/mcp-catalog.json", "utf8"));
+        assert.deepEqual(catalog.identity, recorded);
         assert.ok(Object.isFrozen(profiles));
         assert.deepEqual(Object.keys(profiles).sort(), ["compact", "off"]);
         for (const output of ["compact", "off"]) {
@@ -332,7 +346,8 @@ describe("production MCP doctor", () => {
       { timeout: 30_000 },
     );
   });
-
+});
+describe("production MCP doctor", () => {
   it("preserves the full-output envelope for startup failures", async () => {
     const result = await runProductionMcpDoctorCli(
       ["--json", "--full-output"],
@@ -347,6 +362,7 @@ describe("production MCP doctor", () => {
       ok: false,
       error: {
         healthy: false,
+        catalog: null,
         scope: expect.stringContaining(
           "does not verify a client's registered command",
         ),
@@ -372,6 +388,15 @@ describe("production MCP doctor", () => {
       expect(result).toMatchObject({
         healthy: true,
         adapter: "production-stdio",
+        catalog: {
+          complete: true,
+          profiles: {
+            tool_catalog: "full",
+            input_schema: "compact",
+            output_schema: environment.REA_MCP_OUTPUT_SCHEMA_PROFILE ?? "off",
+          },
+          tools_list_json_bytes: expect.any(Number),
+        },
         inventory: {
           tools: {
             expected: expect.any(Number),
@@ -416,6 +441,7 @@ describe("production MCP doctor catalog recovery", () => {
     });
     expect(report.healthy).toBe(false);
     expect(report.inventory).toBeNull();
+    expect(report.catalog).toBeNull();
     const detail = report.checks.find(
       ({ name }) => name === "transport",
     )?.detail;
@@ -440,6 +466,7 @@ describe("production MCP doctor catalog recovery", () => {
       });
       expect(report.healthy).toBe(false);
       expect(report.inventory).toBeNull();
+      expect(report.catalog).toBeNull();
       const detail = report.checks.find(
         ({ name }) => name === "transport",
       )?.detail;
@@ -604,6 +631,7 @@ describe("production MCP doctor output", () => {
     expect([json.exitCode, jsonl.exitCode]).toEqual([1, 1]);
     expect(JSON.parse(json.stdout)).toMatchObject({
       healthy: false,
+      catalog: { tools_list_json_bytes: expect.any(Number), complete: true },
       inventory: {
         prompts: { expected: 0, observed: 0, missing: [], unexpected: [] },
       },
@@ -614,6 +642,7 @@ describe("production MCP doctor output", () => {
       ok: false,
       result: {
         healthy: false,
+        catalog: { tools_list_json_bytes: expect.any(Number), complete: true },
         inventory: {
           prompts: { expected: 0, observed: 0, missing: [], unexpected: [] },
         },
@@ -733,10 +762,12 @@ describe("production MCP doctor probe validation", () => {
         stderr: "pipe",
       });
       let removedToolName = "";
+      let listedBytes = 0;
       transport.stderr?.on("data", () => undefined);
       try {
         await client.connect(transport);
         const tools = await client.listTools();
+        listedBytes = Buffer.byteLength(JSON.stringify(tools));
         expect(
           tools.tools.some(({ outputSchema }) => outputSchema !== undefined),
         ).toBe(outputProfile !== undefined);
@@ -780,6 +811,17 @@ describe("production MCP doctor probe validation", () => {
           environment,
         });
         expect(result.healthy).toBe(mode === "valid");
+        expect(result.catalog).toMatchObject({
+          profiles: {
+            tool_catalog: "full",
+            input_schema: "compact",
+            output_schema: outputProfile ?? "off",
+          },
+          complete: true,
+          largest_tool: { name: expect.any(String) },
+          largest_output_schema:
+            outputProfile === undefined ? null : { name: expect.any(String) },
+        });
         expect(result.inventory?.tools.observed).toBe(
           DEFAULT_CATALOG_IDENTITY.counts.mcp_tools +
             (mode === "inventory" ? 1 : 0),
@@ -809,6 +851,7 @@ describe("production MCP doctor probe validation", () => {
             detail: expect.stringMatching(/output schema/iu),
           });
         if (mode === "inventory") {
+          expect(result.catalog?.tools_list_json_bytes).not.toBe(listedBytes);
           expect(result.inventory?.tools).toMatchObject({
             expected: DEFAULT_CATALOG_IDENTITY.counts.mcp_tools,
             observed: DEFAULT_CATALOG_IDENTITY.counts.mcp_tools + 1,
@@ -821,7 +864,7 @@ describe("production MCP doctor probe validation", () => {
             ok: false,
             detail: expect.stringContaining("doctor_unexpected_fixture"),
           });
-        }
+        } else expect(result.catalog?.tools_list_json_bytes).toBe(listedBytes);
       }
     },
   );

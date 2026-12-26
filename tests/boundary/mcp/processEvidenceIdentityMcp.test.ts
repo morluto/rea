@@ -187,7 +187,7 @@ it("advertises the same process comparison Evidence that its example inputs prod
   const { client } = await connectedComparison();
   const response = await client.callTool({
     name: "compare_process_captures",
-    arguments: INVESTIGATION_EXAMPLES.compare_process_captures.input,
+    arguments: INVESTIGATION_EXAMPLES.compare_process_captures,
   });
   expect(response.isError, JSON.stringify(response)).not.toBe(true);
   expect(inlineEvidence(response)).toEqual(PROCESS_COMPARISON_EVIDENCE);

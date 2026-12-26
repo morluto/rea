@@ -1,12 +1,13 @@
 import { BinaryReader } from "../binaryContainer.js";
 import {
   isHostLimitFailure,
+  ParseFailureError,
   malformedInput,
   truncatedInput,
   unsupportedInput,
 } from "../parseFailure.js";
 import type { Segment } from "./appleMachoSelection.js";
-import { readLeb128, type Leb128Read } from "../leb128.js";
+import { readLeb128, type Leb128Encoding, type Leb128Read } from "../leb128.js";
 import { issue } from "./appleDispatchDecodeFacts.js";
 import type { DecodeIssue } from "./appleDispatchDecodeFacts.js";
 import { decodeMachoName, type MachoName } from "./appleMachoNames.js";
@@ -767,19 +768,60 @@ const consumedEnd = (read: Leb128Read): number =>
     ? read.at + (read.failure === "overflow" ? 1 : 0)
     : read.next;
 
-const uleb = (
+const opcodeCursor = (
   bytes: Buffer,
-  cursor: { at: number },
+  range: { readonly offset: number; readonly size: number },
+  stream:
+    | { readonly kind: "bind" }
+    | { readonly kind: "rebase"; readonly budget: { workRemaining: number } },
+) => {
+  const { offset, size } = range;
+  const end = offset + size;
+  if (
+    !Number.isSafeInteger(offset) ||
+    !Number.isSafeInteger(size) ||
+    offset < 0 ||
+    size < 0 ||
+    !Number.isSafeInteger(end) ||
+    end > bytes.length
+  ) {
+    const name = stream.kind === "rebase" ? "Rebase" : "Bind";
+    throw malformedInput("macho", `${name} opcodes exceed the target`);
+  }
+  return { bytes: bytes.subarray(0, end), at: offset, stream };
+};
+
+type OpcodeCursor = ReturnType<typeof opcodeCursor>;
+
+const truncatedFixupField = (
+  field: "bind symbol" | "bind opcode operand" | "rebase opcode operand",
+  offset: number,
   end: number,
-  stream: "bind" | "rebase" = "bind",
-  rebaseWork?: { workRemaining: number },
+) => {
+  const availableBytes = end - offset;
+  const requiredBytes = availableBytes + 1;
+  const reason = field === "bind symbol" ? "Unterminated" : "Truncated";
+  const unit = availableBytes === 1 ? "byte" : "bytes";
+  return truncatedInput(
+    "macho",
+    `${reason} ${field} at file offset 0x${offset.toString(16)} (${availableBytes} ${unit} available, at least ${requiredBytes} required)`,
+    { offset, field, extent: { availableBytes, requiredBytes } },
+  );
+};
+
+const opcodeOperand = (
+  cursor: OpcodeCursor,
+  encoding: Leb128Encoding = MACHO_ULEB,
 ): bigint => {
+  const { bytes, stream } = cursor;
+  const end = bytes.length;
+  const rebaseWork = stream.kind === "rebase" ? stream.budget : undefined;
   const start = cursor.at;
   const bound =
     rebaseWork === undefined
       ? end
       : Math.min(end, start + rebaseWork.workRemaining);
-  const read = readLeb128(bytes, start, bound, MACHO_ULEB);
+  const read = readLeb128(bytes, start, bound, encoding);
   cursor.at = consumedEnd(read);
   if (rebaseWork !== undefined) {
     rebaseWork.workRemaining -= cursor.at - start;
@@ -789,10 +831,15 @@ const uleb = (
         "Legacy rebase parsing exceeded the source-derived work budget",
       );
   }
-  if ("failure" in read)
-    throw read.failure === "truncated"
-      ? truncatedInput("macho", `Truncated ${stream} opcode operand`)
-      : malformedInput("macho", `Oversized ${stream} opcode operand`);
+  if ("failure" in read) {
+    if (read.failure === "truncated")
+      throw truncatedFixupField(
+        `${stream.kind} opcode operand`,
+        start,
+        read.at,
+      );
+    throw malformedInput("macho", `Oversized ${stream.kind} opcode operand`);
+  }
   return read.value;
 };
 
@@ -828,17 +875,8 @@ function* readRebaseStreamSteps(
   index: { bitmap: Uint8Array | null; workRemaining: number },
 ): Generator<void, void, void> {
   const { bytes, segments } = image;
-  const end = range.offset + range.size;
-  if (
-    !Number.isSafeInteger(range.offset) ||
-    !Number.isSafeInteger(range.size) ||
-    range.offset < 0 ||
-    range.size < 0 ||
-    !Number.isSafeInteger(end) ||
-    end > bytes.length
-  )
-    throw malformedInput("macho", "Rebase opcodes exceed the target");
-  const cursor = { at: range.offset };
+  const cursor = opcodeCursor(bytes, range, { kind: "rebase", budget: index });
+  const end = cursor.bytes.length;
   let segmentIndex = -1;
   let segmentOffset = 0n;
   let type = 0;
@@ -897,7 +935,7 @@ function* readRebaseStreamSteps(
         "Legacy rebase parsing exceeded the source-derived work budget",
       );
     index.workRemaining--;
-    const byte = bytes[cursor.at++] ?? 0;
+    const byte = cursor.bytes[cursor.at++] ?? 0;
     const immediate = byte & 0x0f;
     switch (byte & 0xf0) {
       case 0x00:
@@ -915,11 +953,11 @@ function* readRebaseStreamSteps(
         if (segments[immediate] === undefined)
           throw malformedInput("macho", "Rebase segment index is out of range");
         segmentIndex = immediate;
-        segmentOffset = uleb(bytes, cursor, end, "rebase", index);
+        segmentOffset = opcodeOperand(cursor);
         break;
       }
       case 0x30: // REBASE_OPCODE_ADD_ADDR_ULEB
-        advance(uleb(bytes, cursor, end, "rebase", index));
+        advance(opcodeOperand(cursor));
         break;
       case 0x40: // REBASE_OPCODE_ADD_ADDR_IMM_SCALED
         advance(BigInt(immediate) * REBASE_POINTER_SIZE);
@@ -928,18 +966,18 @@ function* readRebaseStreamSteps(
         yield* addRun(BigInt(immediate), 0n);
         break;
       case 0x60: {
-        const count = uleb(bytes, cursor, end, "rebase", index);
+        const count = opcodeOperand(cursor);
         yield* addRun(count, 0n);
         break;
       }
       case 0x70: {
         yield* addRun(1n, 0n);
-        advance(uleb(bytes, cursor, end, "rebase", index));
+        advance(opcodeOperand(cursor));
         break;
       }
       case 0x80: {
-        const count = uleb(bytes, cursor, end, "rebase", index);
-        const skip = uleb(bytes, cursor, end, "rebase", index);
+        const count = opcodeOperand(cursor);
+        const skip = opcodeOperand(cursor);
         yield* addRun(count, skip);
         break;
       }
@@ -1028,6 +1066,24 @@ const resolveLegacyRebase = (
   };
 };
 
+const streamDecodeIssue = (
+  stream: "rebase" | FixupCommands["binds"][number]["stream"],
+  cause: unknown,
+): DecodeIssue => {
+  if (isHostLimitFailure(cause)) throw cause;
+  const code =
+    stream === "rebase"
+      ? "rebase_stream_decode_failed"
+      : "bind_stream_decode_failed";
+  const name =
+    stream === "weak" || stream === "lazy" ? `${stream} bind` : stream;
+  const message = `${name} opcodes: ${errorMessage(cause)}`;
+  const problem = issue("pointer_fixups", code, message);
+  return cause instanceof ParseFailureError
+    ? { ...problem, failure: cause.failure }
+    : problem;
+};
+
 function* parseLegacyRebasesSteps(
   image: FixupImage,
   streams: FixupCommands["rebases"],
@@ -1037,7 +1093,7 @@ function* parseLegacyRebasesSteps(
     bitmap: null,
     workRemaining: workBudget,
   };
-  const failures: string[] = [];
+  const issues: DecodeIssue[] = [];
   let decoded = 0;
   let unreadBytes = 0;
   for (const stream of streams) {
@@ -1045,33 +1101,20 @@ function* parseLegacyRebasesSteps(
       yield* readRebaseStreamSteps(image, stream, index);
       decoded++;
     } catch (cause: unknown) {
-      if (isHostLimitFailure(cause)) throw cause;
-      failures.push(`rebase opcodes: ${errorMessage(cause)}`);
+      issues.push(streamDecodeIssue("rebase", cause));
       unreadBytes += stream.size;
     }
   }
   return {
     membership: index.bitmap,
-    failures,
-    issues: failures.map((message) =>
-      issue("pointer_fixups", "rebase_stream_decode_failed", message),
-    ),
+    failures: issues.map(({ message }) => message),
+    issues,
     examined: streams.length,
     decoded,
     unreadBytes,
-    complete: failures.length === 0,
+    complete: issues.length === 0,
   };
 }
-
-const sleb = (bytes: Buffer, cursor: { at: number }, end: number): bigint => {
-  const read = readLeb128(bytes, cursor.at, end, MACHO_SLEB);
-  cursor.at = consumedEnd(read);
-  if ("failure" in read)
-    throw read.failure === "truncated"
-      ? truncatedInput("macho", "Truncated bind opcode operand")
-      : malformedInput("macho", "Oversized bind opcode operand");
-  return read.value;
-};
 
 interface BindState {
   type: number;
@@ -1086,12 +1129,11 @@ interface BindState {
 
 const setBindRegister = (
   segments: readonly Segment[],
-  bytes: Buffer,
-  cursor: { at: number },
+  cursor: OpcodeCursor,
   state: BindState,
   byte: number,
 ): boolean => {
-  const end = bytes.length;
+  const { bytes } = cursor;
   const immediate = byte & 0x0f;
   switch (byte & 0xf0) {
     case 0x10:
@@ -1100,7 +1142,7 @@ const setBindRegister = (
       return true;
     case 0x20:
       {
-        const ordinal = uleb(bytes, cursor, end);
+        const ordinal = opcodeOperand(cursor);
         if (ordinal > BigInt(Number.MAX_SAFE_INTEGER)) {
           state.ordinal = 0;
           state.ordinalFailure = `Dylib ordinal ${ordinal} exceeds the safe integer range`;
@@ -1116,7 +1158,8 @@ const setBindRegister = (
       return true;
     case 0x40: {
       const stop = bytes.indexOf(0, cursor.at);
-      if (stop < 0) throw truncatedInput("macho", "Unterminated bind symbol");
+      if (stop < 0)
+        throw truncatedFixupField("bind symbol", cursor.at, bytes.length);
       state.symbol = symbolName(bytes.subarray(cursor.at, stop));
       state.weak = (immediate & 0x1) !== 0;
       cursor.at = stop + 1;
@@ -1126,19 +1169,19 @@ const setBindRegister = (
       state.type = immediate;
       return true;
     case 0x60:
-      state.addend = sleb(bytes, cursor, end);
+      state.addend = opcodeOperand(cursor, MACHO_SLEB);
       return true;
     case 0x70: {
       const segment = segments[immediate];
       if (segment === undefined)
         throw malformedInput("macho", "Bind segment index is out of range");
       state.segmentIndex = immediate;
-      state.address = segment.address + uleb(bytes, cursor, end);
+      state.address = segment.address + opcodeOperand(cursor);
       return true;
     }
     case 0x80:
       state.address =
-        (state.address + uleb(bytes, cursor, end)) & 0xffffffffffffffffn;
+        (state.address + opcodeOperand(cursor)) & 0xffffffffffffffffn;
       return true;
     default:
       return false;
@@ -1150,12 +1193,8 @@ function* readBindStreamSteps(
   range: FixupCommands["binds"][number],
   binds: BindRun[],
 ): Generator<void, void, void> {
-  const fileEnd = range.offset + range.size;
-  if (fileEnd > image.bytes.length)
-    throw malformedInput("macho", "Bind opcodes exceed the target");
-  const bytes = image.bytes.subarray(range.offset, fileEnd);
-  const end = bytes.length;
-  const cursor = { at: 0 };
+  const cursor = opcodeCursor(image.bytes, range, { kind: "bind" });
+  const end = cursor.bytes.length;
   const state: BindState = {
     type: range.stream === "lazy" ? 1 : 0,
     ordinal: range.stream === "weak" ? -3 : undefined,
@@ -1262,8 +1301,8 @@ function* readBindStreamSteps(
   let opcodes = 0;
   while (cursor.at < end) {
     if (++opcodes % 4096 === 0) yield;
-    const byte = bytes[cursor.at++] ?? 0;
-    if (setBindRegister(image.segments, bytes, cursor, state, byte)) continue;
+    const byte = cursor.bytes[cursor.at++] ?? 0;
+    if (setBindRegister(image.segments, cursor, state, byte)) continue;
     switch (byte & 0xf0) {
       case 0x00:
         if (range.stream !== "lazy") return;
@@ -1272,7 +1311,7 @@ function* readBindStreamSteps(
         bind(1n, 0n);
         break;
       case 0xa0:
-        bind(1n, uleb(bytes, cursor, end));
+        bind(1n, opcodeOperand(cursor));
         break;
       case 0xb0:
         bind(1n, BigInt(byte & 0x0f) * 8n);
@@ -1283,8 +1322,8 @@ function* readBindStreamSteps(
             "macho",
             "Lazy bind streams do not support repeated bind opcodes",
           );
-        const count = uleb(bytes, cursor, end);
-        const skip = uleb(bytes, cursor, end);
+        const count = opcodeOperand(cursor);
+        const skip = opcodeOperand(cursor);
         bind(count, skip);
         break;
       }
@@ -1386,21 +1425,17 @@ function* parseLegacyBindsSteps(
   streams: FixupCommands["binds"],
 ): Generator<void, BindFacts, void> {
   const runs: BindRun[] = [];
-  const failures: string[] = [];
+  const issues: DecodeIssue[] = [];
   let decoded = 0;
   for (const stream of streams) {
     try {
       yield* readBindStreamSteps(image, stream, runs);
       decoded++;
     } catch (cause: unknown) {
-      if (isHostLimitFailure(cause)) throw cause;
-      failures.push(`${stream.stream} bind opcodes: ${errorMessage(cause)}`);
+      issues.push(streamDecodeIssue(stream.stream, cause));
     }
   }
-  const complete = failures.length === 0;
-  const issues = failures.map((message) =>
-    issue("pointer_fixups", "bind_stream_decode_failed", message),
-  );
+  const complete = issues.length === 0;
   for (const run of runs) {
     const { binding } = run;
     if (binding.kind !== "unsupported") continue;
@@ -1418,11 +1453,10 @@ function* parseLegacyBindsSteps(
         `0x${run.start.toString(16)}`,
       ),
     );
-    failures.push(binding.reason);
   }
   return {
     index: indexBindRuns(runs, image.bytes.length),
-    failures,
+    failures: issues.map(({ message }) => message),
     issues,
     examined: streams.length,
     decoded,

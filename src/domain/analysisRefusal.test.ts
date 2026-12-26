@@ -33,6 +33,7 @@ const budgetError = (
 describe("typed refusals", () => {
   it("preserves launch-derived host capacity through copying, redaction and reattribution", () => {
     const capacity = {
+      representation: "wire" as const,
       effectiveBytes: 333,
       requiredBytes: 135_072,
       derivation: {
@@ -70,6 +71,7 @@ describe("typed refusals", () => {
     expect(projected.details?.refusal).toEqual({
       kind: "host_capacity",
       operation: "desktop_build_capture_start",
+      representation: "wire",
       effective_value: 333,
       required_value: 135_072,
       unit: "bytes",

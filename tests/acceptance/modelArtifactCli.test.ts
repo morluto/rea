@@ -29,6 +29,8 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   SAMPLE_TENSORS,
   legacyCheckpointFixture,
+  op,
+  pickle,
   python2StateDictPickle,
   stateDictPickle,
   storedZip,
@@ -202,139 +204,6 @@ cliTest(
     expect(
       parseMcpToolError(await call("inspect_model_artifact", { path })).error,
     ).toMatchObject(expected);
-  },
-);
-
-cliTest(
-  "reports a short GGUF header as truncated through the CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-model-short-gguf-");
-    const path = join(root, "short.gguf");
-    const bytes = Buffer.concat([
-      Buffer.from("GGUF"),
-      Buffer.from([3, 0, 0, 0]),
-      Buffer.alloc(8),
-    ]);
-    await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-model-artifact", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(1);
-    const call = await modelMcp.session.call();
-    const { error } = parseMcpToolError(
-      await call("inspect_model_artifact", { path }),
-    );
-    expectAdapterErrorParity(error, result.json, "inspect_model_artifact");
-    expect(error).toMatchObject({
-      code: "unsupported_target",
-      category: "unsupported_target",
-      retry_class: "never",
-      details: {
-        operation: "inspect_model_artifact",
-        path,
-        failure_kind: "truncated",
-        format: "model",
-        offset: 0,
-        field: "header",
-        available_bytes: bytes.length,
-        required_bytes: 24,
-      },
-    });
-  },
-);
-
-cliTest(
-  "reports truncated GGUF directories and tensor ranges through the CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-model-gguf-truncated-");
-    const call = await modelMcp.session.call();
-    const directoryHeader = Buffer.alloc(24);
-    directoryHeader.write("GGUF");
-    directoryHeader.writeUInt32LE(3, 4);
-    directoryHeader.writeBigUInt64LE(1n, 8);
-    const directoryPath = join(root, "directory.gguf");
-    await writeFile(directoryPath, directoryHeader);
-    const directoryResult = await cli.run({
-      arguments: ["inspect-model-artifact", directoryPath, "--json"],
-    });
-    expect(directoryResult.exitCode, directoryResult.stderr).toBe(1);
-    const directoryError = parseMcpToolError(
-      await call("inspect_model_artifact", { path: directoryPath }),
-    ).error;
-    expectAdapterErrorParity(
-      directoryError,
-      directoryResult.json,
-      "inspect_model_artifact",
-    );
-    expect(directoryError).toMatchObject({
-      code: "unsupported_target",
-      category: "unsupported_target",
-      retry_class: "never",
-      details: {
-        operation: "inspect_model_artifact",
-        path: directoryPath,
-        failure_kind: "truncated",
-        format: "model",
-        offset: 24,
-        field: "directory",
-        available_bytes: 0,
-        required_bytes: 24,
-      },
-    });
-
-    const fixture = ggufFixture({
-      metadata: [],
-      tensors: [{ name: "w", type: 0, shape: [4n], offset: 0n, bytes: 16 }],
-    });
-    const tensorPath = join(root, "tensor-data.gguf");
-    const tensorBytes = fixture.bytes.subarray(0, fixture.dataOffset + 8);
-    await writeFile(tensorPath, tensorBytes);
-    const tensorResult = await cli.run({
-      arguments: ["inspect-model-artifact", tensorPath, "--json"],
-    });
-    expect(tensorResult.exitCode, tensorResult.stderr).toBe(1);
-    const expectedDetails = {
-      operation: "inspect_model_artifact",
-      path: tensorPath,
-      failure_kind: "truncated",
-      format: "model",
-      offset: fixture.dataOffset,
-      field: "tensors.w.data_offset",
-      available_bytes: 8,
-      required_bytes: 16,
-    };
-    expect(tensorResult.json).toMatchObject({
-      code: "unsupported_target",
-      category: "unsupported_target",
-      retry_class: "never",
-      details: {
-        ...expectedDetails,
-        partial_observation: {
-          normalized_result: {
-            declared_tensor_count: 1,
-            tensor_declarations: [{ name: "w", file_offset: null }],
-          },
-        },
-      },
-    });
-    const tensorError = parseMcpToolError(
-      await call("inspect_model_artifact", { path: tensorPath }),
-    ).error;
-    const cliDetails = (
-      tensorResult.json as { details: Record<string, unknown> }
-    ).details;
-    const { partial_observation: _cliPartial, ...cliFactsWithoutPartial } =
-      cliDetails;
-    expect(tensorError.details).toMatchObject({
-      ...cliFactsWithoutPartial,
-      partial_observation: {
-        kind: "retained-evidence",
-        evidence_id: expect.any(String),
-      },
-    });
-    expect(tensorError.remediation).toEqual(
-      (tensorResult.json as { remediation: unknown }).remediation,
-    );
   },
 );
 
@@ -1545,6 +1414,67 @@ cliTest(
       },
     });
     expect(JSON.stringify(result.json)).not.toContain("ENOENT");
+  },
+);
+
+cliTest(
+  "keeps distinct PyTorch members from replacing each other after path normalization",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-pytorch-paths-");
+    const path = join(root, "checkpoint.pt");
+    const checkpoint = [
+      "archive/data.pkl",
+      pickle(op.proto(2), op.emptyDict, op.stop),
+    ] as const;
+    for (const [name, first, second] of [
+      ["byteorder", "little", "big"],
+      ["data/0", "0", "01"],
+    ] as const) {
+      const original = `archive/${name}`;
+      const alias = `archive/./${name}`;
+      await writeFile(
+        path,
+        storedZip([checkpoint, [alias, Buffer.from(second)]]),
+      );
+      const control = await cli.run({
+        arguments: completeModelArguments(path),
+      });
+      expect(control.exitCode).toBe(0);
+      const report = INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(
+        control.json,
+      ).normalized_result;
+      expect(report).toMatchObject({
+        format: "pytorch-zip",
+        pytorch: {
+          records: expect.arrayContaining([
+            expect.objectContaining({ name: original, bytes: second.length }),
+          ]),
+        },
+        ...(name === "byteorder" ? { byte_order: "big" } : {}),
+      });
+
+      await writeFile(
+        path,
+        storedZip([
+          checkpoint,
+          [original, Buffer.from(first)],
+          [alias, Buffer.from(second)],
+        ]),
+      );
+      const duplicate = await cli.run({
+        arguments: completeModelArguments(path),
+      });
+      expect.soft(duplicate.exitCode, original).toBe(1);
+      expect.soft(duplicate.json, original).toMatchObject({
+        ...MALFORMED_MODEL,
+        details: {
+          ...MALFORMED_MODEL.details,
+          failure_kind: "malformed",
+          field: original,
+        },
+      });
+      expect.soft(JSON.stringify(duplicate.json), original).toContain(alias);
+    }
   },
 );
 

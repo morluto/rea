@@ -98,6 +98,9 @@ make coverage `unknown`. The reader names each problem in a limitation.
 
 - A logo or header CRC mismatch is named. A header CRC mismatch means the
   fields that locate every region may be corrupt.
+- If `header_size` extends past the end of the image, the limitation gives
+  the declared header size and the file size. Members that fit in the
+  image remain available.
 - A header text field (`title`, `game_code` or `maker_code`) with unprintable
   bytes or non-zero bytes after its first NUL is reported with its raw hex
   bytes; the decoded text replaces unprintable bytes with `?` and drops bytes

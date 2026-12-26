@@ -38,7 +38,14 @@ cliTest(
         logical_path: ".",
         format_metadata: {
           kind: "macos-pkg",
-          refusals: [{ code: "truncated-header" }],
+          refusals: [
+            {
+              code: "truncated-header",
+              path: null,
+              offset: 0,
+              extent: { availableBytes: bytes.length, requiredBytes: 28 },
+            },
+          ],
         },
       },
     ]);

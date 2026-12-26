@@ -1,6 +1,7 @@
-import { expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
-const fixture = vi.hoisted(() => ({
+const createFixture = () => ({
+  platform: "linux" as NodeJS.Platform,
   failures: new Map<string, string>(),
   abortErrors: new Set<string>(),
   tasks: new Map<number, readonly string[]>(),
@@ -15,9 +16,6 @@ const fixture = vi.hoisted(() => ({
   psFailure: undefined as string | undefined,
   psOutput: undefined as string | undefined,
   psReads: 0,
-  statWaitPid: undefined as number | undefined,
-  statWaitCount: 0,
-  statWaitResolve: undefined as (() => void) | undefined,
   statReads: new Map<number, number>(),
   statMutations: new Map<
     number,
@@ -36,7 +34,8 @@ const fixture = vi.hoisted(() => ({
   runIdAvailability: undefined as "absent" | "unavailable" | undefined,
   runIdReads: 0,
   runIdReadResolve: undefined as (() => void) | undefined,
-}));
+});
+let fixture: ReturnType<typeof createFixture>;
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const filesystem = await importOriginal<typeof import("node:fs/promises")>();
@@ -51,13 +50,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         fixture.readdirStartedResolve?.();
         await fixture.readdirGate;
       }
-      const code = fixture.failures.get(filename);
-      if (code !== undefined) throw Object.assign(new Error(code), { code });
-      if (fixture.abortErrors.has(filename)) {
-        const error = new Error("unexpected abort-shaped filesystem error");
-        error.name = "AbortError";
-        throw error;
-      }
+      checkRead(filename);
       const taskMatch = /^\/proc\/(\d+)\/task$/u.exec(filename);
       if (taskMatch === null)
         throw new Error(`Unexpected proc fixture directory: ${filename}`);
@@ -73,13 +66,7 @@ vi.mock("../ProcessInspectionFile.js", () => ({
   readProcessInspectionFile: async (filename: string, signal?: AbortSignal) => {
     if (!filename.startsWith("/proc/"))
       throw new Error(`Unexpected inspection fixture path: ${filename}`);
-    const code = fixture.failures.get(filename);
-    if (code !== undefined) throw Object.assign(new Error(code), { code });
-    if (fixture.abortErrors.has(filename)) {
-      const error = new Error("unexpected abort-shaped filesystem error");
-      error.name = "AbortError";
-      throw error;
-    }
+    checkRead(filename);
     if (filename === fixture.holdPath) {
       fixture.holdStartedResolve?.();
       await new Promise<never>((_resolve, reject) => {
@@ -103,8 +90,6 @@ vi.mock("../ProcessInspectionFile.js", () => ({
       const pid = Number(statMatch[1]);
       const reads = (fixture.statReads.get(pid) ?? 0) + 1;
       fixture.statReads.set(pid, reads);
-      if (pid === fixture.statWaitPid && reads >= fixture.statWaitCount)
-        fixture.statWaitResolve?.();
       value = statLine(pid, reads);
     } else {
       const childMatch = /^\/proc\/(\d+)\/task\/(\d+)\/children$/u.exec(
@@ -168,7 +153,15 @@ import { startProcessSampler } from "./ProcessSampling.js";
 import { readLinuxProcessStat } from "./LinuxProcessSampling.js";
 import type { ProcessSample } from "../../domain/process/processCapture.js";
 
-let platform: NodeJS.Platform = "linux";
+const checkRead = (filename: string) => {
+  const code = fixture.failures.get(filename);
+  if (code !== undefined) throw Object.assign(new Error(code), { code });
+  if (fixture.abortErrors.has(filename)) {
+    const error = new Error("unexpected abort-shaped filesystem error");
+    error.name = "AbortError";
+    throw error;
+  }
+};
 
 const processRows = [
   { pid: 100, parent: 1, start: 1100 },
@@ -180,20 +173,18 @@ const processRows = [
 const statLine = (pid: number, read: number): string => {
   const row = processRows.find((candidate) => candidate.pid === pid);
   if (row === undefined) throw new Error(`Unknown fixture pid ${String(pid)}`);
-  const mutation = fixture.statMutations.get(pid);
+  const change = fixture.statMutations.get(pid);
+  const current =
+    change !== undefined && read >= change.read ? change : undefined;
   const fields = [
     "S",
-    String(
-      mutation?.read === read ? (mutation.parent ?? row.parent) : row.parent,
-    ),
-    String(mutation?.read === read ? (mutation.processGroupId ?? 100) : 100),
-    String(mutation?.read === read ? (mutation.sessionId ?? 100) : 100),
+    String(current?.parent ?? row.parent),
+    String(current?.processGroupId ?? 100),
+    String(current?.sessionId ?? 100),
   ];
   while (fields.length < 19) fields.push("0");
-  fields.push(
-    String(mutation?.read === read ? (mutation.start ?? row.start) : row.start),
-  );
-  const reportedPid = mutation?.read === read ? (mutation.pid ?? pid) : pid;
+  fields.push(String(current?.start ?? row.start));
+  const reportedPid = current?.pid ?? pid;
   return `${String(reportedPid)} (fixture-${String(pid)}) ${fields.join(" ")}`;
 };
 
@@ -205,35 +196,15 @@ const psFixture = (commandPrefix = "fixture-command"): string =>
     )
     .join("\n");
 
-const setUpFixture = (): void => {
-  fixture.failures.clear();
-  fixture.abortErrors.clear();
-  fixture.tasks.clear();
-  fixture.children.clear();
-  fixture.holdPath = undefined;
-  fixture.holdStartedResolve = undefined;
-  fixture.abortObservedResolve = undefined;
-  fixture.holdReaddirPath = undefined;
-  fixture.readdirGate = undefined;
-  fixture.readdirStartedResolve = undefined;
-  fixture.readdirCount = 0;
-  fixture.psFailure = undefined;
-  fixture.psOutput = undefined;
-  fixture.psReads = 0;
-  fixture.statWaitPid = undefined;
-  fixture.statWaitCount = 0;
-  fixture.statWaitResolve = undefined;
-  fixture.statReads.clear();
-  fixture.statMutations.clear();
-  fixture.runIdFailure = undefined;
-  fixture.runIdCause = undefined;
-  fixture.runIdAvailability = undefined;
-  fixture.runIdReads = 0;
-  fixture.runIdReadResolve = undefined;
-  for (const pid of [100, 200, 300, 400]) fixture.tasks.set(pid, [String(pid)]);
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  fixture = createFixture();
   fixture.children.set("100:100", "200 400");
   fixture.children.set("200:200", "300");
-};
+});
 
 const start = (
   runId = fixture.runId,
@@ -242,7 +213,7 @@ const start = (
   const samples: ProcessSample[] = [];
   const resourceScope = new ProcessCaptureResourceScope();
   const stop = startProcessSampler({
-    platform,
+    platform: fixture.platform,
     rootPid: 100,
     runId,
     started: 0,
@@ -252,23 +223,16 @@ const start = (
     recordEvent: (_channel, index) => onSample?.(samples[index]!),
   });
   onTestFinished(async () => {
-    await stop();
-    await resourceScope.close();
+    try {
+      await stop();
+    } finally {
+      await resourceScope.close();
+    }
   });
   return { samples, stop };
 };
 
-const waitFor = async (condition: () => boolean): Promise<void> => {
-  const deadline = Date.now() + 3_000;
-  while (!condition()) {
-    if (Date.now() >= deadline)
-      throw new Error("proc fixture condition timed out");
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-};
-
 it("rejects a mismatched stat PID at sampling admission", async () => {
-  setUpFixture();
   fixture.statMutations.set(100, { read: 1, pid: 200 });
   const wrongPid = await readLinuxProcessStat(
     100,
@@ -284,7 +248,6 @@ it("rejects a mismatched stat PID at sampling admission", async () => {
 it.each([0, -1])(
   "does not classify native unavailable relations (%s) as malformed identity",
   async (relation) => {
-    setUpFixture();
     fixture.statMutations.set(100, {
       read: 1,
       processGroupId: relation,
@@ -299,9 +262,12 @@ it.each([0, -1])(
   },
 );
 
-const flushImmediateProcPass = async (): Promise<void> => {
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await Promise.resolve();
+const immediatePass = async (runId = fixture.runId) => {
+  const { samples, stop } = start(runId);
+  await vi.advanceTimersByTimeAsync(0);
+  const result = await stop();
+  expect(fixture.runIdReads).toBe(1);
+  return { samples, result };
 };
 
 const deferred = (): { readonly promise: Promise<void>; resolve(): void } => {
@@ -328,15 +294,14 @@ const expectPartialFailure = async (
   code: string,
   expectedPids: readonly number[],
 ): Promise<void> => {
-  setUpFixture();
   fixture.failures.set(path, code);
   const { samples, stop } = await sampleThrough(expectedPids);
   const result = await stop();
-  expect(samples.map(({ pid }) => pid)).toEqual(
-    expect.arrayContaining([...expectedPids]),
+  expect(samples.map(({ pid }) => pid).sort((a, b) => a - b)).toEqual(
+    expectedPids,
   );
   expect(result.partial).toBe(true);
-  expect(result.coverage.sampling_failures).toBeGreaterThan(0);
+  expect(result.coverage.sampling_failures).toBe(1);
   expect(result.coverage.first_sampling_failure).toMatch(code);
   expect(result.coverage.first_sampling_failure).toContain(path);
 };
@@ -357,46 +322,34 @@ it.each([
 
 it("retains only fully bracketed rows when stop interrupts a held child read", async () => {
   const childReadStarted = deferred();
-  const siblingBracketed = deferred();
-  setUpFixture();
   fixture.holdPath = "/proc/200/cmdline";
   fixture.holdStartedResolve = childReadStarted.resolve;
-  fixture.statWaitPid = 400;
-  fixture.statWaitCount = 2;
-  fixture.statWaitResolve = siblingBracketed.resolve;
   const { samples, stop } = start();
-  await Promise.all([childReadStarted.promise, siblingBracketed.promise]);
-  await Promise.resolve();
-  await Promise.resolve();
+  await childReadStarted.promise;
+  await vi.advanceTimersByTimeAsync(0);
   expect(fixture.statReads.get(400)).toBe(2);
 
   const result = await stop();
-  expect(samples.map(({ pid }) => pid)).toEqual(
-    expect.arrayContaining([100, 400]),
-  );
-  expect(samples.some(({ pid }) => pid === 200 || pid === 300)).toBe(false);
+  expect(samples.map(({ pid }) => pid)).toEqual([100, 400]);
   expect(result.partial).toBe(true);
   expect(result.coverage.sampling_failures).toBe(1);
   expect(result.coverage.first_sampling_failure).toMatch(/interrupted/iu);
 });
 
 it("retains only the stable procfs root if it changes during ps fallback discovery", async () => {
-  setUpFixture();
   fixture.failures.set("/proc/100/task/100/children", "EACCES");
   fixture.statMutations.set(100, { read: 5, start: 9999 });
   fixture.psOutput = psFixture("discovery-only-command");
   const { samples, stop } = await sampleThrough([100]);
   const result = await stop();
   expect(fixture.psReads).toBeGreaterThan(0);
-  expect(fixture.statReads.get(100)).toBe(5);
   expect(samples.map(({ pid }) => pid)).toEqual([100]);
   expect(samples[0]?.command).toBe("fixture-command-100");
   expect(result.partial).toBe(true);
-  expect(result.coverage.sampling_failures).toBeGreaterThan(0);
+  expect(result.coverage.sampling_failures).toBe(1);
 });
 
 it("rejects a ps child edge when procfs reports a different parent", async () => {
-  setUpFixture();
   fixture.failures.set("/proc/100/task/100/children", "EACCES");
   fixture.statMutations.set(200, { read: 1, parent: 201 });
   fixture.psOutput = psFixture("discovery-only-command");
@@ -411,7 +364,6 @@ it("rejects a ps child edge when procfs reports a different parent", async () =>
 });
 
 it("retains children from readable threads while reporting another thread's EIO", async () => {
-  setUpFixture();
   fixture.tasks.set(100, ["100", "101"]);
   fixture.failures.set("/proc/100/task/101/children", "EIO");
   fixture.psOutput = "";
@@ -430,7 +382,6 @@ it("retains children from readable threads while reporting another thread's EIO"
 it.each(["ENOENT", "ESRCH"] as const)(
   "treats %s as an expected process disappearance rather than a sampling failure",
   async (code) => {
-    setUpFixture();
     fixture.failures.set("/proc/200/stat", code);
     const { samples, stop } = await sampleThrough([100, 400]);
     const result = await stop();
@@ -446,22 +397,17 @@ it.each(["ENOENT", "ESRCH"] as const)(
 it.each(["EACCES", "EIO"] as const)(
   "records root run-token inspection failure %s as incomplete sampling",
   async (code) => {
-    setUpFixture();
     fixture.runIdFailure = code;
-    const { samples, stop } = start();
-    await waitFor(() => fixture.runIdReads > 0);
-    await flushImmediateProcPass();
-    const result = await stop();
+    const { samples, result } = await immediatePass();
     expect(samples).toEqual([]);
     expect(result.partial).toBe(true);
-    expect(result.coverage.sampling_failures).toBeGreaterThan(0);
+    expect(result.coverage.sampling_failures).toBe(1);
     expect(result.coverage.first_sampling_failure).toContain(code);
     expect(result.coverage.first_sampling_failure).toContain("100");
   },
 );
 
 it("does not swallow an unrelated filesystem AbortError as sampler cancellation", async () => {
-  setUpFixture();
   fixture.abortErrors.add("/proc/200/stat");
   const { samples, stop } = await sampleThrough([100, 400]);
   const result = await stop();
@@ -469,7 +415,7 @@ it("does not swallow an unrelated filesystem AbortError as sampler cancellation"
     expect.arrayContaining([100, 400]),
   );
   expect(result.partial).toBe(true);
-  expect(result.coverage.sampling_failures).toBeGreaterThan(0);
+  expect(result.coverage.sampling_failures).toBe(1);
   expect(result.coverage.first_sampling_failure).toContain("AbortError");
   expect(result.coverage.first_sampling_failure).toContain("/proc/200/stat");
 });
@@ -477,7 +423,6 @@ it("does not swallow an unrelated filesystem AbortError as sampler cancellation"
 it("does not report sampler shutdown cancellation as a proc-read failure", async () => {
   const readStarted = phaseArrival();
   const published = deferred();
-  setUpFixture();
   fixture.holdPath = "/proc/100/task/100/children";
   fixture.holdStartedResolve = readStarted.arrive;
   const { stop } = start(fixture.runId, published.resolve);
@@ -489,15 +434,12 @@ it("does not report sampler shutdown cancellation as a proc-read failure", async
 });
 
 it("awaits issued proc reads through stop, retaining a late I/O failure but excluding the matching abort", async () => {
-  vi.useFakeTimers();
   const readdirGate = deferred();
   const readdirStarted = deferred();
   const commandStarted = deferred();
   const commandAborted = deferred();
   const releaseReaddir = readdirGate.resolve;
-  let stopSampling: ReturnType<typeof start>["stop"] | undefined;
   try {
-    setUpFixture();
     fixture.holdReaddirPath = "/proc/100/task";
     fixture.readdirGate = readdirGate.promise;
     fixture.readdirStartedResolve = readdirStarted.resolve;
@@ -505,7 +447,6 @@ it("awaits issued proc reads through stop, retaining a late I/O failure but excl
     fixture.holdStartedResolve = commandStarted.resolve;
     fixture.abortObservedResolve = commandAborted.resolve;
     const { stop } = start();
-    stopSampling = stop;
     await Promise.all([readdirStarted.promise, commandStarted.promise]);
 
     await vi.advanceTimersByTimeAsync(150);
@@ -531,13 +472,10 @@ it("awaits issued proc reads through stop, retaining a late I/O failure but excl
     expect(result.coverage.first_sampling_failure).not.toContain("AbortError");
   } finally {
     releaseReaddir();
-    await stopSampling?.();
-    vi.useRealTimers();
   }
 });
 
 it("retains a stable root row when child enumeration and its ps fallback both fail", async () => {
-  setUpFixture();
   fixture.tasks.set(100, ["100", "101"]);
   fixture.failures.set("/proc/100/task/100/children", "EACCES");
   fixture.failures.set("/proc/100/task/101/children", "EIO");
@@ -546,7 +484,7 @@ it("retains a stable root row when child enumeration and its ps fallback both fa
   const result = await stop();
   expect(samples.map(({ pid }) => pid)).toContain(100);
   expect(result.partial).toBe(true);
-  expect(result.coverage.sampling_failures).toBeGreaterThanOrEqual(3);
+  expect(result.coverage.sampling_failures).toBe(3);
   expect(result.coverage.first_sampling_failure).toContain(
     "/proc/100/task/100/children",
   );
@@ -561,12 +499,8 @@ it.each([
 ] as const)(
   "does not attribute a root whose initialized identity changes by $description",
   async ({ mutation }) => {
-    setUpFixture();
     fixture.statMutations.set(100, mutation);
-    const { samples, stop } = start();
-    await waitFor(() => fixture.runIdReads > 0);
-    await flushImmediateProcPass();
-    await stop();
+    const { samples } = await immediatePass();
     expect(samples).toEqual([]);
   },
 );
@@ -574,14 +508,13 @@ it.each([
 it.each([{ processGroupId: 10 }, { sessionId: 10 }])(
   "does not inspect the token before PTY initialization: %o",
   async (mutation) => {
-    setUpFixture();
     fixture.statMutations.set(100, {
       read: 1,
       ...mutation,
     });
     const { samples, stop } = start();
-    await waitFor(() => (fixture.statReads.get(100) ?? 0) > 0);
-    await flushImmediateProcPass();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fixture.statReads.get(100)).toBe(1);
     await stop();
     expect(fixture.runIdReads).toBe(0);
     expect(samples).toEqual([]);
@@ -589,32 +522,20 @@ it.each([{ processGroupId: 10 }, { sessionId: 10 }])(
 );
 
 it("does not attribute a root bearing a different run token", async () => {
-  setUpFixture();
-  const { samples, stop } = start("another-run-token");
-  await waitFor(() => fixture.runIdReads > 0);
-  await flushImmediateProcPass();
-  await stop();
+  const { samples } = await immediatePass("another-run-token");
   expect(samples).toEqual([]);
 });
 
 it("admits a stable Darwin PTY root when ps does not report a session ID", async () => {
-  setUpFixture();
-  platform = "darwin";
+  fixture.platform = "darwin";
   fixture.psOutput = "100 1 100 0 fixture-command\n";
-  try {
-    const { samples, stop } = start();
-    await waitFor(() => samples.some(({ pid }) => pid === 100));
-    await stop();
-    expect(samples[0]).toMatchObject({ pid: 100, session_id: null });
-  } finally {
-    platform = "linux";
-  }
+  const { samples } = await immediatePass();
+  expect(samples[0]).toMatchObject({ pid: 100, session_id: null });
 });
 
 it.each([0, -1])(
   "keeps completed samples without false failures when root relations disappear (%s)",
   async (relation) => {
-    setUpFixture();
     fixture.children.set("100:100", "");
     fixture.statMutations.set(100, {
       read: 5,
@@ -622,8 +543,8 @@ it.each([0, -1])(
       sessionId: relation,
     });
     const { samples, stop } = start();
-    await waitFor(() => (fixture.statReads.get(100) ?? 0) >= 5);
-    await flushImmediateProcPass();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(fixture.statReads.get(100)).toBe(5);
     const result = await stop();
     expect(samples.map(({ pid }) => pid)).toEqual([100]);
     expect(result.coverage).toMatchObject({
@@ -635,7 +556,6 @@ it.each([0, -1])(
 );
 
 it("marks a completed clean pass as neither partial nor interrupted", async () => {
-  setUpFixture();
   const { stop } = await sampleThrough([100, 200, 300, 400]);
   const result = await stop();
   expect(result.partial).toBe(false);
@@ -646,46 +566,36 @@ it("marks a completed clean pass as neither partial nor interrupted", async () =
 it.each(["absent", "unavailable"] as const)(
   "classifies native token availability during Darwin sampler initialization: %s",
   async (availability) => {
-    setUpFixture();
-    platform = "darwin";
+    fixture.platform = "darwin";
     fixture.runIdAvailability = availability;
     fixture.runIdFailure =
       availability === "absent"
         ? "process_not_in_snapshot"
         : "permission_denied";
-    try {
-      const { samples, stop } = start();
-      await waitFor(() => fixture.runIdReads > 0);
-      await flushImmediateProcPass();
-      const result = await stop();
-      expect(samples).toEqual([]);
-      expect(result.partial).toBe(availability !== "absent");
-      if (availability === "absent") {
-        expect(result.coverage.sampling_failures).toBe(0);
-        expect(result.coverage.first_sampling_failure).toBeNull();
-      } else {
-        expect(result.coverage.sampling_failures).toBeGreaterThan(0);
-        expect(result.coverage.first_sampling_failure).toContain(
-          "permission_denied",
-        );
-      }
-    } finally {
-      platform = "linux";
+    const { samples, result } = await immediatePass();
+    expect(samples).toEqual([]);
+    expect(result.partial).toBe(availability !== "absent");
+    if (availability === "absent") {
+      expect(result.coverage.sampling_failures).toBe(0);
+      expect(result.coverage.first_sampling_failure).toBeNull();
+    } else {
+      expect(result.coverage.sampling_failures).toBe(1);
+      expect(result.coverage.first_sampling_failure).toContain(
+        "permission_denied",
+      );
     }
   },
 );
 
 it("adopts the failed run-token descriptor into the actual capture scope before stopping future samples", async () => {
-  setUpFixture();
   const file = await failedInspectionDescriptor();
   const resourceScope = new ProcessCaptureResourceScope();
   fixture.runIdCause = file.failure;
-  vi.useFakeTimers();
   const attempted = new Promise<void>((resolve) => {
     fixture.runIdReadResolve = resolve;
   });
   const stop = startProcessSampler({
-    platform,
+    platform: fixture.platform,
     rootPid: 100,
     runId: fixture.runId,
     resourceScope,
@@ -695,11 +605,13 @@ it("adopts the failed run-token descriptor into the actual capture scope before 
   });
   onTestFinished(async () => {
     file.allow();
-    await resourceScope.close();
-    await stop().catch((cause: unknown) => {
-      if (!(cause instanceof ProcessCaptureInspectionFailure)) throw cause;
-    });
-    vi.useRealTimers();
+    try {
+      await stop().catch((cause: unknown) => {
+        if (!(cause instanceof ProcessCaptureInspectionFailure)) throw cause;
+      });
+    } finally {
+      await resourceScope.close();
+    }
   });
   await attempted;
   await vi.advanceTimersByTimeAsync(200);

@@ -4,6 +4,7 @@ import { featureTraceViewRequestSchema } from "../../domain/analysisView/feature
 import { z } from "zod";
 import { recordedBrowserOriginSchema } from "../../domain/browserObservation.js";
 import { endpointComparisonViewRequestSchema } from "../../domain/analysisView/endpointComparisonView.js";
+import { webNetworkProjectionBytesSchema } from "../../domain/analysisView/webNetworkProjectionBudget.js";
 
 import { evidenceInputSchema } from "../../domain/evidenceReference.js";
 import { compareJavaScriptExportShapesInputSchema } from "../../domain/javascript/javascriptExportShapeComparisonSchemas.js";
@@ -55,6 +56,7 @@ export const compareStaticObservedEndpointsFactsSchema = z.strictObject({
     .describe(
       "Caller-declared canonical HTTP(S) origin for root-relative static targets; omit to keep their origin unknown. This never contacts the origin.",
     ),
+  max_projection_bytes: webNetworkProjectionBytesSchema,
 });
 export const compareStaticObservedEndpointsRequestSchema =
   compareStaticObservedEndpointsFactsSchema.extend({

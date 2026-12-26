@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { functionBodySchema } from "./functionBody.js";
+import { nativeByteReadSchema } from "./nativeByteRead.js";
 import { nativeInventoryRowsSchemas } from "./nativeInventory.js";
 import { containingProcedureResolutionSchema } from "./nativeObservation.js";
+import { procedureReferencesSchema } from "./procedureReferences.js";
 
 export interface NativeOperationFactContract<Operation extends string, Fact> {
   readonly operation: Operation;
@@ -59,4 +61,14 @@ export const resolveContainingProcedureFact = factContract(
   "resolve_containing_procedure",
   "containing-procedure resolution",
   containingProcedureResolutionSchema,
+);
+export const procedureReferencesFact = factContract(
+  "procedure_references",
+  "procedure reference result",
+  procedureReferencesSchema,
+);
+export const readBytesFact = factContract(
+  "read_bytes",
+  "byte read",
+  nativeByteReadSchema,
 );
