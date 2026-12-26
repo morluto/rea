@@ -89,7 +89,10 @@ export class BethesdaArchiveArtifactReader extends PositionalArtifactReader<
     }
     admitRepeatedStoredRanges(
       layout.entries,
-      (entry) => (entry.unavailable === undefined ? entry.size : null),
+      (entry) =>
+        entry.unavailable === undefined
+          ? Math.max(entry.size, entry.storedSize)
+          : null,
       initial.size,
       this.expandedBytes,
     );

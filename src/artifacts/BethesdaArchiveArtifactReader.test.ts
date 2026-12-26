@@ -20,6 +20,13 @@ const FILES = [
   { path: "a\\packed.bin", content: LARGE, compressed: true },
 ];
 
+const emptyZlibStream = (blocks: number): Buffer =>
+  Buffer.concat([
+    Buffer.from([0x78, 0x9c]),
+    Buffer.alloc(blocks * 5, Buffer.from([0, 0, 0, 0xff, 0xff])),
+    Buffer.from([1, 0, 0, 0xff, 0xff, 0, 0, 0, 1]),
+  ]);
+
 const readerFor = async (bytes: Buffer, expandedBytes?: number) =>
   new BethesdaArchiveArtifactReader(
     await createTestTempFile("rea-bethesda-", "data.bsa", bytes),
@@ -114,6 +121,27 @@ describe("Bethesda archive reader", () => {
     const bytes = ba2Fixture(FILES);
     await expect(
       readArtifactEntries(await readerFor(bytes, LARGE.length)),
+    ).rejects.toMatchObject({ reason: "limit" });
+  });
+
+  it("charges stored bytes that members share but that decode to nothing", async () => {
+    const stream = emptyZlibStream(500);
+    const bytes = ba2Fixture(
+      Array.from({ length: 50 }, (_, index) => ({
+        path: `empty${String(index)}.bin`,
+        content: Buffer.alloc(0),
+        compressed: true,
+        packed: index === 0 ? stream : Buffer.alloc(0),
+      })),
+    );
+    for (let record = 0; record < 50; record++) {
+      bytes.copy(bytes, 24 + record * 36 + 16, 24 + 16, 24 + 28);
+    }
+    const budget = stream.length * 50;
+    const result = await readArtifactEntries(await readerFor(bytes, budget));
+    expect(result.entries).toHaveLength(50);
+    await expect(
+      readArtifactEntries(await readerFor(bytes, budget - 1)),
     ).rejects.toMatchObject({ reason: "limit" });
   });
 });

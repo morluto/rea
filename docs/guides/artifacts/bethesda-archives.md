@@ -68,5 +68,6 @@ Name hashes are reported, not checked against the names.
 ## Limits
 
 One archive can declare up to 524,288 files, and its tables can use up to 64 MiB.
-This release has no runtime override for them. Decompressed member bytes share
-`artifact_limits.expanded_bytes`.
+This release has no runtime override for them. Every readable member counts toward
+`artifact_limits.expanded_bytes` with its stored or decompressed size, whichever
+is larger, even when members share the same stored bytes.
