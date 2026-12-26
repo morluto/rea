@@ -403,6 +403,7 @@ it.each([
       header: { off_dt_strings: offset, size_dt_strings: 0 },
       nodes: [{ path: "/" }],
       reservations: [],
+      coverage: { status: "complete" },
     });
   },
 );
@@ -674,6 +675,7 @@ it("discloses unexamined trailing bytes beyond the declared totalsize", () => {
   const report = devicetreeSchema.parse(parse(padded));
   expect(report.coverage.status).toBe("partial");
   expect(report.coverage.trailing_bytes).toBe(4096);
+  expect(report.limitations).toHaveLength(CAPABILITY_NOTES + 1);
   expect(report.coverage.examined_nodes).toBe(
     devicetreeSchema.parse(parse(base)).coverage.examined_nodes,
   );
@@ -693,4 +695,72 @@ it("keeps complete coverage when the artifact ends at the declared totalsize", (
   );
   expect(report.coverage.status).toBe("complete");
   expect(report.coverage.trailing_bytes).toBeUndefined();
+});
+
+const spacedDevicetree = (
+  version: number,
+  fill: Partial<Record<"reservations" | "structure" | "strings", string>>,
+): Buffer => {
+  const base = devicetreeFixture(undefined, version);
+  const structure = base.readUInt32BE(8);
+  const strings = base.readUInt32BE(12);
+  const slack = (text = "") => {
+    const bytes = Buffer.alloc(16);
+    bytes.write(text, 5);
+    return bytes;
+  };
+  const spaced = Buffer.concat([
+    base.subarray(0, structure),
+    slack(fill.reservations),
+    base.subarray(structure, strings),
+    slack(fill.structure),
+    base.subarray(strings),
+    slack(fill.strings),
+  ]);
+  spaced.writeUInt32BE(spaced.length, 4);
+  spaced.writeUInt32BE(structure + 16, 8);
+  spaced.writeUInt32BE(strings + 32, 12);
+  return spaced;
+};
+
+it.each([16, 17])(
+  "accounts for v%i bytes inside totalsize that no block holds",
+  (version) => {
+    const zeroed = devicetreeSchema.parse(parse(spacedDevicetree(version, {})));
+    expect(zeroed.coverage.status).toBe("complete");
+    expect(zeroed.limitations).toHaveLength(CAPABILITY_NOTES);
+
+    const { off_dt_struct, off_dt_strings, totalsize } = zeroed.header;
+    for (const [fill, count, first] of [
+      [{ reservations: "HIDE" }, "4 nonzero bytes", off_dt_struct - 11],
+      [{ structure: "HIDE" }, "4 nonzero bytes", off_dt_strings - 11],
+      [{ strings: "H" }, "1 nonzero byte", totalsize - 11],
+      [
+        { reservations: "A", structure: "B", strings: "C" },
+        "3 nonzero bytes",
+        off_dt_struct - 11,
+      ],
+    ] as const) {
+      const report = devicetreeSchema.parse(
+        parse(spacedDevicetree(version, fill)),
+      );
+      expect(report.nodes).toEqual(zeroed.nodes);
+      expect(report.coverage.status).toBe("partial");
+      expect(report.limitations).toHaveLength(CAPABILITY_NOTES + 1);
+      expect(report.limitations[0]).toMatch(
+        new RegExp(
+          `^${count} inside the FDT totalsize belongs? to no FDT block .* The first is at file offset ${String(first)}\\.$`,
+          "u",
+        ),
+      );
+    }
+  },
+);
+
+it("reports a nonzero byte between the v16 header and its reservation block", () => {
+  const bytes = devicetreeFixture(undefined, 16);
+  bytes[39] = 1;
+  const report = devicetreeSchema.parse(parse(bytes));
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations[0]).toContain("The first is at file offset 39.");
 });

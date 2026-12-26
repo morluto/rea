@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { ZodError } from "zod";
 
 import { FirmwareAnalysisService } from "./FirmwareAnalysisService.js";
@@ -88,12 +88,11 @@ it.each([
 ])(
   "rejects malformed firmware inputs with caller-relative issues: $issue",
   async ({ input, issue }) => {
-    const execute = vi.fn<FirmwareAnalysisService["provider"]["execute"]>();
-    const result = await new FirmwareAnalysisService({ execute }).execute(
-      "extract_firmware",
-      { output_directory: "/output", ...input },
-    );
-    expect(execute).not.toHaveBeenCalled();
+    const result = await new FirmwareAnalysisService({
+      execute: () => {
+        throw new Error("Invalid firmware input reached provider");
+      },
+    }).execute("extract_firmware", { output_directory: "/output", ...input });
     expect(result).toMatchObject({
       ok: false,
       error: {
@@ -127,10 +126,16 @@ it.each(["inspect_firmware_regions", "extract_firmware"] as const)(
       relationshipCoverage: coverage,
     };
     const control = await new FirmwareAnalysisService({
-      execute: async () => ok(observation),
+      execute: async (request) => {
+        expect(request).toMatchObject({ operation, input });
+        expect(request.input).not.toHaveProperty("analysis_timeout_ms");
+        return ok(observation);
+      },
     }).execute(operation, input);
     if (!control.ok) throw control.error;
+    expect(control.value.parameters).not.toHaveProperty("analysis_timeout_ms");
     expect(control.value).toMatchObject({
+      normalized_result: { analysis_timeout_ms: 120_000 },
       raw_result: { source: "controlled producer" },
       analysis_profile: profile,
       relationship_coverage: coverage,
@@ -172,37 +177,20 @@ for (const operation of [
 ] as const) {
   it(`preserves a selected ${operation} analysis budget independently of publication`, async () => {
     const { input, execution } = fixture(operation, 1234);
-    const service = new FirmwareAnalysisService({
+    const selected = { ...input, analysis_timeout_ms: 1234 };
+    const result = await new FirmwareAnalysisService({
       execute: async (request) => {
-        expect(request.input).toMatchObject({ analysis_timeout_ms: 1234 });
+        expect(request).toMatchObject({ operation, input: selected });
         if (request.operation === "extract_firmware")
           expect(request.input.publication_timeout_ms).toBe(120_000);
         return ok(execution);
       },
-    });
-    const result = await service.execute(operation, {
-      ...input,
-      analysis_timeout_ms: 1234,
-    });
+    }).execute(operation, { ...selected });
     if (!result.ok) throw result.error;
-    expect(result.value.normalized_result).toMatchObject({
-      analysis_timeout_ms: 1234,
+    expect(result.value).toMatchObject({
+      normalized_result: { analysis_timeout_ms: 1234 },
+      parameters: selected,
     });
-    expect(result.value.parameters).toMatchObject({
-      analysis_timeout_ms: 1234,
-    });
-  });
-
-  it(`retains the known ${operation} default without inventing an explicit input`, async () => {
-    const { input, execution } = fixture(operation);
-    const result = await new FirmwareAnalysisService({
-      execute: async () => ok(execution),
-    }).execute(operation, input);
-    if (!result.ok) throw result.error;
-    expect(result.value.normalized_result).toMatchObject({
-      analysis_timeout_ms: 120_000,
-    });
-    expect(result.value.parameters).not.toHaveProperty("analysis_timeout_ms");
   });
 
   it.each([
@@ -214,6 +202,10 @@ for (const operation of [
     `rejects missing or changed fresh ${operation} settings: %j`,
     async ({ selected, reported }) => {
       const { input, execution } = fixture(operation, reported);
+      if (reported === null && selected === undefined)
+        expect(
+          firmwareResultSchemas[operation].safeParse(execution.result).success,
+        ).toBe(false);
       const result = await new FirmwareAnalysisService({
         execute: async () => ok(execution),
       }).execute(operation, {
@@ -226,11 +218,4 @@ for (const operation of [
       });
     },
   );
-
-  it(`refuses a ${operation} result without its analysis budget`, () => {
-    const { execution } = fixture(operation, null);
-    expect(
-      firmwareResultSchemas[operation].safeParse(execution.result).success,
-    ).toBe(false);
-  });
 }

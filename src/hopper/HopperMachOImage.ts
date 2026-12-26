@@ -375,10 +375,6 @@ const inspectHopperMachOImage = async (
     );
   const rangeError = validateFatSlice(selected, size, tableEnd);
   if (rangeError !== null) return invalid(rangeError);
-  if (selected.reserved !== null && selected.reserved !== 0)
-    return invalid(
-      `FAT64 architecture ${selected.index} has a nonzero reserved field`,
-    );
   if (selected.size < 12)
     return invalid(
       `FAT architecture ${selected.index} has a truncated Mach-O header`,

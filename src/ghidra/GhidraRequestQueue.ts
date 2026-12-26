@@ -39,17 +39,11 @@ interface QueuedRequest {
 }
 
 export class GhidraRequestQueue {
-  readonly #queue = new SerialBridgeRequests<QueuedRequest>((entry) =>
-    this.#start(entry),
+  readonly #queue = new SerialBridgeRequests<QueuedRequest>(
+    (entry) => this.#start(entry),
+    (entry) =>
+      entry.options.signal?.aborted === true ? "cancelled" : "waiting",
   );
-  #admitted:
-    | {
-        readonly requestId: number;
-        readonly operation: string;
-        readonly startedAt: number;
-        readonly signal: AbortSignal | undefined;
-      }
-    | undefined;
   #closedFailure: GhidraSessionError | undefined;
 
   constructor(
@@ -76,25 +70,18 @@ export class GhidraRequestQueue {
         resolve,
         abortListener: undefined,
       };
-      const { signal } = options;
-      if (signal !== undefined)
-        entry.abortListener = addAbortListener(signal, () =>
-          this.#rejectQueued(entry, err(this.#cancelled(signal))),
-        );
-      this.#queue.enqueue(entry);
+      this.#queue.enqueue(entry, () => {
+        const { signal } = options;
+        if (signal !== undefined)
+          entry.abortListener = addAbortListener(signal, () =>
+            this.#rejectQueued(entry, err(this.#cancelled(signal))),
+          );
+      });
     });
   }
 
   activity(): BridgeRequestActivity | null {
-    if (this.#admitted === undefined) return null;
-    const { requestId, operation, startedAt, signal } = this.#admitted;
-    return {
-      requestId,
-      operation,
-      elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
-      callerState: signal?.aborted === true ? "cancelled" : "waiting",
-      queuedRequests: this.#queue.waiting.length,
-    };
+    return this.#queue.activity();
   }
 
   failQueued(failure: GhidraSessionError): void {
@@ -192,12 +179,7 @@ export class GhidraRequestQueue {
                 interrupt: interruption.interrupt.signal,
               }),
           onAdmitted: (requestId) => {
-            this.#admitted = {
-              requestId,
-              operation: entry.method,
-              startedAt: performance.now(),
-              signal,
-            };
+            this.#queue.admit(entry, requestId);
             entry.options.onAdmitted?.(requestId);
           },
         });
@@ -245,7 +227,7 @@ export class GhidraRequestQueue {
           : primary.withCleanupFailure(cleanup.value.error),
       );
     } finally {
-      this.#admitted = undefined;
+      this.#queue.endActivity(entry);
       clearTimeout(grace);
       listener?.[Symbol.dispose]();
     }

@@ -6,13 +6,14 @@ import type { FileHandle } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
-import { artifactExpansionBudgetBytes } from "../../domain/artifactExpansionBudget.js";
 import { Budget } from "../../domain/budget.js";
 import type { TarMetadata } from "../../domain/formatMetadata/packageAndGameMetadata.js";
 import type { ArtifactFormatMetadata } from "../../domain/artifactFormatMetadata.js";
 import { hasGzipMagic } from "../../domain/tarFormat.js";
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
 import {
+  chargeArtifactExpansion,
+  createArtifactExpansionBudget,
   ArtifactFileSource,
   ArtifactReaderFailure,
   ArtifactResourceScope,
@@ -27,7 +28,6 @@ import {
 } from "../../resources/index.js";
 import { ArtifactPreparation } from "../ArtifactPreparation.js";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
-import { chargeStreamedExpansion } from "../artifactExpansionAdmission.js";
 import { OwnedAsyncArtifactStreams } from "../OwnedAsyncArtifactStreams.js";
 import {
   GzipTarStream,
@@ -177,7 +177,12 @@ export class TarArtifactReader implements ArtifactReader {
   }
 
   #charge = (bytes: number): void => {
-    const refusal = chargeStreamedExpansion(this.#inflation, bytes);
+    const refusal = chargeArtifactExpansion(
+      this.#inflation,
+      bytes,
+      "memory",
+      "lower-bound",
+    );
     if (refusal !== undefined) throw refusal;
   };
 
@@ -193,8 +198,9 @@ export class TarArtifactReader implements ArtifactReader {
     );
     const compression = hasGzipMagic(magic) ? "gzip" : "none";
     this.#compression = compression;
-    this.#inflation = new Budget(
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size),
+    this.#inflation = createArtifactExpansionBudget(
+      initial.size,
+      this.#expandedBytes,
     );
     const stream: TarByteStream =
       compression === "gzip"
@@ -253,7 +259,8 @@ export class TarArtifactReader implements ArtifactReader {
     const complete =
       walk.endState === "end-marker" &&
       walk.firstNonzeroPadding === undefined &&
-      walk.trailingNonZeroBytes === 0;
+      walk.trailingNonZeroBytes === 0 &&
+      walk.unreportedDumpLists === 0;
     this.#prepared = {
       entries,
       omissions: walk.omissions,

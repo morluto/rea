@@ -97,6 +97,9 @@ operation `describe_desktop_application_task` and predicate type
   role `document`, or of the app's own state files when no document changed,
   excluding locks the export leaves out of the seed. App state files ending
   in `.log` remain eligible for checks.
+  When a file remains after an edit and all its suggested checks would
+  pass if it were missing, the draft adds `file_present`. For example,
+  removing a line from a list requires keeping the list itself.
   A text file gains `lines_present` for its new lines and `lines_absent` for
   lines it lost (when either is at most ten), and `line_count` for each line
   holding a letter whose count changed; a new line holding an XML attribute
@@ -335,8 +338,10 @@ operation `describe_desktop_application_task` and predicate type
     for an element in mixed content, or for noise.
   - A decimal written as text, such as `146.83`, is suggested as a number
     with `tolerance: 0.001`, unless the seed's value, read as the evaluator
-    reads a number (`10` and `1e1` included), is that close too. A
-    `value_equals` that would pass on the seed's value is not suggested.
+    reads a number (`10` and `1e1` included), is that close too. The draft
+    keeps the original text when floating-point spacing may exceed the
+    tolerance, so `100000000000000.01` stays distinct from `100000000000000.02`.
+    A `value_equals` that would pass on the seed's value is not suggested.
   - An element placed by its own position, holding numeric `x` and `y` as a
     like sibling does, as Xournal++ places each `<text>` note on a layer, is
     an item of its own, never a run of the others' text: one added whole

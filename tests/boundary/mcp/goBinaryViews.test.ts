@@ -6,6 +6,8 @@ import {
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import type { Client } from "@modelcontextprotocol/client";
 import {
   createEvidence,
@@ -396,62 +398,58 @@ mcpTest(
     const root = await createTestTempDirectory("rea-go-absent-view-");
     const path = join(root, "application");
     await writeFile(path, createGoBinaryFixture({ omitBuildInfo: true }).bytes);
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider");
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("No deep provider");
+      }),
+    );
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const reply = await client.callTool({
+      name: "inspect_go_binary",
+      arguments: { path, detail: "summary" },
     });
-    try {
-      const client = await mcp.connect(
-        createServer({ kind: "session", session }),
-      );
-      const reply = await client.callTool({
-        name: "inspect_go_binary",
-        arguments: { path, detail: "summary" },
-      });
-      const summary = evidenceResult(reply, goBinarySummaryViewResultSchema);
-      const expectedSourceCoverage = {
-        build_info_available: false,
-        module_parse_complete: null,
-        runtime_dependencies: "unknown",
-      };
-      expect(summary).toMatchObject({
-        summary: { build_info: null },
-        source_coverage: expectedSourceCoverage,
-      });
-      const source = {
-        kind: "retained-evidence",
-        evidence_id: summary.parent_evidence_id,
-      };
-      const empty = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: {
-          source,
-          view: { kind: "go", collection: "dependencies", offset: 3, limit: 1 },
-        },
-      });
-      expect(empty.isError, JSON.stringify(empty)).not.toBe(true);
-      const page = goPage(parseEvidence(empty.structuredContent));
-      expect(page).toMatchObject({
-        page: { collection: "dependencies", rows: [] },
-        coverage: {
-          status: "unavailable",
-          examined: 0,
-          total: null,
-          next_offset: null,
-          exhausted: false,
-        },
-        source_coverage: expectedSourceCoverage,
-      });
-      expect(page.unknowns.join(" ")).toContain("remain unknown");
-      const incompatible = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: { source, view: { kind: "native", facet: "procedure" } },
-      });
-      expect(parseMcpToolError(incompatible).error.code).toBe(
-        "invalid_request",
-      );
-    } finally {
-      await session.close();
-    }
+    const summary = evidenceResult(reply, goBinarySummaryViewResultSchema);
+    const expectedSourceCoverage = {
+      build_info_available: false,
+      module_parse_complete: null,
+      runtime_dependencies: "unknown",
+    };
+    expect(summary).toMatchObject({
+      summary: { build_info: null },
+      source_coverage: expectedSourceCoverage,
+    });
+    const source = {
+      kind: "retained-evidence",
+      evidence_id: summary.parent_evidence_id,
+    };
+    const empty = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source,
+        view: { kind: "go", collection: "dependencies", offset: 3, limit: 1 },
+      },
+    });
+    expect(empty.isError, JSON.stringify(empty)).not.toBe(true);
+    const page = goPage(parseEvidence(empty.structuredContent));
+    expect(page).toMatchObject({
+      page: { collection: "dependencies", rows: [] },
+      coverage: {
+        status: "unavailable",
+        examined: 0,
+        total: null,
+        next_offset: null,
+        exhausted: false,
+      },
+      source_coverage: expectedSourceCoverage,
+    });
+    expect(page.unknowns.join(" ")).toContain("remain unknown");
+    const incompatible = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { source, view: { kind: "native", facet: "procedure" } },
+    });
+    expect(parseMcpToolError(incompatible).error.code).toBe("invalid_request");
   },
 );
 

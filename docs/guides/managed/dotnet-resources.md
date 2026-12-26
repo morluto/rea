@@ -131,6 +131,9 @@ coverage limitations, as are names that are not well-formed UTF-16 and values
 that overrun their data. Coverage is then unknown. Bytes in the data section
 outside every resource value encoding also leave coverage unknown, with their
 count and first offset reported when every name and value could be checked.
+Bytes in the name section that belong to no listed name do the same when every
+name record is well formed and points into the data section. A resource removed
+from the hash table can leave its name there.
 Malformed rows and reader-budget failures retain their own limitations.
 ResourceReader may still read the values;
 REA treats those extra bytes as unexplained. Header alignment is unchanged,

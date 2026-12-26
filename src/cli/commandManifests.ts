@@ -132,14 +132,17 @@ const commandBody = (cli: string, { name, definition }: CliCommandEntry) => {
   }
   if (definition.options !== undefined) {
     const json = commandInputJsonSchema(definition.options);
+    const required = new Set(json.required ?? []);
     const rows = Object.entries(shape(definition.options)).map(
       ([key, field]) => {
         const property = json.properties?.[key];
         const fallback =
           property?.default === undefined ? "" : tableDefault(property.default);
-        const text = field.description ?? "";
-        const description =
-          property?.deprecated === true ? `**Deprecated.** ${text}` : text;
+        let description = field.description ?? "";
+        if (required.has(key))
+          description = `**Required.** ${description}`.trimEnd();
+        if (property?.deprecated === true)
+          description = `**Deprecated.** ${description}`;
         return `| \`--${optionFlagName(key)}\` | \`${tableType(property)}\` | ${fallback === "" ? "" : `\`${fallback}\``} | ${description} |`;
       },
     );

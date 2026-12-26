@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { digestSchema } from "../digests.js";
-import { offset, uint32 } from "./primitives.js";
+import { offset, truncatedExtent, uint32 } from "./primitives.js";
 
 const macosPkgChecksumSchema = z.strictObject({
   algorithm: z.string(),
@@ -24,6 +24,8 @@ const macosPkgRefusalSchema = z.strictObject({
   ]),
   message: z.string(),
   path: z.string().nullable(),
+  offset: offset.exactOptional(),
+  extent: truncatedExtent.exactOptional(),
 });
 
 const macosPkgCpioMemberSchema = z.strictObject({

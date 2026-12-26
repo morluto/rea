@@ -750,16 +750,34 @@ it("distinguishes a real output file named $input from the selected original", a
   await expectProviderLaunchCleanup(fixture.launches);
 });
 
-it.each(["hash", "malformed", "budget", "missing-file"])(
+const unreadable = (details: object) => ({
+  code: "unreadable_output",
+  details,
+});
+it.each([
+  ["hash", unreadable({ reason: expect.stringContaining("disagree") })],
+  ["malformed", unreadable({ diagnostics: { report_state: "invalid_json" } })],
+  [
+    "budget",
+    {
+      code: "resource_constraint",
+      details: {
+        limit: { parameter: "max_output_bytes", effective_value: 1000 },
+      },
+    },
+  ],
+  ["missing-file", unreadable({ reason: expect.stringContaining("absent") })],
+])(
   "rejects invalid or over-budget extraction and rolls back output: %s",
-  async (mode) => {
+  async (mode, failure) => {
     const fixture = await firmwareFixture(mode);
     const result = await fixture.service.execute("extract_firmware", {
       path: fixture.path,
       output_directory: fixture.output,
       ...(mode === "budget" ? { max_output_bytes: 1000 } : {}),
     });
-    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Expected extraction refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject(failure);
     await expect(access(fixture.output)).rejects.toMatchObject({
       code: "ENOENT",
     });

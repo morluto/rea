@@ -117,6 +117,11 @@ export const validateInstructionSearch = (
     });
 };
 
+export const skippedMemoryBlockSchema = z.strictObject({
+  segment: z.string(),
+  reason: z.enum(["not_loaded", "overlay", "uninitialized"]),
+});
+
 const scopeRange = z.strictObject({ start: z.string(), end: z.string() });
 
 export const instructionSearchResultSchema = z
@@ -167,12 +172,7 @@ export const instructionSearchResultSchema = z
         .array(scopeRange)
         .describe("Inclusive address ranges selected by the scope."),
       skipped: z
-        .array(
-          z.strictObject({
-            segment: z.string(),
-            reason: z.enum(["not_loaded", "overlay", "uninitialized"]),
-          }),
-        )
+        .array(skippedMemoryBlockSchema)
         .describe(
           "Memory blocks a program-scope search excluded; select a range to search a loaded overlay.",
         ),
