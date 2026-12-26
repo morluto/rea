@@ -1,5 +1,6 @@
 import { createIntelHexProgramReader } from "../domain/firmware/intelHexProgramReader.js";
 import { HEX_RECORD_MAX_FILE_BYTES } from "../domain/firmware/hexRecords.js";
+import { regionFileSizeLimit } from "../domain/firmware/regionDecoder.js";
 import { intelHexReadError } from "./intelHexRefusal.js";
 import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { probeUefiFlashImage } from "../uefi/UefiFormatProbe.js";
@@ -59,6 +60,7 @@ import {
 import { hashStableRegularFileDescriptor } from "../filesystem/StableFileHash.js";
 import {
   AnalysisArtifactChangedError,
+  AnalysisResourceConstraintError,
   AnalysisCancelledError,
   cancelledBy,
   carriedReason,
@@ -164,7 +166,10 @@ export const parseBinaryTarget = async (
 ): Promise<
   Result<
     BinaryTarget,
-    BinaryTargetError | AnalysisCancelledError | AnalysisArtifactChangedError
+    | BinaryTargetError
+    | AnalysisCancelledError
+    | AnalysisArtifactChangedError
+    | AnalysisResourceConstraintError
   >
 > => {
   const { signal } = options;
@@ -315,7 +320,10 @@ export const parseBinaryTarget = async (
 
 type TargetResolution = Result<
   BinaryTarget,
-  BinaryTargetError | AnalysisCancelledError | AnalysisArtifactChangedError
+  | BinaryTargetError
+  | AnalysisCancelledError
+  | AnalysisArtifactChangedError
+  | AnalysisResourceConstraintError
 >;
 
 const readOpenedBinaryTarget = async (
@@ -444,13 +452,13 @@ const readOpenedBinaryTarget = async (
           field: selection.error.field,
         }),
       );
-    if (metadata.size > HEX_RECORD_MAX_FILE_BYTES)
+    const oversized = regionFileSizeLimit(
+      metadata.size,
+      HEX_RECORD_MAX_FILE_BYTES,
+    );
+    if (oversized?.ok === false)
       return err(
-        new BinaryTargetError(
-          path,
-          `Intel HEX input exceeds the ${String(HEX_RECORD_MAX_FILE_BYTES)}-byte reader limit`,
-          { constraint: "file_format_rejected" },
-        ),
+        intelHexReadError(path, { kind: "decode", cause: oversized.error }),
       );
     const reader = createIntelHexProgramReader(metadata.size, selection.value);
     const file = await identity(reader.write);

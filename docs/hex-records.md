@@ -259,7 +259,7 @@ outside ARM M-profile images remains open in
 Use the original inventory for addresses, checksums, line spans and extraction.
 For a Cortex-M question that spans regions, `inspect_artifact` can suggest an
 optional `open_binary` selection for Ghidra on Linux or macOS. The hint
-requires complete inventory coverage through Intel EOF, 2 to 1024 decoded
+requires complete inventory coverage through Intel EOF, at least two decoded
 regions, a region with room for an aligned vector prefix, and inventory facts
 that rule out extended-segment data addressing. A type `03` start declaration
 alone does not change data addresses. The hint also covers files whose only

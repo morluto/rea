@@ -1,12 +1,21 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { binaryTargetSummary } from "../../../src/application/binary/BinaryTargetSummary.js";
+import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import type { BinaryTarget } from "../../../src/domain/binaryTargetTypes.js";
-import { createHexRecordDecoder } from "../../../src/domain/firmware/hexRecords.js";
-import { intelHexRecord } from "../../../src/domain/firmware/hexRecords.fixture.js";
+import {
+  createHexRecordDecoder,
+  HEX_RECORD_MAX_FILE_BYTES,
+  HEX_RECORD_MAX_RUNS,
+} from "../../../src/domain/firmware/hexRecords.js";
+import {
+  intelHexInterleavedRuns,
+  intelHexRecord,
+} from "../../../src/domain/firmware/hexRecords.fixture.js";
 import { planIntelHexProgram } from "../../../src/domain/firmware/intelHexProgram.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { expectResultValue } from "../../support/expectResultValue.js";
@@ -102,4 +111,62 @@ it("reports the selected program and keeps the original HEX artifact subject", a
   } finally {
     expectResultValue(await client.close());
   }
+});
+
+const openedProgram = async (path: string) => {
+  const opened = await parseBinaryTarget(path, {
+    loadSelection: {
+      format: "intel-hex-program",
+      architecture: "arm",
+      architectureVariant: "armv7-m",
+      vectorTableAddress: "0x8000000",
+    },
+  });
+  if (opened.ok) throw new Error("Expected the HEX program to be refused");
+  return opened.error;
+};
+
+it("reports what stopped the reader: its limit on record runs", async () => {
+  const path = join(
+    await createTestTempDirectory("rea-hex-program-runs-"),
+    "runs.hex",
+  );
+  await writeFile(path, intelHexInterleavedRuns(true));
+  const error = await openedProgram(path);
+  expect(error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    resource: "capacity",
+    reportedLimits: { boundary: "capacity", input_path: path },
+    fixedAllowance: { limit: HEX_RECORD_MAX_RUNS, unit: "record_runs" },
+  });
+  expect(projectAnalysisError(error)).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+  });
+});
+
+it("reports what stopped the reader: its limit on file size", async () => {
+  const path = join(
+    await createTestTempDirectory("rea-hex-program-size-"),
+    "large.hex",
+  );
+  await writeFile(path, intelHexRecord(1, 0));
+  await truncate(path, HEX_RECORD_MAX_FILE_BYTES + 1);
+  expect(await openedProgram(path)).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    resource: "file-size",
+    fixedAllowance: { limit: HEX_RECORD_MAX_FILE_BYTES, unit: "bytes" },
+  });
+});
+
+it("still reports a malformed record as a rejected file", async () => {
+  const path = join(
+    await createTestTempDirectory("rea-hex-program-malformed-"),
+    "malformed.hex",
+  );
+  await writeFile(path, ":0100000000FE\n");
+  expect(await openedProgram(path)).toMatchObject({
+    _tag: "BinaryTargetError",
+    constraint: "file_format_rejected",
+  });
 });
