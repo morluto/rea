@@ -147,6 +147,14 @@ export class Ext4Volume {
 
   async read(offset: number, length: number, field: string): Promise<Buffer> {
     const { fileSize } = this.source;
+    const { blockCount, blockSize } = this.superblock;
+    const filesystemEnd = blockCount * blockSize;
+    if (offset + length > filesystemEnd)
+      throw ext4Malformed(
+        `ext4 ${field} at bytes ${String(offset)} to ${String(offset + length - 1)} is outside the filesystem, which ends at byte ${String(filesystemEnd)}`,
+        offset,
+        field,
+      );
     if (offset + length > fileSize)
       throw truncatedInput(
         EXT4_FORMAT,

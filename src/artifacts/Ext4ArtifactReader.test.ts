@@ -391,3 +391,25 @@ it("recognizes the superblock and not its two magic bytes alone", () => {
   bytes.copy(magic, 1024 + 0x38, 1024 + 0x38, 1024 + 0x3a);
   expect(recognized(magic)).toBeUndefined();
 });
+
+it("refuses group descriptor reads past the declared filesystem", async () => {
+  const { bytes, inodeOffset, directoryOffset, inodes } = buildExt4Image([
+    { path: "x", data: text },
+  ]);
+  const declaredBlocks = 13;
+  bytes.writeUInt32LE(6000, 1024);
+  bytes.writeUInt32LE(declaredBlocks, 1024 + 4);
+  bytes.writeUInt32LE(16, 1024 + 0x28);
+  bytes.writeUInt32LE(5633, directoryOffset.get("")! + 24);
+  const descriptor = declaredBlocks * 1024;
+  bytes.writeUInt32LE(3, descriptor + 8);
+  const inode = inodeOffset(inodes.get("x")!);
+  bytes.copy(bytes, 3 * 1024, inode, inode + 128);
+  const image = await listing(bytes);
+  expect(image.entries.has("x")).toBe(false);
+  expect(
+    image.coverage?.limitations.some((line) =>
+      line.includes("outside the filesystem"),
+    ),
+  ).toBe(true);
+});
