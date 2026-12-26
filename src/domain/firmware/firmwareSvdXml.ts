@@ -14,6 +14,27 @@ export interface SvdParseOptions {
   readonly maxExpandedChars?: number;
 }
 
+const stripSvdLeadingZeros = (digits: string): string => {
+  let idx = 0;
+  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
+    idx += 1;
+  }
+  return digits.slice(idx);
+};
+
+const SVD_INTEGER = /^\+?(?:0[xX]([0-9a-fA-F]+)|([0-9]+))$/u;
+
+export const readSvdInteger = (
+  text: string,
+): { readonly radix: 10 | 16; readonly digits: string } | null => {
+  const match = SVD_INTEGER.exec(text.trim());
+  if (match === null) return null;
+  const hex = match[1];
+  return hex === undefined
+    ? { radix: 10, digits: stripSvdLeadingZeros(match[2]!) }
+    : { radix: 16, digits: stripSvdLeadingZeros(hex) };
+};
+
 export const readSvdDeviceElement = (
   xml: string,
   maximumNodes: number,

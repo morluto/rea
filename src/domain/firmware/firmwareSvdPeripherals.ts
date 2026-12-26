@@ -8,12 +8,12 @@ import {
 } from "../xmlDocument.js";
 import {
   createSvdExpansionCharge,
+  readSvdInteger,
   readSvdPeripherals,
   svdDimNames,
   type SvdDimNames,
   type SvdParseOptions,
 } from "./firmwareSvdXml.js";
-import { stripSvdLeadingZeros } from "./firmwareMmio.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 export interface SvdRegisterDescriptor {
@@ -66,8 +66,6 @@ interface CachedSvdIndex {
   lastAmbiguousSpan: CachedAmbiguousSpan | null;
 }
 
-const HEX_UINT = /^0x([0-9a-fA-F]+)$/u;
-const DEC_UINT = /^([0-9]+)$/u;
 const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
 const MAX_ADDR_SPACE_END = 0x1_0000_0000_0000_0000n;
 const MAX_HEX_SIGNIFICANT_DIGITS = 17;
@@ -90,22 +88,14 @@ const parseBigUint = (
   maxAllowed: bigint = MAX_UINT64,
 ): bigint | null => {
   if (text === null) return null;
-  const trimmed = text.trim();
-  const hexMatch = HEX_UINT.exec(trimmed);
-  if (hexMatch !== null) {
-    const sig = stripSvdLeadingZeros(hexMatch[1]!);
-    if (sig.length > MAX_HEX_SIGNIFICANT_DIGITS) return null;
-    const value = BigInt(`0x${sig}`);
-    return value <= maxAllowed ? value : null;
-  }
-  const decMatch = DEC_UINT.exec(trimmed);
-  if (decMatch !== null) {
-    const sig = stripSvdLeadingZeros(decMatch[1]!);
-    if (sig.length > MAX_DEC_SIGNIFICANT_DIGITS) return null;
-    const value = BigInt(sig);
-    return value <= maxAllowed ? value : null;
-  }
-  return null;
+  const integer = readSvdInteger(text);
+  if (integer === null) return null;
+  const { radix, digits } = integer;
+  const maximumDigits =
+    radix === 16 ? MAX_HEX_SIGNIFICANT_DIGITS : MAX_DEC_SIGNIFICANT_DIGITS;
+  if (digits.length > maximumDigits) return null;
+  const value = BigInt(radix === 16 ? `0x${digits}` : digits);
+  return value <= maxAllowed ? value : null;
 };
 
 const coalesceAddressBlocks = (

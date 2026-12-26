@@ -556,6 +556,35 @@ describe("loaded constant regions", () => {
 });
 
 describe("CMSIS-SVD peripheral spans", () => {
+  it.each([
+    ["0X40020C00", "0X400"],
+    ["+0x40020c00", "+1024"],
+    ["+1073875968", "+0X400"],
+  ])(
+    "keeps a peripheral with base %s and block size %s and its derived peripheral",
+    (base, size) => {
+      const profile = spans(`<device><peripherals>
+        <peripheral>
+          <name>GPIOD</name>
+          <baseAddress>${base}</baseAddress>
+          <addressBlock><offset>0X0</offset><size>${size}</size><usage>registers</usage></addressBlock>
+        </peripheral>
+        <peripheral derivedFrom="GPIOD">
+          <name>GPIOE</name>
+          <baseAddress>0X40021000</baseAddress>
+        </peripheral>
+      </peripherals></device>`);
+      expect(classifyThumbConstant(0x4002_0c14, profile)).toMatchObject({
+        svdPeripheral: "GPIOD",
+        svdRegisterOffset: "0x14",
+      });
+      expect(classifyThumbConstant(0x4002_1014, profile)).toMatchObject({
+        svdPeripheral: "GPIOE",
+        svdRegisterOffset: "0x14",
+      });
+    },
+  );
+
   it("resolves multi-hop derivedFrom chains, leaves unknown extents unmatched, and preserves disjoint addressBlock gaps", () => {
     const profile = spans(`<device>
       <name>ComplexMCU</name>
