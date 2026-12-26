@@ -266,6 +266,56 @@ describe("gzip framing", () => {
     });
   });
 
+  const limit = 1024 * 1024;
+  const named = (headerBytes: number): Buffer =>
+    Buffer.concat([
+      header(0x08),
+      Buffer.alloc(headerBytes - 11, "A"),
+      Buffer.alloc(1),
+      body,
+    ]);
+  const unterminated = (length: number): Buffer =>
+    Buffer.concat([header(0x08), Buffer.alloc(length, "A")]);
+  const headerLimit = {
+    format: "gzip",
+    outcome: "header_limit",
+    maximumHeaderBytes: limit,
+  };
+
+  it("accepts a header of exactly the limit", async () => {
+    const data = named(limit);
+    await expect(probe(data, "gzip")).resolves.toEqual({
+      format: "gzip",
+      outcome: "complete",
+      encodedLength: data.length,
+      decodedLength: content.length,
+    });
+  });
+
+  it("stops at a header one byte over the limit", async () => {
+    await expect(probe(named(limit + 1), "gzip")).resolves.toEqual(headerLimit);
+  });
+
+  it("charges no more than the limit for an unterminated name", async () => {
+    const amounts = budget();
+    const before = amounts.encodedBytes;
+    await expect(
+      probeCompressedStream(
+        bufferByteSource(unterminated(4 * limit)),
+        { format: "gzip", offset: 0 },
+        amounts,
+      ),
+    ).resolves.toEqual(headerLimit);
+    expect(before - amounts.encodedBytes).toBe(limit);
+  });
+
+  it("reports an unterminated name ending at the limit as truncated", async () => {
+    await expect(probe(unterminated(limit - 10), "gzip")).resolves.toEqual({
+      format: "gzip",
+      outcome: "truncated",
+    });
+  });
+
   it.each([
     ["reserved flag", flipped(member, 3, 0x20)],
     ["header CRC", flipped(withHeaderCrc, 10)],
