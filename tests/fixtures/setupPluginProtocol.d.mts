@@ -1,4 +1,4 @@
 export declare const setupPluginOperation: (
   client: string,
   args: readonly string[],
-) => "list" | "marketplace" | "install" | "enable";
+) => "version" | "list" | "marketplace" | "install" | "enable";
