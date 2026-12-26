@@ -1,4 +1,5 @@
 import {
+  attributeLabel,
   coerce,
   doubleLiteral,
   integerOperations,
@@ -13,6 +14,7 @@ import { guardedBlock, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
+import { Avm2FilterScope } from "./swfAvm2Filter.js";
 import { conversions, stackUpdates } from "./swfAvm2Conversions.js";
 import { Avm2Locals, storesLocal, type LocalLimits } from "./swfAvm2Locals.js";
 import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
@@ -162,6 +164,7 @@ export const inferAvm2 = (
     const source = new ScriptExpressions(budget);
     const branches = new Avm2Branches(source, pools, !!limits.onFallthrough);
     let scopes = conditional ? 2 : 0;
+    let filter: Avm2FilterScope | undefined;
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
     };
@@ -350,7 +353,9 @@ export const inferAvm2 = (
       const conversion = conversions.get(op);
       const update = stackUpdates.get(op);
       const value = constants.get(op);
-      if (op >= 0x0c && op <= 0x1a)
+      if (filter?.read(op, input, pools, branches)) {
+        if (op === 0x1d) filter = undefined;
+      } else if (op >= 0x0c && op <= 0x1a)
         branches.branch(op, input, locals, limits.maxStack);
       else if (value)
         source.push(
@@ -426,7 +431,16 @@ export const inferAvm2 = (
               locals.duplicateReceiver();
               break;
             }
-            locals.duplicateForStore(input, writeProperty, branches.active);
+            if (!declaration && !conditional && !limits.guarded)
+              filter = Avm2FilterScope.open(
+                input,
+                locals,
+                branches.loopBodyEnd,
+                scopes < limits.scopeLimit,
+              );
+            if (filter) limits.scopeAccess?.();
+            else
+              locals.duplicateForStore(input, writeProperty, branches.active);
             break;
           case 0x32: {
             const object = input.uint();
@@ -587,9 +601,19 @@ export const inferAvm2 = (
           case 0x65:
             source.push(locals.scopeSlot(input));
             break;
+          case 0x59:
           case 0x66: {
             const id = input.uint();
-            if (
+            if (!id || pools.names[id] === undefined) return fail("malformed");
+            const attribute = pools.attributeNames?.get(id);
+            if (attribute !== undefined) {
+              const opName = op === 0x59 ? "getdescendants" : "getproperty";
+              const receiver = source.pop().text;
+              source.push(
+                `${lexical("AVM2")}.${opName}(${receiver}, ${attributeLabel(source, id, attribute)})`,
+              );
+            } else if (op === 0x59) return fail("unsupported");
+            else if (
               source.stack.at(-1)?.scope?.id === id &&
               !pools.lookupKeys?.has(id)
             ) {

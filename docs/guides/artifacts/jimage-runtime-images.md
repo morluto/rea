@@ -44,12 +44,16 @@ REA opens both. Another major version is refused as `unsupported`. If a newer
 minor version adds location attributes that REA does not know, the resources are
 still listed, coverage is `unknown` and a limitation gives the count.
 
-Resources stored as they are, and resources compressed with `zip`
-(`jlink --compress=2` or `--compress=zip-6`), are read in full. The older
-constant pool sharing (`jlink --compress=1`, named `compact-cp` in the image) is
-not decoded: those entries have `hash_status: "unavailable"`, coverage is
-`unknown`, and extracting them or the whole image fails. Use `jimage extract` from the JDK that made
-the image to get their bytes.
+REA reads uncompressed resources and single-stage `zip` resources
+(`jlink --compress=2` or `--compress=zip-6`). The compressed header must mark
+the stage as final and declare an output size that matches the resource size.
+An intermediate result can be the same size as the final resource.
+
+Entries that need another stage or use constant pool sharing
+(`jlink --compress=1`, named `compact-cp` in the image) stay listed with
+`hash_status: "unavailable"`. Coverage is `unknown`. You can still extract
+other entries individually. To get the unavailable bytes, use `jimage extract`
+from the JDK that made the image.
 
 ## Coverage
 

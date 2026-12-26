@@ -3,7 +3,7 @@ import type { Readable } from "node:stream";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { artifactReadCancelledBy } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   decodedArtifactMemberSource,
   type ArtifactMemberLifecycle,
@@ -20,26 +20,50 @@ export interface ArtifactSegment {
 export const artifactSegmentSource = (
   format: string,
   segments: AsyncIterable<ArtifactSegment>,
-  carrier: StableRegularFileDescriptor,
+  { handle, initial }: StableRegularFileDescriptor,
+  member: ArtifactMemberLifecycle,
+): Readable =>
+  artifactChunkSource(
+    artifactSegmentChunks(
+      segments,
+      createExactArtifactRead(format, handle, initial.size, member.signal),
+    ),
+    member,
+  );
+
+export const artifactChunkSource = (
+  chunks: AsyncIterable<Buffer>,
   member: ArtifactMemberLifecycle,
 ): Readable =>
   decodedArtifactMemberSource(member, (onStateChange) =>
-    readSegments(format, segments, carrier, member, onStateChange),
+    settledChunks(chunks, member, onStateChange),
   );
 
-async function* readSegments(
-  format: string,
-  segments: AsyncIterable<ArtifactSegment>,
-  { handle, initial }: StableRegularFileDescriptor,
+export async function* artifactSegmentChunks(
+  segments: AsyncIterable<ArtifactSegment> | Iterable<ArtifactSegment>,
+  read: (offset: number, length: number) => Promise<Buffer>,
+): AsyncGenerator<Buffer> {
+  for await (const { offset, length } of segments)
+    for (let position = 0; position < length; position += CHUNK_BYTES) {
+      const bytes = Math.min(CHUNK_BYTES, length - position);
+      yield offset === null
+        ? Buffer.alloc(bytes)
+        : await read(offset + position, bytes);
+    }
+}
+
+async function* settledChunks(
+  chunks: AsyncIterable<Buffer>,
   { signal, cancellationFailure }: ArtifactMemberLifecycle,
   onStateChange: (state: DecodedMemberReadState) => void,
 ): AsyncIterable<Buffer> {
-  const settle = async <Value>(read: () => Promise<Value>): Promise<Value> => {
+  const produced = chunks[Symbol.asyncIterator]();
+  for (;;) {
     onStateChange("pending");
-    let value: Value;
+    let next: IteratorResult<Buffer>;
     try {
       if (isAborted(signal)) throw cancellationFailure(signal.reason);
-      value = await read();
+      next = await produced.next();
       onStateChange("idle");
     } catch (cause: unknown) {
       onStateChange("failed");
@@ -48,29 +72,7 @@ async function* readSegments(
       throw cause;
     }
     if (isAborted(signal)) throw cancellationFailure(signal.reason);
-    return value;
-  };
-  const located = segments[Symbol.asyncIterator]();
-  for (;;) {
-    const next = await settle(() => located.next());
     if (next.done === true) return;
-    const { offset, length } = next.value;
-    for (let position = 0; position < length;) {
-      const chunk = await settle(async () => {
-        const bytes = Math.min(CHUNK_BYTES, length - position);
-        return offset === null
-          ? Buffer.alloc(bytes)
-          : readArtifactFileBytes(
-              format,
-              handle,
-              offset + position,
-              bytes,
-              initial.size,
-              signal,
-            );
-      });
-      position += chunk.length;
-      yield chunk;
-    }
+    yield next.value;
   }
 }

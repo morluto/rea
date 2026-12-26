@@ -518,8 +518,10 @@ From a REA checkout, run
 `nix build --no-link -L --file nix/test-home-manager.nix vm` to test
 both Home Manager setups in a NixOS guest. The guest switches the
 managed user to a different REA package while a system copy is on the
-search path. It starts the saved MCP command before the switch, after
-the switch and after returning to the original configuration.
+search path. It then removes the user's copy. The shell finds the system
+copy, but the saved MCP command still points to the missing user launcher.
+Restoring the original configuration makes the saved command work again
+without editing the client file.
 
 ### Build from a checkout
 

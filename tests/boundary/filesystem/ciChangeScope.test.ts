@@ -576,6 +576,16 @@ it("keeps a portable CI reporter on static checks and portable tests", async () 
     if (flag !== "code") expect(plan[flag]).toBe(false);
 });
 
+it("selects package verification and reconstruction readiness for changes to the complete Evidence client", async () => {
+  expect(
+    await classifyPaths(["scripts/lib/complete-evidence.mjs"]),
+  ).toMatchObject({
+    code: true,
+    package: true,
+    readiness: true,
+  });
+});
+
 it("keeps Markdown summary formatting portable without narrowing changes to the planner", async () => {
   const summary = "scripts/ci/summary-text.mjs";
   const planner = "scripts/ci/plan.mjs";
@@ -1880,6 +1890,31 @@ it.each([
     { code: true, sqlite: true, runtime: false },
   ],
   ...scopeCases(
+    {
+      code: true,
+      runtime: true,
+      sqlite: true,
+      browser: false,
+      go_binary: false,
+    },
+    "scripts/run-exact-tests.mjs",
+    "vitest.config.ts",
+  ),
+  [
+    "scripts/lib/test-projects.mjs",
+    {
+      code: true,
+      runtime: false,
+      sqlite: true,
+      browser: false,
+      go_binary: false,
+    },
+  ],
+  [
+    "src/application/FirmwareAnalysisService.ts",
+    { code: true, runtime: true, sqlite: false },
+  ],
+  ...scopeCases(
     { code: true, package: true, runtime: true },
     "tests/fixtures/fakeGhidra.mjs",
     "tests/fixtures/ghidraRuntime.ts",
@@ -1891,13 +1926,19 @@ it.each([
   ],
   [
     "src/domain/native/functionBody.ts",
-    { code: true, runtime: true, package: true },
+    { code: true, runtime: true, package: true, go_binary: false },
   ],
   ["src/domain/native/functionBody.test.ts", { code: true, package: false }],
   [
     "src/domain/native/readBinaryContainer.ts",
     { package: true, go_binary: true },
   ],
+  ...scopeCases(
+    { code: true, go_binary: true },
+    "src/domain/native/elfImage.ts",
+    "src/domain/native/peImage.ts",
+    "src/domain/apple/machoImage.ts",
+  ),
   ["website/src/index.ts", { code: false, website: true, package: false }],
   [
     "website/public/examples/notes-electron/preload.js",
@@ -1971,6 +2012,23 @@ it.each([
       web_source_map: false,
       package: false,
     },
+  ],
+  ...scopeCases(
+    {
+      code: true,
+      runtime: true,
+      browser: true,
+      agentenv: true,
+      go_binary: false,
+    },
+    "src/domain/analysisView/recordedExchangeBody.ts",
+    "src/domain/analysisView/recordedMediaType.ts",
+    "src/domain/analysisView/recordedResponseBody.ts",
+    "src/domain/analysisView/webNetworkRouteTemplates.ts",
+  ),
+  [
+    "src/application/FirmwareAnalysisService.ts",
+    { code: true, runtime: true, agentenv: false },
   ],
   [
     "src/process/ownedDebuggerSession.ts",
@@ -2117,6 +2175,8 @@ it.each([
     },
     "src/application/BrowserObservationService.ts",
     "src/cli/browserCommands.ts",
+    "src/cli/browserContractCommands.ts",
+    "src/composition/browserObservation.ts",
   ),
   ...scopeCases(
     {
@@ -2219,7 +2279,31 @@ it.each([
     "scripts/documentation-routes.mjs",
     "scripts/verify-documentation-routes.mjs",
   ),
-  ["scripts/lib/complete-evidence.mjs", { code: true, package: true }],
+  [
+    "scripts/lib/complete-evidence.mjs",
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      advertisedSchemaChecks: true,
+      apple: true,
+      packet_capture: true,
+      signal_recording: true,
+      browser: true,
+      binary_layout: true,
+      evm: true,
+      apk_signature: true,
+      javascript_recovery: true,
+      recorded_crash: true,
+      web_network: true,
+      web_runtime: true,
+      web_source_map: true,
+      go_binary: true,
+      ghidra_bridge: true,
+      agentenv: false,
+      sqlite: false,
+    },
+  ],
   ["scripts/ci/static-task-context.reader.mjs", { code: true, runtime: true }],
   [
     "website/locales/languages.json",
@@ -2638,6 +2722,19 @@ it.each([
     "scripts/verify-reconstruction-readiness.mjs",
     "tests/conformance/readiness/report/reconstructionReadiness.ts",
   ),
+  ...scopeCases(
+    { code: true, readiness: true, runtime: true, package: true },
+    "scripts/rea.mjs",
+    "scripts/lib/cli-compiled-runtime.mjs",
+    "scripts/lib/cli-process-environment.mjs",
+    "scripts/lib/runtime-admission.mjs",
+    "scripts/lib/runtime-admission.d.mts",
+    "scripts/lib/verifier-cleanup.mjs",
+  ),
+  [
+    "scripts/lib/owned-mcp-stdio.mjs",
+    { code: true, readiness: true, runtime: true, package: false },
+  ],
   [
     "tests/conformance/readiness/report/reconstructionReadiness.test.ts",
     { code: true, readiness: false, runtime: false, package: false },

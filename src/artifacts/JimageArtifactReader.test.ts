@@ -117,13 +117,21 @@ describe("JimageArtifactReader", () => {
     {
       decompressor: "zip",
       intermediateSize: 3,
-      named: '"zip" decompressor on top of another one were',
+      named: "declared output size differs from the resource size",
+    },
+    {
+      decompressor: "zip",
+      terminal: false,
+      named: "not marked as the final stage",
     },
   ])(
     "lists a resource it cannot decode: $named",
     async ({ named, ...stored }) => {
       await withReader(
-        buildJimage([{ module: "app", path: "A.class", data: "x", ...stored }]),
+        buildJimage(
+          [{ module: "app", path: "A.class", data: "x", ...stored }],
+          { little: false },
+        ),
         async (reader) => {
           const [entry] = await collectEntries(reader);
           expect(entry?.path).toBe("app/A.class");

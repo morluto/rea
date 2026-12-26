@@ -84,6 +84,7 @@ import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js"
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
 import { Ext4ArtifactReader } from "./Ext4ArtifactReader.js";
+import { ErofsArtifactReader } from "./ErofsArtifactReader.js";
 import { RomfsArtifactReader } from "./RomfsArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { AmigaHunkArtifactReader } from "./AmigaHunkArtifactReader.js";
@@ -708,6 +709,18 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.ext4,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  erofs: container("erofs", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "EROFS inventory lists the files, directories and symbolic links that the directory tree reaches. Extended attributes such as SELinux labels and metadata checksums are not examined, and nothing is mounted or executed.",
+    createReader: (path, options) =>
+      new ErofsArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.erofs,
         options.readerLimits?.expanded_bytes,
       ),
   }),

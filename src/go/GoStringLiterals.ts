@@ -19,7 +19,10 @@ import {
   type FileMappingIndex,
   type LoadRegion,
 } from "../domain/binaryContainer.js";
-import type { ByteSource } from "../domain/byteSource.js";
+import {
+  byteSourcePrefixRange,
+  type ByteSource,
+} from "../domain/byteSource.js";
 import { partitionPoint } from "../kernel/partitionPoint.js";
 import { readAdmittedRange } from "../resources/index.js";
 
@@ -75,11 +78,9 @@ export const recoverGoStringLiteralsFromReader = async (
     offset: number,
     length: number,
     label: string,
-  ): Promise<Buffer> => {
-    if (source.prefix !== undefined && offset + length <= source.prefix.length)
-      return source.prefix.subarray(offset, offset + length);
-    return readAdmittedRange(label, source, offset, length);
-  };
+  ): Promise<Buffer> =>
+    byteSourcePrefixRange(source, offset, length) ??
+    readAdmittedRange(label, source, offset, length);
   const readTarget = async ({
     offset,
     length,
