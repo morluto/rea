@@ -153,6 +153,53 @@ describe.each<MfcMachine>(["x86", "x64", "arm64"])("%s images", (machine) => {
     });
     expect(report.limitations).toContain(MFC_CLASS_LIMITATIONS.ordinal);
   });
+
+  it("resolves base getters that load the MFC 4.2 record from the import table", async () => {
+    const { report, classNamed } = await inspect(
+      [
+        { name: "CMyPage", base: { ordinal: 1856, loaded: true } },
+        { name: "CMySubPage", base: "CMyPage", vftables: [{}] },
+      ],
+      { machine, getters: true },
+    );
+    expect(report.base_links).toBe("getter");
+    expect(report.coverage).toMatchObject({
+      status: "complete",
+      total_classes: 2,
+      unresolved_bases: 0,
+    });
+    expect(classNamed("CMyPage").base).toMatchObject({
+      kind: "import",
+      module: "mfc140u.dll",
+      name: null,
+      ordinal: 1856,
+    });
+    expect(classNamed("CMySubPage").base).toMatchObject({
+      kind: "record",
+      name: "CMyPage",
+    });
+  });
+
+  it("accepts a getter that returns no base only for CObject", async () => {
+    const { report, classNamed } = await inspect(
+      [
+        { ...root(machine), base: { returns: null } },
+        { name: "CShape", base: "CObject" },
+        { name: "COther", base: { returns: null }, vftables: [{}] },
+      ],
+      { machine, getters: true },
+    );
+    expect(report.base_links).toBe("getter");
+    expect(report.classes.map(({ name }) => name)).toEqual([
+      "CObject",
+      "CShape",
+      "COther",
+    ]);
+    expect(classNamed("CObject").base).toEqual({ kind: "root" });
+    expect(classNamed("CShape").base).toMatchObject({ name: "CObject" });
+    expect(classNamed("COther").base).toMatchObject({ kind: "unknown" });
+    expect(report.coverage.unresolved_bases).toBe(1);
+  });
 });
 
 describe("vftable links", () => {
@@ -313,6 +360,43 @@ it("keeps an imported base without a name when the import table is damaged", asy
         { name: "CDoc", base: { kind: "import", module: null, ordinal: null } },
       ],
       limitations: expect.arrayContaining([MFC_CLASS_LIMITATIONS.imports]),
+    },
+  });
+});
+
+it("leaves a base unknown when its getter loads something other than an import", async () => {
+  const image = buildMfcImage([
+    { name: "CDoc", base: { ordinal: 5, loaded: true }, vftables: [{}] },
+  ]);
+  const load = image.bytes.indexOf(Buffer.from([0x48, 0x8b, 0x05]));
+  image.bytes.writeInt32LE(
+    image.bytes.readInt32LE(load + 3) + 0x1000,
+    load + 3,
+  );
+  expect(await inspectBytes(image.bytes)).toMatchObject({
+    ok: true,
+    value: {
+      coverage: { status: "partial", unresolved_bases: 1 },
+      classes: [{ name: "CDoc", base: { kind: "unknown" } }],
+    },
+  });
+});
+
+it("reports a Serialize slot that only returns as code", async () => {
+  const image = buildMfcImage([
+    { name: "CObject", size: 8, vftables: [{ serialize: 1 }] },
+  ]);
+  const serialize = image.serializers.get("CObject")!;
+  image.bytes.set([0x33, 0xc0, 0xc3], image.fileOffset(serialize));
+  expect(await inspectBytes(image.bytes)).toMatchObject({
+    ok: true,
+    value: {
+      classes: [
+        {
+          name: "CObject",
+          vftables: [{ serialize: { kind: "code", rva: hex(serialize) } }],
+        },
+      ],
     },
   });
 });

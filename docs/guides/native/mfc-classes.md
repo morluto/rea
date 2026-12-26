@@ -86,6 +86,8 @@ WinMerge 2.16.60.2 for x86, x64 and ARM64, which links MFC statically, was
 compared with its published PDB files: every class, vftable, `CreateObject` and
 `Serialize` address matches, and so do the object sizes of the x64 build.
 TortoiseSVN 1.14 for x86 and x64 and the MFC 14 DLLs cover DLL-linked programs;
-each imported base ordinal leads to the expected class in the DLL. 305 other
+each imported base ordinal leads to the expected class in the DLL. The x86 and
+x64 Windows 11 programs that use the MFC 4.2 DLL, and that DLL itself, were
+checked the same way. 305 other
 programs and libraries returned no classes. Programs built without RTTI, or
 without optimization, were not available as real samples.
