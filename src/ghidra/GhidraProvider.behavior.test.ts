@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { failedInspectionDescriptor } from "../../tests/fixtures/processInspectionCleanup.js";
 import { ghidraFailureOutput } from "./GhidraDiagnostics.js";
 import {
@@ -43,8 +44,6 @@ import {
   resolvedAnalysisError,
   type AnalysisCallerLifetime,
 } from "../domain/analysisErrorBase.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { waitFor } from "../../tests/support/testWait.js";
 import { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
 import { ok as javaProbeOk, err, ok } from "../domain/result.js";
 import type { GhidraJavaObservation } from "./GhidraJavaProbe.js";
@@ -2630,48 +2629,34 @@ describe("Ghidra encryption reads that do not complete", () => {
     expect(counts.reads).toBe(1);
   });
 
-  it("shares one read between concurrent first requests", async () => {
-    const gate = createDeferred<undefined>();
-    const { client, counts } = await encryptionReadSession([
-      () => gate.promise,
-    ]);
-    const first = client.execute("procedure_address", {
-      procedure: "0x100000460",
-    });
-    const second = client.execute("procedure_address", {
-      procedure: "0x100000460",
-    });
-    gate.resolve(undefined);
-    const results = await Promise.all([first, second]);
-    for (const result of results) {
+  it("shares a pending first read and withholds ready-only inventory until it completes", async () => {
+    const gate = phaseGate<void, undefined>();
+    const { client, counts } = await encryptionReadSession([() => gate.hold()]);
+    const query = () =>
+      client.execute("procedure_address", { procedure: "0x100000460" });
+    const first = query();
+    const second = query();
+    try {
+      await gate.reached(
+        Promise.race([first, second]),
+        "Mach-O encryption read",
+      );
+      expect(
+        await client.executeIfReady?.("list_procedures", {}),
+      ).toBeUndefined();
+      expect(counts).toEqual({ reads: 1, readyCalls: 0 });
+    } finally {
+      gate.release(undefined);
+    }
+    for (const result of await Promise.all([first, second])) {
       if (!result.ok) throw result.error;
       expect(ciphertextNotes(result.value.limitations)).toHaveLength(1);
     }
-    expect(counts.reads).toBe(1);
-  });
-
-  it("answers no ready-only inventory before the read completes", async () => {
-    const gate = createDeferred<undefined>();
-    const { client, counts } = await encryptionReadSession([
-      () => gate.promise,
-    ]);
-    const started = client.execute("procedure_address", {
-      procedure: "0x100000460",
-    });
-    await waitFor(() => {
-      expect(counts.reads).toBe(1);
-    });
-    expect(await client.executeIfReady?.("list_procedures", {})).toBe(
-      undefined,
-    );
-    expect(counts.readyCalls).toBe(0);
-    gate.resolve(undefined);
-    const completed = await started;
-    if (!completed.ok) throw completed.error;
     const ready = await client.executeIfReady?.("list_procedures", {});
     if (ready === undefined || !ready.ok)
       throw new Error("Expected a ready-only inventory after the read");
     expect(ciphertextNotes(ready.value.limitations)).toHaveLength(1);
+    expect(counts.reads).toBe(1);
   });
 });
 
@@ -4458,15 +4443,15 @@ const nativeAotWaiterClient = async () => {
   const bytes = nativeAotPeFixture();
   const observations = fixtureDosLoadImage().observation;
   observations.image_base = "0x140000000";
-  const started = phaseArrival<AbortSignal>();
-  const snapshot =
-    createDeferred<Result<GhidraTargetSnapshot, GhidraSessionError>>();
+  type Snapshot = Result<GhidraTargetSnapshot, GhidraSessionError>;
+  const snapshot = phaseGate<AbortSignal, Snapshot>();
+  let pending: Promise<Snapshot>;
   const close = vi.fn(async () => ok(null));
   const readSnapshot = vi.fn(
     (_maximum: number | undefined, signal: AbortSignal | undefined) => {
       if (signal === undefined) throw new Error("Missing owned read signal");
-      started.arrive(signal);
-      return snapshot.promise;
+      pending = snapshot.hold(signal);
+      return pending;
     },
   );
   const client = await nativeAotClient(bytes, {
@@ -4482,16 +4467,23 @@ const nativeAotWaiterClient = async () => {
     close,
   });
   onTestFinished(async () => {
-    snapshot.resolve(ok({ kind: "captured", bytes }));
+    snapshot.release(ok({ kind: "captured", bytes }));
     await client.close();
   });
-  return { client, bytes, started, snapshot, close, readSnapshot };
+  return {
+    client,
+    bytes,
+    snapshot,
+    close,
+    readSnapshot,
+    afterRead: (callback: () => void) => pending.then(callback),
+  };
 };
 
 it("joins the in-flight NativeAOT producer before closing its owning client", async () => {
   const fixture = await nativeAotWaiterClient();
   const pending = fixture.client.execute("inspect_native_load_image", {});
-  const signal = await fixture.started.reached(
+  const signal = await fixture.snapshot.reached(
     pending,
     "NativeAOT snapshot read",
   );
@@ -4500,11 +4492,11 @@ it("joins the in-flight NativeAOT producer before closing its owning client", as
     closed = true;
     return result;
   });
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await setImmediate();
   expect(signal.aborted).toBe(true);
   expect(closed).toBe(false);
   expect(fixture.close).not.toHaveBeenCalled();
-  fixture.snapshot.resolve(ok({ kind: "captured", bytes: fixture.bytes }));
+  fixture.snapshot.release(ok({ kind: "captured", bytes: fixture.bytes }));
   await expect(pending).resolves.toMatchObject({
     ok: false,
     error: { _tag: "AnalysisCancelledError" },
@@ -4523,17 +4515,17 @@ it("joins final NativeAOT waiter cancellation and retains exact producer cleanup
       settled = true;
       return result;
     });
-  const signal = await fixture.started.reached(
+  const signal = await fixture.snapshot.reached(
     pending,
     "NativeAOT snapshot read",
   );
   const { cleanup, lease } = heldSnapshotDescriptor();
   caller.abort(reason);
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await setImmediate();
   expect(signal.aborted).toBe(true);
   expect(signal.reason).toBe(reason);
   expect(settled).toBe(false);
-  fixture.snapshot.resolve(
+  fixture.snapshot.release(
     err(
       GhidraSessionError.create(
         "cancelled",
@@ -4565,15 +4557,15 @@ it.each([null, "caller stopped", new Error("caller stopped")])(
       {},
       { signal: caller.signal },
     );
-    const signal = await fixture.started.reached(
+    const signal = await fixture.snapshot.reached(
       pending,
       "NativeAOT snapshot read",
     );
     caller.abort(reason);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await setImmediate();
     expect(signal.aborted).toBe(true);
     expect(signal.reason).toBe(reason);
-    fixture.snapshot.resolve(ok({ kind: "captured", bytes: fixture.bytes }));
+    fixture.snapshot.release(ok({ kind: "captured", bytes: fixture.bytes }));
     const cancelled = await pending;
     if (cancelled.ok) throw new Error("Expected final caller cancellation");
     expect(cancelled.error.cause).toBe(reason);
@@ -4602,13 +4594,13 @@ it.each(["caller", "owner"] as const)(
       {},
       { signal: caller.signal },
     );
-    await fixture.started.reached(pending, "NativeAOT snapshot read");
+    await fixture.snapshot.reached(pending, "NativeAOT snapshot read");
     const { cleanup, lease } = heldSnapshotDescriptor();
     const closing =
       interruption === "owner" ? fixture.client.close() : undefined;
     if (interruption === "caller") caller.abort("late caller");
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    fixture.snapshot.resolve(
+    await setImmediate();
+    fixture.snapshot.release(
       err(
         GhidraSessionError.create(
           "protocol",
@@ -4659,19 +4651,19 @@ it("lets a new NativeAOT caller join a draining attempt before retrying", async 
     {},
     { signal: caller.signal },
   );
-  await fixture.started.reached(first, "NativeAOT snapshot read");
+  await fixture.snapshot.reached(first, "NativeAOT snapshot read");
   caller.abort("first caller");
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await setImmediate();
   const second = fixture.client.execute("inspect_native_load_image", {});
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await setImmediate();
   expect(fixture.readSnapshot).toHaveBeenCalledTimes(1);
-  fixture.snapshot.resolve(ok({ kind: "captured", bytes: fixture.bytes }));
+  fixture.snapshot.release(ok({ kind: "captured", bytes: fixture.bytes }));
   expect((await first).ok).toBe(false);
   expect((await second).ok).toBe(true);
   expect(fixture.readSnapshot).toHaveBeenCalledTimes(2);
 });
 
-it("preserves a draining NativeAOT physical failure before later caller cancellation", async () => {
+const drainingWaiters = async (reason: unknown) => {
   const fixture = await nativeAotWaiterClient();
   const firstCaller = new AbortController();
   const first = fixture.client.execute(
@@ -4679,21 +4671,27 @@ it("preserves a draining NativeAOT physical failure before later caller cancella
     {},
     { signal: firstCaller.signal },
   );
-  await fixture.started.reached(first, "NativeAOT snapshot read");
+  await fixture.snapshot.reached(first, "NativeAOT snapshot read");
   firstCaller.abort("first caller");
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await setImmediate();
   const secondCaller = new AbortController();
   const second = fixture.client.execute(
     "inspect_native_load_image",
     {},
     { signal: secondCaller.signal },
   );
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  const { cleanup, lease } = heldSnapshotDescriptor();
-  void fixture.snapshot.promise.then(() =>
-    queueMicrotask(() => secondCaller.abort("late second caller")),
+  await setImmediate();
+  void fixture.afterRead(() =>
+    queueMicrotask(() => secondCaller.abort(reason)),
   );
-  fixture.snapshot.resolve(
+  return { fixture, first, second, secondCaller };
+};
+
+it("preserves a draining NativeAOT physical failure before later caller cancellation", async () => {
+  const { fixture, first, second, secondCaller } =
+    await drainingWaiters("late second caller");
+  const { cleanup, lease } = heldSnapshotDescriptor();
+  fixture.snapshot.release(
     err(
       GhidraSessionError.create(
         "protocol",
@@ -4714,28 +4712,9 @@ it("preserves a draining NativeAOT physical failure before later caller cancella
 });
 
 it("retains drained NativeAOT capture facts with the later caller's exact abort reason", async () => {
-  const fixture = await nativeAotWaiterClient();
-  const firstCaller = new AbortController();
-  const first = fixture.client.execute(
-    "inspect_native_load_image",
-    {},
-    { signal: firstCaller.signal },
-  );
-  await fixture.started.reached(first, "NativeAOT snapshot read");
-  firstCaller.abort("first caller");
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  const secondCaller = new AbortController();
   const reason = { caller: "later draining waiter" };
-  const second = fixture.client.execute(
-    "inspect_native_load_image",
-    {},
-    { signal: secondCaller.signal },
-  );
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  void fixture.snapshot.promise.then(() =>
-    queueMicrotask(() => secondCaller.abort(reason)),
-  );
-  fixture.snapshot.resolve(ok({ kind: "captured", bytes: fixture.bytes }));
+  const { fixture, first, second } = await drainingWaiters(reason);
+  fixture.snapshot.release(ok({ kind: "captured", bytes: fixture.bytes }));
   const result = await second;
   if (result.ok) throw new Error("Expected draining caller cancellation");
   expect(result.error.cause).toBe(reason);
@@ -4750,12 +4729,12 @@ it("retains drained NativeAOT capture facts with the later caller's exact abort 
 it("attributes shared NativeAOT producer failure to each requesting operation", async () => {
   const fixture = await nativeAotWaiterClient();
   const image = fixture.client.execute("inspect_native_load_image", {});
-  await fixture.started.reached(image, "NativeAOT snapshot read");
+  await fixture.snapshot.reached(image, "NativeAOT snapshot read");
   const detail = fixture.client.execute("inspect_native_data_type", {
     address: "0x140002280",
   });
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  fixture.snapshot.resolve(
+  await setImmediate();
+  fixture.snapshot.release(
     err(GhidraSessionError.create("protocol", "Controlled shared failure")),
   );
   await expect(image).resolves.toMatchObject({
@@ -7167,30 +7146,42 @@ describe("Ghidra handshake checks across restart and cleanup", () => {
     expect(counts).toEqual({ starts: 2, calls: 1, readyCalls: 0, closes: 1 });
   });
 
-  it("rejects every caller waiting on one shared startup", async () => {
-    const startup = createDeferred<GhidraSessionInfo>();
+  const rejectedStartup = async (
+    close: (attempt: number) => Promise<Result<null, AnalysisError>>,
+  ) => {
+    const startup = phaseGate<void, GhidraSessionInfo>();
     const counts = { calls: 0, closes: 0 };
     const client = await createElfClient(
       provider(installationHost(), () => ({
-        start: async () => ok(await startup.promise),
+        start: async () => ok(await startup.hold()),
         callTool: async () => {
           counts.calls++;
           return ok([]);
         },
-        close: async () => {
+        close: () => {
           counts.closes++;
-          return ok(null);
+          return close(counts.closes);
         },
       })),
     );
-    const callers = [
-      client.execute("list_procedures", {}),
-      client.execute("list_documents", {}),
-      client.execute("health", {}),
-    ];
-    startup.resolve({ ...sessionInfo(), ...uncommittedSeeds });
-    const results = await Promise.all(callers);
-    for (const result of results)
+    const operations = ["list_procedures", "list_documents", "health"] as const;
+    const callers = operations.map(async (operation) => ({
+      operation,
+      result: await client.execute(operation, {}),
+    }));
+    const report = { ...sessionInfo(), ...uncommittedSeeds };
+    const pending = Promise.all(callers);
+    try {
+      await startup.reached(Promise.race(callers), "shared session startup");
+    } finally {
+      startup.release(report);
+    }
+    return { client, counts, pending };
+  };
+
+  it("rejects every caller waiting on one shared startup", async () => {
+    const { counts, pending } = await rejectedStartup(async () => ok(null));
+    for (const { result } of await pending)
       expect(result).toMatchObject({
         ok: false,
         error: {
@@ -7206,42 +7197,29 @@ describe("Ghidra handshake checks across restart and cleanup", () => {
   });
 
   it("shares one failed rejection cleanup across waiting callers", async () => {
-    const startup = createDeferred<GhidraSessionInfo>();
-    const closeAttempt = createDeferred<Result<null, AnalysisError>>();
+    const closeAttempt = phaseGate<void, Result<null, AnalysisError>>();
     const cleanup = new ProviderCleanupError("ghidra", ["owned session"], {
       reason: "fixture cleanup is not yet confirmed",
     });
     const lease = new AnalysisCleanupLease(async () => {}, ["owned session"]);
     lease.bindCleanupError(cleanup);
     onTestFinished(() => lease.release());
-    const counts = { calls: 0, closes: 0 };
-    const client = await createElfClient(
-      provider(installationHost(), () => ({
-        start: async () => ok(await startup.promise),
-        callTool: async () => {
-          counts.calls++;
-          return ok([]);
-        },
-        close: async () => {
-          counts.closes++;
-          if (counts.closes > 1) {
-            await lease.release();
-            return ok(null);
-          }
-          return closeAttempt.promise;
-        },
-      })),
+    const { client, counts, pending } = await rejectedStartup(
+      async (attempt) => {
+        if (attempt === 1) {
+          return closeAttempt.hold();
+        }
+        await lease.release();
+        return ok(null);
+      },
     );
-    const operations = ["list_procedures", "list_documents", "health"] as const;
-    const callers = operations.map(async (operation) => ({
-      operation,
-      result: await client.execute(operation, {}),
-    }));
-    startup.resolve({ ...sessionInfo(), ...uncommittedSeeds });
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(counts).toEqual({ calls: 0, closes: 1 });
-    closeAttempt.resolve(err(cleanup));
-    const results = await Promise.all(callers);
+    try {
+      await closeAttempt.reached(pending, "shared rejection cleanup");
+      expect(counts).toEqual({ calls: 0, closes: 1 });
+    } finally {
+      closeAttempt.release(err(cleanup));
+    }
+    const results = await pending;
     for (const { operation, result } of results) {
       expect(result.ok).toBe(false);
       if (result.ok) continue;
