@@ -54,18 +54,6 @@ const catalogListing = (registered: RegisteredTool): CatalogListing => {
   };
 };
 
-const previewNextStep = (
-  count: number,
-  maximumInputElements: number,
-): string => {
-  const capacity = discoveryNameCapacity(maximumInputElements);
-  if (capacity === 0)
-    return "Call discover_tools with query set to one tool name. The search may load other matches.";
-  if (capacity < count)
-    return `Use discover_tools with up to ${String(capacity)} exact tool ${capacity === 1 ? "name" : "names"} in the names array per call.`;
-  return "Use discover_tools with the exact names of the tools you want to load.";
-};
-
 export class ProgressiveToolCatalog {
   private readonly tools: ReadonlyMap<string, CatalogListing>;
   private readonly inventory: ReadonlyMap<string, CatalogListing>;
@@ -126,6 +114,15 @@ export class ProgressiveToolCatalog {
         createSearchableCatalogTool(name, fullDescription),
     );
     return rankCatalogToolMatches(this.searchableTools, words, "any");
+  }
+
+  private previewNextStep(count: number): string {
+    const capacity = discoveryNameCapacity(this.host.maximumInputElements);
+    if (capacity === 0)
+      return "Call discover_tools with query set to one tool name. The search may load other matches.";
+    if (capacity < count)
+      return `Use discover_tools with up to ${String(capacity)} exact tool ${capacity === 1 ? "name" : "names"} in the names array per call.`;
+    return "Use discover_tools with the exact names of the tools you want to load.";
   }
 
   private exactNames(requested: readonly string[]) {
@@ -222,7 +219,7 @@ export class ProgressiveToolCatalog {
             ? "No matches. Try fewer or different task keywords, or browse without query."
             : "No remaining matches at this offset. Use offset 0 to restart this query, or select an earlier offset."
           : !input.load
-            ? previewNextStep(selected.length, this.host.maximumInputElements)
+            ? this.previewNextStep(selected.length)
             : `Call the returned tool by its original name using input_schema. ${DISCOVERY_REFRESH_GUIDANCE}`,
     };
     const payload = ownedJsonObjectSchema.parse(result);
