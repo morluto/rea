@@ -382,6 +382,102 @@ it("leaves a base unknown when its getter loads something other than an import",
   });
 });
 
+const loaded = { ordinal: 5, loaded: true } as const;
+const returnsNull = { returns: null } as const;
+const word = (value: number) => {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32LE(value);
+  return bytes;
+};
+
+it.each<{
+  readonly name: string;
+  readonly machine: MfcMachine;
+  readonly base: MfcFixtureClass["base"];
+  readonly at: number;
+  readonly bytes: Uint8Array;
+}>([
+  {
+    name: "x86 code that stores to the slot",
+    machine: "x86",
+    base: loaded,
+    at: 0,
+    bytes: Buffer.from([0xa3]),
+  },
+  {
+    name: "x86 code that continues after the load",
+    machine: "x86",
+    base: loaded,
+    at: 5,
+    bytes: Buffer.from([0x90]),
+  },
+  {
+    name: "x64 code that continues after the load",
+    machine: "x64",
+    base: loaded,
+    at: 7,
+    bytes: Buffer.from([0x90]),
+  },
+  {
+    name: "ARM64 code that loads 32 bits",
+    machine: "arm64",
+    base: loaded,
+    at: 7,
+    bytes: Buffer.from([0xb9]),
+  },
+  {
+    name: "ARM64 code that loads another register",
+    machine: "arm64",
+    base: loaded,
+    at: 4,
+    bytes: Buffer.from([0x01]),
+  },
+  {
+    name: "ARM64 code that continues after the load",
+    machine: "arm64",
+    base: loaded,
+    at: 8,
+    bytes: word(0xd503201f),
+  },
+  {
+    name: "x86 code that continues after clearing the result",
+    machine: "x86",
+    base: returnsNull,
+    at: 2,
+    bytes: Buffer.from([0x90]),
+  },
+  {
+    name: "ARM64 code that returns one",
+    machine: "arm64",
+    base: returnsNull,
+    at: 0,
+    bytes: word(0xd2800020),
+  },
+  {
+    name: "ARM64 code that continues after clearing the result",
+    machine: "arm64",
+    base: returnsNull,
+    at: 4,
+    bytes: word(0xd503201f),
+  },
+])("does not take $name for a base getter", async (scenario) => {
+  const { machine, base, at, bytes } = scenario;
+  const image = buildMfcImage([{ ...root(machine), base, vftables: [{}] }], {
+    machine,
+  });
+  const baseField = image.records.get("CObject")! + 2 * image.width + 8;
+  const getter = image.bytes.readUInt32LE(image.fileOffset(baseField)) & 0xffff;
+  image.bytes.set(bytes, image.fileOffset(getter) + at);
+  expect(await inspectBytes(image.bytes)).toMatchObject({
+    ok: true,
+    value: {
+      classes: [
+        { name: "CObject", base: { kind: "unknown", rva: hex(getter) } },
+      ],
+    },
+  });
+});
+
 it("reports a Serialize slot that only returns as code", async () => {
   const image = buildMfcImage([
     { name: "CObject", size: 8, vftables: [{ serialize: 1 }] },
