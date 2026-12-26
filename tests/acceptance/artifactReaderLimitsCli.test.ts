@@ -334,6 +334,11 @@ for (const { format, create, expansionBytes } of expansionCases) {
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "resource_constraint",
+      remediation: {
+        action: expect.stringContaining(
+          "artifact_limits.expanded_bytes (in --artifact-limits)",
+        ),
+      },
       details: {
         boundary: "capacity",
         reader_limit: {

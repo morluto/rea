@@ -12,7 +12,7 @@ import type { DirectAnalysisResult } from "../application/DirectAnalysisCleanup.
 import {
   CliOutcome,
   cliAnalysisFailure,
-  cliNestedAnalysisFailure,
+  CliNestedAnalysisFailure,
 } from "../cliLogging.js";
 import { withEvidenceCallerInputPath } from "../domain/evidence.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
@@ -161,4 +161,4 @@ export const sessionStatusOutcome = (
 ): CliOutcome =>
   result.ok || result.cleanup !== undefined
     ? directAnalysisOutcome(result)
-    : cliNestedAnalysisFailure(projectInvocationFailure(result.error));
+    : new CliNestedAnalysisFailure(projectInvocationFailure(result.error));

@@ -26,10 +26,10 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
-  currentDirectoryPrefixLimitation,
+  redundantSegmentsLimitation,
   malformedArtifact,
   normalizeArtifactPath,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
   type ArtifactEntry,
   type ArtifactTraversalOmission,
 } from "../resources/index.js";
@@ -60,7 +60,7 @@ const OMITTED_FILE_TYPES: ReadonlyMap<
 
 const logicalMemberPath = (name: string): string | null | undefined => {
   if (name.length === 0) return null;
-  const relative = withoutCurrentDirectoryPrefix(name.replace(/^\/+/u, ""));
+  const relative = withoutRedundantSegments(name.replace(/^\/+/u, ""));
   if (/^(?:\.\/?|\/*)$/u.test(relative)) return undefined;
   try {
     return normalizeArtifactPath(relative);
@@ -543,7 +543,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         `${String(absoluteNames)} cpio member name(s) are absolute; each logical path drops the leading "/" and each occurrence's source_path keeps the stored name.`,
       );
     if (prefixedNames > 0)
-      limitations.push(currentDirectoryPrefixLimitation("cpio", prefixedNames));
+      limitations.push(redundantSegmentsLimitation("cpio", prefixedNames));
     if (directoryBodies > 0)
       limitations.push(
         `${String(directoryBodies)} cpio directory record(s) declare file bytes; those bytes were not read.`,

@@ -1,5 +1,7 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { functionDossierSchema } from "../../../src/domain/native/functionDossier.js";
 import { ghidraFunctionDossier } from "../../../src/domain/ghidraValues.fixture.js";
 import {
@@ -75,50 +77,45 @@ it("returns caller-defined type readback and refuses a reply outside the contrac
     effects: DEFINITION_EFFECTS,
   };
   const requests: Readonly<Record<string, JsonValue>>[] = [];
-  const harness = await connectGhidraMcp(
-    "ghidra-type-definitions",
-    (_, input) => {
+  const harness = closedAfterTest(
+    await connectGhidraMcp("ghidra-type-definitions", (_, input) => {
       requests.push(input);
       return Promise.resolve(ok(output));
-    },
+    }),
   );
-  try {
-    const defined = await harness.mcp.callTool({
+  const defined = await harness.mcp.callTool({
+    name: "define_native_data_types",
+    arguments: { declarations: DECLARATIONS },
+  });
+  expect(defined.isError).not.toBe(true);
+  expect(defined.structuredContent).toMatchObject({
+    operation: "define_native_data_types",
+    normalized_result: { types: [SESSION_TYPE], effects: DEFINITION_EFFECTS },
+  });
+  expect(requests).toEqual([{ declarations: DECLARATIONS }]);
+  for (const value of [
+    { types: [], effects: DEFINITION_EFFECTS },
+    {
+      types: [{ ...SESSION_TYPE, status: "replaced" }],
+      effects: DEFINITION_EFFECTS,
+    },
+    {
+      types: [{ ...SESSION_TYPE, kind: "pointer" }],
+      effects: DEFINITION_EFFECTS,
+    },
+    {
+      types: [SESSION_TYPE],
+      effects: { ...DEFINITION_EFFECTS, source_bytes_modified: true },
+    },
+  ]) {
+    output = jsonValueSchema.parse(value);
+    const reply = await harness.mcp.callTool({
       name: "define_native_data_types",
       arguments: { declarations: DECLARATIONS },
     });
-    expect(defined.isError).not.toBe(true);
-    expect(defined.structuredContent).toMatchObject({
-      operation: "define_native_data_types",
-      normalized_result: { types: [SESSION_TYPE], effects: DEFINITION_EFFECTS },
+    expect(parseMcpToolError(reply)).toMatchObject({
+      error: { code: "unreadable_output" },
     });
-    expect(requests).toEqual([{ declarations: DECLARATIONS }]);
-    for (const value of [
-      { types: [], effects: DEFINITION_EFFECTS },
-      {
-        types: [{ ...SESSION_TYPE, status: "replaced" }],
-        effects: DEFINITION_EFFECTS,
-      },
-      {
-        types: [{ ...SESSION_TYPE, kind: "pointer" }],
-        effects: DEFINITION_EFFECTS,
-      },
-      {
-        types: [SESSION_TYPE],
-        effects: { ...DEFINITION_EFFECTS, source_bytes_modified: true },
-      },
-    ]) {
-      output = jsonValueSchema.parse(value);
-      const reply = await harness.mcp.callTool({
-        name: "define_native_data_types",
-        arguments: { declarations: DECLARATIONS },
-      });
-      expect(parseMcpToolError(reply)).toMatchObject({
-        error: { code: "unreadable_output" },
-      });
-    }
-  } finally {
-    await harness.close();
   }
 });
 
@@ -128,45 +125,43 @@ it("reports the applied prototype and its source with the annotation readback", 
     "double fixture_main(session * s, uint mask)",
     "user_defined",
   );
-  const harness = await connectGhidraMcp("ghidra-signature", (_, input) => {
-    requests.push(input);
-    return Promise.resolve(ok(output));
+  const harness = closedAfterTest(
+    await connectGhidraMcp("ghidra-signature", (_, input) => {
+      requests.push(input);
+      return Promise.resolve(ok(output));
+    }),
+  );
+  const procedure = "0x401000";
+  const applied = await harness.mcp.callTool({
+    name: "annotate_native_function",
+    arguments: { procedure, signature: SIGNATURE },
   });
-  try {
-    const procedure = "0x401000";
-    const applied = await harness.mcp.callTool({
-      name: "annotate_native_function",
-      arguments: { procedure, signature: SIGNATURE },
-    });
-    expect(applied.isError).not.toBe(true);
-    expect(applied.structuredContent).toMatchObject({
-      normalized_result: {
-        annotations: {
-          signature: "double fixture_main(session * s, uint mask)",
-          signature_source: "user_defined",
-          calling_convention: "__stdcall",
-        },
+  expect(applied.isError).not.toBe(true);
+  expect(applied.structuredContent).toMatchObject({
+    normalized_result: {
+      annotations: {
+        signature: "double fixture_main(session * s, uint mask)",
+        signature_source: "user_defined",
+        calling_convention: "__stdcall",
       },
-    });
-    expect(requests).toEqual([{ procedure, signature: SIGNATURE }]);
-    const { annotations, ...rest } = annotationReply(
-      "int f(void)",
-      "analysis",
-    ) as {
-      annotations: Record<string, JsonValue>;
-    };
-    const { signature_source: _source, ...unsourced } = annotations;
-    output = jsonValueSchema.parse({ ...rest, annotations: unsourced });
-    const reply = await harness.mcp.callTool({
-      name: "annotate_native_function",
-      arguments: { procedure, signature: SIGNATURE },
-    });
-    expect(parseMcpToolError(reply)).toMatchObject({
-      error: { code: "unreadable_output" },
-    });
-  } finally {
-    await harness.close();
-  }
+    },
+  });
+  expect(requests).toEqual([{ procedure, signature: SIGNATURE }]);
+  const { annotations, ...rest } = annotationReply(
+    "int f(void)",
+    "analysis",
+  ) as {
+    annotations: Record<string, JsonValue>;
+  };
+  const { signature_source: _source, ...unsourced } = annotations;
+  output = jsonValueSchema.parse({ ...rest, annotations: unsourced });
+  const reply = await harness.mcp.callTool({
+    name: "annotate_native_function",
+    arguments: { procedure, signature: SIGNATURE },
+  });
+  expect(parseMcpToolError(reply)).toMatchObject({
+    error: { code: "unreadable_output" },
+  });
 });
 
 it.each([
@@ -211,9 +206,8 @@ it.each([
 ] as const)(
   "attributes the $remoteCode refusal to $field and keeps the bridge's reason",
   async ({ operation, remoteCode, field, message, recovery }) => {
-    const harness = await connectGhidraMcp(
-      `ghidra-${remoteCode}`,
-      (requested, input) =>
+    const harness = closedAfterTest(
+      await connectGhidraMcp(`ghidra-${remoteCode}`, (requested, input) =>
         Promise.resolve(
           requested === operation
             ? err(
@@ -226,45 +220,42 @@ it.each([
               )
             : ok(ghidraFixtureResult(requested, input)),
         ),
+      ),
     );
-    try {
-      const reply = await harness.mcp.callTool({
-        name: operation,
-        arguments:
-          operation === "annotate_native_function"
-            ? { procedure: "0x401000", name: "renamed", signature: SIGNATURE }
-            : { declarations: DECLARATIONS },
+    const reply = await harness.mcp.callTool({
+      name: operation,
+      arguments:
+        operation === "annotate_native_function"
+          ? { procedure: "0x401000", name: "renamed", signature: SIGNATURE }
+          : { declarations: DECLARATIONS },
+    });
+    const { error } = parseMcpToolError(reply);
+    expect(error).toMatchObject({
+      code: "invalid_request",
+      category: "invalid_input",
+      retryable: false,
+      details: {
+        operation,
+        issues: [{ path: [field], reason: "invalid_value", message }],
+      },
+    });
+    if (recovery === undefined) {
+      expect(error.recovery).toMatchObject({
+        kind: "inspect_input_contract",
       });
-      const { error } = parseMcpToolError(reply);
-      expect(error).toMatchObject({
-        code: "invalid_request",
-        category: "invalid_input",
-        retryable: false,
-        details: {
-          operation,
-          issues: [{ path: [field], reason: "invalid_value", message }],
-        },
+    } else {
+      expect(error.remediation.action).toMatch(recovery.action);
+      expect(error.remediation.action).not.toMatch(/\bCLI\b|\brea \b|MCP/u);
+      expect(error.details).toMatchObject({
+        related_operations: recovery.operations,
       });
-      if (recovery === undefined) {
-        expect(error.recovery).toMatchObject({
-          kind: "inspect_input_contract",
-        });
-      } else {
-        expect(error.remediation.action).toMatch(recovery.action);
-        expect(error.remediation.action).not.toMatch(/\bCLI\b|\brea \b|MCP/u);
-        expect(error.details).toMatchObject({
-          related_operations: recovery.operations,
-        });
-        expect(error.recovery).toBeUndefined();
-      }
-      const next = await harness.mcp.callTool({
-        name: "procedure_info",
-        arguments: { procedure: "0x401000" },
-      });
-      expect(next.isError).not.toBe(true);
-    } finally {
-      await harness.close();
+      expect(error.recovery).toBeUndefined();
     }
+    const next = await harness.mcp.callTool({
+      name: "procedure_info",
+      arguments: { procedure: "0x401000" },
+    });
+    expect(next.isError).not.toBe(true);
   },
 );
 
@@ -285,9 +276,8 @@ it.each([
   "refuses $parameter outside its range before the bridge and forwards text of any length",
   async ({ operation, field, parameter, rangeMaximum }) => {
     const requests: Readonly<Record<string, JsonValue>>[] = [];
-    const harness = await connectGhidraMcp(
-      `ghidra-${field}-range`,
-      (requested, input) => {
+    const harness = closedAfterTest(
+      await connectGhidraMcp(`ghidra-${field}-range`, (requested, input) => {
         requests.push(input);
         return Promise.resolve(
           ok(
@@ -296,52 +286,48 @@ it.each([
               : annotationReply("int fixture_main(void)", "user_defined"),
           ),
         );
-      },
+      }),
     );
-    try {
-      const call = (values: Record<string, JsonValue>) =>
-        harness.mcp.callTool({
-          name: operation,
-          arguments: {
-            ...(operation === "annotate_native_function"
-              ? { procedure: "0x401000" }
-              : {}),
-            ...values,
-          },
-        });
-      const before = harness.calls.length;
-      for (const bound of [15, rangeMaximum + 1]) {
-        const { error } = parseMcpToolError(
-          await call({ [field]: SIGNATURE, [parameter]: bound }),
-        );
-        expect(error).toMatchObject({
-          code: "invalid_request",
-          details: { issues: [{ path: [parameter] }] },
-        });
-      }
-      if (operation === "annotate_native_function") {
-        const { error } = parseMcpToolError(
-          await call({ name: "renamed", [parameter]: 64 }),
-        );
-        expect(error).toMatchObject({
-          code: "invalid_request",
-          details: { issues: [{ path: [parameter] }] },
-        });
-      }
-      expect(harness.calls.length).toBe(before);
-      const long = "x".repeat(rangeMaximum + 1);
-      expect((await call({ [field]: long })).isError).not.toBe(true);
-      expect(
-        (await call({ [field]: SIGNATURE, [parameter]: rangeMaximum })).isError,
-      ).not.toBe(true);
-      expect(requests.slice(-2).map((request) => request[parameter])).toEqual([
-        undefined,
-        rangeMaximum,
-      ]);
-      expect(requests.at(-2)?.[field]).toBe(long);
-    } finally {
-      await harness.close();
+    const call = (values: Record<string, JsonValue>) =>
+      harness.mcp.callTool({
+        name: operation,
+        arguments: {
+          ...(operation === "annotate_native_function"
+            ? { procedure: "0x401000" }
+            : {}),
+          ...values,
+        },
+      });
+    const before = harness.calls.length;
+    for (const bound of [15, rangeMaximum + 1]) {
+      const { error } = parseMcpToolError(
+        await call({ [field]: SIGNATURE, [parameter]: bound }),
+      );
+      expect(error).toMatchObject({
+        code: "invalid_request",
+        details: { issues: [{ path: [parameter] }] },
+      });
     }
+    if (operation === "annotate_native_function") {
+      const { error } = parseMcpToolError(
+        await call({ name: "renamed", [parameter]: 64 }),
+      );
+      expect(error).toMatchObject({
+        code: "invalid_request",
+        details: { issues: [{ path: [parameter] }] },
+      });
+    }
+    expect(harness.calls.length).toBe(before);
+    const long = "x".repeat(rangeMaximum + 1);
+    expect((await call({ [field]: long })).isError).not.toBe(true);
+    expect(
+      (await call({ [field]: SIGNATURE, [parameter]: rangeMaximum })).isError,
+    ).not.toBe(true);
+    expect(requests.slice(-2).map((request) => request[parameter])).toEqual([
+      undefined,
+      rangeMaximum,
+    ]);
+    expect(requests.at(-2)?.[field]).toBe(long);
   },
 );
 
@@ -403,56 +389,52 @@ it.each([
     const field =
       operation === "annotate_native_function" ? "signature" : "declarations";
     const message = `${field} has ${String(text.length)} UTF-16 code units`;
-    const harness = await connectGhidraMcp(
-      `ghidra-${remoteCode}`,
-      (requested, input) =>
+    const harness = closedAfterTest(
+      await connectGhidraMcp(`ghidra-${remoteCode}`, (requested, input) =>
         Promise.resolve(
           requested === operation
             ? err(bridgeRefusal(remoteCode, message, text.length))
             : ok(ghidraFixtureResult(requested, input)),
         ),
+      ),
     );
-    try {
-      const { error } = parseMcpToolError(
-        await harness.mcp.callTool({
-          name: operation,
-          arguments: {
-            ...(operation === "annotate_native_function"
-              ? { procedure: "0x401000" }
-              : {}),
-            [field]: text,
-            ...(bound === undefined ? {} : { [limit.parameter]: bound }),
-          },
-        }),
-      );
-      expect(error).toMatchObject({
-        code: "resource_constraint",
-        category: "resource_constraint",
-        retryable: false,
-        details: {
-          operation,
-          limit: {
-            control_kind: "parameter",
-            unit: "count",
-            applies_at: "next_call",
-            ...limit,
-          },
+    const { error } = parseMcpToolError(
+      await harness.mcp.callTool({
+        name: operation,
+        arguments: {
+          ...(operation === "annotate_native_function"
+            ? { procedure: "0x401000" }
+            : {}),
+          [field]: text,
+          ...(bound === undefined ? {} : { [limit.parameter]: bound }),
         },
-      });
-      expect(error.message).toContain(message);
-      expect(error.message).toContain(
-        `${limit.parameter} admits at most ${String(limit.effective_value)}`,
-      );
-      expect(error.message).toContain("Nothing in this call was applied");
-      expect(error.remediation.action).toMatch(recovery);
-      const next = await harness.mcp.callTool({
-        name: "procedure_info",
-        arguments: { procedure: "0x401000" },
-      });
-      expect(next.isError).not.toBe(true);
-    } finally {
-      await harness.close();
-    }
+      }),
+    );
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      category: "resource_constraint",
+      retryable: false,
+      details: {
+        operation,
+        limit: {
+          control_kind: "parameter",
+          unit: "count",
+          applies_at: "next_call",
+          ...limit,
+        },
+      },
+    });
+    expect(error.message).toContain(message);
+    expect(error.message).toContain(
+      `${limit.parameter} admits at most ${String(limit.effective_value)}`,
+    );
+    expect(error.message).toContain("Nothing in this call was applied");
+    expect(error.remediation.action).toMatch(recovery);
+    const next = await harness.mcp.callTool({
+      name: "procedure_info",
+      arguments: { procedure: "0x401000" },
+    });
+    expect(next.isError).not.toBe(true);
   },
 );
 
@@ -490,68 +472,65 @@ it.each([
     const field =
       operation === "annotate_native_function" ? "signature" : "declarations";
     const message = `${field} nests parentheses ${String(required)} levels deep, first beyond ${String(effective)} at line 1, column 30`;
-    const harness = await connectGhidraMcp(
-      `ghidra-parenthesis-depth-${String(required)}`,
-      (requested, input) =>
-        Promise.resolve(
-          requested === operation
-            ? err(bridgeRefusal("parenthesis_depth_limit", message, required))
-            : ok(ghidraFixtureResult(requested, input)),
-        ),
+    const harness = closedAfterTest(
+      await connectGhidraMcp(
+        `ghidra-parenthesis-depth-${String(required)}`,
+        (requested, input) =>
+          Promise.resolve(
+            requested === operation
+              ? err(bridgeRefusal("parenthesis_depth_limit", message, required))
+              : ok(ghidraFixtureResult(requested, input)),
+          ),
+      ),
     );
-    try {
-      const { error } = parseMcpToolError(
-        await harness.mcp.callTool({
-          name: operation,
-          arguments: {
-            ...(operation === "annotate_native_function"
-              ? { procedure: "0x401000", signature: SIGNATURE }
-              : { declarations: DECLARATIONS }),
-            ...(bound === undefined ? {} : { parenthesis_max_depth: bound }),
-          },
-        }),
-      );
-      expect(error).toMatchObject({
-        code: "resource_constraint",
-        retryable: false,
-        details: {
-          operation,
-          limit: {
-            control_kind: "parameter",
-            parameter: "parenthesis_max_depth",
-            effective_value: effective,
-            unit: "count",
-            minimum: 1,
-            maximum: 12,
-            default_value: 8,
-            applies_at: "next_call",
-            required_value: required,
-          },
+    const { error } = parseMcpToolError(
+      await harness.mcp.callTool({
+        name: operation,
+        arguments: {
+          ...(operation === "annotate_native_function"
+            ? { procedure: "0x401000", signature: SIGNATURE }
+            : { declarations: DECLARATIONS }),
+          ...(bound === undefined ? {} : { parenthesis_max_depth: bound }),
         },
-      });
-      expect(error.details).toMatchObject({
-        refusal: {
-          kind: "adjustable_budget",
-          control: "parenthesis_max_depth",
+      }),
+    );
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        operation,
+        limit: {
+          control_kind: "parameter",
+          parameter: "parenthesis_max_depth",
+          effective_value: effective,
+          unit: "count",
+          minimum: 1,
+          maximum: 12,
+          default_value: 8,
+          applies_at: "next_call",
+          required_value: required,
         },
-      });
-      expect(error.message).toContain(message);
-      expect(error.message).toContain(
-        `parenthesis_max_depth admits at most ${String(effective)} levels`,
-      );
-      expect(error.remediation.action).toMatch(recovery);
-    } finally {
-      await harness.close();
-    }
+      },
+    });
+    expect(error.details).toMatchObject({
+      refusal: {
+        kind: "adjustable_budget",
+        control: "parenthesis_max_depth",
+      },
+    });
+    expect(error.message).toContain(message);
+    expect(error.message).toContain(
+      `parenthesis_max_depth admits at most ${String(effective)} levels`,
+    );
+    expect(error.remediation.action).toMatch(recovery);
   },
 );
 
 it("reports a type chained deeper than Ghidra's stack admits as a fixed ceiling", async () => {
   const message =
     "declarations defines rea_chain, chained 300 levels deep through pointers, arrays, typedefs, members or existing database types";
-  const harness = await connectGhidraMcp(
-    "ghidra-type-depth",
-    (requested, input) =>
+  const harness = closedAfterTest(
+    await connectGhidraMcp("ghidra-type-depth", (requested, input) =>
       Promise.resolve(
         requested === "define_native_data_types"
           ? err(
@@ -564,40 +543,37 @@ it("reports a type chained deeper than Ghidra's stack admits as a fixed ceiling"
             )
           : ok(ghidraFixtureResult(requested, input)),
       ),
+    ),
   );
-  try {
-    const { error } = parseMcpToolError(
-      await harness.mcp.callTool({
-        name: "define_native_data_types",
-        arguments: { declarations: DECLARATIONS },
-      }),
-    );
-    expect(error).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        operation: "define_native_data_types",
-        refusal: {
-          kind: "fixed_ceiling",
-          allowance: "The Ghidra C type depth allowance",
-          limit: 256,
-          unit: "levels",
-        },
+  const { error } = parseMcpToolError(
+    await harness.mcp.callTool({
+      name: "define_native_data_types",
+      arguments: { declarations: DECLARATIONS },
+    }),
+  );
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      operation: "define_native_data_types",
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "The Ghidra C type depth allowance",
+        limit: 256,
+        unit: "levels",
       },
-    });
-    expect(error.details).not.toHaveProperty("limit");
-    expect(error.message).toContain(`${message}, above the 256-level limit`);
-    expect(error.remediation.action).toMatch(
-      /only fewer nested pointer, array, typedef or member levels does/u,
-    );
-    const next = await harness.mcp.callTool({
-      name: "procedure_info",
-      arguments: { procedure: "0x401000" },
-    });
-    expect(next.isError).not.toBe(true);
-  } finally {
-    await harness.close();
-  }
+    },
+  });
+  expect(error.details).not.toHaveProperty("limit");
+  expect(error.message).toContain(`${message}, above the 256-level limit`);
+  expect(error.remediation.action).toMatch(
+    /only fewer nested pointer, array, typedef or member levels does/u,
+  );
+  const next = await harness.mcp.callTool({
+    name: "procedure_info",
+    arguments: { procedure: "0x401000" },
+  });
+  expect(next.isError).not.toBe(true);
 });
 
 it("returns the qualifiers each edit could not record", async () => {
@@ -605,9 +581,8 @@ it("returns the qualifiers each edit could not record", async () => {
   const PURE_QUALIFIERS = ["restrict", "__unaligned", "__w64"].map(
     (name, index) => ({ qualifier: name, line: 2, column: 1 + index }),
   );
-  const harness = await connectGhidraMcp(
-    "ghidra-dropped-qualifiers",
-    (requested) =>
+  const harness = closedAfterTest(
+    await connectGhidraMcp("ghidra-dropped-qualifiers", (requested) =>
       Promise.resolve(
         ok(
           requested === "define_native_data_types"
@@ -633,32 +608,29 @@ it("returns the qualifiers each edit could not record", async () => {
               },
         ),
       ),
+    ),
   );
-  try {
-    const defined = await harness.mcp.callTool({
-      name: "define_native_data_types",
-      arguments: { declarations: DECLARATIONS },
-    });
-    expect(defined.structuredContent).toMatchObject({
-      normalized_result: {
-        dropped_qualifiers: [qualifier, ...PURE_QUALIFIERS],
-      },
-    });
-    const annotated = await harness.mcp.callTool({
-      name: "annotate_native_function",
-      arguments: { procedure: "0x401000", signature: SIGNATURE },
-    });
-    expect(annotated.structuredContent).toMatchObject({
-      normalized_result: {
-        dropped_qualifiers: [
-          { ...qualifier, parameter_index: 0 },
-          { qualifier: "volatile", parameter_index: null },
-        ],
-      },
-    });
-  } finally {
-    await harness.close();
-  }
+  const defined = await harness.mcp.callTool({
+    name: "define_native_data_types",
+    arguments: { declarations: DECLARATIONS },
+  });
+  expect(defined.structuredContent).toMatchObject({
+    normalized_result: {
+      dropped_qualifiers: [qualifier, ...PURE_QUALIFIERS],
+    },
+  });
+  const annotated = await harness.mcp.callTool({
+    name: "annotate_native_function",
+    arguments: { procedure: "0x401000", signature: SIGNATURE },
+  });
+  expect(annotated.structuredContent).toMatchObject({
+    normalized_result: {
+      dropped_qualifiers: [
+        { ...qualifier, parameter_index: 0 },
+        { qualifier: "volatile", parameter_index: null },
+      ],
+    },
+  });
 });
 
 it.each(["annotate_native_function", "define_native_data_types"] as const)(
@@ -666,55 +638,53 @@ it.each(["annotate_native_function", "define_native_data_types"] as const)(
   async (operation) => {
     const message =
       "The type name size_t names different types in the database: /DWARF/size_t, /stddef.h/size_t";
-    const harness = await connectGhidraMcp(
-      `ghidra-ambiguous-${operation}`,
-      (requested, input) =>
-        Promise.resolve(
-          requested === operation
-            ? err(
-                GhidraSessionError.create(
-                  "remote",
-                  message,
-                  {},
-                  { remoteCode: "ambiguous_data_type" },
-                ),
-              )
-            : ok(ghidraFixtureResult(requested, input)),
-        ),
+    const harness = closedAfterTest(
+      await connectGhidraMcp(
+        `ghidra-ambiguous-${operation}`,
+        (requested, input) =>
+          Promise.resolve(
+            requested === operation
+              ? err(
+                  GhidraSessionError.create(
+                    "remote",
+                    message,
+                    {},
+                    { remoteCode: "ambiguous_data_type" },
+                  ),
+                )
+              : ok(ghidraFixtureResult(requested, input)),
+          ),
+      ),
     );
-    try {
-      const { error } = parseMcpToolError(
-        await harness.mcp.callTool({
-          name: operation,
-          arguments:
-            operation === "annotate_native_function"
-              ? { procedure: "0x401000", signature: SIGNATURE }
-              : { declarations: DECLARATIONS },
-        }),
-      );
-      expect(error).toMatchObject({
-        code: "invalid_request",
-        details: {
-          issues: [
-            {
-              path: [
-                operation === "annotate_native_function"
-                  ? "signature"
-                  : "declarations",
-              ],
-              message,
-            },
-          ],
-          related_operations: [
-            "inspect_native_data_type",
-            "define_native_data_types",
-          ],
-        },
-      });
-      expect(error.remediation.action).toMatch(/unique in the database/u);
-    } finally {
-      await harness.close();
-    }
+    const { error } = parseMcpToolError(
+      await harness.mcp.callTool({
+        name: operation,
+        arguments:
+          operation === "annotate_native_function"
+            ? { procedure: "0x401000", signature: SIGNATURE }
+            : { declarations: DECLARATIONS },
+      }),
+    );
+    expect(error).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [
+          {
+            path: [
+              operation === "annotate_native_function"
+                ? "signature"
+                : "declarations",
+            ],
+            message,
+          },
+        ],
+        related_operations: [
+          "inspect_native_data_type",
+          "define_native_data_types",
+        ],
+      },
+    });
+    expect(error.remediation.action).toMatch(/unique in the database/u);
   },
 );
 
@@ -731,47 +701,45 @@ it("refuses non-equivalent types that share one Ghidra name and stores nothing",
     ),
     { remoteCode },
   );
-  const harness = await connectGhidraMcp(
-    "ghidra-conflicting-type-definitions",
-    (requested, input) =>
-      Promise.resolve(
-        requested === "define_native_data_types"
-          ? err(failure)
-          : ok(ghidraFixtureResult(requested, input)),
-      ),
+  const harness = closedAfterTest(
+    await connectGhidraMcp(
+      "ghidra-conflicting-type-definitions",
+      (requested, input) =>
+        Promise.resolve(
+          requested === "define_native_data_types"
+            ? err(failure)
+            : ok(ghidraFixtureResult(requested, input)),
+        ),
+    ),
   );
-  try {
-    const { error } = parseMcpToolError(
-      await harness.mcp.callTool({
-        name: "define_native_data_types",
-        arguments: {
-          declarations: "struct item { int x; }; typedef int item;",
-        },
-      }),
-    );
-    expect(error).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
-      retryable: false,
-      details: {
-        operation: "define_native_data_types",
-        issues: [{ path: ["declarations"], reason: "invalid_value" }],
-        diagnostics: {
-          diagnostic_scope: "request",
-          remote_code: remoteCode,
-        },
-        related_operations: ["define_native_data_types"],
+  const { error } = parseMcpToolError(
+    await harness.mcp.callTool({
+      name: "define_native_data_types",
+      arguments: {
+        declarations: "struct item { int x; }; typedef int item;",
       },
-    });
-    expect(error.recovery).toBeUndefined();
-    const next = await harness.mcp.callTool({
-      name: "procedure_info",
-      arguments: { procedure: "0x401000" },
-    });
-    expect(next.isError).not.toBe(true);
-  } finally {
-    await harness.close();
-  }
+    }),
+  );
+  expect(error).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+    retryable: false,
+    details: {
+      operation: "define_native_data_types",
+      issues: [{ path: ["declarations"], reason: "invalid_value" }],
+      diagnostics: {
+        diagnostic_scope: "request",
+        remote_code: remoteCode,
+      },
+      related_operations: ["define_native_data_types"],
+    },
+  });
+  expect(error.recovery).toBeUndefined();
+  const next = await harness.mcp.callTool({
+    name: "procedure_info",
+    arguments: { procedure: "0x401000" },
+  });
+  expect(next.isError).not.toBe(true);
 });
 
 it("reports the prototype of a function-pointer member's function type", async () => {
@@ -787,9 +755,8 @@ it("reports the prototype of a function-pointer member's function type", async (
     calling_convention: "__cdecl",
   };
   let functionDefinition: JsonValue = prototype;
-  const harness = await connectGhidraMcp(
-    "ghidra-function-type",
-    (requested, input) =>
+  const harness = closedAfterTest(
+    await connectGhidraMcp("ghidra-function-type", (requested, input) =>
       Promise.resolve(
         requested === "inspect_native_data_type"
           ? ok(
@@ -818,33 +785,30 @@ it("reports the prototype of a function-pointer member's function type", async (
             )
           : ok(ghidraFixtureResult(requested, input)),
       ),
+    ),
   );
-  try {
-    const inspected = await harness.mcp.callTool({
-      name: "inspect_native_data_type",
-      arguments: { type: "/rea_caller_defined/ops.open" },
-    });
-    expect(inspected.isError, JSON.stringify(inspected.content)).not.toBe(true);
-    expect(inspected.structuredContent).toMatchObject({
-      normalized_result: {
-        kind: "function",
-        source: "caller-defined",
-        function_definition: prototype,
-      },
-    });
-    functionDefinition = jsonValueSchema.parse({
-      ...prototype,
-      varargs: "yes",
-    });
-    expect(
-      parseMcpToolError(
-        await harness.mcp.callTool({
-          name: "inspect_native_data_type",
-          arguments: { type: "/rea_caller_defined/ops.open" },
-        }),
-      ),
-    ).toMatchObject({ error: { code: "unreadable_output" } });
-  } finally {
-    await harness.close();
-  }
+  const inspected = await harness.mcp.callTool({
+    name: "inspect_native_data_type",
+    arguments: { type: "/rea_caller_defined/ops.open" },
+  });
+  expect(inspected.isError, JSON.stringify(inspected.content)).not.toBe(true);
+  expect(inspected.structuredContent).toMatchObject({
+    normalized_result: {
+      kind: "function",
+      source: "caller-defined",
+      function_definition: prototype,
+    },
+  });
+  functionDefinition = jsonValueSchema.parse({
+    ...prototype,
+    varargs: "yes",
+  });
+  expect(
+    parseMcpToolError(
+      await harness.mcp.callTool({
+        name: "inspect_native_data_type",
+        arguments: { type: "/rea_caller_defined/ops.open" },
+      }),
+    ),
+  ).toMatchObject({ error: { code: "unreadable_output" } });
 });

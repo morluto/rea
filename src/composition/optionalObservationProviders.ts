@@ -126,3 +126,18 @@ export const loadOptionalObservationProviders = async (
     },
   };
 };
+
+export const optionalObservationOwners = ({
+  optionalProviderLoadFailures: _failures,
+  ...providers
+}: OptionalProviderLoadResult) => {
+  const owners = new Map<
+    object,
+    { name: string; close: () => Promise<void> }
+  >();
+  for (const [name, provider] of Object.entries(providers)) {
+    if (provider?.close !== undefined && !owners.has(provider))
+      owners.set(provider, { name, close: provider.close.bind(provider) });
+  }
+  return owners.values();
+};

@@ -80,6 +80,7 @@ import {
 import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "../electron/ElectronFuseProviderIdentity.js";
 import { ERLANG_BEAM_PROVIDER_IDENTITY } from "../erlang/ErlangBeamProviderIdentity.js";
 import { V8_CODE_CACHE_PROVIDER_IDENTITY } from "../v8/V8CodeCacheProviderIdentity.js";
+import { JVM_DEBUG_METADATA_PROVIDER } from "../domain/java/jvmDebugMetadataReport.js";
 import { MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY } from "../java/MavenGradleMetadataProviderIdentity.js";
 import { EVMOLE_PROVIDER_IDENTITY } from "../evm/EvmoleProviderIdentity.js";
 import {
@@ -652,6 +653,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY, {
         group: "MAVEN_GRADLE_METADATA_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  jvmDebugMetadata: {
+    providers: [
+      providerBinding(JVM_DEBUG_METADATA_PROVIDER, {
+        group: "JVM_DEBUG_METADATA_TOOL_CONTRACTS",
       }),
     ],
   },

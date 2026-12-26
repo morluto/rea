@@ -143,7 +143,7 @@ it("drops leading slashes from logical paths and keeps the stored name", async (
   ]);
   expect(result.coverage[0]?.limitations).toEqual([
     expect.stringContaining("1 cpio member name(s) are absolute"),
-    "1 cpio member name(s) have a leading current-directory prefix (./) omitted from their logical paths; each occurrence's source_path keeps the recorded name.",
+    '1 cpio member name(s) have empty or "." folder segments, such as a leading ./, omitted from their logical paths; each occurrence\'s source_path keeps the recorded name.',
   ]);
   expect(result.coverage[0]?.status).toBe("complete");
 });

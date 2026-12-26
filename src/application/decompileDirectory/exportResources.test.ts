@@ -2,6 +2,7 @@ import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { OwnedStagedOutput } from "../../filesystem/OwnedStagedOutput.js";
@@ -108,38 +109,35 @@ it("retains the source failure's parsed facts and cancellation identity", () => 
 
 it("stages without publishing, discards unpublished bytes, and reports a staging failure at publication", async () => {
   const root = await createTestTempDirectory("rea-export-staging-");
-  const lease = { release: vi.fn(async () => undefined) };
   const identity = await lstat(root, { bigint: true });
-  const resources = new ExportResources(root, identity, lease, undefined);
-  const missing = new ExportResources(
-    join(root, "absent"),
-    identity,
-    lease,
-    undefined,
-  );
-  try {
-    const [kept, dropped] = await Promise.all([
-      resources.stage("kept"),
-      resources.stage("dropped"),
-    ]);
-    const staged = await readdir(root);
-    expect(staged).toHaveLength(2);
-    expect(staged.every((name) => name.startsWith(".decompile-stage-"))).toBe(
-      true,
+  const open = (path: string) =>
+    closedAfterTest(
+      new ExportResources(
+        path,
+        identity,
+        { release: async () => {} },
+        undefined,
+      ),
     );
-    await resources.discardStaged(dropped);
-    await resources.publishStaged(kept, join(root, "published"), "link");
-    expect(await readdir(root)).toEqual(["published"]);
-    expect(await readFile(join(root, "published"), "utf8")).toBe("kept");
+  const resources = open(root);
+  const missing = open(join(root, "absent"));
+  const [kept, dropped] = await Promise.all([
+    resources.stage("kept"),
+    resources.stage("dropped"),
+  ]);
+  const stage = expect.stringMatching(/^\.decompile-stage-/u);
+  expect(await readdir(root)).toEqual([stage, stage]);
+  await resources.discardStaged(dropped);
+  expect(await readdir(root)).toEqual([stage]);
+  await resources.publishStaged(kept, join(root, "published"), "link");
+  expect(await readdir(root)).toEqual(["published"]);
+  expect(await readFile(join(root, "published"), "utf8")).toBe("kept");
 
-    const failed = await missing.stage("unstaged");
-    expect(failed.owner).toBeUndefined();
-    await expect(
-      missing.publishStaged(failed, join(root, "never"), "link"),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-    await missing.discardStaged(failed);
-    expect(await readdir(root)).toEqual(["published"]);
-  } finally {
-    await resources.close();
-  }
+  const failed = await missing.stage("unstaged");
+  expect(failed.owner).toBeUndefined();
+  await expect(
+    missing.publishStaged(failed, join(root, "never"), "link"),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  await missing.discardStaged(failed);
+  expect(await readdir(root)).toEqual(["published"]);
 });
