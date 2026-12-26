@@ -24,6 +24,7 @@ import {
 import {
   ghidraXtensaCall0Limitations,
   ghidraXtensaExistingProjectLimitations,
+  ghidraXtensaLanguageUnsupportedReason,
   ghidraXtensaLoopLimitations,
   type GhidraXtensaCall0Report,
   type GhidraXtensaLoopReport,
@@ -466,6 +467,27 @@ describe("Ghidra Xtensa hardware loops", () => {
       );
     },
   );
+
+  it("names the language setting that does not fit an Xtensa file", async () => {
+    const refused = await ghidra({
+      REA_GHIDRA_LANGUAGE_ID: "x86:LE:32:default",
+    }).resolveAnalysisProfile(target());
+    expect(refused).toMatchObject({
+      ok: false,
+      error: {
+        settings: [
+          {
+            setting: "REA_GHIDRA_LANGUAGE_ID",
+            constraint: expect.stringContaining("Unset REA_GHIDRA_LANGUAGE_ID"),
+          },
+        ],
+      },
+    });
+    for (const languageId of [undefined, "Xtensa:LE:32:default"])
+      expect(ghidraXtensaLanguageUnsupportedReason(target(), languageId)).toBe(
+        null,
+      );
+  });
 
   it("refuses a profile from before the loop step", async () => {
     const { profile, client } = await call0Session(target(), undefined);

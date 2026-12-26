@@ -3109,12 +3109,17 @@ The catalog profile is independent of this selection.
 | `dotnet`   | `managed,session`                             |
 | `firmware` | `firmware,uefi,direct,session`                |
 | `evidence` | `application,session`                         |
+| `files`    | `artifact,session`                            |
 | `all`      | Every family in the installed version         |
 
 The `web` pack focuses on browser and Electron work. For JavaScript semantics
 or Playwright trace inspection include `application` in a custom list.
 The `evidence` pack pairs `import_evidence_bundle` with `inspect_analysis_view`
 so the agent can page through supported results from a saved bundle.
+The `files` pack includes `inspect_artifact`, `extract_artifact` and
+package readers such as `inspect_python_wheel`. To also page through
+results with `inspect_analysis_view`, use
+`--tool-families artifact,session,application`.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the

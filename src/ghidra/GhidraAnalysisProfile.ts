@@ -37,6 +37,7 @@ import {
   ghidraRiscvProfileParameters,
 } from "./GhidraRiscvProfile.js";
 import {
+  ghidraXtensaLanguageUnsupportedReason,
   ghidraXtensaProfileParameters,
   ghidraXtensaRuleParameters,
 } from "./GhidraXtensaProfile.js";
@@ -276,6 +277,19 @@ export const resolveGhidraAnalysisProfile = async (
   const dosCom = target.format === "dos-com";
   const dos = dosMz || dosCom;
   const pinnedLanguage = ghidraPinnedLanguage(target);
+  const xtensaLanguageReason = ghidraXtensaLanguageUnsupportedReason(
+    target,
+    languageOverride?.languageId,
+  );
+  if (xtensaLanguageReason !== null && languageOverride !== undefined)
+    return err(
+      languageOverrideConflict(languageOverride, xtensaLanguageReason, {
+        languageId: "Xtensa:LE:32:default",
+        ...(languageOverride.compilerSpecId === undefined
+          ? {}
+          : { compilerSpecId: languageOverride.compilerSpecId }),
+      }),
+    );
   const callerMaySelectLegacyMipsLanguage =
     target.architecture === "mips" && isLegacyMipsAdmission(target);
   if (

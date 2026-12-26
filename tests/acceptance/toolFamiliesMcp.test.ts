@@ -96,6 +96,13 @@ it.each([
 it.each([
   ["session", "inspect_analysis_view", "--tool-pack evidence"],
   ["application", "import_evidence_bundle", "--tool-pack evidence"],
+  ["session", "inspect_artifact", "--tool-pack files"],
+  ["artifact", "binary_session", "--tool-pack files"],
+  [
+    "artifact,session",
+    "inspect_analysis_view",
+    "--tool-families artifact,session,application",
+  ],
   [
     "managed,session",
     "inspect_analysis_view",

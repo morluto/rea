@@ -77,7 +77,7 @@ import {
 } from "../domain/agentBudgetFailure.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { fitsMcpRecoveryArguments } from "./mcpRecoveryAdmission.js";
+import { fitsMcpInputLimit } from "./mcpRecoveryAdmission.js";
 
 export const mcpResponseOverflowProjection = (input: {
   readonly completed: boolean;
@@ -337,7 +337,7 @@ export class ToolResultDelivery {
     const fits = (candidate: JsonValue | undefined) =>
       isRecord(candidate) &&
       isRecord(candidate.arguments) &&
-      fitsMcpRecoveryArguments(
+      fitsMcpInputLimit(
         candidate.arguments,
         this.retainedRecoveryTools.maximumInputElements,
       );
@@ -1207,8 +1207,7 @@ const retainedSummaryExample = (
     source: parent.source,
     view: contract.retainedViewExample,
   };
-  if (!fitsMcpRecoveryArguments(arguments_, maximumInputElements))
-    return undefined;
+  if (!fitsMcpInputLimit(arguments_, maximumInputElements)) return undefined;
   return {
     type: "text",
     text: JSON.stringify({

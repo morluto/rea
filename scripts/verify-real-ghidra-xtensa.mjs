@@ -377,6 +377,18 @@ try {
       JSON.stringify(untouched.limitations),
     );
   }
+  const searched = functionDossierSchema.parse(
+    (
+      await evidenceOf("analyze_function", {
+        procedure: hex(XTENSA_LOOP_FIXTURE_SYMBOLS.rea_xtensa_find_end.address),
+        detail: "complete",
+      })
+    ).normalized_result,
+  );
+  assert.match(
+    searched.pseudocode,
+    /do \{[^]*== '\\0'\)[^]*return param_1;[^]*\} while \(param_2 != 0\);\s+return \(char \*\)0x0;/u,
+  );
   const { searchBody, searchLast, searchExit } =
     XTENSA_LOOP_FIXTURE_INSTRUCTIONS;
   const branch = await call("inspect_native_instruction", {
