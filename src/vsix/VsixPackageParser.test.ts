@@ -950,6 +950,41 @@ it("stops ZIP enumeration at the entry budget and reports the declared total", a
   );
 });
 
+it("applies the metadata byte budget separately to each manifest", async () => {
+  const maximum = 2048;
+  const packageJson = JSON.stringify({
+    ...basePackageJsonFields(),
+    main: "./out",
+    description: "p".repeat(1500),
+  });
+  const directoryManifest = JSON.stringify({
+    main: "./start.js",
+    padding: "q".repeat(1500),
+  });
+  const sizes = [defaultVsixManifest, packageJson, directoryManifest].map(
+    (text) => Buffer.byteLength(text),
+  );
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(maximum);
+  expect(total).toBeGreaterThan(maximum);
+  const report = await inspect(
+    {
+      packageJson,
+      includeMain: false,
+      extraMembers: {
+        "extension/out/package.json": directoryManifest,
+        "extension/out/start.js": "exports.activate = () => {};",
+      },
+    },
+    { max_manifest_bytes: maximum },
+  );
+  expect(report.entry_points.main).toEqual({
+    path: "extension/out/start.js",
+    present: true,
+  });
+  expect(report.coverage.examined_manifest_bytes).toBe(total);
+});
+
 it("refuses a vsixmanifest larger than the metadata budget before reading it", async () => {
   const bytes = await vsixPackageFixture();
   await expect(
