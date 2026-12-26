@@ -171,6 +171,7 @@
 * **swf:** follow AVM1 function register writes ([#23680](https://github.com/morluto/rea/issues/23680)) ([836e8cb](https://github.com/morluto/rea/commit/836e8cbc03d594d02d9ee26f09ff56cd822e707f))
 * **swf:** follow AVM2 switch comparisons after the case bodies ([#24536](https://github.com/morluto/rea/issues/24536)) ([cdc299a](https://github.com/morluto/rea/commit/cdc299a6360542b7c58df999b809b95aa5e6c1fd))
 * **swf:** follow AVM2 switch tables without a default ([#24629](https://github.com/morluto/rea/issues/24629)) ([4ad86eb](https://github.com/morluto/rea/commit/4ad86ebcbae01838cc122da54221976857e4821c))
+* **swf:** follow AVM2 writes and deletions with computed names ([#24851](https://github.com/morluto/rea/issues/24851)) ([13129cf](https://github.com/morluto/rea/commit/13129cf7515c4d0f565e6f75ca0934b2ff81c1d1))
 * **swf:** follow both loop exits in an ActionScript 3 case guard ([#24496](https://github.com/morluto/rea/issues/24496)) ([7a1e6e8](https://github.com/morluto/rea/commit/7a1e6e8c600dca7b5967c84475a75215e4b3f9e4))
 * **swf:** follow conditional AVM2 jumps out of loops ([#24476](https://github.com/morluto/rea/issues/24476)) ([ced0618](https://github.com/morluto/rea/commit/ced061849cbf21b0510799d57c83031c566242c4))
 * **swf:** follow final loop cases through shared switch exits ([#24495](https://github.com/morluto/rea/issues/24495)) ([9c10f7a](https://github.com/morluto/rea/commit/9c10f7aa222693396f1021880d97727990d3bfdf))
