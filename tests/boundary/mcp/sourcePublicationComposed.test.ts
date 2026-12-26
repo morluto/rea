@@ -181,7 +181,7 @@ it("does not infer ledger membership from an independently registered reader", a
 it.each([
   {
     name: "compare_process_captures",
-    input: INVESTIGATION_EXAMPLES.compare_process_captures.input,
+    input: INVESTIGATION_EXAMPLES.compare_process_captures,
     kind: "unretained-evidence",
   },
   {

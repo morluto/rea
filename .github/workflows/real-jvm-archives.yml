@@ -6,9 +6,12 @@ on:
       - .github/workflows/real-jvm-archives.yml
       - tests/fixtures/jvm/ArchiveFixture.java
       - tests/acceptance/applications/jvmArchiveCarriers.test.ts
+      - tests/acceptance/jvmDebugMetadataCli.test.ts
       - tests/acceptance/artifactClassification.test.ts
       - src/domain/formatMetadata/jarMetadata.ts
       - src/domain/java/jar*.ts
+      - src/domain/java/jvm*.ts
+      - src/artifacts/JvmDebugArtifactReader.ts
       - src/resources/ZipArtifactReader.ts
       - src/resources/zipJarManifest*.ts
   workflow_dispatch:
@@ -78,9 +81,9 @@ jobs:
         run: node -e 'require("node:fs").accessSync(require("node:path").join(process.env.REA_TEST_JVM_ARCHIVES, "server.ear"))'
       - name: Verify archive selection through CLI and MCP
         if: runner.os != 'Windows'
-        run: npm run test:focused -- tests/acceptance/applications/jvmArchiveCarriers.test.ts tests/acceptance/artifactClassification.test.ts
+        run: npm run test:focused -- tests/acceptance/applications/jvmArchiveCarriers.test.ts tests/acceptance/artifactClassification.test.ts tests/acceptance/jvmDebugMetadataCli.test.ts
       - name: Verify archive selection on isolated Windows runner
         if: runner.os == 'Windows'
         run: |
           npm run compile
-          node scripts/run-exact-tests.mjs run tests/acceptance/applications/jvmArchiveCarriers.test.ts tests/acceptance/artifactClassification.test.ts
+          node scripts/run-exact-tests.mjs run tests/acceptance/applications/jvmArchiveCarriers.test.ts tests/acceptance/artifactClassification.test.ts tests/acceptance/jvmDebugMetadataCli.test.ts

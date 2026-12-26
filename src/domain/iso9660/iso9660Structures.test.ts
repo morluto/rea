@@ -455,6 +455,37 @@ it("decodes both date forms and leaves unrecorded dates null", () => {
   ).toBeNull();
 });
 
+it("distinguishes directory dates by signed quarter-hour offset and retains unknown dates", () => {
+  const dates = [
+    [124, 2, 29, 3, 4, 5, 4],
+    [124, 2, 29, 3, 4, 5, 4],
+    [124, 2, 29, 3, 4, 5, 252],
+    [123, 2, 29, 3, 4, 5, 252],
+    [123, 2, 29, 3, 4, 5, 252],
+    [124, 2, 29, 3, 4, 5, 4],
+  ];
+  const files = dates.map((_, index) => ({
+    path: `DATE${String(index)}.TXT`,
+    bytes: Buffer.from("date"),
+  }));
+  const { bytes, layout } = buildIso9660Image({ files });
+  files.forEach(({ path }, index) => {
+    bytes.set(dates[index]!, layout.primaryRecords.get(path)! + 18);
+  });
+  expect(
+    recordsOf(rootDirectorySteps(bytes, layout))
+      .slice(2)
+      .map(({ recordingDate }) => recordingDate),
+  ).toEqual([
+    "2024-02-29T03:04:05+01:00",
+    "2024-02-29T03:04:05+01:00",
+    "2024-02-29T03:04:05-01:00",
+    null,
+    null,
+    "2024-02-29T03:04:05+01:00",
+  ]);
+});
+
 it("groups multi-extent records and strips version suffixes", () => {
   const { bytes, layout } = buildIso9660Image({
     files: [

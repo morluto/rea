@@ -1,3 +1,7 @@
+import {
+  recognizeArtifactDocument,
+  type ArtifactDocumentFormat,
+} from "./artifactDocument.js";
 import { hasBamlHeader } from "./managed/baml.js";
 import { hasDelphiMapHeader } from "./native/delphiMapSyntax.js";
 import { hasLabviewRsrcHeader } from "./labview/labviewArtifact.js";
@@ -51,6 +55,7 @@ import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
 import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
+import { hasRenpyArchiveHeader } from "./renpyArchive.js";
 import { hasAnvilRegionHeader } from "./anvilRegion.js";
 import { hasExt4Superblock } from "./firmware/ext4Image.js";
 import { hasErofsSuperblock } from "./firmware/erofsImage.js";
@@ -133,6 +138,8 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "windows-shortcut",
   "python-pyc",
   "delphi-map",
+  "maven-pom",
+  "openapi-json",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -158,6 +165,7 @@ export interface ArtifactRecognitionInput {
    * route has read them and the prefix does not reach them.
    */
   readonly iso9660Descriptor?: Uint8Array | undefined;
+  readonly documentFormat?: ArtifactDocumentFormat | null | undefined;
   readonly kubernetesAuditEvent?: boolean | undefined;
 }
 
@@ -319,6 +327,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ({ prefix, fileSize }) =>
     hasMqlProgramMagic(prefix, fileSize)
       ? { state: "recognized", format: "mql-program" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasRenpyArchiveHeader(prefix, fileSize)
+      ? { state: "recognized", format: "renpy-archive" }
       : undefined,
   ({ prefix, fileSize }) =>
     hasRomfsMagic(prefix, fileSize)
@@ -594,6 +606,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "anvil-region" }
       : undefined,
+  recognizeArtifactDocument,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 
 export type RecognizedArtifactFormat = ArtifactClaim["format"];

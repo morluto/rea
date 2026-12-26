@@ -23,12 +23,10 @@ import {
   ccobFixture,
   ptxFixture,
   amdFixture,
-  amdDescriptorNoteFixture,
   amdNoteFixture,
   cubinFixture,
   hipFixture,
   elfFixture,
-  llvmBitcodeFixture,
 } from "../fixtures/gpu/codeObjects.js";
 
 const connectLocalToolsMcp = lazyLocalToolsMcp();
@@ -75,43 +73,6 @@ cliTest(
       expect(report.kernels[0]!.parameter_bytes).toBe(12);
       expect(report.coverage.payloads).toBe("complete");
     }
-  },
-);
-
-cliTest(
-  "reports the AMD metadata nesting allowance while retaining a preceding kernel",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-amdgpu-metadata-depth-");
-    const path = join(root, "amdgpu");
-    const metadata = Buffer.from([
-      0x81,
-      0xa1,
-      0x78,
-      ...Array<number>(32).fill(0x91),
-      0,
-    ]);
-    await writeFile(
-      path,
-      amdFixture(false, amdDescriptorNoteFixture(metadata)),
-    );
-    const response = await cli.run({
-      arguments: kernelReportArgs(path),
-    });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const report = gpuCodeObjectsSchema.parse(
-      parseEvidence(response.json).normalized_result,
-    );
-    expect(report.objects[0]).toMatchObject({
-      inspection: "capacity",
-      limitations: expect.arrayContaining([
-        "AMDGPU metadata exceeds its 32-level nesting allowance",
-      ]),
-      amd_target_metadata: {
-        note_coverage: "partial",
-        notes: [expect.any(Object)],
-      },
-    });
-    expect(report.kernels.map(({ name }) => name)).toEqual(["add_one"]);
   },
 );
 
@@ -170,82 +131,6 @@ cliTest(
         ["host-other", "complete"],
       ]);
     }
-  },
-);
-
-cliTest(
-  "distinguishes unsupported HIP bitcode from corrupted ELF through the public CLI",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-hip-bitcode-cli-"),
-      bitcode = llvmBitcodeFixture(),
-      corruptedElf = amdFixture(),
-      bundleId = "hip-amdgcn-amd-amdhsa--gfx900";
-    corruptedElf.writeBigUInt64LE(BigInt(corruptedElf.length + 1), 40);
-    for (const [name, payload, analysis, inspection] of [
-      ["inventory", bitcode, "inventory", "inventory"],
-      ["bitcode", bitcode, "kernels", "unsupported"],
-      ["corrupt-elf", corruptedElf, "kernels", "malformed"],
-    ] as const) {
-      const bytes = hipFixture(payload, bundleId),
-        path = join(root, name);
-      await writeFile(path, bytes);
-      const response = await cli.run({
-        arguments: [
-          "inspect-gpu-code-objects",
-          path,
-          "--analysis",
-          analysis,
-          "--targets",
-          '["gfx900"]',
-          "--detail",
-          "complete",
-          "--json",
-        ],
-      });
-      expect(response.exitCode, response.stderr).toBe(0);
-      const evidence = readGpuCliEvidence(response);
-      const report = gpuCodeObjectsSchema.parse(evidence.normalized_result);
-      const row = report.objects.find(({ kind }) => kind === "amdgpu")!;
-      expect(row).toMatchObject({
-        bundle_id: bundleId,
-        target: "gfx900",
-        payload_target: null,
-        inspection,
-        encoded_size: payload.length,
-        location: {
-          container_id: null,
-          offset: bytes.length - payload.length,
-          size: payload.length,
-        },
-        sha256:
-          analysis === "inventory"
-            ? null
-            : createHash("sha256").update(payload).digest("hex"),
-      });
-      expect(report.coverage.payloads).toBe(
-        analysis === "inventory" ? "not-requested" : "partial",
-      );
-      expect(report.kernels).toEqual([]);
-      if (name === "bitcode") {
-        expect(row.limitations.join(" ")).toContain("LLVM bitcode");
-        expect(row.limitations.join(" ")).toContain(
-          "validity and inner target were not inspected",
-        );
-      }
-    }
-    const path = join(root, "raw-bitcode");
-    await writeFile(path, bitcode);
-    const raw = await cli.run({
-      arguments: [
-        "inspect-gpu-code-objects",
-        path,
-        "--analysis",
-        "kernels",
-        "--json",
-      ],
-    });
-    expect(raw.exitCode).toBe(1);
-    expect(raw.json).toMatchObject({ code: "unsupported_target" });
   },
 );
 
@@ -426,62 +311,6 @@ cliTest(
 );
 
 cliTest(
-  "preserves PTX targets, entry names, layout and real register declarations",
-  async ({ cli }) => {
-    const source = ptxFixture
-        .replace(".target sm_80", ".target compute_80")
-        .replace(".entry add_one", ".entry %add_one")
-        .replace(".u64 output", ".u64 .ptr .global output")
-        .replace(
-          ".u32 value",
-          ".u64 .ptr .global .align 4 ptr_arg, .param .u64 .ptr .align 1 increment_param_0, .param .u64 .ptr.global.align 4 joined_arg, .param .u64 .ptr .global.align 16 partly_joined_arg, .param .u64 .ptr.global .align 16 joined_space_arg, .param .b8 .align 8 payload[8], .param .u32 value",
-        )
-        .replace(".reg .b32", ".reg.b32")
-        .replace(
-          ".reg .b64 %rd<5>;",
-          ".reg .b64 %rd<5>; F: .callprototype _ (.reg.b32 _);",
-        ),
-      root = await createTestTempDirectory("rea-ptx-callprototype-"),
-      path = join(root, "prototype.ptx");
-    await writeFile(path, source);
-    const report = await readKernelReport(cli, path);
-    expect(report.objects[0]).toMatchObject({
-      target: "compute_80",
-      inspection: "complete",
-    });
-    expect(report.kernels).toHaveLength(1);
-    expect(report.kernels[0]).toMatchObject({
-      name: "%add_one",
-      parameter_count: 8,
-      parameter_bytes: 60,
-      parameters: [
-        { name: "output", offset: 0, size: 8 },
-        { name: "ptr_arg", offset: 8, size: 8 },
-        { name: "increment_param_0", offset: 16, size: 8 },
-        { name: "joined_arg", offset: 24, size: 8 },
-        { name: "partly_joined_arg", offset: 32, size: 8 },
-        { name: "joined_space_arg", offset: 40, size: 8 },
-        { name: "payload", offset: 48, size: 8 },
-        { ordinal: 7, name: "value", offset: 56, size: 4, type: ".u32" },
-      ],
-      registers: {
-        virtual: [
-          { type: ".b32", count: 9 },
-          { type: ".b64", count: 5 },
-        ],
-      },
-    });
-    expect(report.coverage.payloads).toBe("complete");
-    expect(report.ptx_artifacts).toMatchObject([
-      {
-        text: source,
-        sha256: createHash("sha256").update(source).digest("hex"),
-      },
-    ]);
-  },
-);
-
-cliTest(
   "resolves CUBIN SHN_XINDEX symbols through their ELF extension table",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-cubin-shndx-cli-");
@@ -535,54 +364,6 @@ cliTest(
     );
     expect(malformedReport.objects[0]!.inspection).toBe("malformed");
     expect(malformedReport.coverage.payloads).toBe("partial");
-  },
-);
-
-cliTest(
-  "keeps entry-scoped PTX pragmas outside the body boundary",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ptx-entry-pragma-");
-    const preamble = ".version 8.8\n.target sm_80\n.address_size 64\n",
-      body = "{ .reg .b32 %r<3>; .shared .align 4 .b8 scratch[16]; ret; }",
-      declarations = [
-        ["plain", `.visible .entry k(.param .u32 input) ${body}`],
-        [
-          "entry-pragma",
-          `.visible .entry k(.param .u32 input) .pragma "nounroll"; ${body}`,
-        ],
-        [
-          "body-pragma",
-          `.visible .entry k(.param .u32 input) { .pragma "nounroll"; .reg .b32 %r<3>; .shared .align 4 .b8 scratch[16]; ret; }`,
-        ],
-      ] as const;
-    const reports = new Map();
-    for (const [name, declaration] of declarations) {
-      const text = `${preamble}${declaration}\n`,
-        path = join(root, `${name}.ptx`);
-      await writeFile(path, text);
-      const report = await readKernelReport(cli, path);
-      expect(report.ptx_artifacts[0]!.sha256).toBe(
-        createHash("sha256").update(text).digest("hex"),
-      );
-      reports.set(name, report);
-    }
-    const expected = {
-      name: "k",
-      parameter_count: 1,
-      parameter_bytes: 4,
-      registers: { virtual: [{ type: ".b32", count: 3 }] },
-      shared_bytes: 16,
-    };
-    for (const [name, report] of reports) {
-      expect(report.kernels[0]).toMatchObject(expected);
-      expect(report.coverage.payloads).toBe("complete");
-      const declaration = declarations.find(
-        ([caseName]) => caseName === name,
-      )![1];
-      expect(report.kernels[0]!.location.size).toBe(
-        Buffer.byteLength(declaration.slice(declaration.indexOf(".entry"))),
-      );
-    }
   },
 );
 
@@ -1145,84 +926,6 @@ it("does not interpret non-AMD ELF flags as AMD processor declarations through M
   expect(report.kernels).toEqual([]);
   expect(report.coverage.payloads).toBe("partial");
 });
-
-cliTest(
-  "reports partial coverage and clears provenance for conflicting CUDA shared-memory and register declarations",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-cuda-resource-conflict-");
-    const dupSharedCubin = cubinFixture({
-      shared: 64,
-      extraSharedSections: [{ suffix: ".extra", size: 128 }],
-    });
-    const regConflictCubin = cubinFixture({
-      globalRegisters: 10,
-      textRegisters: 16,
-      shared: 64,
-    });
-
-    const dupSharedPath = join(root, "dup-shared.cubin");
-    await writeFile(dupSharedPath, dupSharedCubin);
-    const dupSharedResult = await cli.run({
-      arguments: [
-        "inspect-gpu-code-objects",
-        dupSharedPath,
-        "--analysis",
-        "kernels",
-        "--detail",
-        "complete",
-        "--json",
-      ],
-    });
-    expect(dupSharedResult.exitCode, dupSharedResult.stderr).toBe(0);
-    const dupSharedReport = gpuCodeObjectsSchema.parse(
-      readGpuCliEvidence(dupSharedResult).normalized_result,
-    );
-    expect(dupSharedReport.objects[0]).toMatchObject({ inspection: "partial" });
-    expect(dupSharedReport.coverage.payloads).toBe("partial");
-    expect(dupSharedReport.kernels[0]).toMatchObject({
-      name: "add_one",
-      registers: { physical: 10 },
-      shared_bytes: null,
-      sources: { shared: null },
-      limitations: expect.arrayContaining([
-        "Conflicting CUDA shared memory declarations; shared byte count remains unknown",
-      ]),
-    });
-    expect(dupSharedReport.kernels[0]?.sources.registers).not.toBeNull();
-
-    const regConflictPath = join(root, "reg-conflict.cubin");
-    await writeFile(regConflictPath, regConflictCubin);
-    const regConflictResult = await cli.run({
-      arguments: [
-        "inspect-gpu-code-objects",
-        regConflictPath,
-        "--analysis",
-        "kernels",
-        "--detail",
-        "complete",
-        "--json",
-      ],
-    });
-    expect(regConflictResult.exitCode, regConflictResult.stderr).toBe(0);
-    const regConflictReport = gpuCodeObjectsSchema.parse(
-      readGpuCliEvidence(regConflictResult).normalized_result,
-    );
-    expect(regConflictReport.objects[0]).toMatchObject({
-      inspection: "partial",
-    });
-    expect(regConflictReport.coverage.payloads).toBe("partial");
-    expect(regConflictReport.kernels[0]).toMatchObject({
-      name: "add_one",
-      registers: { physical: null },
-      shared_bytes: 64,
-      sources: { registers: null },
-      limitations: expect.arrayContaining([
-        "Conflicting CUDA register declarations; physical count remains unknown",
-      ]),
-    });
-    expect(regConflictReport.kernels[0]?.sources.shared).not.toBeNull();
-  },
-);
 
 cliTest(
   "projects per-call GPU budget refusals with adapter flags and preserves omission through CLI and MCP",

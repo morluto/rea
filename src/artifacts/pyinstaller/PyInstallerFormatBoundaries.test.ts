@@ -12,12 +12,14 @@ import {
   materializeArtifactInventory,
 } from "../../../tests/fixtures/artifactInventory.js";
 import {
-  cArchiveExecutable,
-  cArchiveBytecodeExecutable,
-  PYZ_FIXTURE_HEADER_BYTES,
-  pyzArchive,
-  storedPyzMember,
   PYTHON_39_MAGIC,
+  PYZ_FIXTURE_HEADER_BYTES,
+  cArchiveBytecodeExecutable,
+  cArchiveExecutable,
+  python309Archive,
+  pyzArchive,
+  storedMember,
+  storedPyzMember,
 } from "./CArchive.fixture.js";
 import { readPyzArchive } from "./PyzArchive.js";
 import { parseCArchiveToc } from "./CArchiveLayout.js";
@@ -29,12 +31,32 @@ import {
   type ArtifactEntry,
 } from "../../resources/ArtifactReader.js";
 
-const storedDataMember = (name: string, payload: Buffer) => ({
-  name,
-  typeCode: "x",
-  payload,
-  compress: false,
-});
+const storedDataMember = (name: string, payload: Buffer) =>
+  storedMember(name, "x", payload);
+
+const occurrenceAt = (
+  inventory: Awaited<ReturnType<typeof scanCanonicalArtifactInventory>>,
+  path: string,
+) => inventory.occurrences.find((row) => row.logical_path === path);
+
+const extracted = async (
+  inputPath: string,
+  inventory: Parameters<typeof materializeArtifactInventory>[2],
+) => {
+  const output = join(dirname(inputPath), "extracted");
+  const result = await materializeArtifactInventory(
+    {
+      inputPath,
+      inputFormat: "elf",
+      outputRoot: output,
+      environment: process.env,
+      integrityPolicy: "fail",
+    },
+    inputPath,
+    inventory,
+  );
+  return { output, result };
+};
 
 describe.each(["2.0", "2.1"] as const)(
   "CArchive names with a %s cookie",
@@ -116,13 +138,9 @@ describe("CArchive entry admission at the TOC record limit", () => {
 
 it("identifies the table row of a malformed CArchive compression flag", async () => {
   const index = 2;
-  const original = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: ["a", "b", "c"].map((name) =>
-      storedDataMember(name, Buffer.from(name)),
-    ),
-  });
+  const original = python309Archive(
+    ...["a", "b", "c"].map((name) => storedDataMember(name, Buffer.from(name))),
+  );
   const toc = 64 + original.readUInt32BE(original.length - 88 + 12);
   let record = toc;
   for (let row = 0; row < index; row++) record += original.readUInt32BE(record);
@@ -158,14 +176,10 @@ it.each([
   "preserves a CArchive module with %s prefix despite known sibling magic",
   async (_description, payload) => {
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          { name: "module", typeCode: "m", payload, compress: true },
-          storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
-        ],
-      }),
+      python309Archive(
+        { name: "module", typeCode: "m", payload, compress: true },
+        storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
+      ),
       async (reader) => {
         const entries = await collectEntries(reader);
         const module = entries.find((entry) => entry.path === "module")!;
@@ -212,22 +226,18 @@ it.each(["unused compressed input", "wrong declared size"])(
       bytecode: randomBytes(256 * 1024),
     });
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          {
-            name: "module",
-            typeCode: "m",
-            payload,
-            compress: true,
-            ...(fault === "unused compressed input"
-              ? { compressedSuffix: Buffer.from("junk") }
-              : { declaredUncompressedSize: payload.length + 1 }),
-          },
-          storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
-        ],
-      }),
+      python309Archive(
+        {
+          name: "module",
+          typeCode: "m",
+          payload,
+          compress: true,
+          ...(fault === "unused compressed input"
+            ? { compressedSuffix: Buffer.from("junk") }
+            : { declaredUncompressedSize: payload.length + 1 }),
+        },
+        storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
+      ),
       async (reader) => {
         const entries = await collectEntries(reader);
         const module = entries.find((entry) => entry.path === "module")!;
@@ -284,16 +294,10 @@ it("keeps compressed source locations unknown when stored and decoded lengths co
   const payload = Buffer.alloc(11, 0x61);
   expect(deflateSync(payload).length).toBe(payload.length);
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [{ name: "data", typeCode: "x", payload, compress: true }],
-    }),
+    python309Archive({ name: "data", typeCode: "x", payload, compress: true }),
     async (_reader, _carrier, path) => {
       const inventory = await scanCanonicalArtifactInventory(path);
-      expect(
-        inventory.occurrences.find((row) => row.logical_path === "data"),
-      ).toMatchObject({
+      expect(occurrenceAt(inventory, "data")).toMatchObject({
         hash_status: "verified",
         source_location: null,
         format_metadata: { compression_flag: 1 },
@@ -309,13 +313,9 @@ it.each([
   "bounds %s before diagnostic serialization",
   async (_case, length, reason) => {
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          storedDataMember("C:/" + "x".repeat(length), Buffer.from("x")),
-        ],
-      }),
+      python309Archive(
+        storedDataMember("C:/" + "x".repeat(length), Buffer.from("x")),
+      ),
       async (reader) => {
         const failure = await reader
           .entries()
@@ -343,10 +343,11 @@ it.each(["magic", "marshal"])(
       ...(kind === "marshal" ? { toc: Buffer.from([0x4e]) } : {}),
     });
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [{ name: "PYZ.pyz", typeCode: "z", payload, compress: true }],
+      python309Archive({
+        name: "PYZ.pyz",
+        typeCode: "z",
+        payload,
+        compress: true,
       }),
       async (reader, carrier) => {
         const entries = await collectEntries(reader);
@@ -372,12 +373,7 @@ it.each([true, false])(
   "authenticates mixed-kind duplicate pages in any merge order (option first: %s)",
   async (optionFirst) => {
     const logical = `__pyinstaller__/runtime-options/${optionFirst ? 0 : 1}`;
-    const option = {
-      name: "pyi-option",
-      typeCode: "o",
-      payload: Buffer.alloc(0),
-      compress: false,
-    };
+    const option = storedMember("pyi-option", "o");
     const file = storedDataMember(logical, Buffer.from("first"));
     await withPyInstallerReader(
       cArchiveExecutable({
@@ -464,12 +460,11 @@ it.each(["size", "offset", "overlap"])(
       compress: false,
       ...(mode === "size" ? { declaredUncompressedSize: 5 } : {}),
     };
-    const bytes = cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members:
-        mode === "overlap" ? [first, { ...first, name: name + "-b" }] : [first],
-    });
+    const bytes = python309Archive(
+      ...(mode === "overlap"
+        ? [first, { ...first, name: name + "-b" }]
+        : [first]),
+    );
     const toc = 64 + bytes.readUInt32BE(bytes.length - 88 + 12);
     if (mode === "offset")
       bytes.writeUInt32BE(
@@ -525,18 +520,9 @@ it.each(["empty", "span"])(
 
 it("keeps malformed-declaration diagnostics bounded while identifying the TOC row", async () => {
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [
-        {
-          name: "option".repeat(200_000),
-          typeCode: "o",
-          payload: Buffer.from("unexpected"),
-          compress: false,
-        },
-      ],
-    }),
+    python309Archive(
+      storedMember("option".repeat(200_000), "o", Buffer.from("unexpected")),
+    ),
     async (_reader, _handle, path) => {
       const failure: unknown = await scanCanonicalArtifactInventory(path).then(
         () => undefined,
@@ -556,20 +542,12 @@ for (const typeCode of ["o", "d"] as const) {
   it.each(["stored", "compressed", "flag-only"])(
     `rejects local payload/compression on ${typeCode} declarations (%s)`,
     async (mode) => {
-      const bytes = cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          {
-            name: typeCode === "d" ? "../owner:member" : "pyi-option",
-            typeCode,
-            payload:
-              mode === "flag-only"
-                ? Buffer.alloc(0)
-                : Buffer.from("local payload"),
-            compress: mode === "compressed",
-          },
-        ],
+      const bytes = python309Archive({
+        name: typeCode === "d" ? "../owner:member" : "pyi-option",
+        typeCode,
+        payload:
+          mode === "flag-only" ? Buffer.alloc(0) : Buffer.from("local payload"),
+        compress: mode === "compressed",
       });
       if (mode === "flag-only") {
         const archiveStart = 64;
@@ -591,19 +569,13 @@ for (const typeCode of ["o", "d"] as const) {
     const realPath = logical.toUpperCase();
     const payload = Buffer.from("real file");
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          {
-            name: typeCode === "d" ? "../owner:member" : "pyi-option",
-            typeCode,
-            payload: Buffer.alloc(0),
-            compress: false,
-          },
-          storedDataMember(realPath, payload),
-        ],
-      }),
+      python309Archive(
+        storedMember(
+          typeCode === "d" ? "../owner:member" : "pyi-option",
+          typeCode,
+        ),
+        storedDataMember(realPath, payload),
+      ),
       async (_reader, _handle, path) => {
         const inventory = await scanCanonicalArtifactInventory(path);
         expect(
@@ -612,18 +584,7 @@ for (const typeCode of ["o", "d"] as const) {
             ...inventory.occurrences.flatMap((row) => row.limitations),
           ].some((note) => note.includes("case-insensitive destination")),
         ).toBe(false);
-        const output = join(dirname(path), "extracted");
-        await materializeArtifactInventory(
-          {
-            inputPath: path,
-            inputFormat: "elf",
-            outputRoot: output,
-            environment: process.env,
-            integrityPolicy: "fail",
-          },
-          path,
-          inventory,
-        );
+        const { output } = await extracted(path, inventory);
         expect(
           Buffer.compare(await readFile(join(output, realPath)), payload),
         ).toBe(0);
@@ -635,21 +596,12 @@ for (const typeCode of ["o", "d"] as const) {
 it("keeps genuine destination collisions on files without annotating same-path metadata", async () => {
   const logical = "__pyinstaller__/runtime-options/0";
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [
-        {
-          name: "pyi-option",
-          typeCode: "o",
-          payload: Buffer.alloc(0),
-          compress: false,
-        },
-        ...[logical, logical.toUpperCase()].map((name) =>
-          storedDataMember(name, Buffer.from(name)),
-        ),
-      ],
-    }),
+    python309Archive(
+      storedMember("pyi-option", "o"),
+      ...[logical, logical.toUpperCase()].map((name) =>
+        storedDataMember(name, Buffer.from(name)),
+      ),
+    ),
     async (_reader, _handle, path) => {
       const inventory = await scanCanonicalArtifactInventory(path);
       expect(
@@ -684,37 +636,23 @@ it("keeps genuine destination collisions on files without annotating same-path m
 
 it("anchors declarations to their source container rather than a same-named directory", async () => {
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [
-        {
-          name: "../owner:member",
-          typeCode: "d",
-          payload: Buffer.alloc(0),
-          compress: false,
-        },
-        {
-          name: "__pyinstaller__",
-          typeCode: "z",
-          compress: false,
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              { name: "dependencies", typeCode: 3, body: Buffer.alloc(0) },
-            ],
-          }),
-        },
-      ],
-    }),
+    python309Archive(
+      storedMember("../owner:member", "d"),
+      storedMember(
+        "__pyinstaller__",
+        "z",
+        pyzArchive({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: "dependencies", typeCode: 3, body: Buffer.alloc(0) },
+          ],
+        }),
+      ),
+    ),
     async (_reader, _handle, path) => {
       const inventory = await scanCanonicalArtifactInventory(path);
-      const root = inventory.occurrences.find(
-        (row) => row.logical_path === ".",
-      );
-      const directory = inventory.occurrences.find(
-        (row) => row.logical_path === "__pyinstaller__/dependencies",
-      );
+      const root = occurrenceAt(inventory, ".");
+      const directory = occurrenceAt(inventory, "__pyinstaller__/dependencies");
       const metadata = inventory.occurrences.find(
         (row) => row.entry_kind === "metadata",
       );
@@ -730,38 +668,27 @@ it("anchors declarations to their source container rather than a same-named dire
 it("resolves a unique source-map file despite a metadata query-path alias", async () => {
   const logical = "__pyinstaller__/runtime-options/0";
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [
-        {
-          name: "pyi-option",
-          typeCode: "o",
-          payload: Buffer.alloc(0),
-          compress: false,
-        },
-        storedDataMember(logical, Buffer.from("let value = 1;")),
-        storedDataMember(
-          logical + ".map",
-          Buffer.from(
-            JSON.stringify({
-              version: 3,
-              sources: ["source.js"],
-              names: [],
-              mappings: "AAAA",
-            }),
-          ),
+    python309Archive(
+      storedMember("pyi-option", "o"),
+      storedDataMember(logical, Buffer.from("let value = 1;")),
+      storedDataMember(
+        logical + ".map",
+        Buffer.from(
+          JSON.stringify({
+            version: 3,
+            sources: ["source.js"],
+            names: [],
+            mappings: "AAAA",
+          }),
         ),
-      ],
-    }),
+      ),
+    ),
     async (_reader, _handle, path) => {
       const inventory = await scanCanonicalArtifactInventory(path);
       const source = inventory.occurrences.find(
         (row) => row.logical_path === logical && row.entry_kind === "file",
       );
-      const map = inventory.occurrences.find(
-        (row) => row.logical_path === logical + ".map",
-      );
+      const map = occurrenceAt(inventory, logical + ".map");
       expect(source?.artifact_id).toBeTruthy();
       expect(map).toBeDefined();
       expect(
@@ -783,58 +710,36 @@ it.each(["x", "s", "empty-module"])(
   "does not treat a same-named %s as a crypto-key module",
   async (kind) => {
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          {
-            name: "pyimod00_crypto_key",
-            typeCode: kind === "empty-module" ? "m" : kind,
-            payload:
-              kind === "empty-module"
-                ? Buffer.alloc(0)
-                : Buffer.from("ordinary content"),
-            compress: false,
-          },
-          storedPyzMember({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              {
-                name: "app",
-                typeCode: 0,
-                body: Buffer.from("readable module"),
-              },
-            ],
-          }),
-        ],
-      }),
+      python309Archive(
+        storedMember(
+          "pyimod00_crypto_key",
+          kind === "empty-module" ? "m" : kind,
+          kind === "empty-module"
+            ? Buffer.alloc(0)
+            : Buffer.from("ordinary content"),
+        ),
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            {
+              name: "app",
+              typeCode: 0,
+              body: Buffer.from("readable module"),
+            },
+          ],
+        }),
+      ),
       async (_reader, _handle, path) => {
         const inventory = await scanCanonicalArtifactInventory(path);
-        expect(
-          inventory.occurrences.find((row) => row.logical_path === ".")
-            ?.format_metadata,
-        ).toMatchObject({ encryption_marker_present: false });
-        expect(
-          inventory.occurrences.find(
-            (row) => row.logical_path === "PYZ.pyz/app.pyc",
-          ),
-        ).toMatchObject({
+        expect(occurrenceAt(inventory, ".")?.format_metadata).toMatchObject({
+          encryption_marker_present: false,
+        });
+        expect(occurrenceAt(inventory, "PYZ.pyz/app.pyc")).toMatchObject({
           encrypted: false,
           hash_status: "verified",
           format_metadata: { encryption_source: null },
         });
-        const output = join(dirname(path), "extracted");
-        await materializeArtifactInventory(
-          {
-            inputPath: path,
-            inputFormat: "elf",
-            outputRoot: output,
-            environment: process.env,
-            integrityPolicy: "fail",
-          },
-          path,
-          inventory,
-        );
+        const { output } = await extracted(path, inventory);
         expect(
           Buffer.compare(
             (await readFile(join(output, "PYZ.pyz/app.pyc"))).subarray(16),
@@ -885,31 +790,20 @@ it.each([false, true])(
   async (marker) => {
     const body = Buffer.from("role payload");
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          ...(marker
-            ? [
-                {
-                  name: "pyimod00_crypto_key",
-                  typeCode: "m",
-                  payload: Buffer.from("key"),
-                  compress: false,
-                },
-              ]
-            : []),
-          storedPyzMember({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              { name: "app.mod", typeCode: 0, body },
-              { name: "app.pkg", typeCode: 1, body },
-              { name: "assets/config.json", typeCode: 2, body },
-              { name: "app.ns", typeCode: 3, body: Buffer.alloc(0) },
-            ],
-          }),
-        ],
-      }),
+      python309Archive(
+        ...(marker
+          ? [storedMember("pyimod00_crypto_key", "m", Buffer.from("key"))]
+          : []),
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: "app.mod", typeCode: 0, body },
+            { name: "app.pkg", typeCode: 1, body },
+            { name: "assets/config.json", typeCode: 2, body },
+            { name: "app.ns", typeCode: 3, body: Buffer.alloc(0) },
+          ],
+        }),
+      ),
       async (reader, _handle, path) => {
         const entries = await collectEntries(reader);
         const inventory = await scanCanonicalArtifactInventory(path);
@@ -933,11 +827,7 @@ it.each([false, true])(
                 : "not-bytecode",
             },
           });
-          expect(
-            inventory.occurrences.find(
-              (row) => row.logical_path === logicalPath,
-            ),
-          ).toMatchObject({
+          expect(occurrenceAt(inventory, logicalPath)).toMatchObject({
             entry_kind: code === 3 ? "metadata" : "file",
             encrypted: code === 3 ? false : marker,
             format_metadata: { type_code: code },
@@ -969,18 +859,10 @@ it("retains legacy namespace payload extents without materializing them", async 
   const length = image.readInt32LE(image.length - 4);
   expect(length).toBeGreaterThan(0);
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [
-        { name: "PYZ.pyz", typeCode: "z", compress: false, payload: image },
-      ],
-    }),
+    python309Archive(storedMember("PYZ.pyz", "z", image)),
     async (_reader, _handle, path) => {
       const inventory = await scanCanonicalArtifactInventory(path);
-      expect(
-        inventory.occurrences.find((row) => row.logical_path === "PYZ.pyz/ns"),
-      ).toMatchObject({
+      expect(occurrenceAt(inventory, "PYZ.pyz/ns")).toMatchObject({
         entry_kind: "metadata",
         declared_size: 0,
         compressed_size: length,
@@ -993,17 +875,7 @@ it("retains legacy namespace payload extents without materializing them", async 
           expect.stringContaining("not materialized"),
         ]),
       });
-      const result = await materializeArtifactInventory(
-        {
-          inputPath: path,
-          inputFormat: "elf",
-          outputRoot: join(dirname(path), "out"),
-          environment: process.env,
-          integrityPolicy: "fail",
-        },
-        path,
-        inventory,
-      );
+      const { result } = await extracted(path, inventory);
       expect(result.artifacts).toEqual([]);
     },
   );
@@ -1022,19 +894,10 @@ it.each(["magic", "marshal"])(
       ...(kind === "marshal" ? { toc: Buffer.from([0x4e]) } : {}),
     });
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          { name: "known.pyz", typeCode: "z", payload: known, compress: false },
-          {
-            name: "opaque.pyz",
-            typeCode: "z",
-            payload: opaque,
-            compress: false,
-          },
-        ],
-      }),
+      python309Archive(
+        storedMember("known.pyz", "z", known),
+        storedMember("opaque.pyz", "z", opaque),
+      ),
       async (reader, _root, path) => {
         for (let run = 0; run < 2; run++) {
           const observed: unknown[] = [];
@@ -1051,14 +914,11 @@ it.each(["magic", "marshal"])(
         const inventory = await scanCanonicalArtifactInventory(path);
         expect(inventory.coverage).toMatchObject({ status: "unknown" });
         expect(inventory.limitations.join(" ")).toContain("opaque");
+        expect(occurrenceAt(inventory, "known.pyz/known.pyc")).toMatchObject({
+          hash_status: "verified",
+        });
         expect(
-          inventory.occurrences.find(
-            (row) => row.logical_path === "known.pyz/known.pyc",
-          ),
-        ).toMatchObject({ hash_status: "verified" });
-        expect(
-          inventory.occurrences.find((row) => row.logical_path === "opaque.pyz")
-            ?.format_metadata,
+          occurrenceAt(inventory, "opaque.pyz")?.format_metadata,
         ).toMatchObject({ pyz_status: "opaque" });
       },
     );
@@ -1081,30 +941,21 @@ it.each([false, true])(
       ],
     });
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          ...(marker
-            ? [
-                {
-                  name: "pyimod00_crypto_key",
-                  typeCode: "m",
-                  payload: Buffer.from("key module"),
-                  compress: false,
-                },
-              ]
-            : []),
-          { name: "PYZ.pyz", typeCode: "z", payload: image, compress: false },
-        ],
-      }),
+      python309Archive(
+        ...(marker
+          ? [
+              storedMember(
+                "pyimod00_crypto_key",
+                "m",
+                Buffer.from("key module"),
+              ),
+            ]
+          : []),
+        storedMember("PYZ.pyz", "z", image),
+      ),
       async (_reader, _root, path) => {
         const inventory = await scanCanonicalArtifactInventory(path);
-        expect(
-          inventory.occurrences.find(
-            (row) => row.logical_path === "PYZ.pyz/legacy",
-          ),
-        ).toMatchObject({
+        expect(occurrenceAt(inventory, "PYZ.pyz/legacy")).toMatchObject({
           entry_kind: "metadata",
           encrypted: marker,
           compressed_size: expect.any(Number),
@@ -1112,11 +963,7 @@ it.each([false, true])(
             encryption_source: marker ? "carchive-marker" : null,
           },
         });
-        expect(
-          inventory.occurrences.find(
-            (row) => row.logical_path === "PYZ.pyz/empty",
-          ),
-        ).toMatchObject({
+        expect(occurrenceAt(inventory, "PYZ.pyz/empty")).toMatchObject({
           entry_kind: "metadata",
           encrypted: false,
           compressed_size: 0,
@@ -1148,13 +995,9 @@ it.each([
   "preserves the marshal %s resource failure through inventory",
   async (_guard, toc) => {
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [], toc }),
-        ],
-      }),
+      python309Archive(
+        storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [], toc }),
+      ),
       async (_reader, _handle, path) => {
         await expect(
           scanCanonicalArtifactInventory(path),
@@ -1177,13 +1020,7 @@ it.each([1, 2])(
     image.writeInt32LE(PYZ_FIXTURE_HEADER_BYTES, image.length - 9);
     image.writeInt32LE(length, image.length - 4);
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          { name: "PYZ.pyz", typeCode: "z", compress: false, payload: image },
-        ],
-      }),
+      python309Archive(storedMember("PYZ.pyz", "z", image)),
       async (_reader, _handle, path) => {
         await expect(
           scanCanonicalArtifactInventory(path),
@@ -1198,21 +1035,15 @@ it.each([1, 2])(
 
 it("retains the producer's nonzero namespace offset without inventing data", async () => {
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [
-        storedPyzMember({
-          magic: PYTHON_39_MAGIC,
-          modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
-        }),
-      ],
-    }),
+    python309Archive(
+      storedPyzMember({
+        magic: PYTHON_39_MAGIC,
+        modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
+      }),
+    ),
     async (_reader, _handle, path) => {
       const inventory = await scanCanonicalArtifactInventory(path);
-      expect(
-        inventory.occurrences.find((row) => row.logical_path === "PYZ.pyz/ns"),
-      ).toMatchObject({
+      expect(occurrenceAt(inventory, "PYZ.pyz/ns")).toMatchObject({
         entry_kind: "metadata",
         declared_size: 0,
         compressed_size: 0,
@@ -1234,16 +1065,14 @@ it("retains multipackage references as distinct unresolved declarations", async 
     ":empty-owner",
   ];
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: names.map((name) => ({
+    python309Archive(
+      ...names.map((name) => ({
         name,
         typeCode: "d",
         payload: Buffer.alloc(0),
         compress: false,
       })),
-    }),
+    ),
     async (reader) => {
       const entries = await collectEntries(reader);
       expect(reader.formatMetadata()).toMatchObject({
@@ -1293,18 +1122,12 @@ for (const container of ["carchive", "outer-pyz", "inner-pyz"] as const) {
           },
         ],
       });
-      const bytes = cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: [
-          {
-            name: container === "carchive" ? "data" : "PYZ.pyz",
-            typeCode: container === "carchive" ? "x" : "z",
-            payload: container === "carchive" ? body : image,
-            compress: container !== "inner-pyz",
-            ...(container === "inner-pyz" ? {} : { compressedSuffix: suffix }),
-          },
-        ],
+      const bytes = python309Archive({
+        name: container === "carchive" ? "data" : "PYZ.pyz",
+        typeCode: container === "carchive" ? "x" : "z",
+        payload: container === "carchive" ? body : image,
+        compress: container !== "inner-pyz",
+        ...(container === "inner-pyz" ? {} : { compressedSuffix: suffix }),
       });
       await withPyInstallerReader(bytes, async (reader) => {
         const consume = async () => {
@@ -1321,18 +1144,12 @@ for (const container of ["carchive", "outer-pyz", "inner-pyz"] as const) {
 }
 
 it("fills successful short reads through actual classification, TOCs and selected module hashing", async () => {
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 309,
-    members: [
-      storedPyzMember({
-        magic: PYTHON_39_MAGIC,
-        modules: [
-          { name: "app", typeCode: 0, body: Buffer.from("module body") },
-        ],
-      }),
-    ],
-  });
+  const bytes = python309Archive(
+    storedPyzMember({
+      magic: PYTHON_39_MAGIC,
+      modules: [{ name: "app", typeCode: 0, body: Buffer.from("module body") }],
+    }),
+  );
   await withPyInstallerReader(bytes, async (_reader, handle, path) => {
     const read = handle.read;
     let shortReads = 0;
@@ -1348,11 +1165,7 @@ it("fills successful short reads through actual classification, TOCs and selecte
     try {
       const inventory = await scanCanonicalArtifactInventory(path);
       expect(inventory.manifest.root_format).toBe("pyinstaller");
-      expect(
-        inventory.occurrences.find(
-          (row) => row.logical_path === "PYZ.pyz/app.pyc",
-        ),
-      ).toMatchObject({
+      expect(occurrenceAt(inventory, "PYZ.pyz/app.pyc")).toMatchObject({
         hash_status: "verified",
         format_metadata: { source_name: "app" },
       });
@@ -1430,11 +1243,9 @@ it("retains native I/O failure after a short read and simultaneous cancellation"
 
 it("rejects path-component expansion before normalization or consumer trie allocation", async () => {
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [storedDataMember("a/".repeat(100_000) + "x", Buffer.alloc(0))],
-    }),
+    python309Archive(
+      storedDataMember("a/".repeat(100_000) + "x", Buffer.alloc(0)),
+    ),
     async (reader) => {
       const list = async () => {
         for await (const entry of reader.entries()) void entry;
@@ -1452,33 +1263,13 @@ it.each([true, false])(
   "extracts a real file sharing a metadata query path (option first: %s)",
   async (optionFirst) => {
     const path = `__pyinstaller__/runtime-options/${optionFirst ? "0" : "1"}`;
-    const option = {
-      name: "pyi-option value",
-      typeCode: "o",
-      payload: Buffer.alloc(0),
-      compress: false,
-    };
+    const option = storedMember("pyi-option value", "o");
     const file = storedDataMember(path, Buffer.from("real file payload"));
     await withPyInstallerReader(
-      cArchiveExecutable({
-        layout: "2.1",
-        pythonVersion: 309,
-        members: optionFirst ? [option, file] : [file, option],
-      }),
+      python309Archive(...(optionFirst ? [option, file] : [file, option])),
       async (_reader, _handle, source) => {
         const inventory = await scanCanonicalArtifactInventory(source);
-        const output = join(dirname(source), "extracted");
-        await materializeArtifactInventory(
-          {
-            inputPath: source,
-            inputFormat: "elf",
-            outputRoot: output,
-            environment: process.env,
-            integrityPolicy: "fail",
-          },
-          source,
-          inventory,
-        );
+        const { output } = await extracted(source, inventory);
         expect(
           Buffer.compare(await readFile(join(output, path)), file.payload),
         ).toBe(0);
@@ -1490,11 +1281,9 @@ it.each([true, false])(
 it("reserves possible case-annotation expansion along deep sibling paths", async () => {
   const names = ["a/".repeat(4000) + "x", "A/".repeat(4000) + "X"];
   await withPyInstallerReader(
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: names.map((name) => storedDataMember(name, Buffer.alloc(0))),
-    }),
+    python309Archive(
+      ...names.map((name) => storedDataMember(name, Buffer.alloc(0))),
+    ),
     async (reader) => {
       const list = async () => {
         for await (const entry of reader.entries()) void entry;
@@ -1511,10 +1300,11 @@ it.each([false, true])(
   "measures the decoded short PYZ header (compressed %s)",
   async (compress) => {
     const payload = Buffer.from("PYZ\0abcd", "latin1");
-    const bytes = cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      members: [{ name: "PYZ.pyz", typeCode: "z", payload, compress }],
+    const bytes = python309Archive({
+      name: "PYZ.pyz",
+      typeCode: "z",
+      payload,
+      compress,
     });
     await expect(
       withPyInstallerReader(bytes, async (reader) => {

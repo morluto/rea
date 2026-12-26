@@ -1806,3 +1806,28 @@ it("distinguishes a PE export text limit from an unreadable name", async () => {
     parseNativeExports(bytes, artifact, { ...budgets, textBytes: 5 }).exports,
   ).toMatchObject([{ name: "Valid" }]);
 });
+
+it.each([24n, 24n << 50n])(
+  "keeps exact bounds for a dynamic symbol table declaring %s bytes",
+  async (size) => {
+    const bytes = elfExportImage({ symbols: [{ name: "exported" }] });
+    const section = Number(bytes.readBigUInt64LE(40)) + 64;
+    const offset = bytes.length - 16;
+    bytes.writeBigUInt64LE(BigInt(offset), section + 24);
+    bytes.writeBigUInt64LE(size, section + 32);
+    const failure = {
+      kind: "truncated",
+      format: "elf",
+      field: "ELF dynamic symbols",
+      offset,
+      detail: "ELF dynamic symbols range is outside the file",
+      ...(size === 24n
+        ? { extent: { availableBytes: 16, requiredBytes: 24 } }
+        : {}),
+    };
+    expect(refusal(bytes)).toEqual(expect.objectContaining({ failure }));
+    await expect(inspectHandle(bytes)).rejects.toEqual(
+      expect.objectContaining({ failure }),
+    );
+  },
+);

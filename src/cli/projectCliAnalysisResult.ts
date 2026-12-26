@@ -620,18 +620,6 @@ const recordedControlValues = (
   return found;
 };
 
-export const failurePartialObservation = (
-  output: unknown,
-  operation: string,
-): Record<string, JsonValue> | undefined => {
-  const failure = output as JsonValue;
-  if (!isRecord(failure) || !isRecord(failure.details)) return undefined;
-  const partial = failure.details.partial_observation;
-  return isRecord(partial) && partial.operation === operation
-    ? partial
-    : undefined;
-};
-
 export const cliResultControlsIn = (
   output: unknown,
   schema: z.ZodType,

@@ -244,5 +244,5 @@ it("withholds a seed zip whose central directory does not cover the archive", as
   expect(error).toBeInstanceOf(AnalysisInputError);
   expect(error.userMessage).toContain("not a readable zip archive");
   expect(error.userMessage).not.toContain(secret);
-  expect(await readdir(directory).catch(() => [])).toEqual([]);
+  await expect(readdir(directory)).rejects.toMatchObject({ code: "ENOENT" });
 });

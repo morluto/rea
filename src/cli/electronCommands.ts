@@ -147,24 +147,24 @@ export const registerJavaScriptRuntimeReconciliationCommand = (
         "Inline JSON or a JSON file path matching reconcile_javascript_runtime",
       cliOptions: { evidenceBundle: evidenceBundleOption },
     },
-    async (document, { signal, operation, frame, cliOptions }) => {
+    async (document, context) => {
       const { reconcileJavaScriptRuntimeEvidence } =
         await import("../application/javascript/JavaScriptRuntimeReconciliationService.js");
-      const result = await runEvidenceInputCommand(
+      return runEvidenceInputCommand(
         document,
-        { operation, signal, frame, cliOptions },
+        context,
         async (lookup) => {
           const reconciled = reconcileJavaScriptRuntimeEvidence(
             document,
             lookup,
-            { signal },
+            { signal: context.signal },
           );
           return reconciled.ok
             ? { ok: true, value: reconciled.value.evidence }
             : reconciled;
         },
+        "Application workflow failed",
       );
-      return cliOutcomeFromResult(result, "Application workflow failed");
     },
   );
 
