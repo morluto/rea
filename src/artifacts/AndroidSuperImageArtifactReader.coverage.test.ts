@@ -83,6 +83,36 @@ describe("Android super image coverage", () => {
     },
   );
 
+  it.each([
+    ["template", 4096],
+    ["primary", 12288],
+  ] as const)(
+    "reports undefined %s metadata header flag bits as unknown coverage",
+    async (copy, offset) => {
+      const bytes =
+        copy === "template"
+          ? androidSuperFixture("template")
+          : rawWithExpandedHeaders();
+      const control = await inventory(bytes);
+      expect(control.coverage.status).toBe("complete");
+      bytes.writeUInt32LE(3, offset + 128);
+      rehashSuperMetadata(bytes, offset);
+      const graph = await inventory(bytes);
+      const partitions = (rows: ReturnType<typeof partitionRows>) =>
+        rows.filter(
+          (row) => row.format_metadata?.kind === "android-super-partition",
+        );
+      expect(partitions(partitionRows(graph))).toEqual(
+        partitions(partitionRows(control)),
+      );
+      expect(graph.coverage.status).toBe("unknown");
+      expect(graph.limitations).toEqual([
+        ANDROID_SUPER_INVENTORY_SCOPE,
+        "Android super metadata header flags set undefined bits 0x2; they are reported but not interpreted.",
+      ]);
+    },
+  );
+
   it("ignores the reserved area of an unused backup", async () => {
     const bytes = rawWithExpandedHeaders();
     const control = await inventory(bytes);
