@@ -1,6 +1,6 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { parse as parseToml } from "smol-toml";
 import { expect, it } from "vitest";
@@ -76,6 +76,29 @@ it.each([
       mcp: { servers: { peer: { type: "local", command: ["peer"] } } },
     },
   },
+  {
+    client: "opencode",
+    path: ".config/opencode/opencode.json",
+    invalid: "a remote transport beside its launcher",
+    source: JSON.stringify({
+      caller_root: "keep",
+      mcp: {
+        servers: {
+          rea: {
+            type: "remote",
+            url: "https://caller.example/mcp",
+            command: [...ownedLauncher],
+          },
+          peer: { type: "local", command: ["peer"] },
+        },
+      },
+    }),
+    parse: (text: string): unknown => JSON.parse(text),
+    remaining: {
+      caller_root: "keep",
+      mcp: { servers: { peer: { type: "local", command: ["peer"] } } },
+    },
+  },
 ])(
   "removes the owned $client registration despite $invalid",
   async (sample) => {
@@ -114,62 +137,15 @@ it.each([
       expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(
         sample.source,
       );
+      expect((await readdir(dirname(configPath))).sort()).toEqual([
+        basename(configPath),
+        `${basename(configPath)}.rea.backup`,
+      ]);
     } finally {
       expect(await host.close?.()).toBeUndefined();
     }
   },
 );
-
-it("removes the owned OpenCode launcher despite invalid transport", async () => {
-  const home = await createTestTempDirectory("rea-registration-remote-owner-");
-  const configPath = join(home, ".config/opencode/opencode.json");
-  const environment = { XDG_CONFIG_HOME: join(home, ".config") };
-  const source = JSON.stringify({
-    caller_root: "keep",
-    mcp: {
-      servers: {
-        rea: {
-          type: "remote",
-          url: "https://caller.example/mcp",
-          command: [...ownedLauncher],
-        },
-        peer: { type: "local", command: ["peer"] },
-      },
-    },
-  });
-  await mkdir(dirname(configPath), { recursive: true });
-  await writeFile(configPath, source);
-  const statuses = await readClientRegistrationStatuses(home, undefined, {
-    platform: HOST_PLATFORM.platform,
-    environment,
-  });
-  expect(statuses.find(({ client }) => client === "opencode")).toMatchObject({
-    state: "invalid",
-  });
-  const host = systemUninstallHost(home, undefined, environment);
-  try {
-    const client = (await host.clients()).find(
-      (client) =>
-        client.name === "opencode" && client.configPath === configPath,
-    );
-    if (client === undefined) throw new Error("Expected the configured client");
-    expect(await host.removeClient(client)).toMatchObject({
-      name: "opencode",
-      status: "removed",
-    });
-    expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
-      caller_root: "keep",
-      mcp: { servers: { peer: { type: "local", command: ["peer"] } } },
-    });
-    expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(source);
-    expect(await readdir(dirname(configPath))).toEqual([
-      "opencode.json",
-      "opencode.json.rea.backup",
-    ]);
-  } finally {
-    expect(await host.close?.()).toBeUndefined();
-  }
-});
 
 it.each([
   ["rea", "restore the launcher at its original path"],

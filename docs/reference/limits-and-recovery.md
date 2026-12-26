@@ -912,11 +912,8 @@ on its own or retries a refused request automatically.
 
 A measured exhaustion or occupied admission is not a refusal. It declares
 `measuredExhaustion: true` and keeps the resource kind's recovery. The
-`rea/typed-resource-refusal` lint rule rejects a new
-`AnalysisResourceConstraintError` that names none of these. Older untyped
-constructions are counted in
-`scripts/lint/rules/typed-resource-refusal-baseline.json`, and those counts may
-only shrink.
+`rea/typed-resource-refusal` lint rule rejects an
+`AnalysisResourceConstraintError` that names none of these.
 
 ## Recovery text
 

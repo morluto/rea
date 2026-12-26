@@ -1,3 +1,4 @@
+import { byPid } from "./ProcessOwnership.fixture.js";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -79,7 +80,7 @@ const tokensOf =
     observe: (pid: number) => RunToken,
   ): NonNullable<ProcessOwnershipHost["runTokens"]> =>
   async (rows) =>
-    new Map(rows.map(({ pid }) => [pid, observe(pid)]));
+    byPid(rows, ({ pid }) => observe(pid));
 
 const ownedRun = (options: { sweepTokenOwnedProcesses?: true } = {}) => {
   const evidenceOwner = new ProcessOwnershipEvidenceOwner();

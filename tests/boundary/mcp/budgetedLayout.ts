@@ -62,5 +62,5 @@ export const connectBudgetedLayout = async (
     InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   await client.connect(clientTransport);
-  return { client, session, target: { path: layout.artifact.path } };
+  return { client, server, session, target: { path: layout.artifact.path } };
 };

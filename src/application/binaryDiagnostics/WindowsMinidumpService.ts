@@ -138,11 +138,15 @@ const validReport = (
     inside(header.directory_location) &&
     (system === null || inside(system.location)) &&
     threads.every(
-      (thread, index) =>
-        thread.index === index &&
-        inside(thread.entry_location) &&
-        inside(thread.stack.location) &&
-        contextInside(thread.context),
+      ({ index: threadIndex, entry_location, stack, context }, index) =>
+        threadIndex === index &&
+        inside(entry_location) &&
+        (stack.location === null
+          ? stack.declared_bytes !== undefined
+          : inside(stack.location) &&
+            (stack.declared_bytes === undefined ||
+              stack.location.bytes === stack.declared_bytes)) &&
+        contextInside(context),
     ) &&
     (exception === null ||
       (inside(exception.location) && contextInside(exception.context))) &&

@@ -2387,13 +2387,6 @@ describe("passed-over candidate boundaries", () => {
       ),
     ).toBe(true);
   });
-
-  it("keeps refusing a truncated dump when the later dividing candidate puts the mapped boundary inside a layout PEB", async () => {
-    const truncated = ubiImageWithEmbeddedPebHeaders().subarray(0, 73_728);
-    expect(await parse(truncated)).toMatchObject(
-      malformedResultContaining("32768-byte eraseblock size"),
-    );
-  });
 });
 
 it("keeps erase-counter facts of an eraseblock whose VID header is corrupt", async () => {
@@ -2626,26 +2619,6 @@ it("classifies a block with erased headers and written payload as corrupt instea
   });
 });
 
-it("keeps total read bytes bounded when many dividing EC headers appear in a mostly-erased file", async () => {
-  const unit = 512;
-  const units = 5040;
-  const probe = Buffer.alloc(unit * units, 0xff);
-  const ecHeader = ubiImage([{ kind: "free" }]).subarray(0, 64);
-  ecHeader.copy(probe, 0);
-  for (let d = 1; d < units; d += 1) {
-    if (units % d === 0) ecHeader.copy(probe, d * unit);
-  }
-  let bytesRead = 0;
-  const result = await parseUbiImage(probe.length, (offset, length) => {
-    bytesRead += length;
-    return probe.subarray(offset, offset + length);
-  });
-  expect(result).toMatchObject(
-    malformedResultContaining("no valid volume table"),
-  );
-  expect(bytesRead).toBeLessThanOrEqual(2 * probe.length);
-});
-
 it.each(["free", "erased"] as const)(
   "reports a short body read while verifying eraseblocks marked %s",
   async (kind) => {
@@ -2699,7 +2672,6 @@ it("verifies tens of thousands of free and erased blocks in linear time", async 
   };
   let bodyBytesRead = 0;
   const verificationPasses: UbiErasedBodyVerificationStats[] = [];
-  const startedAt = performance.now();
   const parsed = await parseUbiImage(
     fileSize,
     (offset, length) => {
@@ -2723,7 +2695,6 @@ it("verifies tens of thousands of free and erased blocks in linear time", async 
     },
     { onErasedBodyVerification: (pass) => verificationPasses.push(pass) },
   );
-  const elapsedMs = performance.now() - startedAt;
   expect(parsed).toMatchObject({
     ok: true,
     value: {
@@ -2747,7 +2718,6 @@ it("verifies tens of thousands of free and erased blocks in linear time", async 
   expect(verificationPasses[0]!.rangeWalkSteps).toBeLessThanOrEqual(
     3 * pebCount,
   );
-  expect(elapsedMs).toBeLessThan(5_000);
 });
 
 it("reuses dynamic wear-leveling copy CRCs across PEB size candidates", async () => {

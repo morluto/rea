@@ -142,7 +142,7 @@ it("distinguishes the name and set indices and quotes the local name", () => {
 });
 
 it.each([
-  { kind: 14 },
+  { kind: 14, members: [0, 1] },
   { members: [0, 1] },
   { members: [1, 0] },
   { nameIndex: 0 },
@@ -151,6 +151,108 @@ it.each([
   expect(method(get, { ...lookup, ...options }).reconstruction).toEqual({
     status: "unsupported",
     offset: 1,
+  });
+});
+
+it.each([
+  { op: 0x66, methodName: "getproperty" },
+  { op: 0x59, methodName: "getdescendants" },
+  { op: 0x6a, methodName: "deleteproperty" },
+])(
+  "retains the attribute name and pool index for $methodName",
+  ({ op, methodName }) => {
+    const code = [0xd1, op, 1, 0x48];
+    for (const options of [{}, lookup]) {
+      expect(method(code, { ...options, kind: 14 })).toMatchObject({
+        return_type: null,
+        parameters: [{ declared_type: null }],
+        reconstruction: {
+          status: "inferred",
+          source: `return AVM2.${methodName}(arg1, AVM2.attribute(1, "draw"));`,
+        },
+      });
+    }
+    expect(
+      method(code, { ...lookup, kind: 14, name: 'a."b' }).reconstruction,
+    ).toEqual({
+      status: "inferred",
+      source: `return AVM2.${methodName}(arg1, AVM2.attribute(1, "a.\\"b"));`,
+    });
+    expect(method([op, 1, 0x48], { kind: 14 }).reconstruction).toEqual({
+      status: "malformed",
+      offset: 0,
+    });
+    expect(
+      method(code, { kind: 14, parameter: "AVM2" }).reconstruction,
+    ).toEqual({ status: "unsupported", offset: 1 });
+  },
+);
+
+it.each([
+  [0xd1, 0x59, 0],
+  [0xd1, 0x59, 2],
+  [0xd1, 0x66, 0],
+  [0xd1, 0x66, 2],
+])("validates attribute name operands %#", (...code) => {
+  expect(method([...code, 0x48], { kind: 14 }).reconstruction).toEqual({
+    status: "malformed",
+    offset: 1,
+  });
+});
+
+it.each([
+  [0xd1, 0x59, 1, 0x48],
+  [0xd1, 0x66, 1, 0x48],
+  [0xd1, 0x6a, 1, 0x48],
+  [0xd1, 0x26, 0x61, 1, 0x47],
+])(
+  "keeps wildcard attributes and null namespace sets unresolved %#",
+  (...code) => {
+    for (const options of [
+      { nameIndex: 0 },
+      { members: [] },
+      { members: [0, 1] },
+      { index: 0 },
+    ]) {
+      expect(method(code, { ...options, kind: 14 }).reconstruction).toEqual({
+        status: "unsupported",
+        offset: code.length - 3,
+      });
+    }
+  },
+);
+
+it("writes the selected attribute without losing its namespace set", () => {
+  const options = { ...lookup, kind: 14 };
+  expect(method([0xd1, 0x26, 0x61, 1, 0x47], options).reconstruction).toEqual({
+    status: "inferred",
+    source: 'AVM2.setproperty(arg1, AVM2.attribute(1, "draw"), true);',
+  });
+  expect(method([0xd1, 0x61, 1, 0x47], options).reconstruction).toEqual({
+    status: "malformed",
+    offset: 1,
+  });
+});
+
+it("leaves attribute values on the stack for the next operation", () => {
+  expect(
+    method([0xd1, 0x59, 1, 0x78, 0x48], { kind: 14 }).reconstruction,
+  ).toEqual({
+    status: "inferred",
+    source:
+      'return AVM2.checkfilter(AVM2.getdescendants(arg1, AVM2.attribute(1, "draw")));',
+  });
+});
+
+it("distinguishes an attribute from a field with the same spelling", () => {
+  const options = { ...lookup, kind: 14, second: true };
+  expect(method([0xd1, 0x66, 2, 0x48], options).reconstruction).toEqual({
+    status: "inferred",
+    source: 'return AVM2.getproperty(arg1, AVM2.attribute(2, "draw"));',
+  });
+  expect(method([0xd1, 0x66, 1, 0x48], options).reconstruction).toEqual({
+    status: "inferred",
+    source: "return (arg1).draw;",
   });
 });
 
