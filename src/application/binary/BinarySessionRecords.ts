@@ -50,6 +50,7 @@ import { overwriteExceptOpenTarget } from "./openTargetOverwrite.js";
 import {
   ArtifactResourceScope,
   ArtifactReaderFailure,
+  type TextWriteCancellation,
 } from "../../resources/index.js";
 import { bindRegularFileCleanup } from "../../process/RegularFileRead.js";
 import {
@@ -201,6 +202,7 @@ export abstract class BinarySessionRecords {
     snapshot: AnalysisSnapshot,
     path: string,
     overwrite: boolean,
+    cancellation?: TextWriteCancellation,
   ): Promise<
     Result<{ readonly path: string; readonly bytes: number }, AnalysisError>
   > {
@@ -212,7 +214,7 @@ export abstract class BinarySessionRecords {
         this.activeAnalysisBinding()?.target,
       ),
       this.fileResources,
-      { operation: "close_binary" },
+      { recovery: { operation: "close_binary" }, cancellation },
     );
   }
 

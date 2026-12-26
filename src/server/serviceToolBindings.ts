@@ -617,7 +617,7 @@ const SERVICE_TOOL_BINDINGS = {
     return {
       close_binary: {
         admission: "sdk",
-        value: async (input, { progress }) => {
+        value: async (input, { progress, signal }) => {
           const snapshotPath = input.snapshot_path;
           if (snapshotPath === undefined) {
             const closing = close(() =>
@@ -631,6 +631,7 @@ const SERVICE_TOOL_BINDINGS = {
           const closing = close(() =>
             session.closeWithSnapshot(snapshotPath, input.overwrite, {
               progress,
+              signal,
               cleanupRetry: CLOSE_RETRY,
             }),
           );

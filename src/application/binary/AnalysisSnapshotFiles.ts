@@ -27,6 +27,7 @@ import {
   writeTextParts,
   type ArtifactResourceScope,
   type TextFileOverwrite,
+  type TextWriteCancellation,
 } from "../../resources/index.js";
 import type { JsonObjectMemberReader } from "../JsonInputFile.js";
 
@@ -148,9 +149,15 @@ export const writeAnalysisSnapshot = async (
   path: string,
   overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
-  recovery?: EvidencePublicationRecovery,
+  options: {
+    readonly recovery?: EvidencePublicationRecovery;
+    readonly cancellation?: TextWriteCancellation | undefined;
+  } = {},
 ): Promise<
-  Result<{ readonly path: string; readonly bytes: number }, SnapshotFailure>
+  Result<
+    { readonly path: string; readonly bytes: number },
+    SnapshotFailure | AnalysisCancelledError
+  >
 > => {
   let encoded: Iterable<string>;
   try {
@@ -163,8 +170,8 @@ export const writeAnalysisSnapshot = async (
     path,
     overwrite,
     resources,
-    undefined,
-    recovery,
+    options.cancellation,
+    options.recovery,
   );
 };
 

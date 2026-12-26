@@ -808,6 +808,48 @@ describe("snapshot publication finalization", () => {
     },
   );
 
+  it("retains completed Evidence without a snapshot when cancelled before publication", async () => {
+    const [path] = await createBinarySessionTargets();
+    const snapshotPath = join(dirname(path), "snapshot.json");
+    const controller = new AbortController();
+    const profile = createAnalysisProfile(createFixtureProviderIdentity(), {
+      fixture: true,
+    });
+    const { dependencies, session } = factories({ profile });
+    const verify = OwnedStagedOutput.prototype.assertReadyForPublication;
+    const staging = vi
+      .spyOn(OwnedStagedOutput.prototype, "assertReadyForPublication")
+      .mockImplementationOnce(async function (this: OwnedStagedOutput, path) {
+        await verify.call(this, path);
+        controller.abort({ during: "snapshot staging" });
+      });
+    try {
+      const result = analysisCliErrorEnvelopeSchema.parse(
+        await runDirectAnalysis(
+          dependencies,
+          path,
+          "read_bytes",
+          { address: "0x1000" },
+          { signal: controller.signal, snapshotPath },
+        ).then(projectCliAnalysisResult),
+      );
+      expect(result).toMatchObject({
+        code: "cancelled",
+        details: { partial_observation: { operation: "read_bytes" } },
+      });
+      expect(result).not.toHaveProperty(
+        "details.diagnostics.analysis_snapshot",
+      );
+      expect((await readdir(dirname(path))).toSorted()).toEqual([
+        "first.hop",
+        "second.hop",
+      ]);
+      expect(session.activeTarget()).toBeUndefined();
+    } finally {
+      staging.mockRestore();
+    }
+  });
+
   it("preserves a snapshot write failure over later cancellation without a publication receipt", async () => {
     const [path] = await createBinarySessionTargets();
     const controller = new AbortController();
