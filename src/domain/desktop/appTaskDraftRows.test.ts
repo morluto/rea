@@ -220,6 +220,7 @@ it("distinguishes full keyless row counts from projected matches", () => {
     { kind: "row_absent", where: { body: "alpha", saved: 0 } },
   ]);
   expect(draft(before, notes([repeated, stamp]))?.suggested).toMatchObject([
+    { kind: "file_present", file: FILE },
     { kind: "row_absent", where: { body: "alpha", saved: 0 } },
   ]);
 });
