@@ -2,6 +2,12 @@ import type { AbcPools, LookupKey } from "./swfAbc.js";
 import type { AbcCursor } from "./swfAbcCursor.js";
 import type { ScriptExpressions } from "./swfScriptExpressions.js";
 
+export const attributeLabel = (
+  source: ScriptExpressions,
+  id: number,
+  name: string,
+) => `AVM2.attribute(${id}, ${source.string(name).text})`;
+
 export const lookupLabel = (
   source: ScriptExpressions,
   notation: string,

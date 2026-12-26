@@ -43,7 +43,6 @@ import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import {
   carriesTargetContentMarker,
   encodeSuccessToolResult,
-  encodeToolResult,
   encodeToolResultCooperatively,
   errorTextWireBytes,
   measureMcpResultWithinBudget,
@@ -78,7 +77,7 @@ import {
 } from "../domain/agentBudgetFailure.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { fitsMcpRecoveryArguments } from "./mcpRecoveryAdmission.js";
+import { fitsMcpInputLimit } from "./mcpRecoveryAdmission.js";
 
 export const mcpResponseOverflowProjection = (input: {
   readonly completed: boolean;
@@ -338,7 +337,7 @@ export class ToolResultDelivery {
     const fits = (candidate: JsonValue | undefined) =>
       isRecord(candidate) &&
       isRecord(candidate.arguments) &&
-      fitsMcpRecoveryArguments(
+      fitsMcpInputLimit(
         candidate.arguments,
         this.retainedRecoveryTools.maximumInputElements,
       );
@@ -571,11 +570,12 @@ export class ToolResultDelivery {
     );
   }
 
-  presentKnownMetadata(
+  async presentKnownMetadata(
     result: CallToolResult,
     retainedId: string,
     digest: string,
-  ): CallToolResult {
+    signal: AbortSignal | undefined,
+  ): Promise<CallToolResult | undefined> {
     const [first, ...rest] = result.content;
     const evidence = result.structuredContent;
     if (
@@ -595,15 +595,19 @@ export class ToolResultDelivery {
     )
       return result;
     const structuredContent = { ...observed, session_metadata_ref: digest };
-    const encoded = encodeToolResult(
+    const encoded = await encodeToolResultCooperatively(
       structuredContent,
       rest.reduce(
         (remaining, block) => remaining - contentBlockBytes(block),
         this.resultBudgetBytes,
       ),
-      "structured-and-text",
-      carriesTargetContentMarker(result),
+      {
+        representations: "structured-and-text",
+        targetContent: carriesTargetContentMarker(result),
+        signal,
+      },
     );
+    if (encoded === undefined) return undefined;
     if (!encoded.ok) return result;
     return {
       ...result,
@@ -1203,8 +1207,7 @@ const retainedSummaryExample = (
     source: parent.source,
     view: contract.retainedViewExample,
   };
-  if (!fitsMcpRecoveryArguments(arguments_, maximumInputElements))
-    return undefined;
+  if (!fitsMcpInputLimit(arguments_, maximumInputElements)) return undefined;
   return {
     type: "text",
     text: JSON.stringify({

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
+  ProtocolErrorCode,
   specTypeSchemas,
   isCallToolResult,
   isJSONRPCErrorResponse,
@@ -194,16 +195,19 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       replySettling: false,
     };
     this.inFlight.set(message.id, owner);
-    const schema = discoveryRequestSchema(message.method);
-    const result = schema?.["~standard"].validate(message);
-    if (result?.issues !== undefined) {
+    const refusal =
+      message.method === "tools/call"
+        ? mcpToolLookupRefusal(
+            message,
+            this.toolLookup,
+            this.maximumInputElements,
+          )
+        : discoveryRequestRefusal(message);
+    if (refusal !== undefined) {
       void this.send({
         jsonrpc: "2.0",
         id: message.id,
-        error: {
-          code: -32602,
-          message: `Invalid ${message.method} request: ${JSON.stringify(result.issues)}`,
-        },
+        error: { code: ProtocolErrorCode.InvalidParams, message: refusal },
       }).catch((cause: unknown) =>
         this.onerror?.(
           cause instanceof Error ? cause : new Error(String(cause)),
@@ -247,6 +251,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         this.outputPresentation === undefined
           ? message.params._meta?.["rea.tools/known-metadata"]
           : undefined,
+        message.params["arguments"],
       );
       return;
     }
@@ -369,7 +374,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
               }
             : message;
         if (isAborted(request?.cancellation.signal)) return;
-        const recovered = await this.recoverProtocolError(reply, tool, request);
+        const recovered = await this.recoverError(reply, tool, request);
         if (
           (toolList?.cancellation ?? owner?.completion)?.signal.aborted === true
         )
@@ -446,7 +451,8 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     request: McpToolRequest | undefined,
     toolList: InFlightMcpRequest["toolList"],
   ): Promise<void> {
-    if (isAborted(request?.cancellation.signal)) return;
+    const signal = request?.cancellation.signal;
+    if (isAborted(signal)) return;
     const paged =
       toolList !== undefined &&
       isJSONRPCResultResponse(message) &&
@@ -468,11 +474,13 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       const result =
         known?.retainedId === undefined
           ? paged.result
-          : this.delivery.presentKnownMetadata(
+          : await this.delivery.presentKnownMetadata(
               paged.result,
               known.retainedId,
               known.digest,
+              signal,
             );
+      if (result === undefined || isAborted(signal)) return;
       return this.transport.send(
         result === paged.result ? paged : { ...paged, result },
         options,
@@ -560,10 +568,11 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
           ? encodeToolResult(structured, budget, "error-text", targetContent)
           : measureMcpResultWithinBudget(sdkResultWithMarker, budget);
     const refusal =
-      encoded.ok && request?.handlerStarted !== true && tool !== undefined
+      encoded.ok &&
+      tool !== undefined &&
+      request?.exceededInputLimit(this.maximumInputElements) === true
         ? mcpInputElementRefusal(
             tool,
-            diagnostic,
             this.maximumInputElements,
             this.toolLookup,
           )
@@ -719,25 +728,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       ? omitted
       : fitted;
   }
-
-  private async recoverProtocolError(
-    message: JSONRPCMessage,
-    tool: string | undefined,
-    request: McpToolRequest | undefined,
-  ): Promise<JSONRPCMessage> {
-    const recovered = await this.recoverError(message, tool, request);
-    if (!isJSONRPCErrorResponse(recovered) || tool === undefined)
-      return recovered;
-    const detail = mcpToolLookupRefusal(
-      tool,
-      recovered.error,
-      this.toolLookup,
-      this.maximumInputElements,
-    );
-    return detail === undefined
-      ? recovered
-      : { ...recovered, error: { ...recovered.error, message: detail } };
-  }
 }
 
 const discoveryRequestSchema = (method: string) => {
@@ -753,4 +743,14 @@ const discoveryRequestSchema = (method: string) => {
     default:
       return undefined;
   }
+};
+
+const discoveryRequestRefusal = (
+  request: JSONRPCRequest,
+): string | undefined => {
+  const schema = discoveryRequestSchema(request.method);
+  const result = schema?.["~standard"].validate(request);
+  return result?.issues === undefined
+    ? undefined
+    : `Invalid ${request.method} request: ${JSON.stringify(result.issues)}`;
 };

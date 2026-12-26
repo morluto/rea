@@ -1,4 +1,4 @@
-import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../../../src/cliLogging.js";
 import { EventEmitter } from "node:events";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
@@ -38,7 +38,7 @@ it("delivers cancellation with completed WASM Evidence through the CLI boundary"
         "wabt-artifact",
         "inspect_wasm_artifact",
         signal,
-      ).then(projectCliAnalysisResult),
+      ).then((outcome) => cliOutcomeFromResult(outcome).value),
     {
       on: events.on.bind(events),
       off: events.off.bind(events),

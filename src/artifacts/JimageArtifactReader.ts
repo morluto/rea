@@ -316,9 +316,15 @@ export class JimageArtifactReader implements ArtifactReader {
         `compressed resource ${resource.path} has an inconsistent header`,
       );
     const decompressor = index.stringAt(reader.u32(20));
-    const single = Number(reader.word(12, 64)) === resource.size;
-    if (decompressor === "zip" && single) return encodedBytes;
-    const limitation = `Resources stored with the jimage ${JSON.stringify(ellipsisExcerpt(decompressor, MAX_SHOWN_NAME))} decompressor${single ? "" : " on top of another one"} were listed, but REA does not decode them, so their contents and digests are unknown.`;
+    const terminal = reader.u8(COMPRESSED_HEADER_BYTES - 1) === 1;
+    const sizeMatches = reader.word(12, 64) === BigInt(resource.size);
+    if (decompressor === "zip" && terminal && sizeMatches) return encodedBytes;
+    const reason = !terminal
+      ? "the compression stage is not marked as the final stage"
+      : !sizeMatches
+        ? "the declared output size differs from the resource size"
+        : "REA does not support this decompressor";
+    const limitation = `Resources stored with the jimage ${JSON.stringify(ellipsisExcerpt(decompressor, MAX_SHOWN_NAME))} decompressor were listed, but ${reason}. Their contents and digests are unknown.`;
     throw new ArtifactEntryContentUnavailable(
       `jimage resource ${resource.path} was not decoded`,
       limitation,

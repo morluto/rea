@@ -142,6 +142,7 @@ const TARGETS: TargetFixtures = {
   "ubi-image": { ...archive, format: "ubi-image" },
   romfs: { ...archive, format: "romfs" },
   ext4: { ...archive, format: "ext4" },
+  erofs: { ...archive, format: "erofs" },
   uf2: { ...archive, format: "uf2" },
   dfuse: { ...archive, format: "dfuse" },
   "amiga-hunk": { ...archive, format: "amiga-hunk" },

@@ -16,7 +16,15 @@ import { expect, it, onTestFinished, vi } from "vitest";
 
 import * as analysisView from "../../../src/application/analysisView/AnalysisViewService.js";
 import { createCli } from "../../../src/cli.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import {
+  CliOutcome,
+  cliAnalysisFailure,
+  cliFailureOutcome,
+} from "../../../src/cliLogging.js";
+import {
+  publishCliAnalysisEvidence,
+  publishCliEvidenceOutcome,
+} from "../../../src/cli/analysisEvidenceDelivery.js";
 import {
   cliEvidencePublicationReceipt,
   retainCliPublicationOnError,
@@ -31,7 +39,15 @@ import { createByteEntropyService } from "../../../src/composition/binaryDiagnos
 import * as budgetFailure from "../../../src/domain/agentBudgetFailure.js";
 import { PARTIAL_OBSERVATION_DELIVERY } from "../../../src/domain/agentResultBudget.js";
 import { CLI_RETAINED_EVIDENCE_MAX_AGE_MS } from "../../../src/domain/analysisResourceLimits.js";
-import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  AnalysisInputError,
+  AnalysisTimeoutError,
+} from "../../../src/domain/analysisErrorCore.js";
+import {
+  projectAnalysisError,
+  type AnalysisErrorProjection,
+} from "../../../src/domain/analysisErrorProjection.js";
 import {
   createEvidence,
   parseEvidence,
@@ -39,7 +55,7 @@ import {
   type Evidence,
 } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
-import { err, ok } from "../../../src/domain/result.js";
+import { ok } from "../../../src/domain/result.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
@@ -569,7 +585,7 @@ it.skipIf(HOST_PLATFORM.platform === "win32")(
 type FailureOutput = {
   readonly code: string;
   readonly message: string;
-  readonly failure_kind?: string;
+  readonly category: string;
   readonly retryable: boolean;
   readonly remediation: { readonly action: string };
   readonly details: {
@@ -771,7 +787,7 @@ it("builds over-budget failure Evidence only when retention is enabled", async (
   onTestFinished(() => {
     buildEvidence.mockRestore();
   });
-  const failure = {
+  const failure: AnalysisErrorProjection = {
     code: "provider_timeout",
     message: "Analysis timed out.",
     category: "timeout",
@@ -780,7 +796,7 @@ it("builds over-budget failure Evidence only when retention is enabled", async (
     details: { diagnostics: { report: "x".repeat(256 * 1024) } },
   };
   const publish = () =>
-    publishCliAnalysisEvidence(err(failure), {
+    publishCliEvidenceOutcome(cliAnalysisFailure(failure), {
       operation: "inspect_byte_entropy",
       signal: new AbortController().signal,
       detail: undefined,
@@ -818,25 +834,24 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
       result: { marker: "source-closure-kept" },
     },
   );
+  const timeout = projectAnalysisError(
+    new AnalysisTimeoutError("inspect_byte_entropy", 1000, {
+      partialObservation: inspected.value,
+    }),
+  );
   const failure = {
-    code: "provider_timeout",
-    message: "Analysis timed out after partial work.",
-    failure_kind: "timeout",
-    retryable: true,
-    remediation: {
-      action: "Increase the timeout or inspect partial_observation.",
-    },
+    ...timeout,
     details: {
+      ...timeout.details,
       limits: { timeout_ms: 1000 },
       diagnostics: { existing: "kept" },
-      partial_observation: inspected.value,
     },
   };
 
   const directory = join(root, "cache");
   const publish = (
     input: {
-      readonly error?: typeof failure;
+      readonly error?: AnalysisErrorProjection;
       readonly signal?: AbortSignal;
       readonly sensitiveValues?: readonly string[];
       readonly retentionDir?: string;
@@ -846,12 +861,10 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
     withCliEvidencePublication(
       async () => ({
         output: (
-          await publishCliAnalysisEvidence(
+          await publishCliEvidenceOutcome(
+            cliAnalysisFailure(input.error ?? failure),
             {
-              ...err(input.error ?? failure),
               sourceEvidence: [sourceRecord],
-            },
-            {
               operation: "inspect_byte_entropy",
               signal: input.signal ?? new AbortController().signal,
               detail: undefined,
@@ -875,7 +888,7 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
   const first = await publish();
   expect(first.output.code).toBe(failure.code);
   expect(first.output.message).toBe(failure.message);
-  expect(first.output.failure_kind).toBe(failure.failure_kind);
+  expect(first.output.category).toBe(failure.category);
   expect(first.output.retryable).toBe(failure.retryable);
   expect(first.output.remediation).toEqual(failure.remediation);
   expect(first.output.details.limits).toEqual(failure.details.limits);
@@ -913,7 +926,11 @@ it("preserves failure facts, source closure, sensitive-path redaction, receipt w
 
   const cancelledDir = join(root, "cancelled-cache");
   const cancelledByCode = await publish({
-    error: { ...failure, code: "cancelled" },
+    error: projectAnalysisError(
+      new AnalysisCancelledError("inspect_byte_entropy", {
+        partialObservation: inspected.value,
+      }),
+    ),
     retentionDir: cancelledDir,
   });
   expect(
@@ -1012,19 +1029,16 @@ it.each([false, true])(
       sources: readonly Evidence[],
       evidenceOutput?: string,
     ) =>
-      publishCliAnalysisEvidence(
+      publishCliEvidenceOutcome(
+        failed
+          ? cliFailureOutcome(
+              new AnalysisTimeoutError("inspect_byte_entropy", 1000, {
+                partialObservation: complete,
+              }),
+            )
+          : new CliOutcome(complete),
         {
-          ...(failed
-            ? err({
-                code: "provider_timeout",
-                message: "Analysis timed out after partial work.",
-                retryable: true,
-                details: { partial_observation: complete },
-              })
-            : ok(complete)),
           sourceEvidence: sources,
-        },
-        {
           operation: "inspect_byte_entropy",
           signal: new AbortController().signal,
           detail: undefined,

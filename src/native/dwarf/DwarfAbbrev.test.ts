@@ -5,6 +5,21 @@ import { abbrevTable, compileUnitAbbrev, uleb } from "./DwarfUnits.fixture.js";
 
 const cache = (bytes: Buffer) => new DwarfAbbrevCache(bytes, true);
 
+it("distinguishes a DWARF table terminator from a null abbreviation tag", () => {
+  expect(cache(Buffer.of(0)).get(0)).toMatchObject({
+    kind: "ok",
+    end: 1,
+    entries: new Map(),
+  });
+  const bytes = abbrevTable([
+    { code: 1, tag: 0, children: false, attributes: [] },
+  ]);
+  expect(cache(bytes).get(0)).toMatchObject({
+    kind: "malformed",
+    message: "Abbreviation tag must be nonzero",
+  });
+});
+
 describe("DWARF abbreviation tables", () => {
   const abbrevTableOfSize = (entries: number) =>
     abbrevTable(

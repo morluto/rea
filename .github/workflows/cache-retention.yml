@@ -52,7 +52,7 @@ jobs:
                   ".nvmrc", "scripts/ci/cache-retention.mjs", "scripts/ci/github-api.mjs",
               ]),
               ("triggering-source", os.environ["TRIGGER_SHA"], [
-                  ".npmrc", ".nvmrc", "knip.json", "package-lock.json", "package.json", "tsconfig.json",
+                  ".npmrc", ".nvmrc", "package-lock.json",
               ]),
           ]
           variables = {"owner": owner, "repo": repository}
@@ -125,10 +125,6 @@ jobs:
           CI_REPOSITORY: ${{ github.repository }}
           CACHE_PREFIX: rea-static-v1-Linux-ARM64-
           CACHE_KEEP_KEY: rea-static-v1-Linux-ARM64-${{ hashFiles('triggering-source/.nvmrc', 'triggering-source/.npmrc', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
-          CACHE_KNIP_PREFIX: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-
-          CACHE_KNIP_KEEP_KEY: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('triggering-source/knip.json', 'triggering-source/tsconfig.json', 'triggering-source/package.json', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
-          CACHE_KNIP_ARM64_PREFIX: knip-meta-v2-${{ runner.os }}-ARM64-
-          CACHE_KNIP_ARM64_KEEP_KEY: knip-meta-v2-${{ runner.os }}-ARM64-${{ hashFiles('triggering-source/knip.json', 'triggering-source/tsconfig.json', 'triggering-source/package.json', 'triggering-source/package-lock.json') }}-${{ github.event.workflow_run.head_sha }}
           CACHE_PORTABLE_PREFIX: rea-portable-build-v2-${{ runner.os }}-${{ runner.arch }}-
           CACHE_PORTABLE_ARM64_PREFIX: rea-portable-build-v2-${{ runner.os }}-ARM64-
           CACHE_WINDOWS_BUILD_PREFIX: rea-windows-build-v1-Windows-X64-
