@@ -34,18 +34,16 @@ const explanation = (failure: IntelHexProgramRefusal): string => {
 };
 
 const READER_ALLOWANCES = {
-  "file-size": {
-    name: "The Intel HEX reader's file size limit",
-    kind: "input",
-    limit: HEX_RECORD_MAX_FILE_BYTES,
-    unit: "bytes",
-  },
-  capacity: {
-    name: "The Intel HEX reader's limit on separate record runs",
-    kind: "input",
-    limit: HEX_RECORD_MAX_RUNS,
-    unit: "record_runs",
-  },
+  "file-size": fixedAllowanceOptions(
+    "The Intel HEX reader's file size limit",
+    "input",
+    { limit: HEX_RECORD_MAX_FILE_BYTES, unit: "bytes" },
+  ),
+  capacity: fixedAllowanceOptions(
+    "The Intel HEX reader's limit on separate record runs",
+    "input",
+    { limit: HEX_RECORD_MAX_RUNS, unit: "record_runs" },
+  ),
 } as const;
 
 const decodeError = (
@@ -58,13 +56,12 @@ const decodeError = (
       diagnostics: { format: "intel-hex", failure: failure.kind },
     });
   const boundary = failure.boundary === "capacity" ? "capacity" : "file-size";
-  const { name, kind, ...allowance } = READER_ALLOWANCES[boundary];
   return new AnalysisResourceConstraintError(
     "open_binary",
     boundary,
     failure.message,
     { boundary, input_path: path },
-    fixedAllowanceOptions(name, kind, allowance),
+    READER_ALLOWANCES[boundary],
   );
 };
 
