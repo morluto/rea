@@ -410,6 +410,7 @@ function* projectArtifactInventoryViewSteps(
     inventory.manifest.root_format === "fit" ||
     inventory.manifest.root_format === "swf" ||
     inventory.manifest.root_format === "mcuboot" ||
+    inventory.manifest.root_format === "trx" ||
     inventory.manifest.root_format === "game-boy-rom" ||
     inventory.manifest.root_format === "gba-rom" ||
     inventory.manifest.root_format === "nds" ||

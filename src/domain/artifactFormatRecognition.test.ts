@@ -56,6 +56,7 @@ import {
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
 import { buildRomfsImage } from "./firmware/romfs.fixture.js";
 import { inventoryRomfsImage } from "./firmware/romfs.js";
+import { buildTrxImage } from "./firmware/trx.fixture.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -903,6 +904,14 @@ it.each([
     },
     fallback: recognizedFormat("nso"),
   },
+  {
+    label: "a TRX signature without a valid layout",
+    prepare: (bytes: Buffer) => {
+      bytes.write("HDR0", 0, "ascii");
+      bytes.writeUInt16LE(1, 14);
+    },
+    fallback: recognizedFormat("trx"),
+  },
 ])(
   "keeps $label until a pending ISO descriptor is resolved",
   ({ prepare, fallback }) => {
@@ -1218,6 +1227,7 @@ it.each([
   ["godot-pck", () => buildGodotPck(2, [])],
   ["unityfs", () => buildUnityFs([{ path: "data", data: "sample" }])],
   ["nso", buildNso],
+  ["trx", () => buildTrxImage()],
 ] as const)(
   "recognizes a complete %s without reading an unrelated ISO descriptor",
   (format, build) => {
@@ -1347,4 +1357,14 @@ it("recognizes a valid romfs with ustar bytes inside file data", async () => {
   expect(parsed.value.metadata.superblock_checksum.valid).toBe(true);
   expect(parsed.value.entries).toHaveLength(1);
   expect(recognize(bytes)).toMatchObject(recognizedFormat("romfs"));
+});
+
+it("recognizes a Broadcom TRX header only with version 1 or 2", () => {
+  expect(recognize(buildTrxImage())).toMatchObject(recognizedFormat("trx"));
+  expect(recognize(buildTrxImage({ version: 2 }))).toMatchObject(
+    recognizedFormat("trx"),
+  );
+  expect(recognize(buildTrxImage({ version: 3 }))).not.toMatchObject(
+    recognizedFormat("trx"),
+  );
 });

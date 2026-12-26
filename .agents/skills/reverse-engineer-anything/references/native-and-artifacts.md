@@ -1272,6 +1272,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [Qualcomm MBN images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/qualcomm-mbn-images.md)
 - [Image4 containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/image4-containers.md)
 - [MCUboot images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mcuboot-images.md)
+- [Broadcom TRX firmware images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/trx-images.md)
 - [Android OTA update payloads](https://github.com/morluto/rea/blob/main/docs/guides/firmware/android-ota-payload.md)
 - [Android Verified Boot vbmeta images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/android-vbmeta.md)
 - [Android sparse images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/android-sparse-image.md)

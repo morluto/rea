@@ -12,6 +12,11 @@ import {
   MCUBOOT_INLINE_TLV_LIMIT,
   MCUBOOT_MAGIC,
 } from "../firmware/mcuboot.js";
+import {
+  TRX_MAGIC,
+  TRX_V1_HEADER_BYTES,
+  TRX_V2_HEADER_BYTES,
+} from "../firmware/trx.js";
 import { QUALCOMM_MBN_INLINE_SEGMENT_HASH_LIMIT } from "../qualcommMbnImage.js";
 import {
   byteRange,
@@ -454,6 +459,30 @@ export const uImageEntryMetadataSchema = z.strictObject({
   index: uint32,
 });
 export type UImageEntryMetadata = z.infer<typeof uImageEntryMetadataSchema>;
+
+export const trxMetadataSchema = z.strictObject({
+  kind: z.literal("trx"),
+  magic: z.literal(TRX_MAGIC),
+  version: z.union([z.literal(1), z.literal(2)]),
+  header_size: z.union([
+    z.literal(TRX_V1_HEADER_BYTES),
+    z.literal(TRX_V2_HEADER_BYTES),
+  ]),
+  declared_length: uint32,
+  header_crc32: uint32,
+  crc_verified: z.boolean(),
+  flags: uint16,
+  offsets: z.array(uint32).min(3).max(4),
+  partition_count: z.number().int().min(0).max(4),
+  trailing_bytes: offset,
+});
+export type TrxMetadata = z.infer<typeof trxMetadataSchema>;
+
+export const trxEntryMetadataSchema = z.strictObject({
+  kind: z.literal("trx-entry"),
+  slot: z.number().int().min(0).max(3),
+});
+export type TrxEntryMetadata = z.infer<typeof trxEntryMetadataSchema>;
 
 const ubiVolumeFacts = {
   id: z.number().int().min(0).max(127),

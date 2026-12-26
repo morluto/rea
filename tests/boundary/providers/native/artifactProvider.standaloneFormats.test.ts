@@ -44,6 +44,7 @@ import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.j
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
 import { buildRomfsImage } from "../../../../src/domain/firmware/romfs.fixture.js";
+import { buildTrxImage } from "../../../../src/domain/firmware/trx.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
@@ -296,6 +297,18 @@ it.each([
     () => anvilRegionFixture([{ x: 0, z: 0, sector: 2 }]),
   ],
   ["mega-drive-rom", "game.bin", () => megaDriveRom()],
+  [
+    "trx",
+    "router-firmware.bin",
+    () =>
+      buildTrxImage({
+        partitions: [
+          Buffer.from("lzma-loader"),
+          Buffer.from("kernel"),
+          Buffer.from("rootfs"),
+        ],
+      }),
+  ],
   ["renpy-archive", "archive.rpa", () => PYTHON_RENPY_ARCHIVES[0]!.bytes],
 ] as const)(
   "inventories %s without a follow-up probe",
