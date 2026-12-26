@@ -6,7 +6,7 @@
 
 - Distinguish Python framework availability from other Hopper script failures in macOS startup timeout guidance. [#7954](https://github.com/morluto/rea/issues/7954).
 
-- Read POSIX archives whose GNU tar folder lists (`tar -g`), volume label (`-V`) or volume file name (`-M`) are not UTF-8. REA stopped at the first such record. Thanks @Plastic-time.
+- Read POSIX archives whose GNU tar folder lists (`tar -g`), volume label (`-V`) or volume file name (`-M`) are not UTF-8. REA stopped at the first such record. [#25281](https://github.com/morluto/rea/pull/25281). Thanks @Plastic-time.
 
 - Report newer Android sparse minor versions as unknown inventory coverage while keeping the decoded fields and expanded image readable. [#25009](https://github.com/morluto/rea/pull/25009). Thanks @XiaoBinGan.
 - Set `REA_GHIDRA_DIAGNOSTICS_DIR` to keep Ghidra logs after a session closes. A manifest records which logs were saved, incomplete or unavailable. [#8199](https://github.com/morluto/rea/pull/8199).
