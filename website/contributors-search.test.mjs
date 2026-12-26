@@ -12,12 +12,17 @@ const body =
   '<ul><li data-contributor="alice">alice</li><li data-contributor="bob">bob</li></ul>' +
   "<p data-contributors-empty hidden>No matching contributors.</p></body></html>";
 
-async function contributorsPage(t, translations, locale) {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+await using browser = await chromium.launch({
+  executablePath: process.env.REA_BROWSER_EXECUTABLE,
+});
+
+async function contributorsPage(
+  t,
+  translations = (route) => route.abort(),
+  locale,
+) {
   const page = await browser.newPage({ locale });
+  t.after(() => page.close());
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -38,7 +43,7 @@ async function contributorsPage(t, translations, locale) {
 }
 
 await test("contributors search stays usable when translations fail", async (t) => {
-  const page = await contributorsPage(t, (route) => route.abort());
+  const page = await contributorsPage(t);
   const failureHandled = page.waitForEvent("console", {
     predicate: (message) =>
       message.type() === "error" &&
@@ -52,17 +57,8 @@ await test("contributors search stays usable when translations fail", async (t) 
   const input = page.locator("#contributor-search");
   const status = page.getByRole("status");
   await search.waitFor({ state: "visible", timeout: 5000 });
-  await input.fill("ali");
-  assert.equal(
-    await page.locator('[data-contributor="alice"]').isVisible(),
-    true,
-  );
-  assert.equal(
-    await page.locator('[data-contributor="bob"]').isVisible(),
-    false,
-  );
-  assert.equal(await status.textContent(), "Contributors: 1");
   for (const handle of [
+    "ali",
     "@Alice",
     "＠Alice",
     "＠Ａｌｉｃｅ",
@@ -109,7 +105,7 @@ await test("translations refresh the displayed count after loading", async (t) =
 });
 
 await test("Escape cancels contributor search composition without clearing the committed query", async (t) => {
-  const page = await contributorsPage(t, (route) => route.abort());
+  const page = await contributorsPage(t);
   await page.goto(`${origin}/`);
   const input = page.locator("#contributor-search");
   await input.fill("ali");
@@ -135,7 +131,7 @@ await test("Escape cancels contributor search composition without clearing the c
 });
 
 await test("contributors match the query restored on history navigation", async (t) => {
-  const page = await contributorsPage(t, (route) => route.abort());
+  const page = await contributorsPage(t);
   await page.route(origin + "/other", (route) =>
     route.fulfill({ contentType: "text/html", body: "<p>Other page</p>" }),
   );
@@ -150,7 +146,7 @@ await test("contributors match the query restored on history navigation", async 
 });
 
 await test("contributors can be filtered when the document language is unknown", async (t) => {
-  const page = await contributorsPage(t, (route) => route.abort(), "ar-EG");
+  const page = await contributorsPage(t, undefined, "ar-EG");
   await page.route(origin + "/", (route) =>
     route.fulfill({
       contentType: "text/html",
@@ -173,7 +169,7 @@ await test("contributors can be filtered when the document language is unknown",
 });
 
 await test("typed GitHub handles keep their leading at sign in RTL editions", async (t) => {
-  const page = await contributorsPage(t, (route) => route.abort());
+  const page = await contributorsPage(t);
   await page.goto(origin + "/");
   await page.addStyleTag({
     path: fileURLToPath(new URL("public/assets/styles.css", import.meta.url)),
@@ -196,7 +192,7 @@ await test("typed GitHub handles keep their leading at sign in RTL editions", as
 });
 
 await test("a contributor link starts filtered without making the query sticky", async (t) => {
-  const page = await contributorsPage(t, (route) => route.abort());
+  const page = await contributorsPage(t);
   await page.goto(origin + "/?contributor=%40ALICE&ref=guide");
   const input = page.locator("#contributor-search");
   await input.waitFor({ state: "visible" });
@@ -216,10 +212,6 @@ await test("a contributor link starts filtered without making the query sticky",
 });
 
 await test("changing contributor editions preserves a shared filter", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
   const source = "/rea/contributors/";
   const destination = "/rea/es/contributors/";
   const sourceBody = body
@@ -236,56 +228,51 @@ await test("changing contributor editions preserves a shared filter", async (t) 
       </details>`,
     );
   for (const method of ["picker", "suggestion"]) {
-    await t.test(method, async () => {
+    await t.test(method, async (subtest) => {
       const page = await browser.newPage({ locale: "es-ES" });
-      try {
-        await page.route("**/*", (route) => {
-          const url = new URL(route.request().url());
-          if (url.origin !== origin) return route.abort();
-          if (url.pathname === source || url.pathname === destination)
-            return route.fulfill({
-              contentType: "text/html",
-              body:
-                url.pathname === source
-                  ? sourceBody
-                  : body.replace('lang="en"', 'lang="es"'),
-            });
-          if (
-            ["/assets/contributors.js", "/assets/i18n.js"].includes(
-              url.pathname,
-            )
-          )
-            return route.fulfill({
-              contentType: "text/javascript",
-              path: fileURLToPath(
-                new URL("public" + url.pathname, import.meta.url),
-              ),
-            });
-          return route.abort();
-        });
-        await page.goto(
-          origin + source + "?contributor=%40ALICE&ref=guide#people",
-        );
-        const link = page.locator(
-          method === "picker"
-            ? '.language-picker a[data-language="es"]'
-            : ".language-suggestion a",
-        );
-        await link.click();
-        await page.waitForURL(
-          origin + destination + "?edition=es&contributor=%40ALICE#people",
-          { timeout: 3000 },
-        );
-        const input = page.getByRole("searchbox");
-        await input.waitFor();
-        assert.equal(await input.inputValue(), "@ALICE");
-        assert.deepEqual(
-          await page.locator("[data-contributor]:visible").allTextContents(),
-          ["alice"],
-        );
-      } finally {
-        await page.close();
-      }
+      subtest.after(() => page.close());
+      await page.route("**/*", (route) => {
+        const url = new URL(route.request().url());
+        if (url.origin !== origin) return route.abort();
+        if (url.pathname === source || url.pathname === destination)
+          return route.fulfill({
+            contentType: "text/html",
+            body:
+              url.pathname === source
+                ? sourceBody
+                : body.replace('lang="en"', 'lang="es"'),
+          });
+        if (
+          ["/assets/contributors.js", "/assets/i18n.js"].includes(url.pathname)
+        )
+          return route.fulfill({
+            contentType: "text/javascript",
+            path: fileURLToPath(
+              new URL("public" + url.pathname, import.meta.url),
+            ),
+          });
+        return route.abort();
+      });
+      await page.goto(
+        origin + source + "?contributor=%40ALICE&ref=guide#people",
+      );
+      const link = page.locator(
+        method === "picker"
+          ? '.language-picker a[data-language="es"]'
+          : ".language-suggestion a",
+      );
+      await link.click();
+      await page.waitForURL(
+        origin + destination + "?edition=es&contributor=%40ALICE#people",
+        { timeout: 3000 },
+      );
+      const input = page.getByRole("searchbox");
+      await input.waitFor();
+      assert.equal(await input.inputValue(), "@ALICE");
+      assert.deepEqual(
+        await page.locator("[data-contributor]:visible").allTextContents(),
+        ["alice"],
+      );
     });
   }
 });
