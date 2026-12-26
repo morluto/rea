@@ -326,7 +326,7 @@ function startJavaObserver(WindowsOwnedProcess) {
   });
 }
 
-async function withJavaObserver(verify) {
+export async function withJavaObserver(verify) {
   const WindowsOwnedProcess = await loadWindowsOwnedProcessClass();
   const started = performance.now();
   const observer = startJavaObserver(WindowsOwnedProcess);
@@ -340,17 +340,29 @@ async function withJavaObserver(verify) {
     stderr = (stderr + chunk.toString()).slice(-65536);
   });
   let result;
+  let reported = false;
   const exited = supervision.finished.then(
-    (status) => (result = status),
-    (cause) => (result = { cause }),
+    (value) => (result = { ok: true, value }),
+    (error) => (result = { ok: false, error }),
   );
+  const observerStatus = () => {
+    if (result?.ok === false && !reported) {
+      reported = true;
+      throw result.error;
+    }
+    return result?.value;
+  };
+  const waitForExit = async () => {
+    await deadline(exited, 20000);
+    return observerStatus();
+  };
   const readLine = async (phase) => {
     await waitFor(
       () => stdout.includes("\n") || result !== undefined,
       50_000 - (performance.now() - started),
       `Java process observer timed out during ${phase}`,
     );
-    if (result?.cause !== undefined) throw result.cause;
+    observerStatus();
     const end = stdout.indexOf("\n");
     assert.ok(
       end >= 0,
@@ -372,8 +384,7 @@ async function withJavaObserver(verify) {
       },
       async verifyExit() {
         observer.stdin.end("verify\n");
-        const status = await deadline(exited, 20000);
-        if (status.cause !== undefined) throw status.cause;
+        const status = await waitForExit();
         assert.equal(status.code, 0, stderr);
         assert.equal(JSON.parse(stdout.trim()).exited, true);
       },
@@ -381,7 +392,7 @@ async function withJavaObserver(verify) {
   }, [
     async () => {
       supervision.requestCleanup();
-      await deadline(exited, 20000);
+      await waitForExit();
       for (const timing of stderr.match(/java-observer: [a-z-]+ [0-9]+ms/g) ??
         []) {
         console.log(timing);

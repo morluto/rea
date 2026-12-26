@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import {
   phaseArrival,
@@ -46,27 +48,25 @@ it.each([
 ])(
   "attributes prerequisite $_tag to the requested operation without changing its facts",
   async (physical) => {
-    const client = new DeferredAnalysisClient(async () => {
-      throw physical;
-    }, identity.id);
-    try {
-      const result = await client.execute("analyze_function", {});
-      if (result.ok) throw new Error("Expected prerequisite failure");
+    const client = closedAfterTest(
+      new DeferredAnalysisClient(async () => {
+        throw physical;
+      }, identity.id),
+    );
+    const result = await client.execute("analyze_function", {});
+    if (result.ok) throw new Error("Expected prerequisite failure");
+    expect(result.error).toMatchObject({
+      _tag: physical._tag,
+      operation: "analyze_function",
+    });
+    expect(result.error.cause).toBe(physical);
+    if (physical instanceof AnalysisResourceConstraintError)
       expect(result.error).toMatchObject({
-        _tag: physical._tag,
-        operation: "analyze_function",
+        resource: "file-size",
+        reportedLimits: { maximum_bytes: 1024 },
+        retryable: false,
       });
-      expect(result.error.cause).toBe(physical);
-      if (physical instanceof AnalysisResourceConstraintError)
-        expect(result.error).toMatchObject({
-          resource: "file-size",
-          reportedLimits: { maximum_bytes: 1024 },
-          retryable: false,
-        });
-      else expect(result.error).toMatchObject({ path: "/selected/properties" });
-    } finally {
-      await client.close();
-    }
+    else expect(result.error).toMatchObject({ path: "/selected/properties" });
   },
 );
 const child = (
