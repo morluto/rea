@@ -22,6 +22,8 @@ import {
 import {
   editYamlConfigurationMember,
   initializeEmptyYamlMapping,
+  yamlConfigurationStringOptions,
+  yamlConfigurationStringTag,
   yamlConfigurationValue,
   retainYamlScalarSource,
   yamlNumericValuesEqual,
@@ -212,6 +214,7 @@ const createHermesYamlOptions = () => {
   return {
     version: "1.1" as const,
     intAsBigInt: true,
+    toStringDefaults: yamlConfigurationStringOptions,
     customTags: (tags: Tags) => {
       const hasTimestamp = tags.some(
         (tag) => typeof tag !== "string" && tag.tag === timestampTag.tag,
@@ -226,7 +229,7 @@ const createHermesYamlOptions = () => {
       return withHermesTimestamp.map((tag) =>
         typeof tag !== "string" && SOURCE_SCALAR_TAGS.has(tag.tag)
           ? retainYamlScalarSource(tag)
-          : tag,
+          : yamlConfigurationStringTag(tag),
       );
     },
     uniqueKeys: hermesKeysEqual,
@@ -235,8 +238,7 @@ const createHermesYamlOptions = () => {
 
 export const stringifyHermesConfigurationYaml = (
   document: Record<string, unknown>,
-): string =>
-  new Document(document, createHermesYamlOptions()).toString({ lineWidth: 0 });
+): string => new Document(document, createHermesYamlOptions()).toString();
 
 const parseHermesDocument = (text: string) => {
   const document = parseDocument(text, createHermesYamlOptions());
@@ -396,14 +398,9 @@ export const editHermesConfigurationYaml = (
   if (!editYamlConfigurationMember(document, sourcePath, value)) return text;
   if (value === undefined && projectedYamlPathExists(document, path))
     throw inheritedRegistrationRemovalError();
-  // Editing REA must not reflow unrelated user prompts or other YAML scalars.
-  return document.toString({
-    lineWidth: 0,
-    ...(document.directives?.yaml.version === "1.2"
-      ? {
-          defaultStringType: "QUOTE_DOUBLE" as const,
-          defaultKeyType: "QUOTE_DOUBLE" as const,
-        }
-      : {}),
-  });
+  return document.toString(
+    document.directives?.yaml.version === "1.2"
+      ? { defaultStringType: "QUOTE_DOUBLE", defaultKeyType: "QUOTE_DOUBLE" }
+      : undefined,
+  );
 };
