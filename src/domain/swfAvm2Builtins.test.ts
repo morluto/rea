@@ -132,6 +132,7 @@ it.each([uri + "/", "https://adobe.com/AS3/2006/builtin", 'game."world"\n'])(
 it.each([
   [0x66, "getproperty"],
   [0x59, "getdescendants"],
+  [0x6a, "deleteproperty"],
 ] as const)(
   "preserves the qualified attribute index with %i",
   (op, operation) => {

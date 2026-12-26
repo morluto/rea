@@ -3,6 +3,7 @@ import {
   bufferView,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
 } from "./binaryContainer.js";
+import { truncatedElfRecord } from "./elfRecord.js";
 import { err, ok, type Result } from "./result.js";
 
 export const DT_NEEDED = 1n;
@@ -83,11 +84,11 @@ export const readElfDynamicEntry = (
   bits: 32 | 64,
   littleEndian: boolean,
 ) => {
-  const width = elfDynamicEntryWidth(bits);
-  if (bytes.byteLength < width)
-    return err({
-      kind: "malformed" as const,
-      message: "ELF dynamic entry is truncated",
+  const requiredBytes = elfDynamicEntryWidth(bits);
+  if (bytes.byteLength < requiredBytes)
+    return truncatedElfRecord("ELF dynamic entry is truncated", {
+      availableBytes: bytes.byteLength,
+      requiredBytes,
     });
   const reader = dynamicReader(bytes, littleEndian);
   return ok(readDynamicWords(reader, 0, bits));

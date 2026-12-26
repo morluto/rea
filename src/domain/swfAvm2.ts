@@ -275,6 +275,7 @@ export const inferAvm2 = (
     const access = (
       operation:
         | "getproperty"
+        | "getdescendants"
         | "setproperty"
         | "initproperty"
         | "deleteproperty"
@@ -283,6 +284,26 @@ export const inferAvm2 = (
         | "constructprop",
       id = input.uint(),
     ) => {
+      const attribute = pools.attributeNames?.get(id);
+      const late = pools.lateMultinames?.get(id);
+      if (attribute !== undefined || late !== undefined) {
+        if (
+          operation !== "getproperty" &&
+          operation !== "getdescendants" &&
+          operation !== "setproperty" &&
+          operation !== "deleteproperty"
+        )
+          return fail("unsupported");
+        const extra =
+          operation === "setproperty" ? `, ${source.pop().text}` : "";
+        const label =
+          attribute !== undefined
+            ? attributeLabel(source, id, attribute)
+            : `AVM2.${late}(${id}, ${source.pop().text})`;
+        const receiver = source.pop().text;
+        return `${lexical("AVM2")}.${operation}(${receiver}, ${label}${extra})`;
+      }
+      if (operation === "getdescendants") return fail("unsupported");
       const key = pools.lookupKeys?.get(id);
       const name =
         key !== undefined
@@ -605,14 +626,7 @@ export const inferAvm2 = (
           case 0x66: {
             const id = input.uint();
             if (!id || pools.names[id] === undefined) return fail("malformed");
-            const attribute = pools.attributeNames?.get(id);
-            if (attribute !== undefined) {
-              const opName = op === 0x59 ? "getdescendants" : "getproperty";
-              const receiver = source.pop().text;
-              source.push(
-                `${lexical("AVM2")}.${opName}(${receiver}, ${attributeLabel(source, id, attribute)})`,
-              );
-            } else if (op === 0x59) return fail("unsupported");
+            if (op === 0x59) source.push(access("getdescendants", id));
             else if (
               source.stack.at(-1)?.scope?.id === id &&
               !pools.lookupKeys?.has(id)
