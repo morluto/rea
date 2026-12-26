@@ -33,7 +33,10 @@ import {
   clientRegistrationOwnership,
   replaceClientRegistrationLauncher,
 } from "./ClientRegistration.js";
-import { readMimoCodeClaudeImport } from "./MimoCodeClaudeImport.js";
+import {
+  mimoCodeClaudeImportPaths,
+  readMimoCodeClaudeImport,
+} from "./MimoCodeClaudeImport.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import { readOpenCodePolicyBlock } from "./OpenCodePolicy.js";
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
@@ -148,14 +151,23 @@ export const prepareRegistration = async (
     )
   ) {
     const imported = await readMimoCodeClaudeImport(
-      client.setupClient.claudeImportPaths ?? [],
+      mimoCodeClaudeImportPaths(
+        client.setupClient.claudeImportPaths ?? [],
+        client.scope === "project"
+          ? (client.projectConfiguration?.directory ?? client.projectRoot)
+          : process.cwd(),
+        platform,
+      ),
     );
-    if (!imported.ok)
+    if (!imported.ok) {
+      if (imported.error.cleanupFailure !== undefined)
+        throw imported.error.cleanupFailure;
       return err(
         new ConfigurationError(
           `${imported.error.detail} No settings were written.`,
         ),
       );
+    }
     if (imported.value !== undefined) {
       if (
         clientRegistrationOwnership(
@@ -168,7 +180,12 @@ export const prepareRegistration = async (
             `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${imported.value.path}, and that registration is not REA-owned, so registration did not shadow it with a native entry. Rename or remove that registration in ${imported.value.path}, then rerun. No settings were written.`,
           ),
         );
-      mimoImportEntry = imported.value.entry;
+      if (
+        (client.setupClient.claudeImportPaths ?? []).includes(
+          imported.value.path,
+        )
+      )
+        mimoImportEntry = imported.value.entry;
     }
   }
   const writeDocument = clientConfigurationForWrite(target.value, layers);

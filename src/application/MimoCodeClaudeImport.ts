@@ -1,3 +1,5 @@
+import { posix, win32 } from "node:path";
+
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import type { ClientConfigurationDocument } from "./ClientConfigurationDocument.js";
@@ -5,6 +7,8 @@ import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js"
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { readRegularFileText } from "../process/RegularFileRead.js";
+import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
 
 export interface MimoCodeClaudeImport {
   readonly path: string;
@@ -56,13 +60,30 @@ const convertClaudeEntry = (
   return undefined;
 };
 
+export const mimoCodeClaudeImportPaths = (
+  homePaths: readonly string[],
+  projectDirectory: string,
+  platform: NodeJS.Platform,
+): readonly string[] => {
+  if (homePaths.length === 0) return homePaths;
+  const projectPath = (platform === "win32" ? win32 : posix).join(
+    projectDirectory,
+    ".claude.json",
+  );
+  return homePaths.includes(projectPath)
+    ? homePaths
+    : [...homePaths, projectPath];
+};
+
 export interface MimoCodeClaudeImportFailure {
   readonly path: string;
   readonly detail: string;
+  readonly cleanupFailure?: RegularFileCleanupFailure;
 }
 
 export const readMimoCodeClaudeImport = async (
   paths: readonly string[],
+  resources?: ArtifactResourceScope,
 ): Promise<
   Result<MimoCodeClaudeImport | undefined, MimoCodeClaudeImportFailure>
 > => {
@@ -70,12 +91,18 @@ export const readMimoCodeClaudeImport = async (
   for (const path of paths) {
     let text: string;
     try {
-      text = await readRegularFileText(path);
+      text = await readRegularFileText(
+        path,
+        resources === undefined ? {} : { resources },
+      );
     } catch (cause: unknown) {
       if (isEnoentError(cause)) continue;
       return err({
         path,
         detail: `MiMo Code imports Claude Code settings from ${path}, but that file could not be read: ${errorMessage(cause)}. Check its permissions, then rerun.`,
+        ...(cause instanceof RegularFileCleanupFailure
+          ? { cleanupFailure: cause }
+          : {}),
       });
     }
     let document: unknown;

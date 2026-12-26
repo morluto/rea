@@ -1070,10 +1070,13 @@ export const readEffectiveClientRegistrationConfiguration = async (
     serverDeclarations(sources).length === 0
   ) {
     const paths = platform === "win32" ? win32 : posix;
-    const imported = await readMimoCodeClaudeImport([
-      ...(client.claudeImportPaths ?? []),
-      paths.join(project.projectDirectory, ".claude.json"),
-    ]);
+    const imported = await readMimoCodeClaudeImport(
+      [
+        ...(client.claudeImportPaths ?? []),
+        paths.join(project.projectDirectory, ".claude.json"),
+      ],
+      resources,
+    );
     if (!imported.ok)
       return err({ kind: "unreadable", scope: "project", ...imported.error });
     if (imported.value !== undefined)
@@ -1319,10 +1322,13 @@ const readEffectiveUserConfiguration = async (
   ) {
     const importScope = (path: string): ClientRegistrationScope =>
       client.claudeImportPaths?.includes(path) === true ? "user" : "project";
-    const imported = await readMimoCodeClaudeImport([
-      ...(client.claudeImportPaths ?? []),
-      ...(mimoProjectImportPath === undefined ? [] : [mimoProjectImportPath]),
-    ]);
+    const imported = await readMimoCodeClaudeImport(
+      [
+        ...(client.claudeImportPaths ?? []),
+        ...(mimoProjectImportPath === undefined ? [] : [mimoProjectImportPath]),
+      ],
+      resources,
+    );
     if (!imported.ok)
       return err({
         kind: "unreadable",

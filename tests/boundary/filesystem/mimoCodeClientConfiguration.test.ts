@@ -1,4 +1,11 @@
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  open,
+  readFile,
+  symlink,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -22,6 +29,7 @@ import {
   systemUninstallHost,
 } from "../../../src/application/Uninstall.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { RetainedRegularFileCleanupFailure } from "../../../src/process/RegularFileRead.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -348,6 +356,60 @@ it("rejects a foreign import during inspection", async () => {
   expect(await inspectClientConfiguration(row, {}, command)).toMatchObject({
     status: "invalid",
   });
+});
+
+it("refuses to shadow a foreign project import in setup and mcp add", async () => {
+  const home = await createTestTempDirectory("rea-mimo-project-import-");
+  const project = join(home, "project");
+  await mkdir(project, { recursive: true });
+  const projectImport = join(project, ".claude.json");
+  await writeFile(
+    projectImport,
+    JSON.stringify({
+      mcpServers: { rea: { command: "other-server", args: ["serve"] } },
+    }),
+  );
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    const configured = await configureClientConfiguration(row, {}, command);
+    expect(configured).toMatchObject({
+      status: "failed",
+      reason: "registration_ownership",
+    });
+    if (
+      configured.status === "failed" &&
+      configured.reason === "registration_ownership"
+    )
+      expect(configured.detail).toContain(projectImport);
+
+    const selected = await resolveMcpRegistrationClients(
+      {
+        agents: ["mimo-code"],
+        global: true,
+        cwd: project,
+        home,
+        platform,
+        environment: {},
+      },
+      new ArtifactResourceScope(),
+    );
+    if (!selected.ok) throw selected.error;
+    const client = selected.value[0];
+    if (client === undefined) throw new Error("MiMo Code client is missing");
+    const prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      platform,
+      {},
+    );
+    expect(prepared.ok).toBe(false);
+    if (!prepared.ok) expect(prepared.error.message).toContain(projectImport);
+  } finally {
+    cwd.mockRestore();
+  }
 });
 
 it("preserves owned import settings when setup and mcp add shadow it", async () => {
@@ -781,3 +843,85 @@ it.skipIf(platform === "win32")(
     });
   },
 );
+
+it("retains ownership when closing a Claude Code import fails", async () => {
+  const home = await createTestTempDirectory("rea-mimo-import-close-");
+  const path = join(home, ".claude.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      mcpServers: { rea: { command: command[0], args: command.slice(1) } },
+    }),
+  );
+  const sample = await open(path, "r");
+  const prototype = Object.getPrototypeOf(sample) as Pick<FileHandle, "stat">;
+  await sample.close();
+  const original = prototype.stat;
+  const cleanupFailure = new Error("descriptor close failed");
+  let restoreClose = () => {};
+  const stat = vi
+    .spyOn(prototype, "stat")
+    .mockImplementationOnce(async function (this: FileHandle, ...args) {
+      const close = vi
+        .spyOn(this, "close")
+        .mockRejectedValueOnce(cleanupFailure);
+      restoreClose = () => close.mockRestore();
+      return original.call(this, ...args);
+    });
+  try {
+    const result = await readMimoCodeClaudeImport([path]);
+    if (result.ok) throw new Error("Expected a retained cleanup failure");
+    expect(result.error.cleanupFailure).toBeInstanceOf(
+      RetainedRegularFileCleanupFailure,
+    );
+    const retained = result.error
+      .cleanupFailure as RetainedRegularFileCleanupFailure;
+    expect(retained.cleanupCause).toBe(cleanupFailure);
+    await retained.cleanupLease.release();
+  } finally {
+    stat.mockRestore();
+    restoreClose();
+  }
+});
+
+it("binds a failed Claude Code import close to the workflow cleanup scope", async () => {
+  const home = await createTestTempDirectory("rea-mimo-import-scope-");
+  const path = join(home, ".claude.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      mcpServers: { rea: { command: command[0], args: command.slice(1) } },
+    }),
+  );
+  const sample = await open(path, "r");
+  const prototype = Object.getPrototypeOf(sample) as Pick<FileHandle, "stat">;
+  await sample.close();
+  const original = prototype.stat;
+  const cleanupFailure = new Error("descriptor close failed");
+  let restoreClose = () => {};
+  const stat = vi
+    .spyOn(prototype, "stat")
+    .mockImplementationOnce(async function (this: FileHandle, ...args) {
+      const close = vi
+        .spyOn(this, "close")
+        .mockRejectedValueOnce(cleanupFailure)
+        .mockRejectedValueOnce(cleanupFailure);
+      restoreClose = () => close.mockRestore();
+      return original.call(this, ...args);
+    });
+  const resources = new ArtifactResourceScope();
+  try {
+    const result = await readMimoCodeClaudeImport([path], resources);
+    if (result.ok) throw new Error("Expected a retained cleanup failure");
+    expect(result.error.cleanupFailure).toBeInstanceOf(
+      RetainedRegularFileCleanupFailure,
+    );
+    expect(resources.hasPending).toBe(true);
+    expect(resources.cleanupResources).toContain(path);
+    await resources.close();
+    expect(resources.hasPending).toBe(false);
+  } finally {
+    stat.mockRestore();
+    restoreClose();
+  }
+});

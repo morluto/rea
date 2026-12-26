@@ -796,6 +796,7 @@ export const systemUninstallHost = (
           if (client.format === "mimo_code" && remaining === undefined) {
             const imported = await readMimoCodeClaudeImport(
               client.claudeImportPaths ?? [],
+              resources,
             );
             if (!imported.ok)
               return item(client.name, "failed", imported.error.detail);
