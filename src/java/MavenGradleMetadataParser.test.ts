@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { SaxesParser } from "saxes";
 import { DOMParser } from "@xmldom/xmldom";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -934,31 +936,27 @@ it("does not present a partial repeated-name count as the full required budget",
       })),
     }),
   );
-  const provider = new MavenGradleMetadataProvider();
-  try {
-    for (const maximum of [7, 8]) {
-      const result = await provider.inspect({
-        path,
-        max_file_bytes: 4096,
-        report_limits: { repeated_variant_name_chars: maximum },
-      });
-      if (result.ok) throw new Error("Expected a partial count refusal");
-      const projected = projectAnalysisError(result.error);
-      expect(projected.details?.limit).toMatchObject({
-        parameter: "report_limits.repeated_variant_name_chars",
-        effective_value: maximum,
-      });
-      expect(projected.details?.limit).not.toHaveProperty("required_value");
-    }
-    const admitted = await provider.inspect({
+  const provider = closedAfterTest(new MavenGradleMetadataProvider());
+  for (const maximum of [7, 8]) {
+    const result = await provider.inspect({
       path,
       max_file_bytes: 4096,
-      report_limits: { repeated_variant_name_chars: 16 },
+      report_limits: { repeated_variant_name_chars: maximum },
     });
-    if (!admitted.ok) throw admitted.error;
-  } finally {
-    await provider.close();
+    if (result.ok) throw new Error("Expected a partial count refusal");
+    const projected = projectAnalysisError(result.error);
+    expect(projected.details?.limit).toMatchObject({
+      parameter: "report_limits.repeated_variant_name_chars",
+      effective_value: maximum,
+    });
+    expect(projected.details?.limit).not.toHaveProperty("required_value");
   }
+  const admitted = await provider.inspect({
+    path,
+    max_file_bytes: 4096,
+    report_limits: { repeated_variant_name_chars: 16 },
+  });
+  if (!admitted.ok) throw admitted.error;
 });
 
 const repeatedVariantModule = () =>
@@ -1022,39 +1020,35 @@ it.each([
     const root = await createTestTempDirectory("rea-gradle-report-");
     const path = join(root, "demo.module");
     await writeFile(path, source);
-    const provider = new MavenGradleMetadataProvider();
-    try {
-      const result = await provider.inspect({
-        path,
-        max_file_bytes: 1024 * 1024,
-      });
-      if (result.ok) throw new Error(`Expected a report limit for ${boundary}`);
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "resource_constraint",
-        retryable: false,
-        details: {
-          reported_limits: { boundary, maximum, required },
-          limit: {
-            control_kind: "parameter",
-            parameter: `report_limits.${boundary}`,
-            effective_value: maximum,
-            default_value: maximum,
-            applies_at: "next_call",
-          },
+    const provider = closedAfterTest(new MavenGradleMetadataProvider());
+    const result = await provider.inspect({
+      path,
+      max_file_bytes: 1024 * 1024,
+    });
+    if (result.ok) throw new Error(`Expected a report limit for ${boundary}`);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { boundary, maximum, required },
+        limit: {
+          control_kind: "parameter",
+          parameter: `report_limits.${boundary}`,
+          effective_value: maximum,
+          default_value: maximum,
+          applies_at: "next_call",
         },
-        remediation: {
-          action: expect.stringContaining(`report_limits.${boundary}`),
-        },
-      });
-      const raised = await provider.inspect({
-        path,
-        max_file_bytes: 1024 * 1024,
-        report_limits: { [boundary]: required },
-      });
-      if (!raised.ok) throw raised.error;
-    } finally {
-      await provider.close();
-    }
+      },
+      remediation: {
+        action: expect.stringContaining(`report_limits.${boundary}`),
+      },
+    });
+    const raised = await provider.inspect({
+      path,
+      max_file_bytes: 1024 * 1024,
+      report_limits: { [boundary]: required },
+    });
+    if (!raised.ok) throw raised.error;
   },
 );
 
@@ -1257,27 +1251,23 @@ it("counts offered and requested capabilities against one report allowance", asy
       }),
     ),
   );
-  const provider = new MavenGradleMetadataProvider();
+  const provider = closedAfterTest(new MavenGradleMetadataProvider());
   const inspect = (capabilities: number) =>
     provider.inspect({
       path,
       max_file_bytes: 4096,
       report_limits: { capabilities },
     });
-  try {
-    const refused = await inspect(2);
-    if (refused.ok) throw new Error("Expected a capability count refusal");
-    expect(projectAnalysisError(refused.error).details?.limit).toMatchObject({
-      parameter: "report_limits.capabilities",
-      effective_value: 2,
-      default_value: 65_536,
-      required_value: 3,
-    });
-    const admitted = await inspect(3);
-    if (!admitted.ok) throw admitted.error;
-  } finally {
-    await provider.close();
-  }
+  const refused = await inspect(2);
+  if (refused.ok) throw new Error("Expected a capability count refusal");
+  expect(projectAnalysisError(refused.error).details?.limit).toMatchObject({
+    parameter: "report_limits.capabilities",
+    effective_value: 2,
+    default_value: 65_536,
+    required_value: 3,
+  });
+  const admitted = await inspect(3);
+  if (!admitted.ok) throw admitted.error;
 });
 
 it("reads Gradle version rejects and dependency exclusions", () => {
@@ -1409,17 +1399,13 @@ it("reports XML element depth from the provider instead of an I/O failure", asyn
     path,
     `<project>${"<a>".repeat(nested)}x${"</a>".repeat(nested)}</project>`,
   );
-  const provider = new MavenGradleMetadataProvider();
-  try {
-    const result = await provider.inspect({
-      path,
-      max_file_bytes: 1024 * 1024,
-    });
-    if (result.ok) throw new Error("expected the XML depth ceiling");
-    expectXmlElementDepthRefusal(result.error);
-  } finally {
-    await provider.close();
-  }
+  const provider = closedAfterTest(new MavenGradleMetadataProvider());
+  const result = await provider.inspect({
+    path,
+    max_file_bytes: 1024 * 1024,
+  });
+  if (result.ok) throw new Error("expected the XML depth ceiling");
+  expectXmlElementDepthRefusal(result.error);
 });
 
 it("distinguishes omitted Gradle coordinates from malformed declarations", () => {

@@ -186,6 +186,10 @@ const decodeSignedData = (
     maxSdk = reader.u32();
     if (minSdk === null || maxSdk === null)
       return malformed("min/max SDK truncated");
+    if (minSdk > maxSdk)
+      return malformed(
+        `SDK range starts at ${String(minSdk)}, above its maximum ${String(maxSdk)}`,
+      );
   }
   const attributes = decodeAttributes(reader.lenChunk(), version, maxElements);
   if (!attributes.ok) return attributes;
