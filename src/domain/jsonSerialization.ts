@@ -80,6 +80,9 @@ const measureString = (
   return size;
 };
 
+const MAX_CACHED_ROW_KEYS = 64;
+const MAX_SIZED_KEY_UNITS = JSON_STRING_CHUNK_CODE_UNITS / MAX_CACHED_ROW_KEYS;
+
 const measureJson = (
   root: unknown,
   unit: "bytes" | "units",
@@ -88,6 +91,23 @@ const measureJson = (
   const ancestors = new Set<object>();
   const frames: ContainerFrame[] = [];
   const measured: { value: object; start: number; size: number }[] = [];
+  let columns: { key: string; size: number }[] | undefined;
+  const sizeKey = (key: string, column: number, remaining: number): number => {
+    const saved = columns?.[column];
+    if (saved?.key === key && saved.size <= remaining) return saved.size;
+    const size = measureString(key, unit, remaining);
+    if (
+      saved === undefined &&
+      frames.length > 1 &&
+      frames[frames.length - 2]!.array &&
+      column < MAX_CACHED_ROW_KEYS &&
+      key.length <= MAX_SIZED_KEY_UNITS &&
+      size <= remaining
+    )
+      (columns ??= [])[column] = { key, size };
+    return size;
+  };
+
   let enclosingSnapshot: ContainerFrame | undefined;
   let size = 0;
   let pending = root;
@@ -123,7 +143,8 @@ const measureJson = (
       if (advanceMember(frame)) {
         if (frame.written++ > 0) size++;
         if (frame.memberKey !== undefined)
-          size += measureString(frame.memberKey, unit, maximum - size) + 1;
+          size +=
+            sizeKey(frame.memberKey, frame.written - 1, maximum - size) + 1;
         if (size > maximum) return size;
         pending = frame.memberItem;
         break;
@@ -268,8 +289,6 @@ export function* bufferedJsonParts(parts: Iterable<string>): Generator<string> {
   }
   if (buffer !== "") yield buffer;
 }
-
-const MAX_CACHED_ROW_KEYS = 64;
 
 export class JsonKeyEncoder {
   readonly #keys = new Map<string, string>();

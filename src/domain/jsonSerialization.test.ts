@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import * as jsonStringBytes from "./jsonStringByteLength.js";
 import { freezeJsonSnapshot } from "./immutableJson.js";
 import type { JsonValue } from "./jsonValue.js";
 import canonicalize from "canonicalize";
@@ -346,6 +347,32 @@ describe("JSON text equality without whole-document strings", () => {
 });
 
 describe("shared JSON size measurement", () => {
+  it("measures repeated row keys once while charging each value and separator", () => {
+    const key = '名"\n😀';
+    const rows = [
+      { [key]: 1, count: 2 },
+      { other: 3, count: 4 },
+      { [key]: null, count: false },
+    ];
+    const text = JSON.stringify(rows);
+    const bytes = Buffer.byteLength(text);
+    const measure = vi.spyOn(jsonStringBytes, "jsonStringByteLength");
+    try {
+      expect(jsonByteLength(rows, bytes)).toBe(bytes);
+      expect(
+        measure.mock.calls.filter(([value]) => value === key),
+      ).toHaveLength(1);
+    } finally {
+      measure.mockRestore();
+    }
+    expect(jsonTextCodeUnits(rows)).toBe(text.length);
+    for (let budget = 0; budget < bytes; budget++) {
+      const measured = jsonByteLength(rows, budget);
+      expect(measured).toBeGreaterThan(budget);
+      expect(measured).toBeLessThanOrEqual(bytes);
+    }
+  });
+
   it("charges every occurrence but measures shared snapshot branches once per depth", () => {
     const leaf = { label: "雪😀\n" };
     let tree: JsonValue = leaf;
