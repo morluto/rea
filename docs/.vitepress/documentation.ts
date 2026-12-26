@@ -412,6 +412,7 @@ export const documentationSections = [
       guideAtRoute("UBI images", "/ubi-images", "guides/firmware/"),
       guideAtRoute("Linux romfs images", "/romfs-images", "guides/firmware/"),
       guideAtRoute("ext4 images", "/ext4-images", "guides/firmware/"),
+      guideAtRoute("EROFS images", "/erofs-images", "guides/firmware/"),
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       guideAtRoute("ESP-IDF NVS partitions", "/esp-nvs", "guides/firmware/"),

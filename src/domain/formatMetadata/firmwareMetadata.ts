@@ -853,20 +853,54 @@ export const ext4MetadataSchema = z.strictObject({
 });
 export type Ext4Metadata = z.infer<typeof ext4MetadataSchema>;
 
-export const ext4EntryMetadataSchema = z.strictObject({
-  kind: z.literal("ext4-entry"),
-  inode: uint32,
+const filesystemEntryShape = {
   mode: z.int().min(0).max(0o7777),
   uid: uint32,
   gid: uint32,
   links: uint32,
   mtime: z.int(),
   layout: z
-    .enum(["contiguous", "fragmented", "sparse", "empty", "unknown"])
+    .enum([
+      "contiguous",
+      "fragmented",
+      "sparse",
+      "compressed",
+      "empty",
+      "unknown",
+    ])
     .exactOptional(),
   name_hex: z
     .string()
     .regex(/^(?:[0-9a-f]{2})+$/u)
     .exactOptional(),
+};
+
+export const ext4EntryMetadataSchema = z.strictObject({
+  kind: z.literal("ext4-entry"),
+  inode: uint32,
+  ...filesystemEntryShape,
 });
 export type Ext4EntryMetadata = z.infer<typeof ext4EntryMetadataSchema>;
+
+export const erofsMetadataSchema = z.strictObject({
+  kind: z.literal("erofs"),
+  uuid: z.string(),
+  volume_name: z.string().nullable(),
+  block_size: uint32,
+  block_count: offset,
+  inode_count: offset,
+  features: z.array(z.string()),
+  compression: z.array(z.string()),
+  directory_count: offset,
+  file_count: offset,
+  symlink_count: offset,
+  special_node_count: offset,
+});
+export type ErofsMetadata = z.infer<typeof erofsMetadataSchema>;
+
+export const erofsEntryMetadataSchema = z.strictObject({
+  kind: z.literal("erofs-entry"),
+  inode: offset,
+  ...filesystemEntryShape,
+});
+export type ErofsEntryMetadata = z.infer<typeof erofsEntryMetadataSchema>;

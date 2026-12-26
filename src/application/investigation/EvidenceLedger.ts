@@ -37,7 +37,10 @@ import {
   indexEvidenceById,
   type Evidence,
 } from "../../domain/evidence.js";
-import { freezeJsonSnapshot } from "../../domain/immutableJson.js";
+import {
+  freezeJsonSnapshot,
+  freezeOwnedJsonSnapshotSteps,
+} from "../../domain/immutableJson.js";
 import { safeParseImmutableEvidence } from "../../domain/evidenceValidation.js";
 import {
   createResidualUnknown,
@@ -156,12 +159,16 @@ const finishUnknownRequestSteps = async <Value>(
   steps: Generator<void, Value>,
   signal: AbortSignal,
 ): Promise<Value | undefined> => {
-  while (!isAborted(signal)) {
-    const step = steps.next();
-    if (step.done) return step.value;
-    await dispatchQueuedInterrupts();
+  try {
+    while (!isAborted(signal)) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      await dispatchQueuedInterrupts();
+    }
+    return undefined;
+  } finally {
+    steps.return(undefined as never);
   }
-  return undefined;
 };
 
 export class EvidenceLedger {
@@ -729,13 +736,14 @@ export class EvidenceLedger {
       items.push(structuredClone(heads[index]!));
       if (cooperative && items.length % UNKNOWN_READ_BATCH_ROWS === 0) yield;
     }
-    return {
+    const page = {
       items,
       total: heads.length,
       offset,
       next_offset:
         offset + items.length < heads.length ? offset + items.length : null,
     };
+    return cooperative ? yield* freezeOwnedJsonSnapshotSteps(page) : page;
   }
 
   listUnknownsPage(query: UnknownQuery = {}): UnknownPage {

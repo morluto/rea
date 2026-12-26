@@ -1,7 +1,3 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { buffer } from "node:stream/consumers";
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -10,66 +6,32 @@ import {
   type Ext4FixtureNode,
   type Ext4FixtureOptions,
 } from "../../tests/fixtures/ext4Image.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { DEFAULT_EXT4_READER_LIMITS } from "../domain/artifactReaderLimits.js";
+import {
+  expectImageContent,
+  listFilesystemImage,
+} from "../../tests/fixtures/filesystemImageListing.js";
+import {
+  DEFAULT_FILESYSTEM_IMAGE_READER_LIMITS,
+  type FilesystemImageReaderLimits,
+} from "../domain/artifactReaderLimits.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
 import { Ext4ArtifactReader } from "./Ext4ArtifactReader.js";
 
-const listing = async (
+const listing = (
   bytes: Buffer,
-  limits: Partial<typeof DEFAULT_EXT4_READER_LIMITS> = {},
+  limits: Partial<FilesystemImageReaderLimits> = {},
   expandedBytes?: number,
-) => {
-  const path = join(await createTestTempDirectory("rea-ext4-"), "vendor.img");
-  await writeFile(path, bytes);
-  const reader = new Ext4ArtifactReader(
-    path,
-    undefined,
-    { ...DEFAULT_EXT4_READER_LIMITS, ...limits },
-    expandedBytes,
+) =>
+  listFilesystemImage(
+    bytes,
+    (path) =>
+      new Ext4ArtifactReader(
+        path,
+        undefined,
+        { ...DEFAULT_FILESYSTEM_IMAGE_READER_LIMITS, ...limits },
+        expandedBytes,
+      ),
   );
-  try {
-    const entries: ArtifactEntry[] = [];
-    const omissions: unknown[] = [];
-    let coverage: ArtifactReaderTraversal | undefined;
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (observed) => (coverage = observed),
-      onOmission: (omission) => omissions.push(omission),
-    }))
-      entries.push(entry);
-    const contents = new Map<string, Buffer | string>();
-    for (const entry of entries)
-      if (entry.kind === "file")
-        contents.set(
-          entry.path,
-          await reader
-            .open(entry)
-            .then(buffer, (cause: Error) => cause.message),
-        );
-    return {
-      contents,
-      coverage,
-      entries: new Map(entries.map((entry) => [entry.path, entry])),
-      metadata: reader.formatMetadata(),
-      omissions,
-    };
-  } finally {
-    await reader.close();
-  }
-};
-
-const expectContent = (
-  actual: Buffer | string | undefined,
-  expected: Buffer,
-): void => {
-  if (!Buffer.isBuffer(actual)) throw new Error(actual ?? "file is missing");
-  expect(actual.length).toBe(expected.length);
-  expect(actual.equals(expected)).toBe(true);
-};
 
 const text = Buffer.from("ro.vendor=1\n");
 const large = Buffer.alloc(20 * 1024, "0123456789abcdef");
@@ -111,14 +73,14 @@ it.each(layouts)("lists and reads files stored with $name", async (options) => {
     "bin/tool",
     "bin/copy",
   ]);
-  expectContent(image.contents.get("build.prop"), text);
-  expectContent(image.contents.get("empty"), Buffer.alloc(0));
+  expectImageContent(image.contents.get("build.prop"), text);
+  expectImageContent(image.contents.get("empty"), Buffer.alloc(0));
   expect(image.entries.get("empty")).toMatchObject({
     byteOffset: null,
     formatMetadata: { layout: "empty" },
   });
-  expectContent(image.contents.get("bin/tool"), large);
-  expectContent(image.contents.get("bin/copy"), large);
+  expectImageContent(image.contents.get("bin/tool"), large);
+  expectImageContent(image.contents.get("bin/copy"), large);
   expect(image.entries.get("bin/tool")).toMatchObject({
     executable: true,
     declaredSize: large.length,
@@ -176,7 +138,7 @@ it.each([
 ])("reads a file with $name", async ({ data, expected, firstStoredLength }) => {
   const { bytes } = buildExt4Image([{ path: "file", data }]);
   const image = await listing(bytes);
-  expectContent(image.contents.get("file"), expected);
+  expectImageContent(image.contents.get("file"), expected);
   const entry = image.entries.get("file");
   expect(entry?.byteOffset).toBe(
     firstStoredLength === undefined ? null : bytes.indexOf(block(1)),
@@ -218,11 +180,11 @@ it("joins separated runs in file order", async () => {
   bytes.writeUInt32LE(second, map);
   bytes.writeUInt32LE(first, map + 4);
   const image = await listing(bytes);
-  expectContent(
+  expectImageContent(
     image.contents.get("indirect"),
     Buffer.concat([block(1), Buffer.alloc(12 * 1024), block(2)]),
   );
-  expectContent(
+  expectImageContent(
     image.contents.get("pair"),
     Buffer.concat([block(4), block(3)]),
   );
@@ -241,7 +203,7 @@ it("keeps the stored bytes of a name that is not text", async () => {
   const [path, entry] = [...entries][0]!;
   expect(path).toMatch(/^entry-\d+$/u);
   expect(entry.formatMetadata).toMatchObject({ name_hex: "61ff" });
-  expectContent(contents.get(path), text);
+  expectImageContent(contents.get(path), text);
 });
 
 describe("damaged and incomplete images", () => {
@@ -355,7 +317,7 @@ describe("damaged and incomplete images", () => {
       ([, content]) => typeof content === "string",
     );
     expect(refused.map(([path]) => path)).toEqual(scenario.unreadable);
-    expectContent(image.contents.get("empty"), Buffer.alloc(0));
+    expectImageContent(image.contents.get("empty"), Buffer.alloc(0));
   });
 
   it("lists encrypted files without reading them", async () => {
@@ -429,3 +391,47 @@ it("recognizes the superblock and not its two magic bytes alone", () => {
   bytes.copy(magic, 1024 + 0x38, 1024 + 0x38, 1024 + 0x3a);
   expect(recognized(magic)).toBeUndefined();
 });
+
+it.each([32, 64] as const)(
+  "distinguishes a %i-byte group descriptor outside the filesystem from a short image",
+  async (descriptorBytes) => {
+    const blocks = 14;
+    const blockSize = 1024;
+    const { bytes, directoryOffset, inodes } = buildExt4Image(
+      [{ path: "x", data: text }],
+      { blocks, blockSize, descriptorBytes },
+    );
+    const firstDescriptor = 2 * blockSize;
+    const lastDescriptor = bytes.length - descriptorBytes;
+    const group = (lastDescriptor - firstDescriptor) / descriptorBytes;
+    const inodesPerGroup = bytes.readUInt32LE(1024 + 0x28);
+    const inode = group * inodesPerGroup + inodes.get("x")!;
+    bytes.writeUInt32LE(inode, 1024);
+    bytes.writeUInt32LE(inode, directoryOffset.get("")! + 24);
+    bytes.copy(
+      bytes,
+      lastDescriptor,
+      firstDescriptor,
+      firstDescriptor + descriptorBytes,
+    );
+
+    const exact = await listing(bytes);
+    expectImageContent(exact.contents.get("x"), text);
+    expect(exact.coverage?.status).toBe("complete");
+
+    const short = await listing(bytes.subarray(0, -1));
+    expect(short.entries.has("x")).toBe(false);
+    expect(short.coverage?.limitations).toContainEqual(
+      expect.stringMatching(
+        /group descriptor .*past the .* available image bytes/u,
+      ),
+    );
+
+    bytes.writeUInt32LE(blocks - 1, 1024 + 4);
+    const outside = await listing(bytes);
+    expect(outside.entries.has("x")).toBe(false);
+    expect(outside.coverage?.limitations).toContainEqual(
+      expect.stringMatching(/group descriptor .*outside the .*filesystem/u),
+    );
+  },
+);

@@ -729,6 +729,11 @@ export const registerBinaryDiagnosticsCommands = (
           description:
             "Contiguous prefix bytes examined by header and opcode detectors (default 4 MiB)",
         },
+        max_pointer_comparisons: {
+          name: "max-pointer-comparisons",
+          description:
+            "Work allowed for checking Cortex-M load addresses (default 268435456)",
+        },
       },
     },
     inspectWithService(

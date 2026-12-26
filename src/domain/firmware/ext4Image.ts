@@ -1,11 +1,18 @@
 import { BinaryReader } from "../binaryContainer.js";
 import {
+  filesystemFeatureNames,
+  filesystemNodeType,
+  filesystemUuid,
+  paddedFilesystemText,
+  type FilesystemImageNode,
+  type FilesystemImageRecord,
+} from "../filesystemImage.js";
+import {
   malformedInput,
   truncatedInput,
   unrecognizedInput,
   unsupportedInput,
 } from "../parseFailure.js";
-import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
 export const EXT4_FORMAT = "ext4" as const;
 export const EXT4_ROOT_INODE = 2;
@@ -75,25 +82,10 @@ const READ_ONLY_FEATURES = [
 ];
 const UNREADABLE_FEATURES = new Set(["compression", "journal_dev", "dirdata"]);
 
-const featureNames = (
-  bits: number,
-  names: readonly (string | null)[],
-  group: string,
-): { readonly known: string[]; readonly unknown: string[] } => {
-  const known: string[] = [];
-  const unknown: string[] = [];
-  for (let bit = 0; bit < 32; bit += 1) {
-    if (((bits >>> bit) & 1) === 0) continue;
-    const name = names[bit];
-    if (typeof name === "string") known.push(name);
-    else unknown.push(`${group}-bit-${String(bit)}`);
-  }
-  return { known, unknown };
-};
-
 export interface Ext4Superblock {
   readonly blockSize: number;
   readonly blockCount: number;
+  readonly filesystemBytes: number;
   readonly firstDataBlock: number;
   readonly blocksPerGroup: number;
   readonly inodeCount: number;
@@ -108,13 +100,6 @@ export interface Ext4Superblock {
   readonly volumeName: string | null;
   readonly lastMounted: string | null;
 }
-
-const paddedText = (bytes: Buffer): string | null => {
-  const end = bytes.indexOf(0);
-  return decodeUtf8PreservingBomOrNull(
-    end < 0 ? bytes : bytes.subarray(0, end),
-  );
-};
 
 const powerOfTwo = (value: number): boolean =>
   value > 0 && (value & (value - 1)) === 0;
@@ -165,17 +150,17 @@ export const ext4Unsupported = (
   });
 
 const readFeatures = (bytes: BinaryReader): ReadonlySet<string> => {
-  const compatible = featureNames(
+  const compatible = filesystemFeatureNames(
     bytes.u32(0x5c),
     COMPATIBLE_FEATURES,
     "compatible",
   );
-  const incompatible = featureNames(
+  const incompatible = filesystemFeatureNames(
     bytes.u32(0x60),
     INCOMPATIBLE_FEATURES,
     "incompatible",
   );
-  const readOnly = featureNames(
+  const readOnly = filesystemFeatureNames(
     bytes.u32(0x64),
     READ_ONLY_FEATURES,
     "read-only-compatible",
@@ -227,11 +212,9 @@ export const readExt4Superblock = async (
   const wide = features.has("64bit");
   const blockSize = 1024 << bytes.u32(0x18);
   const blockCount = bytes.u32(4) + (wide ? bytes.u32(0x150) * 2 ** 32 : 0);
+  const filesystemBytes = blockCount * blockSize;
   const firstDataBlock = bytes.u32(0x14);
-  if (
-    blockCount <= firstDataBlock ||
-    !Number.isSafeInteger(blockCount * blockSize)
-  )
+  if (blockCount <= firstDataBlock || !Number.isSafeInteger(filesystemBytes))
     throw ext4Malformed(
       `the superblock declares ${String(blockCount)} blocks`,
       SUPERBLOCK_OFFSET + 4,
@@ -251,6 +234,7 @@ export const readExt4Superblock = async (
   return {
     blockSize,
     blockCount,
+    filesystemBytes,
     firstDataBlock,
     blocksPerGroup: bytes.u32(0x20),
     inodeCount: bytes.u32(0),
@@ -261,11 +245,9 @@ export const readExt4Superblock = async (
     backupGroups: [bytes.u32(0x24c), bytes.u32(0x250)],
     state: bytes.u16(0x3a),
     features,
-    uuid: bytes.bytes
-      .toString("hex", 0x68, 0x78)
-      .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/u, "$1-$2-$3-$4-$5"),
-    volumeName: paddedText(bytes.bytes.subarray(0x78, 0x88)),
-    lastMounted: paddedText(bytes.bytes.subarray(0x88, 0xc8)),
+    uuid: filesystemUuid(bytes.bytes.subarray(0x68, 0x78)),
+    volumeName: paddedFilesystemText(bytes.bytes.subarray(0x78, 0x88)),
+    lastMounted: paddedFilesystemText(bytes.bytes.subarray(0x88, 0xc8)),
   };
 };
 
@@ -305,41 +287,12 @@ export const ext4DescriptorOffset = (
   );
 };
 
-export type Ext4NodeType =
-  | "fifo"
-  | "character-device"
-  | "directory"
-  | "block-device"
-  | "file"
-  | "symlink"
-  | "socket";
-
-const NODE_TYPES: Readonly<Record<number, Ext4NodeType>> = {
-  0x1: "fifo",
-  0x2: "character-device",
-  0x4: "directory",
-  0x6: "block-device",
-  0x8: "file",
-  0xa: "symlink",
-  0xc: "socket",
-};
-
 const FLAG_ENCRYPTED = 0x800;
 const FLAG_EXTENTS = 0x80000;
 const FLAG_INLINE_DATA = 0x10000000;
 export const EXT4_INLINE_MAP_BYTES = 60;
 
-export interface Ext4Inode {
-  readonly number: number;
-  readonly offset: number;
-  readonly type: Ext4NodeType;
-  readonly mode: number;
-  readonly uid: number;
-  readonly gid: number;
-  readonly size: number;
-  readonly links: number;
-  readonly modified: number;
-  readonly encrypted: boolean;
+export interface Ext4Inode extends FilesystemImageNode {
   readonly usesExtents: boolean;
   readonly inlineData: boolean;
   readonly storesTargetInline: boolean;
@@ -354,7 +307,7 @@ export const parseExt4Inode = (
 ): Ext4Inode => {
   const bytes = ext4Fields(stored);
   const mode = bytes.u16(0);
-  const type = NODE_TYPES[mode >>> 12];
+  const type = filesystemNodeType(mode);
   if (type === undefined)
     throw ext4Malformed(
       `inode ${String(number)} has mode 0x${mode.toString(16)}, which names no file type`,
@@ -403,19 +356,13 @@ export const parseExt4Inode = (
   };
 };
 
-export interface Ext4DirectoryEntry {
-  readonly inode: number;
-  readonly name: Buffer;
-  readonly offset: number;
-}
-
 const DIRECTORY_ENTRY_HEADER_BYTES = 8;
 
 export function* ext4DirectoryEntries(
   block: Buffer,
   blockOffset: number,
   features: ReadonlySet<string>,
-): Generator<Ext4DirectoryEntry> {
+): Generator<FilesystemImageRecord> {
   const typed = features.has("filetype");
   const fields = ext4Fields(block);
   let at = 0;
@@ -451,7 +398,7 @@ export function* ext4DirectoryEntries(
           "name_len",
         );
       const start = at + DIRECTORY_ENTRY_HEADER_BYTES;
-      yield { inode, name: block.subarray(start, start + nameBytes), offset };
+      yield { inode, name: block.subarray(start, start + nameBytes) };
     }
     at += recordBytes;
   }
