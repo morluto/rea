@@ -118,7 +118,7 @@ export class GameMakerDataArtifactReader extends PositionalArtifactReader<GameMa
           "artifact_limits.gamemaker.chunk_count",
           this.limits.chunk_count,
           "count",
-          chunks.size + 1,
+          { lowerBound: chunks.size + 1 },
           "memory",
         );
       const chunk = parseGameMakerChunkHeader(

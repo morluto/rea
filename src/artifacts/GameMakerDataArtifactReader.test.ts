@@ -290,18 +290,28 @@ describe("GameMaker data reader", () => {
     });
   });
 
-  it("names the chunk-count limit", async () => {
-    await expect(
+  it("reports a lower bound for the chunks it did not count", async () => {
+    const path = await write(gameMakerData());
+    const readWith = (chunk_count: number) =>
       readArtifactEntries(
-        new GameMakerDataArtifactReader(
-          await write(gameMakerData()),
-          undefined,
-          { ...DEFAULT_GAMEMAKER_READER_LIMITS, chunk_count: 2 },
-        ),
-      ),
-    ).rejects.toMatchObject({
-      reason: "limit",
-      readerLimit: { parameter: "artifact_limits.gamemaker.chunk_count" },
-    });
+        new GameMakerDataArtifactReader(path, undefined, {
+          ...DEFAULT_GAMEMAKER_READER_LIMITS,
+          chunk_count,
+        }),
+      );
+    for (const limit of [1, 2]) {
+      const failure = await readWith(limit).catch((cause: unknown) => cause);
+      expect(failure).toMatchObject({
+        reason: "limit",
+        readerLimit: {
+          parameter: "artifact_limits.gamemaker.chunk_count",
+          effective_value: limit,
+          lower_bound: limit + 1,
+          can_increase: true,
+        },
+      });
+      expect(failure).not.toHaveProperty("readerLimit.required_value");
+    }
+    expect((await readWith(3)).metadata).toMatchObject({ chunk_count: 3 });
   });
 });
