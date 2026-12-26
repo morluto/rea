@@ -2,7 +2,7 @@
 name: reverse-engineer-anything
 description: Reverse engineer native, JVM, managed, Electron/JavaScript, packaged, firmware, and browser targets with REA, and build agent environments (AgentEnv bundles) of web applications from a live instance or a capture, and of Linux desktop apps with a task from a request. Use shipped-artifact or requested runtime evidence to explain features, compare versions, decompile code, or guide a reconstruction. Skip REA for ordinary source-repository architecture analysis.
 metadata:
-  version: "64"
+  version: "65"
 ---
 
 # REA
@@ -12,6 +12,13 @@ requested runtime evidence, or comparison with
 behavior not established by available source. For ordinary analysis of a
 complete source repository, use normal repository tools and do not run REA
 readiness or provider commands.
+
+If public documentation or release notes fully answer the question, use
+ordinary research without activating REA. When a question still depends on
+local artifact or authorized runtime evidence, cite relevant public sources as
+external findings. Record the version and platform each source covers, and
+note when either is unknown. Keep external claims separate from local
+observations and inferences.
 
 ## Connect only when needed
 
