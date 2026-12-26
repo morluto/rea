@@ -79,7 +79,9 @@ const encodingIssues = (
     personalityIndex !== null &&
     personalityIndex > context.personalityOffsets.length;
   const lsdaDisagrees =
-    mode !== "dwarf" && hasLsda !== (lsdaOffset !== undefined);
+    mode === "dwarf"
+      ? hasLsda && lsdaOffset === undefined
+      : hasLsda !== (lsdaOffset !== undefined);
   const fdeOutside =
     dwarfFdeOffset !== null && dwarfFdeOffset >= context.ehFrameBytes;
   if (!modeUnknown && !personalityUnresolved && !lsdaDisagrees && !fdeOutside)

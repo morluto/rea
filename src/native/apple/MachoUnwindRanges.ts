@@ -111,6 +111,12 @@ const readUnwindSection = async (
       { format: "macho", field: "__unwind_info" },
     );
   }
+  if (!section.file_backed && size > 0n)
+    throw new BinaryFormatFailure(
+      "malformed",
+      `__unwind_info at address ${hex(section.address)} (${String(size)} bytes) is outside its segment's virtual extent`,
+      { format: "macho", field: "__unwind_info" },
+    );
   requireBinaryTableBudget(size, "__unwind_info", structureBytes);
   const start = Number(offset);
   const bytes = Number(size);

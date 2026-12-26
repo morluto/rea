@@ -123,15 +123,24 @@ export interface UnwindImageOptions {
   readonly duplicate?: boolean;
   readonly textFileOffset?: number;
   readonly textFileBytes?: number;
+  readonly sectionAddressShift?: number;
   readonly cryptid?: number;
   readonly cryptPad?: number;
 }
 
-const section64 = (name: string, size: number, offset: number): Buffer => {
+const section64 = (
+  name: string,
+  size: number,
+  offset: number,
+  addressShift = 0,
+): Buffer => {
   const bytes = Buffer.alloc(80);
   name16(name).copy(bytes, 0);
   name16("__TEXT").copy(bytes, 16);
-  bytes.writeBigUInt64LE(MACHO_UNWIND_TEXT_BASE + BigInt(offset), 32);
+  bytes.writeBigUInt64LE(
+    MACHO_UNWIND_TEXT_BASE + BigInt(offset + addressShift),
+    32,
+  );
   bytes.writeBigUInt64LE(BigInt(size), 40);
   bytes.writeUInt32LE(offset, 48);
   return bytes;
@@ -172,6 +181,7 @@ export const machoUnwindImage = (
     options.sectionName ?? "__unwind_info",
     options.sectionBytes ?? unwind.length,
     MACHO_UNWIND_SECTION_OFFSET,
+    options.sectionAddressShift,
   );
   const image = machoImage({
     cpu: options.cpu ?? CPU.arm64,

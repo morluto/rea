@@ -303,6 +303,27 @@ describe("Mach-O unwind ranges", () => {
 });
 
 describe("Mach-O unwind issues", () => {
+  it("reports a dwarf entry that claims an LSDA the table does not hold", async () => {
+    const report = await parseFixture({
+      pages: [
+        {
+          kind: "regular",
+          functionOffset: 0x1000,
+          functions: [
+            [0x1000, 0x43000040],
+            [0x1040, 0x03000080],
+          ],
+        },
+      ],
+      end: 0x1100,
+    });
+    expect(report.functions.map((entry) => entry.issues)).toEqual([
+      ["lsda_missing"],
+      [],
+    ]);
+    expect(report.coverage.status).toBe("partial");
+  });
+
   it("flags unsorted, empty and out-of-page function offsets", async () => {
     const report = await parseFixture({
       pages: [
@@ -565,6 +586,14 @@ describe("Mach-O unwind refusals", () => {
       arm64UnwindImage({ textFileBytes: MACHO_UNWIND_SECTION_OFFSET }),
     );
     expect(outside).toMatchObject({
+      failure: { kind: "malformed", field: "__unwind_info" },
+    });
+  });
+
+  it("refuses a section placed outside its segment's virtual extent", async () => {
+    expect(
+      await refusal(arm64UnwindImage({ sectionAddressShift: 0x100000 })),
+    ).toMatchObject({
       failure: { kind: "malformed", field: "__unwind_info" },
     });
   });
