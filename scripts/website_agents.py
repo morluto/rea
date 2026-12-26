@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlsplit
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup, Comment
@@ -385,6 +385,9 @@ def prepare_markdown(site):
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
                     reference = node[attribute].strip(URL_EDGE_SPACE)
+                    resource_url = urlsplit(reference)
+                    if "//" in resource_url.path and not reference.startswith("/") and not resource_url.scheme:
+                        reference = urlsplit(canonical).path.rpartition("/")[0] + "/" + reference
                     destination = urljoin(canonical, reference).replace(" ", "%20")
                     destination = preserve_empty_delimiters(reference, destination)
                     destination = escape_entity_prefixes(destination.replace('\\', "%5C"))
