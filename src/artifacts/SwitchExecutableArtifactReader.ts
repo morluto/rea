@@ -172,12 +172,10 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       onStateChange("failed");
       if (artifactReadCancelledBy(cause, signal))
         throw cancellationFailure(signal.reason);
-      if (
-        !(
-          cause instanceof BinaryFormatFailure ||
-          cause instanceof BinaryResourceFailure
-        )
-      )
+      if (!(
+        cause instanceof BinaryFormatFailure ||
+        cause instanceof BinaryResourceFailure
+      ))
         throw cause;
       await member.verify((verifySignal) => this.verifyCarrier(verifySignal));
       throw malformedArtifactFor("nso", "NSO")(
