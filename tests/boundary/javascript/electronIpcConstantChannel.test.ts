@@ -1,14 +1,10 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-
-import { expect } from "vitest";
-import { z } from "zod";
-
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-cliTest.for([
+it.for([
   {
     shape: "one constant-channel send",
     preload: `const PING = "ping";
@@ -35,7 +31,7 @@ cliTest.for([
   },
 ])(
   "counts each renderer IPC observation once for $shape",
-  async ({ preload, counts, dynamic }, { cli }) => {
+  async ({ preload, counts, dynamic }) => {
     const root = await createTestTempDirectory("rea-electron-ipc-constant-");
     await Promise.all([
       writeFile(
@@ -60,13 +56,7 @@ cliTest.for([
       writeFile(join(root, "index.html"), "<!doctype html><html></html>\n"),
     ]);
 
-    const response = await cli.run({
-      arguments: ["analyze-javascript-application", root, "--json"],
-    });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(response.json);
+    const application = await analyzeJavaScriptFixtureResult(root);
     expect(application.summary.ipc).toMatchObject({
       ...counts,
       dynamic_channel_operations: dynamic,
