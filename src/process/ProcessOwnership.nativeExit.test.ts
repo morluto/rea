@@ -15,7 +15,7 @@ import {
   readProcessOwnershipFacts,
   settleVanishedTokenFacts,
 } from "./ProcessOwnershipObservation.js";
-import { processRow } from "./ProcessOwnership.fixture.js";
+import { byPid, processRow } from "./ProcessOwnership.fixture.js";
 
 it.each(["zombie", "absent", "live", "unavailable"] as const)(
   "rechecks native lifetime when a token disappears during cleanup: %s",
@@ -47,15 +47,12 @@ it.each(["zombie", "absent", "live", "unavailable"] as const)(
       environment: async () => ({}),
       runTokens: async (members) => {
         tokenRead = true;
-        return new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "readable" as const, runId: undefined },
-          ]),
-        );
+        return byPid(members, () => ({
+          state: "readable" as const,
+          runId: undefined,
+        }));
       },
-      processIdentities: async (members) =>
-        new Map(members.map(({ pid }) => [pid, identity()])),
+      processIdentities: async (members) => byPid(members, () => identity()),
       signalGroup,
     };
     const result = await cleanupOwnedProcessGroup(
@@ -434,16 +431,11 @@ it.each(["absent", "live", "unavailable", "reused", "reused-zombie"] as const)(
       environment: async () => ({}),
       runTokens: async (members) => {
         tokenRead = true;
-        return new Map(
-          members.map(({ pid }) => [
-            pid,
-            {
-              state: "unavailable" as const,
-              reason: "failure details without errno",
-              code: "ESRCH",
-            },
-          ]),
-        );
+        return byPid(members, () => ({
+          state: "unavailable" as const,
+          reason: "failure details without errno",
+          code: "ESRCH",
+        }));
       },
       processIdentities: async (members) =>
         new Map<number, ProcessIdentityObservation>(
@@ -563,17 +555,14 @@ it("does not signal a stale group after its last member exits during revalidatio
     environment: async () => ({}),
     runTokens: async (members) => {
       tokenReads += 1;
-      return new Map(
-        members.map(({ pid }) => [
-          pid,
-          tokenReads === 1
-            ? { state: "readable" as const, runId: "run" }
-            : {
-                state: "unavailable" as const,
-                reason: "failure details without errno",
-                code: "ESRCH",
-              },
-        ]),
+      return byPid(members, () =>
+        tokenReads === 1
+          ? { state: "readable" as const, runId: "run" }
+          : {
+              state: "unavailable" as const,
+              reason: "failure details without errno",
+              code: "ESRCH",
+            },
       );
     },
     processIdentities: async (members) =>
@@ -629,28 +618,25 @@ it("revalidates a group after its observed launcher exits and a child appears", 
       return { REA_PROCESS_RUN_ID: "run" };
     },
     processIdentities: async (rows) =>
-      new Map(
-        rows.map(({ pid }) => [
-          pid,
-          pid === launcher.pid && exited
-            ? {
-                state: "absent" as const,
-                reason: "not-found-in-caller-pid-namespace" as const,
-              }
-            : {
-                state: "readable" as const,
-                identity: `generation-${pid}`,
-                lifecycle: {
-                  state: "observed" as const,
-                  lifecycle: "non-zombie" as const,
-                },
-                relation: {
-                  state: "observed" as const,
-                  parentPid: 1,
-                  processGroupId: 920,
-                },
+      byPid(rows, ({ pid }) =>
+        pid === launcher.pid && exited
+          ? {
+              state: "absent" as const,
+              reason: "not-found-in-caller-pid-namespace" as const,
+            }
+          : {
+              state: "readable" as const,
+              identity: `generation-${pid}`,
+              lifecycle: {
+                state: "observed" as const,
+                lifecycle: "non-zombie" as const,
               },
-        ]),
+              relation: {
+                state: "observed" as const,
+                parentPid: 1,
+                processGroupId: 920,
+              },
+            },
       ),
     signalGroup: vi.fn(() => {
       signaled = true;
