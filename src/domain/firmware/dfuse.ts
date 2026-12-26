@@ -15,6 +15,9 @@ const PREFIX_BYTES = 11;
 const TARGET_PREFIX_BYTES = 274;
 const TARGET_NAME_OFFSET = 11;
 const TARGET_NAME_BYTES = 255;
+const TARGET_NAMED_OFFSET = 7;
+const TARGET_RESERVED_OFFSET = 8;
+const TARGET_RESERVED_BYTES = 3;
 const ELEMENT_HEADER_BYTES = 8;
 export const DFUSE_SUFFIX_BYTES = 16;
 const MINIMUM_BYTES = PREFIX_BYTES + DFUSE_SUFFIX_BYTES;
@@ -204,7 +207,9 @@ const parseDfuSe = (
     },
     elements,
     complete:
-      walk.firstNameTail === undefined && walk.firstUnnamedName === undefined,
+      walk.firstNameTail === undefined &&
+      walk.firstUnnamedName === undefined &&
+      walk.firstReservedTarget === undefined,
     limitations: [
       ...(overlaps.count === 0
         ? []
@@ -226,6 +231,11 @@ const parseDfuSe = (
         : [
             `Nonzero data in an unnamed DfuSe target name field starts at file offset ${String(walk.firstUnnamedName)}.`,
           ]),
+      ...(walk.firstReservedTarget === undefined
+        ? []
+        : [
+            `Nonzero reserved bytes in a DfuSe target prefix start at file offset ${String(walk.firstReservedTarget)}.`,
+          ]),
     ],
   });
 };
@@ -235,6 +245,7 @@ class TargetWalk {
   readonly unlisted: string[] = [];
   firstNameTail: number | undefined;
   firstUnnamedName: number | undefined;
+  firstReservedTarget: number | undefined;
   unlistedCount = 0;
   elementCount = 0;
   emptyElements = 0;
@@ -261,6 +272,13 @@ class TargetWalk {
       );
     const targetSize = readUint32(bytes, offset + 266);
     const declaredElements = readUint32(bytes, offset + 270);
+    if (this.firstReservedTarget === undefined) {
+      const reservedAt = offset + TARGET_RESERVED_OFFSET;
+      this.firstReservedTarget = firstNonzeroOffset(
+        bytes.subarray(reservedAt, reservedAt + TARGET_RESERVED_BYTES),
+        reservedAt,
+      );
+    }
     const bodyStart = offset + TARGET_PREFIX_BYTES;
     const bodyEnd = bodyStart + targetSize;
     if (bodyEnd > this.suffixStart)
@@ -272,7 +290,7 @@ class TargetWalk {
       targetIndex,
       alternateSetting: bytes[offset + 6] ?? 0,
       targetName:
-        readUint32(bytes, offset + 7) === 0
+        bytes[offset + TARGET_NAMED_OFFSET] === 0
           ? this.#unnamedTargetName(offset + TARGET_NAME_OFFSET)
           : this.#targetName(offset + TARGET_NAME_OFFSET),
     };
