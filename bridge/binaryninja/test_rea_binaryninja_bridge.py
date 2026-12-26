@@ -91,10 +91,11 @@ class Function:
 
 
 class StringRef:
-    def __init__(self, start, value, type_name="AsciiString"):
+    def __init__(self, start, value, type_name="AsciiString", raw=None):
         self.start = start
         self.value = value
-        self.length = len(value)
+        self.raw = value.encode("utf-8") if raw is None else raw
+        self.length = len(self.raw)
         self.type = Enum(type_name)
 
 
@@ -135,7 +136,10 @@ class FakeView:
         helper.caller_sites = [Site(0x1004, main)]
         main.call_sites = [Site(0x1004, main), Site(0x1008, main)]
         self.functions = [helper, main]
-        self.strings = [StringRef(0x3000, "hello"), StringRef(0x3010, "wide", "Utf16String")]
+        self.strings = [
+            StringRef(0x3000, "hello"),
+            StringRef(0x3010, "wide", "Utf16String", "wide".encode("utf-16")),
+        ]
         self._callees = {0x1004: [0x2000], 0x1008: []}
         self._code_refs = {0x2000: [Site(0x1004, main)]}
         self._data_refs = {0x3000: [0x1004]}
@@ -189,9 +193,6 @@ class FakeView:
 
     def get_string_at(self, address):
         return next((s for s in self.strings if s.start == address), None)
-
-    def read(self, address, length):
-        return b"\0" * length
 
     def get_next_linear_disassembly_lines(self, cursor):
         if cursor.done:
@@ -282,6 +283,7 @@ def fixture_api(package_file):
                 time.sleep(0.02)
         view = FakeView("ELF", Path(path).read_bytes())
         view.platform.name = "linux-x86_64"
+        view.strings.append(StringRef(0x3020, "bad\ufffd", "Utf8String", b"bad\xff"))
         close = view.file.close
 
         def close_and_record():
@@ -411,7 +413,7 @@ class ReplyBudgetTest(unittest.TestCase):
 
     def test_unicode_string_limit_is_per_request_and_precedes_partial_output(self):
         view = FakeView()
-        view.strings = [StringRef(0x3000, "👋" * 500)]
+        view.strings = [StringRef(0x3000, "👋" * 500, "Utf8String")]
         _, frames, _ = run(
             [
                 OPEN,
@@ -422,6 +424,43 @@ class ReplyBudgetTest(unittest.TestCase):
         )
         self.assertEqual(frames[2]["error"]["details"]["maximum_bytes"], 1024)
         self.assertEqual(frames[3]["result"][0]["value"], view.strings[0].value)
+
+    def test_impossible_string_size_is_rejected_before_reading_vendor_bytes(self):
+        class LargeString:
+            start = 0x3000
+            type = Enum("Utf32String")
+            length = 4 * 1025
+            read = False
+
+            @property
+            def raw(self):
+                self.read = True
+                return ("t" * 1024).encode("utf-32")
+
+            @property
+            def value(self):
+                return self.raw.decode("utf-32")
+
+        view = FakeView()
+        large = LargeString()
+        small = "a" * 400
+        view.strings = [large, StringRef(0x4000, small, "Utf32String", small.encode("utf-32"))]
+        _, frames, _ = run(
+            [
+                OPEN,
+                {"id": 2, "op": "strings", "max_reply_bytes": 1024},
+                {
+                    "id": 3,
+                    "op": "strings",
+                    "max_reply_bytes": 1024,
+                    "params": {"address": "0x4000"},
+                },
+            ],
+            lambda _: view,
+        )
+        self.assertEqual(frames[2]["error"]["code"], "reply_limit")
+        self.assertFalse(large.read)
+        self.assertEqual(frames[3]["result"][0]["value"], small)
 
     def test_oversize_request_drain_does_not_execute_a_suffix(self):
         writer = Writer()
@@ -736,6 +775,59 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(frames[4]["error"]["code"], "function_not_found")
         self.assertEqual(frames[5]["error"]["code"], "invalid_request")
 
+    def test_silent_replacement_and_literal_replacement_have_distinct_evidence(self):
+        view = FakeView()
+        damaged = b"A\xffB"
+        display = damaged.decode("utf-8", errors="replace")
+        view.strings = [
+            StringRef(0x3000, display, "Utf8String", damaged),
+            StringRef(0x3010, display, "Utf8String"),
+            StringRef(0x3020, "wide", "Utf32String", "wide".encode("utf-32")),
+            StringRef(0x3030, "unknown", "OtherString", b"\xf2"),
+        ]
+        _, frames, _ = run(
+            [
+                OPEN,
+                {"id": 2, "op": "strings"},
+                {
+                    "id": 3,
+                    "op": "function",
+                    "params": {"procedure": "main", "facets": ["strings_names"]},
+                },
+            ],
+            lambda _: view,
+        )
+        invalid, valid, wide, unknown = frames[2]["result"]
+        self.assertEqual(invalid["value"], damaged.decode("latin-1"))
+        self.assertEqual(invalid["byte_length"], 3)
+        self.assertIn("decoding_failure", invalid)
+        self.assertEqual(valid["value"], display)
+        self.assertEqual(valid["byte_length"], 5)
+        self.assertNotIn("decoding_failure", valid)
+        self.assertEqual(wide["value"], "wide")
+        self.assertNotIn("decoding_failure", wide)
+        self.assertEqual(unknown["value"], "ò")
+        self.assertIsNone(unknown["encoding"])
+        self.assertIn("decoding_failure", unknown)
+        self.assertEqual(
+            frames[3]["result"]["referenced_strings"][0],
+            {**invalid, "source_address": "0x1004"},
+        )
+
+    def test_detected_length_must_match_the_bytes_returned_by_the_view(self):
+        view = FakeView()
+        view.strings[0].raw = b"he"
+        _, frames, _ = run(
+            [OPEN, {"id": 2, "op": "strings"}, {"id": 3, "op": "health"}],
+            lambda _: view,
+        )
+        self.assertFalse(frames[2]["ok"])
+        self.assertEqual(frames[2]["error"]["code"], "incomplete_string")
+        self.assertEqual(frames[2]["error"]["details"]["expected_bytes"], 5)
+        self.assertEqual(frames[2]["error"]["details"]["observed_bytes"], 2)
+        self.assertNotIn("result", frames[2])
+        self.assertTrue(frames[3]["result"]["open"])
+
     def test_strings_xrefs_and_containment_use_canonical_addresses(self):
         _code, frames, _bn = run(
             [
@@ -754,7 +846,7 @@ class ServeTest(unittest.TestCase):
                     "address": "0x3010",
                     "type": "Utf16String",
                     "encoding": "utf-16",
-                    "byte_length": 4,
+                    "byte_length": 10,
                     "value": "wide",
                 }
             ],

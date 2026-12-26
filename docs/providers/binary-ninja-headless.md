@@ -84,6 +84,10 @@ The dossier's reference edges carry Binary Ninja's code, call or data category i
 
 Results are live observations with `cachePolicy: live`; they are never replayed from analysis snapshots because the analysis profile commits the installation, not the engine version. The engine facts in raw Evidence record the verified Raw SHA-256 and byte length alongside the core version, build ID, product type and interpreter version. REA checks the opening reply against the admitted path, digest, format and startup core version. A health reply that loses the open file or changes its path or core version retires that interpreter. The next request opens and verifies a fresh view. `provider.version` identifies the REA adapter.
 
+### Reading detected strings
+
+Binary Ninja's [string display value](https://api.binary.ninja/_modules/binaryninja/binaryview.html#StringReference) can replace invalid bytes. REA decodes the raw bytes using the reported string type. If decoding fails, `decoding.available` is `false` and the displayed value maps each byte to its Latin-1 character. The reported type and byte length stay visible. A genuine replacement character in valid text keeps its original meaning. A short read fails the request without returning a partial string as a complete observation.
+
 ## Verification
 
 Adapter tests replace the Python interpreter with a Node fixture that speaks the same protocol (`tests/fixtures/fakeBinaryNinjaBridge.mjs`). They cover the isolated launch contract, inventory and function projections against the shared dossier and instruction-window schemas, caller-mistake attribution, startup failure attribution (import failure, digest and view-type mismatch, early exit), the startup deadline, cancellation during load, protocol faults, reply-size bounds and idempotent close. `bridge/binaryninja/test_rea_binaryninja_bridge.py` exercises the bridge's framing, digest check, facet selection and projections against a fake `binaryninja` module. Neither establishes real engine behavior.

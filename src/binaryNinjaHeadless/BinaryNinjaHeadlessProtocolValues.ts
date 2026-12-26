@@ -339,7 +339,7 @@ export const projectAnalysisString = (item: BinaryNinjaBridgeString) => ({
     : {
         decoding: {
           available: false as const,
-          reason: `Binary Ninja could not decode the ${item.type} bytes (${item.decoding_failure}); value is a Latin-1 rendering of the raw bytes.`,
+          reason: `REA could not decode the reported ${item.type} bytes (${item.decoding_failure}). Latin-1 preserves their byte values.`,
         },
       }),
   ...(item.encoding === null
