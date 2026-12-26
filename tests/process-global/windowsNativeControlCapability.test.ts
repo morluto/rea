@@ -42,6 +42,11 @@ vi.mock(
 const earlierArtifact = (
   spawns: string[],
 ): nativeLoader.WindowsNativeAuthority => ({
+  imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+  imageIdentity: {
+    volumeSerial: "0000000000000001",
+    fileId: "00000000000000000000000000000001",
+  },
   inspection: {
     abiVersion: 1,
     nodeApiVersion: 8,

@@ -20,6 +20,7 @@ import {
 } from "../advertisedTool.js";
 import {
   RECORDED_CATALOG_DIGEST_PROFILES,
+  RECORDED_TOOL_PACK_DIGESTS,
   type CatalogDigestProfiles,
   type CatalogDigests,
 } from "./recordedCatalogDigests.js";
@@ -175,6 +176,15 @@ export interface CatalogIdentityOptions {
   readonly promptContracts?: readonly PromptContract[] | undefined;
 }
 
+const catalogCounts = (
+  contracts: readonly ToolContract[],
+  prompts: readonly PromptContract[],
+) => ({
+  cli_commands: CLI_COMMAND_NAMES.length,
+  mcp_tools: contracts.length,
+  mcp_prompts: prompts.length,
+});
+
 export const createCatalogIdentity = (options: CatalogIdentityOptions = {}) => {
   const {
     compactPresentation = COMPACT_INPUT_SCHEMA_PRESENTATION,
@@ -191,11 +201,7 @@ export const createCatalogIdentity = (options: CatalogIdentityOptions = {}) => {
       ? undefined
       : RECORDED_CATALOG_DIGEST_PROFILES?.[outputSchemaProfile];
   return {
-    counts: {
-      cli_commands: CLI_COMMAND_NAMES.length,
-      mcp_tools: contracts.length,
-      mcp_prompts: promptContracts.length,
-    },
+    counts: catalogCounts(contracts, promptContracts),
     get digests() {
       return (catalogDigests ??= createCatalogDigests(
         contracts,
@@ -213,15 +219,35 @@ export const catalogIdentityForToolFamilies = (
   compactPresentation: CompactInputSchemaPresentation,
   outputSchemaProfile: McpOutputSchemaProfile,
   advertisedToolFamilies: ReadonlySet<string> | undefined,
-): ReturnType<typeof createCatalogIdentity> =>
-  compactPresentation.budgetBytes ===
-    COMPACT_INPUT_SCHEMA_PRESENTATION.budgetBytes &&
-  outputSchemaProfile === resolveMcpOutputSchemaProfile(undefined) &&
-  advertisedToolFamilies === undefined
-    ? DEFAULT_CATALOG_IDENTITY
-    : createCatalogIdentity({
-        compactPresentation: { budgetBytes: compactPresentation.budgetBytes },
-        contracts: contractsForToolFamilies(advertisedToolFamilies),
-        outputSchemaProfile,
-        promptContracts: promptsForToolFamilies(advertisedToolFamilies),
-      });
+): ReturnType<typeof createCatalogIdentity> => {
+  const standardBudget =
+    compactPresentation.budgetBytes ===
+    COMPACT_INPUT_SCHEMA_PRESENTATION.budgetBytes;
+  if (
+    advertisedToolFamilies === undefined &&
+    standardBudget &&
+    outputSchemaProfile === resolveMcpOutputSchemaProfile(undefined)
+  )
+    return DEFAULT_CATALOG_IDENTITY;
+
+  const contracts = contractsForToolFamilies(advertisedToolFamilies);
+  const promptContracts = promptsForToolFamilies(advertisedToolFamilies);
+  if (standardBudget && advertisedToolFamilies !== undefined) {
+    const pack = RECORDED_TOOL_PACK_DIGESTS?.find(
+      ({ families }) =>
+        families.length === advertisedToolFamilies.size &&
+        families.every((id) => advertisedToolFamilies.has(id)),
+    );
+    if (pack !== undefined)
+      return {
+        counts: catalogCounts(contracts, promptContracts),
+        digests: pack.profiles[outputSchemaProfile],
+      };
+  }
+  return createCatalogIdentity({
+    compactPresentation,
+    contracts,
+    outputSchemaProfile,
+    promptContracts,
+  });
+};

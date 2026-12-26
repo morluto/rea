@@ -98,6 +98,8 @@ const pageRetained = async (
       readonly text: string;
       readonly coverage: { readonly next_offset: number | null };
     };
+    if (coverage.next_offset !== null)
+      expect(coverage.next_offset).toBeGreaterThan(offset);
     pages.push(text);
     offset = coverage.next_offset;
   }
@@ -207,23 +209,46 @@ it("delivers a failure under the budget unchanged and lets detail complete opt o
   expect(Buffer.byteLength(JSON.stringify(explicit))).toBeGreaterThan(BUDGET);
 });
 
-it("summarizes an over-budget input refusal the same way", async () => {
-  const { client, target } = await connect();
-  const unknown = Object.fromEntries(
-    Array.from({ length: 300 }, (_, index) => [
-      `unknown_argument_${String(index).padStart(4, "0")}`,
-      index,
-    ]),
-  );
-  const reply = received(
-    (await client.callTool({
-      name: "inspect_binary_layout",
-      arguments: { ...target, ...unknown },
-    })) as CallToolResult,
-  );
-  expect(reply.error).toMatchObject({ code: "invalid_request" });
-  expect(Buffer.byteLength(JSON.stringify(reply))).toBeLessThanOrEqual(BUDGET);
-  expect(
-    (reply.error.details as Record<string, unknown>)[FAILURE_DELIVERY],
-  ).toMatchObject({ retained: "session", evidence_id: expect.any(String) });
-});
+it.each(["inspect_binary_layout", "read_bytes"])(
+  "summarizes an over-budget %s input refusal and pages the complete error",
+  async (name) => {
+    const { client, target } = await connect();
+    const unknown = Object.fromEntries(
+      Array.from({ length: 96 }, (_, index) => [
+        `unknown_argument_${String(index).padStart(4, "0")}`,
+        index,
+      ]),
+    );
+    const reply = received(
+      (await client.callTool({
+        name,
+        arguments: {
+          ...(name === "read_bytes" ? { address: "0x0", length: 1 } : target),
+          ...unknown,
+        },
+      })) as CallToolResult,
+    );
+    expect(reply.error).toMatchObject({ code: "invalid_request" });
+    expect(Buffer.byteLength(JSON.stringify(reply))).toBeLessThanOrEqual(
+      BUDGET,
+    );
+    const delivery = (reply.error.details as Record<string, unknown>)[
+      FAILURE_DELIVERY
+    ] as { readonly next: Parameters<typeof pageRetained>[1] };
+    expect(delivery).toMatchObject({
+      retained: "session",
+      evidence_id: expect.any(String),
+      next: { operation: "inspect_analysis_view" },
+    });
+    const stored = JSON.parse(await pageRetained(client, delivery.next)) as {
+      readonly normalized_result: Received;
+    };
+    expect(stored.normalized_result.error).toMatchObject({
+      code: "invalid_request",
+      details: { operation: name },
+    });
+    const report = JSON.stringify(stored.normalized_result);
+    expect(report).toContain("unknown_argument_0000");
+    expect(report).toContain("unknown_argument_0095");
+  },
+);

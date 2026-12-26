@@ -153,7 +153,10 @@ cliTest(
     const graph = await importGraph(cli, root);
     expect(graph.parse_failures).toEqual([]);
     expect(graph.relationships).toHaveLength(6);
-    for (const from_path of ["main.cts", "cjs/main.ts"]) {
+    for (const [from_path, target] of [
+      ["main.cts", "dep.cjs"],
+      ["cjs/main.ts", "cjs/dep.cjs"],
+    ] as const) {
       expect(graph.relationships).toContainEqual({
         from_path,
         to: "node:fs",
@@ -170,10 +173,10 @@ cliTest(
       });
       expect(graph.relationships).toContainEqual({
         from_path,
-        to: "./dep.cjs",
+        to: target,
         kind: "requires",
-        resolution: "unknown",
-        parse_state: "partial",
+        resolution: "internal",
+        parse_state: "parsed",
       });
     }
   },
@@ -208,5 +211,42 @@ cliTest(
     expect(graph.limitations).toContainEqual(
       expect.stringContaining("Module context is unknown"),
     );
+  },
+);
+
+cliTest(
+  "retains an unresolved dependency after a CommonJS filename alias write",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-reference-wrapper-write-");
+    const factory = 'const { createRequire } = require("node:module");';
+    const load = 'const load = createRequire(__filename); load("./dep.cjs");';
+    await writeSources(root, {
+      "control.cjs": factory + load,
+      "changed.cjs": factory + "arguments[3]='/elsewhere/entry.cjs';" + load,
+      "dep.cjs": "module.exports = 1;",
+    });
+    const graph = await importGraph(cli, root);
+    expect(graph.parse_failures).toEqual([]);
+    expect(graph.relationships).toContainEqual({
+      from_path: "control.cjs",
+      to: "dep.cjs",
+      kind: "requires",
+      resolution: "internal",
+      parse_state: "parsed",
+    });
+    expect(
+      graph.relationships.filter(
+        ({ from_path, to }) =>
+          from_path === "changed.cjs" && to.endsWith("dep.cjs"),
+      ),
+    ).toEqual([
+      {
+        from_path: "changed.cjs",
+        to: "./dep.cjs",
+        kind: "requires",
+        resolution: "unknown",
+        parse_state: "partial",
+      },
+    ]);
   },
 );

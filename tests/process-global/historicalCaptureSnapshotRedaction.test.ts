@@ -136,21 +136,23 @@ it("redacts repeated selected-file close failures at final CLI delivery and reta
   services.push(service);
   const values = ["private-cli-capture"];
   const output = analysisErrorProjectionSchema.parse(
-    await deliverCliAnalysisEvidence({
-      run: () =>
-        service.inspect({
-          capture_path: path,
-          format: "har",
-          sensitive_values: values,
-        }),
-      service,
-      providerId: "web-network-capture",
-      operation: "inspect_web_network_capture",
-      signal: new AbortController().signal,
-      detail: "complete",
-      evidenceOutput: undefined,
-      sensitiveValues: values,
-    }),
+    (
+      await deliverCliAnalysisEvidence({
+        run: () =>
+          service.inspect({
+            capture_path: path,
+            format: "har",
+            sensitive_values: values,
+          }),
+        service,
+        providerId: "web-network-capture",
+        operation: "inspect_web_network_capture",
+        signal: new AbortController().signal,
+        detail: "complete",
+        evidenceOutput: undefined,
+        sensitiveValues: values,
+      })
+    ).value,
   );
   expect(output.code).toBe("cleanup_incomplete");
   expect(output.details).toMatchObject({

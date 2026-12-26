@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
+import { VISITOR_KEYS } from "@babel/types";
 
 import { projectForTest } from "../lib/test-projects.mjs";
 import {
@@ -161,8 +162,8 @@ const namedNodeImport = (path, moduleName) => {
 };
 
 const readsNodeProcess = (path) => {
-  const binding = path.scope.getBinding("process");
-  if (binding === undefined) return true;
+  const binding = path.scope.getBinding(path.node.name);
+  if (binding === undefined) return path.node.name === "process";
   if (binding.path.isImportSpecifier())
     return namedNodeImport(path, "process") === "default";
   if (
@@ -181,7 +182,6 @@ const readsNodeProcess = (path) => {
 const processMemberName = (path) => {
   const { node } = path;
   return node.object.type === "Identifier" &&
-    node.object.name === "process" &&
     readsNodeProcess(path.get("object"))
     ? directMemberName(node)
     : undefined;
@@ -357,7 +357,6 @@ const isUnconditionalSuiteCallee = (callee) => {
 };
 
 const isUnconditionalSuiteCallback = (path) => {
-  if (!path.isFunction()) return false;
   const call = path.parentPath;
   if (!call.isCallExpression()) return false;
   if (!isUnconditionalSuiteCallee(call.get("callee"))) return false;
@@ -379,11 +378,15 @@ const isUnconditionalSuiteCallback = (path) => {
   });
 };
 
-const isRegisteredOnWindows = (path) => {
+const windowsRegistration = {
+  Function(path) {
+    if (!isUnconditionalSuiteCallback(path)) path.skip();
+  },
+};
+
+const isActiveWindowsBranch = (path) => {
   for (let child = path; child.parentPath !== null; child = child.parentPath) {
     const parent = child.parentPath;
-    if (parent.isFunction() && !isUnconditionalSuiteCallback(parent))
-      return false;
     if (
       (parent.isIfStatement() || parent.isConditionalExpression()) &&
       child.key !== "test"
@@ -428,24 +431,47 @@ function* caseConditions(argument, initializer) {
   }
 }
 
+/** @param {import("@babel/types").Node} tree */
+function releasePlatformGateCaches(tree) {
+  traverse.cache.path.delete(tree);
+  const pending = [tree];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    traverse.cache.scope.delete(node);
+    for (const key of VISITOR_KEYS[node.type] ?? []) {
+      const child = node[key];
+      if (!child) continue;
+      if (!Array.isArray(child)) {
+        pending.push(child);
+        continue;
+      }
+      for (const entry of child) {
+        if (entry) pending.push(entry);
+      }
+    }
+  }
+}
+
 const hasPlatformGate = (source, target) => {
   const windows = target === "win32";
   const excludedHosts = windows ? ["linux", "darwin"] : ["linux"];
   const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
   let gated = false;
   traverse(tree, {
+    ...(windows && windowsRegistration),
     CallExpression(path) {
-      if (windows && !isRegisteredOnWindows(path)) return;
       const method = calleeMethod(path.node);
+      const gateMethod = method === "skipIf" || method === "runIf";
+      if (!gateMethod && !caseModifiers.has(method)) return;
+      if (windows && !isActiveWindowsBranch(path)) return;
       const [argument] = path.get("arguments");
       if (!argument) return;
-      if (method === "skipIf" || method === "runIf") {
+      if (gateMethod) {
         const gate = { kind: method, condition: argument };
         const targetSkip = skipsOn(gate, target);
         gated =
           (windows ? targetSkip === false : targetSkip !== true) &&
           excludedHosts.every((host) => skipsOn(gate, host) === true);
-      } else if (method === "for" || method === "each") {
+      } else {
         const initializer = windows
           ? readOnlyArrayInitializer
           : constantInitializer;
@@ -480,6 +506,7 @@ const hasPlatformGate = (source, target) => {
       if (gated) path.stop();
     },
   });
+  releasePlatformGateCaches(tree);
   return gated;
 };
 

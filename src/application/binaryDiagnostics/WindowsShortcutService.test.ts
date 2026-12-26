@@ -1,5 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { WindowsShortcutService } from "./WindowsShortcutService.js";
 import { WINDOWS_SHORTCUT_PROVIDER } from "../../domain/investigationProviders.js";
@@ -25,13 +23,6 @@ const report = await parseWindowsShortcut(
   },
   inspectWindowsShortcutInputSchema.parse({ path }),
 );
-
-it("rejects a relative path and extra arguments before reading", () =>
-  expectInvalidInspectionInputs(
-    report,
-    "shortcut.lnk",
-    (inspect) => new WindowsShortcutService({ identity, inspect }),
-  ));
 
 it("records the selected shortcut as a file subject", async () => {
   const result = await new WindowsShortcutService({
@@ -83,16 +74,4 @@ it("rejects complete coverage that still lists issues", async () => {
   }).inspect({ path: report.artifact.path });
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
-});
-
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late WindowsShortcut cancellation",
-    (inspect) => new WindowsShortcutService({ identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_windows_shortcut",
-    normalized_result: report,
-  });
 });

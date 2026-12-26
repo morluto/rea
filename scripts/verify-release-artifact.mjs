@@ -1,5 +1,4 @@
-import { createPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
-import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { withPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
 import { join, resolve } from "node:path";
 import { valid } from "semver";
 import {
@@ -30,22 +29,21 @@ const environment = {
   ...process.env,
   npm_config_cache: join(workspace, "npm-cache"),
 };
-const commands = await createPackageVerifierCommands({
-  workspace: { path: workspace, close: () => fixture.release() },
-});
-let result;
-await withVerifierCleanup(async () => {
-  const packageRoot = await installCanaryPackage(
-    `rea-agents@${source}`,
-    workspace,
-    environment,
-    commands,
-  );
-  result = await verifyInstalledCanaryPackage(packageRoot, version, workspace, {
-    environment: environment,
-    commands,
-  });
-}, [() => commands.close()]);
+const result = await withPackageVerifierCommands(
+  { path: workspace, close: () => fixture.release() },
+  async (commands) => {
+    const packageRoot = await installCanaryPackage(
+      `rea-agents@${source}`,
+      workspace,
+      environment,
+      commands,
+    );
+    return verifyInstalledCanaryPackage(packageRoot, version, workspace, {
+      environment,
+      commands,
+    });
+  },
+);
 process.stdout.write(
   `${JSON.stringify({ verifier_run: await completeVerifierRun(verifierRun), package: "rea-agents", version, source, ...result })}\n`,
 );

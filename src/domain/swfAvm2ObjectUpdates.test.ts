@@ -201,3 +201,20 @@ it("charges the captured receiver, protects its name and checks the stack peak",
   expect(infer(record, "other", 7)).toMatchObject({ status: "inferred" });
   expect(infer(record, "other", 7, 81)).toMatchObject({ status: "limited" });
 });
+
+it("passes the old counter to a method without reordering earlier fields", () => {
+  expect(
+    infer([...first, ...indexed.slice(0, -2), 0x46, 2, 1, 0x55, 2, 0x48]),
+  ).toEqual({
+    status: "inferred",
+    source: [
+      "var field18_0 = (this).load();",
+      "var field18_1 = (other).load();",
+      "var target18 = AVM2.findproperty(1);",
+      "var saved18 = pos;",
+      "var local2 = int(saved18);",
+      "(target18).pos = int(int(saved18) + 1);",
+      'return { "item": field18_0, "key": (field18_1).load(local2) };',
+    ].join("\n"),
+  });
+});

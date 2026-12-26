@@ -158,139 +158,64 @@ it("keeps ordered intermediate expansion explicit even when a later rule could s
   });
 });
 
-it("counts UTF-8 bytes across replacement boundaries like the final JavaScript string", () => {
-  const splitPair = scenario({
-    paths: false,
-    ports: false,
-    pids: false,
-    patterns: [{ pattern: "\ude00", replacement: "\ude01" }],
-  });
-  const splitPairResult = createBoundedProcessTextNormalizer(
-    splitPair,
-    "/temporary",
-    rootPid,
-  )("😀", 4);
-  expect(splitPairResult).toEqual({
-    state: "normalized",
-    value: normalizeProcessText("😀", splitPair, "/temporary", rootPid),
-    utf8Bytes: 4,
-  });
-  expect(
-    splitPairResult.state === "normalized" && splitPairResult.utf8Bytes,
-  ).toBe(
-    Buffer.byteLength(
-      normalizeProcessText("😀", splitPair, "/temporary", rootPid),
-    ),
-  );
-
-  const joinedPair = scenario({
-    paths: false,
-    ports: false,
-    pids: false,
-    patterns: [{ pattern: "\ude00\ud83d", replacement: "" }],
-  });
-  const joinedInput = "😀😀";
-  const joinedExpected = normalizeProcessText(
-    joinedInput,
-    joinedPair,
-    "/temporary",
-    rootPid,
-  );
-  expect(joinedExpected).toBe("😀");
-  expect(
-    createBoundedProcessTextNormalizer(
-      joinedPair,
-      "/temporary",
-      rootPid,
-    )(joinedInput, Buffer.byteLength(joinedExpected)),
-  ).toEqual({
-    state: "normalized",
-    value: joinedExpected,
-    utf8Bytes: Buffer.byteLength(joinedExpected),
-  });
-
-  const emptyPattern = scenario({
-    paths: false,
-    ports: false,
-    pids: false,
-    patterns: [{ pattern: "", replacement: "\ude00" }],
-  });
-  const input = "\ud83d";
-  const expected = normalizeProcessText(
-    input,
-    emptyPattern,
-    "/temporary",
-    rootPid,
-  );
-  expect(expected).toBe("\ude00😀");
-  expect(
-    createBoundedProcessTextNormalizer(
-      emptyPattern,
-      "/temporary",
-      rootPid,
-    )(input, Buffer.byteLength(expected)),
-  ).toEqual({
-    state: "normalized",
-    value: expected,
-    utf8Bytes: Buffer.byteLength(expected),
-  });
-  expect(
-    createBoundedProcessTextNormalizer(
-      emptyPattern,
-      "/temporary",
-      rootPid,
-    )(input, Buffer.byteLength(expected) - 1),
-  ).toEqual({ state: "over_budget", reason: "normalization" });
-
-  const loneSurrogate = scenario({
-    paths: false,
-    ports: false,
-    pids: false,
-    patterns: [{ pattern: "x", replacement: "y" }],
-  });
-  const loneInput = "\ud83dx";
-  const loneExpected = normalizeProcessText(
-    loneInput,
-    loneSurrogate,
-    "/temporary",
-    rootPid,
-  );
-  expect(loneExpected).toBe("\ud83dy");
-  expect(
-    createBoundedProcessTextNormalizer(
-      loneSurrogate,
-      "/temporary",
-      rootPid,
-    )(loneInput, Buffer.byteLength(loneExpected)),
-  ).toEqual({
-    state: "normalized",
-    value: loneExpected,
-    utf8Bytes: Buffer.byteLength(loneExpected),
-  });
-});
-
-it("lets a later pattern shrink text when an earlier pattern does not match", () => {
+it.each([
+  [
+    "a surrogate pair split by a pattern",
+    [{ pattern: "\ude00", replacement: "\ude01" }],
+    "\ud83d\ude00",
+    "\ud83d\ude01",
+  ],
+  [
+    "a surrogate pair joined by a removal",
+    [{ pattern: "\ude00\ud83d", replacement: "" }],
+    "\ud83d\ude00\ud83d\ude00",
+    "\ud83d\ude00",
+  ],
+  [
+    "a surrogate pair completed by an empty pattern",
+    [{ pattern: "", replacement: "\ude00" }],
+    "\ud83d",
+    "\ude00\ud83d\ude00",
+  ],
+  [
+    "a lone surrogate",
+    [{ pattern: "x", replacement: "y" }],
+    "\ud83dx",
+    "\ud83dy",
+  ],
+  [
+    "a later pattern that shrinks text after an unmatched one",
+    [
+      { pattern: "z", replacement: "x" },
+      { pattern: "aa", replacement: "b" },
+    ],
+    "aa",
+    "b",
+  ],
+])("bounds %s by its final UTF-8 size", (_case, patterns, input, expected) => {
   const declared = scenario({
     paths: false,
     ports: false,
     pids: false,
-    patterns: [
-      { pattern: "z", replacement: "x" },
-      { pattern: "aa", replacement: "b" },
-    ],
+    patterns,
   });
-  const expected = normalizeProcessText("aa", declared, "/temporary", rootPid);
-  expect(expected).toBe("b");
-  expect(
-    createBoundedProcessTextNormalizer(
-      declared,
-      "/temporary",
-      rootPid,
-    )("aa", Buffer.byteLength(expected)),
-  ).toEqual({
+  expect(normalizeProcessText(input, declared, "/temporary", rootPid)).toBe(
+    expected,
+  );
+  const utf8Bytes = Buffer.byteLength(expected);
+  const normalize = createBoundedProcessTextNormalizer(
+    declared,
+    "/temporary",
+    rootPid,
+  );
+  expect(normalize(input, utf8Bytes)).toEqual({
     state: "normalized",
     value: expected,
-    utf8Bytes: Buffer.byteLength(expected),
+    utf8Bytes,
+  });
+  expect(normalize(input, utf8Bytes - 1)).toEqual({
+    state: "over_budget",
+    reason: "normalization",
   });
 });
 
@@ -406,6 +331,37 @@ it("normalizes ports that end a sentence but not decimal or host continuations",
       "port: 8080.β localhost:8080.é port: 8080é",
     ].join("\n"),
   );
+});
+
+it("normalizes ports after IPv6 addresses with a zone", () => {
+  const selected = scenario({ pids: false });
+  for (const endpoint of [
+    "[fe80::1%1]",
+    "[fe80::1%en0]",
+    "[fe80::1%eth0.100]",
+    "[fe80::1%br-lan_2]",
+    "[fe80::1%25en0]",
+    "http://[fe80::1%1]",
+    "http://[fe80::1%lo0]",
+    "http://user@[fe80::1%lo0]",
+  ])
+    expect(
+      normalizeProcessText(`${endpoint}:56247`, selected, undefined, 101),
+    ).toBe(`${endpoint}:<port>`);
+
+  for (const text of [
+    "[fe80::1%]:8080",
+    "[fe80::1%en 0]:8080",
+    "[fe80::1%en0]:70000",
+    "[fe80::1%en0]:8080ms",
+    "[fe80::1%%]:8080",
+    "[127.0.0.1%en0]:8080",
+    "http://[127.0.0.1%en0]:8080",
+    "[cafe%en0]:8080",
+    "[12:30%done]:8080",
+    "http://[cafe%en0]:8080",
+  ])
+    expect(normalizeProcessText(text, selected, undefined, 101)).toBe(text);
 });
 
 it("keeps a port before a chunk-final period, whose continuation is unknown", () => {

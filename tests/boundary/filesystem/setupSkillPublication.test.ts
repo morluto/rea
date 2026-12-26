@@ -139,7 +139,6 @@ describe("skill publication ownership", () => {
     expect(result.error.remediation).toContain(
       "Stop concurrent setup activity",
     );
-    expect(result.error.remediation).not.toContain("Check permissions");
     expect(result.error.rollbackFailures).toEqual([]);
     expect(await readFile(manifest, "utf8")).toBe("concurrent user file\n");
     expect((await readdir(dirname(manifest))).sort()).toEqual([

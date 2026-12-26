@@ -206,6 +206,9 @@ Element `format_metadata` (`dfuse-element`) records `target_index`,
 `alternate_setting`, `target_name`, `element_index`, `start_address`,
 `end_address` and `length`. `target_name` is `null` when `bTargetNamed` is 0;
 otherwise it is `szTargetName` up to its first NUL, one character per byte.
+If nonzero data follows that NUL inside a named target’s name field, REA
+reports its first file offset and marks coverage `unknown`. The displayed
+name, element bytes and CRC result are unchanged.
 `compare_artifacts` treats an element's alternate setting and target name as
 its declaration, so the same bytes moved to another device memory are
 `changed` in `metadata`.

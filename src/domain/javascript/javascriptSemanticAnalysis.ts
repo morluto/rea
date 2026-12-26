@@ -49,6 +49,7 @@ import {
   semanticReferenceRole,
 } from "./javascriptSemanticProjection.js";
 import {
+  semanticMemberChain,
   semanticObjectPatternKeys,
   runtimeFunctionParameters,
   semanticStaticPropertyKey,
@@ -140,6 +141,8 @@ import {
 } from "./javascriptSemanticCoverage.js";
 import { semanticResourceLimitReason } from "./javascriptSemanticResourceLimits.js";
 import {
+  COMMONJS_WRAPPER_PARAMETERS,
+  javaScriptRuntimeContext,
   javaScriptSourceLoaderCondition,
   javaScriptStrictnessAt,
   parseJavaScriptSource,
@@ -1093,9 +1096,10 @@ const bindingOrigin = (
       : undefined;
   const initializer = semanticStableInitializer(binding, state);
   if (initializer === undefined) return undefined;
-  const source = unwrapJavaScriptExpression(initializer.node).node;
+  const chain = semanticMemberChain(initializer.node);
+  const source = t.isIdentifier(chain?.root) ? chain.root : undefined;
   const alias =
-    t.isIdentifier(source) &&
+    source !== undefined &&
     !semanticResolutionBlocked(state, source, source.name)
       ? resolveSemanticBindingState(state, source, source.name)
       : undefined;
@@ -1103,7 +1107,7 @@ const bindingOrigin = (
     alias !== undefined && visited.size >= state.precision.alias_selections;
   if (exhausted) state.observations.valueResourceLimits.add("alias-selections");
   const origin =
-    alias === undefined
+    alias === undefined || source === undefined
       ? electronRequireOrigin(initializer.node, state)?.origin
       : visited.has(alias.bindingId) ||
           exhausted ||
@@ -1111,7 +1115,10 @@ const bindingOrigin = (
           [binding, alias].some((hop) => opaqueCodeMayRebindBinding(hop, state))
         ? undefined
         : bindingOrigin(alias, state, visited.add(binding.bindingId));
-  const projection = initializer.projection;
+  const projection =
+    alias === undefined || chain === undefined
+      ? initializer.projection
+      : [...chain.members, ...initializer.projection];
   return origin === undefined ||
     !projection.every((key): key is string => typeof key === "string")
     ? undefined
@@ -1564,7 +1571,11 @@ function* collectProgramDefinitionsSteps(
       },
     ]);
   }
-  indexSemanticOpaqueEffects(opaqueCandidates, state);
+  indexSemanticOpaqueEffects(
+    opaqueCandidates,
+    state,
+    createAmbientPathResolver,
+  );
   if (semanticDirectEvalRecorded(state)) clearSemanticValueCaches(state);
 }
 
@@ -1961,6 +1972,7 @@ const bindAssignment = (
     for (const pattern of t.isVariableDeclaration(node.left)
       ? node.left.declarations.map(({ id }) => id)
       : [node.left]) {
+      bindMappedArgumentWrite(pattern, node, state, conditionallySkipped);
       for (const identifier of semanticWriteTargets(pattern))
         if (t.isIdentifier(identifier))
           addAssignment(
@@ -1984,9 +1996,13 @@ const bindAssignment = (
   }
 };
 
+const commonJsMappedArguments = new Map(
+  COMMONJS_WRAPPER_PARAMETERS.map((name, index) => [index, name]),
+);
+
 type MappedArgumentsOwner = {
   readonly scope: JavaScriptSemanticScopeState;
-  readonly parameters: ReadonlyMap<number, t.Identifier>;
+  readonly parameters: ReadonlyMap<number, t.Identifier | string>;
   readonly strictness: "sloppy" | "strict" | "unknown";
 };
 
@@ -2009,13 +2025,16 @@ const mappedArgumentsOwner = (
   const lookup = semanticBindingLookupAt(state, value, "arguments");
   if (lookup.kind !== "implicit-arguments" && lookup.kind !== "ambient")
     return undefined;
-  let owner: t.Function | undefined;
+  let owner: t.Function | t.Program | undefined;
   for (
     let current: t.Node | undefined = value;
     current !== undefined;
     current = state.parentsByNode.get(current)
   ) {
-    if (t.isFunction(current) && !t.isArrowFunctionExpression(current)) {
+    if (
+      t.isProgram(current) ||
+      (t.isFunction(current) && !t.isArrowFunctionExpression(current))
+    ) {
       owner = current;
       break;
     }
@@ -2023,6 +2042,11 @@ const mappedArgumentsOwner = (
   if (owner === undefined) return undefined;
   const scope = state.scopeByNode.get(owner);
   if (scope === undefined) return undefined;
+  const strictness = javaScriptStrictnessAt(owner, state.parentsByNode);
+  if (t.isProgram(owner))
+    return javaScriptRuntimeContext(owner) === "commonjs"
+      ? { scope, parameters: commonJsMappedArguments, strictness }
+      : undefined;
 
   const parameters = runtimeFunctionParameters(owner);
   if (
@@ -2052,7 +2076,7 @@ const mappedArgumentsOwner = (
   return {
     scope,
     parameters: mapped,
-    strictness: javaScriptStrictnessAt(owner, state.parentsByNode),
+    strictness,
   };
 };
 
@@ -2671,7 +2695,7 @@ const createBinding = (
 });
 
 const addAssignment = (
-  identifier: t.Identifier,
+  target: t.Identifier | string,
   initializer: t.Node | null,
   scope: JavaScriptSemanticScopeState,
   state: JavaScriptSemanticAnalysisState,
@@ -2680,19 +2704,23 @@ const addAssignment = (
 ): void => {
   const mutation = writeSite ?? initializer;
   if (mutation === null) return;
-  const lookup = semanticBindingLookupFromScope(scope, identifier.name, state);
+  const name = typeof target === "string" ? target : target.name;
+  const lookup = semanticBindingLookupFromScope(scope, name, state);
   if (lookup.kind === "captured" || lookup.kind === "implicit-arguments")
     return;
   const binding = "binding" in lookup ? lookup.binding : undefined;
   conditionallySkipped ||=
     lookup.kind !== "binding" && lookup.kind !== "ambient";
   if (binding === undefined) {
-    appendToMapList(state.ambientBindingWrites, identifier.name, mutation);
+    appendToMapList(state.ambientBindingWrites, name, mutation);
     return;
   }
   appendToMapList(state.bindingWrites, binding.bindingId, mutation);
   binding.mutable = true;
-  binding.definitions.push({ kind: "assignment", location: range(identifier) });
+  binding.definitions.push({
+    kind: "assignment",
+    location: range(typeof target === "string" ? mutation : target),
+  });
   if (initializer !== null)
     binding.initializers.push({ node: initializer, projection: [] });
   if (conditionallySkipped)

@@ -30,9 +30,28 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
+const actualFs =
+  await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+
 afterEach(() => vi.restoreAllMocks());
 
-const fixture = async () => {
+const hardLinksUnsupported = () =>
+  Object.assign(new Error("hard links are unsupported"), { code: "EPERM" });
+
+const capture = (
+  provider: AdbProvider,
+  directory: string,
+  signal?: AbortSignal,
+) =>
+  provider.execute(
+    {
+      operation: "capture_adb_screen",
+      input: { serial: "device", output_directory: directory },
+    },
+    signal === undefined ? {} : { signal },
+  );
+
+const fixture = async (onCapture?: () => void) => {
   const root = await createTestTempDirectory("rea-adb-screen-cancel-");
   const binary = join(root, "adb");
   const stdout = `Android Debug Bridge version 1.0.41\nVersion 34.0.5-stub\nInstalled as ${binary}\n`;
@@ -42,40 +61,46 @@ const fixture = async () => {
   });
   const provider = new AdbProvider({ environment: { REA_ADB_PATH: binary } });
   onTestFinished(() => provider.close());
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  adbDouble.device.mockImplementationOnce(async () => {
+    onCapture?.();
+    return { stdout: png, stderr: Buffer.alloc(0) };
+  });
+  const output = join(root, "captures");
+  const destination = join(output, "screen.png");
   return {
     root,
     provider,
-    png: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
-      "base64",
-    ),
+    png,
+    output,
+    destination,
+    expectUnpublished: () =>
+      expect(readFile(destination)).rejects.toMatchObject({ code: "ENOENT" }),
+    expectPublished: async () =>
+      expect(Buffer.compare(await readFile(destination), png)).toBe(0),
+    expectReceipt: (error: { readonly partialObservation?: unknown }) =>
+      expect(parseEvidence(error.partialObservation)).toMatchObject({
+        operation: "capture_adb_screen",
+        confidence: "observed",
+        normalized_result: { local_path: destination, bytes: png.byteLength },
+      }),
   };
 };
 
 test("does not publish a screen capture cancelled before the commit point", async () => {
-  const f = await fixture();
   const controller = new AbortController();
   const abortReason = new Error("caller stopped after screencap");
-  adbDouble.device.mockImplementationOnce(async () => {
-    controller.abort(abortReason);
-    return { stdout: f.png, stderr: Buffer.alloc(0) };
-  });
-  const output = join(f.root, "captures");
-  const result = await f.provider.execute(
-    {
-      operation: "capture_adb_screen",
-      input: { serial: "device", output_directory: output },
-    },
-    { signal: controller.signal },
-  );
+  const f = await fixture(() => controller.abort(abortReason));
+  const result = await capture(f.provider, f.output, controller.signal);
   if (result.ok) throw new Error("expected cancellation");
   expect(primaryAnalysisError(result.error)._tag).toBe(
     "AnalysisCancelledError",
   );
   expect(result.error.cause).toBe(abortReason);
-  await expect(readFile(join(output, "screen.png"))).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  await f.expectUnpublished();
   await f.provider.close();
 });
 
@@ -83,26 +108,11 @@ test("retains a committed screen capture receipt when cancellation arrives after
   const f = await fixture();
   const controller = new AbortController();
   const abortReason = new Error("caller stopped after screen commit");
-  adbDouble.device.mockResolvedValueOnce({
-    stdout: f.png,
-    stderr: Buffer.alloc(0),
-  });
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   vi.mocked(link).mockImplementationOnce(async (...args) => {
     await actualFs.link(...args);
     controller.abort(abortReason);
   });
-  const output = join(f.root, "captures");
-  const result = await f.provider.execute(
-    {
-      operation: "capture_adb_screen",
-      input: { serial: "device", output_directory: output },
-    },
-    { signal: controller.signal },
-  );
+  const result = await capture(f.provider, f.output, controller.signal);
   if (result.ok) throw new Error("expected cancellation");
   expect(primaryAnalysisError(result.error)._tag).toBe(
     "AnalysisCancelledError",
@@ -113,18 +123,16 @@ test("retains a committed screen capture receipt when cancellation arrives after
     provider: { id: "adb" },
     operation: "capture_adb_screen",
     confidence: "observed",
-    parameters: { serial: "device", output_directory: output },
+    parameters: { serial: "device", output_directory: f.output },
     normalized_result: {
-      local_path: join(output, "screen.png"),
+      local_path: f.destination,
       bytes: f.png.byteLength,
       sha256: createHash("sha256").update(f.png).digest("hex"),
       width: 1,
       height: 1,
     },
   });
-  expect(
-    Buffer.compare(await readFile(join(output, "screen.png")), f.png),
-  ).toBe(0);
+  await f.expectPublished();
   await f.provider.close();
 });
 
@@ -132,22 +140,12 @@ test.each([1, 2])(
   "resolves a staged screen error after %i close faults",
   async (closeFaults) => {
     const f = await fixture();
-    const actualFs =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
-    const output = join(f.root, "captures");
-    const destination = join(output, "screen.png");
     let stagedPath: string | undefined;
     let stagedRoot: string | undefined;
     let closeAttempts = 0;
     let rawHandle: Awaited<ReturnType<typeof actualFs.open>> | undefined;
     const closeHandleIdentities: Awaited<ReturnType<typeof actualFs.open>>[] =
       [];
-    adbDouble.device.mockResolvedValueOnce({
-      stdout: f.png,
-      stderr: Buffer.alloc(0),
-    });
     vi.mocked(open).mockImplementation(async (...args) => {
       const path = String(args[0]);
       const handle = await actualFs.open(...args);
@@ -167,10 +165,7 @@ test.each([1, 2])(
       return handle;
     });
 
-    const result = await f.provider.execute({
-      operation: "capture_adb_screen",
-      input: { serial: "device", output_directory: output },
-    });
+    const result = await capture(f.provider, f.output);
     if (result.ok) throw new Error("expected staged screen cleanup failure");
     const originatingError = result.error;
     const originatingCause = originatingError.cause;
@@ -191,9 +186,7 @@ test.each([1, 2])(
       await expect(lstat(stagedRoot!)).rejects.toMatchObject({
         code: "ENOENT",
       });
-    await expect(readFile(destination)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await f.expectUnpublished();
 
     const linkedCleanupError = (
       closeFaults === 2
@@ -215,9 +208,7 @@ test.each([1, 2])(
     expect(originatingError.cleanupIncomplete).toBe(false);
     expect(originatingError.cause).toBe(originatingCause);
     await expect(lstat(stagedRoot!)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(readFile(destination)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    await f.expectUnpublished();
   },
 );
 
@@ -240,27 +231,11 @@ test("retains the committed receipt and cleanup observation when cancellation ra
       },
     }),
   });
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  adbDouble.device.mockResolvedValueOnce({
-    stdout: f.png,
-    stderr: Buffer.alloc(0),
-  });
   vi.mocked(link).mockImplementationOnce(async (...args) => {
     await actualFs.link(...args);
     controller.abort(abortReason);
   });
-  const output = join(f.root, "captures");
-  const destination = join(output, "screen.png");
-  const result = await provider.execute(
-    {
-      operation: "capture_adb_screen",
-      input: { serial: "device", output_directory: output },
-    },
-    { signal: controller.signal },
-  );
+  const result = await capture(provider, f.output, controller.signal);
   if (result.ok) throw new Error("expected cancellation");
   expect(primaryAnalysisError(result.error)._tag).toBe(
     "AnalysisCancelledError",
@@ -274,12 +249,8 @@ test("retains the committed receipt and cleanup observation when cancellation ra
   expect(causes[0].cause).toBe(abortReason);
   expect(causes[1].cleanupIncomplete).toBe(true);
   expect(result.error.cleanupResources).toContain(runtime.path);
-  expect(parseEvidence(result.error.partialObservation)).toMatchObject({
-    operation: "capture_adb_screen",
-    confidence: "observed",
-    normalized_result: { local_path: destination, bytes: f.png.byteLength },
-  });
-  expect(Buffer.compare(await readFile(destination), f.png)).toBe(0);
+  f.expectReceipt(result.error);
+  await f.expectPublished();
   await provider.close();
   expect(closeAttempts).toBe(2);
   expect(result.error.cleanupIncomplete).toBe(false);
@@ -287,49 +258,22 @@ test("retains the committed receipt and cleanup observation when cancellation ra
 
 test("publishes screen captures when the output filesystem does not support hard links", async () => {
   const f = await fixture();
-  adbDouble.device.mockResolvedValueOnce({
-    stdout: f.png,
-    stderr: Buffer.alloc(0),
-  });
-  vi.mocked(link).mockRejectedValueOnce(
-    Object.assign(new Error("hard links are unsupported"), { code: "EPERM" }),
-  );
-  const output = join(f.root, "captures");
-  const result = await f.provider.execute({
-    operation: "capture_adb_screen",
-    input: { serial: "device", output_directory: output },
-  });
+  vi.mocked(link).mockRejectedValueOnce(hardLinksUnsupported());
+  const result = await capture(f.provider, f.output);
   expect(result.ok).toBe(true);
-  expect(
-    Buffer.compare(await readFile(join(output, "screen.png")), f.png),
-  ).toBe(0);
+  await f.expectPublished();
   await f.provider.close();
 });
 
 test("does not replace a destination created after the initial existence check", async () => {
   const f = await fixture();
-  adbDouble.device.mockResolvedValueOnce({
-    stdout: f.png,
-    stderr: Buffer.alloc(0),
-  });
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  const output = join(f.root, "captures");
-  const destination = join(output, "screen.png");
   vi.mocked(link).mockImplementationOnce(async () => {
-    await actualFs.writeFile(destination, "caller-owned");
-    throw Object.assign(new Error("hard links are unsupported"), {
-      code: "EPERM",
-    });
+    await actualFs.writeFile(f.destination, "caller-owned");
+    throw hardLinksUnsupported();
   });
-  const result = await f.provider.execute({
-    operation: "capture_adb_screen",
-    input: { serial: "device", output_directory: output },
-  });
+  const result = await capture(f.provider, f.output);
   expect(result.ok).toBe(false);
-  expect(await readFile(destination, "utf8")).toBe("caller-owned");
+  expect(await readFile(f.destination, "utf8")).toBe("caller-owned");
   await f.provider.close();
 });
 
@@ -337,32 +281,17 @@ test("cancellation after a failed hard link but before exclusive creation does n
   const f = await fixture();
   const controller = new AbortController();
   const abortReason = new Error("caller stopped before exclusive creation");
-  adbDouble.device.mockResolvedValueOnce({
-    stdout: f.png,
-    stderr: Buffer.alloc(0),
-  });
   vi.mocked(link).mockImplementationOnce(async () => {
     controller.abort(abortReason);
-    throw Object.assign(new Error("hard links are unsupported"), {
-      code: "EPERM",
-    });
+    throw hardLinksUnsupported();
   });
-  const output = join(f.root, "captures");
-  const result = await f.provider.execute(
-    {
-      operation: "capture_adb_screen",
-      input: { serial: "device", output_directory: output },
-    },
-    { signal: controller.signal },
-  );
+  const result = await capture(f.provider, f.output, controller.signal);
   if (result.ok) throw new Error("expected cancellation");
   expect(primaryAnalysisError(result.error)._tag).toBe(
     "AnalysisCancelledError",
   );
   expect(result.error.cause).toBe(abortReason);
-  await expect(readFile(join(output, "screen.png"))).rejects.toMatchObject({
-    code: "ENOENT",
-  });
+  await f.expectUnpublished();
   await f.provider.close();
 });
 
@@ -370,67 +299,33 @@ test("retains a receipt when cancellation arrives after exclusive output creatio
   const f = await fixture();
   const controller = new AbortController();
   const abortReason = new Error("caller stopped after exclusive creation");
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  const output = join(f.root, "captures");
-  const destination = join(output, "screen.png");
-  adbDouble.device.mockResolvedValueOnce({
-    stdout: f.png,
-    stderr: Buffer.alloc(0),
-  });
-  vi.mocked(link).mockRejectedValueOnce(
-    Object.assign(new Error("hard links are unsupported"), { code: "EPERM" }),
-  );
+  vi.mocked(link).mockRejectedValueOnce(hardLinksUnsupported());
   vi.mocked(open).mockImplementation(async (...args) => {
     const handle = await actualFs.open(...args);
-    if (String(args[0]) === destination) controller.abort(abortReason);
+    if (String(args[0]) === f.destination) controller.abort(abortReason);
     return handle;
   });
-  const result = await f.provider.execute(
-    {
-      operation: "capture_adb_screen",
-      input: { serial: "device", output_directory: output },
-    },
-    { signal: controller.signal },
-  );
+  const result = await capture(f.provider, f.output, controller.signal);
   if (result.ok) throw new Error("expected cancellation");
   expect(primaryAnalysisError(result.error)._tag).toBe(
     "AnalysisCancelledError",
   );
   expect(result.error.cause).toBe(abortReason);
-  expect(parseEvidence(result.error.partialObservation)).toMatchObject({
-    operation: "capture_adb_screen",
-    confidence: "observed",
-    normalized_result: { local_path: destination, bytes: f.png.byteLength },
-  });
-  expect(Buffer.compare(await readFile(destination), f.png)).toBe(0);
+  f.expectReceipt(result.error);
+  await f.expectPublished();
   await f.provider.close();
 });
 
 test("closes and retains ownership when exclusive output stat fails", async () => {
   const f = await fixture();
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  const output = join(f.root, "captures");
-  const destination = join(output, "screen.png");
   let handleOpen = false;
   let statAttempts = 0;
   let removeAttempts = 0;
   let closeAttempts = 0;
-  adbDouble.device.mockResolvedValueOnce({
-    stdout: f.png,
-    stderr: Buffer.alloc(0),
-  });
-  vi.mocked(link).mockRejectedValueOnce(
-    Object.assign(new Error("hard links are unsupported"), { code: "EPERM" }),
-  );
+  vi.mocked(link).mockRejectedValueOnce(hardLinksUnsupported());
   vi.mocked(open).mockImplementation(async (...args) => {
     const handle = await actualFs.open(...args);
-    if (String(args[0]) !== destination) return handle;
+    if (String(args[0]) !== f.destination) return handle;
     handleOpen = true;
     return new Proxy(handle, {
       get(target, property) {
@@ -452,18 +347,17 @@ test("closes and retains ownership when exclusive output stat fails", async () =
       },
     });
   });
-  const result = await f.provider.execute({
-    operation: "capture_adb_screen",
-    input: { serial: "device", output_directory: output },
-  });
+  const result = await capture(f.provider, f.output);
   if (result.ok) throw new Error("expected stat failure");
   expect(result.error.cleanupIncomplete).toBe(true);
-  expect(result.error.cleanupResources).toContain(destination);
+  expect(result.error.cleanupResources).toContain(f.destination);
   expect(closeAttempts).toBe(0);
   expect(handleOpen).toBe(true);
-  expect(Buffer.compare(await readFile(destination), Buffer.alloc(0))).toBe(0);
+  expect(Buffer.compare(await readFile(f.destination), Buffer.alloc(0))).toBe(
+    0,
+  );
   vi.mocked(rm).mockImplementation(async (path, options) => {
-    if (String(path) === destination && ++removeAttempts === 1)
+    if (String(path) === f.destination && ++removeAttempts === 1)
       throw new Error("controlled rollback removal fault");
     return actualFs.rm(path, options);
   });
@@ -475,30 +369,18 @@ test("closes and retains ownership when exclusive output stat fails", async () =
   expect(statAttempts).toBe(3);
   expect(closeAttempts).toBe(1);
   expect(result.error.cleanupIncomplete).toBe(false);
-  await expect(readFile(destination)).rejects.toMatchObject({ code: "ENOENT" });
+  await f.expectUnpublished();
 });
 
 test("waits for descriptor close before rolling back an incomplete exclusive output", async () => {
   const f = await fixture();
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  const output = join(f.root, "captures");
-  const destination = join(output, "screen.png");
   let handleOpen = false;
   let closeAttempts = 0;
   const removeWhileOpen: string[] = [];
-  adbDouble.device.mockResolvedValueOnce({
-    stdout: f.png,
-    stderr: Buffer.alloc(0),
-  });
-  vi.mocked(link).mockRejectedValueOnce(
-    Object.assign(new Error("hard links are unsupported"), { code: "EPERM" }),
-  );
+  vi.mocked(link).mockRejectedValueOnce(hardLinksUnsupported());
   vi.mocked(open).mockImplementation(async (...args) => {
     const handle = await actualFs.open(...args);
-    if (String(args[0]) !== destination) return handle;
+    if (String(args[0]) !== f.destination) return handle;
     handleOpen = true;
     return new Proxy(handle, {
       get(target, property) {
@@ -520,21 +402,18 @@ test("waits for descriptor close before rolling back an incomplete exclusive out
     });
   });
   vi.mocked(rm).mockImplementation(async (path, options) => {
-    if (String(path) === destination && handleOpen)
+    if (String(path) === f.destination && handleOpen)
       removeWhileOpen.push(String(path));
     return actualFs.rm(path, options);
   });
-  const result = await f.provider.execute({
-    operation: "capture_adb_screen",
-    input: { serial: "device", output_directory: output },
-  });
+  const result = await capture(f.provider, f.output);
   if (result.ok) throw new Error("expected write failure");
   expect(result.error.cleanupIncomplete).toBe(false);
   expect(result.error.cause).toBeInstanceOf(AggregateError);
-  expect(result.error.cleanupResources).toContain(destination);
+  expect(result.error.cleanupResources).toContain(f.destination);
   expect(closeAttempts).toBe(2);
   expect(removeWhileOpen).toEqual([]);
-  await expect(readFile(destination)).rejects.toMatchObject({ code: "ENOENT" });
+  await f.expectUnpublished();
   await f.provider.close();
 });
 
@@ -542,23 +421,11 @@ const exclusiveScreenCloseFixture = async (
   fails: (attempt: number) => boolean,
 ) => {
   const f = await fixture();
-  const actualFs =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
-  const output = join(f.root, "captures");
-  const destination = join(output, "screen.png");
   let closeAttempts = 0;
-  adbDouble.device.mockResolvedValueOnce({
-    stdout: f.png,
-    stderr: Buffer.alloc(0),
-  });
-  vi.mocked(link).mockRejectedValueOnce(
-    Object.assign(new Error("hard links are unsupported"), { code: "EPERM" }),
-  );
+  vi.mocked(link).mockRejectedValueOnce(hardLinksUnsupported());
   vi.mocked(open).mockImplementation(async (...args) => {
     const handle = await actualFs.open(...args);
-    if (String(args[0]) !== destination) return handle;
+    if (String(args[0]) !== f.destination) return handle;
     return new Proxy(handle, {
       get(target, property) {
         if (property === "close")
@@ -572,7 +439,7 @@ const exclusiveScreenCloseFixture = async (
       },
     });
   });
-  return { ...f, output, destination, closeAttempts: () => closeAttempts };
+  return { ...f, closeAttempts: () => closeAttempts };
 };
 
 test.each([false, true])(
@@ -587,19 +454,12 @@ test.each([false, true])(
           throw new Error("controlled workspace removal fault");
         },
       );
-    const result = await f.provider.execute({
-      operation: "capture_adb_screen",
-      input: { serial: "device", output_directory: f.output },
-    });
+    const result = await capture(f.provider, f.output);
     if (result.ok) throw new Error("expected close failure");
-    expect(parseEvidence(result.error.partialObservation)).toMatchObject({
-      operation: "capture_adb_screen",
-      confidence: "observed",
-      normalized_result: { local_path: f.destination, bytes: f.png.byteLength },
-    });
+    f.expectReceipt(result.error);
     expect(result.error.cleanupIncomplete).toBe(rootFails);
     if (rootFails) expect(result.error.cleanupResources).toEqual([runtimePath]);
-    expect(Buffer.compare(await readFile(f.destination), f.png)).toBe(0);
+    await f.expectPublished();
     expect(f.closeAttempts()).toBe(2);
     await f.provider.close();
     expect(result.error.cleanupIncomplete).toBe(false);
@@ -613,21 +473,14 @@ test.each([false, true])(
 test("keeps a sticky publication close failure until provider close retries its owner", async () => {
   let allowClose = false;
   const f = await exclusiveScreenCloseFixture(() => !allowClose);
-  const result = await f.provider.execute({
-    operation: "capture_adb_screen",
-    input: { serial: "device", output_directory: f.output },
-  });
+  const result = await capture(f.provider, f.output);
   if (result.ok) throw new Error("expected close failure");
   expect(result.error.cleanupIncomplete).toBe(true);
   expect(result.error.cleanupResources).toContain(
     `${f.destination} (ADB publication handle)`,
   );
-  expect(parseEvidence(result.error.partialObservation)).toMatchObject({
-    operation: "capture_adb_screen",
-    confidence: "observed",
-    normalized_result: { local_path: f.destination, bytes: f.png.byteLength },
-  });
-  expect(Buffer.compare(await readFile(f.destination), f.png)).toBe(0);
+  f.expectReceipt(result.error);
+  await f.expectPublished();
   expect(f.closeAttempts()).toBe(2);
   const linkedFailure = (result.error.cause as AggregateError).errors[0] as {
     readonly cleanupIncomplete: boolean;
@@ -638,24 +491,18 @@ test("keeps a sticky publication close failure until provider close retries its 
   expect(f.closeAttempts()).toBe(3);
   expect(linkedFailure.cleanupIncomplete).toBe(false);
   expect(result.error.cleanupIncomplete).toBe(false);
-  expect(Buffer.compare(await readFile(f.destination), f.png)).toBe(0);
+  await f.expectPublished();
 });
 
 test("resolves an admission cleanup error when the retained runtime-root lease closes", async () => {
   let allowClose = false;
   const f = await exclusiveScreenCloseFixture(() => !allowClose);
-  const first = await f.provider.execute({
-    operation: "capture_adb_screen",
-    input: { serial: "device", output_directory: f.output },
-  });
+  const first = await capture(f.provider, f.output);
   if (first.ok) throw new Error("expected publication close failure");
   expect(first.error.cleanupIncomplete).toBe(true);
   expect(f.closeAttempts()).toBe(2);
 
-  const admission = await f.provider.execute({
-    operation: "capture_adb_screen",
-    input: { serial: "device", output_directory: f.output },
-  });
+  const admission = await capture(f.provider, f.output);
   if (admission.ok) throw new Error("expected retained cleanup refusal");
   const admissionError = admission.error;
   expect(admissionError.cleanupIncomplete).toBe(true);
@@ -666,16 +513,13 @@ test("resolves an admission cleanup error when the retained runtime-root lease c
   expect(f.closeAttempts()).toBe(4);
   expect(admissionError.cleanupIncomplete).toBe(false);
   expect(admissionError.cause).toBeInstanceOf(AggregateError);
-  expect(Buffer.compare(await readFile(f.destination), f.png)).toBe(0);
+  await f.expectPublished();
 });
 
 test("resolves the provider close aggregate after its failed root owner recovers", async () => {
   let allowClose = false;
   const f = await exclusiveScreenCloseFixture(() => !allowClose);
-  const result = await f.provider.execute({
-    operation: "capture_adb_screen",
-    input: { serial: "device", output_directory: f.output },
-  });
+  const result = await capture(f.provider, f.output);
   if (result.ok) throw new Error("expected publication close failure");
   expect(result.error.cleanupIncomplete).toBe(true);
 
@@ -688,7 +532,7 @@ test("resolves the provider close aggregate after its failed root owner recovers
   expect(f.closeAttempts()).toBe(4);
   expect(closeError).toMatchObject({ cleanupIncomplete: false });
   expect(result.error.cleanupIncomplete).toBe(false);
-  expect(Buffer.compare(await readFile(f.destination), f.png)).toBe(0);
+  await f.expectPublished();
 });
 
 test("retains incomplete cleanup on a cancelled capture while keeping cancellation typed", async () => {
@@ -712,16 +556,10 @@ test("retains incomplete cleanup on a cancelled capture while keeping cancellati
       };
     },
   });
-  adbDouble.device.mockResolvedValueOnce({
-    stdout: f.png,
-    stderr: Buffer.alloc(0),
-  });
-  const result = await provider.execute(
-    {
-      operation: "capture_adb_screen",
-      input: { serial: "device", output_directory: join(f.root, "cancelled") },
-    },
-    { signal: controller.signal },
+  const result = await capture(
+    provider,
+    join(f.root, "cancelled"),
+    controller.signal,
   );
   if (result.ok) throw new Error("expected cancellation");
   expect(primaryAnalysisError(result.error)._tag).toBe(

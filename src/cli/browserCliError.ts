@@ -1,9 +1,5 @@
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import type { JsonValue } from "../domain/jsonValue.js";
+import { cliFailureOutcome } from "../cliLogging.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
 
-export const browserCliError = (
-  error: Parameters<typeof projectAnalysisError>[0],
-): JsonValue => ({
-  error: "Browser observation failed",
-  ...projectAnalysisError(error),
-});
+export const browserCliError = (error: AnalysisError) =>
+  cliFailureOutcome(error, "Browser observation failed");

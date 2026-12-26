@@ -1,6 +1,8 @@
 import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   IMAGE4_MAX_DEPTH,
   IMAGE4_MAX_ELEMENTS,
@@ -20,19 +22,17 @@ import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
 
 const read = async (bytes: Buffer) => {
-  const reader = new Image4ArtifactReader(
-    await createTestTempFile("rea-img4-boundary-", "image.img4", bytes),
+  const reader = closedAfterTest(
+    new Image4ArtifactReader(
+      await createTestTempFile("rea-img4-boundary-", "image.img4", bytes),
+    ),
   );
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    return {
-      entries,
-      coverage: coverage[0],
-      metadata: reader.formatMetadata(),
-    };
-  } finally {
-    await reader.close();
-  }
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  return {
+    entries,
+    coverage: coverage[0],
+    metadata: reader.formatMetadata(),
+  };
 };
 
 it("refuses a container cut short as truncated", async () => {

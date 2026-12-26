@@ -297,14 +297,11 @@ export class GhidraNativeAotSnapshotOwner {
         );
       const parsed =
         snapshot.value.kind === "over-capacity"
-          ? {
-              summary: nativeAotSnapshotOverCapacity(
-                this.input.targetSha256,
-                snapshot.value.sourceBytesAtLeast,
-                NATIVE_AOT_MAX_REPORT_BYTES,
-              ),
-              readTypeDetail: () => undefined,
-            }
+          ? nativeAotSnapshotOverCapacity(
+              this.input.targetSha256,
+              snapshot.value.sourceBytesAtLeast,
+              NATIVE_AOT_MAX_REPORT_BYTES,
+            )
           : parseNativeAotPe(
               snapshot.value.bytes,
               this.input.targetSha256,
