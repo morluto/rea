@@ -232,9 +232,11 @@ export const boundedFailureSummary = (
     kept.add(key);
     if (size(build(head, kept, truncated)) > limitBytes) kept.delete(key);
   }
-  const conforms = () =>
-    analysisErrorProjectionSchema.safeParse(build(head, kept, truncated))
-      .success;
+  const conforms = (candidate = build(head, kept, truncated)) =>
+    analysisErrorProjectionSchema.safeParse(candidate).success;
+  const summary = build(head, kept, truncated);
+  if (kept.size === keys.length || conforms(summary)) return summary;
+
   const restored: string[] = [];
   const omitted = keys
     .filter((key) => !kept.has(key))
