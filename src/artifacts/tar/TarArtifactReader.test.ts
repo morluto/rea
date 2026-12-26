@@ -390,6 +390,71 @@ describe.each([
     ]);
   });
 
+  it("reads the folders of a GNU incremental backup", async () => {
+    const list = (...names: string[]) => `${names.join("\0")}\0\0`;
+    const gnu = { dialect: "gnu" as const };
+    const result = await read(
+      build([
+        { ...gnu, name: "./", type: "D", data: list("Ya.txt", "Ddeep") },
+        { ...gnu, name: "./deep/", type: "D", data: list("Nold", "Yb.txt") },
+        { ...gnu, name: "./a.txt", data: "a" },
+        { ...gnu, name: "./deep/b.txt", data: "b" },
+      ]),
+    );
+    expect(
+      result.entries.map(({ path, kind, declaredSize }) => [
+        path,
+        kind,
+        declaredSize,
+      ]),
+    ).toEqual([
+      ["deep/", "directory", null],
+      ["a.txt", "file", 1],
+      ["deep/b.txt", "file", 1],
+    ]);
+    expect(result.entries[0]?.formatMetadata).toMatchObject({ typeflag: "D" });
+    expect(result.contents.get("deep/b.txt")).toBe("b");
+    expect(result.omissions).toEqual([]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringMatching(/^2 GNU incremental folder list/u),
+          expect.stringMatching(/^3 tar member name/u),
+        ],
+      },
+    ]);
+  });
+
+  it("does not call a POSIX incremental backup complete", async () => {
+    const result = await read(
+      build([
+        { name: "s/", type: "5", pax: { "GNU.dumpdir": "Nkept\0Ynew\0\0" } },
+        { name: "s/new", data: "a" },
+      ]),
+    );
+    expect(result.entries.map(({ path }) => path)).toEqual(["s/", "s/new"]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringMatching(/^1 GNU incremental folder list/u)],
+      },
+    ]);
+  });
+
+  it("omits typeflag D as a vendor record outside GNU headers", async () => {
+    const result = await read(
+      build([
+        { name: "folder/", type: "D", data: "record" },
+        { name: "after.txt", data: "a" },
+      ]),
+    );
+    expect(result.entries.map(({ path }) => path)).toEqual(["after.txt"]);
+    expect(result.omissions).toMatchObject([
+      { path: "folder", kind: "unsupported" },
+    ]);
+  });
+
   it("reports sparse data even when the recorded name resembles the archive root", async () => {
     const result = await read(
       build([
