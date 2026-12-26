@@ -20,6 +20,9 @@ records:
   bits 3–5 select hash checks. Bit 7 selects ZBIC for every compressed
   segment. REA reports bit 6 and any higher bits beyond bit 7 in
   `unknown_flags` and adds a limitation when any of them are set.
+  For NRO, bits 0 and 1 indicate an aligned header and compression,
+  respectively. REA reports any higher bits in `unknown_flags` and marks
+  coverage `unknown` while keeping the readable segments and assets.
 - `module_id`: the 32-byte build id, as lowercase hex.
 - `bss_size`, and the `embedded`, `dynstr` and `dynsym` offset and size pairs
   as the header declares them.

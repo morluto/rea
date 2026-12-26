@@ -539,6 +539,8 @@
 
 - Report unknown inventory coverage when a Nintendo Switch NRO has nonzero data in its reserved header word or records an additional header that REA does not read. [#24570](https://github.com/morluto/rea/pull/24570). Thanks @Plastic-time.
 
+- Report unrecognized Nintendo Switch NRO header flags and mark inventory coverage unknown while retaining readable segments and assets. [#25349](https://github.com/morluto/rea/pull/25349). Thanks @XiaoBinGan.
+
 - Check every Mach-O slice range before listing the first slice, so a later out-of-bounds range cannot leave a partial listing.
 
 - Report SWF buttons with invalid reserved header bits as malformed before reading their event handlers. [#24681](https://github.com/morluto/rea/pull/24681). Thanks @XiaoBinGan.
