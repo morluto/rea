@@ -1632,6 +1632,7 @@
 * **mcp:** cancel pending replies when stdio stdout closes ([#24236](https://github.com/morluto/rea/issues/24236)) ([87f746f](https://github.com/morluto/rea/commit/87f746fe89a4ec41bc0646f77533c5e031e8dd74))
 * **mcp:** cancel reconstruction verification between claims ([65ee3b7](https://github.com/morluto/rea/commit/65ee3b7da470b9c4db7c6f0c34e6689d7d539321))
 * **mcp:** cancel requested artifact extraction summaries ([#25422](https://github.com/morluto/rea/issues/25422)) ([de23b6a](https://github.com/morluto/rea/commit/de23b6afc6a48cd39017eb89d584509f010ba458))
+* **mcp:** cancel retained artifact inventory and extraction pages ([#25483](https://github.com/morluto/rea/issues/25483)) ([f4f609a](https://github.com/morluto/rea/commit/f4f609a8aa663f9f6a857af73a671a3be5630540))
 * **mcp:** cancel retained artifact inventory summaries ([#25423](https://github.com/morluto/rea/issues/25423)) ([c5bf758](https://github.com/morluto/rea/commit/c5bf758734e9e8d5e379ebaf8c3c2ffd3d72dc52))
 * **mcp:** cancel retained error link sizing ([#24245](https://github.com/morluto/rea/issues/24245)) ([d923634](https://github.com/morluto/rea/commit/d923634ffb2e1e9576d5d9095223e713c8a7a0dd))
 * **mcp:** cancel retained Evidence link sizing ([#24226](https://github.com/morluto/rea/issues/24226)) ([e3ef408](https://github.com/morluto/rea/commit/e3ef4080dc9ce6f7e546257b217e3896ed8d7a44))
