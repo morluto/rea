@@ -1,11 +1,18 @@
+import { truncate } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
-import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntriesWithCoverage,
+  readArtifactEntries,
+} from "../../tests/fixtures/artifactEntries.js";
 import { buildErofsImage } from "../../tests/fixtures/erofsImage.js";
 import { buildExt4Image } from "../../tests/fixtures/ext4Image.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
-import { DEFAULT_GAMEMAKER_READER_LIMITS } from "../domain/artifactReaderLimits.js";
+import {
+  DEFAULT_GAMEMAKER_READER_LIMITS,
+  artifactReaderLimitMaximum,
+} from "../domain/artifactReaderLimits.js";
 import {
   recognizeArtifactFormat,
   recognizeBoundedArtifactFormat,
@@ -204,9 +211,51 @@ describe("GameMaker data reader", () => {
     });
     expect(await limitationsOf(image)).toEqual([
       expect.stringMatching(
-        /display name string was not read\..*gamemaker\.string_bytes \(65536 bytes\); requires 66560 bytes\. Select a larger/u,
+        /display name string at offset 0x[0-9a-f]+ was not read\. It declares 66560 bytes, more than the 65536-byte limit\. Set artifact_limits\.gamemaker\.string_bytes to at least 66560 to read it\.$/u,
       ),
     ]);
+    const raised = await readArtifactEntries(
+      new GameMakerDataArtifactReader(await write(image), undefined, {
+        ...DEFAULT_GAMEMAKER_READER_LIMITS,
+        string_bytes: 66_560,
+      }),
+    );
+    expect(raised.metadata).toMatchObject({ display_name: "a".repeat(66_560) });
+    expect(raised.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
+  it("does not suggest a limit that no call can select", async () => {
+    const maximum = artifactReaderLimitMaximum(
+      "artifact_limits.gamemaker.string_bytes",
+    );
+    const image = gameMakerData({ displayName: Buffer.from("Huge") });
+    const lengthAt = image.indexOf("Huge") - 4;
+    const fileSize = lengthAt + 4 + maximum + 1;
+    const table = image.indexOf("STRG");
+    image.writeUInt32LE(fileSize - 8, 4);
+    image.writeUInt32LE(fileSize - table - 8, table + 4);
+    image.writeUInt32LE(maximum + 1, lengthAt);
+    const path = await write(image.subarray(0, lengthAt + 8));
+    await truncate(path, fileSize);
+    const reader = new GameMakerDataArtifactReader(path);
+    try {
+      const { coverage } = await collectEntriesWithCoverage(reader);
+      expect(coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            expect.stringMatching(
+              new RegExp(
+                `The maximum of artifact_limits\\.gamemaker\\.string_bytes is ${String(maximum)} bytes\\.$`,
+                "u",
+              ),
+            ),
+          ],
+        },
+      ]);
+    } finally {
+      await reader.close();
+    }
   });
 
   it("does not blame the limit when a name overruns STRG", async () => {

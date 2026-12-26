@@ -1,5 +1,6 @@
 import {
   DEFAULT_GAMEMAKER_READER_LIMITS,
+  artifactReaderLimitMaximum,
   type GameMakerReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import type { GameMakerDataMetadata } from "../domain/formatMetadata/gameMakerDataMetadata.js";
@@ -197,8 +198,14 @@ export class GameMakerDataArtifactReader extends PositionalArtifactReader<GameMa
         return null;
       }
       if (length > this.limits.string_bytes) {
+        const parameter = "artifact_limits.gamemaker.string_bytes";
+        const maximum = artifactReaderLimitMaximum(parameter);
+        const recovery =
+          length <= maximum
+            ? `Set ${parameter} to at least ${String(length)} to read it.`
+            : `The maximum of ${parameter} is ${String(maximum)} bytes.`;
         limitations.push(
-          `The ${field} string was not read. ${artifactReaderLimitFailure("artifact_limits.gamemaker.string_bytes", this.limits.string_bytes, "bytes", length).message}`,
+          `The ${field} string at offset ${hex(pointer)} was not read. It declares ${String(length)} bytes, more than the ${String(this.limits.string_bytes)}-byte limit. ${recovery}`,
         );
         return null;
       }
