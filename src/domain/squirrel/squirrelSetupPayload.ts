@@ -73,6 +73,7 @@ export const locateSquirrelSetupPayload = async (
       SQUIRREL_SETUP_RESOURCE.type,
       SQUIRREL_SETUP_RESOURCE.id,
       MAX_INSPECT_PE_DIRECTORY_ENTRIES,
+      "complete",
     );
     const first = ranges[0];
     if (ranges.length > 1) {

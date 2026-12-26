@@ -20,6 +20,7 @@ import {
   appendedPackageImage,
   releasesText,
   setupImagesWithUnreadPayload,
+  setupImageWithUnreadResources,
   sha1Hex,
   squirrelBundle,
   squirrelDeltaPackage,
@@ -262,6 +263,25 @@ it.each([
     expect(report.packages).toHaveLength(1);
     expect(report.coverage.status).toBe(status);
     expect(report.limitations.join(" ")).toContain(limitation);
+  },
+);
+
+it.each(["root address", "root rows", "DATA branch"] as const)(
+  "reports an appended package with unknown coverage beside an unreadable resource %s",
+  async (damage) => {
+    const { bundle, fullPackage } = await squirrelBundle();
+    const report = reportOf(
+      await inspectFile(
+        "Setup.exe",
+        setupImageWithUnreadResources(bundle, fullPackage, damage),
+      ),
+    );
+    expect(report.setup?.payload?.location).toBe("overlay");
+    expect(report.packages).toHaveLength(1);
+    expect(report.coverage.status).toBe("unknown");
+    expect(report.limitations.join(" ")).toContain(
+      "a DATA/131 bundle was not looked for",
+    );
   },
 );
 

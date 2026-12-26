@@ -112,16 +112,33 @@ export const releasesText = (
 
 const PE_OFFSET = 0x80;
 
-export const squirrelSetupImage = (bundle: Buffer, plus = false): Buffer => {
-  const { bytes } = peResourceFixture(
+const setupResourceFixture = (bundle: Buffer, plus = false) => {
+  const fixture = peResourceFixture(
     plus,
     [{ type: "DATA", name: 131, language: 1033, payload: bundle }],
     bundle.length + 4096,
   );
   const optional = PE_OFFSET + 24;
-  bytes.writeUInt32LE(0x1000, optional + 32);
-  bytes.writeUInt32LE(0x200, optional + 36);
-  return bytes;
+  fixture.bytes.writeUInt32LE(0x1000, optional + 32);
+  fixture.bytes.writeUInt32LE(0x200, optional + 36);
+  return fixture;
+};
+
+export const squirrelSetupImage = (bundle: Buffer, plus = false): Buffer =>
+  setupResourceFixture(bundle, plus).bytes;
+
+export const setupImageWithUnreadResources = (
+  bundle: Buffer,
+  appended: Buffer,
+  damage: "root address" | "root rows" | "DATA branch",
+): Buffer => {
+  const { bytes, directoryAt, directoryOffsets } = setupResourceFixture(bundle);
+  const [root] = directoryOffsets;
+  if (root === undefined) throw new Error("Missing resource root directory");
+  if (damage === "root address") bytes.writeUInt32LE(0x7fff_0000, directoryAt);
+  else if (damage === "root rows") bytes.writeUInt16LE(0xffff, root + 14);
+  else bytes.writeUInt32LE(0xffff_fff0, root + 16 + 4);
+  return Buffer.concat([bytes, appended]);
 };
 
 export const setupImagesWithUnreadPayload = (bundle: Buffer) => {

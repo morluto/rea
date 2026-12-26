@@ -171,15 +171,24 @@ class PeResourceTree {
   }
 }
 
+export type PeResourceLookup = "probe" | "complete";
+
 const openPeResourceTree = async (
   prefix: Buffer,
   fileSize: number,
   read: PeRangeReader,
   maxEntries: number,
+  lookup: PeResourceLookup = "probe",
 ): Promise<PeResourceTree | undefined> => {
   try {
     const layout = await readPeResourceLayoutAt(prefix, fileSize, read);
-    if (layout.size < PE_RESOURCE_DIRECTORY_BYTES) return undefined;
+    if (layout.size < PE_RESOURCE_DIRECTORY_BYTES) {
+      if (lookup === "complete" && layout.rva !== 0)
+        return peFailure(
+          `PE resource root at RVA 0x${layout.rva.toString(16)} has ${String(layout.size)} file-backed bytes; a resource directory needs ${String(PE_RESOURCE_DIRECTORY_BYTES)}.`,
+        );
+      return undefined;
+    }
     return new PeResourceTree(
       layout,
       layout.map(layout.rva, layout.size),
@@ -188,9 +197,10 @@ const openPeResourceTree = async (
     );
   } catch (cause) {
     if (
-      (cause instanceof ParseFailureError &&
+      lookup === "probe" &&
+      ((cause instanceof ParseFailureError &&
         (cause.kind === "malformed" || cause.kind === "truncated")) ||
-      (cause instanceof BinaryFormatFailure && cause.kind === "unsupported")
+        (cause instanceof BinaryFormatFailure && cause.kind === "unsupported"))
     )
       return undefined;
     throw cause;
@@ -240,7 +250,10 @@ async function* namedResourceTargets(
   walk: NamedResourceWalk,
 ) {
   const root = await tree.directory(0);
-  if (!root.ok) return;
+  if (!root.ok) {
+    walk.unresolved = root.error;
+    return;
+  }
   const types = root.value;
   for (let at = 0; at < types.length; at += PE_RESOURCE_ENTRY_BYTES) {
     const entry = readPeResourceEntryFacts(
@@ -287,8 +300,15 @@ export const locatePeResourcePayloads = async (
   type: PeResourceKey,
   name: PeResourceKey,
   maxEntries: number,
+  lookup: PeResourceLookup = "probe",
 ): Promise<readonly PeResourcePayloadRange[]> => {
-  const tree = await openPeResourceTree(prefix, fileSize, read, maxEntries);
+  const tree = await openPeResourceTree(
+    prefix,
+    fileSize,
+    read,
+    maxEntries,
+    lookup,
+  );
   if (tree === undefined) return [];
   const found: PeResourcePayloadRange[] = [];
   const walk: NamedResourceWalk = {};
@@ -322,10 +342,15 @@ export const locatePeResourcePayloads = async (
     if (found.length === before)
       return peFailure(`PE ${label} resource has no data entry.`);
   }
-  if (walk.unresolved !== undefined && found.length > 0) {
+  if (
+    walk.unresolved !== undefined &&
+    (found.length > 0 || lookup === "complete")
+  ) {
     if (walk.unresolved === "unreadable")
       return peFailure(
-        `PE ${label} resource sits beside a resource type branch that cannot be read.`,
+        found.length > 0
+          ? `PE ${label} resource sits beside a resource type branch that cannot be read.`
+          : `PE resource tree cannot be read completely to rule out the ${label} resource.`,
       );
     throw walk.unresolved;
   }
