@@ -1,6 +1,9 @@
 import { buildFeatureTraceReport } from "../../fixtures/featureTraceReport.js";
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
-import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import {
+  canonicalInputSchema,
+  canonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
@@ -179,7 +182,6 @@ it.each(["compact"] as const)(
     const traceTool = tools.find(
       ({ name }) => name === "trace_application_feature",
     )!;
-    expect(ajv.validateSchema(traceTool.inputSchema)).toBe(true);
     const outputSchema: Record<string, unknown> = canonicalOutputSchema(
       traceTool.name,
     );
@@ -190,9 +192,15 @@ it.each(["compact"] as const)(
       where: { end_kinds: ["endpoint"] },
       limit: 2,
     };
-    expect(
-      ajv.validate(traceTool.inputSchema, { ...inputs, view: request }),
-    ).toBe(true);
+    for (const inputSchema of [
+      traceTool.inputSchema,
+      canonicalInputSchema(traceTool.name),
+    ]) {
+      expect(ajv.validateSchema(inputSchema)).toBe(true);
+      expect(ajv.validate(inputSchema, { ...inputs, view: request })).toBe(
+        true,
+      );
+    }
     const selected = await call("trace_application_feature", {
       ...inputs,
       view: request,

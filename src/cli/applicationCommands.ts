@@ -1,5 +1,6 @@
 import { CliOutcome, cliAnalysisFailure } from "../cliLogging.js";
 import { registerPlaywrightTraceCommand } from "./playwrightTraceCommand.js";
+import { registerOtlpTraceCommand } from "./otlpTraceCommand.js";
 import { registerApiContractCommand } from "./apiContractCommand.js";
 import { registerEvtxArchiveCommand } from "./evtxArchiveCommand.js";
 import { registerNetTraceCommand } from "./netTraceCommand.js";
@@ -78,6 +79,7 @@ export const registerApplicationCommands = (
   registerEvtxArchiveCommand(cli, logger);
   registerNetTraceCommand(cli, logger);
   registerNtfsJournalCommand(cli, logger);
+  registerOtlpTraceCommand(cli, logger);
   registerEvidenceJsonCommand({
     cli,
     logger,
