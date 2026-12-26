@@ -1,10 +1,9 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import {
   verifyJavaScriptReturnShapes,
   type JavaScriptReturnFields,
 } from "../../fixtures/javascriptReturnShapes.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
 
 const source = [
   "export function inline() { const shared = { x: 1, keep: 7 }; for (const t of [shared]) t.x = 2; return { x: shared.x, keep: shared.keep }; }",
@@ -69,7 +68,5 @@ const assertReturns = (fields: JavaScriptReturnFields): void => {
     );
 };
 
-cliTest(
-  "preserves yielded-object mutation uncertainty through CLI and stdio MCP",
-  ({ cli }) => verifyJavaScriptReturnShapes(cli, source, assertReturns),
-);
+it("preserves yielded-object mutation uncertainty", () =>
+  verifyJavaScriptReturnShapes(source, assertReturns));

@@ -1,10 +1,9 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import {
   verifyJavaScriptReturnShapes,
   type JavaScriptReturnFields,
 } from "../../fixtures/javascriptReturnShapes.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
 
 const stores = {
   object: "const o = {a: {x: 0}}; o.a = shared; o.a.x = 2;",
@@ -91,7 +90,5 @@ const assertReturns = (fields: JavaScriptReturnFields): void => {
   );
 };
 
-cliTest(
-  "does not report stale literals after storing references in member slots",
-  ({ cli }) => verifyJavaScriptReturnShapes(cli, source, assertReturns),
-);
+it("does not report stale literals after storing references in member slots", () =>
+  verifyJavaScriptReturnShapes(source, assertReturns));

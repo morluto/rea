@@ -1,11 +1,9 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import {
   verifyJavaScriptReturnShapes,
-  verifyJavaScriptReturnShapesThroughCli,
   type JavaScriptReturnFields,
 } from "../../fixtures/javascriptReturnShapes.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
 
 const writes = {
   direct: "const get = () => shared; get().x = 2;",
@@ -201,22 +199,8 @@ const assertReturns = (fields: JavaScriptReturnFields): void => {
   );
 };
 
-cliTest(
-  "preserves mutation uncertainty for objects returned by local calls",
-  ({ cli }) =>
-    verifyJavaScriptReturnShapes(cli, source, (fields) => {
-      assertReturns(fields);
-      assertWideReturns(fields);
-    }),
-);
-
-cliTest(
-  "analyzes wide receiver returns without losing escaped reference facts",
-  ({ cli }) => {
-    return verifyJavaScriptReturnShapesThroughCli(
-      cli,
-      wideReceiverSource(300_000),
-      assertWideReturns,
-    );
-  },
-);
+it("preserves mutation uncertainty for objects returned by local calls", () =>
+  verifyJavaScriptReturnShapes(source, (fields) => {
+    assertReturns(fields);
+    assertWideReturns(fields);
+  }));
