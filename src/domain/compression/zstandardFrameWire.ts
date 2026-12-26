@@ -1,3 +1,5 @@
+import { BinaryReader, safeUnsignedBinaryNumber } from "../binaryContainer.js";
+
 const ZSTD_MAGIC = 0xfd2fb528;
 const ZSTD_MAGIC_BYTES = [0x28, 0xb5, 0x2f, 0xfd] as const;
 const SKIPPABLE_MAGIC_MIN = 0x184d2a50;
@@ -74,6 +76,42 @@ export const zstandardFrameKind = (
   return status === "zstd" || status === "skippable" ? status : undefined;
 };
 
+const headerLayout = (descriptor: number) => {
+  const singleSegment = (descriptor & 0x20) !== 0;
+  const dictionaryFlag = descriptor & 0x03;
+  const contentSizeFlag = descriptor >>> 6;
+  return {
+    contentSizeAt:
+      Number(!singleSegment) + (dictionaryFlag === 3 ? 4 : dictionaryFlag),
+    contentSizeBytes:
+      contentSizeFlag === 0 ? Number(singleSegment) : 2 ** contentSizeFlag,
+  };
+};
+
+export const ZSTANDARD_MAXIMUM_HEADER_BYTES = 18;
+
+export const zstandardDeclaredContentBytes = (
+  header: Buffer,
+): number | null => {
+  if (
+    zstandardFrameMagicStatus(header, 0) !== "zstd" ||
+    header.length <= ZSTANDARD_MAGIC_BYTES
+  )
+    return null;
+  const { contentSizeAt, contentSizeBytes } = headerLayout(
+    header[ZSTANDARD_MAGIC_BYTES]!,
+  );
+  const start = ZSTANDARD_MAGIC_BYTES + 1 + contentSizeAt;
+  if (contentSizeBytes === 0 || start + contentSizeBytes > header.length)
+    return null;
+  const reader = new BinaryReader(header, true, "zstandard");
+  if (contentSizeBytes === 1) return reader.u8(start);
+  if (contentSizeBytes === 2) return reader.u16(start) + 256;
+  return safeUnsignedBinaryNumber(
+    reader.word(start, contentSizeBytes === 4 ? 32 : 64),
+  );
+};
+
 const frameRead = (
   length: number,
   inspect: boolean,
@@ -104,14 +142,8 @@ export function* zstandardFrameReads(
 
   const descriptor = (yield header(1, true))[0] ?? 0;
   if (descriptor & 0x08) return { code: "reserved_frame_descriptor", offset };
-  const singleSegment = (descriptor & 0x20) !== 0;
-  const dictionaryFlag = descriptor & 0x03;
-  const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag;
-  const contentSizeFlag = descriptor >>> 6;
-  const contentSizeBytes =
-    contentSizeFlag === 0 ? Number(singleSegment) : 2 ** contentSizeFlag;
-  const headerRest =
-    Number(!singleSegment) + dictionaryBytes + contentSizeBytes;
+  const { contentSizeAt, contentSizeBytes } = headerLayout(descriptor);
+  const headerRest = contentSizeAt + contentSizeBytes;
   yield header(headerRest, false);
   cursor += 1 + headerRest;
 
