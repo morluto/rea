@@ -627,11 +627,7 @@ export const createCliResultOutput = (
         writeOutputText(destination, `${formatCliOutput(document, format)}\n`),
       );
     };
-    if (
-      format === "md" &&
-      !options.tokenCount &&
-      containsUnrepresentableMarkdown(selected)
-    )
+    if (format === "md" && containsUnrepresentableMarkdown(selected))
       return refuseUnrepresentableText();
     const ownsSuccessfulTokenWindow =
       !failureReported &&

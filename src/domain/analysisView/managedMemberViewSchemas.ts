@@ -43,6 +43,20 @@ const namedRequest = {
     .describe(
       "Exact name, called-method target_name or accessed field_name; empty matches nothing.",
     ),
+  name_contains: z
+    .string()
+    .min(1)
+    .exactOptional()
+    .describe("Case-sensitive literal substring of the same column as names."),
+};
+const typeRequest = {
+  ...namedRequest,
+  namespaces: z
+    .array(z.string())
+    .exactOptional()
+    .describe(
+      "Exact recorded namespaces. Use an empty string for the empty namespace.",
+    ),
 };
 const declaredRequest = {
   ...namedRequest,
@@ -88,11 +102,11 @@ const countRequest = <C extends ManagedCountCollection>(collection: C) =>
 export const managedMembersViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
-    requestFor("types", namedRequest, rows.types.keyof()),
+    requestFor("types", typeRequest, rows.types.keyof()),
     countRequest("namespace_counts"),
     countRequest("type_member_counts"),
     countRequest("user_string_lengths"),
-    requestFor("exported_types", namedRequest, rows.exported_types.keyof()),
+    requestFor("exported_types", typeRequest, rows.exported_types.keyof()),
     requestFor("fields", declaredRequest, rows.fields.keyof()),
     requestFor("methods", declaredRequest, rows.methods.keyof()),
     requestFor("member_refs", declaredRequest, rows.member_refs.keyof()),

@@ -111,17 +111,18 @@ it("delivers complete oversized retained user strings and continues through MCP"
 type ToolDefinition = Awaited<
   ReturnType<ApplicationMcpHarness["client"]["listTools"]>
 >["tools"][number];
-const verifyProjection = async ({
-  client,
-  parent,
-  report,
-  advertised,
-}: {
+interface MemberViewFixture {
   readonly client: ApplicationMcpHarness["client"];
   readonly parent: Evidence;
   readonly report: ManagedMemberInspection;
   readonly advertised: readonly ToolDefinition[];
-}) => {
+}
+
+const memberViewReader = ({
+  client,
+  parent,
+  advertised,
+}: MemberViewFixture) => {
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   const viewDefinition = advertised.find(
     (tool) => tool.name === "inspect_analysis_view",
@@ -133,7 +134,7 @@ const verifyProjection = async ({
   );
   expect(ajv.validateSchema(viewInputSchema)).toBe(true);
   expect(ajv.validateSchema(viewOutputSchema)).toBe(true);
-  const read = async (view: ManagedMembersViewRequest) => {
+  return async (view: ManagedMembersViewRequest) => {
     const request = {
       source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
       view,
@@ -153,6 +154,11 @@ const verifyProjection = async ({
     if (result.kind !== "managed-members") throw new Error("Wrong view");
     return result;
   };
+};
+
+const verifyProjection = async (fixture: MemberViewFixture) => {
+  const { report } = fixture;
+  const read = memberViewReader(fixture);
   for (const collection of COLLECTIONS.filter(
     (name) => name !== "exported_types",
   )) {
@@ -170,6 +176,38 @@ const verifyProjection = async ({
     expect(projected.page.rows[0]).not.toHaveProperty("target_identity_sha256");
     expect(projected.page.rows[0]).not.toHaveProperty("name_sha256");
   }
+  const filtered = await read({
+    kind: "managed-members",
+    collection: "types",
+    namespaces: ["Fixture"],
+    name_contains: "rog",
+    fields: ["full_name"],
+    offset: 0,
+    limit: 1,
+  });
+  expect(filtered).toMatchObject({
+    selection: report.selection,
+    source_coverage: report.coverage,
+    coverage: { total: 1, examined: 1, next_offset: null },
+    page: {
+      source_count: 1,
+      rows: [
+        { source_index: 0, token: "0x02000001", full_name: "Fixture.Program" },
+      ],
+    },
+  });
+  expect(
+    (
+      await read({
+        kind: "managed-members",
+        collection: "types",
+        namespaces: ["Fix"],
+        name_contains: "rog",
+        offset: 0,
+        limit: 1,
+      })
+    ).page.rows,
+  ).toEqual([]);
   const selectedView = await read({
     kind: "managed-members",
     collection: "methods",

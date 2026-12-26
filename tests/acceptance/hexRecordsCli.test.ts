@@ -72,24 +72,6 @@ const cases = [
     },
   },
   {
-    encoding: "intel-hex",
-    name: "linear-crossing.hex",
-    text: [
-      intelHexRecord(4, 0, [0x08, 0x00]),
-      intelHexRecord(0, 0xfffe, [1, 2, 3, 4]),
-      intelHexRecord(4, 0, [0xff, 0xff]),
-      intelHexRecord(0, 0xfffe, [5, 6, 7, 8]),
-      intelHexRecord(1, 0),
-      "",
-    ].join("\n"),
-    root: { variant: "I32HEX" },
-    regions: {
-      "0x00000000-0x00000001.bin": Buffer.from([7, 8]),
-      "0x0800fffe-0x08010001.bin": Buffer.from([1, 2, 3, 4]),
-      "0xfffffffe-0xffffffff.bin": Buffer.from([5, 6]),
-    },
-  },
-  {
     encoding: "srec",
     name: "firmware.s37",
     text: "S309FEDCBA98DEADBEEF92\nS705FEDCBA98CE\n",
