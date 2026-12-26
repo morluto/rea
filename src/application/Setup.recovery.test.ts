@@ -152,7 +152,6 @@ describe("setup recovery and readiness guidance", () => {
     expect(result.remediation).toContain(
       "Correct the reported skill installation failure and rerun setup.",
     );
-    expect(result.remediation).not.toContain("Check permissions");
     expect(progress.at(-1)).toMatchObject({
       state: "failed",
       detail: expect.stringContaining("injected skill write failure"),

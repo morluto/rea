@@ -876,8 +876,10 @@ The retained inverse indexes are admitted against the existing representation
 budget before allocation.
 
 Custom-attribute `type_name` uses `Outer+Nested` when its local TypeDef or
-TypeRef enclosing chain is readable. It remains `null` when the constructor's
-type or required enclosing facts cannot be resolved.
+TypeRef enclosing chain is readable. A constructor on a generic-instantiation
+TypeSpec, as a generic attribute such as `[Field<EnumValue>]` emits, names its
+generic type, such as ``ObjCBindings.FieldAttribute`1``. It remains `null`
+when the constructor's type or required enclosing facts cannot be resolved.
 
 `exported_types` reports ExportedType rows as declared. Facade assemblies such
 as .NET `System.Runtime.dll` provide their types this way: `forwarder: true`

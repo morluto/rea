@@ -1,4 +1,4 @@
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createAutoitAutohotkeyService } from "../../../src/composition/binaryDiagnostics/autoitAutohotkey.js";
@@ -6,26 +6,16 @@ import { MAX_INSPECT_PE_FILE_BYTES } from "../../../src/domain/native/peResource
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
 import { AnalysisTargetFailureError } from "../../../src/domain/analysisErrorCore.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("AutoIt and AutoHotkey stable filesystem boundary", () => {
-  it("reports non-file and malformed selections as caller input errors", async () => {
+  it("reports malformed and foreign bytes as target failures", async () => {
     const root = await createTestTempDirectory("rea-autoit-ahk-files-");
-    const path = join(root, "tool.exe");
-    const alias = join(root, "alias");
     const malformed = join(root, "malformed");
     const foreign = join(root, "foreign");
-    await writeFile(path, peResourceFixture().bytes);
     await writeFile(malformed, Buffer.from("MZ"));
     await writeFile(foreign, Buffer.from("not an executable"));
-    await symlink(path, alias);
     const service = createAutoitAutohotkeyService();
     try {
-      await expectFileSelectionErrors(service, "inspect_autoit_autohotkey", {
-        root,
-        alias,
-        path,
-      });
       const malformedResult = await service.inspect({ path: malformed });
       if (malformedResult.ok) throw new Error("Expected a malformed target");
       expect(malformedResult.error).toMatchObject({

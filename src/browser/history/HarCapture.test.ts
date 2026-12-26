@@ -779,6 +779,7 @@ it.each([
   },
   { name: "Playwright", version: "1.64.1", addresses: ["[::1]"] },
   { name: "Playwright", version: "1.65.1", addresses: ["[::1]"] },
+  { name: "Playwright", version: "1.65.2", addresses: ["[::1]"] },
   {
     name: "WebInspector",
     version: "537.36",
@@ -828,7 +829,7 @@ it.each([
   { name: "other", version: "1.58.2", address: "[2001:db8::1]" },
   { name: "Playwright", version: "1.58.1", address: "[2001:db8::1]" },
   { name: "Playwright", version: "1.65.0", address: "[::1]" },
-  { name: "Playwright", version: "1.65.2", address: "[::1]" },
+  { name: "Playwright", version: "1.65.99", address: "[::1]" },
   { name: "Playwright", version: "1.58.2", address: "[192.0.2.1]" },
   { name: "Playwright", version: "1.58.2", address: "[2001:db8::1]:443" },
   { name: "Playwright", version: "1.58.2", address: "[fe80::1%eth0]" },
@@ -1087,6 +1088,106 @@ it("accepts zero integer lexemes with negative exponents", () => {
   });
 });
 
+const cookieHar = (version: string, side: "request" | "response") => {
+  const document = historicalHar();
+  document.log.creator = { name: "WebKit Web Inspector", version };
+  Object.assign(document.log.entries[0]![side], {
+    cookies: [
+      { name: "kept", value: "a", expires: "2026-12-23T00:00:00.000Z" },
+      { name: "session", value: "b", path: "/blog/", expires: "" },
+      { name: "second", value: "c", expires: "" },
+    ],
+  });
+  return JSON.stringify(document);
+};
+
+it.each(["605.1.15", "1.0"])(
+  "reads WebKit Web Inspector %s captures whose response cookies have no expiry date",
+  (version) => {
+    const [record] = decodeHarCapture(
+      cookieHar(version, "response"),
+      [],
+    ).records;
+    expect(reportedAt(record?.reported, "/response/cookies/0/expires")).toBe(
+      "2026-12-23T00:00:00.000Z",
+    );
+    expect(reportedAt(record?.reported, "/response/cookies/1/expires")).toBe(
+      "",
+    );
+    expect(record?.limitations.join(" ")).toContain(
+      `declares WebKit Web Inspector ${version} and reports a response cookie with an empty expires`,
+    );
+  },
+);
+
+it("adds the empty expires limitation only to the records that have one", () => {
+  const document = JSON.parse(cookieHar("1.0", "response")) as ReturnType<
+    typeof historicalHar
+  >;
+  document.log.entries.push(historicalHar().log.entries[0]!);
+  const { records } = decodeHarCapture(JSON.stringify(document), []);
+  expect(
+    records.map(({ limitations }) =>
+      limitations.some((text) => text.includes("empty expires")),
+    ),
+  ).toEqual([true, false]);
+});
+
+it.each([
+  ["another WebKit version", cookieHar("2.0", "response"), "response"],
+  ["a request cookie", cookieHar("1.0", "request"), "request"],
+  [
+    "another producer",
+    cookieHar("1.0", "response").replace("WebKit Web Inspector", "Fixture"),
+    "response",
+  ],
+  [
+    "another known producer",
+    cookieHar("1.65.2", "response").replace(
+      "WebKit Web Inspector",
+      "Playwright",
+    ),
+    "response",
+  ],
+])("still refuses an empty cookie expires from %s", (_, text, side) => {
+  expect(() => decodeHarCapture(text, [])).toThrow(
+    expect.objectContaining({
+      message: expect.stringContaining("date-time"),
+      pointer: `/log/entries/0/${side}/cookies/1/expires`,
+    }),
+  );
+});
+
+it.each([
+  { response: null, pointer: "/response" },
+  { response: { cookies: {} }, pointer: "/response/cookies" },
+  { response: { cookies: [null] }, pointer: "/response/cookies/0" },
+])(
+  "locates a malformed WebKit Web Inspector response at $pointer",
+  ({ response, pointer }) => {
+    const document = historicalHar();
+    document.log.creator = { name: "WebKit Web Inspector", version: "1.0" };
+    const [entry] = document.log.entries;
+    Object.assign(entry!, {
+      response: response && { ...entry!.response, ...response },
+    });
+    expect(() => decodeHarCapture(JSON.stringify(document), [])).toThrow(
+      expect.objectContaining({ pointer: `/log/entries/0${pointer}` }),
+    );
+  },
+);
+
+it.each(["never", " "])(
+  "still refuses the cookie expires %j from WebKit Web Inspector",
+  (expires) => {
+    const text = cookieHar("1.0", "response").replace(
+      '"expires":""',
+      `"expires":${JSON.stringify(expires)}`,
+    );
+    expect(() => decodeHarCapture(text, [])).toThrow("date-time");
+  },
+);
+
 it("reuses the compiled HAR validator across failing and valid calls without error leakage", () => {
   const validate = createHarValidator();
   const bad = historicalHar();
@@ -1099,6 +1200,7 @@ it("reuses the compiled HAR validator across failing and valid calls without err
     bracketedIpv6: null,
     emptyServerAddress: null,
     failedRequests: null,
+    emptyCookieExpiry: null,
   });
 
   const ipv6Doc = historicalHar();
@@ -1110,5 +1212,6 @@ it("reuses the compiled HAR validator across failing and valid calls without err
     bracketedIpv6: { producer: "Playwright 1.64.1", entries: [0] },
     emptyServerAddress: null,
     failedRequests: null,
+    emptyCookieExpiry: null,
   });
 });

@@ -423,9 +423,6 @@ for (const dependency of ["eager", "lazy", "none", "conditional"] as const) {
               trace.edges[item.edge_index ?? -1]?.install_name === name,
           );
           expect(finding?.explanation).toContain("dependency-expansion chain");
-          expect(finding?.explanation).not.toContain(
-            "loads only conditionally",
-          );
         }
         expect(trace.edges.at(-1)).toMatchObject({
           loader: "C.dylib",

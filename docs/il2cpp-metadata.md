@@ -585,7 +585,14 @@ the seeds lists the others, so the kept name is visibly one of several. With
 `--generic-instances`, linked generic instances are seeded after the method
 definitions under their Il2CppDumper-style names; an instance sharing an
 address with a definition or another instance is folded the same way. Ghidra still names a seeded function that is a thunk after its
-target. The file is atomically published with exclusive creation; an existing destination is never replaced. Failed staging retains its cleanup owner for retry. Source digest and link/seed-base comments make the mapping inspectable. Unknown slots are skipped separately from observed no-body slots. `--seed-base` requires `--ghidra-seeds`; overflowing rebased addresses and names/outputs beyond the existing Ghidra protocol limits (2,000 name characters, 32 MiB file, 1,000,000 entries) are refused before publication. The CLI and reusable service use one formatter and owned output workflow; ordinary MCP inspection remains read-only.
+target. The file is atomically published with exclusive creation; an existing destination is never replaced.
+
+The reusable writer accepts one export at a time. Wait for an active export to
+finish before retrying with an unused path. Closing the writer stops new exports
+and waits for the accepted one. If staging cleanup fails, retry close on the
+same writer. The destination may already contain the published file.
+
+Source digest and link/seed-base comments make the mapping inspectable. Unknown slots are skipped separately from observed no-body slots. `--seed-base` requires `--ghidra-seeds`; overflowing rebased addresses and names/outputs beyond the existing Ghidra protocol limits (2,000 name characters, 32 MiB file, 1,000,000 entries) are refused before publication. The CLI and reusable service use one formatter and owned output workflow; ordinary MCP inspection remains read-only.
 
 ## Failures
 

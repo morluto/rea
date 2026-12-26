@@ -1,3 +1,7 @@
+import {
+  toolPackFamilies,
+  type McpToolPackId,
+} from "../contracts/mcpToolPacks.js";
 import { setupNextStep, type SetupAnalysisTools } from "./SetupNextStep.js";
 import type {
   ClientConfigurationResult,
@@ -199,6 +203,36 @@ export const runSetup = async (
   };
 };
 
+const selectToolPack = async (
+  options: SetupOptions,
+  selectedClientIds: readonly string[],
+  clientStates: readonly SetupClientState[],
+  environment: SetupProviderEnvironment,
+): Promise<McpToolPackId | "keep" | "cancel"> => {
+  const { toolPack, chooseToolPack } = options;
+  if (toolPack !== undefined && toolPack !== "choose") return toolPack;
+  if (
+    chooseToolPack === undefined ||
+    selectedClientIds.length === 0 ||
+    options.toolFamilies !== undefined
+  )
+    return "keep";
+  if (toolPack === "choose") return chooseToolPack(options.signal);
+  if (
+    environment.REA_MCP_TOOL_FAMILIES !== undefined ||
+    environment.REA_MCP_TOOL_CATALOG_PROFILE !== undefined
+  )
+    return "keep";
+  const clineOnly = selectedClientIds.every((id) =>
+    clientStates.some(
+      ({ client }) =>
+        client.name === id &&
+        client.registrationProfile.connection.kind === "cline",
+    ),
+  );
+  return clineOnly ? chooseToolPack(options.signal) : "keep";
+};
+
 const runSetupWorkflow = async (
   options: SetupOptions,
   host: SetupHost,
@@ -237,11 +271,6 @@ const runSetupWorkflow = async (
       options.proposeHopper ?? (confirm !== undefined && !options.structured),
     initialDoctor: initialState.doctor,
   });
-  if (options.toolFamilies !== undefined)
-    providerEnvironment = {
-      ...providerEnvironment,
-      REA_MCP_TOOL_FAMILIES: options.toolFamilies,
-    };
   if (options.toolCatalogProfile !== undefined)
     providerEnvironment = {
       ...providerEnvironment,
@@ -337,6 +366,22 @@ const runSetupWorkflow = async (
       (options.installSkill !== false && selectedClientIds.length > 0);
     selectedSkillClientIds = selectedClientIds;
   }
+  const pack = await selectToolPack(
+    options,
+    selectedClientIds,
+    clientStates,
+    providerEnvironment,
+  );
+  assertSetupActive(options.signal);
+  if (pack === "cancel")
+    return setupCancelled([], clients, clientStates, discovery.initialDoctor);
+  const families =
+    pack === "keep" ? options.toolFamilies : toolPackFamilies(pack);
+  if (families !== undefined)
+    providerEnvironment = {
+      ...providerEnvironment,
+      REA_MCP_TOOL_FAMILIES: families,
+    };
   const desktop = await planDesktopBuild(
     host.desktopBuild,
     options,

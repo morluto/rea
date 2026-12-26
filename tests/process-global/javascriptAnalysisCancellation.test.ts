@@ -1,5 +1,5 @@
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import pino from "pino";
@@ -13,7 +13,7 @@ import {
 } from "../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import type { ProgressUpdate } from "../../src/ports/ProgressReporter.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
 const progressBoundary = vi.hoisted(() => ({
   observe: undefined as ((update: ProgressUpdate) => Promise<void>) | undefined,
@@ -128,13 +128,10 @@ it.each([
       },
     );
     const server = createServer({ kind: "session", session }, { logger });
-    const client = new Client(
-      {
-        name: "javascript-cancellation",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "javascript-cancellation",
+      version: "1",
+    });
     onTestFinished(async () => {
       boundary.release();
       progressBoundary.observe = undefined;
@@ -142,10 +139,6 @@ it.each([
       await server.close();
       await session.close();
     });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const controller = new AbortController();
     let requested = false;
     const call = client.callTool(

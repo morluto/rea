@@ -13,7 +13,7 @@ import { BinaryHardeningProvider } from "../../src/native/hardening/BinaryHarden
 import { inspectPeLoadConfigInputSchema } from "../../src/domain/native/peLoadConfig.js";
 import { inspectPeOverlayInputSchema } from "../../src/domain/native/peOverlay.js";
 import { inspectBinaryHardeningInputSchema } from "../../src/domain/native/binaryHardening.js";
-import { open, writeFile, type FileHandle } from "node:fs/promises";
+import { open, utimes, writeFile, type FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -136,7 +136,6 @@ import { PeResourcesProvider } from "../../src/native/pe/PeResourcesProvider.js"
 import { Il2cppMetadataProvider } from "../../src/il2cpp/Il2cppMetadataProvider.js";
 import { ElfNotesProvider } from "../../src/native/elf/ElfNotesProvider.js";
 import { DwarfUnitsProvider } from "../../src/native/dwarf/DwarfUnitsProvider.js";
-import { AutoitAutohotkeyProvider } from "../../src/native/compiledScript/AutoitAutohotkeyProvider.js";
 import { NativeToolchainProvider } from "../../src/native/toolchain/NativeToolchainProvider.js";
 import { NativeInitializersProvider } from "../../src/native/initializers/NativeInitializersProvider.js";
 import { ElfUnwindRangesProvider } from "../../src/native/elf/ElfUnwindRangesProvider.js";
@@ -146,22 +145,25 @@ import { ElfDebugLinkProvider } from "../../src/native/elf/ElfDebugLinkProvider.
 import { ElfDependenciesProvider } from "../../src/native/elf/ElfDependenciesProvider.js";
 import { KernelBuildConfigProvider } from "../../src/native/elf/KernelBuildConfigProvider.js";
 import { PeCertificatesProvider } from "../../src/native/pe/PeCertificatesProvider.js";
+import { AutoitAutohotkeyProvider } from "../../src/native/compiledScript/AutoitAutohotkeyProvider.js";
 import { PeImportsProvider } from "../../src/native/pe/PeImportsProvider.js";
 import { WindowsShortcutProvider } from "../../src/native/windows/WindowsShortcutProvider.js";
 import { NativeExportsProvider } from "../../src/native/exports/NativeExportsProvider.js";
 import { BeamProvider } from "../../src/erlang/BeamProvider.js";
 import { inspectElfNotesInputSchema } from "../../src/domain/native/elfNotes.js";
 import { inspectDwarfUnitsInputSchema } from "../../src/domain/native/dwarfUnits.js";
-import { inspectAutoitAutohotkeyInputSchema } from "../../src/domain/native/autoitAutohotkey.js";
 import { identifyNativeToolchainInputSchema } from "../../src/domain/native/nativeToolchain.js";
 import { inspectNativeInitializersInputSchema } from "../../src/domain/native/nativeInitializers.js";
 import { inspectElfUnwindRangesInputSchema } from "../../src/domain/native/elfUnwindRanges.js";
+import { inspectProvisioningProfileInputSchema } from "../../src/domain/apple/provisioningProfile.js";
+import { ProvisioningProfileProvider } from "../../src/native/apple/ProvisioningProfileProvider.js";
 import { inspectAppleIpsInputSchema } from "../../src/domain/native/appleIps.js";
 import { inspectKernelModuleInputSchema } from "../../src/domain/native/kernelModule.js";
 import { inspectElfDebugLinkInputSchema } from "../../src/domain/native/elfDebugLink.js";
 import { inspectElfDependenciesInputSchema } from "../../src/domain/native/elfDependencies.js";
 import { inspectKernelBuildConfigInputSchema } from "../../src/domain/native/kernelBuildConfig.js";
 import { inspectPeCertificatesInputSchema } from "../../src/domain/native/peCertificates.js";
+import { inspectAutoitAutohotkeyInputSchema } from "../../src/domain/native/autoitAutohotkey.js";
 import { inspectPeImportsInputSchema } from "../../src/domain/native/peImports.js";
 import { inspectWindowsShortcutInputSchema } from "../../src/domain/native/windowsShortcut.js";
 import { inspectNativeExportsInputSchema } from "../../src/domain/native/nativeExports.js";
@@ -321,6 +323,8 @@ it("reports a NuGet package changed after hashing when its ZIP decode fails", as
   const path = await selectedImage();
   const bytes = await nugetNupkgFixture();
   await writeFile(path, bytes);
+  const beforeRewrite = new Date("2000-01-01T00:00:00Z");
+  await utimes(path, beforeRewrite, beforeRewrite);
   fault.blockNew = false;
   const enumerate = ZipReader.prototype.getEntriesGenerator;
   const enumeration = vi
@@ -1429,16 +1433,17 @@ const stableArtifactProviders = [
   ...staticProviders,
   ["ELF notes", () => new ElfNotesProvider()],
   ["DWARF units", () => new DwarfUnitsProvider()],
-  ["AutoIt and AutoHotkey", () => new AutoitAutohotkeyProvider()],
   ["native toolchain", () => new NativeToolchainProvider()],
   ["native initializers", () => new NativeInitializersProvider()],
   ["ELF unwind ranges", () => new ElfUnwindRangesProvider()],
   ["Apple IPS", () => new AppleIpsProvider()],
+  ["provisioning profile", () => new ProvisioningProfileProvider()],
   ["kernel module", () => new KernelModuleProvider()],
   ["ELF debug link", () => new ElfDebugLinkProvider()],
   ["ELF dependencies", () => new ElfDependenciesProvider()],
   ["kernel build config", () => new KernelBuildConfigProvider()],
   ["PE certificates", () => new PeCertificatesProvider()],
+  ["AutoIt and AutoHotkey", () => new AutoitAutohotkeyProvider()],
   ["PE load configuration", () => new PeLoadConfigProvider()],
   ["PE overlay", () => new PeOverlayProvider()],
   ["release exposure", () => new ReleaseExposureReader()],
@@ -1493,11 +1498,6 @@ const inspectFileFailure = (
       inspectDwarfUnitsInputSchema.parse({ path }),
       options,
     );
-  if (provider instanceof AutoitAutohotkeyProvider)
-    return provider.inspect(
-      inspectAutoitAutohotkeyInputSchema.parse({ path }),
-      options,
-    );
   if (provider instanceof NativeToolchainProvider)
     return provider.inspect(
       identifyNativeToolchainInputSchema.parse({ path }),
@@ -1516,6 +1516,12 @@ const inspectFileFailure = (
   if (provider instanceof AppleIpsProvider)
     return provider.inspect(
       inspectAppleIpsInputSchema.parse({ path }),
+      options,
+    );
+  if (provider instanceof ProvisioningProfileProvider)
+    return provider.inspect(
+      inspectProvisioningProfileInputSchema.parse({ path }),
+      undefined,
       options,
     );
   if (provider instanceof KernelModuleProvider)
@@ -1541,6 +1547,11 @@ const inspectFileFailure = (
   if (provider instanceof PeCertificatesProvider)
     return provider.inspect(
       inspectPeCertificatesInputSchema.parse({ path }),
+      options,
+    );
+  if (provider instanceof AutoitAutohotkeyProvider)
+    return provider.inspect(
+      inspectAutoitAutohotkeyInputSchema.parse({ path }),
       options,
     );
   if (provider instanceof PeLoadConfigProvider)
@@ -1617,7 +1628,6 @@ it.each(
         expectedTag ??
           (provider instanceof ElfNotesProvider ||
           provider instanceof DwarfUnitsProvider ||
-          provider instanceof AutoitAutohotkeyProvider ||
           provider instanceof NativeToolchainProvider ||
           provider instanceof ElfUnwindRangesProvider ||
           provider instanceof KernelModuleProvider ||
@@ -1625,6 +1635,7 @@ it.each(
           provider instanceof ElfDependenciesProvider ||
           provider instanceof KernelBuildConfigProvider ||
           provider instanceof PeCertificatesProvider ||
+          provider instanceof AutoitAutohotkeyProvider ||
           provider instanceof PeResourcesProvider ||
           provider instanceof NugetNupkgProvider ||
           provider instanceof PythonWheelProvider ||

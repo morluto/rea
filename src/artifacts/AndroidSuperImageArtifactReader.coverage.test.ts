@@ -1,13 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 import { ANDROID_SUPER_INVENTORY_SCOPE } from "../domain/firmware/androidSuperImage.js";
-import { androidSuperFixture } from "../../tests/fixtures/androidSuperImage.js";
+import {
+  androidSuperFixture,
+  rehashSuperMetadata,
+} from "../../tests/fixtures/androidSuperImage.js";
 import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 
 const inventory = async (bytes: Buffer) =>
   inventoryArtifact(
-    await createTestTempFile("rea-android-super-tail-", "super.img", bytes),
+    await createTestTempFile("rea-android-super-coverage-", "super.img", bytes),
   );
 
 const partitionRows = (graph: Awaited<ReturnType<typeof inventory>>) =>
@@ -19,7 +22,78 @@ const partitionRows = (graph: Awaited<ReturnType<typeof inventory>>) =>
       format_metadata,
     }));
 
-describe("Android super bytes past the declared block device", () => {
+const rawWithExpandedHeaders = () => {
+  const bytes = androidSuperFixture("raw");
+  for (const offset of [12288, 20480]) {
+    const tablesSize = bytes.readUInt32LE(offset + 44);
+    bytes.copyWithin(offset + 256, offset + 128, offset + 128 + tablesSize);
+    bytes.fill(0, offset + 128, offset + 256);
+    bytes.writeUInt16LE(2, offset + 6);
+    bytes.writeUInt32LE(256, offset + 8);
+    bytes.writeUInt32LE(1, offset + 128);
+    rehashSuperMetadata(bytes, offset);
+  }
+  return bytes;
+};
+
+describe("Android super image coverage", () => {
+  it.each([
+    ["template", 4096],
+    ["primary", 12288],
+    ["backup", 20480],
+  ] as const)(
+    "checks reserved bytes in the selected %s header",
+    async (copy, offset) => {
+      const bytes =
+        copy === "template"
+          ? androidSuperFixture("template")
+          : rawWithExpandedHeaders();
+      if (copy === "backup") bytes[12288] = 0;
+      const control = await inventory(bytes);
+      expect(control.coverage.status).toBe("complete");
+      const expected = structuredClone(partitionRows(control));
+      const header = expected.find(
+        (row) => row.format_metadata?.kind === "android-super-image",
+      )?.format_metadata;
+      assert(header?.kind === "android-super-image");
+      const selected = header.copies.find(
+        (item) => item.metadata_offset === offset,
+      );
+      assert(selected?.copy === copy);
+      expect(
+        expected.some(
+          (row) => row.format_metadata?.kind === "android-super-partition",
+        ),
+      ).toBe(true);
+      bytes[offset + 132] = 0x41;
+      bytes[offset + 255] = 0x42;
+      rehashSuperMetadata(bytes, offset);
+      selected.header_sha256 = bytes
+        .subarray(offset + 12, offset + 44)
+        .toString("hex");
+      const graph = await inventory(bytes);
+      expect(partitionRows(graph)).toEqual(expected);
+      expect(graph.coverage.status).toBe("unknown");
+      expect(graph.limitations.toSorted()).toEqual(
+        [
+          ...control.limitations,
+          `2 nonzero byte(s) in the Android super metadata header reserved bytes, the first at offset ${String(offset + 132)}, were not interpreted.`,
+        ].toSorted(),
+      );
+    },
+  );
+
+  it("ignores the reserved area of an unused backup", async () => {
+    const bytes = rawWithExpandedHeaders();
+    const control = await inventory(bytes);
+    bytes[20480 + 132] = 0x41;
+    rehashSuperMetadata(bytes, 20480);
+    const graph = await inventory(bytes);
+    expect(graph.coverage.status).toBe("complete");
+    expect(graph.limitations).toEqual([ANDROID_SUPER_INVENTORY_SCOPE]);
+    expect(partitionRows(graph)).toEqual(partitionRows(control));
+  });
+
   it.each([
     ["raw", 65536],
     ["split", 40960],
@@ -63,4 +137,29 @@ describe("Android super bytes past the declared block device", () => {
       ]);
     }
   });
+
+  it.each([
+    ["template", 52, "geometry padding"],
+    ["raw", 4096 + 52, "geometry padding"],
+    ["raw", 0, "reserved area"],
+  ] as const)(
+    "reports nonzero bytes in a %s image at offset %i (%s) as unknown coverage",
+    async (layout, offset, region) => {
+      const original = androidSuperFixture(layout);
+      const control = await inventory(original);
+      expect(control.coverage.status).toBe("complete");
+      expect(control.limitations).toEqual([ANDROID_SUPER_INVENTORY_SCOPE]);
+
+      const bytes = Buffer.from(original);
+      bytes.write("HIDDEN", offset, "ascii");
+      const graph = await inventory(bytes);
+      expect(graph.manifest.root_format).toBe("android-super-image");
+      expect(partitionRows(graph)).toEqual(partitionRows(control));
+      expect(graph.coverage.status).toBe("unknown");
+      expect(graph.limitations).toEqual([
+        ANDROID_SUPER_INVENTORY_SCOPE,
+        `6 nonzero byte(s) in the Android super ${region}, the first at offset ${String(offset)}, were not interpreted.`,
+      ]);
+    },
+  );
 });

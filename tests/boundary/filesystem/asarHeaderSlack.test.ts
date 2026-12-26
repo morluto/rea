@@ -87,3 +87,22 @@ it.each([
     ]);
   },
 );
+it("distinguishes nonzero JSON alignment padding from header slack and packed data", async () => {
+  const { root, bytes } = await producedArchive();
+  const offset = 16 + bytes.readUInt32LE(12);
+  expect(offset).toBeLessThan(8 + bytes.readUInt32LE(4));
+  bytes[offset] = 0xff;
+  const result = await inspect(root, "padding.asar", bytes);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        `The first nonzero byte in ASAR JSON alignment padding is at file offset ${String(offset)}.`,
+      ],
+    },
+  ]);
+  expect(Object.fromEntries(result.contents)).toEqual({
+    "data.txt": "payload",
+    "main.js": "console.log(1);\n",
+  });
+});

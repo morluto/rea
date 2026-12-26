@@ -367,6 +367,10 @@ def prepare_markdown(site):
                 match = re.match(r"[ \t\n\r\f]*\+?([0-9]+)", node["start"])
                 digits = (match[1].lstrip("0") or "0") if match else "1"
                 node["start"] = digits if len(digits) <= 9 else "1"
+            elif node.name in ("th", "td") and node.has_attr("colspan"):
+                match = re.match(r"[ \t\n\r\f]*\+?([0-9]+)", node["colspan"])
+                digits = match[1].lstrip("0") if match else ""
+                node["colspan"] = str(min(int(digits[:4] or "1"), 1000))
             elif node.name == "img" and node.has_attr("alt"):
                 label = escape_entity_prefixes(escape_markdown_label(resource_label(node["alt"])))
                 node["alt"] = re.sub(r"([*_`])", r"\\\1", label).replace("<", "&lt;")

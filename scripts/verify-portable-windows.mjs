@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { platform } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -15,7 +16,10 @@ import {
   executePortableCommand as execute,
 } from "./lib/portable-command.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
-import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "./lib/verifier-fixture.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 
 const { values } = parseArgs({
@@ -25,7 +29,7 @@ const { values } = parseArgs({
     "localhost-directory": { type: "string" },
   },
 });
-if (process.platform !== "win32" || !values.directory)
+if (platform() !== "win32" || !values.directory)
   throw new Error("Use --directory <extracted portable directory> on Windows.");
 const directory = resolve(values.directory);
 const pinnedDeliveryBudgetBytes = 20_480;
@@ -49,16 +53,32 @@ const fixture = await VerifierFixture.open({
   prefix: "rea-portable-verification-",
   private: false,
 });
-const workspace = fixture.path;
-const node = join(directory, "runtime/node.exe");
-const commands = await createVerifierCommands({
-  windowsNativeExecutable: node,
+await withVerifierFixture(fixture, verifyPortablePackage, {
+  retainOnFailure: "portable verification did not complete",
 });
-const entry = join(directory, "app/scripts/rea.mjs");
-const registeredEntry = fileURLToPath(pathToFileURL(entry));
-let complete = false;
-let nodeSocketConnectionsDenied = false;
-try {
+console.log(
+  JSON.stringify({
+    ok: true,
+    directory,
+    files: manifest.files.length,
+    cli: true,
+    mcp: true,
+    offlineDoctor: true,
+    directNodeSocketConnections: "denied",
+    workerRuntime: "process.execPath (source-derived)",
+    externalProviders: "not exercised",
+  }),
+);
+
+async function verifyPortablePackage() {
+  const workspace = fixture.path;
+  const node = join(directory, "runtime/node.exe");
+  const commands = await createVerifierCommands({
+    windowsNativeExecutable: node,
+  });
+  fixture.releaseAfter(() => commands.close());
+  const entry = join(directory, "app/scripts/rea.mjs");
+  const registeredEntry = fileURLToPath(pathToFileURL(entry));
   const sample = join(workspace, "sample %REA_PORTABLE_PROBE% & !NAME! 中文");
   await mkdir(sample);
   const source = 'export function greet(name) { return "Hello " + name; }\n';
@@ -105,7 +125,6 @@ try {
         "Portable verification forbids Node network connections",
       ),
   );
-  nodeSocketConnectionsDenied = true;
   const powershellExecutable =
     values.powershell ??
     join(
@@ -670,27 +689,4 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
     { code: "ENOENT" },
     "Portable uninstall must remove the installed skill manifest",
   );
-  complete = true;
-} finally {
-  try {
-    await commands.close();
-  } finally {
-    if (complete) await fixture.release();
-    else await fixture.keep("portable verification did not complete");
-  }
 }
-console.log(
-  JSON.stringify({
-    ok: true,
-    directory,
-    files: manifest.files.length,
-    cli: true,
-    mcp: true,
-    offlineDoctor: true,
-    directNodeSocketConnections: nodeSocketConnectionsDenied
-      ? "denied"
-      : "unverified",
-    workerRuntime: "process.execPath (source-derived)",
-    externalProviders: "not exercised",
-  }),
-);

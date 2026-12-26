@@ -331,12 +331,10 @@ const requireEngineArchive = async (
         options.signal,
         async ({ handle, initial }) => {
           try {
-            const reader = new ZipArtifactReader(
-              jar,
-              "zip",
-              JAR_METADATA_READ_MAX_BYTES,
-              { handle, initial },
-            );
+            const reader = new ZipArtifactReader(jar, "zip", {
+              maximumMetadataReadBytes: JAR_METADATA_READ_MAX_BYTES,
+              admitted: { handle, initial },
+            });
             const missing = new Set([
               "com/atxx/jhmcp/JadxSession.class",
               "com/atxx/jhmcp/SessionHolder.class",

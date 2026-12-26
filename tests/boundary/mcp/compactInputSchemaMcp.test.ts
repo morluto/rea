@@ -491,7 +491,34 @@ it("keeps root detail guidance so callers can choose bounded summaries", async (
   expect(Object.keys(expected)).toEqual(
     expect.arrayContaining(["inspect_artifact", "inspect_macho"]),
   );
-  expect(detailGuidance(compactTools)).toEqual(expected);
+  const served = detailGuidance(compactTools);
+  expect(served).toEqual(expected);
+  const recovery = "details.reported_limits.agent_budget.next";
+  const page = "Page with kind evidence-json.";
+  const view = "inspect_analysis_view kind evidence-json.";
+  for (const [name, instruction] of [
+    ["inspect_python_wheel", page],
+    ["inspect_nuget_nupkg", page],
+    ["inspect_baml", page],
+    ["inventory_managed_features", view],
+    ["recover_protobuf_descriptors", view],
+    ["inspect_managed_artifact", "inspect_analysis_view kind managed."],
+  ] as const) {
+    const description = compactTools.find(
+      (tool) => tool.name === name,
+    )?.description;
+    expect(description, name).toContain(instruction);
+    if (name === "inspect_managed_artifact") {
+      expect(description).toContain("delivery.next");
+      expect(description).toContain("delivery.rerun");
+    }
+    expect(description, name).not.toContain(recovery);
+    expect(served[name], name).toContain(recovery);
+    expect(served[name], name).toContain("inspect_analysis_view");
+    expect(served[name], name).toContain(
+      "normalized_result.parent_evidence_id",
+    );
+  }
 });
 
 it.each([
@@ -554,11 +581,16 @@ it("serves every input schema within Codex's compaction threshold with setting I
       detail: { enum: ["complete", "summary"] },
       cdp_endpoint: { pattern: expect.any(String) },
       discovery_timeout_ms: { minimum: 1 },
+      target_id: { description: expect.stringContaining("CDP target") },
     },
   });
-  expect(
-    bundle?.inputSchema.properties?.include_console_text,
-  ).not.toHaveProperty("description");
+  expect(bundle?.description).toContain(
+    "`include_script_sources` must be true",
+  );
+  for (const key of ["include_console_text", "include_script_sources"])
+    expect(bundle?.inputSchema.properties?.[key]).not.toHaveProperty(
+      "description",
+    );
   const settings = served.find(
     ({ name }) => name === "update_analysis_settings",
   );

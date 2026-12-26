@@ -68,7 +68,7 @@ it("uses only explicit color settings in workflow fixtures", ({
   expect(workflowFixtureEnvironment({ NO_COLOR: "1" }).NO_COLOR).toBe("1");
 });
 
-it("refreshes title validation on edits without checking out PR code or cancelling CI", async () => {
+it("runs title validation on edits and reviews without cancelling other checks", async () => {
   const title = await workflow("pr-title.yml");
   expect(title.on.pull_request).toMatchObject({
     types: ["opened", "synchronize", "reopened", "edited"],
@@ -77,9 +77,7 @@ it("refreshes title validation on edits without checking out PR code or cancelli
     types: ["submitted", "dismissed"],
   });
   expect(title.permissions).toEqual({ "pull-requests": "read" });
-  expect(title.concurrency?.group).not.toBe(
-    (await workflow("ci.yml")).concurrency?.group,
-  );
+  expect(title.concurrency).toBeUndefined();
   const jobs = Object.values(title.jobs);
   expect(jobs).toHaveLength(1);
   expect(jobs[0]?.name).toBe("Conventional PR title");
@@ -234,7 +232,7 @@ it("checks new comments against the tested merge parent before restoring the sta
     if: "github.event_name == 'pull_request'",
     env: { PR_HEAD: "${{ github.event.pull_request.head.sha }}" },
     run: expect.stringContaining(
-      'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\nnpm run lint:comments -- --staged HEAD^1',
+      'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\nnode --run lint:comments -- --staged HEAD^1',
     ),
   });
   expect(steps.findIndex((step) => step.id === "static-cache")).toBeGreaterThan(
@@ -251,6 +249,7 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
     if: "github.event_name == 'push' && inputs.source_sha == ''",
     env: { PUSH_BASE: "${{ github.event.before }}" },
   });
+  expect(step?.run).toContain('node --run lint:comments -- --staged "$1"');
   expect(steps.findIndex((item) => item.id === "static-cache")).toBeGreaterThan(
     index,
   );

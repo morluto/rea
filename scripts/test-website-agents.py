@@ -367,6 +367,42 @@ class AgentPublishingChecks(unittest.TestCase):
                 ])
                 self.assertEqual(rendered.select_one("pre code").text, "  x\n")
 
+    def test_table_spans_preserve_columns_without_integer_conversion_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo"><h2>Guide</h2>'
+                            '<table><tr><th colspan=" +2">Group</th><th>Result</th></tr>'
+                            '<tr><td colspan="²">First</td><td>Second</td><td>Done</td></tr></table>'
+                            '</section></main>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            parser = MarkdownIt().enable("table")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                table = BeautifulSoup(parser.render(content), "html.parser")
+                self.assertEqual([cell.text for cell in table.select("th")], ["Group", "", "Result"])
+                self.assertEqual([cell.text for cell in table.select("td")], ["First", "Second", "Done"])
+
+    def test_table_span_limits_preserve_the_last_column_in_both_exports(self):
+        parser = MarkdownIt().enable("table")
+        for span, width in (("9" * 10000, 1001), ("1001", 1001), ("000", 2)):
+            with self.subTest(width=width, digits=len(span)), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                page = site / "guides/demo/index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text('<head></head><main><section class="article-section" id="demo"><h2>Guide</h2>'
+                                f'<table><tr><th colspan="{span}">Group</th><th>Last</th></tr>'
+                                f'<tr><td colspan="{span}">Value</td><td>Done</td></tr></table></section></main>')
+                prepare_markdown(site)
+                payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+                for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                    table = BeautifulSoup(parser.render(content), "html.parser")
+                    for tag, last in (("th", "Last"), ("td", "Done")):
+                        cells = table.select(tag)
+                        self.assertEqual(len(cells), width)
+                        self.assertEqual(cells[-1].text, last)
+
     def test_markdown_tables_keep_pipes_inside_evidence_cells(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

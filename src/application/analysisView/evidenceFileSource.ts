@@ -167,9 +167,10 @@ const readEvidenceFileContents = async (
   if (kind === "analysis-snapshot")
     return err(snapshotWrongEvidenceKind(path, operation, "record-or-bundle"));
   if (kind === "evidence-bundle") {
-    const bundle = authenticateOwnedEvidenceBundleValue(value, path, {
+    const bundle = await authenticateOwnedEvidenceBundleValue(value, path, {
       operation,
       immutable: true,
+      signal,
     });
     return bundle.ok
       ? ok({ kind: "bundle", records: bundle.value.records })

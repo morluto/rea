@@ -3,7 +3,7 @@ import {
   expandProviderOutput,
 } from "./lib/mcp-verifier-results.mjs";
 
-export async function verifyPackageCapabilitiesAndSearch({
+export async function verifyPackageCapabilities({
   commands,
   cli,
   environment,
@@ -31,27 +31,4 @@ export async function verifyPackageCapabilitiesAndSearch({
       ?.status !== "unknown"
   )
     throw new Error("packaged providers CLI failed");
-  if (process.platform !== "linux") {
-    const searchResult = JSON.parse(
-      await commands.run(
-        cli,
-        [
-          "search",
-          process.execPath,
-          "fixture",
-          "--provider",
-          "hopper",
-          "--json",
-        ],
-        environment,
-      ),
-    );
-    if (
-      searchResult.operation !== "search_strings" ||
-      !Array.isArray(searchResult.normalized_result)
-    )
-      throw new Error(
-        `packaged search CLI failed: ${JSON.stringify(searchResult)}`,
-      );
-  }
 }

@@ -1,4 +1,5 @@
-import { readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { readFileSync, readdirSync } from "node:fs";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -20,11 +21,11 @@ export const FIXED_CEILING_CLASSES = new Set([
   "pending",
 ]);
 
-const sourceFiles = async (dir) => {
+const sourceFiles = (dir) => {
   const output = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...(await sourceFiles(path)));
+    if (entry.isDirectory()) output.push(...sourceFiles(path));
     else if (
       entry.name.endsWith(".ts") &&
       !/\.(?:test|spec|fixture)\.ts$/u.test(entry.name)
@@ -160,9 +161,9 @@ export const checkAuthoredOnlyBaseline = async (path, counts, shrink) => {
 const main = async () => {
   const declarations = new Map();
   const authored = new Map();
-  for (const file of await sourceFiles(join(root, "src"))) {
+  for (const file of sourceFiles(join(root, "src"))) {
     const path = relative(root, file).split(sep).join("/");
-    const content = await readFile(file, "utf8");
+    const content = readFileSync(file, "utf8");
     const { declarations: found, authoredOnlyRefusals: count } =
       fixedCeilingFacts(content, path);
     if (found.size > 0) declarations.set(path, found);

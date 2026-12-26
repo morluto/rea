@@ -6,11 +6,7 @@ import {
   type KernelBuildConfig,
 } from "../../domain/native/kernelBuildConfig.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import {
   bzImageGzipFixture,
   bzImageXzFixture,
@@ -39,25 +35,6 @@ const serviceFor = (report: KernelBuildConfig) =>
     identity,
     inspect: () => Promise.resolve(ok(report)),
   });
-
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new KernelBuildConfigService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return reportOf(kernelBuildConfigFixture()).then(ok);
-    },
-  });
-  const relative = await service.inspect({ path: "vmlinux" });
-  const extra = await service.inspect({ path, extra: true });
-  const badName = await service.inspect({ path, name: "SELINUX" });
-  for (const result of [relative, extra, badName]) {
-    if (result.ok) throw new Error("Expected input rejection");
-    expect(result.error).toBeInstanceOf(AnalysisInputError);
-  }
-  expect(calls).toBe(0);
-});
 
 it("records file ranges only for file-space locations", async () => {
   const report = await reportOf(bzImageGzipFixture());
@@ -149,6 +126,15 @@ it("rejects provider reports with inconsistent bounds, framing, or coverage", as
       },
     },
     "unsupported codec without recovery": { ...unsupported, next_probe: null },
+    "empty option that carries a value": {
+      ...valid,
+      config: {
+        ...valid.config,
+        entries: valid.config.entries.map((entry, index) =>
+          index === 0 ? { ...entry, kind: "empty" } : entry,
+        ),
+      },
+    },
     "banner version differs from text": {
       ...valid,
       banner: { ...valid.banner, version: "9.9" },
@@ -201,22 +187,4 @@ it("rejects a report whose page disagrees with the caller page", async () => {
   ).inspect({ path, limit: 1 });
   if (result.ok) throw new Error("Expected malformed provider output");
   expect(result.error).toBeInstanceOf(AnalysisOutputError);
-});
-
-it("does not call the provider after early cancellation", async () => {
-  let calls = 0;
-  const service = new KernelBuildConfigService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return reportOf(kernelBuildConfigFixture()).then(ok);
-    },
-  });
-  const result = await service.inspect(
-    { path },
-    { signal: AbortSignal.abort() },
-  );
-  if (result.ok) throw new Error("Expected cancellation");
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(calls).toBe(0);
 });

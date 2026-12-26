@@ -423,6 +423,54 @@ describe("list answer coverage and bounds", () => {
 });
 
 describe("state-backed request provenance", () => {
+  it.each([
+    ["?count=1", { count: "1" }],
+    ["?count=1&_start=0&_end=2", { count: "1", _start: "0", _end: "2" }],
+    ["?_start=0&_end=1&limit=2", { _start: "0", _end: "1", limit: "2" }],
+  ] as const)("serves edits within the observed width of %s", (query, args) => {
+    const first = { id: 1, title: "First" };
+    const second = { id: 2, title: "Second" };
+    const edited = { ...second, title: "New edition" };
+    const books = servingFrom([
+      ["GET", `/api/books${query}`, [first, second]],
+      ["GET", "/api/books/1", first],
+      ["GET", "/api/books/2", second],
+    ]);
+    load(books, (entities) =>
+      entities.map((entity) =>
+        entity.id === "2" ? { ...entity, fields: edited } : entity,
+      ),
+    );
+    expect(answer(books, "get_books", args)).toMatchObject({
+      body: [first, edited],
+      state: { source: "state", membership: "all", listed: 2 },
+    });
+  });
+
+  it("keeps a compatible limit when another alias contradicts the same recording", () => {
+    const first = { id: 1, title: "First" };
+    const second = { id: 2, title: "Second" };
+    const args = { count: "1", limit: "2" };
+    const books = servingFrom([
+      ["GET", "/api/books?count=1&limit=2", [first, second]],
+      ["GET", "/api/books/1", first],
+      ["GET", "/api/books/2", second],
+    ]);
+    load(books, (entities) => [
+      ...entities,
+      {
+        type: "/api/books",
+        collection: "/api/books",
+        id: "3",
+        fields: { id: 3, title: "Third" },
+      },
+    ]);
+    expect(answer(books, "get_books", args)).toMatchObject({
+      body: [first, second],
+      state: { source: "recording", reason: "page-exceeded" },
+    });
+  });
+
   it("keeps the item envelope while reporting indistinguishable query orders", () => {
     const books = servingFrom([
       ["GET", "/api/books/1?locale=en&format=json", { id: 1, title: "Book" }],

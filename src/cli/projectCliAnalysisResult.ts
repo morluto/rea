@@ -1,3 +1,5 @@
+import type { DirectAnalysisResult } from "../application/DirectAnalysisCleanup.js";
+import { directAnalysisOutcome } from "./directAnalysisFailure.js";
 import type { z } from "zod";
 
 import { recordedControlSchemas } from "../domain/analysisSettingDefinitions.js";
@@ -16,7 +18,6 @@ import {
   type InputSchemaRemediationSpelling,
 } from "../domain/analysisErrorPresentation.js";
 import type { AnalysisRefusalSpelling } from "../domain/analysisRefusalSpelling.js";
-import type { Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
 import {
   cliCommandForOperation,
@@ -50,8 +51,8 @@ const projectedCommand = (
   );
 
 export const projectCliAnalysisResult = <Value>(
-  result: Result<Value, JsonValue>,
-): Value | JsonValue => (result.ok ? result.value : result.error);
+  result: DirectAnalysisResult<Value>,
+): Value | JsonValue => directAnalysisOutcome(result).value;
 
 const orderedOperations = (
   operations: readonly CliCommandOperation[],

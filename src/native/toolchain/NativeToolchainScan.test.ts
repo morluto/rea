@@ -122,3 +122,33 @@ it("asks for a larger limit only while the control can still be raised", () => {
   expect(atMaximum).not.toContain("Retry");
   expect(atMaximum).toContain("cannot finish the search");
 });
+
+it.each([
+  ["hs_init", ["haskell.hs_init"]],
+  ["GHCRTSX", []],
+] as const)(
+  "rejects a short read before classifying the final run in %s",
+  async (text, expected) => {
+    const bytes = Buffer.from(`\0${text}`, "latin1");
+    const source = bufferByteSource(bytes, 0);
+    const scan = (available: number) =>
+      scanToolchainMarkers(
+        {
+          ...source,
+          readRange: (offset, length) =>
+            source.readRange(offset, Math.min(length, available)),
+        },
+        container([]),
+        bytes.length,
+        65_536,
+        0,
+        async () => {},
+      );
+    const full = await scan(bytes.length);
+    expect(full.markers.map((marker) => marker.id)).toEqual(expected);
+    await expect(scan(bytes.length - 1)).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);

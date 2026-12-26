@@ -1,4 +1,9 @@
 import {
+  DELPHI_MAP_OPERATION,
+  delphiMapSchema,
+  inspectDelphiMapInputSchema,
+} from "../../domain/native/delphiMap.js";
+import {
   inspectUniffiLibraryInputSchema,
   uniffiLibrarySchema,
 } from "../../domain/native/uniffiLibrary.js";
@@ -37,11 +42,6 @@ import {
   inspectBinaryHardeningInputSchema,
 } from "../../domain/native/binaryHardening.js";
 import {
-  autoitAutohotkeySchema,
-  inspectAutoitAutohotkeyInputSchema,
-} from "../../domain/native/autoitAutohotkey.js";
-import { autoitAutohotkeySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/autoitAutohotkeySummarySchema.js";
-import {
   identifyNativeToolchainInputSchema,
   nativeToolchainSchema,
 } from "../../domain/native/nativeToolchain.js";
@@ -75,15 +75,28 @@ import {
   evidenceEffects,
   toolEffects,
 } from "../toolEffects.js";
+import {
+  inspectProvisioningProfileInputSchema,
+  provisioningProfileReportSchema,
+} from "../../domain/apple/provisioningProfile.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import {
   inspectPeResourcesInputSchema,
   peResourcesSchema,
 } from "../../domain/native/peResources.js";
 import {
+  inspectWindowsMinidumpInputSchema,
+  windowsMinidumpSchema,
+} from "../../domain/native/windowsMinidump.js";
+import {
   inspectPeCertificatesInputSchema,
   peCertificatesSchema,
 } from "../../domain/native/peCertificates.js";
+import {
+  autoitAutohotkeySchema,
+  inspectAutoitAutohotkeyInputSchema,
+} from "../../domain/native/autoitAutohotkey.js";
+import { autoitAutohotkeySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/autoitAutohotkeySummarySchema.js";
 import {
   inspectPeImportsInputSchema,
   peImportsSchema,
@@ -287,6 +300,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: DELPHI_MAP_OPERATION,
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata(DELPHI_MAP_OPERATION, evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Inspect recorded public symbols, source lines, or detailed segments in one explicit local UTF-8 RAD Studio-style MAP. Select collection publics (default), lines, or segments. Filter by exact hexadecimal segment:offset with address, or by exact case-sensitive symbol in publics. Public pages retain aliases and provenance from both tables. Segment rows retain the recorded start, hexadecimal length, class, name, group, module and attributes. Malformed rows give partial coverage. If the selected table is absent, page.table_present is false. Executable association and address conversion require separate evidence.",
+    inputSchema: inspectDelphiMapInputSchema,
+    outputSchema: evidenceResultOf(delphiMapSchema),
+    examples: [
+      {
+        title: "Look up publics at a recorded MAP address",
+        input: { path: "/artifacts/program.map", address: "0001:00001000" },
+      },
+    ],
+  },
+  {
     name: "identify_native_toolchain",
     availability: "standalone",
     cli: true,
@@ -402,6 +432,30 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
         input: {
           path: "/artifacts/app.ips",
           join_path: "/artifacts/App.app/Contents/MacOS/App",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_provisioning_profile",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_provisioning_profile", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Decode an Apple provisioning profile (.mobileprovision, .provisionprofile) on any OS: signer, expiry, devices, developer certificates, entitlement allowlist, likely distribution, and whether its property list matches DER-Encoded-Profile. Select an app bundle directory or IPA to also compare the entitlements in the executable's signature with the allowlist; a bundle without a profile returns profile null. For an IPA with extensions, bundle_path selects another bundle. Certificates and signatures are reported, not verified. No target execution or Xcode required.",
+    inputSchema: inspectProvisioningProfileInputSchema,
+    outputSchema: evidenceResultOf(provisioningProfileReportSchema),
+    examples: [
+      {
+        title: "Compare an app's entitlements with its profile",
+        input: { path: "/artifacts/App.app" },
+      },
+      {
+        title: "Decode an extension's profile in an IPA",
+        input: {
+          path: "/artifacts/App.ipa",
+          bundle_path: "Payload/App.app/PlugIns/Widget.appex",
         },
       },
     ],
@@ -540,6 +594,28 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: "inspect_autoit_autohotkey",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_autoit_autohotkey", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Identify whether a local PE executable was compiled by AutoHotkey (Ahk2Exe) or AutoIt (Aut2Exe), or whether a file is an AutoIt .a3x script, without executing it. AutoHotkey scripts are stored as plain text: each RT_RCDATA script resource (>AUTOHOTKEY SCRIPT<, or ID 1 starting with Ahk2Exe's ; <COMPILER: vX> line) is returned with its file range, SHA-256, compiler version and complete UTF-8 text. AutoIt is identified from the AU3 container in the RT_RCDATA SCRIPT resource, at the overlay start or at the .a3x file start, with its offset, size and EA05/EA06 subtype; the encrypted AutoIt script is not decrypted or decompiled. Both kinds of payload, or none, are unknown; UPX or MPRESS sections mark a packed image whose resources must be unpacked first. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary without script text; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectAutoitAutohotkeyInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      autoitAutohotkeySchema,
+      autoitAutohotkeySummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Read the script of a compiled AutoHotkey executable",
+        input: { path: "/artifacts/tool.exe" },
+      },
+    ],
+  },
+  {
     name: "inspect_pe_imports",
     availability: "standalone",
     cli: true,
@@ -623,24 +699,19 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
-    name: "inspect_autoit_autohotkey",
+    name: "inspect_windows_minidump",
     availability: "standalone",
     cli: true,
-    ...toolContractMetadata("inspect_autoit_autohotkey", evidenceEffects),
+    ...toolContractMetadata("inspect_windows_minidump", evidenceEffects),
     kind: "native-provider",
     description:
-      "Identify whether a local PE executable was compiled by AutoHotkey (Ahk2Exe) or AutoIt (Aut2Exe), or whether a file is an AutoIt .a3x script, without executing it. AutoHotkey scripts are stored as plain text: each RT_RCDATA script resource (>AUTOHOTKEY SCRIPT<, or ID 1 starting with Ahk2Exe's ; <COMPILER: vX> line) is returned with its file range, SHA-256, compiler version and complete UTF-8 text. AutoIt is identified from the AU3 container in the RT_RCDATA SCRIPT resource, at the overlay start or at the .a3x file start, with its offset, size and EA05/EA06 subtype; the encrypted AutoIt script is not decrypted or decompiled. Both kinds of payload, or none, are unknown; UPX or MPRESS sections mark a packed image whose resources must be unpacked first. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary without script text; inspect_analysis_view kind evidence-json pages the complete record.",
-    inputSchema: inspectAutoitAutohotkeyInputSchema.extend({
-      detail: analysisDetailSchema,
-    }),
-    outputSchema: analysisDetailOutputSchemaOf(
-      autoitAutohotkeySchema,
-      autoitAutohotkeySummaryViewResultSchema,
-    ),
+      "Inspect one supplied Windows minidump (MDMP) file without launching, attaching to or controlling any process and without symbol or module download. Returns original header and stream-directory identity with validated RVA/size ranges, SystemInfo, recorded threads with AMD64 integer register contexts, exception code/address/parameters, recorded module descriptors/names and present MemoryList/Memory64List ranges inline with SHA-256 Evidence. Historical thread IDs and module paths are recorded metadata, not current process or file identity; undescribed memory and uninterpreted streams remain unknown. Truncated, overlapping, duplicate or incomplete streams and exhausted budgets return no partial success. Portable on supported Node hosts; no debugger or Windows SDK required.",
+    inputSchema: inspectWindowsMinidumpInputSchema,
+    outputSchema: evidenceResultOf(windowsMinidumpSchema),
     examples: [
       {
-        title: "Read the script of a compiled AutoHotkey executable",
-        input: { path: "/artifacts/tool.exe" },
+        title: "Inspect recorded minidump threads, exception and modules",
+        input: { path: "/artifacts/crash.dmp" },
       },
     ],
   },
@@ -767,7 +838,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), 128-byte aligned ARM M-profile vector-table load-base candidates, instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins, and ELF dynamic tables left in headerless images (such as objcopy -O binary output from a PIE link) with the load base, dynamic symbols, and relocations they imply. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
+      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), ARM M-profile vector tables with a load base checked against the program's own function pointers, instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins, and ELF dynamic tables left in headerless images (such as objcopy -O binary output from a PIE link) with the load base, dynamic symbols, and relocations they imply. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
     inputSchema: inspectFirmwareArchitectureCandidatesInputSchema,
     outputSchema: evidenceResultOf(firmwareArchitectureCandidatesSchema),
     examples: [

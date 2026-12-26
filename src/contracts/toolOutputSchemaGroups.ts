@@ -50,7 +50,12 @@ import {
 } from "../domain/investigationLifecycle.js";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import { byteSearchResultSchema } from "../domain/native/bytePattern.js";
+import { byteSignatureResultSchema } from "../domain/native/byteSignature.js";
 import { instructionSearchResultSchema } from "../domain/native/nativeInstructionSearch.js";
+import {
+  compactEvidenceBundleSummarySchema,
+  compactEvidenceLinkInspectionSchema,
+} from "../domain/compactEvidencePage.js";
 import {
   evidenceBundleSummarySchema,
   evidenceLinkInspectionSchema,
@@ -171,6 +176,7 @@ const inventoryOutput = <
 export const officialOutputSchemas = {
   search_bytes: evidenceResultOf(byteSearchResultSchema),
   search_instructions: evidenceResultOf(instructionSearchResultSchema),
+  derive_byte_signature: evidenceResultOf(byteSignatureResultSchema),
   annotate_native_function: evidenceResultOf(nativeFunctionAnnotationsSchema),
   inspect_native_load_image: analysisDetailOutputSchemaOf(
     nativeLoadImageSchema,
@@ -547,6 +553,8 @@ export const sessionOutputSchemas = {
       evidenceBundleSummarySchema,
       evidenceRecordSelectionSchema,
       evidenceLinkInspectionSchema,
+      compactEvidenceBundleSummarySchema,
+      compactEvidenceLinkInspectionSchema,
     ]),
   ),
   get_navigation_context: lifecycleResultOf(

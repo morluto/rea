@@ -12,11 +12,20 @@ import { ok } from "../result.js";
 import {
   byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
+  selectByteBoundedViewRowsSteps,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
-import { createReportProjector } from "./analysisViewParent.js";
+import {
+  createReportArrayReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import { byteBoundedItemsPage } from "./analysisViewCoverage.js";
-import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 import {
   compileInventoryPathGlob,
   inventoryPathGlobSchema,
@@ -30,6 +39,7 @@ type Extracted = ArtifactExtractionResult["artifacts"][number];
 
 const SUMMARY_SAMPLE = 16;
 const SUMMARY_SAMPLE_BYTES = 4096;
+const EXTRACTION_ROWS_PER_CHECKPOINT = 512;
 
 const count = z.int().nonnegative();
 
@@ -169,25 +179,29 @@ const artifactMatcher = (
     (globs === undefined || globs.some((glob) => glob(row.relative_path)));
 };
 
-const collectionPage = (
+function* collectionPage(
   extraction: ArtifactExtractionResult,
   view: ExtractionView,
   owner: ByteBoundedPageOwner,
-) => {
+) {
   if (view.collection === "artifacts") {
     const fields = filterSet(view.fields);
-    return selectByteBoundedViewRows(
+    const matches = artifactMatcher(view);
+    const page = yield* selectByteBoundedViewRowsSteps(
       extraction.artifacts,
       view,
       {
-        matches: artifactMatcher(view),
+        matches,
         project: (row, index): z.output<typeof extractedArtifactRowSchema> => ({
           index,
           ...(fields === undefined ? row : pickFields(row, fields)),
         }),
       },
       owner,
+      EXTRACTION_ROWS_PER_CHECKPOINT,
     );
+    if (matches !== undefined) yield;
+    return page;
   }
   const rows =
     view.collection === "residual_paths"
@@ -199,42 +213,71 @@ const collectionPage = (
     { matches: undefined, project: (row: (typeof rows)[number]) => row },
     owner,
   );
-};
+}
 
-export const projectArtifactExtractionView = createReportProjector(
-  artifactExtractionResultSchema,
-  ["summary", "artifact-extraction"],
-  "Select an artifact-extraction or summary view.",
-  (parent, admitted: SummaryAnalysisView | ExtractionView, extraction) => {
-    const artifactContext = subjectContext(
-      parent,
-      EXTRACT_ARTIFACT_OPERATION,
-      "Artifact extraction views require the recorded artifact subject identity.",
+const readExtraction = createReportArrayReader<
+  "artifacts",
+  ArtifactExtractionResult
+>({
+  schema: artifactExtractionResultSchema,
+  header: artifactExtractionResultSchema.extend({ artifacts: z.unknown() }),
+  field: "artifacts",
+  row: resultShape.artifacts.element,
+});
+
+export function* projectArtifactExtractionViewSteps(
+  parent: AnalysisViewParent,
+  admitted: AdmittedView,
+) {
+  const view = ownedView<SummaryAnalysisView | ExtractionView>(
+    admitted,
+    "summary",
+    "artifact-extraction",
+  );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Select an artifact-extraction or summary view.",
+      "kind",
     );
-    if (!artifactContext.ok) return artifactContext;
-    const shared = {
-      ...artifactContext.value,
-      unknowns: [
-        "Written files reflect the extraction when it ran; later changes under output_root are not observed.",
-      ],
-    };
-    if (admitted.kind === "summary")
-      return completeSummaryView(shared, admitted, summarize(extraction));
-    const view = admitted;
-    const context = {
-      ...shared,
-      kind: "artifact-extraction" as const,
-      view,
-      output_root: extraction.output_root,
-    };
-    const owner = byteBoundedItemsPageOwner(
-      parent.evidenceId,
-      view.collection,
-      context,
-    );
-    const page = collectionPage(extraction, view, owner);
-    if (!page.ok) return page;
-    return ok(byteBoundedItemsPage(context, page.value));
-  },
-  "kind",
-);
+  const parsed = yield* readExtraction(parent);
+  if (!parsed.ok) return parsed;
+  const extraction = parsed.value;
+  const artifactContext = subjectContext(
+    parent,
+    EXTRACT_ARTIFACT_OPERATION,
+    "Artifact extraction views require the recorded artifact subject identity.",
+  );
+  if (!artifactContext.ok) return artifactContext;
+  const shared = {
+    ...artifactContext.value,
+    unknowns: [
+      "Written files reflect the extraction when it ran; later changes under output_root are not observed.",
+    ],
+  };
+  if (view.kind === "summary")
+    return completeSummaryView(shared, view, summarize(extraction));
+  const context = {
+    ...shared,
+    kind: "artifact-extraction" as const,
+    view,
+    output_root: extraction.output_root,
+  };
+  const owner = byteBoundedItemsPageOwner(
+    parent.evidenceId,
+    view.collection,
+    context,
+  );
+  const page = yield* collectionPage(extraction, view, owner);
+  if (!page.ok) return page;
+  return ok(byteBoundedItemsPage(context, page.value));
+}
+
+export const projectArtifactExtractionView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const steps = projectArtifactExtractionViewSteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};

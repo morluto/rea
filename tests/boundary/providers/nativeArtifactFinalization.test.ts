@@ -6,6 +6,7 @@ import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { inspectPeResourcesInputSchema } from "../../../src/domain/native/peResources.js";
 import { inspectPeCertificatesInputSchema } from "../../../src/domain/native/peCertificates.js";
+import { inspectAutoitAutohotkeyInputSchema } from "../../../src/domain/native/autoitAutohotkey.js";
 import { inspectPeImportsInputSchema } from "../../../src/domain/native/peImports.js";
 import { inspectElfNotesInputSchema } from "../../../src/domain/native/elfNotes.js";
 import { inspectKernelBuildConfigInputSchema } from "../../../src/domain/native/kernelBuildConfig.js";
@@ -16,11 +17,10 @@ import { inspectElfDependenciesInputSchema } from "../../../src/domain/native/el
 import { inspectNativeExportsInputSchema } from "../../../src/domain/native/nativeExports.js";
 import { inspectAppleIpsInputSchema } from "../../../src/domain/native/appleIps.js";
 import { inspectWindowsShortcutInputSchema } from "../../../src/domain/native/windowsShortcut.js";
-import { inspectAutoitAutohotkeyInputSchema } from "../../../src/domain/native/autoitAutohotkey.js";
-import { AutoitAutohotkeyProvider } from "../../../src/native/compiledScript/AutoitAutohotkeyProvider.js";
 import { inspectApkSignatureInputSchema } from "../../../src/domain/apkSignature/apkSignatureQuery.js";
 import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.js";
 import { PeCertificatesProvider } from "../../../src/native/pe/PeCertificatesProvider.js";
+import { AutoitAutohotkeyProvider } from "../../../src/native/compiledScript/AutoitAutohotkeyProvider.js";
 import { PeImportsProvider } from "../../../src/native/pe/PeImportsProvider.js";
 import { elfNoteFixture } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { ElfNotesProvider } from "../../../src/native/elf/ElfNotesProvider.js";
@@ -65,10 +65,6 @@ const cases = [
     ),
   },
   {
-    name: "PE imports",
-    make: inspectionFactory(PeImportsProvider, inspectPeImportsInputSchema),
-  },
-  {
     name: "AutoIt and AutoHotkey",
     fixture: () =>
       peResourceFixture(false, [
@@ -91,6 +87,10 @@ const cases = [
       AutoitAutohotkeyProvider,
       inspectAutoitAutohotkeyInputSchema,
     ),
+  },
+  {
+    name: "PE imports",
+    make: inspectionFactory(PeImportsProvider, inspectPeImportsInputSchema),
   },
   {
     name: "ELF notes",
