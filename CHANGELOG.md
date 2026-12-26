@@ -99,6 +99,8 @@
 - Keep cold tools hidden when an MCP client cancels `discover_tools` before loading starts. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep cold tools hidden when an MCP client cancels `discover_tools` while its reply is being encoded. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Report an incomplete read of PE or ELF export data as a file read failure and retain the original file identity. [#24776](https://github.com/morluto/rea/pull/24776). Thanks @xu91102.
+
 - Report incomplete reads of ELF debug sections as read failures so a short read cannot supply a partial alternate build ID or make a valid debug link look malformed.
 
 - Defer analysis startup while an MCP client discovers tools over stdio with both a family selection and on-demand loading. [#13275](https://github.com/morluto/rea/issues/13275).

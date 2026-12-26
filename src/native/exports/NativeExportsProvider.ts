@@ -4,13 +4,12 @@ import {
   artifactFileCeilingConstraint,
   artifactReadBudgetConstraint,
   closeArtifactScope,
-  readAdmittedRange,
+  admittedByteSource,
   withStableArtifactHandle,
   assertArtifactReadActive,
   yieldArtifactRead,
   ArtifactResourceScope,
   type StableArtifactFileSystem,
-  type StableArtifactHandle,
 } from "../../resources/index.js";
 import type { NativeExportsPort } from "../../ports/binaryDiagnostics/NativeExportsPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -83,22 +82,9 @@ export class NativeExportsProvider implements NativeExportsPort {
               snapshot = identity;
             },
           },
-          (handle) => {
-            const coveredHandle: StableArtifactHandle = {
-              ...handle,
-              readRange: (offset, length) =>
-                Number.isSafeInteger(offset) &&
-                Number.isSafeInteger(length) &&
-                offset >= 0 &&
-                length >= 0 &&
-                offset + length <= handle.prefix.length
-                  ? Promise.resolve(
-                      handle.prefix.subarray(offset, offset + length),
-                    )
-                  : readAdmittedRange("Native exports", handle, offset, length),
-            };
-            return parseNativeExportsFromHandle(
-              coveredHandle,
+          (handle) =>
+            parseNativeExportsFromHandle(
+              admittedByteSource("Native exports", handle),
               { path: input.path, sha256: handle.sha256, bytes: handle.size },
               () => yieldArtifactRead(signal),
               {
@@ -107,8 +93,7 @@ export class NativeExportsProvider implements NativeExportsPort {
                 structureBytes:
                   input.max_structure_bytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES,
               },
-            );
-          },
+            ),
         );
         assertArtifactReadActive(signal);
         return ok(report);
