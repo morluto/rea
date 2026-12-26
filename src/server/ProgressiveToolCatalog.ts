@@ -38,7 +38,7 @@ interface CatalogHost {
   readonly maximumInputElements: number;
   readonly batchChanges: (change: () => void) => void;
   readonly delivery: () => ToolResultDelivery;
-  readonly disabledReason: McpToolLookup["disabledReason"];
+  readonly lookupFailure: McpToolLookup["lookupFailure"];
 }
 
 type CatalogListing = {
@@ -160,7 +160,7 @@ export class ProgressiveToolCatalog {
       names.add(name);
       if (this.inventory.has(name)) continue;
 
-      const reason = this.host.disabledReason(name);
+      const reason = this.host.lookupFailure(name);
       if (reason?.kind === "excluded") excluded.set(reason.family, reason);
       else unknown = true;
       issues.push({

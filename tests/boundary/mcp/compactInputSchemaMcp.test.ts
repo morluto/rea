@@ -491,7 +491,25 @@ it("keeps root detail guidance so callers can choose bounded summaries", async (
   expect(Object.keys(expected)).toEqual(
     expect.arrayContaining(["inspect_artifact", "inspect_macho"]),
   );
-  expect(detailGuidance(compactTools)).toEqual(expected);
+  const served = detailGuidance(compactTools);
+  expect(served).toEqual(expected);
+  const recovery = "details.reported_limits.agent_budget.next";
+  for (const name of [
+    "inspect_python_wheel",
+    "inspect_nuget_nupkg",
+    "inspect_baml",
+  ]) {
+    const description = compactTools.find(
+      (tool) => tool.name === name,
+    )?.description;
+    expect(description, name).toContain("evidence-json");
+    expect(description, name).not.toContain(recovery);
+    expect(served[name], name).toContain(recovery);
+    expect(served[name], name).toContain("inspect_analysis_view");
+    expect(served[name], name).toContain(
+      "normalized_result.parent_evidence_id",
+    );
+  }
 });
 
 it.each([

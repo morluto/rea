@@ -204,6 +204,8 @@ it("projects options only for admitted modern dylib command layouts", async () =
   new DataView(nearMarker.buffer).setUint32(12, marker + 1, true);
   const image = machoImage({
     commands: [
+      dylibUseCommand(LC.LOAD_DYLIB, "marked", 0x0a),
+      dylibUseCommand(LC.LOAD_WEAK_DYLIB, "marked", 0x05),
       dylibUseCommand(LC.REEXPORT_DYLIB, "marked", 0x0a),
       dylibUseCommand(LC.LOAD_UPWARD_DYLIB, "marked", 0x05),
       early,
@@ -215,7 +217,7 @@ it("projects options only for admitted modern dylib command layouts", async () =
     readerOf(image),
     image.length,
     128,
-    5,
+    7,
   );
   expect(
     projectMachoBinary(binary).commands.map(({ kind, fields }) => [
@@ -225,8 +227,10 @@ it("projects options only for admitted modern dylib command layouts", async () =
       fields["time stamp"],
     ]),
   ).toEqual([
-    ["LC_REEXPORT_DYLIB", "marked (offset 28)", 0x0a, undefined],
-    ["LC_LOAD_UPWARD_DYLIB", "marked (offset 28)", 0x05, undefined],
+    ["LC_LOAD_DYLIB", "marked (offset 28)", 0x0a, undefined],
+    ["LC_LOAD_WEAK_DYLIB", "marked (offset 28)", 0x05, undefined],
+    ["LC_REEXPORT_DYLIB", "marked (offset 28)", undefined, marker],
+    ["LC_LOAD_UPWARD_DYLIB", "marked (offset 28)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 24)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 32)", undefined, marker],
     ["LC_LOAD_DYLIB", "classic (offset 28)", undefined, marker + 1],

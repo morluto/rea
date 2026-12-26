@@ -135,7 +135,13 @@ describe("Turbo snapshot retention", () => {
     "knip-meta-v1-Linux-",
     "knip-meta-v2-Linux-X64-",
     "knip-meta-v2-Linux-ARM64-",
-  ])("keeps two generations of deep and Knip snapshots for %s", (knip) => {
+  ])("rejects retired Knip cache prefixes such as %s", (prefix) => {
+    expect(() => selectPrefixDeletions([], { prefix })).toThrow(
+      /one Turbo family/u,
+    );
+  });
+
+  it("keeps two generations of deep snapshots", () => {
     const deep = "rea-static-deep-v1-Linux-X64-";
     expect(
       selectPrefixDeletions(
@@ -147,16 +153,6 @@ describe("Turbo snapshot retention", () => {
         { prefix: deep, keepKey: `${deep}new` },
       ).map((entry) => entry.id),
     ).toEqual([1]);
-    expect(
-      selectPrefixDeletions(
-        [
-          cache(4, `${knip}old`, "2026-10-20T01:00:00Z"),
-          cache(5, `${knip}mid`, "2026-10-20T02:00:00Z"),
-          cache(6, `${knip}new`, "2026-10-20T03:00:00Z"),
-        ],
-        { prefix: knip, keepKey: `${knip}new` },
-      ).map((entry) => entry.id),
-    ).toEqual([4]);
   });
 
   it("retains the newest portable and Windows build snapshots without a caller keep key", () => {

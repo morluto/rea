@@ -1,5 +1,7 @@
 import { appendFile, lstat } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { collectEntries } from "../../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { withOwnedRegularFile } from "../../filesystem/OwnedRegularFile.js";
@@ -137,13 +139,9 @@ it("preserves backslashes when a standalone archive has no recognized carrier", 
     "app",
     bytes,
   );
-  const reader = new PyInstallerArtifactReader(path);
-  try {
-    const entries = await collectEntries(reader);
-    expect(entries.map((entry) => entry.path)).toEqual([sourceName]);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new PyInstallerArtifactReader(path));
+  const entries = await collectEntries(reader);
+  expect(entries.map((entry) => entry.path)).toEqual([sourceName]);
 });
 
 it("inventories members using the cookie discovered by root classification", async () => {
@@ -270,16 +268,12 @@ it("retains rejected magic candidates without classifying their native carrier a
     await expect(resumed.pyInstaller()).resolves.toBeUndefined();
     expect(resumed.completedFacts().pyInstaller).toBe(observed);
   });
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const result = await inventoryArtifact(path, {
-      environment: {},
-      resourceScope,
-    });
-    expect(result.manifest.root_format).toBe("elf");
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const result = await inventoryArtifact(path, {
+    environment: {},
+    resourceScope,
+  });
+  expect(result.manifest.root_format).toBe("elf");
 });
 
 it("continues past an invalid trailing magic copy to inventory the valid cookie", async () => {
@@ -288,23 +282,19 @@ it("continues past an invalid trailing magic copy to inventory the valid cookie"
     "app",
     Buffer.concat([fixture(), CARCHIVE_COOKIE_MAGIC, Buffer.alloc(88)]),
   );
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const result = await inventoryArtifact(path, {
-      environment: {},
-      resourceScope,
-    });
-    expect(result.manifest.root_format).toBe("pyinstaller");
-    expect(result.coverage.status).toBe("unknown");
-    expect(result.occurrences).toContainEqual(
-      expect.objectContaining({
-        logical_path: "payload",
-        hash_status: "verified",
-      }),
-    );
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const result = await inventoryArtifact(path, {
+    environment: {},
+    resourceScope,
+  });
+  expect(result.manifest.root_format).toBe("pyinstaller");
+  expect(result.coverage.status).toBe("unknown");
+  expect(result.occurrences).toContainEqual(
+    expect.objectContaining({
+      logical_path: "payload",
+      hash_status: "verified",
+    }),
+  );
 });
 
 it("does not cache an incomplete tail read as an absent cookie and can retry", async () => {

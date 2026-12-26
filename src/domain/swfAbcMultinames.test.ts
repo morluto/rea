@@ -157,6 +157,7 @@ it.each([
 it.each([
   { op: 0x66, methodName: "getproperty" },
   { op: 0x59, methodName: "getdescendants" },
+  { op: 0x6a, methodName: "deleteproperty" },
 ])(
   "retains the attribute name and pool index for $methodName",
   ({ op, methodName }) => {
@@ -202,6 +203,8 @@ it.each([
 it.each([
   [0xd1, 0x59, 1, 0x48],
   [0xd1, 0x66, 1, 0x48],
+  [0xd1, 0x6a, 1, 0x48],
+  [0xd1, 0x26, 0x61, 1, 0x47],
 ])(
   "keeps wildcard attributes and null namespace sets unresolved %#",
   (...code) => {
@@ -213,11 +216,23 @@ it.each([
     ]) {
       expect(method(code, { ...options, kind: 14 }).reconstruction).toEqual({
         status: "unsupported",
-        offset: 1,
+        offset: code.length - 3,
       });
     }
   },
 );
+
+it("writes the selected attribute without losing its namespace set", () => {
+  const options = { ...lookup, kind: 14 };
+  expect(method([0xd1, 0x26, 0x61, 1, 0x47], options).reconstruction).toEqual({
+    status: "inferred",
+    source: 'AVM2.setproperty(arg1, AVM2.attribute(1, "draw"), true);',
+  });
+  expect(method([0xd1, 0x61, 1, 0x47], options).reconstruction).toEqual({
+    status: "malformed",
+    offset: 1,
+  });
+});
 
 it("leaves attribute values on the stack for the next operation", () => {
   expect(

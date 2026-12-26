@@ -5,6 +5,8 @@ import { Readable } from "node:stream";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   materializeArtifactInventory,
   scanCanonicalArtifactInventory,
@@ -26,19 +28,17 @@ import { NDS_MAX_DIRECTORY_DEPTH } from "../domain/ndsRom.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 
 const read = async (bytes: Buffer) => {
-  const reader = new NdsRomArtifactReader(
-    await createTestTempFile("rea-nds-boundary-", "game.nds", bytes),
+  const reader = closedAfterTest(
+    new NdsRomArtifactReader(
+      await createTestTempFile("rea-nds-boundary-", "game.nds", bytes),
+    ),
   );
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    return {
-      entries,
-      coverage: coverage[0],
-      metadata: reader.formatMetadata(),
-    };
-  } finally {
-    await reader.close();
-  }
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  return {
+    entries,
+    coverage: coverage[0],
+    metadata: reader.formatMetadata(),
+  };
 };
 
 describe("Nintendo DS ROM boundaries", () => {

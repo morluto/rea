@@ -8,6 +8,8 @@ import { once } from "node:events";
 import { buffer, text } from "node:stream/consumers";
 import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
@@ -71,20 +73,18 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
       file.writeUInt32BE(18 + tableBytes, row + 5);
       file.writeUInt32BE(0, row + 9);
     }
-    const reader = new WxapkgArtifactReader(await fixture(file));
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "capacity",
-        readerLimit: {
-          parameter: "artifact_limits.wxapkg.directory_bytes",
-          effective_value: 64 * 1024 * 1024,
-          unit: "bytes",
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new WxapkgArtifactReader(await fixture(file)),
+    );
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      readerLimit: {
+        parameter: "artifact_limits.wxapkg.directory_bytes",
+        effective_value: 64 * 1024 * 1024,
+        unit: "bytes",
+      },
+    });
   });
 
   it("charges overlapping readable members, not only their unique range", async () => {
@@ -94,22 +94,20 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
       data: index === 0 ? Buffer.alloc(size, 0x61) : Buffer.alloc(0),
       size,
     }));
-    const reader = new WxapkgArtifactReader(
-      await fixture(buildWxapkg(members, { aliasOffsets: true })),
+    const reader = closedAfterTest(
+      new WxapkgArtifactReader(
+        await fixture(buildWxapkg(members, { aliasOffsets: true })),
+      ),
     );
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "limit",
-        readerLimit: {
-          parameter: "artifact_limits.expanded_bytes",
-          required_value: size * members.length,
-          effective_value: expect.any(Number),
-          can_increase: true,
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        required_value: size * members.length,
+        effective_value: expect.any(Number),
+        can_increase: true,
+      },
+    });
   });
 
   it("types a short later row after an overstated first name consumes its bytes", async () => {
@@ -121,15 +119,13 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
     const dataStart = 18 + bytes.readUInt32BE(5);
     bytes.writeUInt32BE(dataStart, 18 + 4 + 50);
     bytes.writeUInt32BE(1, 18 + 4 + 50 + 4);
-    const reader = new WxapkgArtifactReader(await fixture(bytes));
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "truncated",
-        message: expect.stringContaining("truncated"),
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new WxapkgArtifactReader(await fixture(bytes)),
+    );
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      message: expect.stringContaining("truncated"),
+    });
   });
 });
 
@@ -288,29 +284,25 @@ describe("wxapkg stream capacity and freshness", () => {
     { path: "x", data: "b" },
     { path: "empty.wxss", data: "" },
   ])("bounds repeated I/O operations for $path", async (member) => {
-    const reader = new WxapkgArtifactReader(
-      await fixture(buildWxapkg([member])),
+    const reader = closedAfterTest(
+      new WxapkgArtifactReader(await fixture(buildWxapkg([member]))),
     );
-    try {
-      const [entry] = await collectEntries(reader);
-      await expect(
-        (async () => {
-          for (let index = 0; index < 5000; index++)
-            await buffer(await reader.open(entry!));
-        })(),
-      ).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "capacity",
-        fixedAllowance: {
-          name: "The wxapkg directory-and-chunk I/O work allowance",
-          kind: "parser",
-          limit: 4096,
-          unit: "operations",
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const [entry] = await collectEntries(reader);
+    await expect(
+      (async () => {
+        for (let index = 0; index < 5000; index++)
+          await buffer(await reader.open(entry!));
+      })(),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      fixedAllowance: {
+        name: "The wxapkg directory-and-chunk I/O work allowance",
+        kind: "parser",
+        limit: 4096,
+        unit: "operations",
+      },
+    });
   });
 });
 
@@ -325,8 +317,10 @@ boundedArchiveStreamCases(
 );
 
 it("reclaims idle member capacity when an earlier listener stops abort propagation", async () => {
-  const reader = new WxapkgArtifactReader(
-    await fixture(buildWxapkg([{ path: "x", data: "bytes" }])),
+  const reader = closedAfterTest(
+    new WxapkgArtifactReader(
+      await fixture(buildWxapkg([{ path: "x", data: "bytes" }])),
+    ),
   );
   const controller = new AbortController();
   controller.signal.addEventListener(
@@ -334,31 +328,27 @@ it("reclaims idle member capacity when an earlier listener stops abort propagati
     (event) => event.stopImmediatePropagation(),
     { once: true },
   );
-  try {
-    const [entry] = await collectEntries(reader);
-    const streams = [];
-    for (let i = 0; i < 4; i++)
-      streams.push(await reader.open(entry!, controller.signal));
-    await expect(reader.open(entry!)).rejects.toMatchObject({
-      boundary: "capacity",
+  const [entry] = await collectEntries(reader);
+  const streams = [];
+  for (let i = 0; i < 4; i++)
+    streams.push(await reader.open(entry!, controller.signal));
+  await expect(reader.open(entry!)).rejects.toMatchObject({
+    boundary: "capacity",
+  });
+  const closed = streams.map(
+    (stream) =>
+      new Promise<void>((resolve) => {
+        stream.once("close", resolve);
+      }),
+  );
+  controller.abort(new Error("caller stopped"));
+  await Promise.all(closed);
+  await expect(
+    reader.open(entry!).then((stream) => text(stream)),
+  ).resolves.toBe("bytes");
+  for (const stream of streams)
+    expect(stream.errored).toMatchObject({
+      reason: "cancelled",
+      cause: controller.signal.reason,
     });
-    const closed = streams.map(
-      (stream) =>
-        new Promise<void>((resolve) => {
-          stream.once("close", resolve);
-        }),
-    );
-    controller.abort(new Error("caller stopped"));
-    await Promise.all(closed);
-    await expect(
-      reader.open(entry!).then((stream) => text(stream)),
-    ).resolves.toBe("bytes");
-    for (const stream of streams)
-      expect(stream.errored).toMatchObject({
-        reason: "cancelled",
-        cause: controller.signal.reason,
-      });
-  } finally {
-    await reader.close();
-  }
 });

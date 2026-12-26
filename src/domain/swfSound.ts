@@ -23,6 +23,9 @@ export const soundEncoding = (flags: number) =>
     channels: flags & 1 ? 2 : 1,
   }) as const;
 
+export const hasInvalidMp3Rate = (encoding: Encoding) =>
+  encoding.sound_format === 2 && encoding.rate_code === 0;
+
 export const readSwfSound = (
   bytes: Buffer,
   tagOffset: number,
@@ -39,6 +42,8 @@ export const readSwfSound = (
   const start = format === 2 ? 9 : 7;
   if (start > bytes.length)
     return err("SWF DefineSound has an incomplete MP3 seek offset.");
+  if (hasInvalidMp3Rate(encoding))
+    return err("SWF DefineSound cannot select the 5.5 kHz rate for MP3.");
   return ok({
     metadata: {
       kind: "swf-sound",

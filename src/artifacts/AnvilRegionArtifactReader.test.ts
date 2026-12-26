@@ -3,6 +3,8 @@ import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
@@ -208,24 +210,20 @@ it("inventories and extracts chunks through the registered workflows", async () 
     ]),
   );
 
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const { output_root: root } = await extractArtifact({
-      inputPath: path,
-      inputFormat: "anvil-region",
-      outputRoot: join(dirname(path), "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    for (const [name, expected] of [
-      ["0.0.zlib", ANVIL_ZLIB],
-      ["4.1.nbt", ANVIL_NBT],
-    ] as const)
-      expect(
-        (await readFile(join(root, "chunks", name))).equals(expected),
-      ).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const { output_root: root } = await extractArtifact({
+    inputPath: path,
+    inputFormat: "anvil-region",
+    outputRoot: join(dirname(path), "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  for (const [name, expected] of [
+    ["0.0.zlib", ANVIL_ZLIB],
+    ["4.1.nbt", ANVIL_NBT],
+  ] as const)
+    expect((await readFile(join(root, "chunks", name))).equals(expected)).toBe(
+      true,
+    );
 });

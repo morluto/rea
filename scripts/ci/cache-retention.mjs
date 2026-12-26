@@ -18,8 +18,6 @@ const PREFIX_PATTERNS = [
   /^rea-static-deep-v1-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
   /^rea-portable-build-v2-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
   /^rea-windows-build-v1-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
-  /^knip-meta-v1-[A-Za-z0-9]+-$/u,
-  /^knip-meta-v2-[A-Za-z0-9]+-[A-Za-z0-9]+-$/u,
 ];
 
 /** Validate one family's selection scope before examining cache entries. */
@@ -29,7 +27,7 @@ function validateRetentionFamily({ prefix, keepKey }, keepGenerations) {
     !PREFIX_PATTERNS.some((pattern) => pattern.test(prefix))
   )
     throw new Error(
-      "Cache retention prefix must be one Turbo family or versioned Knip metadata family for one OS and architecture, or one legacy Knip family for one OS",
+      "Cache retention prefix must be one Turbo family for one OS and architecture",
     );
   if (!Number.isSafeInteger(keepGenerations) || keepGenerations < 1)
     throw new Error("Cache retention must keep at least one generation");
@@ -268,12 +266,6 @@ function familiesFromEnv(env) {
   const families = [
     familyWithKeepKey(env, "CACHE_DEEP_PREFIX", "CACHE_DEEP_KEEP_KEY"),
     familyWithKeepKey(env, "CACHE_PREFIX", "CACHE_KEEP_KEY"),
-    familyWithKeepKey(env, "CACHE_KNIP_PREFIX", "CACHE_KNIP_KEEP_KEY"),
-    familyWithKeepKey(
-      env,
-      "CACHE_KNIP_ARM64_PREFIX",
-      "CACHE_KNIP_ARM64_KEEP_KEY",
-    ),
     ...[
       env.CACHE_PORTABLE_PREFIX,
       env.CACHE_PORTABLE_ARM64_PREFIX,

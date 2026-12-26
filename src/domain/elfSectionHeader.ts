@@ -14,10 +14,12 @@ export const readElfSectionHeader = (
   littleEndian: boolean,
 ) => {
   const wide = bits === 64;
-  if (bytes.byteLength < elfSectionHeaderWidth(bits))
+  const requiredBytes = elfSectionHeaderWidth(bits);
+  if (bytes.byteLength < requiredBytes)
     return err({
-      kind: "malformed" as const,
+      kind: "truncated" as const,
       message: "ELF section header is truncated",
+      extent: { availableBytes: bytes.byteLength, requiredBytes },
     });
   const reader = new BinaryReader(bufferView(bytes), littleEndian, "elf");
   const flags = reader.word(8, bits);

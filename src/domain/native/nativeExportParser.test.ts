@@ -21,6 +21,21 @@ const parse = (bytes: Buffer) =>
   nativeExportContracts.nativeExportsSchema.parse(
     parseNativeExports(bytes, artifact),
   );
+
+const inspectHandle = (
+  bytes: Buffer,
+  readRange: (offset: number, length: number) => Promise<Buffer> = async (
+    offset,
+    length,
+  ) => bytes.subarray(offset, offset + length),
+  budgets = DEFAULT_NATIVE_EXPORT_BUDGETS,
+) =>
+  parseNativeExportsFromHandle(
+    { size: bytes.length, readRange },
+    artifact,
+    async () => {},
+    budgets,
+  );
 const refusal = (
   bytes: Buffer,
   budgets = DEFAULT_NATIVE_EXPORT_BUDGETS,
@@ -1547,16 +1562,6 @@ describe("ELF sections of a once-only type", () => {
 });
 
 describe("positional native export parser", () => {
-  const inspect = (
-    bytes: Buffer,
-    readRange: (offset: number, length: number) => Promise<Buffer>,
-  ) =>
-    parseNativeExportsFromHandle(
-      { size: bytes.length, readRange },
-      artifact,
-      async () => {},
-    );
-
   it("reads the shared ELF symbol and version string table once", async () => {
     const bytes = elfExportImage({
       symbols: [
@@ -1572,7 +1577,7 @@ describe("positional native export parser", () => {
     const readRange = vi.fn(async (start: number, size: number) =>
       Buffer.from(bytes.subarray(start, start + size)),
     );
-    const result = await inspect(bytes, readRange);
+    const result = await inspectHandle(bytes, readRange);
     expect(result).toEqual(parse(bytes));
     expect(result.exports).toMatchObject([
       { name: "defined", version: { name: "LOCAL_1" } },
@@ -1613,7 +1618,7 @@ describe("positional native export parser", () => {
       BigInt(original.length + 64),
       table + count * 64 + 24,
     );
-    const result = await inspect(bytes, async (start, size) => {
+    const result = await inspectHandle(bytes, async (start, size) => {
       const destination = Buffer.alloc(size);
       bytes.copy(destination, 0, start, start + size);
       return destination;
@@ -1626,6 +1631,44 @@ describe("positional native export parser", () => {
   });
 
   it.each([
+    { bits: 32, little: false },
+    { bits: 64, little: true },
+  ] as const)(
+    "reports remaining bytes in short ELF$bits export records",
+    async ({ bits, little }) => {
+      const bytes = elfDynamicExportsImage({ bits, little, hash: "sysv" });
+      const complete = await inspectHandle(bytes);
+      expect(complete.coverage).toMatchObject({
+        status: "complete",
+        exports: 2,
+      });
+      const symbolBytes = bits === 64 ? 24 : 16;
+      const dynamicBytes = bits === 64 ? 16 : 8;
+      for (const [table, skip, requiredBytes] of [
+        [0x400, dynamicBytes, dynamicBytes],
+        [0x200, 0, symbolBytes],
+        [0x200, symbolBytes, symbolBytes],
+      ] as const) {
+        const availableBytes = requiredBytes - 1;
+        await expect(
+          inspectHandle(bytes, async (offset, length) => {
+            const size =
+              offset === table
+                ? Math.min(length, skip + availableBytes)
+                : length;
+            return bytes.subarray(offset, offset + size);
+          }),
+        ).rejects.toMatchObject({
+          failure: {
+            kind: "truncated",
+            extent: { availableBytes, requiredBytes },
+          },
+        });
+      }
+    },
+  );
+
+  it.each([
     ["sysv", 0x300, 8],
     ["gnu", 0x340, 16],
   ] as const)(
@@ -1634,7 +1677,7 @@ describe("positional native export parser", () => {
       const bytes = elfDynamicExportsImage({ hash });
       const failure = Object.assign(new Error("read failed"), { code: "EIO" });
       await expect(
-        inspect(bytes, async (start, size) => {
+        inspectHandle(bytes, async (start, size) => {
           if (start === header && size === headerBytes) throw failure;
           return bytes.subarray(start, start + size);
         }),
@@ -1658,7 +1701,7 @@ describe("positional native export parser", () => {
     const readRange = vi.fn(async (start: number, size: number) =>
       bytes.subarray(start, start + size),
     );
-    expect(await inspect(bytes, readRange)).toEqual(parse(bytes));
+    expect(await inspectHandle(bytes, readRange)).toEqual(parse(bytes));
     expect(
       readRange.mock.calls
         .filter(([, size]) => size >= 4096)
@@ -1740,15 +1783,7 @@ it.each([32, 64] as const)(
       { code: "malformed_entry", location: "0x284" },
     ]);
     expect(result.coverage.status).toBe("partial");
-    const file = await parseNativeExportsFromHandle(
-      {
-        size: bytes.length,
-        readRange: async (offset, length) =>
-          bytes.subarray(offset, offset + length),
-      },
-      artifact,
-      async () => {},
-    );
+    const file = await inspectHandle(bytes);
     expect(file).toEqual(result);
   },
 );
@@ -1764,18 +1799,9 @@ it("distinguishes a PE export text limit from an unreadable name", async () => {
     failure: { kind: "limit", limit: { name: "retained_text", maximum: 4 } },
   };
   expect(refusal(bytes, budgets)).toMatchObject(failure);
-  await expect(
-    parseNativeExportsFromHandle(
-      {
-        size: bytes.length,
-        readRange: async (offset, length) =>
-          bytes.subarray(offset, offset + length),
-      },
-      artifact,
-      async () => {},
-      budgets,
-    ),
-  ).rejects.toMatchObject(failure);
+  await expect(inspectHandle(bytes, undefined, budgets)).rejects.toMatchObject(
+    failure,
+  );
   expect(
     parseNativeExports(bytes, artifact, { ...budgets, textBytes: 5 }).exports,
   ).toMatchObject([{ name: "Valid" }]);

@@ -117,7 +117,10 @@ export class Avm2FilterScope {
   }
 
   #write(pools: AbcPools, id: number, offset: number) {
-    if (!pools.lateMultinames?.has(id) || offset !== this.end - 1)
+    if (
+      pools.lateMultinames?.get(id) !== "multinameL" ||
+      offset !== this.end - 1
+    )
       return this.#decline();
     const { source } = this.locals;
     const value = source.pop();

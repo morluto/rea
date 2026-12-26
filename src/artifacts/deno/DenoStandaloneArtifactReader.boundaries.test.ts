@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { finished } from "node:stream/promises";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { openRegularFile } from "../../filesystem/RegularFile.js";
 import { artifactReaderLifecycleCases } from "../../../tests/fixtures/artifactReaderLifecycle.js";
@@ -78,17 +80,13 @@ it("keeps already validated buffered bytes when the carrier changes after produc
     "carrier",
   );
   await writeFile(path, denoElf(buildDenoSection({ vfsFileData: contents })));
-  const reader = new DenoStandaloneArtifactReader(path);
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    const entry = entries[0];
-    if (entry === undefined) throw new Error("Missing Deno member");
-    const stream = await reader.open(entry);
-    await finished(stream, { readable: false, cleanup: true });
-    await writeFile(path, "replacement after completed production");
-    expect((await buffer(stream)).equals(contents)).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new DenoStandaloneArtifactReader(path));
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  const entry = entries[0];
+  if (entry === undefined) throw new Error("Missing Deno member");
+  const stream = await reader.open(entry);
+  await finished(stream, { readable: false, cleanup: true });
+  await writeFile(path, "replacement after completed production");
+  expect((await buffer(stream)).equals(contents)).toBe(true);
 });

@@ -16,7 +16,7 @@ import { jsonParts } from "../domain/jsonSerialization.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import { MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS } from "../domain/analysisView/evidenceJsonView.js";
 import type { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
-import { fitsMcpRecoveryArguments } from "./mcpRecoveryAdmission.js";
+import { fitsMcpInputLimit } from "./mcpRecoveryAdmission.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -57,15 +57,14 @@ const pagingArguments = retainedEvidencePagingCall("").arguments;
 export const canPageRetainedEvidence = (
   tools: RetainedRecoveryTools,
 ): boolean =>
-  tools.page &&
-  fitsMcpRecoveryArguments(pagingArguments, tools.maximumInputElements);
+  tools.page && fitsMcpInputLimit(pagingArguments, tools.maximumInputElements);
 
 export const retainedEvidenceRecovery = (
   evidenceId: string,
   tools: RetainedRecoveryTools = DEFAULT_RETAINED_RECOVERY_TOOLS,
 ) => {
   if (canPageRetainedEvidence(tools)) {
-    const canSetPageLimit = fitsMcpRecoveryArguments(
+    const canSetPageLimit = fitsMcpInputLimit(
       { ...pagingArguments, view: { ...pagingArguments.view, limit: 1 } },
       tools.maximumInputElements,
     );
