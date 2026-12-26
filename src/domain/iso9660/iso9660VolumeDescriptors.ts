@@ -246,6 +246,7 @@ interface DescriptorState {
     readonly root: Iso9660DirectoryRecord;
   } | null;
   bootCatalogSector: number | null;
+  bootCatalogRecordOffset: number | null;
   readonly skippedJoliet: string[];
   readonly unwalkedTrees: string[];
   readonly reservedLimitations: string[];
@@ -286,6 +287,7 @@ const recordDescriptor = (
           "boot_catalog_sector",
         );
       state.bootCatalogSector = catalogSector;
+      state.bootCatalogRecordOffset = base + 71;
     }
     return;
   }
@@ -355,6 +357,15 @@ const completedSet = (
       "the volume descriptor set has no primary volume descriptor",
       base,
       "type",
+    );
+  if (
+    state.bootCatalogSector !== null &&
+    state.bootCatalogSector >= volume.volumeSpaceSize
+  )
+    throw iso9660Malformed(
+      `El Torito boot catalog sector ${String(state.bootCatalogSector)} is outside the volume space of ${String(volume.volumeSpaceSize)} blocks`,
+      state.bootCatalogRecordOffset ?? volume.offset + 71,
+      "boot_catalog_sector",
     );
   const setEnd =
     ISO9660_DESCRIPTOR_OFFSET / ISO9660_SECTOR_BYTES + descriptorCount;
@@ -441,6 +452,7 @@ export const parseIso9660VolumeDescriptors = (
       primary: undefined,
       joliet: null,
       bootCatalogSector: null,
+      bootCatalogRecordOffset: null,
       skippedJoliet: [],
       unwalkedTrees: [],
       reservedLimitations: [],
