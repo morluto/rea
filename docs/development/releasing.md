@@ -423,6 +423,11 @@ Record these outcomes separately:
 
 - GitHub release and tag, including the resolved commit SHA.
 - npm's exact version and integrity, with the published-package canary passed.
+- The Windows x64 addon SHA-256 from the published npm package. Verify the
+  archive against `dist.integrity`, hash `rea-windows-x64.node` and compare
+  the result with `artifactSha256` in its manifest. Add the version and
+  matching digest to the [Windows addon table](https://github.com/morluto/rea/blob/main/native/windows/README.md#published-windows-x64-addon-digests)
+  when updating main after publication.
 - MCP Registry's exact server version and matching npm package version.
 
 A GitHub tag alone does not establish npm or MCP Registry publication.
