@@ -886,7 +886,15 @@ it("keeps a truncated xar header as a typed refusal", async () => {
   );
   expect(entries).toEqual([]);
   expect(reader.formatMetadata()?.refusals).toEqual([
-    expect.objectContaining({ code: "truncated-header" }),
+    expect.objectContaining({
+      code: "truncated-header",
+      path: null,
+      offset: 0,
+      extent: {
+        availableBytes: truncatedPkgHeader().length,
+        requiredBytes: 28,
+      },
+    }),
   ]);
   expect(coverage).toEqual(unknownCoverage());
 });
