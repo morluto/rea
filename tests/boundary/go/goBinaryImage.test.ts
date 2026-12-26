@@ -1052,6 +1052,35 @@ it.each(pointerMappingCases)(
   },
 );
 
+it("uses a retained prefix for Go build info and rejects extra bytes from an admitted read", async () => {
+  const { bytes, headerOffset } = createGoSplitElfFixture({
+    sectionless: true,
+    encoding: "pointer",
+  });
+  const read = (prefix: Buffer) =>
+    readGoBinaryImageFromHandle(
+      {
+        size: bytes.length,
+        prefix,
+        readRange: async (offset, length) => {
+          const part = bytes.subarray(offset, offset + length);
+          return offset === headerOffset
+            ? Buffer.concat([part, Buffer.alloc(1)])
+            : part;
+        },
+      },
+      undefined,
+      async () => {},
+    );
+  await expect(read(bytes)).resolves.toMatchObject({
+    build_info: { header_offset: headerOffset, go_version: "go1.26.0" },
+  });
+  await expect(read(bytes.subarray(0, 512))).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
+});
+
 it.each(["search", "header", "version", "module"] as const)(
   "rejects an incomplete Go build-info %s read as an integrity failure",
   async (part) => {
