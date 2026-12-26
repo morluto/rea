@@ -1,5 +1,3 @@
-export const MAX_RETAINED_STRING_TABLE_BYTES = 16 * 1024 * 1024;
-
 interface LoadedSpan {
   readonly start: number;
   readonly end: number;
@@ -7,19 +5,16 @@ interface LoadedSpan {
 
 export class HardeningStringTable {
   readonly #start: number;
-  readonly #retained: Buffer | null;
+  readonly #bytes: Buffer;
   #loaded: LoadedSpan[] = [];
-  #unretained: Buffer = Buffer.alloc(0);
 
   constructor(start: number, size: number) {
     this.#start = start;
-    this.#retained =
-      size <= MAX_RETAINED_STRING_TABLE_BYTES ? Buffer.alloc(size) : null;
+    this.#bytes = Buffer.alloc(size);
   }
 
   missing(position: number, length: number): LoadedSpan[] {
     const end = position + length;
-    if (this.#retained === null) return [{ start: position, end }];
     const gaps: LoadedSpan[] = [];
     let next = position;
     for (const span of this.#loaded) {
@@ -33,11 +28,7 @@ export class HardeningStringTable {
   }
 
   store(position: number, bytes: Buffer): void {
-    if (this.#retained === null) {
-      this.#unretained = bytes;
-      return;
-    }
-    bytes.copy(this.#retained, position - this.#start);
+    bytes.copy(this.#bytes, position - this.#start);
     const merged: LoadedSpan[] = [];
     for (const span of [
       ...this.#loaded,
@@ -55,8 +46,7 @@ export class HardeningStringTable {
   }
 
   window(position: number, length: number): Buffer {
-    if (this.#retained === null) return this.#unretained;
     const at = position - this.#start;
-    return this.#retained.subarray(at, at + length);
+    return this.#bytes.subarray(at, at + length);
   }
 }

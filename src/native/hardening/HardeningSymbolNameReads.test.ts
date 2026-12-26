@@ -5,15 +5,13 @@ import {
   machoHardeningFixture,
 } from "./BinaryHardening.fixture.js";
 import { readElfHardeningFromHandle } from "./ElfHardening.js";
-import {
-  HardeningStringTable,
-  MAX_RETAINED_STRING_TABLE_BYTES,
-} from "./HardeningStringTable.js";
+import { HardeningStringTable } from "./HardeningStringTable.js";
 import { STREAM_WINDOW_BYTES } from "./HardeningSymbolNameWindow.js";
 import { readMachoHardeningFromHandle } from "./MachoHardening.js";
 
 const IMPORTS = 400;
-const NAME_SPACING = 200_000;
+const NEAR_SPACING = 200_000;
+const FAR_SPACING = 20 * 1024 * 1024;
 
 const countingSource = (bytes: Buffer) => {
   const source = bufferByteSource(bytes, 4096);
@@ -35,10 +33,10 @@ interface ImportNames {
   readonly offsets: readonly number[];
 }
 
-const distantNames = (stackSymbol: string): ImportNames => {
-  const strings = Buffer.alloc(NAME_SPACING + IMPORTS * 8, 0);
+const distantNames = (stackSymbol: string, spacing: number): ImportNames => {
+  const strings = Buffer.alloc(spacing + IMPORTS * 8, 0);
   const offsets = Array.from({ length: IMPORTS }, (_, index) => {
-    const offset = 1 + (index % 2) * NAME_SPACING + index * 4;
+    const offset = 1 + (index % 2) * spacing + index * 4;
     strings.write(`f${String(index % 10)}`, offset, "latin1");
     return offset;
   });
@@ -131,15 +129,30 @@ const machoStackProtector = async (source: ByteSource) =>
   );
 
 it.each([
-  ["ELF", elfWithImports, elfStackProtector, "__stack_chk_fail"],
-  ["Mach-O", machoWithImports, machoStackProtector, "___stack_chk_fail"],
+  ["ELF", elfWithImports, elfStackProtector, "__stack_chk_fail", NEAR_SPACING],
+  ["ELF", elfWithImports, elfStackProtector, "__stack_chk_fail", FAR_SPACING],
+  [
+    "Mach-O",
+    machoWithImports,
+    machoStackProtector,
+    "___stack_chk_fail",
+    NEAR_SPACING,
+  ],
+  [
+    "Mach-O",
+    machoWithImports,
+    machoStackProtector,
+    "___stack_chk_fail",
+    FAR_SPACING,
+  ],
 ] as const)(
-  "reads distant %s import names without rereading the string table for each import",
-  async (_format, build, stackProtector, symbol) => {
-    const bytes = build(distantNames(symbol));
-    const { source, bytesRead } = countingSource(bytes);
+  "reads %s import names spread across a string table once (%#)",
+  async (_format, build, stackProtector, symbol, spacing) => {
+    const { source, bytesRead } = countingSource(
+      build(distantNames(symbol, spacing)),
+    );
     expect(await stackProtector(source)).toMatchObject({ state: "enabled" });
-    expect(bytesRead()).toBeLessThan(bytes.length * 2);
+    expect(bytesRead()).toBeLessThan(STREAM_WINDOW_BYTES * 8);
   },
 );
 
@@ -186,15 +199,4 @@ it("reads only the unread parts of a string table window", () => {
   expect([...table.window(118, 14)]).toEqual([
     1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2,
   ]);
-});
-
-it("does not retain a string table above its size limit", () => {
-  const table = new HardeningStringTable(
-    0,
-    MAX_RETAINED_STRING_TABLE_BYTES + 1,
-  );
-  const bytes = Buffer.from([1, 2, 3]);
-  table.store(5, bytes);
-  expect(table.missing(5, 3)).toEqual([{ start: 5, end: 8 }]);
-  expect(table.window(5, 3).equals(bytes)).toBe(true);
 });
