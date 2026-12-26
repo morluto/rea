@@ -9,11 +9,10 @@ import { windowsProcessSamplingInputSchema } from "../../domain/native/windowsPr
 
 import type { ToolContract } from "../toolContractTypes.js";
 import { nativeOutputSchemas } from "../toolOutputSchemaGroups.js";
-import { jsonValueSchema } from "../../domain/jsonValue.js";
+import { requestExamples } from "../deferredToolExample.js";
 import { localPathStringSchema } from "../../domain/localPath.js";
 import type { EffectAudit } from "../toolEffects.js";
 import {
-  evidenceEffects,
   toolContractMetadata,
   nativeEvidenceEffects,
   toolEffects,
@@ -22,10 +21,6 @@ import { analysisDetailSchema } from "../analysisDetail.js";
 import { nativeCommandTimeoutField } from "../../domain/native/nativeDeadlines.js";
 
 const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
-  inspect_macho: {},
-  inspect_signature: {},
-  inspect_plist: {},
-  list_architectures: {},
   observe_native_ui: { pid: 123, window_id: 456 },
   capture_native_ui_scenario: {
     pid: 123,
@@ -76,14 +71,7 @@ const native = <
     ...(retainedSummary === undefined ? {} : { retainedSummary }),
     inputSchema: strictInputSchema,
     outputSchema,
-    examples: [
-      {
-        title: `Example ${name.replaceAll("_", " ")} request`,
-        input: z
-          .record(z.string(), jsonValueSchema)
-          .parse(examples[name] ?? {}),
-      },
-    ],
+    examples: requestExamples(name, () => examples[name] ?? {}),
   } satisfies ToolContract<Name, typeof strictInputSchema, typeof outputSchema>;
 };
 
