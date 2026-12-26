@@ -405,6 +405,8 @@
 
 - Distinguish [ActionScript 3 XML operations](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) that escape element content, escape attribute values or check the input to an XML filter. [#24718](https://github.com/morluto/rea/pull/24718). Thanks @XiaoBinGan.
 
+- Distinguish [XML descendant searches](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) such as `data..item` from direct child reads and attribute searches in ActionScript 3.
+
 - Follow [writes and deletions](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ActionScript 3 when a script changes an XML attribute or looks up a property by a runtime key.
 
 - Read [computed property and XML attribute names](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ActionScript 3. See the runtime key and namespace set together, including an index applied to filtered rows.
