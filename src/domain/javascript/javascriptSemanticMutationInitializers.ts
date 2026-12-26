@@ -319,6 +319,7 @@ const withinScopeExit = (
   scope: t.Node,
   parents: WeakMap<t.Node, t.Node>,
 ): boolean => {
+  let child: t.Node | undefined;
   for (
     let node: t.Node | undefined = reference;
     node !== undefined;
@@ -335,7 +336,13 @@ const withinScopeExit = (
       }
       return !t.isLoop(scope);
     }
-    if (t.isFunction(node) || t.isLoop(node)) return false;
+    if (
+      t.isFunction(node) ||
+      t.isLoop(node) ||
+      delayedInstanceFieldValue(node, child)
+    )
+      return false;
+    child = node;
   }
   return false;
 };

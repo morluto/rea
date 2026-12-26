@@ -3673,6 +3673,8 @@
 
 - Report oversized JavaScript package wildcard substitutions as unavailable before allocation, preserving the selected target and source evidence. [#18589](https://github.com/morluto/rea/issues/18589).
 
+- Report JavaScript resource-disposal ordering as unknown for reads in instance field initializers. [#19718](https://github.com/morluto/rea/pull/19718). Thanks @MSedgeMC.
+
 - Decode TAR names and PAX metadata directly from their existing byte spans.
 
 - Reuse parsed numeric PAX overrides while indexing tar members.
