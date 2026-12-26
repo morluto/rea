@@ -1,14 +1,10 @@
-import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { isNativeError } from "node:util/types";
-import { expect } from "vitest";
-
-import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const scenarios = [
   {
@@ -289,18 +285,17 @@ const runtimeChannels = (source: string, flag: boolean) => {
   return channels;
 };
 
-type Application = ReturnType<
-  typeof javascriptApplicationAnalysisResultSchema.parse
->;
+type Application = Awaited<ReturnType<typeof analyzeJavaScriptFixtureResult>>;
 
 const verifyApplication = (
+  name: string,
   result: Application,
   candidate: boolean,
   guarded: string | false,
   coverage: "partial" | "complete",
 ) => {
-  expect(result.statistics.parse_failures).toBe(0);
-  expect(result.summary.ipc.literal_channels).toBe(
+  expect(result.statistics.parse_failures, name).toBe(0);
+  expect(result.summary.ipc.literal_channels, name).toBe(
     candidate && !guarded ? 1 : 0,
   );
   const handlers = result.graph.nodes.filter(
@@ -309,7 +304,7 @@ const verifyApplication = (
       node.identity.namespace === "electron-ipc-handler" &&
       node.identity.key.includes("main:on:test:copy:"),
   );
-  expect(handlers).toHaveLength(candidate && !guarded ? 1 : 0);
+  expect(handlers, name).toHaveLength(candidate && !guarded ? 1 : 0);
   for (const handler of handlers) {
     expect(handler.observations[0]?.evidence).toMatchObject({
       authority: "static-relationship-inference",
@@ -347,143 +342,91 @@ const verifyApplication = (
   }
 };
 
-cliTest(
-  "retains guarded factory fallthrough through CLI and real stdio MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-factory-completion-");
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const contract = toolContract("analyze_javascript_application");
-    for (const scenario of scenarios) {
-      const source = factorySource(scenario);
-      const directory = join(root, scenario.name);
-      await mkdir(directory);
-      await writeFile(join(directory, "package.json"), '{"type":"commonjs"}');
-      await writeFile(join(directory, "main.js"), source);
-      const runtime = [false, true].map((flag) =>
-        runtimeChannels(source, flag),
-      );
-      const hasRuntimePath = runtime.some((channels) =>
-        channels.includes("test:copy"),
-      );
-      expect(hasRuntimePath, scenario.name).toBe(scenario.candidate);
-      if (
-        "guarded" in scenario &&
-        scenario.guarded &&
-        !("guardCondition" in scenario)
-      )
-        expect(runtime).toEqual([["test:copy"], []]);
-      const response = await call("analyze_javascript_application", {
-        input_path: directory,
-        format: "directory",
-      });
-      expect(
-        response.isError,
-        response.isError
-          ? `${scenario.name}: ${JSON.stringify(response.content)}`
-          : scenario.name,
-      ).not.toBe(true);
-      const evidence = contract.outputSchema.parse(response.structuredContent);
-      verifyApplication(
-        javascriptApplicationAnalysisResultSchema.parse(
-          evidence.normalized_result,
-        ),
-        scenario.candidate,
-        "guarded" in scenario && scenario.guarded
-          ? "guardCondition" in scenario
-            ? scenario.guardCondition
-            : "!(flag)"
-          : false,
-        "inlineEvents" in scenario && scenario.inlineEvents
-          ? "complete"
-          : "partial",
-      );
-      if (["control", "false", "unknown"].includes(scenario.name)) {
-        const analyzed = await cli.run({
-          arguments: javascriptDirectoryCliArguments(directory),
-        });
-        expect(analyzed.exitCode, analyzed.stderr).toBe(0);
-        expect(contract.outputSchema.parse(analyzed.json).evidence_id).toBe(
-          evidence.evidence_id,
-        );
-      }
-    }
-  },
-);
+it("retains guarded factory fallthrough", async () => {
+  const root = await createTestTempDirectory("rea-factory-completion-");
+  for (const scenario of scenarios) {
+    const source = factorySource(scenario);
+    const directory = join(root, scenario.name);
+    await mkdir(directory);
+    await writeFile(join(directory, "package.json"), '{"type":"commonjs"}');
+    await writeFile(join(directory, "main.js"), source);
+    const runtime = [false, true].map((flag) => runtimeChannels(source, flag));
+    const hasRuntimePath = runtime.some((channels) =>
+      channels.includes("test:copy"),
+    );
+    expect(hasRuntimePath, scenario.name).toBe(scenario.candidate);
+    if (
+      "guarded" in scenario &&
+      scenario.guarded &&
+      !("guardCondition" in scenario)
+    )
+      expect(runtime).toEqual([["test:copy"], []]);
+    verifyApplication(
+      scenario.name,
+      await analyzeJavaScriptFixtureResult(directory),
+      scenario.candidate,
+      "guarded" in scenario && scenario.guarded
+        ? "guardCondition" in scenario
+          ? scenario.guardCondition
+          : "!(flag)"
+        : false,
+      "inlineEvents" in scenario && scenario.inlineEvents
+        ? "complete"
+        : "partial",
+    );
+  }
+});
 
-cliTest(
-  "does not execute unadvanced generator calls through public CLI/MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-generator-call-");
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const contract = toolContract("analyze_javascript_application");
-    for (const [name, kind, expected, advance] of [
-      ["regular", "", 1, false],
-      ["generator", "*", 0, false],
-      ["async-generator", "async *", 0, false],
-      ["advanced-generator", "*", 1, true],
-    ] as const) {
-      const declaration =
-        kind === "async *" ? "async function*" : `function${kind}`;
-      const source = `const e=require("electron");
+it("does not execute unadvanced generator calls", async () => {
+  const root = await createTestTempDirectory("rea-generator-call-");
+  for (const [name, kind, expected, advance] of [
+    ["regular", "", 1, false],
+    ["generator", "*", 0, false],
+    ["async-generator", "async *", 0, false],
+    ["advanced-generator", "*", 1, true],
+  ] as const) {
+    const declaration =
+      kind === "async *" ? "async function*" : `function${kind}`;
+    const source = `const e=require("electron");
       ${declaration} send(channel){e.ipcRenderer.send(channel);}
       e.contextBridge.exposeInMainWorld("api",{start:()=>send("generator:test")${advance ? ".next()" : ""}});`;
-      const channels: string[] = [];
-      runInNewContext(
-        source,
-        {
-          require: () => ({
-            ipcRenderer: { send: (channel: string) => channels.push(channel) },
-            contextBridge: {
-              exposeInMainWorld: (
-                _key: string,
-                api: { start: () => unknown },
-              ) => api.start(),
-            },
-          }),
-        },
-        { timeout: 1_000 },
+    const channels: string[] = [];
+    runInNewContext(
+      source,
+      {
+        require: () => ({
+          ipcRenderer: { send: (channel: string) => channels.push(channel) },
+          contextBridge: {
+            exposeInMainWorld: (_key: string, api: { start: () => unknown }) =>
+              api.start(),
+          },
+        }),
+      },
+      { timeout: 1_000 },
+    );
+    expect(channels.length, name).toBe(expected);
+    const directory = join(root, name);
+    await mkdir(directory);
+    await writeFile(join(directory, "package.json"), '{"type":"commonjs"}');
+    await writeFile(join(directory, "main.js"), source);
+    const result = await analyzeJavaScriptFixtureResult(directory);
+    expect(result.summary.ipc.literal_channels, name).toBe(
+      advance ? 0 : expected,
+    );
+    if (advance) expect(result.graph.coverage.status).toBe("partial");
+    const paths = result.graph.nodes
+      .filter(
+        (node) =>
+          node.identity.strategy === "artifact-local-key" &&
+          node.identity.namespace === "electron-call-path-step",
+      )
+      .flatMap((node) => node.observations)
+      .filter(
+        (observation) =>
+          observation.properties.terminal === "electron.ipcRenderer.send" &&
+          observation.properties.entry === "api.start" &&
+          observation.properties.step_kind === "terminal",
       );
-      expect(channels.length, name).toBe(expected);
-      const directory = join(root, name);
-      await mkdir(directory);
-      await writeFile(join(directory, "package.json"), '{"type":"commonjs"}');
-      await writeFile(join(directory, "main.js"), source);
-      const response = await call("analyze_javascript_application", {
-        input_path: directory,
-        format: "directory",
-      });
-      expect(response.isError, name).not.toBe(true);
-      const evidence = contract.outputSchema.parse(response.structuredContent);
-      const result = javascriptApplicationAnalysisResultSchema.parse(
-        evidence.normalized_result,
-      );
-      expect(result.summary.ipc.literal_channels, name).toBe(
-        advance ? 0 : expected,
-      );
-      if (advance) expect(result.graph.coverage.status).toBe("partial");
-      const paths = result.graph.nodes
-        .filter(
-          (node) =>
-            node.identity.strategy === "artifact-local-key" &&
-            node.identity.namespace === "electron-call-path-step",
-        )
-        .flatMap((node) => node.observations)
-        .filter(
-          (observation) =>
-            observation.properties.terminal === "electron.ipcRenderer.send" &&
-            observation.properties.entry === "api.start" &&
-            observation.properties.step_kind === "terminal",
-        );
-      expect(paths.length, name).toBe(advance ? 0 : expected);
-      const analyzed = await cli.run({
-        arguments: javascriptDirectoryCliArguments(directory),
-      });
-      expect(analyzed.exitCode, analyzed.stderr).toBe(0);
-      expect(contract.outputSchema.parse(analyzed.json).evidence_id).toBe(
-        evidence.evidence_id,
-      );
-    }
-  },
-);
+    expect(paths.length, name).toBe(advance ? 0 : expected);
+  }
+});

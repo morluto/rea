@@ -5,7 +5,10 @@ import {
   type JavaScriptApplicationOptions,
 } from "../../src/application/javascript/JavaScriptApplicationService.js";
 import { reconstructJavaScriptArtifact as reconstructOwned } from "../../src/application/javascript/JavaScriptArtifactReconstruction.js";
-import { analyzeJavaScriptApplicationInputSchema } from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import {
+  analyzeJavaScriptApplicationInputSchema,
+  javascriptApplicationAnalysisResultSchema,
+} from "../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import type { ProgressReporter } from "../../src/ports/ProgressReporter.js";
 import { javascriptSourceAnalysis } from "../../src/composition/javascriptSourceAnalysis.js";
 import { readJavaScriptArtifactFiles as readOwned } from "../../src/artifacts/javascript/JavaScriptArtifactFiles.js";
@@ -164,6 +167,11 @@ export const analyzeJavaScriptFixture = async (root: string) => {
   if (!result.ok) throw result.error;
   return result.value;
 };
+
+export const analyzeJavaScriptFixtureResult = async (root: string) =>
+  javascriptApplicationAnalysisResultSchema.parse(
+    (await analyzeJavaScriptFixture(root)).normalized_result,
+  );
 
 export const reconstructJavaScriptArtifact = (
   rawInput: unknown,

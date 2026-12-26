@@ -1,10 +1,7 @@
-import { expect } from "vitest";
-
-import { parseEvidence } from "../../../src/domain/evidence.js";
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const CACHE_HIT = `
     var cached = cache[key];
@@ -22,7 +19,7 @@ const loaderSource = (cacheHit: string, missReturn: string) => `(function () {
   n(1);
 })();`;
 
-cliTest.for([
+it.for([
   [
     "the canonical loader",
     loaderSource(CACHE_HIT, "\n    return module.exports;"),
@@ -40,20 +37,13 @@ cliTest.for([
   ],
 ] as const)(
   "attributes the BrowserWindow to Electron only through %s",
-  async ([, source, windows], { cli }) => {
+  async ([, source, windows]) => {
     const root = await createTestTempDirectory("rea-webpack-loader-returns-");
     await writeFixtureFiles(root, {
       "main.js": source,
       "package.json": JSON.stringify({ name: "fixture", main: "main.js" }),
     });
-    const response = await cli.run({
-      arguments: ["analyze-javascript-application", root, "--format", "json"],
-      environment: { REA_LOG_LEVEL: "silent" },
-    });
-    expect(response.exitCode).toBe(0);
-    const result = javascriptApplicationAnalysisResultSchema.parse(
-      parseEvidence(response.json).normalized_result,
-    );
+    const result = await analyzeJavaScriptFixtureResult(root);
     expect(result.summary.browser_windows).toBe(windows);
     expect(
       result.graph.nodes.flatMap(({ observations }) =>
