@@ -1006,6 +1006,7 @@
 * **desktop:** interrupt silent helper handshakes on caller cancellation ([#19782](https://github.com/morluto/rea/issues/19782)) ([f2b90f1](https://github.com/morluto/rea/commit/f2b90f19cc9ed93c2bc48662e394a99d187652e7))
 * **desktop:** join build work during reentrant shutdown and retry failed helpers ([#19819](https://github.com/morluto/rea/issues/19819)) ([69c3f32](https://github.com/morluto/rea/commit/69c3f32087ff1db562f41a2aa951fee71dba166d))
 * **desktop:** keep agentenv helper results within REA's report contract ([5a021c5](https://github.com/morluto/rea/commit/5a021c5aa2253256f384e06b4f9cefdae2744427)), refs [#17495](https://github.com/morluto/rea/issues/17495)
+* **desktop:** keep seed documents in their Exec argument slot ([#24449](https://github.com/morluto/rea/issues/24449)) ([1358ed9](https://github.com/morluto/rea/commit/1358ed9143e24fd1eeaa526e4a6a6d5fe221466a))
 * **desktop:** keep symlink traversal when walking state directories ([#20889](https://github.com/morluto/rea/issues/20889)) ([a6bd64b](https://github.com/morluto/rea/commit/a6bd64bbd8b03fbb2088f07a80a296b8a76a8adc))
 * **desktop:** keep ZIP members visible through footer-like comments ([#23820](https://github.com/morluto/rea/issues/23820)) ([c56794e](https://github.com/morluto/rea/commit/c56794e05a6abfa0e9e929b200e3abe5db64afc8))
 * **desktop:** mark unenumerated state changes incomplete ([#22080](https://github.com/morluto/rea/issues/22080)) ([b32b424](https://github.com/morluto/rea/commit/b32b424dea8af919d375bdb785490629a05d2d31))
