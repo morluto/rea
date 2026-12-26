@@ -1811,6 +1811,8 @@
 
 - Stop assembling a retained artifact inventory when its first MCP completion request is cancelled. Later completion requests can still read the full inventory. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Reuse validated inventory order for exact path and node-ID selectors without building full lookup maps.
+
 - Start `rea mcp --help`, registration help and unknown subcommand diagnostics without loading unrelated CLI commands.
 
 - Speed up tab completion after a command name by loading only its command group. Keep the full command list when completing the name itself.
