@@ -178,6 +178,7 @@ describe("measureBuildTask's record of a bundle", () => {
     } finally {
       first.release();
       second.release();
+      await Promise.allSettled([eggs, bread]);
     }
     const results = await Promise.all([eggs, bread]);
 
