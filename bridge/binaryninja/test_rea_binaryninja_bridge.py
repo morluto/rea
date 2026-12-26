@@ -163,6 +163,15 @@ class FakeView:
     def get_symbol_at(self, address):
         return None
 
+    def get_callers(self, address):
+        return []
+
+    def get_symbols_by_name(self, name):
+        return []
+
+    def get_symbols_by_raw_name(self, name):
+        return []
+
     def get_callees(self, address, function=None):
         return list(self._callees.get(address, []))
 
@@ -604,6 +613,65 @@ class ServeTest(unittest.TestCase):
         self.assertEqual(main["symbol"]["source"], "user_defined")
         self.assertEqual(functions[1]["symbol"]["source"], "default")
 
+    def test_import_callers_collect_call_code_and_data_reference_owners(self):
+        view = FakeView()
+        _, main = view.functions
+        symbol = Symbol("emit", auto=True, type_name="ImportAddressSymbol")
+        symbol.address = 0x4000
+        symbol.raw_name = "__imp_emit"
+        view.get_symbol_at = lambda a: symbol if a == symbol.address else None
+        view.get_symbols_by_name = lambda name: [symbol] if name == symbol.short_name else []
+        view.get_symbols_by_raw_name = lambda name: [symbol] if name == symbol.raw_name else []
+        view._callees[0x1008] = [symbol.address, 0x5000]
+        view.get_callers = lambda a: [Site(0x1008, main)] if a in (0x4000, 0x5000) else []
+        view._code_refs[symbol.address] = [Site(0x1008, main), Site(0x1004)]
+        view._data_refs[symbol.address] = [0x2004, 0x1004, 0x9000]
+        requests = [{"procedure": "main", "facets": ["callees"]}]
+        requests.extend(
+            {"procedure": name, "facets": ["callers"]}
+            for name in ("0x4000", "emit", "__imp_emit", "0x5000", "0x9999", "missing")
+        )
+        requests.append({"procedure": "emit", "facets": ["assembly"]})
+        _, frames, _ = run(
+            [OPEN] + [{"id": i, "op": "function", "params": p} for i, p in enumerate(requests, 2)],
+            lambda path: view,
+        )
+        _, imported, address = [e["target"] for e in frames[2]["result"]["callees"]["resolved"]]
+        for frame in frames[3:6]:
+            self.assertTrue(frame["ok"], frame)
+            self.assertEqual(frame["result"]["target"], imported)
+            self.assertEqual(
+                [(c["procedure"]["address"], c["sites"]) for c in frame["result"]["callers"]],
+                [("0x1000", ["0x1004", "0x1008"]), ("0x2000", ["0x2004"])],
+            )
+        self.assertEqual(frames[6]["result"]["target"], address)
+        self.assertEqual(frames[6]["result"]["callers"][0]["sites"], ["0x1008"])
+        for frame in frames[7:10]:
+            self.assertEqual(frame["error"]["code"], "function_not_found")
+
+    def test_import_name_ambiguity_requires_an_address_and_unused_import_has_no_callers(self):
+        view = FakeView()
+        symbols = [Symbol("emit", auto=True, type_name="ImportAddressSymbol") for _ in range(2)]
+        symbols[0].address, symbols[1].address = 0x5000, 0x4000
+        view.get_symbols_by_name = lambda name: symbols
+        view.get_symbols_by_raw_name = lambda name: symbols
+        view.get_symbol_at = lambda a: symbols[1]
+        _, frames, _ = run(
+            [
+                OPEN,
+                {"id": 2, "op": "function", "params": {"procedure": "emit", "facets": ["callers"]}},
+                {
+                    "id": 3,
+                    "op": "function",
+                    "params": {"procedure": "0x4000", "facets": ["callers"]},
+                },
+            ],
+            lambda path: view,
+        )
+        self.assertEqual(frames[2]["error"]["code"], "function_ambiguous")
+        self.assertEqual(frames[2]["error"]["details"]["candidates"], ["0x4000", "0x5000"])
+        self.assertEqual(frames[3]["result"]["callers"], [])
+
     def test_function_facets_are_served_only_when_requested(self):
         facets = [
             "pseudocode",
@@ -721,17 +789,79 @@ class ServeTest(unittest.TestCase):
         self.assertLess(len(json.dumps(data)), 6000)
         self.assertEqual(frames[3]["error"]["code"], "reply_limit")
 
+    def test_call_edges_require_the_resolved_target_in_both_directions(self):
+        view = FakeView()
+        helper, main = view.functions
+        main.instructions = [([], 0x1004), ([], 0x1008)]
+        view.get_code_refs_from = lambda address, function: (
+            [0x2000, 0x2004] if address == 0x1004 else [0x2000]
+        )
+        view._code_refs[0x1000] = [Site(0x2000, helper), Site(0x2004, helper), Site(0x7000)]
+        lookups = []
+
+        def targets(address, function):
+            lookups.append((address, function.start))
+            if function == helper and address == 0x2000:
+                return [0x1000]
+            return view._callees.get(address, [])
+
+        view.get_callees = targets
+        query = {
+            "op": "function",
+            "id": 2,
+            "params": {"procedure": "main", "facets": ["callees", "references"]},
+        }
+        _, frames, _ = run([OPEN, query, {**query, "id": 3}], lambda _: view)
+        result = frames[2]["result"]
+        self.assertEqual(frames[3]["result"], result)
+        for direction, expected in (
+            (
+                "outgoing",
+                [
+                    ("0x1004", "0x2000", "call"),
+                    ("0x1004", "0x2004", "code"),
+                    ("0x1008", "0x2000", "code"),
+                ],
+            ),
+            (
+                "incoming",
+                [
+                    ("0x2000", "0x1000", "call"),
+                    ("0x2004", "0x1000", "code"),
+                    ("0x7000", "0x1000", "code"),
+                ],
+            ),
+        ):
+            self.assertEqual(
+                [
+                    (e["source"], e["target"], e["category"])
+                    for e in result[direction + "_references"]
+                    if e["category"] != "data"
+                ],
+                expected,
+            )
+        self.assertCountEqual(
+            lookups,
+            [(0x1004, 0x1000), (0x1008, 0x1000), (0x2000, 0x2000), (0x2004, 0x2000)] * 2,
+        )
+
     def test_function_references_keep_recursive_calls_but_skip_internal_branches(self):
         class RecursiveView(FakeView):
             def __init__(self):
                 super().__init__()
                 main = self.get_function_at(0x1000)
                 self._callees[0x1004] = [0x1000]
+                self.queries = []
                 self._code_refs[0x1000] = [Site(0x1004, main), Site(0x1000, main)]
 
             def get_code_refs_from(self, address, function=None):
                 return [0x1000] if address in (0x1000, 0x1004) else []
 
+            def get_callees(self, address, function=None):
+                self.queries.append(address)
+                return super().get_callees(address, function)
+
+        view = RecursiveView()
         _code, frames, _bn = run(
             [
                 OPEN,
@@ -741,8 +871,9 @@ class ServeTest(unittest.TestCase):
                     "params": {"procedure": "main", "facets": ["callees", "references"]},
                 },
             ],
-            lambda path: RecursiveView(),
+            lambda path: view,
         )
+        self.assertEqual(sorted(view.queries), [0x1004, 0x1008])
         main = frames[2]["result"]
         self.assertEqual(main["callees"]["resolved"][0]["sites"], ["0x1004"])
         for key in ("incoming_references", "outgoing_references"):

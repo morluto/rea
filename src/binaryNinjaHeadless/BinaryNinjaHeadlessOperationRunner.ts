@@ -29,6 +29,7 @@ import type {
   BinaryNinjaHeadlessBridgeProcess,
 } from "./BinaryNinjaHeadlessBridgeProcess.js";
 import {
+  bridgeCallersSchema,
   bridgeContainingSchema,
   bridgeFunctionIdentitySchema,
   bridgeFunctionResultSchema,
@@ -95,10 +96,6 @@ const assemblyReply = bridgeFunctionResultSchema.pick({
   procedure: true,
   assembly: true,
 });
-const callersReply = bridgeFunctionResultSchema.pick({
-  procedure: true,
-  callers: true,
-});
 const calleesReply = bridgeFunctionResultSchema.pick({
   procedure: true,
   callees: true,
@@ -115,11 +112,12 @@ const compareAddresses = (left: string, right: string): number => {
   return difference < 0n ? -1 : difference > 0n ? 1 : 0;
 };
 
-const callerCoverage = (): RelationshipCoverage => ({
+const callerCoverage = (references = false): RelationshipCoverage => ({
   status: "unknown",
   limited_directions: ["callers"],
-  reason:
-    "Binary Ninja reports functions containing resolved direct call sites; unresolved indirect calls elsewhere in the program are not attributed, so caller completeness is not established.",
+  reason: references
+    ? "These procedures contain recorded references to a target without a function body. A reference alone does not establish a call. Indirect references can be missing."
+    : "Binary Ninja reports observed caller sites. Unresolved indirect callers may be missing.",
 });
 
 const calleeCoverage = (
@@ -395,7 +393,9 @@ export class BinaryNinjaHeadlessOperationRunner {
     options?: ExecutionOptions,
   ): Promise<BinaryNinjaOperationOutcome> {
     const request = async <
-      T extends Pick<BinaryNinjaBridgeFunctionResult, "procedure">,
+      T extends
+        | Pick<BinaryNinjaBridgeFunctionResult, "procedure">
+        | { target: { address: string } },
     >(
       facets: string[],
       schema: z.ZodType<T>,
@@ -406,9 +406,9 @@ export class BinaryNinjaHeadlessOperationRunner {
         options?.signal,
       );
       const result = schema.parse(rawResult);
-      const locations: EvidenceLocation[] = [
-        { kind: "address", address: result.procedure.address },
-      ];
+      const { address } =
+        "procedure" in result ? result.procedure : result.target;
+      const locations: EvidenceLocation[] = [{ kind: "address", address }];
       return { result, rawResult, locations };
     };
     switch (operation) {
@@ -438,11 +438,14 @@ export class BinaryNinjaHeadlessOperationRunner {
         };
       }
       case "procedure_callers": {
-        const { result, ...facts } = await request(["callers"], callersReply);
+        const { result, ...facts } = await request(
+          ["callers"],
+          bridgeCallersSchema,
+        );
         return {
           ...facts,
           result: result.callers.map((caller) => caller.procedure.address),
-          relationshipCoverage: callerCoverage(),
+          relationshipCoverage: callerCoverage("target" in result),
         };
       }
       case "procedure_callees": {

@@ -412,6 +412,40 @@ describe("Binary Ninja headless function observations", () => {
     }
   });
 
+  it("follows an import callee by address and name without inventing a function body", async () => {
+    const target = await createTarget();
+    const client = createClient(target);
+    try {
+      for (const procedure of ["0x14000a298", "Sleep"]) {
+        const callers = unwrap(
+          await client.execute("procedure_callers", { procedure }),
+        );
+        expect(callers.result).toEqual(["0x140001000"]);
+        expect(callers.locations).toEqual([
+          { kind: "artifact-path", path: target.path },
+          { kind: "address", address: "0x14000a298" },
+        ]);
+        expect(callers.rawResult).toMatchObject({
+          bridge: {
+            target: { kind: "symbol", name: "Sleep", address: "0x14000a298" },
+            callers: [{ sites: ["0x140001020"] }],
+          },
+        });
+        expect(callers.relationshipCoverage).toMatchObject({
+          status: "unknown",
+          limited_directions: ["callers"],
+          reason: expect.stringContaining("references"),
+        });
+      }
+      expectFailure(
+        await client.execute("procedure_assembly", { procedure: "Sleep" }),
+        AnalysisInputError,
+      );
+    } finally {
+      expect(await client.close()).toMatchObject({ ok: true });
+    }
+  });
+
   it("reports relationships with explicit coverage and a strict dossier", async () => {
     const target = await createTarget();
     const client = createClient(target);

@@ -81,7 +81,7 @@ export const binaryNinjaHeadlessLimitationsFor = (
     case "procedure_callers":
       return [
         ...common,
-        "Callers are functions that contain resolved direct call sites into this function; unresolved indirect calls elsewhere in the program remain unknown.",
+        "For functions, Binary Ninja reports caller sites. For targets without a body, REA reports procedures containing call, code or data references. Indirect callers may be missing.",
       ];
     case "procedure_callees":
       return [

@@ -156,11 +156,7 @@ export const bridgeContainingSchema = z.object({
   functions: z.array(bridgeFunctionIdentitySchema),
 });
 
-const bridgeCalleeTargetSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("function"),
-    procedure: bridgeFunctionIdentitySchema,
-  }),
+const referenceTargets = [
   z.object({
     kind: z.literal("symbol"),
     address: bridgeAddressSchema,
@@ -173,6 +169,14 @@ const bridgeCalleeTargetSchema = z.discriminatedUnion("kind", [
     name: z.null(),
     symbol: z.null(),
   }),
+] as const;
+
+const bridgeCalleeTargetSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("function"),
+    procedure: bridgeFunctionIdentitySchema,
+  }),
+  ...referenceTargets,
 ]);
 
 const bridgeReferenceEdgeSchema = z.object({
@@ -240,6 +244,14 @@ export const bridgeFunctionResultSchema = z.object({
 export type BinaryNinjaBridgeFunctionResult = z.infer<
   typeof bridgeFunctionResultSchema
 >;
+
+export const bridgeCallersSchema = z.union([
+  bridgeFunctionResultSchema.pick({ procedure: true, callers: true }).strict(),
+  z.strictObject({
+    target: z.discriminatedUnion("kind", referenceTargets),
+    callers: bridgeFunctionResultSchema.shape.callers,
+  }),
+]);
 
 const CLASSIFICATION_PROVENANCE = "binaryninja-function";
 const BODY_PROVENANCE = "binaryninja-function-address-ranges";
