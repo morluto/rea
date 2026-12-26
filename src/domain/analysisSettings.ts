@@ -22,6 +22,9 @@ export interface AnalysisSettingValues {
   readonly "yara.command_timeout_ms": number;
   readonly "yara.max_output_bytes": number;
   readonly "yara.max_matches": number;
+  readonly "capa.command_timeout_ms": number;
+  readonly "capa.max_output_bytes": number;
+  readonly "capa.max_matches_per_rule": number;
   readonly "native.matching_representation_bytes": number;
   readonly "bridge.max_request_bytes": number;
   readonly "bridge.max_reply_bytes": number;
