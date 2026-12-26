@@ -220,6 +220,8 @@
 
 - Return structured JSON or JSONL errors for invalid `rea completions` commands. [#23723](https://github.com/morluto/rea/issues/23723).
 
+- Infer the Swift runtime convention from library filenames in Apple app inventories. [#9796](https://github.com/morluto/rea/pull/9796). Thanks @liugedragon.
+
 - Return an error in the requested output format when `rea --schema` is missing a command. [#24291](https://github.com/morluto/rea/pull/24291). Thanks @ShuaixinHuang.
 
 - Running `rea mcp --schema` without a subcommand now returns `PARSE_ERROR` in the requested format and exits with status 1. Use `rea mcp --help` for the help page or `rea mcp add --schema` for the registration schema. [#25051](https://github.com/morluto/rea/pull/25051). Thanks @ShuaixinHuang.

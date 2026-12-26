@@ -46,9 +46,9 @@ export const nativeRuntimeBridgeBasis = (path: string) => {
 };
 
 export const isSwiftRuntimeLibrary = (path: string): boolean =>
-  path
-    .split("/")
-    .some((segment) => /^libswift.+\.dylib$/u.test(foldSegment(segment)));
+  /^libswift.+\.dylib$/u.test(
+    foldSegment(path.slice(path.lastIndexOf("/") + 1)),
+  );
 
 const UNITY_IL2CPP_BACKUP_SUFFIX =
   "_backupthisfolder_butdontshipitwithyourgame";
