@@ -111,6 +111,10 @@ const CLI_LAUNCHER_INPUTS = [
 const MCP_VERIFIER_RESULTS = "scripts/lib/mcp-verifier-results.mjs";
 const OWNED_MCP_STDIO = "scripts/lib/owned-mcp-stdio.mjs";
 const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
+const VERIFIER_COMMAND_INPUTS = [
+  "scripts/lib/verify-commands.mjs",
+  "scripts/lib/verifier-command-owner.mts",
+];
 
 const PATH_SCOPES = {
   python: [
@@ -119,6 +123,7 @@ const PATH_SCOPES = {
     "scripts/run-python-tests.py",
   ],
   packet_capture: [
+    ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
@@ -152,6 +157,7 @@ const PATH_SCOPES = {
     ".github/workflows/real-packet-capture.yml",
   ],
   signal_recording: [
+    ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
@@ -173,6 +179,7 @@ const PATH_SCOPES = {
     HOST_APT_PACKAGES_ACTION,
   ],
   readiness: [
+    ...VERIFIER_COMMAND_INPUTS,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     "tests/conformance/readiness/**",
@@ -246,6 +253,7 @@ const PATH_SCOPES = {
     "scripts/lib/reverse-tools-mutation-targets.mjs",
   ],
   apple: [
+    ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     MCP_VERIFIER_RESULTS,
     "src/server/offlineInspectionToolBindings.ts",
@@ -367,6 +375,7 @@ const PATH_SCOPES = {
     "tests/boundary/mcp/sessionMcp.test.ts",
   ],
   package: [
+    ...VERIFIER_COMMAND_INPUTS,
     MCP_VERIFIER_RESULTS,
     "src/application/DoctorDiagnostics.ts",
     "src/ghidra/GhidraNativePlatform.ts",
@@ -619,6 +628,7 @@ const PATH_SCOPES = {
     ".github/workflows/sqlite-runtime.yml",
   ],
   browser: [
+    ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
@@ -676,6 +686,7 @@ const PATH_SCOPES = {
     "src/contracts/toolEffects.ts",
   ],
   binary_layout: [
+    ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
@@ -714,6 +725,7 @@ const PATH_SCOPES = {
     "scripts/fixtures/binary-layout*",
   ],
   evm: [
+    ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
@@ -971,6 +983,7 @@ const PATH_SCOPES = {
     ".github/workflows/nativeaot-fixtures.yml",
   ],
   ghidra_bridge: [
+    ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
@@ -998,6 +1011,7 @@ const PATH_SCOPES = {
     ".github/workflows/ghidra-bridge-sources.yml",
   ],
   go_binary: [
+    ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     ".github/workflows/real-go-binary.yml",
@@ -1040,6 +1054,7 @@ const PATH_SCOPES = {
     "tests/fixtures/temporaryDirectory.ts",
   ],
   android_metadata: [
+    ...VERIFIER_COMMAND_INPUTS,
     ".github/workflows/real-android-metadata.yml",
     "bridge/android/**",
     "src/android/JadxRelease.ts",
@@ -1083,7 +1098,10 @@ export const CI_LANES = {
     },
     selectedTests: ["build", "test-shard", "test"],
   },
-  runtime: sameJobs([OWNED_MCP_STDIO], ["windows-native-build", "package-e2e"]),
+  runtime: sameJobs(
+    [OWNED_MCP_STDIO, ...VERIFIER_COMMAND_INPUTS],
+    ["windows-native-build", "package-e2e"],
+  ),
   package: sameJobs(PATH_SCOPES.package, ["windows-curated"], {
     testInputs: true,
     earlyInputs: WINDOWS_PROCESS_INPUTS,
