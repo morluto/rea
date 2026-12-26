@@ -12,6 +12,7 @@ import {
   assertArtifactSelectedSource,
   artifactFormatFailure,
   truncatedArtifact,
+  unsupportedArtifact,
 } from "../../resources/index.js";
 import {
   resolveArtifactReaderLimits,
@@ -39,6 +40,7 @@ import {
 import type { BunStandaloneProbe } from "../bun/BunModuleGraphLayout.js";
 import type { NodeSeaLocation } from "../nodeSea/NodeSeaLocation.js";
 import type { PyInstallerCookie } from "../pyinstaller/CArchiveLayout.js";
+import type { NuitkaLocatedStructure } from "../../domain/nuitka/NuitkaStructureProbe.js";
 import {
   assertStableRegularFileIdentity,
   RegularFileChangedError,
@@ -111,6 +113,7 @@ type RootInventoryClassification = RootClassification & {
   readonly rootNativeFacts?: ArtifactInventoryRootNativeFacts | undefined;
   readonly recognitionLimitations?: readonly string[];
   readonly jvmClass?: JvmClassMetadata;
+  readonly recognitionNotes?: readonly string[];
 };
 
 const asRootNativeFormat = (
@@ -258,6 +261,7 @@ export const classifyAndHashRootForInventory = async (
     const retainSource =
       artifactFormatDescriptor(format)?.retainClassifiedSource === true;
     const recognitionLimitations = probes.recognitionLimitations();
+    const recognitionNotes = probes.recognitionNotes();
     outcome = {
       kind: "completed",
       value: {
@@ -268,6 +272,7 @@ export const classifyAndHashRootForInventory = async (
         ...(recognitionLimitations.length === 0
           ? {}
           : { recognitionLimitations }),
+        ...(recognitionNotes.length === 0 ? {} : { recognitionNotes }),
         rootSource:
           retainSource || options.retainRootSource === true
             ? source
@@ -314,7 +319,42 @@ export type EmbeddedExecutablePackage =
       >;
     }
   | { readonly format: "dotnet-bundle"; readonly headerOffset: number }
-  | { readonly format: "pyinstaller"; readonly cookie: PyInstallerCookie };
+  | { readonly format: "pyinstaller"; readonly cookie: PyInstallerCookie }
+  | {
+      readonly format: "nuitka";
+      readonly structure: NuitkaLocatedStructure;
+      readonly slices?: readonly NuitkaLocatedStructure[];
+    };
+
+interface ConfirmedRangeClaim {
+  readonly format: string;
+  readonly offset: number;
+  readonly length: number | null;
+  readonly evidence: readonly string[];
+}
+
+type NuitkaPayloadLocatedStructure = Exclude<
+  NuitkaLocatedStructure,
+  { layout: "metadata-only" }
+>;
+
+const claimsOverlappingNuitka = (
+  claims: readonly ConfirmedRangeClaim[],
+  structure: NuitkaPayloadLocatedStructure,
+): ConfirmedRangeClaim[] => {
+  const start = structure.payloadOffset;
+  const end = structure.payloadOffset + structure.payloadLength;
+  return claims.filter((claim) =>
+    claim.length === null
+      ? claim.offset >= start && claim.offset < end
+      : claim.offset < end && claim.offset + claim.length > start,
+  );
+};
+
+const describeRangeClaim = (claim: ConfirmedRangeClaim): string =>
+  `${claim.format} at ${claim.offset}..${
+    claim.length === null ? "?" : claim.offset + claim.length
+  } (${claim.evidence.join(", ")})`;
 
 export type EmbeddedExecutablePackageProbe =
   | {
@@ -353,14 +393,85 @@ export const classifyEmbeddedExecutablePackage = async (
     };
   const packaged = await probes.pyInstaller();
   abortIfNeeded(signal);
-  if (nativeFormat !== "mach-o-universal") {
-    const headerOffset = await probes.dotnetBundle();
-    if (headerOffset !== undefined)
-      return {
-        status: "present",
-        package: { format: "dotnet-bundle", headerOffset },
-      };
+  const nuitka = await probes.nuitka();
+  const dotnetHeader =
+    nativeFormat === "mach-o-universal"
+      ? undefined
+      : await probes.dotnetBundle();
+  if (nuitka.status === "located") {
+    const { structure } = nuitka;
+    if (structure.layout === "metadata-only") {
+      if (packaged === undefined && dotnetHeader === undefined)
+        return {
+          status: "present",
+          package: { format: "nuitka", structure },
+        };
+    } else {
+      const nestedPackaged =
+        packaged !== undefined &&
+        (await probes.nestedInNuitkaStreamMember(
+          { offset: packaged.archiveStart, length: packaged.packageLength },
+          [structure, ...(nuitka.slices ?? [])],
+        ));
+      const claims: ConfirmedRangeClaim[] = [
+        ...(packaged === undefined || nestedPackaged
+          ? []
+          : [
+              {
+                format: "pyinstaller",
+                offset: packaged.archiveStart,
+                length: packaged.packageLength,
+                evidence: ["carchive-cookie"],
+              },
+            ]),
+        ...(dotnetHeader === undefined
+          ? []
+          : [
+              {
+                format: "dotnet-bundle",
+                offset: dotnetHeader,
+                length: null,
+                evidence: ["managed-bundle-header"],
+              },
+            ]),
+      ];
+      const overlapping = claimsOverlappingNuitka(claims, structure);
+      if (overlapping.length > 0) {
+        throw unsupportedArtifact(
+          "nuitka",
+          `Embedded format ranges overlap without provable nesting: nuitka (${structure.layout}, carrier ${structure.carrier}) payload at ${structure.payloadOffset}..${structure.payloadOffset + structure.payloadLength} and ${overlapping.map(describeRangeClaim).join(", ")}.`,
+          {
+            offset: structure.payloadOffset,
+            field: "payload",
+            undecodedContent: true,
+          },
+        );
+      }
+      if (claims.length === 0)
+        return {
+          status: "present",
+          package: {
+            format: "nuitka",
+            structure,
+            ...(nuitka.slices === undefined ? {} : { slices: nuitka.slices }),
+          },
+        };
+    }
   }
+  if (nuitka.status === "limited") {
+    const expandedRefusal = probes.nuitkaExpandedBudgetFailure(nuitka);
+    if (
+      expandedRefusal !== undefined &&
+      packaged === undefined &&
+      dotnetHeader === undefined
+    )
+      throw expandedRefusal;
+  }
+  if (nativeFormat !== "mach-o-universal" && dotnetHeader !== undefined)
+    return {
+      status: "present",
+      package: { format: "dotnet-bundle", headerOffset: dotnetHeader },
+    };
   if (packaged !== undefined)
     return {
       status: "present",
@@ -734,6 +845,17 @@ const classifyRootFormat = async (
           kind: "dotnet-bundle",
           source,
           headerOffset: embedded.headerOffset,
+        },
+        rootNativeFacts,
+      };
+    if (embedded?.format === "nuitka")
+      return {
+        admission: {
+          kind: "nuitka",
+          source,
+          structure: embedded.structure,
+          ...(embedded.slices === undefined ? {} : { slices: embedded.slices }),
+          metadataBytesUsed: embedded.structure.metadataBytesUsed,
         },
         rootNativeFacts,
       };

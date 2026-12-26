@@ -9,6 +9,7 @@ export const artifactIntegrityClaimSchema = z.discriminatedUnion("algorithm", [
   z.strictObject({ algorithm: z.literal("sha256"), digest: sha256 }),
   z.strictObject({ algorithm: z.literal("md5"), digest: md5 }),
   z.strictObject({ algorithm: z.literal("sha1"), digest: sha1 }),
+  z.strictObject({ algorithm: z.literal("nuitka-crc32"), digest: crc32 }),
 ]);
 export type ArtifactIntegrityClaim = z.infer<
   typeof artifactIntegrityClaimSchema
@@ -38,9 +39,15 @@ export const artifactCrc32PairSchema = z.object({
   declared_crc32: crc32,
   observed_crc32: crc32,
 });
+export const artifactNuitkaCrc32PairSchema = z.object({
+  algorithm: z.literal("nuitka-crc32"),
+  declared_crc32: crc32,
+  observed_crc32: crc32,
+});
 export type ArtifactContainerIntegrityPair =
   | z.infer<typeof artifactDfuCrc32PairSchema>
-  | z.infer<typeof artifactCrc32PairSchema>;
+  | z.infer<typeof artifactCrc32PairSchema>
+  | z.infer<typeof artifactNuitkaCrc32PairSchema>;
 export type ArtifactIntegrityPair =
   | z.infer<typeof artifactSha256PairSchema>
   | z.infer<typeof artifactMd5PairSchema>
@@ -65,6 +72,12 @@ export const artifactIntegrityPair = (
         algorithm: "sha1",
         declared_sha1: claim.digest,
         observed_sha1: observed,
+      };
+    case "nuitka-crc32":
+      return {
+        algorithm: "nuitka-crc32",
+        declared_crc32: claim.digest,
+        observed_crc32: observed,
       };
   }
 };
@@ -132,7 +145,7 @@ export type ArtifactIntegrityDetails = {
       readonly calculatedSha1: string | null;
     }
   | {
-      readonly algorithm: "dfu-crc32" | "crc32";
+      readonly algorithm: "dfu-crc32" | "crc32" | "nuitka-crc32";
       readonly declaredCrc32: string;
       readonly calculatedCrc32: string | null;
     }
@@ -159,6 +172,13 @@ export const artifactIntegrityDetails = (
       algorithm: "sha1",
       declaredSha1: claim.digest,
       calculatedSha1: observed,
+    };
+  if (claim?.algorithm === "nuitka-crc32")
+    return {
+      ...member,
+      algorithm: "nuitka-crc32",
+      declaredCrc32: claim.digest,
+      calculatedCrc32: observed,
     };
   return {
     ...member,

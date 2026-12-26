@@ -1096,8 +1096,9 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md),
 [Android DTBO partition images](../android-dtbo.md),
-[UBI images](../guides/firmware/ubi-images.md) and
-[Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) for format semantics.
+[UBI images](../guides/firmware/ubi-images.md),
+[Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) and
+[Nuitka applications](../guides/artifacts/nuitka-python-applications.md) for format semantics.
 
 For [Android dynamic partition images](../guides/firmware/firmware-analysis.md#inventory-android-dynamic-partitions),
 `artifact_limits.android_super_image` bounds the declared metadata slot
@@ -1136,7 +1137,7 @@ ext2, ext3 or ext4 image. [`artifact_limits.erofs`](../guides/firmware/erofs-ima
 does the same for an EROFS image.
 
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
-SEA, PCK, ISO 9660, ext4, EROFS, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
+SEA, PCK, Nuitka, ISO 9660, ext4, EROFS, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO
@@ -1154,7 +1155,8 @@ three formats also obey `artifact_limits.swf.movie_bytes`. Amiga Hunk does not u
 `artifact_limits.expanded_bytes`; its entries are stored ranges of the admitted
 file. Omission retains each archive's encoded-size-derived default. The
 .NET bundle group's own `expanded_bytes` controls its independently enforced
-bundle expansion.
+bundle expansion; the Nuitka group's own `expanded_bytes` wins over the global
+value, and a missing `nuitka.expanded_bytes` falls back to it.
 
 When a reader admits a declared total of stored member bytes, a refusal
 reports `boundary: capacity`. This includes each Android DTBO payload and

@@ -24,7 +24,11 @@ import {
   type ManagedImageLocationResult,
 } from "./dotnet/ManagedImageLocation.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import { ArtifactReaderFailure, abortIfNeeded } from "../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  abortIfNeeded,
+  artifactReaderLimitFailure,
+} from "../resources/index.js";
 import { locateGodotPck, type GodotPckLocation } from "./GodotPckLocation.js";
 import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import {
@@ -37,6 +41,17 @@ import {
   type PyInstallerCookieObservation,
 } from "./pyinstaller/CArchiveLayout.js";
 import { pyInstallerReaderFailure } from "./pyinstaller/PyInstallerFailure.js";
+import { classifyNuitkaStructure } from "./nuitka/NuitkaStructureClassifier.js";
+import type {
+  NuitkaStructureProbe,
+  NuitkaLocatedStructure,
+} from "../domain/nuitka/NuitkaStructureProbe.js";
+import { scanNuitkaMemberSpans } from "../domain/nuitka/NuitkaKaxKayStreamParser.js";
+import {
+  NUITKA_KAX_MAGIC,
+  NUITKA_KAY_MAGIC,
+  NUITKA_ZSTD_FRAME_MAGIC,
+} from "../domain/nuitka/NuitkaWireFormat.js";
 
 const NODE_SEA_ISOLATED_LIMIT_PARAMETERS = new Set([
   "artifact_limits.node_sea.recognition_header_count",
@@ -44,6 +59,54 @@ const NODE_SEA_ISOLATED_LIMIT_PARAMETERS = new Set([
   "artifact_limits.node_sea.blob_bytes",
 ]);
 
+export const gatedBySize = (nuitka: NuitkaStructureProbe): boolean =>
+  nuitka.status === "limited" && nuitka.sizeGated === true;
+
+export const claimInsideNuitkaStreamPayload = (
+  payload: Buffer,
+  claim: { readonly offset: number; readonly length: number | null },
+  maxRecords: number,
+  dialects: readonly ("posix" | "windows")[] = ["posix", "windows"],
+): boolean => {
+  if (claim.length === null) return false;
+  const start = claim.offset;
+  const end = start + claim.length;
+  if (start < 0 || end > payload.length) return false;
+  const magic = payload.subarray(0, NUITKA_KAX_MAGIC.length);
+  const isKax = magic.equals(NUITKA_KAX_MAGIC);
+  if (!isKax && !magic.equals(NUITKA_KAY_MAGIC)) return false;
+  if (
+    !isKax &&
+    payload
+      .subarray(
+        NUITKA_KAY_MAGIC.length,
+        NUITKA_KAY_MAGIC.length + NUITKA_ZSTD_FRAME_MAGIC.length,
+      )
+      .equals(NUITKA_ZSTD_FRAME_MAGIC)
+  )
+    return false;
+  for (const dialect of dialects) {
+    for (const withCrc of [false, true]) {
+      const scanned = scanNuitkaMemberSpans(
+        payload,
+        NUITKA_KAX_MAGIC.length,
+        payload.length,
+        { dialect, withCrc, perFile: !isKax },
+        maxRecords,
+      );
+      if (scanned.status !== "complete") continue;
+      if (
+        scanned.spans.some(
+          (span) =>
+            start >= span.contentOffset &&
+            end <= span.contentOffset + span.contentLength,
+        )
+      )
+        return true;
+    }
+  }
+  return false;
+};
 export interface ArtifactEmbeddedFormatProbeFacts {
   readonly sourceState: RegularFileState;
   readonly readerLimits?: ArtifactReaderLimits;
@@ -55,6 +118,7 @@ export interface ArtifactEmbeddedFormatProbeFacts {
   readonly dotnetBundleHeaderOffset?: number | null;
   readonly managedImage?: ManagedImageLocationResult;
   readonly pyInstaller?: PyInstallerCookieObservation;
+  readonly nuitka?: NuitkaStructureProbe;
 }
 
 export class ArtifactEmbeddedFormatProbes {
@@ -85,6 +149,7 @@ export class ArtifactEmbeddedFormatProbes {
         bunStandalone: _bun,
         nodeSea: _sea,
         nodeSeaRecognitionFailure: _seaLimit,
+        nuitka: _nuitka,
         ...facts
       } = previous;
       this.#facts = { ...facts, readerLimits: limits };
@@ -239,7 +304,7 @@ export class ArtifactEmbeddedFormatProbes {
   }
 
   recognitionLimitations(): string[] {
-    const { bunStandalone, nodeSeaRecognitionFailure } = this.#facts;
+    const { bunStandalone, nodeSeaRecognitionFailure, nuitka } = this.#facts;
     return [
       ...(bunStandalone?.status === "limited"
         ? [
@@ -251,7 +316,159 @@ export class ArtifactEmbeddedFormatProbes {
         : [
             `Node SEA recognition remains unknown: ${nodeSeaRecognitionFailure.message}`,
           ]),
+      ...(nuitka === undefined || gatedBySize(nuitka)
+        ? []
+        : nuitka.status === "limited"
+          ? [`Nuitka structure recognition remains unknown: ${nuitka.message}`]
+          : nuitka.status === "unsupported" || nuitka.status === "conflict"
+            ? [`Nuitka structure recognition is unresolved: ${nuitka.message}`]
+            : []),
     ];
+  }
+
+  recognitionNotes(): string[] {
+    const { nuitka } = this.#facts;
+    return nuitka !== undefined &&
+      nuitka.status === "limited" &&
+      gatedBySize(nuitka)
+      ? [`Nuitka structure recognition remains unknown: ${nuitka.message}`]
+      : [];
+  }
+
+  nuitkaLimitFailure(
+    probe: Extract<NuitkaStructureProbe, { status: "limited" }>,
+  ): ArtifactReaderFailure {
+    const limits = this.limits.nuitka;
+    let admission: ArtifactReaderFailure | undefined;
+    switch (probe.limit) {
+      case "artifact_limits.nuitka.metadata_read_bytes":
+        admission = artifactReaderLimitFailure(
+          probe.limit,
+          limits.metadata_read_bytes,
+          "bytes",
+          undefined,
+          "file-size",
+        );
+        break;
+      case "artifact_limits.nuitka.expanded_bytes":
+        admission = artifactReaderLimitFailure(
+          probe.limit,
+          limits.expanded_bytes,
+          "bytes",
+          undefined,
+          "capacity",
+        );
+        break;
+      case "artifact_limits.nuitka.member_bytes":
+        admission = artifactReaderLimitFailure(
+          probe.limit,
+          limits.member_bytes,
+          "bytes",
+          undefined,
+          "file-size",
+        );
+        break;
+      case "artifact_limits.nuitka.member_count":
+        admission = artifactReaderLimitFailure(
+          probe.limit,
+          limits.member_count,
+          "count",
+          undefined,
+          "capacity",
+        );
+        break;
+    }
+    const message = `Nuitka structure recognition stopped before payload evidence: ${probe.message}`;
+    if (admission === undefined)
+      return new ArtifactReaderFailure("limit", message);
+    return new ArtifactReaderFailure("limit", message, {
+      ...(admission.boundary === undefined
+        ? {}
+        : { boundary: admission.boundary }),
+      userMessage: message,
+      ...(admission.readerLimit === undefined
+        ? {}
+        : { readerLimit: admission.readerLimit }),
+    });
+  }
+
+  async nuitka(): Promise<NuitkaStructureProbe> {
+    abortIfNeeded(this.signal);
+    if (this.#facts.nuitka !== undefined) return this.#facts.nuitka;
+    const probe = await classifyNuitkaStructure(
+      this.source.handle,
+      this.source.initial.size,
+      this.signal,
+      {
+        metadataReadBytes: this.limits.nuitka.metadata_read_bytes,
+        expandedBytes: this.limits.nuitka.expanded_bytes,
+        memberCount: this.limits.nuitka.member_count,
+        memberBytes: this.limits.nuitka.member_bytes,
+      },
+    );
+    this.#facts = { ...this.#facts, nuitka: probe };
+    return probe;
+  }
+
+  nuitkaExpandedBudgetFailure(
+    probe: NuitkaStructureProbe,
+  ): ArtifactReaderFailure | undefined {
+    if (
+      probe.status !== "limited" ||
+      probe.limit !== "artifact_limits.nuitka.expanded_bytes"
+    )
+      return undefined;
+    return artifactReaderLimitFailure(
+      "artifact_limits.nuitka.expanded_bytes",
+      this.limits.nuitka.expanded_bytes,
+      "bytes",
+      undefined,
+      "capacity",
+    );
+  }
+
+  async nestedInNuitkaStreamMember(
+    claim: { readonly offset: number; readonly length: number | null },
+    structures: readonly NuitkaLocatedStructure[],
+  ): Promise<boolean> {
+    const length = claim.length;
+    if (length === null) return false;
+    for (const structure of structures) {
+      if (structure.layout !== "kax-kay-stream") continue;
+      if (
+        await this.#nestedInOneStreamMember(
+          { offset: claim.offset, length },
+          structure,
+        )
+      )
+        return true;
+    }
+    return false;
+  }
+
+  async #nestedInOneStreamMember(
+    claim: { readonly offset: number; readonly length: number },
+    structure: Extract<NuitkaLocatedStructure, { layout: "kax-kay-stream" }>,
+  ): Promise<boolean> {
+    const start = claim.offset - structure.payloadOffset;
+    const end = start + claim.length;
+    if (start < 0 || end > structure.payloadLength) return false;
+    const budget = this.limits.nuitka.metadata_read_bytes;
+    if (structure.payloadLength > budget) return false;
+    const payload = Buffer.alloc(structure.payloadLength);
+    const read = await this.source.handle.read(
+      payload,
+      0,
+      structure.payloadLength,
+      structure.payloadOffset,
+    );
+    if (read.bytesRead !== structure.payloadLength) return false;
+    return claimInsideNuitkaStreamPayload(
+      payload,
+      { offset: start, length: claim.length },
+      this.limits.nuitka.member_count,
+      [structure.dialect],
+    );
   }
 
   completedFacts(): ArtifactEmbeddedFormatProbeFacts {
