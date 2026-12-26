@@ -3,7 +3,10 @@ import {
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  cancelledBy,
+} from "../../domain/analysisErrorCore.js";
 import type { EvidenceInput } from "../../domain/evidenceReference.js";
 import { artifactInventorySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { readArtifactInspectionSources } from "../../domain/artifactInspection.js";
@@ -22,6 +25,7 @@ import { readEvidence } from "../../domain/evidenceValidation.js";
 import { RECREATE_EVIDENCE_GUIDANCE } from "../../domain/evidenceFormat.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { sameTargetIdentity } from "../../domain/targetIdentity.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 
 export interface ArtifactInventorySourceContext {
   readonly operation: string;
@@ -68,13 +72,17 @@ const embeddedArtifactSource = (
   return frame.embeddedById?.get(id);
 };
 
-export const collectArtifactInventorySourceEvidence = (
+const ARTIFACT_SOURCE_BATCH_SIZE = 256;
+
+function* artifactInventorySourceEvidenceSteps(
   roots: readonly Evidence[],
   lookup: EvidenceLookup | undefined,
-): Evidence[] => {
+  cooperative: boolean,
+): Generator<void, Evidence[]> {
   const known = indexEvidenceById(roots);
   const visited = new Set<string>();
   const collected: Evidence[] = [];
+  let steps = 0;
   const frameFor = (record: Evidence): ArtifactSourceFrame => {
     visited.add(record.evidence_id);
     return {
@@ -87,6 +95,7 @@ export const collectArtifactInventorySourceEvidence = (
     if (visited.has(root.evidence_id)) continue;
     const stack = [frameFor(root)];
     for (let frame = stack.at(-1); frame !== undefined; frame = stack.at(-1)) {
+      if (cooperative && ++steps % ARTIFACT_SOURCE_BATCH_SIZE === 0) yield;
       const link = frame.links.next();
       if (link.done) {
         collected.push(frame.record);
@@ -104,6 +113,34 @@ export const collectArtifactInventorySourceEvidence = (
     }
   }
   return collected;
+}
+
+export const collectArtifactInventorySourceEvidence = (
+  roots: readonly Evidence[],
+  lookup: EvidenceLookup | undefined,
+): Evidence[] => {
+  const steps = artifactInventorySourceEvidenceSteps(roots, lookup, false);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+export const collectArtifactInventorySourceEvidenceForRequest = async (
+  roots: readonly Evidence[],
+  lookup: EvidenceLookup | undefined,
+  operation: string,
+  signal?: AbortSignal,
+): Promise<Result<Evidence[], AnalysisError>> => {
+  if (signal === undefined)
+    return ok(collectArtifactInventorySourceEvidence(roots, lookup));
+  const steps = artifactInventorySourceEvidenceSteps(roots, lookup, true);
+  while (!signal.aborted) {
+    const step = steps.next();
+    await dispatchQueuedInterrupts();
+    if (signal.aborted) break;
+    if (step.done) return ok(step.value);
+  }
+  return err(cancelledBy(operation, signal));
 };
 
 const resolveCompleteArtifactInventory = async (

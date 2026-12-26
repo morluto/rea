@@ -229,7 +229,11 @@ const firstLocalOffset = async (
 ): Promise<bigint | undefined> => {
   const layout = ZIP_CENTRAL_HEADER;
   const offset = reader.u32(layout.localHeaderOffset);
-  if (offset !== ZIP_CLASSIC_DIRECTORY_LIMITS.offset) return BigInt(offset);
+  const diskStart = reader.u16(layout.diskStartOffset);
+  const wideOffset = offset === ZIP_CLASSIC_DIRECTORY_LIMITS.offset;
+  const wideDisk = diskStart === layout.diskStartSentinel;
+  if (diskStart !== 0 && !wideDisk) return undefined;
+  if (!wideOffset && !wideDisk) return BigInt(offset);
   const length = extent.comment - extent.extra;
   const extra = Buffer.from(await read(directory + extent.extra, length));
   if (extra.length !== length) return undefined;
@@ -238,11 +242,18 @@ const firstLocalOffset = async (
   if (!selected.ok || selected.value === undefined) return undefined;
   const { start, end } = selected.value;
   const sentinel = ZIP_CLASSIC_DIRECTORY_LIMITS.size;
-  const at =
+  let at =
     start +
     (reader.u32(layout.uncompressedSizeOffset) === sentinel ? 8 : 0) +
     (reader.u32(layout.compressedSizeOffset) === sentinel ? 8 : 0);
-  return at + 8 <= end ? fields.word(at, 64) : undefined;
+  let localOffset = BigInt(offset);
+  if (wideOffset) {
+    if (at + 8 > end) return undefined;
+    localOffset = fields.word(at, 64);
+    at += 8;
+  }
+  if (wideDisk && (at + 4 > end || fields.u32(at) !== 0)) return undefined;
+  return localOffset;
 };
 
 export const hasTrailingZipArchive = async (

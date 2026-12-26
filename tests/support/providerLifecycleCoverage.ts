@@ -1856,6 +1856,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-provisioning-profile": inProcess(
+    covered(
+      test(
+        "tests/acceptance/provisioningProfileCli.test.ts",
+        "matches app bundle comparisons and refusals across CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/apple/ProvisioningProfileProvider.test.ts",
+        "returns a cancellation instead of a partial report",
+      ),
+    ),
+  ),
   "rea-python-wheel": inProcess(
     covered(
       test(

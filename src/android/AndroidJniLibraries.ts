@@ -88,14 +88,10 @@ export const readAndroidJniLibraries = async (input: {
         input.environment ?? process.env,
         input.settings,
       );
-      const reader = new ZipArtifactReader(
-        input.snapshot,
-        "apk",
-        ANDROID_JNI_LIBRARY_LIMITS.factsBytes,
-        undefined,
-        undefined,
-        memberCount.value,
-      );
+      const reader = new ZipArtifactReader(input.snapshot, "apk", {
+        maximumMetadataReadBytes: ANDROID_JNI_LIBRARY_LIMITS.factsBytes,
+        memberCount: memberCount.value,
+      });
       const owner = {
         kind: "reader" as const,
         resource: input.snapshot,

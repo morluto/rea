@@ -363,6 +363,9 @@ export type SwitchExecutableMetadata = z.infer<
   typeof switchExecutableMetadataSchema
 >;
 
+export const nsoSegmentCompressionSchema = z.enum(["none", "lz4", "zbic"]);
+export type NsoSegmentCompression = z.infer<typeof nsoSegmentCompressionSchema>;
+
 export const switchExecutableEntryMetadataSchema = z.strictObject({
   kind: z.literal("switch-executable-entry"),
   role: z.enum(["text", "rodata", "data", "icon", "nacp", "romfs"]),
@@ -370,6 +373,7 @@ export const switchExecutableEntryMetadataSchema = z.strictObject({
   memory_offset: offset.nullable(),
   file_size: offset,
   compressed: z.boolean(),
+  compression: nsoSegmentCompressionSchema.exactOptional(),
   declared_sha256: sha256Hex.nullable(),
   observed_sha256: sha256Hex.nullable(),
   hash_status: z.enum(["match", "mismatch", "not-checked", "unavailable"]),

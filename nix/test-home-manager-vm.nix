@@ -84,7 +84,18 @@ let
   integrated = pkgs.writeShellScript "rea-home-user-packages" ''
     set -euo pipefail
     test "$(id -u)" != 0
-    cli=/etc/profiles/per-user/managed/bin/rea
+    bin=/etc/profiles/per-user/managed/bin
+    if test "$3" = removed; then
+      for name in rea rea-agents; do
+        test ! -e "$bin/$name"
+        test ! -L "$bin/$name"
+        test "$(command -v "$name")" = "/run/current-system/sw/bin/$name"
+        test "/run/current-system/sw/bin/$name" -ef "$1/bin/$name"
+      done
+      cmp before.json .claude.json
+      exit 0
+    fi
+    cli="$bin/rea"
     test "$(command -v rea)" = "$cli"
     test "$cli" -ef "$1/bin/rea"
     test "$(command -v rea-agents)" -ef "$1/bin/rea-agents"
@@ -111,6 +122,10 @@ pkgs.testers.runNixOSTest {
     specialisation.mixed.configuration = {
       programs.rea.enable = true;
       home-manager.users.managed.programs.rea.package = nextRea;
+    };
+    specialisation.removed.configuration = {
+      programs.rea.enable = true;
+      home-manager.users.managed.programs.rea.enable = pkgs.lib.mkForce false;
     };
     users.users.tester.isNormalUser = true;
     users.users.managed.isNormalUser = true;
@@ -146,6 +161,7 @@ pkgs.testers.runNixOSTest {
     for phase, system, package, node in [
         ("initial", None, "${selected}", "${nodejs}"),
         ("mixed", "/run/booted-system/specialisation/mixed", "${nextRea}", "${nextNode}"),
+        ("removed", "/run/booted-system/specialisation/removed", "${selected}", "${nodejs}"),
         ("restored", "/run/booted-system", "${selected}", "${nodejs}"),
     ]:
         if system is not None:

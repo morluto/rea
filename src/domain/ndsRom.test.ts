@@ -54,6 +54,17 @@ describe("DS cartridge header", () => {
     ).toMatchObject({ state: "recognized", format: "nds" });
   });
 
+  it("requires a complete matching header checksum when the logo bytes differ", () => {
+    const rom = ndsRomFixture();
+    expect(hasNdsHeader(rom.subarray(0, 0x15d))).toBe(false);
+    rom[0xc0] = rom[0xc0]! ^ 1;
+    expect(hasNdsHeader(rom)).toBe(false);
+    resealNdsHeader(rom);
+    expect(hasNdsHeader(rom.subarray(0, 0x15e))).toBe(false);
+    expect(hasNdsHeader(rom.subarray(0, 0x15f))).toBe(false);
+    expect(hasNdsHeader(rom.subarray(0, 0x160))).toBe(true);
+  });
+
   it("does not claim bytes whose stored logo CRC is not 0xCF56", () => {
     const rom = ndsRomFixture();
     rom.writeUInt16LE(0x1234, 0x15c);
@@ -138,10 +149,18 @@ describe("DS cartridge header", () => {
     );
   });
 
-  it("reports a cartridge header cut before its 0x200-byte extent as truncated", () => {
-    const rom = ndsRomFixture();
-    for (const size of [0x160, 0x1ff])
-      expect(() => parseNdsHeader(rom.subarray(0, size))).toThrow(
+  it.each([0x15e, 0x15f, 0x160, 0x1ff])(
+    "recognizes a %i-byte cartridge header and reports its missing bytes",
+    (size) => {
+      const prefix = ndsRomFixture().subarray(0, size);
+      expect(
+        recognizeArtifactFormat({
+          prefix,
+          fileSize: size,
+          espFlashLayout: false,
+        }),
+      ).toMatchObject({ state: "recognized", format: "nds" });
+      expect(() => parseNdsHeader(prefix)).toThrow(
         expect.objectContaining({
           failure: expect.objectContaining({
             kind: "truncated",
@@ -152,7 +171,8 @@ describe("DS cartridge header", () => {
           }),
         }),
       );
-  });
+    },
+  );
 
   it("refuses an unknown unit code as malformed", () => {
     const rom = ndsRomFixture();

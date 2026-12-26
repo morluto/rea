@@ -16,6 +16,7 @@ import { jsonParts } from "../domain/jsonSerialization.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import { MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS } from "../domain/analysisView/evidenceJsonView.js";
 import type { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
+import { fitsMcpRecoveryArguments } from "./mcpRecoveryAdmission.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -45,30 +46,49 @@ export const retainedEvidencePagingCall = (evidenceId: string) =>
 export interface RetainedRecoveryTools {
   readonly page: boolean;
   readonly exportBundle: boolean;
+  readonly maximumInputElements?: number;
 }
 
 export const DEFAULT_RETAINED_RECOVERY_TOOLS: RetainedRecoveryTools =
   Object.freeze({ page: true, exportBundle: true });
 
+const pagingArguments = retainedEvidencePagingCall("").arguments;
+
+export const canPageRetainedEvidence = (
+  tools: RetainedRecoveryTools,
+): boolean =>
+  tools.page &&
+  fitsMcpRecoveryArguments(pagingArguments, tools.maximumInputElements);
+
 export const retainedEvidenceRecovery = (
   evidenceId: string,
   tools: RetainedRecoveryTools = DEFAULT_RETAINED_RECOVERY_TOOLS,
 ) => {
-  if (tools.page)
+  if (canPageRetainedEvidence(tools)) {
+    const canSetPageLimit = fitsMcpRecoveryArguments(
+      { ...pagingArguments, view: { ...pagingArguments.view, limit: 1 } },
+      tools.maximumInputElements,
+    );
     return {
       next: retainedEvidencePagingCall(evidenceId),
-      guidance: `Call inspect_analysis_view with the supplied continuation arguments to page the exact JSON of the retained Evidence. Follow coverage.next_offset and join the pages in offset order; set view.limit, at most ${String(MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS)} UTF-16 code units, for fewer and larger pages.`,
+      guidance: `Call inspect_analysis_view with the supplied continuation arguments to page the exact JSON of the retained Evidence. Follow coverage.next_offset and join the pages in offset order.${
+        canSetPageLimit
+          ? ` Set view.limit, at most ${String(MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS)} UTF-16 code units, for fewer and larger pages.`
+          : ""
+      }`,
     };
+  }
   if (tools.exportBundle)
     return {
       next: { operation: "export_evidence_bundle" as const },
       guidance:
-        "Export the retained Evidence with export_evidence_bundle to consume the complete analysis.",
+        "Choose an output path and call export_evidence_bundle with that path to save the complete retained Evidence.",
     };
   return {
     next: undefined,
-    guidance:
-      "The Evidence remains retained in this session. The current tool catalog omits Evidence paging and bundle export.",
+    guidance: tools.page
+      ? `The Evidence remains retained in this session. This connection's input allowance (${String(tools.maximumInputElements)} elements) cannot fit Evidence paging, and its tool catalog omits bundle export.`
+      : "The Evidence remains retained in this session. The current tool catalog omits Evidence paging and bundle export.",
   };
 };
 

@@ -600,6 +600,17 @@ describe.skipIf(jdk === undefined)(
               byte_length: 12,
             },
           },
+          {
+            address: "0x2000",
+            value: "Caption",
+            string: {
+              encoding: "windows-1252",
+              encoding_status: "inferred",
+              termination: "present_or_not_required",
+              byte_length: 7,
+              layout: "delphi_ansi_literal",
+            },
+          },
         ],
       });
     });
