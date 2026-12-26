@@ -790,6 +790,16 @@ it("expires whole-row and field selections at shared boundaries and skips gaps",
   }
 });
 
+it.each([
+  "values[0,1][0,1].value,values[0,1].1.value",
+  "values[0,1].1.value,values[0,1][0,1].value",
+])("unions a nested slice with a numeric cell path: %s", async (filter) => {
+  const values = [[{ value: "left", type: "text" }, { value: "right" }, {}]];
+  expect(JSON.parse(await runFilteredCli({ values }, "json", filter))).toEqual({
+    values: [[{ value: "left" }, { value: "right" }]],
+  });
+});
+
 it("reports conflicting nested properties in selector order even when their slices start later", async () => {
   const rows = [{}, Object.assign([1], { label: "one" })];
   const { output } = captureResultOutput([

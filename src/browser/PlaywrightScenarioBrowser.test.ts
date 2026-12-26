@@ -1442,113 +1442,71 @@ it("applies command_timeout_ms to primary target lookup when service workers are
   }
 });
 
-it("closes a context that launches after its deadline before removing the profile", async () => {
-  const launch = phaseGate<string, BrowserContext>();
-  const close = phaseGate();
-  const scenario = { ...launchScenario, command_timeout_ms: 40 };
-  vi.useFakeTimers();
-  const opening = openPlaywrightScenarioBrowser(
-    scenario,
-    {},
-    {
-      launcher: {
-        launchPersistentContext: (profile) => launch.hold(profile),
-        connectOverCDP: async () => {
-          throw new Error("Unexpected connection");
+it.each(["resolved", "rejected"] as const)(
+  "records a late launch (%s) and keeps its profile until cleanup",
+  async (outcome) => {
+    const launch = phaseGate<string, BrowserContext>();
+    const close = phaseGate();
+    const scenario = { ...launchScenario, command_timeout_ms: 40 };
+    const lateContext = {
+      close: () => close.hold(),
+    } as unknown as BrowserContext;
+    vi.useFakeTimers();
+    const opening = openPlaywrightScenarioBrowser(
+      scenario,
+      {},
+      {
+        launcher: {
+          launchPersistentContext: (profile) => launch.hold(profile),
+          connectOverCDP: async () => {
+            throw new Error("Unexpected connection");
+          },
         },
       },
-    },
-  );
-  const lateContext = {
-    close: () => close.hold(),
-  } as unknown as BrowserContext;
-  try {
-    const profile = await launch.reached(opening, "browser startup");
-    await vi.advanceTimersByTimeAsync(40);
-    launch.release(lateContext);
-    await close.reached(opening, "late browser context release");
-    await expect(access(profile)).resolves.toBeUndefined();
-    close.release();
-    const failure = await opening.catch((cause: unknown) => cause);
-    expect(failure).toMatchObject({
-      reason: "timeout",
-      userMessage: expect.stringContaining(
-        "Browser launch and persistent-context startup",
-      ),
-      diagnostics: {
-        phase: "launch",
-        command_timeout_ms: 40,
-        profile_preparation_elapsed_ms: expect.any(Number),
-        elapsed_ms: expect.any(Number),
-        operation_settled_elapsed_ms: expect.any(Number),
-        operation_settled: "resolved",
-      },
-    });
-    expect(
-      (failure as { remediationAction?: string }).remediationAction,
-    ).not.toContain("--command-timeout-ms");
-    const diagnostics = (failure as { diagnostics: Record<string, unknown> })
-      .diagnostics;
-    expect(diagnostics.operation_settled_elapsed_ms).toBeGreaterThanOrEqual(
-      diagnostics.elapsed_ms as number,
     );
-    await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    launch.release(lateContext);
-    close.release();
     try {
-      const opened = await opening.catch(() => undefined);
-      await opened?.cleanup.close();
+      const profile = await launch.reached(opening, "browser startup");
+      await vi.advanceTimersByTimeAsync(80);
+      await expect(access(profile)).resolves.toBeUndefined();
+      if (outcome === "resolved") {
+        launch.release(lateContext);
+        await close.reached(opening, "late browser context release");
+        await expect(access(profile)).resolves.toBeUndefined();
+        close.release();
+      } else {
+        launch.reject(new Error("late Chromium launch failure"));
+      }
+      const failure = await opening.catch((cause: unknown) => cause);
+      expect(failure).toMatchObject({
+        reason: "timeout",
+        userMessage: expect.stringContaining(
+          "Browser launch and persistent-context startup",
+        ),
+        diagnostics: {
+          phase: "launch",
+          command_timeout_ms: 40,
+          profile_preparation_elapsed_ms: expect.any(Number),
+          elapsed_ms: 40,
+          operation_settled_elapsed_ms: 80,
+          operation_settled: outcome,
+        },
+      });
+      expect(
+        (failure as { remediationAction?: string }).remediationAction,
+      ).not.toContain("--command-timeout-ms");
+      await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
-      vi.useRealTimers();
+      launch.release(lateContext);
+      close.release();
+      try {
+        const opened = await opening.catch(() => undefined);
+        await opened?.cleanup.close();
+      } finally {
+        vi.useRealTimers();
+      }
     }
-  }
-});
-
-it("records a late launch rejection after reporting its deadline", async () => {
-  let profilePath = "";
-  const scenario = browserScenarioSchema.parse({
-    browser: { mode: "launch", executable_path: process.execPath },
-    start_url: { url: "https://example.test" },
-    command_timeout_ms: 40,
-    actions: scenarioActions,
-  });
-  const failure = await openPlaywrightScenarioBrowser(
-    scenario,
-    {},
-    {
-      launcher: {
-        connectOverCDP: async () => {
-          throw new Error("Unexpected connection");
-        },
-        launchPersistentContext: async (profile) => {
-          profilePath = profile;
-          await new Promise((resolve) => setTimeout(resolve, 80));
-          throw new Error("late Chromium launch failure");
-        },
-      },
-    },
-  ).then(
-    () => undefined,
-    (cause: unknown) => cause,
-  );
-  expect(failure).toMatchObject({
-    reason: "timeout",
-    diagnostics: {
-      phase: "launch",
-      command_timeout_ms: 40,
-      elapsed_ms: expect.any(Number),
-      operation_settled_elapsed_ms: expect.any(Number),
-      operation_settled: "rejected",
-    },
-  });
-  const diagnostics = (failure as { diagnostics: Record<string, unknown> })
-    .diagnostics;
-  expect(diagnostics.operation_settled_elapsed_ms).toBeGreaterThanOrEqual(
-    diagnostics.elapsed_ms as number,
-  );
-  await expect(access(profilePath)).rejects.toMatchObject({ code: "ENOENT" });
-});
+  },
+);
 
 it("closes a browser that connects after its deadline without waiting to report the timeout", async () => {
   vi.useFakeTimers();
