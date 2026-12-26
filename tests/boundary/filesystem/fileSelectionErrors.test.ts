@@ -14,6 +14,7 @@ import { createNativeToolchainService } from "../../../src/composition/binaryDia
 import { createPeCertificatesService } from "../../../src/composition/binaryDiagnostics/peCertificates.js";
 import { createPeImportsService } from "../../../src/composition/binaryDiagnostics/peImports.js";
 import { createPeLoadConfigService } from "../../../src/composition/binaryDiagnostics/peLoadConfig.js";
+import { createPdbService } from "../../../src/composition/binaryDiagnostics/pdb.js";
 import { createPeOverlayService } from "../../../src/composition/binaryDiagnostics/peOverlay.js";
 import { createPeResourcesService } from "../../../src/composition/binaryDiagnostics/peResources.js";
 import { createPythonPycService } from "../../../src/composition/pythonPyc.js";
@@ -40,6 +41,7 @@ it.each([
   ["inspect_kernel_module", createKernelModuleService],
   ["inspect_native_initializers", createNativeInitializersService],
   ["identify_native_toolchain", createNativeToolchainService],
+  ["inspect_pdb", createPdbService],
   ["inspect_pe_certificates", createPeCertificatesService],
   ["inspect_pe_imports", createPeImportsService],
   ["inspect_pe_load_config", createPeLoadConfigService],
