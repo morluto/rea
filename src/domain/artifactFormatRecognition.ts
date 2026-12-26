@@ -43,6 +43,7 @@ import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { psxExeRecognition } from "./psxExe.js";
+import { xbeRecognition } from "./xbe.js";
 import { hasLuaBytecodeHeader } from "./luaBytecode.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
@@ -280,6 +281,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   recognizeArchiveHeader,
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
+  ({ prefix, fileSize }) => {
+    const claim = xbeRecognition(prefix, fileSize);
+    return claim === undefined ? undefined : { ...claim, format: "xbe" };
+  },
   ({ prefix, fileSize }) => {
     const header = observeGodotPckHeader(prefix, fileSize);
     if (header === undefined) return undefined;

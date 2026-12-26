@@ -23,6 +23,7 @@ import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
+import { XBE_FIXTURE_ENTRY, xbe } from "../../../../src/domain/xbe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixture.js";
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
@@ -451,6 +452,22 @@ it.each([
     },
   },
   {
+    name: "an original Xbox XBE",
+    file: "default.xbe",
+    bytes: () => xbe(),
+    format: "xbe",
+    members: {
+      ".": {
+        kind: "xbe",
+        entry_point_candidates: [
+          { build: "retail", address: XBE_FIXTURE_ENTRY, section_index: 0 },
+        ],
+        certificate: { title_name: "Test Title", regions: expect.any(Array) },
+      },
+      "section-0.bin": { kind: "xbe-entry", role: "section", name: ".text" },
+    },
+  },
+  {
     name: "a Game Boy Color ROM",
     file: "game.gbc",
     bytes: () => gameBoyRom({ cgbFlag: 0x80, badGlobalChecksum: true }),
@@ -490,6 +507,24 @@ it.each([
         expect(inspected.metadata(path)).toMatchObject(metadata);
   },
 );
+
+it("applies the caller's header limit when inspecting an XBE", async () => {
+  const path = await fixturePath("default.xbe", xbe());
+  const withHeaderBytes = (header_bytes: number) =>
+    inspectArtifact(path, { artifact_limits: { xbe: { header_bytes } } });
+
+  expect(await withHeaderBytes(0xfff)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      reader_limit: {
+        parameter: "artifact_limits.xbe.header_bytes",
+        effective_value: 0xfff,
+        required_value: 0x1000,
+      },
+    },
+  });
+  expect(inspectionOf(await withHeaderBytes(0x1000)).format).toBe("xbe");
+});
 
 it.each([false, true])(
   "preserves MQL resource-tail coverage (nonzero: %s)",

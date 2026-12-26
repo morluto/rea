@@ -56,6 +56,7 @@ import {
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
+import { XbeArtifactReader } from "./XbeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
 import { RenpyArchiveArtifactReader } from "./RenpyArchiveArtifactReader.js";
 import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
@@ -609,6 +610,18 @@ const NON_ZIP_FORMATS = {
       new PsxExeArtifactReader(
         path,
         sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  xbe: container("xbe", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "XBE inventory reports the image header, the certificate's title, region, media, rating, disk and version fields, library versions, the debug file name and each section header. header.bin and one section-<index>.bin per section are stored ranges. Entry point and kernel thunk words are reported as stored, with the retail or debug entry that lands in a section. Signatures and certificate keys are not read or verified, and nothing is executed or decrypted.",
+    createReader: (path, options) =>
+      new XbeArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.xbe,
         options.readerLimits?.expanded_bytes,
       ),
   }),

@@ -419,6 +419,7 @@ function* projectArtifactInventoryViewSteps(
     inventory.manifest.root_format === "mega-drive-rom" ||
     inventory.manifest.root_format === "n64-rom" ||
     inventory.manifest.root_format === "psx-exe" ||
+    inventory.manifest.root_format === "xbe" ||
     inventory.manifest.root_format === "qualcomm-mbn" ||
     inventory.manifest.root_format === "apple-img4" ||
     inventory.manifest.root_format === "apple-pef" ||

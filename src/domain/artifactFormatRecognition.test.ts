@@ -68,6 +68,7 @@ import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
 import { mbnLegacyImage } from "./qualcommMbnImage.fixture.js";
 import { N64_MAX_ROM_BYTES } from "./n64Rom.js";
 import { n64RomImage } from "./n64Rom.fixture.js";
+import { xbe } from "./xbe.fixture.js";
 import { luaBytecodeChunk } from "./luaBytecode.fixture.js";
 import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
@@ -839,6 +840,7 @@ it.each([
   "GDPC.txt",
   "UnityFS",
   "-rom1fs-",
+  "XBEH-notes.txt",
 ])(
   "recognizes a tar whose first member name %j spells another format's magic",
   (name) => {
@@ -879,6 +881,27 @@ it.each([
       format: "ines",
       reason: expect.stringContaining("iNES"),
     },
+  },
+  {
+    label: "an XBE signature without headers",
+    prepare: (bytes: Buffer) => {
+      bytes.write("XBEH", 0, "ascii");
+    },
+    fallback: recognizedFormat("xbe"),
+  },
+  {
+    label: "an XBE whose headers extend beyond the file",
+    prepare: (bytes: Buffer) => {
+      xbe({ headersBytes: bytes.length + 1 }).copy(bytes);
+    },
+    fallback: recognizedFormat("xbe"),
+  },
+  {
+    label: "an XBE whose section headers lie outside its headers",
+    prepare: (bytes: Buffer) => {
+      xbe({ sectionCount: 0x100 }).copy(bytes);
+    },
+    fallback: recognizedFormat("xbe"),
   },
   {
     label: "an NRO extending beyond the file",
@@ -1214,6 +1237,7 @@ it("applies the UnityFS alignment change to format 6 from Unity 2019.4.15", () =
 });
 
 it.each([
+  ["xbe", xbe],
   ["nro", buildNro],
   ["godot-pck", () => buildGodotPck(2, [])],
   ["unityfs", () => buildUnityFs([{ path: "data", data: "sample" }])],

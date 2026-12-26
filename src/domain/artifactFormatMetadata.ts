@@ -31,6 +31,10 @@ import {
   psxExeMetadataSchema,
 } from "./formatMetadata/psxExeMetadata.js";
 import {
+  xbeEntryMetadataSchema,
+  xbeMetadataSchema,
+} from "./formatMetadata/xbeMetadata.js";
+import {
   macosPkgEntryMetadataSchema,
   macosPkgMetadataSchema,
 } from "./formatMetadata/macosPkgMetadata.js";
@@ -290,6 +294,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   n64RomEntryMetadataSchema,
   psxExeMetadataSchema,
   psxExeEntryMetadataSchema,
+  xbeMetadataSchema,
+  xbeEntryMetadataSchema,
 ]);
 export type ArtifactFormatMetadata = z.infer<
   typeof artifactFormatMetadataSchema
@@ -574,6 +580,9 @@ const declarationsByKind: {
     "Its header facts come from the executable's own bytes, which content comparison covers.",
   "psx-exe-entry":
     "role repeats the member path and load_address is in the header bytes; content comparison covers its bytes.",
+  xbe: "Its header, certificate and library facts come from the executable's own bytes, which content comparison covers.",
+  "xbe-entry":
+    "role and section_index repeat the member path, and the name, addresses, sizes and flags are in the header bytes; content comparison covers its bytes.",
   "nds-entry": {
     declaration: ({ role, ram_address, entry_address, overlay }) =>
       role === "file"
