@@ -5454,6 +5454,7 @@
 * shorten Electron page observation setup ([#24180](https://github.com/morluto/rea/issues/24180)) ([8574a8c](https://github.com/morluto/rea/commit/8574a8c1edb38fe95606c5c339e9c4ae10adb98c))
 * shorten normalized function comparison setup ([#24176](https://github.com/morluto/rea/issues/24176)) ([3d5895f](https://github.com/morluto/rea/commit/3d5895f368ab6f843ccc41a14c60548b29a33992))
 * **snapshot:** make the replay Evidence copy editable ([#20491](https://github.com/morluto/rea/issues/20491)) ([2fa0326](https://github.com/morluto/rea/commit/2fa03267b0c95d86f6555fea14030bdd97861858))
+* **swf:** accept variable U30 pushshort operands ([#24772](https://github.com/morluto/rea/issues/24772)) ([a6a7876](https://github.com/morluto/rea/commit/a6a787674f6e7e4d328487f904761572d34c3927))
 * **swf:** account for filter flags before clip actions ([#24715](https://github.com/morluto/rea/issues/24715)) ([b23af9d](https://github.com/morluto/rea/commit/b23af9d16e36e1dd5d61585a04db36f4b2c0ada9))
 * **swf:** check catch names against unequal ABC pools ([#23860](https://github.com/morluto/rea/issues/23860)) ([ec0bc91](https://github.com/morluto/rea/commit/ec0bc91305aa2e8bcd43b96fb5701763b9a8afb6))
 * **swf:** check MTASC and Haxe listings through CLI and MCP ([#24370](https://github.com/morluto/rea/issues/24370)) ([647a257](https://github.com/morluto/rea/commit/647a257db85c2c98f7fa93c590de34673be3a1ba))
