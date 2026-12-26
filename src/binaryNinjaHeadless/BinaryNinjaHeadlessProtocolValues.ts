@@ -8,7 +8,10 @@ import type { ContainingProcedureResolution } from "../domain/native/nativeObser
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { Utf8NdjsonOversizeError } from "../process/Utf8NdjsonLineBuffer.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
-import { jsonObjectSchema, jsonValueSchema } from "../domain/jsonValue.js";
+import {
+  ownedJsonObjectSchema,
+  ownedJsonValueSchema,
+} from "../domain/jsonValue.js";
 
 export const bridgeAddressSchema = z.string().regex(/^0x[0-9a-f]+$/u);
 
@@ -43,7 +46,7 @@ export const bridgeReplySchema = z.discriminatedUnion("ok", [
   z.object({
     id: z.number().int().nullable(),
     ok: z.literal(true),
-    result: jsonValueSchema,
+    result: ownedJsonValueSchema,
   }),
   z.object({
     id: z.number().int().nullable(),
@@ -51,7 +54,7 @@ export const bridgeReplySchema = z.discriminatedUnion("ok", [
     error: z.object({
       code: z.string(),
       message: z.string(),
-      details: jsonObjectSchema.optional(),
+      details: ownedJsonObjectSchema.optional(),
     }),
   }),
 ]);
