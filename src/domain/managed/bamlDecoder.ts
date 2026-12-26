@@ -1035,6 +1035,7 @@ export const decodeBaml = (
         break;
       case RECORD.TextWithConverter:
         addContent(cursor.string());
+        cursor.i16();
         break;
       case RECORD.TextWithId:
         addContent(stringValue(cursor.i16()));

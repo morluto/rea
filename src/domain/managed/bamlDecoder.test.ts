@@ -1021,6 +1021,30 @@ it("reports a short MSBAML header as truncated", () => {
   });
 });
 
+it("reads TextWithConverter only when its converter type id is present", () => {
+  const element = (record: Buffer) =>
+    bamlDocument(
+      baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+      record,
+      baml.elementEnd(),
+    );
+  expect(failure(element(baml.textWithConverter("hi")))).toMatchObject({
+    kind: "malformed",
+    format: "baml",
+    field: "TextWithConverter",
+  });
+  expect(
+    decode(
+      element(
+        baml.textWithConverter(
+          "hi",
+          knownType("System.Windows.ThicknessConverter"),
+        ),
+      ),
+    ).elements[0]?.content,
+  ).toEqual(["hi"]);
+});
+
 it("stops at its record and element budgets", () => {
   expect(failure(windowDocument(), { max_records: 5 })).toMatchObject({
     kind: "limit",
