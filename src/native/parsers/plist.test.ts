@@ -647,8 +647,19 @@ it("classifies an integral real that rounds like an exactly decoded binary integ
 
 it("rejects a truncated binary plist source", () => {
   const parsed = parsePlistBinary(Buffer.from("bplist00bad"));
-  if (parsed.ok) throw new Error("Expected malformed binary plist");
-  expect(parsed.error.message).toContain("trailer is truncated");
+  if (parsed.ok) throw new Error("Expected a truncated binary plist");
+  expect(parsed.error).toMatchObject({
+    message: expect.stringContaining("header and trailer"),
+    cause: {
+      failure: {
+        kind: "truncated",
+        format: "plist",
+        offset: 0,
+        field: "header and trailer",
+        extent: { availableBytes: 11, requiredBytes: 40 },
+      },
+    },
+  });
 });
 
 it("retains complete segmented XML keys in native plist fallback evidence", () => {

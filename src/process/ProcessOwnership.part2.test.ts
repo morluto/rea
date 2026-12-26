@@ -9,6 +9,7 @@ import {
   createOwnership,
   host,
   verifiedLineage,
+  processRow,
 } from "./ProcessOwnership.fixture.js";
 
 let ownership = createOwnership();
@@ -18,27 +19,9 @@ beforeEach(() => {
 describe("owned process-group cleanup discovery", () => {
   it("signals token-owned groups that were reparented outside the launcher tree", async () => {
     const processes = [
-      {
-        pid: 100,
-        parentPid: 1,
-        processGroupId: 100,
-        state: "S",
-        command: "fixture",
-      },
-      {
-        pid: 900,
-        parentPid: 1,
-        processGroupId: 900,
-        state: "S",
-        command: "detached-helper",
-      },
-      {
-        pid: 901,
-        parentPid: 900,
-        processGroupId: 900,
-        state: "S",
-        command: "detached-worker",
-      },
+      processRow(100, 1, 100, "fixture"),
+      processRow(900, 1, 900, "detached-helper"),
+      processRow(901, 900, 900, "detached-worker"),
     ];
     const signalGroup = vi.fn((processGroupId: number) => {
       for (let index = processes.length - 1; index >= 0; index -= 1)
@@ -65,15 +48,7 @@ describe("owned process-group cleanup discovery", () => {
   it("fails closed when a token-owned process remains after cleanup", async () => {
     const adapter: ProcessOwnershipHost = {
       listProcesses: () =>
-        Promise.resolve([
-          {
-            pid: 900,
-            parentPid: 1,
-            processGroupId: 900,
-            state: "S",
-            command: "detached-helper",
-          },
-        ]),
+        Promise.resolve([processRow(900, 1, 900, "detached-helper")]),
       environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
       signalGroup: vi.fn(),
     };
@@ -93,27 +68,9 @@ describe("owned process-group cleanup discovery", () => {
     const adapter: ProcessOwnershipHost = {
       listProcesses: () =>
         Promise.resolve([
-          {
-            pid: 100,
-            parentPid: 1,
-            processGroupId: 100,
-            state: "S",
-            command: "fixture",
-          },
-          {
-            pid: 101,
-            parentPid: 100,
-            processGroupId: 101,
-            state: "S",
-            command: "child-session",
-          },
-          {
-            pid: 104,
-            parentPid: 101,
-            processGroupId: 101,
-            state: "S",
-            command: "child-helper",
-          },
+          processRow(100, 1, 100, "fixture"),
+          processRow(101, 100, 101, "child-session"),
+          processRow(104, 101, 101, "child-helper"),
         ]),
       environment: (pid) =>
         Promise.resolve({
@@ -135,27 +92,9 @@ describe("owned process-group cleanup discovery", () => {
     const adapter: ProcessOwnershipHost = {
       listProcesses: () =>
         Promise.resolve([
-          {
-            pid: 100,
-            parentPid: 1,
-            processGroupId: 100,
-            state: "S",
-            command: "fixture",
-          },
-          {
-            pid: 105,
-            parentPid: 100,
-            processGroupId: 101,
-            state: "S",
-            command: "descendant",
-          },
-          {
-            pid: 101,
-            parentPid: 999,
-            processGroupId: 101,
-            state: "S",
-            command: "unrelated-group-leader",
-          },
+          processRow(100, 1, 100, "fixture"),
+          processRow(105, 100, 101, "descendant"),
+          processRow(101, 999, 101, "unrelated-group-leader"),
         ]),
       environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
       signalGroup,
@@ -195,15 +134,7 @@ describe("process environment permission diagnostics", () => {
       const diagnostic = `${code}: permission denied, open '/proc/900/environ'`;
       const adapter: ProcessOwnershipHost = {
         listProcesses: () =>
-          Promise.resolve([
-            {
-              pid: 900,
-              parentPid: 1,
-              processGroupId: 900,
-              state: "S",
-              command: "unverifiable-process",
-            },
-          ]),
+          Promise.resolve([processRow(900, 1, 900, "unverifiable-process")]),
         environment: () => Promise.reject(new Error(diagnostic)),
         signalGroup,
       };

@@ -6,6 +6,7 @@ import { cliTest } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { dfuseFile } from "../../src/domain/firmware/dfuse.fixture.js";
+import { crc32Complement as dfuCrc } from "../../src/domain/firmware/crc32Complement.js";
 import {
   UF2_FLAGS,
   rp2350WorkaroundBlock,
@@ -397,5 +398,61 @@ cliTest.for([0, 0x1234_5678])(
       details: { logical_path: ".", algorithm: "dfu-crc32" },
     });
     expect(await readdir(root)).toEqual(["firmware.dfu"]);
+  },
+);
+
+cliTest(
+  "reports nonzero unnamed target name bytes as unknown DfuSe coverage across CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-dfuse-unnamed-");
+    const path = join(root, "unnamed.dfu");
+    const bytes = Buffer.from(
+      dfuseFile({
+        targets: [
+          {
+            alternateSetting: 0,
+            elements: [{ address: 0x0800_0000, data: FLASH }],
+          },
+        ],
+      }),
+    );
+    bytes[22] = 0x58;
+    bytes.writeUInt32LE(
+      dfuCrc(bytes.subarray(0, bytes.length - 4)),
+      bytes.length - 4,
+    );
+    await writeFile(path, bytes);
+
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    const { graph } = readArtifactInspection(inspected);
+    const expectedLimitations = [
+      "DfuSe inventory lists each target element as one region at its declared address. It does not establish CPU, byte order, memory map, or an entry point; an alternate setting selects a device memory, not an address space REA can interpret.",
+      "Nonzero data in an unnamed DfuSe target name field starts at file offset 22.",
+    ];
+    expect(graph.coverage.status).toBe("unknown");
+    expect(graph.limitations).toEqual(expectedLimitations);
+    expect(graph.occurrences.map(({ logical_path }) => logical_path)).toEqual([
+      ".",
+      "target-0/element-0-0x08000000-0x08000003.bin",
+    ]);
+
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path });
+    try {
+      const mcp = evidenceResult(
+        await call("inspect_artifact", {}),
+        artifactInspectionResultSchema,
+      ).substeps[0]!.evidence.normalized_result;
+      expect(mcp.coverage.status).toBe("unknown");
+      expect(mcp.limitations).toEqual(expectedLimitations);
+      expect(mcp.occurrences.map(({ logical_path }) => logical_path)).toEqual([
+        ".",
+        "target-0/element-0-0x08000000-0x08000003.bin",
+      ]);
+    } finally {
+      await callOk(call, "close_binary");
+    }
   },
 );

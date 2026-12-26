@@ -583,7 +583,7 @@ cliTest(
   "reports a recognized IL2CPP magic with an incomplete version as corrupt truncation through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-il2cpp-prefix-fail-");
-    const { client, call } = await connectLocalToolsMcp();
+    const { client, call } = await sharedMcp();
 
     const path = join(root, "incomplete-version.dat");
     const bytes = Buffer.from([0xaf, 0x1b, 0xb1, 0xfa, 37, 0, 0]);
@@ -836,7 +836,7 @@ it("imports historical metadata Evidence with unavailable member collections wit
   const root = await createTestTempDirectory("rea-il2cpp-history-"),
     path = join(root, "global-metadata.dat");
   await writeFile(path, createIl2cppMetadataFixture({ version: 29 }).bytes);
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
   const fresh = await call("inspect_il2cpp_metadata", {
     path,
     detail: "complete",

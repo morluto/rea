@@ -1,9 +1,9 @@
+import { directAnalysisOutcome } from "./directAnalysisFailure.js";
+import { cliFailureOutcome } from "../cliLogging.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { NATIVE_TOOL_CONTRACTS } from "../contracts/native/nativeToolContracts.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
@@ -30,17 +30,14 @@ export const registerNativeCallCommands = (
     async (_document, context) => {
       const admitted = admittedContractInput(context);
       if (!admitted.ok)
-        return {
-          error: "Analysis failed",
-          ...projectAnalysisError(admitted.error),
-        };
+        return cliFailureOutcome(admitted.error, "Analysis failed");
       return runProviderAnalysis(
         context.sessionTarget!,
         contract.name,
         admitted.value as Readonly<Record<string, JsonValue>>,
         logger,
         context.signal,
-      ).then((result) => projectCliAnalysisResult(result));
+      ).then(directAnalysisOutcome);
     },
   );
 };

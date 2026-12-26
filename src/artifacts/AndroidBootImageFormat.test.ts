@@ -654,7 +654,7 @@ it("names unsafe vendor ramdisk paths and reports an uncovered section", () => {
     "vendor_ramdisk/same",
     "vendor_ramdisk/same-3",
   ]);
-  expect(result.value.unexposedSectionBytes).toBe(false);
+  expect(result.value.unexposedLayoutBytes).toBe(false);
   const uncovered = parsed(
     buildVendorBootImage({
       version: 4,
@@ -769,7 +769,27 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
       originalImageSize: image.length,
       vbmetaOffset: image.length,
       undecodedTrailingBytes: 0,
+      reservedNonZero: false,
       limitations: [],
+    },
+  });
+  const reservedDirty = Buffer.from(happy);
+  reservedDirty[reservedDirty.length - 28] = 0x5a;
+  reservedDirty[reservedDirty.length - 1] = 0x01;
+  const dirtyOffset = reservedDirty.length - 28;
+  expect(
+    inspectFooter(
+      reservedDirty.length,
+      reservedDirty.subarray(reservedDirty.length - 64),
+    ),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      present: true,
+      reservedNonZero: true,
+      limitations: [
+        `2 nonzero byte(s) in AVB footer reserved bytes, the first at offset ${String(dirtyOffset)}, were not decoded.`,
+      ],
     },
   });
   const bare = inspectFooter(image.length, image.subarray(image.length - 64));
@@ -801,6 +821,20 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
   expect(unpadded).toMatchObject({
     ok: true,
     value: { present: false, undecodedTrailingBytes: 0, limitations: [] },
+  });
+  expect(inspectFooter(facts.headerOccupied - 1, null)).toMatchObject({
+    ok: false,
+    error: {
+      kind: "truncated",
+      failure: {
+        field: "header",
+        offset: 0,
+        extent: {
+          availableBytes: facts.headerOccupied - 1,
+          requiredBytes: facts.headerOccupied,
+        },
+      },
+    },
   });
   const cut = inspectFooter(facts.dataEnd - 1, null);
   expect(cut).toMatchObject({
@@ -876,3 +910,43 @@ it("refuses an AVB footer with a major version libavb does not support", () => {
     );
   }
 });
+
+const headerOnlyBoot = (version: 0 | 1 | 2 | 3 | 4): Buffer =>
+  buildBootImage({
+    version,
+    kernel: Buffer.alloc(0),
+    ramdisk: Buffer.alloc(0),
+  });
+
+it.each([
+  ["boot v0", headerOnlyBoot(0), 1632, 2048],
+  ["boot v1", headerOnlyBoot(1), 1648, 2048],
+  ["boot v2", headerOnlyBoot(2), 1660, 2048],
+  ["boot v3", headerOnlyBoot(3), 1580, 4096],
+  ["boot v4", headerOnlyBoot(4), 1584, 4096],
+  ["vendor boot v3", buildVendorBootImage({ version: 3 }), 2112, 4096],
+  ["vendor boot v4", buildVendorBootImage({ version: 4 }), 2128, 4096],
+  [
+    "extended vendor boot v4",
+    buildVendorBootImage({ version: 4, headerSize: 5089 }),
+    5089,
+    8192,
+  ],
+])(
+  "requires the complete %s header page even without components",
+  (_name, image, headerSize, occupied) => {
+    for (const availableBytes of [headerSize, occupied - 1])
+      expect(failed(image.subarray(0, availableBytes))).toMatchObject({
+        kind: "truncated",
+        failure: {
+          field: "header",
+          offset: 0,
+          extent: { availableBytes, requiredBytes: occupied },
+        },
+      });
+    expect(parsed(image.subarray(0, occupied))).toMatchObject({
+      dataEnd: occupied,
+      imageEnd: occupied,
+    });
+  },
+);

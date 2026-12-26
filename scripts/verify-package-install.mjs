@@ -4,9 +4,25 @@ import { pathToFileURL } from "node:url";
 
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 
+const isActionsRunner = (environment, os) =>
+  environment.GITHUB_ACTIONS === "true" && environment.RUNNER_OS === os;
+
 export const packageInstallEnvironment = (environment) =>
-  environment.GITHUB_ACTIONS === "true" && environment.RUNNER_OS === "macOS"
+  isActionsRunner(environment, "macOS")
     ? { ...environment, UV_THREADPOOL_SIZE: "4" }
+    : environment;
+
+const withSemiSpace = (environment, sizeMiB) => ({
+  ...environment,
+  NODE_OPTIONS: [`--max-semi-space-size=${sizeMiB}`, environment.NODE_OPTIONS]
+    .filter(Boolean)
+    .join(" "),
+});
+
+export const tarballEnvironment = (environment) =>
+  isActionsRunner(environment, "macOS") ||
+  (isActionsRunner(environment, "Linux") && environment.RUNNER_ARCH === "ARM64")
+    ? withSemiSpace(environment, 16)
     : environment;
 
 export async function verifyPackageInstall({
@@ -37,7 +53,8 @@ export async function verifyPackageInstall({
 
   const cli = join(prefix, "bin", "rea");
   const packageRunnerCli = join(prefix, "bin", "rea-agents");
-  const installEnvironment = packageInstallEnvironment(environment);
+  const npmEnvironment = tarballEnvironment(environment);
+  const installEnvironment = packageInstallEnvironment(npmEnvironment);
   const install = (destination, ...options) =>
     commands.execNpm(
       [
@@ -55,11 +72,8 @@ export async function verifyPackageInstall({
     );
   const verifyInstalledPackage = async () => {
     await install(prefix, "--omit=dev", "--install-strategy=nested");
-    if (
-      !(await commands.run(packageRunnerCli, ["--help"], environment)).includes(
-        "setup",
-      )
-    )
+    const help = await commands.run(packageRunnerCli, ["--help"], environment);
+    if (!help.includes("setup"))
       throw new Error("packaged rea-agents alias did not expose setup");
     const processCaptureCapability = await readInstalledCapability(prefix);
     if (processCaptureCapability.available !== true)
@@ -118,11 +132,14 @@ const verifyInstalledPackageCanRepack = async (
   prefix,
   environment,
 ) => {
+  const repackEnvironment = isActionsRunner(environment, "macOS")
+    ? { ...withSemiSpace(environment, 8), UV_THREADPOOL_SIZE: "1" }
+    : tarballEnvironment(environment);
   const installedPackageRoot = join(prefix, "lib/node_modules/rea-agents");
   const repackedTarball = (
     await commands.execNpm(["pack", "--silent"], {
       cwd: installedPackageRoot,
-      env: environment,
+      env: repackEnvironment,
     })
   ).stdout.trim();
   await rm(join(installedPackageRoot, repackedTarball), { force: true });

@@ -37,9 +37,12 @@ export const readGodotPckHeaderFacts = (
 };
 
 export const GODOT_PCK_FIXED_HEADER_BYTES = 40;
+export const GODOT_PCK_RESERVED_BYTES = 64;
 
 export const godotPckHeaderEnd = (start: number, version: number): number =>
-  start + (version === 1 ? 84 : version === 2 ? 96 : 104);
+  start +
+  (version === 1 ? 20 : version === 2 ? 32 : GODOT_PCK_FIXED_HEADER_BYTES) +
+  GODOT_PCK_RESERVED_BYTES;
 
 export type GodotPckHeaderObservation =
   | {

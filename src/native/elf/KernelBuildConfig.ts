@@ -267,6 +267,7 @@ const classifyValue = async (
   signal: AbortSignal | undefined,
 ): Promise<{ kind: Entry["kind"]; value: string } | null> => {
   if (raw === "y" || raw === "m") return { kind: raw, value: raw };
+  if (raw === "") return { kind: "empty", value: raw };
   if (KERNEL_BUILD_CONFIG_NUMBER.test(raw))
     return { kind: "number", value: raw };
   const text = await unquote(raw, signal);

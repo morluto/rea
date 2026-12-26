@@ -1,32 +1,6 @@
-import changedPath from "node:path";
-import path from "node:path";
-import posix from "node:path/posix";
-import changedUrl from "node:url";
-import url from "node:url";
 import { expect, it } from "vitest";
 
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
-
-it("observes that separate Node default imports share mutable helper slots", () => {
-  expect(changedPath).toBe(path);
-  expect(changedUrl).toBe(url);
-  expect(path.posix).toBe(posix);
-  const resolve = changedPath.resolve;
-  const decode = changedUrl.fileURLToPath;
-  try {
-    changedPath.resolve = (first) => first;
-    changedUrl.fileURLToPath = () => "/changed/main.mjs";
-    expect(path.resolve("/runtime/actual.cjs", "/source", "decoy.cjs")).toBe(
-      "/runtime/actual.cjs",
-    );
-    expect(url.fileURLToPath("file:///source/main.mjs")).toBe(
-      "/changed/main.mjs",
-    );
-  } finally {
-    changedPath.resolve = resolve;
-    changedUrl.fileURLToPath = decode;
-  }
-});
 
 it.each([
   [

@@ -28,6 +28,13 @@ export const stepsSchema = z.array(
   }),
 );
 
+export function* packageScriptNames(command: string) {
+  for (const [, name] of command.matchAll(
+    /\b(?:npm run (?:--silent\s+)?|node --run )(?!--)([\w:.-]+)/gu,
+  ))
+    if (name) yield name;
+}
+
 export function conditionValue(
   condition: string | undefined,
   context: Record<string, unknown>,

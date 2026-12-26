@@ -19,6 +19,11 @@ type RequireOriginReader = (
   state: JavaScriptSemanticAnalysisState,
 ) => JavaScriptRequireOrigin | undefined;
 
+type ConvertedBuiltinReader = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+) => JavaScriptModuleOrigin | undefined;
+
 type RequireLoaderReader = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -26,18 +31,24 @@ type RequireLoaderReader = (
 ) => JavaScriptRequireLoaderFact;
 
 export const semanticRequireOriginReaders: {
-  origin: RequireOriginReader | undefined;
   candidate: RequireOriginReader | undefined;
+  converted: ConvertedBuiltinReader | undefined;
   loader: RequireLoaderReader | undefined;
-} = { origin: undefined, candidate: undefined, loader: undefined };
-
-export const readSemanticRequireOrigin: RequireOriginReader = (node, state) =>
-  semanticRequireOriginReaders.origin?.(node, state);
+} = {
+  candidate: undefined,
+  converted: undefined,
+  loader: undefined,
+};
 
 export const readSemanticRequireOriginCandidate: RequireOriginReader = (
   node,
   state,
 ) => semanticRequireOriginReaders.candidate?.(node, state);
+
+export const readSemanticConvertedBuiltinExport: ConvertedBuiltinReader = (
+  node,
+  state,
+) => semanticRequireOriginReaders.converted?.(node, state);
 
 export const readSemanticRequireLoader: RequireLoaderReader = (
   node,

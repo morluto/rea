@@ -27,6 +27,7 @@ export const androidJniTableEntrySchema = z.strictObject({
   entry_index: index,
   name: z.string().min(1),
   descriptor: dexDescriptorSchema,
+  signature_prefix: z.literal("!").exactOptional(),
   function_address: address,
   code_address: address,
   function_file_offset: index.nullable(),

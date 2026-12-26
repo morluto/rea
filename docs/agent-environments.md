@@ -742,7 +742,7 @@ tools.
 state views report `method-replay` and coverage counts them as recorded reads.
 
 A line establishes whole-collection membership only from the beginning:
-`offset`, `start`, `_start` and `page` must be zero when present. Positive or
+`offset`, `skip`, `start`, `_start` and `page` must be zero when present. Positive or
 malformed positions do not by themselves establish whole membership. A separate
 query model may describe supported paging; an empty later page cannot start
 returning earlier entities merely because it was empty in the capture.

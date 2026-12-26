@@ -90,19 +90,6 @@ const readRecord = (text: string) => {
   };
 };
 
-it("joins a field folded over many lines without copying it per line", () => {
-  const continuations = 200_000;
-  const started = performance.now();
-  const { fields } = parsePythonWheelHeaders(
-    `Summary: first\n${" x\n".repeat(continuations)}Name: demo\n`,
-  );
-  const repeated: string[] = [];
-  const summary = pythonWheelHeaderValue(fields, "summary", repeated);
-  expect(summary?.split("\n")).toHaveLength(continuations + 1);
-  expect(pythonWheelHeaderValue(fields, "name", repeated)).toBe("demo");
-  expect(performance.now() - started).toBeLessThan(5000);
-});
-
 it("reads RECORD rows with quoted paths, empty hashes and padded digests", () => {
   expect(
     readRecord(

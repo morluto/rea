@@ -91,10 +91,8 @@ export const discoverSetupState = async (input: {
           remediation: hopperInstall.remediation,
         }
       : undefined;
-  const [clients, detectedClients] = await Promise.all([
-    input.host.supportedClients(),
-    input.host.detectedClients(),
-  ]);
+  const clients = await input.host.supportedClients();
+  const detectedClients = await input.host.detectedClients(clients);
   const detectedIds = new Set(detectedClients.map(({ name }) => name));
   const registrations = initialDoctor.identity?.registrations ?? [];
   const registrationByClient = new Map(

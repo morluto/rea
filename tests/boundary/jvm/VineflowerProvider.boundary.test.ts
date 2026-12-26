@@ -1,4 +1,3 @@
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import {
   chmod,
   lstat,
@@ -11,7 +10,6 @@ import { createHash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -30,6 +28,7 @@ import { waitFor } from "../../support/testWait.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { VineflowerProvider } from "../../../src/jvm/VineflowerProvider.js";
 import { jvmResultSchemas } from "../../../src/domain/jvm/jvmAnalysis.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const require = createRequire(import.meta.url);
 const fixture = async (body = "") => {
@@ -906,15 +905,11 @@ it.each(["rollback", "commit-and-rollback"] as const)(
       { kind: "session", session },
       { jvmAnalysis: f.provider },
     );
-    const client = new Client(
-      { name: "jvm-published-cleanup", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "jvm-published-cleanup",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const response = await client.callTool({
         name: "decompile_jvm_artifact",
         arguments: { path: f.path, output_directory: f.output },

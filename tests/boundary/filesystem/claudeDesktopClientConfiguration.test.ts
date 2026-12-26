@@ -23,7 +23,7 @@ import {
   configureClientConfiguration,
   inspectClientConfiguration,
 } from "../../../src/application/SetupClientConfiguration.js";
-import { detectClients } from "../../../src/application/SetupHost.js";
+import { detectClients } from "../../fixtures/setupClientDetection.js";
 import { failedConfigurationMessage } from "../../../src/application/SetupClients.js";
 import {
   registrationPersistenceDetail,

@@ -1,6 +1,9 @@
 import { z } from "zod";
 
-import { inspectorEndpointSchema } from "../browserObservation.js";
+import {
+  inspectorEndpointSchema,
+  browserTargetIdSchema,
+} from "../browserObservation.js";
 import { prefixedDigestSchema } from "../digests.js";
 
 const observationTextSchema = z.string().min(1);
@@ -28,7 +31,7 @@ const observedJavaScriptRuntimeKindSchema = javascriptRuntimeKindSchema.or(
 
 export const observeJavaScriptRuntimeInputSchema = z.strictObject({
   ...runtimeEndpoint,
-  target_id: z.string().min(1),
+  target_id: browserTargetIdSchema,
   runtime_kind: javascriptRuntimeKindSchema.optional(),
   observation_ms: z.int().min(0).default(100),
 });

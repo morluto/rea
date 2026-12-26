@@ -4,12 +4,14 @@ import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { PRODUCT_IDENTITY } from "../dist/identity.js";
-import { DEFAULT_CATALOG_IDENTITY } from "../dist/contracts/catalog/catalogIdentity.js";
 
 import { extractPackageFiles } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
-import { packageInstallEnvironment } from "./verify-package-install.mjs";
+import {
+  packageInstallEnvironment,
+  tarballEnvironment,
+} from "./verify-package-install.mjs";
 import {
   extractPluginPlatforms,
   packPluginPlatforms,
@@ -24,8 +26,12 @@ const { parseSkillManifestMetadata } = await importVerifierSource(
 
 async function stagePluginPackage(root, stagingDirectory, commands) {
   const [{ files }] = JSON.parse(
-    (await commands.execNpm(["pack", "--dry-run", "--json"], { cwd: root }))
-      .stdout,
+    (
+      await commands.execNpm(["pack", "--dry-run", "--json"], {
+        cwd: root,
+        env: tarballEnvironment(process.env),
+      })
+    ).stdout,
   );
   const directories = new Set();
   const runtime = [];
@@ -87,6 +93,7 @@ export async function verifyPackagePack({
   root,
   workspace,
   commands,
+  catalog,
   extractPlugin = false,
 }) {
   const packDirectory = join(workspace, "pack");
@@ -132,6 +139,7 @@ export async function verifyPackagePack({
         ["pack", "--silent", "--pack-destination", packDirectory],
         {
           cwd: stagingDirectory,
+          env: tarballEnvironment(process.env),
         },
       )
     ).stdout.trim(),
@@ -213,11 +221,14 @@ export async function verifyPackagePack({
   const skill = await readPackedText(
     "package/skills/reverse-engineer-anything/SKILL.md",
   );
+  const identity =
+    catalog ??
+    (await import("../dist/contracts/catalog/catalogIdentity.js"))
+      .DEFAULT_CATALOG_IDENTITY;
   const skillMetadata = parseSkillManifestMetadata(skill);
   if (
     !skillMetadata.ok ||
-    skillMetadata.value.toolCount !==
-      DEFAULT_CATALOG_IDENTITY.counts.mcp_tools ||
+    skillMetadata.value.toolCount !== identity.counts.mcp_tools ||
     skillMetadata.value.hasCatalogDigest
   )
     throw new Error(

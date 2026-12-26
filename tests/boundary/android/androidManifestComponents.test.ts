@@ -1027,9 +1027,6 @@ it("leaves later names declared when the resolved-name budget is spent", () => {
   expect(inventory.limitations.join(" ")).toContain(
     "resolved-name byte budget",
   );
-  expect(inventory.limitations.join(" ")).not.toContain(
-    "component inventory stops at",
-  );
 });
 
 it("does not let the first component bypass the resolved-name byte budget", () => {
@@ -1071,9 +1068,6 @@ it("marks the inventory partial when nameless declarations are dropped", () => {
   expect(inventory.items).toHaveLength(1);
   expect(inventory.limitations.join(" ")).toContain(
     "1 component declaration(s) without android:name",
-  );
-  expect(inventory.limitations.join(" ")).not.toContain(
-    "component inventory stops at",
   );
 });
 

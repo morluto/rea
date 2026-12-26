@@ -3,9 +3,11 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 cliTest(
   "rejects a regular-file Electron application root through CLI and MCP",
@@ -38,7 +40,7 @@ cliTest(
     };
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject(error);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const reply = await call("capture_electron_scenario", input);
     expect(reply.isError).toBe(true);
     const content = reply.content.find((item) => item.type === "text");
@@ -76,7 +78,7 @@ cliTest(
     });
     expect(response.stdout).toContain("ENOENT");
 
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     for (const [field, path] of Object.entries(missing)) {
       const result = await call("capture_electron_scenario", {
         executable_path: process.execPath,
@@ -158,7 +160,7 @@ cliTest.skipIf(isWindows)(
       },
     });
 
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const result = await call("capture_electron_scenario", request);
     expect(result.isError).toBe(true);
     expect(errorBody(result)).toMatchObject({
@@ -202,7 +204,7 @@ cliTest.skipIf(isWindows)(
     });
     expect(response.stdout).toContain("Process failed to launch");
 
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const analysis = await call("analyze_javascript_application", {
       input_path: application,
     });

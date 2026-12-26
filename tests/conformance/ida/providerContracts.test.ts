@@ -83,7 +83,7 @@ describe.each(["attached", "headless"] as const)(
           );
           if (contract === undefined)
             throw new Error(`Missing tool contract for ${operation}`);
-          const serialized = delivery.toEvidenceToolResult(
+          const serialized = await delivery.toEvidenceToolResult(
             evidence,
             contract,
             undefined,

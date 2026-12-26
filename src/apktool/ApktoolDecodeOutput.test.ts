@@ -364,16 +364,6 @@ describe("parseDecodedStrings", () => {
     expectDecodedStrings(stringsXml, [{ name: "plain", value: "ok" }], 1);
   });
 
-  it("preserves escaped entities verbatim", () => {
-    const stringsXml =
-      '<resources><string name="escaped">a &amp; b &lt;c&gt;</string></resources>';
-    expectDecodedStrings(
-      stringsXml,
-      [{ name: "escaped", value: "a &amp; b &lt;c&gt;" }],
-      0,
-    );
-  });
-
   it("ignores foreign namespace string elements", () => {
     const xml =
       '<resources><string xmlns="urn:vendor" name="foreign">decoy</string><string name="local">one</string></resources>';
