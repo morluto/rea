@@ -353,6 +353,46 @@ cliTest(
   },
 );
 
+cliTest(
+  "refuses a hand-reordered bundle in evidence-export without advising another export of the same file",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-bundle-noncanonical-cli-");
+    const path = join(root, "reordered.json");
+    const output = join(root, "exported.json");
+    const bundle = revisionBundle();
+    const reordered = { ...bundle, records: [...bundle.records].reverse() };
+    const encoded = JSON.stringify(reordered);
+    await writeFile(path, encoded);
+    const result = await cli.run({
+      arguments: ["evidence-export", path, output, "--json"],
+      environment: { REA_LOG_LEVEL: "silent" },
+    });
+    expect(result.exitCode).toBe(1);
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected shared MCP session");
+    const imported = await call("import_evidence_bundle", { path });
+    expect(imported.isError).toBe(true);
+    for (const error of [result.json, parseMcpToolError(imported).error]) {
+      expect(error).toMatchObject({
+        code: "evidence_integrity_mismatch",
+        retry_class: "never",
+        message: expect.stringContaining("sections are not canonical: records"),
+        remediation: {
+          action: expect.stringMatching(
+            /original.*export_evidence_bundle.*rerun the original analysis/u,
+          ),
+        },
+      });
+      expect(error).not.toMatchObject({
+        message: expect.stringContaining("export_evidence_bundle"),
+      });
+      expect(JSON.stringify(error)).not.toMatch(/re-export the bundle/iu);
+    }
+    expect(await readFile(path, "utf8")).toBe(encoded);
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
 cliTest.for([
   "export_evidence_bundle",
   "compare_bundles",
@@ -401,6 +441,10 @@ cliTest(
         {
           code: "invalid_request",
           category: "invalid_input",
+          message: expect.stringContaining(record.evidence_id),
+          remediation: {
+            action: expect.stringMatching(/original.*export_evidence_bundle/u),
+          },
           details: {
             path,
             operation: "read",
@@ -429,6 +473,9 @@ cliTest(
           message: expect.stringContaining(
             `${firstUnknown.unknown_id} revision history has a gap`,
           ),
+          remediation: {
+            action: expect.stringContaining("rerun the original analysis"),
+          },
         },
       ],
     ] as const) {
@@ -555,6 +602,12 @@ cliTest(
         expect(error).not.toMatchObject({
           message: expect.stringContaining(misleading),
         });
+        expect(error).not.toMatchObject({
+          message: expect.stringContaining(recovery),
+        });
+        expect(error).not.toMatchObject({
+          remediation: { action: expect.stringContaining(misleading) },
+        });
       }
       expect(await readFile(path, "utf8")).toBe(input);
     }
@@ -596,6 +649,9 @@ cliTest(
     for (const error of [imported.json, parseMcpToolError(response).error]) {
       expect(error).toMatchObject(refusal);
       expect(error).toMatchObject({
+        remediation: { action: RECREATE_EVIDENCE_GUIDANCE },
+      });
+      expect(error).not.toMatchObject({
         message: expect.stringContaining(RECREATE_EVIDENCE_GUIDANCE),
       });
     }

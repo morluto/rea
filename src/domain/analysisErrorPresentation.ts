@@ -142,6 +142,8 @@ export const analysisErrorRemediationAction = (
   if (owned !== undefined) return owned;
   if (
     (error instanceof ProviderAdapterError ||
+      error instanceof EvidenceIntegrityError ||
+      error instanceof EvidenceFileError ||
       error instanceof AnalysisCapabilityUnavailableError) &&
     error.remediationAction !== undefined
   )

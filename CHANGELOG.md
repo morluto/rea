@@ -840,6 +840,8 @@
 
 - Refresh the CLI update notice when the selected npm registry changes. [#22870](https://github.com/morluto/rea/pull/22870). Thanks @Plastic-time.
 
+- Explain how to recover a refused Evidence bundle without asking callers to export the same invalid file again. Distinguish a single Evidence record from a damaged bundle. [#10154](https://github.com/morluto/rea/pull/10154). Thanks @box-grok.
+
 - Reject unsupported report formats before `rea config`, `evidence-export`, `setup` or `update` changes files. [#22735](https://github.com/morluto/rea/pull/22735). Thanks @Plastic-time.
 
 - Have `rea doctor` name the client or shared skill in setup commands for missing registrations or a missing skill. [#22570](https://github.com/morluto/rea/pull/22570). Thanks @Plastic-time.

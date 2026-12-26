@@ -152,10 +152,11 @@ describe("evidence bundle failure classification", () => {
         ok: false,
         error: {
           kind: "invalid-bundle",
-          message: expect.stringContaining("reader that supports"),
+          remediationAction: expect.stringContaining("reader that supports"),
         },
       });
       if (result.ok) throw new Error("Expected an unfamiliar artifact");
+      expect(result.error.message).not.toContain("reader that supports");
       expect(result.error.message).toContain(
         `at artifacts.0.${field}: Unexpected ${field} "future-target" (2 more issues)`,
       );

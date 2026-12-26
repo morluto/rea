@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { isRecord } from "../kernel/isRecord.js";
-import { ParseFailureError, unsupportedInput } from "./parseFailure.js";
+import { ParseFailureError } from "./parseFailure.js";
 
 export const EVIDENCE_FORMAT_REVISION = 2;
 
@@ -22,34 +22,45 @@ export const evidenceFormatSchema = z.literal(EVIDENCE_FORMAT_REVISION, {
     `evidence_format must be ${String(EVIDENCE_FORMAT_REVISION)}. ${evidenceFormatGuidance(input)}`,
 });
 
-const EVIDENCE_BUNDLE_FORMAT = "evidence-bundle";
-const EVIDENCE_RECORD_FORMAT = "evidence-record";
+type EvidenceSourceFormat = "evidence-bundle" | "evidence-record";
 
-export type UnsupportedEvidenceFormat = ParseFailureError<"unsupported">;
+class UnsupportedEvidenceFormat extends ParseFailureError<"unsupported"> {
+  constructor(
+    format: EvidenceSourceFormat,
+    readonly diagnosis: string,
+    readonly remediationAction: string,
+  ) {
+    super({
+      kind: "unsupported",
+      format,
+      detail: `${diagnosis} ${remediationAction}`,
+      field: "evidence_format",
+      undecodedContent: true,
+    });
+  }
+}
+
+export type { UnsupportedEvidenceFormat };
 
 export const isUnsupportedEvidenceFormat = (
   cause: unknown,
 ): cause is UnsupportedEvidenceFormat =>
-  cause instanceof ParseFailureError &&
-  cause.kind === "unsupported" &&
-  (cause.failure.format === EVIDENCE_BUNDLE_FORMAT ||
-    cause.failure.format === EVIDENCE_RECORD_FORMAT);
+  cause instanceof UnsupportedEvidenceFormat;
 
-const admitFormat = (
-  input: object,
-  format: typeof EVIDENCE_BUNDLE_FORMAT | typeof EVIDENCE_RECORD_FORMAT,
-  noun: string,
-): void => {
+const admitFormat = (input: object, format: EvidenceSourceFormat): void => {
   const found: unknown = Reflect.get(input, "evidence_format");
   if (found === EVIDENCE_FORMAT_REVISION) return;
-  throw unsupportedInput(
+  const noun =
+    format === "evidence-record" ? "Evidence record" : "Evidence bundle";
+  const revision = String(EVIDENCE_FORMAT_REVISION);
+  const mismatch =
+    found === undefined
+      ? `This ${noun} predates format revision ${revision}`
+      : `${noun} format ${JSON.stringify(found)} is not format ${revision}`;
+  throw new UnsupportedEvidenceFormat(
     format,
-    `${
-      found === undefined
-        ? `This ${noun} predates format revision ${String(EVIDENCE_FORMAT_REVISION)}`
-        : `${noun} format ${JSON.stringify(found)} is not format ${String(EVIDENCE_FORMAT_REVISION)}`
-    }, which this REA release reads. ${evidenceFormatGuidance(found)}`,
-    { field: "evidence_format", undecodedContent: true },
+    `${mismatch}, which this REA release reads.`,
+    evidenceFormatGuidance(found),
   );
 };
 
@@ -67,12 +78,12 @@ export const admitEvidenceRecordFormat = (input: unknown): void => {
     Object.hasOwn(input, "evidence_format") ||
     RECORD_MEMBERS.every((member) => Object.hasOwn(input, member))
   )
-    admitFormat(input, EVIDENCE_RECORD_FORMAT, "Evidence record");
+    admitFormat(input, "evidence-record");
 };
 
 export const admitEvidenceBundleFormat = (input: unknown): void => {
   if (!isRecord(input) || !Object.hasOwn(input, "records")) return;
-  admitFormat(input, EVIDENCE_BUNDLE_FORMAT, "Evidence bundle");
+  admitFormat(input, "evidence-bundle");
   if (Array.isArray(input.records))
     for (const record of input.records) admitEvidenceRecordFormat(record);
 };

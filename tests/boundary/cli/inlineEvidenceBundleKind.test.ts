@@ -57,11 +57,13 @@ cliTest(
       const expected = {
         code: "invalid_request",
         category: "invalid_input",
+        message: expect.stringContaining(record.evidence_id),
         details: {
           issues: [
             {
               path: scenario.path,
               reason: "invalid_value",
+              message: expect.stringContaining("records and manifest"),
               observed: { detected_kind: "evidence-record" },
             },
           ],
@@ -70,9 +72,13 @@ cliTest(
           action: expect.stringContaining("export_evidence_bundle"),
         },
       };
-      expect(result.json).toMatchObject(expected);
       expect(response.isError).toBe(true);
-      expect(parseMcpToolError(response).error).toMatchObject(expected);
+      for (const error of [result.json, parseMcpToolError(response).error]) {
+        expect(error).toMatchObject(expected);
+        expect(
+          JSON.stringify(error).match(/export_evidence_bundle/gu),
+        ).toHaveLength(1);
+      }
     }
 
     const altered = { ...record, normalized_result: { observed: false } };

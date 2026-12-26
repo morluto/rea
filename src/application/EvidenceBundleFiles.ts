@@ -162,12 +162,14 @@ export const authenticateOwnedEvidenceBundleValue = async (
           cause: failure.cause,
           detectedKind: "evidence-record",
           userMessage: failure.message,
+          remediationAction: failure.remediationAction,
         }),
       );
     return err(
       new EvidenceIntegrityError("Evidence bundle validation failed", {
         cause: failure.cause,
         userMessage: failure.message,
+        remediationAction: failure.remediationAction,
       }),
     );
   }
@@ -209,7 +211,9 @@ const validateBundlePayloads = async (
       return err(
         new EvidenceIntegrityError("Evidence bundle validation failed", {
           cause: parsedCapture.error,
-          userMessage: `Process capture record ${record.evidence_id} has an invalid normalized_result (${describeValidationFailure(parsedCapture.error)}). Recreate or re-export the bundle, then try again.`,
+          userMessage: `Process capture record ${record.evidence_id} has an invalid normalized_result (${describeValidationFailure(parsedCapture.error)}).`,
+          remediationAction:
+            "Rerun the capture that produced this record and save a new bundle. Exporting the same record again cannot repair it.",
         }),
       );
     }

@@ -1020,6 +1020,9 @@ describe("evidence bundle process-capture payloads", () => {
     const rejected = await writeBundle(value, existing, true);
     if (rejected.ok) throw new Error("Expected invalid capture rejection");
     expect(rejected.error).toEqual(invalidCapture);
+    expect(projectAnalysisError(rejected.error)).toMatchObject({
+      remediation: { action: expect.stringContaining("Rerun the capture") },
+    });
     expect(await readdir(directory)).toEqual(["existing.json"]);
     expect(await readFile(existing, "utf8")).toBe("original");
 

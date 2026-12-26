@@ -43,7 +43,8 @@ export const unsupportedEvidenceFormatError = (
 ): EvidenceIntegrityError =>
   new EvidenceIntegrityError(cause.message, {
     cause,
-    userMessage: cause.message,
+    userMessage: cause.diagnosis,
+    remediationAction: cause.remediationAction,
     ...(side === undefined ? {} : { side }),
   });
 

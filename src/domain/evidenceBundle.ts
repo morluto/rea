@@ -6,10 +6,7 @@ import { InvalidResidualUnknownGraphError } from "./residualUnknownGraphError.js
 import { withEvidenceSubjectDeclaration } from "./evidenceSubject.js";
 import { digestSchema } from "./digests.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
-import {
-  AnalysisInputError,
-  type AnalysisInputIssue,
-} from "./analysisErrorCore.js";
+import { AnalysisInputError } from "./analysisErrorCore.js";
 import { err, ok, type Result } from "./result.js";
 import {
   describeValidationFailure,
@@ -401,16 +398,17 @@ type EvidenceBundleValidationFailure =
   | InvalidResidualUnknownGraphError
   | NonCanonicalEvidenceBundleError;
 
-export type EvidenceBundleFailure = {
+export interface EvidenceBundleFailure {
   readonly kind: "single-record" | "unsupported-format" | "invalid-bundle";
-  readonly message: string;
   readonly cause: EvidenceBundleValidationFailure;
-};
+  readonly message: string;
+  readonly remediationAction: string;
+}
 
 const describeBundleSchemaFailure = (
   input: unknown,
   cause: z.ZodError,
-): string => {
+): EvidenceBundleFailure => {
   const [section, index, field] = firstValidationIssue(cause)?.path ?? [];
   const artifactField =
     typeof index === "number" &&
@@ -426,12 +424,17 @@ const describeBundleSchemaFailure = (
         detail = `Unexpected ${field} ${quotedExcerpt(value, 64)}`;
     }
   }
-  const recovery =
+  const remediationAction =
     artifactField ||
     (section === "records" && typeof index === "number" && field === "subject")
       ? "An older reader can reject a whole bundle for one unfamiliar target. Keep the original and check it with a REA reader that supports all its targets and selections. If it still fails, request an unmodified copy."
       : "Request an unmodified copy of the original bundle.";
-  return `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause, detail)}. ${recovery}`;
+  return {
+    kind: "invalid-bundle",
+    cause,
+    message: `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause, detail)}.`,
+    remediationAction,
+  };
 };
 
 const describeEvidenceBundleFailure = (
@@ -443,7 +446,9 @@ const describeEvidenceBundleFailure = (
     return {
       kind: "single-record",
       cause,
-      message: `Expected an Evidence bundle with records and manifest arrays, but this JSON is one Evidence record (${record.evidence_id}). Export a session bundle with the MCP export_evidence_bundle tool and supply that file.`,
+      message: `Expected an Evidence bundle, but this JSON is one Evidence record (${record.evidence_id}).`,
+      remediationAction:
+        "Supply the original bundle. If the MCP session that holds this record offers export_evidence_bundle, save a bundle there.",
     };
   } catch (recordFailure: unknown) {
     if (
@@ -452,14 +457,20 @@ const describeEvidenceBundleFailure = (
     )
       throw recordFailure;
     if (isUnsupportedEvidenceFormat(cause))
-      return { kind: "unsupported-format", cause, message: cause.message };
+      return {
+        kind: "unsupported-format",
+        cause,
+        message: cause.diagnosis,
+        remediationAction: cause.remediationAction,
+      };
+    if (cause instanceof z.ZodError)
+      return describeBundleSchemaFailure(input, cause);
     return {
       kind: "invalid-bundle",
       cause,
-      message:
-        cause instanceof z.ZodError
-          ? describeBundleSchemaFailure(input, cause)
-          : `Evidence bundle validation failed: ${describeValidationFailure(cause)}. Recreate or re-export the bundle, then try again.`,
+      message: `Evidence bundle validation failed: ${describeValidationFailure(cause)}.`,
+      remediationAction:
+        "Use the original REA bundle. If the MCP session that holds these records offers export_evidence_bundle, save a fresh bundle there. Otherwise rerun the original analysis.",
     };
   }
 };
@@ -498,40 +509,44 @@ const parseBundle = (
   return authenticateBundle(schema.parse(input), seal);
 };
 
-export const singleEvidenceRecordIssue = (
-  path: readonly (string | number)[],
-  message: string,
-): AnalysisInputIssue => ({
-  path,
-  reason: "invalid_value",
-  message,
-  observed: { detected_kind: "evidence-record" },
-});
+interface EvidenceBundleInput {
+  readonly operation: string;
+  readonly path: readonly (string | number)[];
+}
+
+export const evidenceBundleInputError = (
+  failure: EvidenceBundleFailure,
+  context: EvidenceBundleInput & { readonly integrityReason?: string },
+): AnalysisInputError | EvidenceIntegrityError => {
+  const { cause, kind, message: userMessage, remediationAction } = failure;
+  if (kind === "single-record")
+    return new AnalysisInputError(
+      context.operation,
+      { cause, userMessage, remediationAction },
+      [
+        {
+          path: context.path,
+          reason: "invalid_value",
+          message: "A bundle must include records and manifest arrays.",
+          observed: { detected_kind: "evidence-record" },
+        },
+      ],
+    );
+  return new EvidenceIntegrityError(context.integrityReason ?? cause.message, {
+    cause,
+    userMessage,
+    remediationAction,
+  });
+};
 
 export const readEvidenceBundle = (
   input: unknown,
-  context: {
-    readonly operation: string;
-    readonly path: readonly (string | number)[];
-  },
+  context: EvidenceBundleInput,
 ): Result<EvidenceBundle, AnalysisInputError | EvidenceIntegrityError> => {
   const parsed = safeParseEvidenceBundle(input);
-  if (parsed.ok) return parsed;
-  const { cause, kind, message } = parsed.error;
-  if (kind === "single-record")
-    return err(
-      new AnalysisInputError(
-        context.operation,
-        { cause, userMessage: message, remediationAction: message },
-        [singleEvidenceRecordIssue(context.path, message)],
-      ),
-    );
-  return err(
-    new EvidenceIntegrityError(cause.message, {
-      cause,
-      userMessage: message,
-    }),
-  );
+  return parsed.ok
+    ? parsed
+    : err(evidenceBundleInputError(parsed.error, context));
 };
 
 const readBundle = (

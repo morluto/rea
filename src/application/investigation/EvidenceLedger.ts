@@ -16,12 +16,11 @@ import {
   createImmutableEvidenceBundleSteps,
   isImmutableEvidenceBundle,
   safeParseImmutableEvidenceBundle,
-  singleEvidenceRecordIssue,
+  evidenceBundleInputError,
   validateResidualUnknownAddition,
   type EvidenceBundle,
 } from "../../domain/evidenceBundle.js";
 import {
-  AnalysisInputError,
   AnalysisResourceConstraintError,
   cancelledBy,
   isAborted,
@@ -267,23 +266,14 @@ export class EvidenceLedger {
       if (!headroom.ok) return headroom;
     }
     const parsed = safeParseImmutableEvidenceBundle(input);
-    if (!parsed.ok) {
-      const { kind, message, cause } = parsed.error;
-      if (kind === "single-record")
-        return err(
-          new AnalysisInputError(
-            "import_evidence_bundle",
-            { cause, userMessage: message },
-            [singleEvidenceRecordIssue([], message)],
-          ),
-        );
+    if (!parsed.ok)
       return err(
-        new EvidenceIntegrityError("Evidence bundle validation failed", {
-          cause,
-          userMessage: message,
+        evidenceBundleInputError(parsed.error, {
+          operation: "import_evidence_bundle",
+          path: [],
+          integrityReason: "Evidence bundle validation failed",
         }),
       );
-    }
     const bundle = parsed.value;
     const recordChanges = new Map<string, Evidence>();
     let recordsAdded = 0;

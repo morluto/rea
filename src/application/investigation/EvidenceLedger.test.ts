@@ -377,6 +377,9 @@ describe("evidence bundle imports", () => {
       code: "invalid_request",
       category: "invalid_input",
       message: expect.stringContaining(record.evidence_id),
+      remediation: {
+        action: expect.stringContaining("export_evidence_bundle"),
+      },
       details: {
         operation: "import_evidence_bundle",
         issues: [
@@ -387,6 +390,20 @@ describe("evidence bundle imports", () => {
           },
         ],
       },
+    });
+  });
+
+  it("keeps the ledger refusal short when multiple records fail validation", () => {
+    const result = new EvidenceLedger().import({
+      ...createEvidenceBundle([]),
+      records: [null, null, null],
+    });
+    if (result.ok) throw new Error("Expected invalid bundle rejection");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "evidence_integrity_mismatch",
+      message: expect.stringContaining("records.0"),
+      details: { reason: "Evidence bundle validation failed" },
+      remediation: { action: expect.stringContaining("unmodified copy") },
     });
   });
 

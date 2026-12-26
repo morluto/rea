@@ -18,6 +18,7 @@ export interface PublishedEvidenceFileObservation {
 export class EvidenceIntegrityError extends AnalysisError {
   readonly _tag = "EvidenceIntegrityError";
   override readonly userMessage: string | undefined;
+  readonly remediationAction: string | undefined;
   readonly side: "left" | "right" | undefined;
   readonly issuePath: readonly (string | number)[] | undefined;
   readonly constraint: string | undefined;
@@ -27,6 +28,7 @@ export class EvidenceIntegrityError extends AnalysisError {
     message: string,
     options?: AnalysisErrorOptions & {
       readonly userMessage?: string;
+      readonly remediationAction?: string | undefined;
       readonly side?: "left" | "right";
       readonly issuePath?: readonly (string | number)[];
       readonly constraint?: string;
@@ -35,6 +37,7 @@ export class EvidenceIntegrityError extends AnalysisError {
   ) {
     super(message, options);
     this.userMessage = options?.userMessage;
+    this.remediationAction = options?.remediationAction;
     this.side = options?.side;
     this.issuePath = options?.issuePath;
     this.constraint = options?.constraint;
@@ -168,6 +171,7 @@ export type EvidenceFileErrorOptions = AnalysisErrorOptions & {
   readonly path?: string;
   readonly published?: PublishedEvidenceFileObservation;
   readonly userMessage?: string;
+  readonly remediationAction?: string;
   readonly contentIssues?: readonly AnalysisInputIssue[];
   readonly systemCode?: EvidenceFileSystemCode;
   readonly detectedKind?: EvidenceFileDetectedKind;
@@ -190,6 +194,7 @@ type EvidenceFileErrorArguments =
 export class EvidenceFileError extends AnalysisError {
   readonly _tag = "EvidenceFileError";
   override readonly userMessage: string | undefined;
+  readonly remediationAction: string | undefined;
 
   readonly operation: "read" | "write";
   readonly fileFailure: EvidenceFileFailure;
@@ -213,6 +218,7 @@ export class EvidenceFileError extends AnalysisError {
     this.path = options?.path;
     this.published = options?.published;
     this.userMessage = options?.userMessage;
+    this.remediationAction = options?.remediationAction;
     this.contentIssues = options?.contentIssues;
     this.systemCode = options?.systemCode;
     this.detectedKind = options?.detectedKind;

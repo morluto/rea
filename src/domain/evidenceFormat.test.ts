@@ -51,8 +51,10 @@ it.each([
     const schema = evidenceFormatSchema.safeParse(format);
     if (schema.success)
       throw new Error("Expected the schema to refuse the format");
+    expect(parsed.error.message).not.toContain(guidance);
     for (const message of [
-      parsed.error.message,
+      parsed.error.remediationAction,
+      parsed.error.cause.message,
       schema.error.issues[0]?.message,
     ]) {
       expect(message).toContain(guidance);
@@ -87,7 +89,9 @@ it("distinguishes earlier records from malformed unmarked input", () => {
       ok: false,
       error: {
         _tag: "EvidenceIntegrityError",
-        userMessage: expect.stringContaining(RECREATE_EVIDENCE_GUIDANCE),
+        message: expect.stringContaining(RECREATE_EVIDENCE_GUIDANCE),
+        userMessage: expect.stringContaining("Evidence record"),
+        remediationAction: RECREATE_EVIDENCE_GUIDANCE,
         cause: { failure: unsupported },
       },
     });
