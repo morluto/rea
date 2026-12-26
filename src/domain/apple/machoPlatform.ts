@@ -41,3 +41,33 @@ export const legacyMachoPlatform = (
   }
   return platform;
 };
+
+const PLATFORM_NAMES = new Map<number, string>([
+  [1, "MACOS"],
+  [2, "IOS"],
+  [3, "TVOS"],
+  [4, "WATCHOS"],
+  [5, "BRIDGEOS"],
+  [6, "MACCATALYST"],
+  [7, "IOSSIMULATOR"],
+  [8, "TVOSSIMULATOR"],
+  [9, "WATCHOSSIMULATOR"],
+  [10, "DRIVERKIT"],
+  [11, "VISIONOS"],
+  [12, "VISIONOSSIMULATOR"],
+  [13, "FIRMWARE"],
+  [14, "SEPOS"],
+  [15, "MACOS_EXCLAVECORE"],
+  [16, "MACOS_EXCLAVEKIT"],
+  [17, "IOS_EXCLAVECORE"],
+  [18, "IOS_EXCLAVEKIT"],
+  [19, "TVOS_EXCLAVECORE"],
+  [20, "TVOS_EXCLAVEKIT"],
+  [21, "WATCHOS_EXCLAVECORE"],
+  [22, "WATCHOS_EXCLAVEKIT"],
+  [23, "VISIONOS_EXCLAVECORE"],
+  [24, "VISIONOS_EXCLAVEKIT"],
+]);
+
+export const machoPlatformName = (platform: number): string =>
+  PLATFORM_NAMES.get(platform) ?? String(platform);

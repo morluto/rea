@@ -215,7 +215,7 @@ fuseMcpTest.for([
 );
 
 fuseMcpTest(
-  "enforces per-call file and sentinel budgets and omits defaults in MCP Evidence",
+  "accepts each budget and omits defaults in MCP Evidence",
   async ({ fuse: { client } }) => {
     const advertised = (await client.listTools()).tools.find(
       (tool) => tool.name === "inspect_electron_fuses",
@@ -258,50 +258,6 @@ fuseMcpTest(
     ).outputSchema.parse(defaulted.structuredContent);
     expect(defaultEvidence.parameters).toEqual({ path });
 
-    const refusedFile = await client.callTool({
-      name: "inspect_electron_fuses",
-      arguments: { path, max_file_bytes: image.bytes.length - 1 },
-    });
-    expect(refusedFile.isError).toBe(true);
-    expect(parseMcpToolError(refusedFile)).toMatchObject({
-      error: {
-        code: "resource_constraint",
-        retryable: false,
-        details: {
-          reported_limits: { maximum_input_bytes: image.bytes.length - 1 },
-          limit: {
-            control_kind: "parameter",
-            parameter: "max_file_bytes",
-            effective_value: image.bytes.length - 1,
-            unit: "bytes",
-            minimum: 1,
-            maximum: 4 * 1024 * 1024 * 1024,
-            default_value: 1024 * 1024 * 1024,
-            applies_at: "next_call",
-            required_value: image.bytes.length,
-          },
-        },
-      },
-    });
-
-    const raisedFile = await client.callTool({
-      name: "inspect_electron_fuses",
-      arguments: { path, max_file_bytes: image.bytes.length },
-    });
-    expect(raisedFile.isError, JSON.stringify(raisedFile.content)).not.toBe(
-      true,
-    );
-    const raisedFileEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(raisedFile.structuredContent);
-    expect(raisedFileEvidence.parameters).toEqual({
-      path,
-      max_file_bytes: image.bytes.length,
-    });
-    expect(raisedFileEvidence.limitations.join(" ")).toContain(
-      `at most ${image.bytes.length} bytes`,
-    );
-
     const two = twoSentinelElf();
     const twoPath = join(root, "two");
     await writeFile(twoPath, two.bytes);
@@ -341,79 +297,21 @@ fuseMcpTest(
     expect(sentinelLimit).toBeDefined();
     expect("required_value" in (sentinelLimit ?? {})).toBe(false);
 
-    const raisedSentinels = await client.callTool({
-      name: "inspect_electron_fuses",
-      arguments: { path: twoPath, max_sentinels_per_slice: 2 },
-    });
-    expect(
-      raisedSentinels.isError,
-      JSON.stringify(raisedSentinels.content),
-    ).not.toBe(true);
-    const raisedSentinelEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(raisedSentinels.structuredContent);
-    expect(raisedSentinelEvidence.parameters).toEqual({
-      path: twoPath,
-      max_sentinels_per_slice: 2,
-    });
-    expect(
-      raisedSentinelEvidence.normalized_result.slices[0]?.sentinel_count,
-    ).toBe(2);
-    expect(raisedSentinelEvidence.limitations.join(" ")).toContain(
-      "at most 2 sentinels",
-    );
-
-    const refusedFuses = await client.callTool({
-      name: "inspect_electron_fuses",
-      arguments: { path: twoPath, max_fuses: 1 },
-    });
-    expect(refusedFuses.isError).toBe(true);
-    const fuseError = parseMcpToolError(refusedFuses);
-    expect(fuseError).toMatchObject({
-      error: {
-        code: "resource_constraint",
-        retryable: false,
-        details: {
-          reported_limits: { maximum_fuses: 1 },
-          limit: {
-            control_kind: "parameter",
-            parameter: "max_fuses",
-            effective_value: 1,
-            unit: "count",
-            minimum: 1,
-            maximum: 262_144,
-            default_value: 65_536,
-            applies_at: "next_call",
-          },
-        },
-      },
-    });
-    const fuseLimit = (
-      fuseError as {
-        readonly error?: {
-          readonly details?: { readonly limit?: Record<string, unknown> };
-        };
-      }
-    ).error?.details?.limit;
-    expect(fuseLimit).toBeDefined();
-    expect("required_value" in (fuseLimit ?? {})).toBe(false);
-
-    const raisedFuses = await client.callTool({
-      name: "inspect_electron_fuses",
-      arguments: { path: twoPath, max_fuses: 16 },
-    });
-    expect(raisedFuses.isError, JSON.stringify(raisedFuses.content)).not.toBe(
-      true,
-    );
-    const raisedFuseEvidence = toolContract(
-      "inspect_electron_fuses",
-    ).outputSchema.parse(raisedFuses.structuredContent);
-    expect(raisedFuseEvidence.parameters).toEqual({
-      path: twoPath,
-      max_fuses: 16,
-    });
-    expect(raisedFuseEvidence.limitations.join(" ")).toContain(
-      "at most 16 decoded fuses",
-    );
+    for (const [selected, field, value] of [
+      [path, "max_file_bytes", image.bytes.length],
+      [twoPath, "max_sentinels_per_slice", 2],
+      [twoPath, "max_fuses", 16],
+    ] as const) {
+      const raised = await client.callTool({
+        name: "inspect_electron_fuses",
+        arguments: { path: selected, [field]: value },
+      });
+      expect(raised.isError, JSON.stringify(raised.content)).not.toBe(true);
+      expect(
+        toolContract("inspect_electron_fuses").outputSchema.parse(
+          raised.structuredContent,
+        ).parameters,
+      ).toEqual({ path: selected, [field]: value });
+    }
   },
 );

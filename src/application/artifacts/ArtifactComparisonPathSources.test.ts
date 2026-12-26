@@ -16,7 +16,7 @@ import { collectArtifactInventorySourceEvidence } from "./ArtifactInventorySourc
 import { ARTIFACT_GRAPH_PROVIDER } from "../../domain/investigationProviders.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
-import { verifyReconstruction } from "../../domain/reconstructionVerification.js";
+import { verifyReconstruction } from "../../../tests/support/verifyReconstruction.js";
 import { err, ok } from "../../domain/result.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { inspectAnalysisView } from "../analysisView/AnalysisViewService.js";
