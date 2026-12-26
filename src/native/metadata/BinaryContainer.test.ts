@@ -466,6 +466,38 @@ it("names a load segment that runs past the end of the file as truncated", () =>
         detail: "ELF load segment range is outside the file",
         offset: 0,
         field: "ELF load segment",
+        extent: { availableBytes: 120, requiredBytes: 4096 },
+      },
+    }),
+  );
+});
+
+it("measures a short PT_LOAD from p_offset using p_filesz, not p_memsz", () => {
+  const bytes = elfWithLoadSegment(57n);
+  bytes.writeBigUInt64LE(64n, 72);
+  bytes.writeBigUInt64LE(4096n, 104);
+  bytes.writeBigUInt64LE(1n, 112);
+  expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "truncated",
+        offset: 64,
+        extent: { availableBytes: 56, requiredBytes: 57 },
+      }),
+    }),
+  );
+});
+
+it("omits an inexact PT_LOAD width without losing the failure site", () => {
+  const bytes = elfWithLoadSegment((1n << 53n) + 1n);
+  expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
+    expect.objectContaining({
+      failure: {
+        kind: "truncated",
+        format: "elf",
+        detail: "ELF load segment range is outside the file",
+        offset: 0,
+        field: "ELF load segment",
       },
     }),
   );
