@@ -811,17 +811,22 @@ it("clamps browser-socket handshake timers at MAX_NODE_TIMER_DELAY_MS without 32
 
   const server = await startStalledHandshake();
   const owner = new CdpTargetSessionOwner();
+  const stalledController = new AbortController();
+  const opening = openCdpEndpoint(
+    browserObservationEndpointSchema.parse(
+      server.url("/devtools/browser/max-deadline"),
+    ),
+    "list_browser_targets",
+    {
+      owner,
+      signal: stalledController.signal,
+      discoveryTimeoutMs: MAX_NODE_TIMER_DELAY_MS,
+    },
+  ).catch((cause: unknown) => cause);
   try {
-    const pending = openCdpEndpoint(
-      browserObservationEndpointSchema.parse(
-        server.url("/devtools/browser/max-deadline"),
-      ),
-      "list_browser_targets",
-      { owner, discoveryTimeoutMs: MAX_NODE_TIMER_DELAY_MS },
-    ).catch((cause: unknown) => cause);
     await waitFor(() => expect(server.sockets.size).toBe(1));
     expireEveryTimer(MAX_NODE_TIMER_DELAY_MS);
-    const failure = await pending;
+    const failure = await opening;
     expect(failure).toBeInstanceOf(BrowserObservationError);
     if (!(failure instanceof BrowserObservationError))
       throw new Error("Expected maximum discovery deadline failure");
@@ -834,6 +839,8 @@ it("clamps browser-socket handshake timers at MAX_NODE_TIMER_DELAY_MS without 32
     );
     expect(projected.remediation?.action).not.toContain("Pass a larger");
   } finally {
+    stalledController.abort();
+    await opening;
     await owner.close().finally(() => server.close());
   }
 });
