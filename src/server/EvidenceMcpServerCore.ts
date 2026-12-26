@@ -254,6 +254,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           }
         },
         delivery: () => this.delivery,
+        maximumInputElements: this.maximumInputElements,
         disabledReason: (name) => this.disabledToolReason(name),
       },
     );

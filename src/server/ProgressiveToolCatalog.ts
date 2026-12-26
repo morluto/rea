@@ -7,6 +7,7 @@ import {
   type ExcludedToolFamily,
   type McpToolLookup,
 } from "./mcpToolLookupRefusal.js";
+import { discoveryNameCapacity } from "./mcpRecoveryAdmission.js";
 import { excerptEnd } from "../domain/excerpt.js";
 import {
   AnalysisInputError,
@@ -34,6 +35,7 @@ import {
 } from "./toolCatalogSearch.js";
 
 interface CatalogHost {
+  readonly maximumInputElements: number;
   readonly batchChanges: (change: () => void) => void;
   readonly delivery: () => ToolResultDelivery;
   readonly disabledReason: McpToolLookup["disabledReason"];
@@ -139,6 +141,15 @@ export class ProgressiveToolCatalog {
     return rankCatalogToolMatches(this.searchableTools, words, "any");
   }
 
+  private previewNextStep(count: number): string {
+    const capacity = discoveryNameCapacity(this.host.maximumInputElements);
+    if (capacity === 0)
+      return "Call discover_tools with query set to one tool name. The search may load other matches.";
+    if (capacity < count)
+      return `Use discover_tools with up to ${String(capacity)} exact tool ${capacity === 1 ? "name" : "names"} in the names array per call.`;
+    return "Use discover_tools with the exact names of the tools you want to load.";
+  }
+
   private exactNames(requested: readonly string[]) {
     const names = new Set<string>();
     const excluded = new Map<ToolFamilyId, ExcludedToolFamily>();
@@ -234,7 +245,7 @@ export class ProgressiveToolCatalog {
             ? "No matches. Try fewer or different task keywords, or browse without query."
             : "No remaining matches at this offset. Use offset 0 to restart this query, or select an earlier offset."
           : !input.load
-            ? "Use discover_tools with the exact names of the tools you want to load."
+            ? this.previewNextStep(selected.length)
             : `Call the returned tool by its original name using input_schema. ${DISCOVERY_REFRESH_GUIDANCE}`,
     } satisfies Omit<
       z.infer<typeof DISCOVER_TOOLS.outputSchema>,
