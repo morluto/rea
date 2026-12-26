@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -78,7 +78,14 @@ it("runs both complete canonical sweeps independently of PR and release gates", 
   expect(job.steps.some((step) => step.run === "npm run test:prepare")).toBe(
     true,
   );
-  const upload = job.steps.find((step) =>
+  for (const step of job.steps)
+    expect(step["continue-on-error"]).toBeUndefined();
+});
+
+it("checks and uploads the reports written by each canonical sweep", async () => {
+  const job = (await readWorkflow()).jobs.mutation;
+  const { steps } = job;
+  const upload = steps.find((step) =>
     step.uses?.startsWith("actions/upload-artifact@"),
   );
   expect(upload?.if).toBe("${{ !cancelled() }}");
@@ -86,6 +93,15 @@ it("runs both complete canonical sweeps independently of PR and release gates", 
     "mutation-${{ matrix.suite }}-${{ github.run_attempt }}",
   );
   expect(upload?.with?.["retention-days"]).toBe(7);
+  const guard = steps.find((step) => step.env?.REPORT_BASE !== undefined);
+  expect(guard?.if).toBeUndefined();
+  const command = z.string().parse(guard?.run);
+  const guardIndex = steps.indexOf(guard!);
+  expect(guardIndex).toBeGreaterThan(
+    steps.findIndex((step) => step.env?.MUTATION_CONFIG),
+  );
+  expect(guardIndex).toBeLessThan(steps.indexOf(upload!));
+  const reportBase = z.string().parse(guard?.env?.REPORT_BASE);
   const paths = z.string().parse(upload?.with?.path).trim().split("\n");
   for (const { suite, config } of job.strategy.matrix.include) {
     const canonical = z
@@ -98,48 +114,32 @@ it("runs both complete canonical sweeps independently of PR and release gates", 
       .parse(
         await import(new URL(`../../../${config}`, import.meta.url).href),
       ).default;
-    expect(
-      paths.map((path) => path.replace("${{ matrix.suite }}", suite)),
-    ).toEqual([
-      canonical.jsonReporter.fileName,
-      canonical.htmlReporter.fileName,
-    ]);
-  }
-  for (const step of job.steps)
-    expect(step["continue-on-error"]).toBeUndefined();
-});
-
-it("fails a successful sweep when either required report is absent or empty", async () => {
-  const steps = (await readWorkflow()).jobs.mutation.steps;
-  const guard = steps.find((step) => step.env?.REPORT_BASE !== undefined);
-  expect(guard?.if).toBeUndefined();
-  const command = z.string().parse(guard?.run);
-  const guardIndex = steps.indexOf(guard!);
-  expect(guardIndex).toBeGreaterThan(
-    steps.findIndex((step) => step.env?.MUTATION_CONFIG),
-  );
-  expect(guardIndex).toBeLessThan(
-    steps.findIndex((step) =>
-      step.uses?.startsWith("actions/upload-artifact@"),
-    ),
-  );
-  for (const state of ["missing", "empty-json", "empty-html", "complete"]) {
-    const directory = await createTestTempDirectory("rea-mutation-reports-");
-    const base = join(directory, "reports", "reverse-tools");
-    await mkdir(join(directory, "reports"));
-    if (state !== "missing") {
-      await writeFile(`${base}.json`, state === "empty-json" ? "" : "{}");
-      await writeFile(
-        `${base}.html`,
-        state === "empty-html" ? "" : "<html></html>",
-      );
+    const json = canonical.jsonReporter.fileName;
+    const html = canonical.htmlReporter.fileName;
+    const resolveSuite = (value: string) =>
+      value.replace("${{ matrix.suite }}", suite);
+    expect(paths.map(resolveSuite).sort()).toEqual([json, html].sort());
+    for (const state of ["missing", "empty-json", "empty-html", "complete"]) {
+      const directory = await createTestTempDirectory("rea-mutation-reports-");
+      for (const path of [json, html])
+        await mkdir(join(directory, dirname(path)), { recursive: true });
+      if (state !== "missing") {
+        await writeFile(
+          join(directory, json),
+          state === "empty-json" ? "" : "{}",
+        );
+        await writeFile(
+          join(directory, html),
+          state === "empty-html" ? "" : "<html></html>",
+        );
+      }
+      const result = execute("bash", ["-eu", "-c", command], {
+        cwd: directory,
+        env: { ...process.env, REPORT_BASE: resolveSuite(reportBase) },
+      });
+      if (state === "complete")
+        await expect(result).resolves.toMatchObject({ stderr: "" });
+      else await expect(result).rejects.toMatchObject({ code: 1 });
     }
-    const result = execute("bash", ["-eu", "-c", command], {
-      cwd: directory,
-      env: { ...process.env, REPORT_BASE: base },
-    });
-    if (state === "complete")
-      await expect(result).resolves.toMatchObject({ stderr: "" });
-    else await expect(result).rejects.toMatchObject({ code: 1 });
   }
 });

@@ -3302,6 +3302,30 @@ describe("exact Electron runtime entrypoint resolution", () => {
     ).toMatchObject(resolvesTo("app/renderer"));
   });
 
+  it.each(["?label=pane\\detail", "#pane\\detail"])(
+    "resolves an Electron file URL with suffix %s",
+    (suffix) => {
+      const files = rootFiles("app/main.cjs", "app/renderer");
+      const declaredPath = `file:///app/renderer${suffix}`;
+      expect(
+        resolveFromMain(declaredPath, files, "url-resource"),
+      ).toMatchObject({
+        ...resolvesTo("app/renderer"),
+        declared_path: declaredPath,
+      });
+    },
+  );
+
+  it.each(["file:///app\\renderer", "file:///app%2Frenderer"])(
+    "rejects a noncanonical Electron file URL pathname %s",
+    (declaredPath) => {
+      const files = rootFiles("app/main.cjs", "app/renderer");
+      expect(
+        resolveFromMain(declaredPath, files, "url-resource"),
+      ).toMatchObject(unresolvedPath("rejected"));
+    },
+  );
+
   it("checks local paths exactly while preserving bare package lookup", () => {
     const files = rootFiles(
       "app/main.cjs",

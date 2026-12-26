@@ -167,7 +167,11 @@ const formatYaml = (value: unknown): string => {
     (first.value.startsWith("\ufeff") || first.value.includes("\n"))
   )
     first.type = Scalar.QUOTE_DOUBLE;
-  return document.toString({ blockQuote: "literal", doubleQuotedAsJSON: true });
+  return document.toString({
+    blockQuote: "literal",
+    doubleQuotedAsJSON: true,
+    ...(isScalar(root) ? { lineWidth: 0 } : {}),
+  });
 };
 
 const formatDocument = (

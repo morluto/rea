@@ -2494,13 +2494,6 @@ it.each([
     },
   ],
   [
-    "src/domain/sourceMapLimits.ts",
-    {
-      web_source_map: true,
-      web_runtime: false,
-    },
-  ],
-  [
     "scripts/lib/browser-verifier-mcp.mjs",
     {
       browser: true,
@@ -2651,6 +2644,13 @@ it.each([
     "src/browser/CdpConnection.ts",
     "src/browser/CdpProviderOperations.ts",
     "src/domain/browserObservation.ts",
+  ),
+  ...scopeCases(
+    { web_source_map: true, web_runtime: false, web_network: false },
+    "src/domain/decodedSourceMap.ts",
+    "src/domain/sourceMapEnvelope.ts",
+    "src/domain/sourceMapFormat.ts",
+    "src/domain/sourceMapLimits.ts",
   ),
   ...scopeCases(
     {
