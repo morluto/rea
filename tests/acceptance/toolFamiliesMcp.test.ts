@@ -102,7 +102,7 @@ it.each([
 );
 
 it.each([
-  ["session", "inspect_analysis_view", "--tool-pack evidence"],
+  ["session", "inspect_analysis_view", "--tool-families session,views"],
   ["application", "import_evidence_bundle", "--tool-pack evidence"],
   ["session", "inspect_artifact", "--tool-pack files"],
   ["artifact", "binary_session", "--tool-pack files"],
@@ -116,12 +116,12 @@ it.each([
   [
     "artifact,session",
     "inspect_analysis_view",
-    "--tool-families artifact,session,application",
+    "--tool-families artifact,session,views",
   ],
   [
     "managed,session",
     "inspect_analysis_view",
-    "--tool-families managed,session,application",
+    "--tool-families managed,session,views",
   ],
 ])(
   "keeps %s when recommending a selection for %s",
@@ -140,6 +140,81 @@ it.each([
     await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
   },
 );
+
+it("adds only saved views to the chosen families and leaves ordinary application tools excluded", async () => {
+  const families = "managed,session";
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: families + ",views",
+  });
+  const before = contractsForToolFamilies(new Set(families.split(","))).map(
+    ({ name }) => name,
+  );
+  const listed = (await client.listTools()).tools;
+  expect(listed.map(({ name }) => name).sort()).toEqual(
+    [...before, "inspect_analysis_view"].sort(),
+  );
+  const application = await listServedTools({
+    ...defaultMcpEnvironment(),
+    REA_MCP_TOOL_FAMILIES: "application",
+  });
+  const isView = ({ name }: { name: string }) =>
+    name === "inspect_analysis_view";
+  expect(listed.find(isView)).toEqual(application.find(isView));
+  const parent = analysisViewNativeEvidence();
+  const path = join(
+    await createTestTempDirectory("rea-focused-view-"),
+    "evidence.json",
+  );
+  await writeFile(path, JSON.stringify(parent));
+  const result = await call("inspect_analysis_view", {
+    source: { kind: "evidence-file", path },
+    view: { kind: "evidence-json", limit: 1 },
+  });
+  expect(result.isError).not.toBe(true);
+  expect(result.structuredContent).toMatchObject({
+    normalized_result: { parent_evidence_id: parent.evidence_id },
+  });
+  await expect(call("inspect_analysis_settings", {})).rejects.toThrow(
+    "--tool-families managed,session,application",
+  );
+});
+
+it("loads a view on its own without exposing the rest of the application family", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "views",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  const view = "inspect_analysis_view";
+  const discovery = (names: string[]) => call("discover_tools", { names });
+  const initial = await client.listTools();
+  const refused = parseMcpToolError(
+    await discovery([view, "inspect_analysis_settings"]),
+  ).error;
+  expect(refused.remediation.action).toContain("--tool-families application");
+  expect((await client.listTools()).tools).toEqual(initial.tools);
+  expect((await discovery([view])).isError).not.toBe(true);
+  expect(
+    (await client.listTools()).tools.map(({ name }) => name).sort(),
+  ).toEqual(["discover_tools", view]);
+});
+
+it("recommends application once for a mixed request for views and settings", async () => {
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "managed",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  for (const names of [
+    ["inspect_analysis_view", "inspect_analysis_settings"],
+    ["inspect_analysis_settings", "inspect_analysis_view"],
+  ]) {
+    const failure = parseMcpToolError(
+      await call("discover_tools", { names }),
+    ).error;
+    expect(failure.remediation.action).toContain(
+      "--tool-families managed,application.",
+    );
+  }
+});
 
 it("finds native tools by compiler, section and stream names without loading them", async () => {
   const { client, call } = await connectLocalToolsMcp({
