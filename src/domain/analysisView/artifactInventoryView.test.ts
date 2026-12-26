@@ -322,6 +322,61 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
   expect(page(source, { ...selection, fields: [] })).toEqual(first);
 });
 
+it("pages all exact Unicode path matches in the order of the validated inventory", () => {
+  const inventory = freshInventory();
+  const child = inventory.occurrences[1]!;
+  const rootArtifactId = inventory.manifest.root_artifact_id;
+  const bmp = "\uE000.txt";
+  const supplementary = "\u{10000}.txt";
+  const member = (logicalPath: string, duplicateOrdinal?: number) => ({
+    ...child,
+    logical_path: logicalPath,
+    occurrence_id: occurrenceIdForLocation({
+      rootArtifactId,
+      logicalPath,
+      entryKind: "file",
+      ...(duplicateOrdinal === undefined ? {} : { duplicateOrdinal }),
+    }),
+  });
+  const first = member(supplementary);
+  const second = member(supplementary, 1);
+  inventory.occurrences.push(
+    second,
+    member(bmp),
+    ...Array.from({ length: 24 }, (_, index) =>
+      member(`other/${String(index)}`),
+    ),
+    first,
+  );
+  inventory.manifest.occurrence_count = inventory.occurrences.length + 1;
+
+  const source = parent(freezeJsonSnapshot(inventory));
+  const selection = {
+    kind: "inventory",
+    collection: "occurrences",
+    fields: ["logical_path"],
+  };
+  const checked = (logical_paths: string[], offset = 0, limit = 64) =>
+    page(source, { ...selection, logical_paths, offset, limit });
+
+  const narrow = checked([supplementary], 1, 1);
+  expect(narrow.items).toMatchObject([{ occurrence_id: second.occurrence_id }]);
+  expect(narrow.coverage).toMatchObject({ total: 2, next_offset: null });
+
+  const broad = checked([
+    supplementary,
+    bmp,
+    supplementary,
+    ...Array.from({ length: 24 }, (_, index) => `missing/${String(index)}`),
+  ]);
+  expect(broad.items).toMatchObject([
+    { logical_path: bmp },
+    { occurrence_id: first.occurrence_id },
+    { occurrence_id: second.occurrence_id },
+  ]);
+  expect(broad.source_complete).toBe(false);
+});
+
 it("keeps an explicitly empty occurrence ID selection empty", () => {
   expect(
     page(parent(freshInventory()), {
