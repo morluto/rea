@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../../../tests/fixtures/temporaryDirectory.js";
 import { runWithAnalysisOperationSnapshot } from "../../../domain/analysisOperationSnapshot.js";
 import { ConfigurationError } from "../../../domain/configurationErrors.js";
@@ -54,22 +56,18 @@ it("reports a trace ZIP past the session member count as a count", async () => {
 
 it("returns an invalid member-count seed as a configuration result", async () => {
   const path = await zipWithMembers(["notes.txt"]);
-  const resources = new ArtifactResourceScope();
-  try {
-    const result = await new PlaywrightTraceDecoder(resources, {
-      ...process.env,
-      REA_ARTIFACT_MEMBER_COUNT: "not-a-count",
-    }).inspect(path, playwrightTraceLimits());
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toBeInstanceOf(ConfigurationError);
-    expect(result.error.partialObservation).toMatchObject({
-      kind: "file-snapshot-hash",
-      path,
-    });
-  } finally {
-    await resources.close();
-  }
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const result = await new PlaywrightTraceDecoder(resources, {
+    ...process.env,
+    REA_ARTIFACT_MEMBER_COUNT: "not-a-count",
+  }).inspect(path, playwrightTraceLimits());
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error).toBeInstanceOf(ConfigurationError);
+  expect(result.error.partialObservation).toMatchObject({
+    kind: "file-snapshot-hash",
+    path,
+  });
 });
 
 it("keeps a one-member trace archive inside the session member count", async () => {

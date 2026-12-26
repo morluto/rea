@@ -92,6 +92,22 @@ ADB package, process, directory, feature, and service listings apply `limit`
 and `offset` after capturing the listing. The [ADB guide](../guides/android/adb-device-analysis.md#interpret-the-result)
 describes coverage and how to continue.
 
+The `api-surface`, `environment-manifest`, `environment-state` and
+`environment-coverage` views of `inspect_analysis_view` accept
+`view.max_projection_bytes`. `compare_static_and_observed_endpoints` and
+`export_environment_bundle` accept it as `max_projection_bytes`, and
+`environment-build` as `--max-projection-bytes`. It bounds the admitted capture,
+retained facts and temporary work of one
+[projection](../guides/web/web-network-captures.md): 96 MiB by default, 1 byte
+through 1 GiB. A refusal names it in `details.limit` and omits
+`required_value`, because projection stops at the first excess.
+
+[`inspect_android_class` and `inspect_android_method`](../guides/android/android-analysis.md#apply-an-r8-proguard-mapping)
+accept `mapping_limits` with `mapping_path`: `file_bytes` (default 64 MiB, at
+most 256 MiB), `index_bytes` (default 128 MiB, at most 1 GiB) and
+`projection_bytes` (default 8 MiB, at most 64 MiB). Only the file limit is
+measured before the read, so only it reports `required_value`.
+
 Frida process discovery applies `limit` and `offset` after enumerating the
 selected device. It reports `total_processes` and `truncated`. Moving to another
 page runs a fresh discovery on that device.
@@ -335,6 +351,7 @@ rejected.
 | `inspect_sqlite_database`                                    | `input_bytes` 2 GiB (the database and WAL copied to the private snapshot)                                                                                                                     |
 | `inspect_pcap_capture`                                       | `input_bytes` 2 GiB (the streamed capture snapshot), `output_bytes` 8 MiB of combined stdout and stderr per TShark JSON pass, at most 128 MiB (the fixed decoded-JSON allowance)              |
 | `decode_android_resources`                                   | `output_bytes` 4 MiB of retained `apktool d` stdout and stderr, at most the JavaScript string limit                                                                                           |
+| `decompile_jvm_artifact`                                     | `diagnostic_bytes` 4 MiB of retained Vineflower stdout and stderr, at most 64 MiB                                                                                                             |
 | `inspect_asset_catalog`                                      | `output_bytes` 64 MiB for each assetutil stream and the JSON retained across all catalogs, at most 128 MiB (the in-process decode bound)                                                      |
 
 #### Session default for producer output
@@ -906,11 +923,8 @@ on its own or retries a refused request automatically.
 
 A measured exhaustion or occupied admission is not a refusal. It declares
 `measuredExhaustion: true` and keeps the resource kind's recovery. The
-`rea/typed-resource-refusal` lint rule rejects a new
-`AnalysisResourceConstraintError` that names none of these. Older untyped
-constructions are counted in
-`scripts/lint/rules/typed-resource-refusal-baseline.json`, and those counts may
-only shrink.
+`rea/typed-resource-refusal` lint rule rejects an
+`AnalysisResourceConstraintError` that names none of these.
 
 ## Recovery text
 
@@ -1073,6 +1087,13 @@ parameter; within its maximum (`can_increase: true`), raise it on the next
 call to retry without restarting REA. The static payload CRC budget
 remains derived from twice the admitted image length.
 
+`artifact_limits.auditd_log.file_bytes` and
+`artifact_limits.kubernetes_audit_log.file_bytes` set the largest audit log
+admitted. Both readers stream the file. The default is 4 GiB and the maximum
+is the largest safe integer. An `adjustable_budget` refusal names the control in
+`details.refusal.control` and reports the measured size in `required_value`.
+Set that control to the reported size to admit the file on the next call.
+
 `artifact_limits.kubernetes_audit_log.line_bytes` sets the largest audit JSON
 record inspected from the log (default 4 MiB, range 1 byte to 16 MiB). The
 inventory reports the effective value and counts larger complete lines as
@@ -1084,8 +1105,13 @@ select a log with smaller records.
 the source and normalized movie sizes, top-level tag count, binary-data
 occurrence count, and total SymbolClass payload bytes.
 
+[`artifact_limits.ext4`](../guides/firmware/ext4-images.md#limits) bounds the
+directory records, directory bytes, path bytes and block-map bytes read from an
+ext2, ext3 or ext4 image. [`artifact_limits.erofs`](../guides/firmware/erofs-images.md#limits)
+does the same for an EROFS image.
+
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
-SEA, PCK, ISO 9660, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
+SEA, PCK, ISO 9660, ext4, EROFS, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO
@@ -1113,7 +1139,7 @@ inflating output, such as tar, reports `boundary: memory`. Both use the
 same `artifact_limits.expanded_bytes` setting. Use `reader_limit` to
 distinguish an exact retry size from a lower bound.
 
-The Bun standalone, Node.js SEA, Deno standalone, wxapkg and ISO 9660 readers
+The Bun standalone, Node.js SEA, Deno standalone, wxapkg, ISO 9660, ext4 and EROFS readers
 count the declared bytes of readable members before returning entries. ISO 9660
 counts files in every directory of the selected tree and skips interleaved
 contents it cannot read. Two entries that share a stored range both count.

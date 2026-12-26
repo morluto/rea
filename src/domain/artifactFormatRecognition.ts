@@ -1,3 +1,7 @@
+import {
+  recognizeArtifactDocument,
+  type ArtifactDocumentFormat,
+} from "./artifactDocument.js";
 import { hasBamlHeader } from "./managed/baml.js";
 import { hasDelphiMapHeader } from "./native/delphiMapSyntax.js";
 import { hasLabviewRsrcHeader } from "./labview/labviewArtifact.js";
@@ -32,10 +36,7 @@ import {
 } from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { recognizeUf2 } from "./firmware/uf2.js";
-import {
-  endsInsideGodotPckMagic,
-  hasGodotPckHeader,
-} from "./godotPckFormat.js";
+import { observeGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
@@ -55,6 +56,8 @@ import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
 import { hasAnvilRegionHeader } from "./anvilRegion.js";
+import { hasExt4Superblock } from "./firmware/ext4Image.js";
+import { hasErofsSuperblock } from "./firmware/erofsImage.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnFilename } from "./artifactNameSelection.js";
@@ -72,11 +75,7 @@ import {
   parseNroHeader,
   parseNsoHeader,
 } from "./switchExecutable.js";
-import {
-  hasUnityFsHeader,
-  hasUnityFsHeaderPrefix,
-  UNITYFS_SIGNATURE,
-} from "./unityfsFormat.js";
+import { observeUnityFsHeader, unityFsBundleExtent } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import { recognizesPrefetchCapture } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
@@ -134,6 +133,8 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "windows-shortcut",
   "python-pyc",
   "delphi-map",
+  "maven-pom",
+  "openapi-json",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -159,6 +160,7 @@ export interface ArtifactRecognitionInput {
    * route has read them and the prefix does not reach them.
    */
   readonly iso9660Descriptor?: Uint8Array | undefined;
+  readonly documentFormat?: ArtifactDocumentFormat | null | undefined;
   readonly kubernetesAuditEvent?: boolean | undefined;
 }
 
@@ -277,15 +279,21 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   recognizeArchiveHeader,
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
-  ({ prefix, fileSize }) =>
-    hasGodotPckHeader(prefix) || endsInsideGodotPckMagic(prefix, fileSize)
+  ({ prefix, fileSize }) => {
+    const header = observeGodotPckHeader(prefix, fileSize);
+    if (header === undefined) return undefined;
+    return header.state === "complete"
       ? { state: "recognized", format: "godot-pck" }
-      : undefined,
-  ({ prefix, fileSize }) =>
-    hasUnityFsHeader(prefix) ||
-    (fileSize < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(prefix))
+      : { state: "signature", format: "godot-pck" };
+  },
+  ({ prefix, fileSize }) => {
+    const header = observeUnityFsHeader(prefix, fileSize);
+    if (header === undefined) return undefined;
+    return header.state === "complete" &&
+      unityFsBundleExtent(header.facts, fileSize).ok
       ? { state: "recognized", format: "unityfs" }
-      : undefined,
+      : { state: "signature", format: "unityfs" };
+  },
   ({ prefix, fileSize }) =>
     hasWxapkgEncryptedMagic(prefix, fileSize) || hasWxapkgMagic(prefix)
       ? { state: "recognized", format: "wxapkg" }
@@ -551,6 +559,15 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "android-super-image" }
       : undefined,
+  ({ prefix, fileSize }) =>
+    hasExt4Superblock(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "ext4" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasErofsSuperblock(prefix) && !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "erofs" }
+      : undefined,
   when("game-boy-rom", hasGameBoyRomSignature),
   whenClaimed("gba-rom", gbaRomRecognition),
   when("nds", hasNdsHeader),
@@ -572,6 +589,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "anvil-region" }
       : undefined,
+  recognizeArtifactDocument,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 
 export type RecognizedArtifactFormat = ArtifactClaim["format"];

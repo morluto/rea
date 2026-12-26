@@ -50,10 +50,14 @@ describe("tool families", () => {
       expect(families).toContain("session");
       expect(new Set(families).size).toBe(families.length);
     }
+    expect(toolPackForFamilies(["session"])).toBeUndefined();
+    expect(toolPackForFamilies(["browser", "session"])).toBe("web");
     for (const family of TOOL_FAMILY_IDS) {
       for (const selected of TOOL_FAMILY_IDS) {
         if (selected === family) continue;
-        const pack = toolPackForFamilies([family], new Set([selected]));
+        const pack = toolPackForFamilies([selected, family]);
+        if (pack === undefined) continue;
+        expect(pack).not.toBe("all");
         expect(toolPackFamilies(pack).split(",")).toEqual(
           expect.arrayContaining([selected, family]),
         );
@@ -62,12 +66,12 @@ describe("tool families", () => {
   });
 
   it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
-    "recovers the $id pack when one family or only the session was selected",
+    "recovers the $id pack with each member first or last",
     ({ id, families }) => {
       for (const family of families) {
         const rest = families.filter((member) => member !== family);
-        expect(toolPackForFamilies(rest, new Set([family]))).toBe(id);
-        expect(toolPackForFamilies([family], new Set(rest))).toBe(id);
+        expect(toolPackForFamilies([family, ...rest])).toBe(id);
+        expect(toolPackForFamilies([...rest, family])).toBe(id);
       }
     },
   );
@@ -93,16 +97,14 @@ describe("tool families", () => {
   });
 
   it("covers every contract exactly once", () => {
-    const owners = new Map<string, string[]>();
+    const names: string[] = [];
     for (const { id, contracts } of TOOL_FAMILY_DEFINITIONS)
-      for (const { name } of contracts)
-        owners.set(name, [...(owners.get(name) ?? []), id]);
-    expect([...owners].filter(([, ids]) => ids.length > 1)).toEqual([]);
-    expect([...owners.keys()].sort()).toEqual(
-      TOOL_CONTRACTS.map(({ name }) => name).sort(),
-    );
-    for (const [name, ids] of owners)
-      expect(toolFamilyId(name), name).toBe(ids[0]);
+      for (const { name } of contracts) {
+        expect(toolFamilyId(name), name).toBe(id);
+        names.push(name);
+      }
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.sort()).toEqual(TOOL_CONTRACTS.map(({ name }) => name).sort());
     for (const name of [
       "export_web_scripts",
       "trace_web_module_imports",

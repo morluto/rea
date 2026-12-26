@@ -1,5 +1,5 @@
-import { Ajv } from "ajv";
-import { Ajv2020 } from "ajv/dist/2020.js";
+import { resolveReference } from "../../tests/fixtures/mcpAdvertisedSchemaValidity.js";
+import { drafts, validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
@@ -13,7 +13,7 @@ import {
   toolOutputSchemaWithMetadata,
 } from "./toolSchemaMetadata.js";
 
-it.each(["draft-2020-12", "draft-07"] as const)(
+it.each(drafts)(
   "retains native base64 metadata and intersections in both MCP directions: %s",
   (target) => {
     const literal = { pattern: "^(?!literal)annotation$" };
@@ -41,40 +41,28 @@ it.each(["draft-2020-12", "draft-07"] as const)(
       projectedInput as Record<string, unknown>,
       { budgetBytes: ADVERTISED_INPUT_SCHEMA_MAX_BYTES },
     ).inputSchema;
-    const Validator = target === "draft-2020-12" ? Ajv2020 : Ajv;
-    const compile = (schema: unknown) =>
-      new Validator({ strict: false }).compile(schema as object);
-    for (const [schema, exact] of [
-      [projectedInput, true],
-      [advertisedInput, false],
-      [projectedOutput, false],
+    const ajv = validatorFor(target);
+    const exactInput = ajv.compile(projectedInput as object);
+    const compactInput = ajv.compile(advertisedInput);
+    const wireOutput = ajv.compile(projectedOutput as object);
+    for (const [encoded, valid, portable] of [
+      ["AA==", true, true],
+      ["AB==", false, true],
+      ["AAAAAA==", false, false],
     ] as const) {
-      const validate = compile(schema);
-      for (const [encoded, valid] of [
-        ["AA==", true],
-        ["AB==", false],
-        ["AAAAAA==", false],
-      ] as const) {
-        const value = { encoded, literal };
-        expect(validate(value), encoded).toBe(
-          valid || (!exact && encoded === "AB=="),
-        );
-        expect(input.safeParse(value).success, encoded).toBe(valid);
-        expect(output.safeParse(value).success, encoded).toBe(valid);
-      }
+      const value = { encoded, literal };
+      expect(input.safeParse(value).success, encoded).toBe(valid);
+      expect(output.safeParse(value).success, encoded).toBe(valid);
+      expect(exactInput(value), encoded).toBe(valid);
+      expect(compactInput(value), encoded).toBe(portable);
+      expect(wireOutput(value), encoded).toBe(portable);
     }
     for (const projected of [projectedInput, projectedOutput]) {
       const properties = projected.properties as Record<string, unknown>;
       const literalProperty = properties.literal as Record<string, unknown>;
       const literalSchema =
         typeof literalProperty.$ref === "string"
-          ? literalProperty.$ref
-              .slice(2)
-              .split("/")
-              .reduce<unknown>(
-                (value, key) => (value as Record<string, unknown>)[key],
-                projected,
-              )
+          ? resolveReference(projected, literalProperty.$ref)
           : literalProperty;
       expect(literalSchema).toMatchObject({
         default: literal,

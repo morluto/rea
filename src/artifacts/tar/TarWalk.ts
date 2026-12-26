@@ -14,6 +14,7 @@ import {
   tarPaddedSize,
   tarStoredDataBytes,
   type TarHeaderDialect,
+  type TarPaxHeader,
   type TarPaxRecords,
 } from "../../domain/tarFormat.js";
 import type {
@@ -72,6 +73,7 @@ export interface TarWalk {
   readonly endOffset: number;
   readonly firstNonzeroPadding: number | undefined;
   readonly trailingNonZeroBytes: number;
+  readonly unreportedDumpLists: number;
   readonly streamBytes: number;
   readonly limitations: readonly string[];
 }
@@ -124,6 +126,41 @@ const paxValue = (
 ): string | undefined => {
   const value = records?.get(key);
   return value === "" ? undefined : (value ?? base.get(key));
+};
+
+interface PaxWarning {
+  readonly key: string;
+  readonly text: string;
+  readonly bytes: number;
+}
+
+const paxWarnings = (
+  pax: TarPaxHeader,
+  retained: Budget,
+  metadataLimit: () => Error,
+): PaxWarning[] =>
+  pax.latin1.map((key) => {
+    const value = pax.records.get(key)!;
+    const charset = pax.binary
+      ? "under hdrcharset=BINARY"
+      : "without hdrcharset=BINARY";
+    const prefix = `tar pax ${key} is not UTF-8 ${charset}; decoded as Latin-1; raw hex: `;
+    const bytes = prefix.length + 2 * value.length + 1;
+    retained.charge(bytes, metadataLimit);
+    const hex = Buffer.from(value, "latin1").toString("hex");
+    return { key, bytes, text: `${prefix}${hex}.` };
+  });
+
+const releasePaxWarnings = (
+  warnings: readonly PaxWarning[],
+  retained: Budget,
+  limitations: string[],
+  keepPath: string | undefined,
+) => {
+  for (const { key, text, bytes } of warnings) {
+    if (key === keepPath) limitations.push(text);
+    else retained.refund(bytes);
+  }
 };
 
 const invalidPaxNumber = (
@@ -256,6 +293,7 @@ export const walkTar = async (
   const omissions: { path: string; kind: ArtifactTraversalOmissionKind }[] = [];
   const limitations: string[] = [];
   let prefixedMembers = 0;
+  let unreportedDumpLists = 0;
   const dialects = new Set<TarHeaderDialect>();
   let paxHeaders = 0;
   const retained = new Budget(limits.metadata_bytes);
@@ -263,11 +301,13 @@ export const walkTar = async (
   const global = new Map<string, string>();
   let globalSparseKeywords = 0;
   let chargedGlobalPax = 0;
-  let local: TarPaxRecords | undefined;
+  let local:
+    | {
+        readonly records: TarPaxRecords;
+        readonly warnings: readonly PaxWarning[];
+      }
+    | undefined;
   let globalLinkIsLatin1 = false;
-  let localLinkIsLatin1 = false;
-  let localLimitations: string[] = [];
-  let chargedLocalLimitations = 0;
   let longName: Uint8Array | undefined;
   let longLink: Uint8Array | undefined;
   let endState: TarEndState | undefined;
@@ -386,13 +426,18 @@ export const walkTar = async (
       }
       const header = parsed.header;
       dialects.add(header.dialect);
-      const typeflag = header.typeflag;
+      const dumpDirectory =
+        header.dialect === "gnu" &&
+        header.typeflag === TAR_TYPEFLAGS.gnuDumpDirectory;
+      const typeflag = dumpDirectory
+        ? TAR_TYPEFLAGS.directory
+        : header.typeflag;
       const extension =
         typeflag === TAR_TYPEFLAGS.paxLocal ||
         typeflag === TAR_TYPEFLAGS.paxGlobal ||
         typeflag === TAR_TYPEFLAGS.gnuLongName ||
         typeflag === TAR_TYPEFLAGS.gnuLongLink;
-      const records = local;
+      const records = local?.records;
       const invalidPax = extension
         ? undefined
         : invalidPaxNumber(global, records);
@@ -448,18 +493,7 @@ export const walkTar = async (
             stopMalformedMember(headerOffset, pax.reason);
             break;
           }
-          let latin1Bytes = 0;
-          const latin1 = pax.latin1.map((key) => {
-            const raw = Buffer.from(pax.records.get(key)!, "latin1");
-            const charset = pax.binary
-              ? "under hdrcharset=BINARY"
-              : "without hdrcharset=BINARY";
-            const prefix = `tar pax ${key} is not UTF-8 ${charset}; decoded as Latin-1; raw hex: `;
-            const bytes = prefix.length + 2 * raw.length + 1;
-            retained.charge(bytes, metadataLimit);
-            latin1Bytes += bytes;
-            return `${prefix}${raw.toString("hex")}.`;
-          });
+          const warnings = paxWarnings(pax, retained, metadataLimit);
           if (typeflag === TAR_TYPEFLAGS.paxGlobal) {
             const nextBytes = Math.max(
               0,
@@ -473,12 +507,9 @@ export const walkTar = async (
             globalSparseKeywords += applyPaxInPlace(global, pax.records);
             if (pax.records.has("linkpath"))
               globalLinkIsLatin1 = pax.latin1.includes("linkpath");
-            limitations.push(...latin1);
+            limitations.push(...warnings.map(({ text }) => text));
           } else {
-            chargedLocalLimitations = latin1Bytes;
-            local = pax.records;
-            localLinkIsLatin1 = pax.latin1.includes("linkpath");
-            localLimitations = latin1;
+            local = { records: pax.records, warnings };
           }
         } else {
           const end = data.indexOf(0);
@@ -488,26 +519,26 @@ export const walkTar = async (
         }
         continue;
       }
-      const memberLimitations = localLimitations;
-      const chargedMemberLimitations = chargedLocalLimitations;
-      const name =
+      const warnings = local?.warnings;
+      const memberLimitations = warnings?.map(({ text }) => text) ?? [];
+      const storedName =
         paxValue(global, records, "path") ??
         decodeName(longName ?? header.name, "name", memberLimitations);
+      const sparseName = paxValue(global, records, "GNU.sparse.name");
+      const name = sparseName ?? storedName;
       const linkBytes = longLink ?? header.linkname;
       const paxLink = paxValue(global, records, "linkpath");
       const paxLinkIsLatin1 =
-        local?.has("linkpath") === true
-          ? localLinkIsLatin1
+        local?.records.has("linkpath") === true
+          ? local.warnings.some(({ key }) => key === "linkpath")
           : globalLinkIsLatin1;
       const linkName =
         paxLink ??
         (linkBytes.length === 0
           ? null
           : decodeName(linkBytes, "link name", memberLimitations));
-      const sparse = hasSparsePax(global, globalSparseKeywords, local);
+      const sparse = hasSparsePax(global, globalSparseKeywords, records);
       local = undefined;
-      localLimitations = [];
-      chargedLocalLimitations = 0;
       longName = undefined;
       longLink = undefined;
       if (typeflag === TAR_TYPEFLAGS.gnuSparse && header.dialect === "gnu") {
@@ -521,7 +552,7 @@ export const walkTar = async (
           break;
         }
       }
-      const stored = tarStoredDataBytes(typeflag, name, size);
+      const stored = tarStoredDataBytes(header.typeflag, storedName, size);
       const skipped = await stream.skip(stored, signal);
       if (skipped < stored) {
         stop(
@@ -531,6 +562,11 @@ export const walkTar = async (
         );
         break;
       }
+      if (
+        dumpDirectory ||
+        paxValue(global, records, "GNU.dumpdir") !== undefined
+      )
+        unreportedDumpLists += 1;
       const sourcePath = name;
       const path = withoutCurrentDirectoryPrefix(name);
       const role = memberRole(typeflag, name, sparse);
@@ -540,9 +576,16 @@ export const walkTar = async (
             ? Buffer.from(linkBytes)
             : Buffer.from(paxLink, paxLinkIsLatin1 ? "latin1" : "utf8")
           : undefined;
-      if ("omit" in role || role.member === "root")
-        retained.refund(chargedMemberLimitations);
       const keepsMetadata = "member" in role && role.member !== "root";
+      if (!keepsMetadata && warnings !== undefined) {
+        const pathKey = sparseName === undefined ? "path" : "GNU.sparse.name";
+        releasePaxWarnings(
+          warnings,
+          retained,
+          limitations,
+          "omit" in role ? pathKey : undefined,
+        );
+      }
       const paxUser = keepsMetadata
         ? paxValue(global, records, "uname")
         : undefined;
@@ -552,13 +595,18 @@ export const walkTar = async (
       if ("omit" in role || role.member !== "root")
         retained.charge(
           MEMBER_OVERHEAD_BYTES +
-            2 * (Buffer.byteLength(path) + Buffer.byteLength(linkName ?? "")) +
+            Buffer.byteLength(path) +
+            Buffer.byteLength(sourcePath) +
+            2 * Buffer.byteLength(linkName ?? "") +
             2 * ((paxUser?.length ?? 0) + (paxGroup?.length ?? 0)) +
             4 * (symlinkBytes?.length ?? 0),
           metadataLimit,
         );
       if ("omit" in role)
-        omissions.push({ path: path.replace(/\/+$/u, ""), kind: role.omit });
+        omissions.push({
+          path: path.replace(/\/+$/u, "") || sourcePath,
+          kind: role.omit,
+        });
       else if (role.member !== "root") {
         if (path !== sourcePath) prefixedMembers += 1;
         members.push({
@@ -568,7 +616,7 @@ export const walkTar = async (
           headerOffset,
           dataOffset,
           size: role.member === "file" ? stored : 0,
-          typeflag: typeflagText(typeflag),
+          typeflag: typeflagText(header.typeflag),
           mode: header.mode,
           uid: safeNumber(
             decimal(paxValue(global, records, "uid")) ?? header.uid,
@@ -624,6 +672,10 @@ export const walkTar = async (
     )
       members.pop();
   }
+  if (unreportedDumpLists > 0)
+    limitations.push(
+      `${String(unreportedDumpLists)} GNU incremental folder list(s) are not reported; any renames or files left out as unchanged that they record are not named.`,
+    );
   if (prefixedMembers > 0)
     limitations.push(currentDirectoryPrefixLimitation("tar", prefixedMembers));
   return {
@@ -635,6 +687,7 @@ export const walkTar = async (
     endOffset,
     firstNonzeroPadding,
     trailingNonZeroBytes,
+    unreportedDumpLists,
     streamBytes: stream.position,
     limitations,
   };
@@ -647,7 +700,7 @@ const memberRole = (
 ):
   | { readonly member: TarMember["kind"] | "root" }
   | { readonly omit: ArtifactTraversalOmissionKind } => {
-  const directory = isTarDirectoryHeader(flag, name);
+  const directory = !sparse && isTarDirectoryHeader(flag, name);
   if (flag === TAR_TYPEFLAGS.gnuVolumeLabel) return { member: "root" };
   if (directory && /^(?:\.\/?)?$/u.test(name)) return { member: "root" };
   if (sparse) return { omit: "unsupported" };

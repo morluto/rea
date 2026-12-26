@@ -6,6 +6,7 @@ import { setInterval } from "node:timers/promises";
 import { performance } from "node:perf_hooks";
 import { PassThrough } from "node:stream";
 
+import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { settledCause } from "../../support/lifecycleHarness.js";
@@ -160,6 +161,72 @@ it("preserves a split UTF-8 path in module profiles and startup failures", async
   } finally {
     transportStart.mockRestore();
   }
+});
+
+describe.each([
+  { name: "startup timing", run: measureMcpStartup },
+  { name: "module profile", run: profileMcpModuleLoading },
+])("$name cleanup", ({ run }) => {
+  it.each(["success", "failure"] as const)(
+    "keeps each close failure after %s",
+    async (outcome) => {
+      const primary = new Error("connection failed");
+      const clientFailure = new Error("client cleanup failed");
+      const transportFailure = new Error("transport cleanup failed");
+      const connect = vi.spyOn(Client.prototype, "connect");
+      if (outcome === "failure") connect.mockRejectedValueOnce(primary);
+      else connect.mockResolvedValueOnce(undefined);
+      const list = vi
+        .spyOn(Client.prototype, "listTools")
+        .mockResolvedValue({ tools: [] });
+      const clientClose = vi.spyOn(Client.prototype, "close");
+      if (outcome === "success")
+        clientClose.mockRejectedValueOnce(clientFailure);
+      else
+        clientClose.mockImplementationOnce(() => {
+          throw clientFailure;
+        });
+      const transportClose = vi
+        .spyOn(StdioClientTransport.prototype, "close")
+        .mockRejectedValue(transportFailure);
+      try {
+        const failure = await settledCause(
+          run({
+            command: process.execPath,
+            args: [probeChild],
+            environment: {},
+            policy: probePolicy(),
+            packageName: "fixture-package",
+          }),
+        );
+        expect(clientClose).toHaveBeenCalledOnce();
+        expect(transportClose).toHaveBeenCalledOnce();
+        expect(failure).toBeInstanceOf(AggregateError);
+        if (!(failure instanceof AggregateError)) throw failure;
+        expect(failure.errors.slice(-2)).toEqual([
+          clientFailure,
+          transportFailure,
+        ]);
+        if (outcome === "success") {
+          expect(failure.errors).toHaveLength(2);
+          expect(failure.cause).toBeUndefined();
+          expect(list).toHaveBeenCalledOnce();
+        } else {
+          expect(failure.errors).toHaveLength(3);
+          expect(failure.cause).toBe(failure.errors[0]);
+          if (run === measureMcpStartup)
+            expect(failure.cause).toMatchObject({ cause: primary });
+          else expect(failure.cause).toBe(primary);
+          expect(list).not.toHaveBeenCalled();
+        }
+      } finally {
+        transportClose.mockRestore();
+        clientClose.mockRestore();
+        list.mockRestore();
+        connect.mockRestore();
+      }
+    },
+  );
 });
 
 describe("packaged MCP startup probe failures", () => {

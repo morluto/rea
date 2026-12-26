@@ -126,16 +126,16 @@ const ampersandWord = (
   parts: readonly ComposedPart[],
   entity: JsonObject,
 ): ComposedPart[] | undefined => {
-  let changed = false;
-  const spelled = parts.map((part): ComposedPart => {
+  let spelled: ComposedPart[] | undefined;
+  for (const [index, part] of parts.entries()) {
     if (!("as" in part) || part.as !== "slug" || part.ampersand !== undefined)
-      return part;
+      continue;
     const source = ownMember(entity, part.from);
-    if (typeof source === "string" && source.includes("&")) return part;
-    changed = true;
-    return { ...part, ampersand: "and" };
-  });
-  return changed ? spelled : undefined;
+    if (typeof source === "string" && source.includes("&")) continue;
+    spelled ??= parts.slice();
+    spelled[index] = { ...part, ampersand: "and" };
+  }
+  return spelled;
 };
 
 const MAX_SEGMENTATIONS = 8;
@@ -242,15 +242,14 @@ export const createdComposer = (
           : [],
       ),
     );
+    const matchesHeld = (parts: readonly ComposedPart[]) =>
+      (heldSpellings(parts, field, held) ?? 0) > 0;
     const fits = segmentations(text, index, alike).flatMap((parts) => {
       if (parts.some((part) => "from" in part && part.from === field))
         return [];
-      const spelled = [parts, ampersandWord(parts, entity)].find(
-        (candidate) =>
-          candidate !== undefined &&
-          (heldSpellings(candidate, field, held) ?? 0) > 0,
-      );
-      return spelled === undefined ? [] : [spelled];
+      if (matchesHeld(parts)) return [parts];
+      const spelled = ampersandWord(parts, entity);
+      return spelled && matchesHeld(spelled) ? [spelled] : [];
     });
     return fits.length === 1
       ? { field, rule: "composed", parts: fits[0]! }

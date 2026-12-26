@@ -1,4 +1,4 @@
-import { cliOutcomeFromProjection } from "../cliLogging.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import { AndroidAnalysisService } from "../application/android/AndroidAnalysisService.js";
 import { createAndroidAnalysisProvider } from "../composition/android.js";
 import type { AndroidOperation } from "../domain/android/androidAnalysis.js";
@@ -16,6 +16,9 @@ import {
 } from "./contractCommand.js";
 import { ANDROID_TOOL_CONTRACTS } from "../contracts/android/androidToolContracts.js";
 import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+
+const MAPPING_LIMITS_HELP =
+  "JSON mapping budgets for --mapping-path: file_bytes, index_bytes and projection_bytes; changes apply on this call without restart";
 
 export const registerAndroidCommands = (
   cli: CliInstance,
@@ -42,7 +45,7 @@ export const registerAndroidCommands = (
           "jadx",
           operation,
           signal,
-        ).then(cliOutcomeFromProjection);
+        ).then(cliOutcomeFromResult);
       return deliverCliAnalysisEvidence({
         callerInputPath: input.path,
         run: analyze,
@@ -111,7 +114,9 @@ export const registerAndroidCommands = (
   register(contract("inspect_android_class"), {
     description: "Inspect one exact APK class's member inventory",
     positionals: ["path", "class_name"],
+    jsonText: ["mapping_limits"],
     fields: {
+      mapping_limits: { description: MAPPING_LIMITS_HELP },
       view: {
         description:
           "JSON android-class methods, fields, inner-classes or mapping-symbols view; requires --detail summary and --evidence_output",
@@ -123,7 +128,9 @@ export const registerAndroidCommands = (
   register(contract("inspect_android_method"), {
     description: "Decompile one APK method with explicit overload selection",
     positionals: ["path", "class_name", "method_name"],
+    jsonText: ["mapping_limits"],
     fields: {
+      mapping_limits: { description: MAPPING_LIMITS_HELP },
       method_name: { description: "Exact declared method name" },
       overload_index: {
         description:

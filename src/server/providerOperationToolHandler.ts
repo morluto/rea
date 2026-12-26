@@ -60,6 +60,13 @@ export interface ProviderOperationDependencies {
   readonly withAdmittedAnalysis: WithAdmittedAnalysis;
 }
 
+const isDirectoryInventoryEvidence = (observation: unknown): boolean =>
+  isRecord(observation) &&
+  observation.operation === "inventory_artifact" &&
+  isRecord(observation.normalized_result) &&
+  isRecord(observation.normalized_result.manifest) &&
+  observation.normalized_result.manifest.root_format === "directory";
+
 const projectRetainedArtifactInventory = (
   projected: AnalysisErrorProjection,
   inventory: Evidence | undefined,
@@ -183,13 +190,22 @@ export const createProviderOperationToolHandler =
           if (!execution.ok) {
             const { error } = execution;
             const primary = primaryAnalysisError(error);
-            const completedFileInventory =
+            const pathInspection =
               operation === "inspect_artifact" &&
-              typeof parameters.path === "string" &&
+              typeof parameters.path === "string";
+            const completedFileInventory =
+              pathInspection &&
               error instanceof ProviderAdapterError &&
               error.operation === "close_binary";
+            const completedDirectoryInventory =
+              pathInspection &&
+              (primary.carriesCleanup ||
+                (primary instanceof ArtifactOperationError &&
+                  primary.reason === "cancelled")) &&
+              isDirectoryInventoryEvidence(error.partialObservation);
             const retainPartialInventory =
               completedFileInventory ||
+              completedDirectoryInventory ||
               (operation === "inspect_artifact" &&
                 primary instanceof ArtifactOperationError &&
                 primary.readerLimit?.parameter ===

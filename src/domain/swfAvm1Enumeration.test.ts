@@ -278,6 +278,67 @@ it.each([6, 7, 8])(
   },
 );
 
+const poolName = (name: string) => {
+  const text = [...Buffer.from(name), 0];
+  return [0x88, text.length + 2, 0, 1, 0, ...text];
+};
+const storeTwo = [...push(7, 1, 0, 0, 0), 0x87, 1, 0, 2, 0x17];
+const pooledKey = [...push(8, 0, 4, 0), 0x3c];
+const showKey = [...push(8, 0), 0x1c, 0x26];
+
+it.each([
+  [6, "Register2", "register2_"],
+  [7, "Register2", "register2"],
+  [8, "register2", "register2_"],
+] as const)(
+  "keeps pooled names separate from function registers in SWF %i",
+  (version, name, temporary) => {
+    const loop = enumerate([...showKey, ...showSlot(2)], pooledKey);
+    const body = [...poolName(name), ...storeTwo, ...loop, ...showSlot(2)];
+    expect(infer(body, version)).toEqual({
+      status: "inferred",
+      source: [
+        "var f = function(v) {",
+        "  var " + temporary + " = 1;",
+        "  for (var " + name + " in v) {",
+        "    trace(" + name + ");",
+        "    trace(" + temporary + ");",
+        "  }",
+        "  trace(" + temporary + ");",
+        "};",
+      ].join("\n"),
+    });
+  },
+);
+
+it("keeps a register name when the constant pool changes", () => {
+  const body = [
+    ...poolName("register2"),
+    ...storeTwo,
+    ...poolName("k"),
+    ...storeTwo,
+    ...showSlot(2),
+  ];
+  expect(infer(body)).toMatchObject({
+    source: expect.stringContaining(
+      "var register2_ = 1;\n  register2_ = 1;\n  trace(register2_);",
+    ),
+  });
+});
+
+it("protects the alternate name on either side of a register write", () => {
+  const names = poolName("register2");
+  for (const body of [
+    [...trace("register2_"), ...storeTwo],
+    [...storeTwo, ...trace("register2_")],
+    enumerate(trace("register2_"), keyRegister(2)),
+  ])
+    expect(infer([...names, ...body]).status).toBe("unsupported");
+  expect(infer([...names, ...storeTwo, ...trace("REGISTER2_")], 6).status).toBe(
+    "unsupported",
+  );
+});
+
 it("preserves a key slot initialized before an empty loop", () => {
   const init = [...push(0, 120, 0), 0x87, 1, 0, 2, 0x17];
   expect(

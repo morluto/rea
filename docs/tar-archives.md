@@ -28,12 +28,15 @@ bytes, whether or not the header declares `hdrcharset=BINARY`; GNU tar
 writes such names without it. A named `SCHILY.xattr.*` record can contain
 arbitrary attribute bytes, as in archives written by bsdtar (libarchive).
 REA checks the record framing and skips the attribute without displaying or
-restoring it. Other pax values must be UTF-8. Member contents are hashed and classified like ZIP members, so an ELF, Godot PCK or
+restoring it. REA also accepts Latin-1 in `GNU.sparse.name`. Other pax
+values must be UTF-8. Member contents are hashed and classified like ZIP
+members, so an ELF, Godot PCK or
 UnityFS member inside a tarball is named by its format.
 
 Directory, symbolic link, device and FIFO headers store no data blocks, as
 POSIX ustar specifies, even when their size field is nonzero. The next header
-is read directly after them. A hard link keeps its declared size, because a
+is read directly after them. A GNU typeflag `D` folder record is the exception:
+its data is skipped. A hard link keeps its declared size, because a
 pax archive may store a body for it.
 
 The root occurrence's `format_metadata` (`kind: "tar"`) records:
@@ -150,9 +153,22 @@ omissions, which make coverage `unknown`. A GNU volume label and the
 archive's own `./` root carry no occurrence. Pre-POSIX (v7) headers without
 the ustar magic are unsupported.
 
+A GNU incremental backup (`tar -g`) also lists the names each folder held: in GNU
+format after a typeflag `D` folder record, in POSIX format in the pax record
+`GNU.dumpdir`. REA reports the folders but not these lists. They can
+record renames and name unchanged files that the archive does not contain, so a
+limitation counts them and coverage is `unknown`.
+
 Unsafe member paths are handled as they are for ZIP. An absolute path, a
 `..` component or a NUL refuses inventory with a path error, and
 extraction never writes outside its fresh output root.
+
+For pax sparse members, `GNU.sparse.name` supplies the path in the omission.
+The stored name still determines how much data to skip. The reader passes
+a sparse name such as `./` through the usual path checks even when a regular
+directory of that name would stand for the archive root. When a local pax path
+uses Latin-1, the traversal limitations keep the omitted name's original bytes
+in hexadecimal.
 
 ## Resource bounds
 

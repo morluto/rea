@@ -148,6 +148,44 @@ const inspectBytes = async (file: string, bytes: Uint8Array) =>
 
 it.each([
   {
+    format: "maven-pom",
+    operation: "inspect_maven_gradle_metadata",
+    bytes: Buffer.from(
+      `<?xml version="1.0"?><project xmlns="http://maven.apache.org/POM/4.0.0"><description>${"a".repeat(9_000)}</description><artifactId>demo</artifactId></project>`,
+    ),
+  },
+  {
+    format: "openapi-json",
+    operation: "inspect_api_contract",
+    bytes: Buffer.from(
+      `{"info":{"title":"${"A".repeat(9_000)}","version":"1"},"paths":{},"openapi":"3.1.0"}`,
+    ),
+  },
+])(
+  "identifies $format by content and offers its reader",
+  async ({ bytes, format, operation }) => {
+    const inspected = await inspectBytes("renamed.dat", bytes);
+    expect(inspected).toMatchObject({ format, subject: format });
+    expect(inspected.inspection.subject.root_sha256).toBe(sha256(bytes));
+    const root = inspected.occurrence(".");
+    expect(
+      inspected.inventory.nodes.find(
+        (node) => node.artifact_id === root?.artifact_id,
+      ),
+    ).toMatchObject({ format });
+    expect(root).toMatchObject({
+      artifact_format: format,
+      declared_size: bytes.length,
+      format_metadata: { leading_bytes: bytes.subarray(0, 16).toString("hex") },
+    });
+    expect(inspected.probes).toEqual([
+      expect.objectContaining({ operation, authority: "artifact-bytes" }),
+    ]);
+  },
+);
+
+it.each([
+  {
     name: "an EVTX log under a misleading extension",
     create: writeBytes("capture.data", () => evtxLog(1)),
     format: "evtx",

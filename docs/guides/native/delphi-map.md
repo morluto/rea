@@ -16,4 +16,11 @@ The result includes the file digest, recorded coordinates, and row provenance. T
 For source-line results, match the row's `header_line` to the corresponding
 entry in `source_tables` to read the recorded module, source path, and section.
 
+Use `--collection segments` to read the detailed segment table. In MCP, pass
+`collection: "segments"`. Each row gives the recorded start coordinate,
+hexadecimal length, class, name, group, module, any recorded ACBP or ALIGN
+attribute, and the line in the MAP file. Keep rows with the same start
+coordinate separate so you can see every contributing module.
+`--address` matches the recorded start exactly. [RAD Studio detailed segment table](https://docwiki.embarcadero.com/RADStudio/Athens/en/Detailed-Segments_Map_File)
+
 The reader accepts the documented RAD Studio-style table syntax in UTF-8 text, with or without a BOM. Source paths are recorded metadata. An executable association stays unverified. Converting a MAP coordinate to a file offset, relative virtual address, or loaded address requires independent mapping evidence. [RAD Studio MAP format](https://docwiki.embarcadero.com/RADStudio/Alexandria/en/Map_Debug_File)

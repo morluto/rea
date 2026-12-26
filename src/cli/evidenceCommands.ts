@@ -22,7 +22,7 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 import { err, ok } from "../domain/result.js";
-import { logCliResult, cliOutcomeFromProjection } from "../cliLogging.js";
+import { logCliResult, cliOutcomeFromResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
@@ -132,7 +132,7 @@ export const registerEvidenceCommands = (
         operation,
         signal,
       );
-      return publishCliEvidenceOutcome(cliOutcomeFromProjection(clustered), {
+      return publishCliEvidenceOutcome(cliOutcomeFromResult(clustered), {
         operation,
         signal,
         detail: delivery?.detail,

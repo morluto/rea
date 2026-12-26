@@ -504,6 +504,8 @@ it("bounds evm bytecode_hex and wasm wat pages within ANALYSIS_VIEW_PAGE_BYTES",
     (offset, limit) => ({ kind: "evm", facet: "bytecode_hex", offset, limit }),
     (result) => {
       if (result.kind !== "evm") throw new Error("Expected evm page");
+      if (result.coverage.status === "unknown")
+        throw new Error("Expected known coverage");
       return {
         text: readTextItem(result.item, "evm bytecode_hex").text,
         coverage: result.coverage,

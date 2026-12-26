@@ -88,24 +88,33 @@ const assertRetainedClosure = async (call: Call, root: Evidence) => {
 };
 
 it.each([
-  ["retained member selection", 1],
-  ["source collection", 3],
+  ["retained member selection", 1, 0],
+  ["a short source collection", 3, 0],
+  ["a long source collection", 3, 320],
 ] as const)(
   "stops artifact clustering when the MCP caller cancels during %s",
-  async (_phase, cancelAtLookup) => {
+  async (_phase, cancelAtLookup, provenanceCount) => {
     const { client, session } = await createApplicationMcpHarness();
     const { left, right } = ARTIFACT_COMPARISON_EXAMPLE;
     const target = evidenceSubjectTarget(left.subject);
     if (target === undefined) throw new Error("Expected an inventory target");
+    const provenance = Array.from({ length: provenanceCount }, (_, index) =>
+      createEvidence(target, left.provider, {
+        operation: "fixture_observation",
+        parameters: { index },
+        result: { index },
+      }),
+    );
+    const provenanceIds = provenance.map(({ evidence_id }) => evidence_id);
     const linkedInventory = createEvidence(target, left.provider, {
       operation: left.operation,
       parameters: left.parameters,
       result: left.normalized_result,
       confidence: left.confidence,
       authority: left.authority,
-      evidenceLinks: [right.evidence_id],
+      evidenceLinks: [right.evidence_id, ...provenanceIds],
     });
-    for (const source of [linkedInventory, right])
+    for (const source of [linkedInventory, right, ...provenance])
       expect(session.recordEvidence(source)).toEqual({
         ok: true,
         value: "added",
@@ -127,6 +136,7 @@ it.each([
       linkedInventory.evidence_id,
       right.evidence_id,
       right.evidence_id,
+      ...provenanceIds,
     ];
     let lookupCount = 0;
     lookups.mockImplementation((id) => {
@@ -156,13 +166,17 @@ it.each([
     const serverSide = new Promise<never>(() => undefined);
     await observed.cancelled(serverSide, request.name);
     await observed.settled(serverSide, request.name);
+    const visited = lookups.mock.calls.flat();
+    expect(visited.length).toBeGreaterThanOrEqual(cancelAtLookup);
+    expect(visited).toEqual(expectedLookups.slice(0, visited.length));
+    if (provenanceCount > 0)
+      expect(visited.length).toBeLessThan(expectedLookups.length);
+    else expect(visited).toHaveLength(cancelAtLookup);
     expect({
-      lookups: lookups.mock.calls.flat(),
       clusterings: clustered.mock.calls.length,
       retained: session.evidenceInspectionRecords(request.name).records.length,
       replies: observed.replies.length,
     }).toEqual({
-      lookups: expectedLookups.slice(0, cancelAtLookup),
       clusterings: 0,
       retained: 0,
       replies: 0,
