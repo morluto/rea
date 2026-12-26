@@ -624,6 +624,32 @@ it("selects adapter and packaging tests for every owned bridge group and fails c
   );
 });
 
+it("selects ZIP64 consumer tests after a shared tail reader change", () => {
+  const reader = "src/resources/Zip64TailReader.ts";
+  const unitTest = "src/artifacts/Zip64TailReader.test.ts";
+  const consumerTests = [
+    "src/artifacts/Zip64TailCompatibility.test.ts",
+    "src/artifacts/ZipArtifactReader.test.ts",
+    "src/artifacts/ZipMemberRegion.test.ts",
+    "tests/acceptance/artifactZipLeadingBytes.test.ts",
+    "tests/acceptance/artifactZipOptionalZip64.test.ts",
+    "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
+    "tests/boundary/filesystem/zip64LeadingBytes.test.ts",
+    "tests/boundary/providers/desktopEmptyZip.test.ts",
+    "tests/boundary/providers/desktopZipComments.test.ts",
+    "tests/boundary/providers/desktopZipPython.test.ts",
+  ];
+  const sources = {
+    [reader]: "",
+    [unitTest]: 'import "../resources/Zip64TailReader.js";',
+    ...Object.fromEntries(consumerTests.map((path) => [path, ""])),
+    "tests/acceptance/unrelatedArtifact.test.ts": "",
+  };
+  expect(selectedFiles(plan([reader], sources))).toEqual(
+    [unitTest, ...consumerTests].toSorted(),
+  );
+});
+
 it("includes the declared integration test for managed pointer row changes", () => {
   const changed = "src/domain/managed/managedMemberPointers.ts";
   const direct = "src/dotnet/ManagedMemberPointerBudget.test.ts";

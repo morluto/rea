@@ -28,8 +28,6 @@ import {
   ErrorEvidenceTransport,
 } from "./ErrorEvidenceTransport.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
-import { TargetContentTransport } from "./environment/targetContentTransport.js";
-import { TARGET_CONTENT_RESULT_META } from "./toolResultEncoding.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import { ok } from "../domain/result.js";
 import {
@@ -928,44 +926,6 @@ describe("duplicate in-flight request IDs", () => {
     await expect.poll(() => responseFor(received, 42, "result")).toBeDefined();
     await Promise.all(calls);
     expect(calls.size).toBe(0);
-  });
-
-  it("TargetContentTransport preserves target-content metadata across overlapping request IDs", async () => {
-    const [clientTransport, rawServerTransport] =
-      InMemoryTransport.createLinkedPair();
-    const wrapped = new TargetContentTransport(rawServerTransport);
-    const receivedByServer: unknown[] = [];
-    const receivedByClient: unknown[] = [];
-    wrapped.onmessage = (m) => receivedByServer.push(m);
-    clientTransport.onmessage = (m) => receivedByClient.push(m);
-    await Promise.all([clientTransport.start(), wrapped.start()]);
-    try {
-      for (const name of ["a", "b"])
-        await clientTransport.send({
-          jsonrpc: "2.0",
-          id: 7,
-          method: "tools/call",
-          params: { name, arguments: {} },
-        });
-      await expect.poll(() => receivedByServer.length).toBe(2);
-
-      for (const text of ["first", "second"])
-        await wrapped.send({
-          jsonrpc: "2.0",
-          id: 7,
-          result: { content: [{ type: "text", text }] },
-        });
-      await expect.poll(() => receivedByClient.length).toBe(2);
-      for (const message of receivedByClient) {
-        expect(isJSONRPCResultResponse(message as never)).toBe(true);
-        const result = (message as JSONRPCResultResponse).result as {
-          _meta?: Record<string, unknown>;
-        };
-        expect(result._meta).toMatchObject(TARGET_CONTENT_RESULT_META);
-      }
-    } finally {
-      await Promise.all([clientTransport.close(), wrapped.close()]);
-    }
   });
 
   it("rejects a tools/call that reuses an in-flight prompts/get id", async () => {

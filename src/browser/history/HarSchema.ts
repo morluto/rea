@@ -42,6 +42,7 @@ interface HarProducerProfile {
   readonly firefoxOmissions?: true;
   readonly negativeTimings?: true;
   readonly unavailableTimings?: true;
+  readonly reqableOmissions?: true;
 }
 
 const OBSERVED_CHARLES_VERSIONS = [
@@ -62,6 +63,8 @@ const OBSERVED_CHARLES_VERSIONS = [
 ];
 
 const OBSERVED_PROXYMAN_VERSIONS = ["2.5.3", "4.14.0", "6.7.0"];
+
+const OBSERVED_REQABLE_VERSIONS = ["2.8.2", "2.33.12", "3.0.38", "3.2.23"];
 
 const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
   {
@@ -114,6 +117,13 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     emptyServerAddress: true,
     unavailableTimings: true,
   })),
+  ...OBSERVED_REQABLE_VERSIONS.map((version): HarProducerProfile => ({
+    name: "Reqable",
+    version,
+    emptyServerAddress: true,
+    unavailableTimings: true,
+    reqableOmissions: true,
+  })),
   {
     name: "Firefox",
     version: { minimumMajor: 76 },
@@ -145,6 +155,7 @@ interface HarProducerAdaptations {
   readonly firefoxOmissions?: HarEntryAdaptation;
   readonly negativeTimings?: HarEntryAdaptation;
   readonly unavailableTimings?: HarEntryAdaptation;
+  readonly reqableOmissions?: HarEntryAdaptation;
 }
 
 let compiledHarValidator: ValidateFunction | undefined;
@@ -324,6 +335,28 @@ const fillUnavailableTimings = ({
   return adapted;
 };
 
+const adaptReqableOmissions = (candidate: Record<string, unknown>): boolean => {
+  const { response } = candidate;
+  if (!captureObject(response)) return false;
+  let adapted = false;
+  if (response.status === 0) {
+    if (response.statusText === undefined) {
+      response.statusText = "";
+      adapted = true;
+    }
+    if (candidate.time === -1) {
+      candidate.time = 0;
+      adapted = true;
+    }
+  }
+  const { content } = response;
+  if (captureObject(content) && content.mimeType === undefined) {
+    content.mimeType = "";
+    adapted = true;
+  }
+  return adapted;
+};
+
 const isFailedRequest = ({ response }: Record<string, unknown>): boolean =>
   captureObject(response) &&
   typeof response._failureText === "string" &&
@@ -432,6 +465,7 @@ const allowObservedProducerRepresentations = (
   const firefoxOmissionEntries: number[] = [];
   const negativeTimingEntries: number[] = [];
   const unavailableTimingEntries: number[] = [];
+  const reqableOmissionEntries: number[] = [];
   const addressSets = { adaptedEntries, emptyAddressEntries };
   const entries = log.entries;
   for (let ordinal = 0; ordinal < entries.length; ordinal += 1) {
@@ -445,6 +479,8 @@ const allowObservedProducerRepresentations = (
       failedRequests.push(ordinal);
     if (profile.unavailableTimings && fillUnavailableTimings(candidate))
       unavailableTimingEntries.push(ordinal);
+    if (profile.reqableOmissions && adaptReqableOmissions(candidate))
+      reqableOmissionEntries.push(ordinal);
     adaptServerIpAddress(profile, candidate, ordinal, addressSets);
     if (profile.emptyCookieExpiry && omitEmptyCookieExpiry(candidate))
       emptyExpiryEntries.push(ordinal);
@@ -494,6 +530,9 @@ const allowObservedProducerRepresentations = (
       : {
           unavailableTimings: { producer, entries: unavailableTimingEntries },
         }),
+    ...(reqableOmissionEntries.length === 0
+      ? {}
+      : { reqableOmissions: { producer, entries: reqableOmissionEntries } }),
   };
 };
 

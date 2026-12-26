@@ -4382,6 +4382,47 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     with self.subTest(boundary=boundary, reference=reference):
                         self.assertIn(f"index.html: reference leaves the website: {reference}", VERIFY.check_site(boundary)[3])
 
+    def test_preview_only_reuses_output_when_requested_and_available(self):
+        for reuse, has_build in ((False, True), (True, True), (True, False)):
+            with self.subTest(reuse=reuse, has_build=has_build), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                site = root / "website/_site"
+                if has_build:
+                    site.mkdir(parents=True)
+                    (site / "index.html").write_text("<h1>Existing build</h1>", encoding="utf-8")
+                args = ["website.py", "serve", "--base-path", "/rea/", "--port", "0"]
+                if reuse:
+                    args.append("--reuse-build")
+                stdout = io.StringIO()
+                stderr = io.StringIO()
+                with (
+                    patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
+                    patch.object(sys, "argv", args),
+                    patch.object(WEBSITE, "sync_pages") as sync,
+                    patch.object(WEBSITE, "run_script") as build,
+                    patch.object(WEBSITE, "ThreadingHTTPServer") as server,
+                    contextlib.redirect_stdout(stdout),
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    result = WEBSITE.main()
+                if not reuse:
+                    sync.assert_called_once_with(root)
+                    build.assert_called_once_with(root, "prepare-website.py")
+                else:
+                    sync.assert_not_called()
+                    build.assert_not_called()
+                if reuse and not has_build:
+                    self.assertEqual(result, 1)
+                    self.assertIn("Run python3 scripts/website.py serve first.", stderr.getvalue())
+                    server.assert_not_called()
+                else:
+                    self.assertEqual(result, 0)
+                    address, handler = server.call_args.args
+                    self.assertEqual(address, ("127.0.0.1", 0))
+                    self.assertEqual(handler.keywords["directory"], str(site))
+                    server.return_value.__enter__.return_value.serve_forever.assert_called_once()
+                    self.assertEqual("source changes are not rebuilt" in stdout.getvalue(), reuse)
+
     def test_preview_preserves_pages_prefix_for_assets_and_directory_redirects(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
