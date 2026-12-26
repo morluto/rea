@@ -12,6 +12,7 @@ it("reports an unrecognized file's leading bytes and the tools that accept any f
   const path = join(root, "image.bin");
   const content = "plain text, not an executable\n";
   await writeFile(path, content);
+  const leadingBytes = Buffer.from(content.slice(0, 16)).toString("hex");
   const { call } = await sharedMcp();
 
   for (const name of ["open_binary", "inspect_artifact"]) {
@@ -21,19 +22,37 @@ it("reports an unrecognized file's leading bytes and the tools that accept any f
         path,
         constraint: "file_format_rejected",
         file_bytes: content.length,
-        leading_bytes: Buffer.from(content.slice(0, 16)).toString("hex"),
-      },
-      remediation: {
-        action:
-          'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. If it could be a device update, extract_firmware looks for firmware layers anywhere in it, such as a compressed file system, and returns the programs inside. It needs Linux and Unblob. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.',
+        leading_bytes: leadingBytes,
       },
     });
+    const { action } = refused.error.remediation;
+    for (const hint of [
+      "details.leading_bytes",
+      "tools/list",
+      "read_file_bytes",
+      "rea read-file-bytes PATH --offset N --length N",
+      "inspect_byte_entropy",
+      "inspect_file_strings",
+      "inspect_yara_matches",
+      "extract_firmware",
+      "Linux and Unblob",
+      'format "raw-binary", architecture and entry_point only for headerless machine code',
+    ])
+      expect(action, name).toContain(hint);
   }
 
   const entropy = await call("inspect_byte_entropy", { path });
   expect(entropy.isError, JSON.stringify(entropy.content)).not.toBe(true);
   const strings = await call("inspect_file_strings", { path });
   expect(strings.isError, JSON.stringify(strings.content)).not.toBe(true);
+  const bytes = await call("read_file_bytes", { path, offset: 0, length: 16 });
+  expect(bytes.isError, JSON.stringify(bytes.content)).not.toBe(true);
+  expect(bytes.structuredContent).toMatchObject({
+    normalized_result: {
+      hex: leadingBytes,
+      next_offset: 16,
+    },
+  });
 
   const raw = await call("open_binary", {
     path,

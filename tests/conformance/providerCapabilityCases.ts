@@ -84,6 +84,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   solidityMetadata: {
     cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
   },
+  fileBytes: { cases: ["tests/boundary/mcp/fileBytesMcp.test.ts"] },
   fileStrings: { cases: ["tests/boundary/mcp/fileStringsMcp.test.ts"] },
   firmwareAnalysis: { cases: ["tests/boundary/mcp/firmwareMcp.test.ts"] },
   firmwareArchitectureCandidates: {

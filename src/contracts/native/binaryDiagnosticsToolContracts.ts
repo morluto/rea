@@ -54,6 +54,10 @@ import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
 import { inspectFileStringsInputSchema } from "../../domain/native/fileStrings.js";
 import { fileStringsOutputSchema } from "./fileStringsOutputSchema.js";
 import {
+  fileBytesSchema,
+  inspectFileBytesInputSchema,
+} from "../../domain/native/fileBytes.js";
+import {
   inspectPeOverlayInputSchema,
   peOverlaySchema,
 } from "../../domain/native/peOverlay.js";
@@ -609,6 +613,33 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           min_length: 6,
           offset: 0,
           length: 4096,
+        },
+      },
+    ],
+  },
+  {
+    name: "read_file_bytes",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("read_file_bytes", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Read hex and ASCII at a raw file offset (default 0) offline. Each call hashes the whole file. Page with next_offset until null and pin expected_sha256 to reject changes.",
+    inputSchema: inspectFileBytesInputSchema,
+    outputSchema: evidenceResultOf(fileBytesSchema),
+    examples: [
+      {
+        title: "Read the first bytes of an unrecognized file",
+        input: { path: "/artifacts/unknown.dat", length: 256 },
+      },
+      {
+        title: "Read the next window and pin the file digest",
+        input: {
+          path: "/artifacts/unknown.dat",
+          offset: 256,
+          length: 256,
+          expected_sha256:
+            "0000000000000000000000000000000000000000000000000000000000000000",
         },
       },
     ],

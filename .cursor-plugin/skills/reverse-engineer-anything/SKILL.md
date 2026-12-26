@@ -378,10 +378,12 @@ REA could not recognize the format, continue with read-only inspection.
    does not establish plaintext, compression or encryption.
    Run `inspect_file_strings` for printable UTF-8 and UTF-16 strings with
    their file offsets; a string is a byte pattern, not a parsed field.
+   Run `read_file_bytes` for the exact bytes at a file offset, up to 1,042,022 at a
+   time, such as the header after `details.leading_bytes`.
    Use `inspect_yara_matches` when rules apply. Open with `raw-binary` only for
    headerless machine code with a known architecture and entry point.
 3. When REA has no tool for the next step, continue with read-only local
-   means, such as a hex dump or a short script that reads the file.
+   means, such as a short script that reads the file.
    Never run the target. Compare several samples and any known inputs, such as
    sources or build settings, before naming a field.
 4. Cite offsets and the SHA-256, and label each fact observed, derived or

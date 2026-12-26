@@ -584,6 +584,52 @@ its whole-file SHA-256, took 1.28 s with `utf-8`, 1.43 s with the defaults and
 process. The defaults found 31,926 strings; complete Evidence serialized to
 2,587,295 bytes and the summary to 8,941 bytes.
 
+## Raw bytes at an offset
+
+`read_file_bytes` / `read-file-bytes` returns the exact bytes of one window of
+any local regular file, including one no format route recognizes, without a
+provider session, an analysis engine, execution or network access. Use it to
+look at a header or a record after `inspect_file_strings` or
+`details.leading_bytes` points to an offset.
+
+```sh
+rea read-file-bytes ./unknown.dat --offset 0 --length 64 --json
+```
+
+```json
+{
+  "name": "read_file_bytes",
+  "arguments": { "path": "/artifacts/unknown.dat", "offset": 0, "length": 64 }
+}
+```
+
+`length` is required, from 1 through 1,042,022 (derived from the minimum MCP
+response size; read longer ranges as consecutive calls). `offset` is a file byte offset,
+default 0. `expected_sha256` is optional: when the file's SHA-256 differs, the
+call fails and names both digests instead of returning bytes.
+
+Evidence includes `artifact` (original path, byte size and SHA-256), `window`
+(`offset`, `length`), `hex` (lowercase, two characters per byte, no
+separators), `ascii` (one character per byte, `.` outside U+0020 to U+007E),
+`next_offset` and `limitations`. `next_offset` is the offset after the window,
+or `null` when the window ends at the end of the file; pass it as `offset` to
+continue.
+
+```json
+{
+  "window": { "offset": 0, "length": 4 },
+  "hex": "7f454c46",
+  "ascii": ".ELF",
+  "next_offset": 4
+}
+```
+
+A window that starts or ends past the end of the file fails; the error states
+the file size and the bytes remaining from `offset`, so retry with a `length`
+that fits. SHA-256 always covers the whole file, and file identity, size and
+timestamps are checked across the read. Offsets are raw file offsets, never
+load addresses. `ascii` is a display aid, not decoded text.
+
 ## Portable native exports
 
 `inspect_native_exports` / `inspect-native-exports` reads the export table of an

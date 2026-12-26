@@ -34,6 +34,7 @@ import {
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
+  FILE_BYTES_PROVIDER,
   FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
   DELPHI_MAP_PROVIDER,
@@ -256,6 +257,7 @@ export const CAPABILITY_DECLARATIONS = {
   },
   byteEntropy: singleOperation(BYTE_ENTROPY_PROVIDER, "inspect_byte_entropy"),
   fileStrings: singleOperation(FILE_STRINGS_PROVIDER, "inspect_file_strings"),
+  fileBytes: singleOperation(FILE_BYTES_PROVIDER, "read_file_bytes"),
   cutter: {
     providers: [
       providerBinding(CUTTER_PROVIDER_IDENTITY, {

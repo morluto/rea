@@ -3,7 +3,7 @@ import type { ParameterBudget } from "../parameterBudget.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { isPrintableAsciiOrTab } from "../printableAscii.js";
 
-const offsetSchema = z
+export const fileOffsetSchema = z
   .number()
   .int()
   .nonnegative()
@@ -47,15 +47,15 @@ export const inspectFileStringsInputSchema = z.strictObject({
     .describe(
       "Encodings to scan. utf-16le and utf-16be are each scanned at both byte alignments.",
     ),
-  offset: offsetSchema.default(0),
-  length: offsetSchema.optional(),
+  offset: fileOffsetSchema.default(0),
+  length: fileOffsetSchema.optional(),
 });
 
 const fileStringSchema = z.strictObject({
-  offset: offsetSchema,
-  byte_length: offsetSchema,
+  offset: fileOffsetSchema,
+  byte_length: fileOffsetSchema,
   encoding: encodingSchema,
-  length: offsetSchema.describe("Characters in the whole string"),
+  length: fileOffsetSchema.describe("Characters in the whole string"),
   value: z.string(),
   value_truncated: z
     .literal(true)
@@ -75,10 +75,13 @@ export type FileString = z.infer<typeof fileStringSchema>;
 export const fileStringsSchema = z.strictObject({
   artifact: z.strictObject({
     path: z.string(),
-    bytes: offsetSchema,
+    bytes: fileOffsetSchema,
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
   }),
-  window: z.strictObject({ offset: offsetSchema, length: offsetSchema }),
+  window: z.strictObject({
+    offset: fileOffsetSchema,
+    length: fileOffsetSchema,
+  }),
   min_length: z
     .number()
     .int()

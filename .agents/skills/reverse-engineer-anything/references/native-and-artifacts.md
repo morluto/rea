@@ -1119,6 +1119,8 @@ analysis. PSP contents, stack, and device state remain unmodeled. See [DOS guide
 Use `inspect_byte_entropy` to triage high- and low-entropy ranges before extraction,
 `inspect_file_strings` (`rea inspect-file-strings PATH`) to list printable UTF-8
 and UTF-16 strings of any file with exact byte offsets,
+`read_file_bytes` (`rea read-file-bytes PATH --offset N --length N`) to read up to
+1,042,022 exact bytes of any file at a file offset,
 and `inspect_firmware_architecture_candidates` (`rea inspect-firmware-architecture-candidates PATH`)
 when a firmware blob's CPU family, endianness, or Cortex-M `base_address` is
 unknown: it checks CRC-verified uImage headers, embedded ELF `e_machine`
