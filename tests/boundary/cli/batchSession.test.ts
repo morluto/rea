@@ -457,7 +457,7 @@ cliTest.for([
   },
 );
 
-cliTest.for(["../escape", "CON", "x.", "A/a"])(
+cliTest.for(["../escape", "CON", "COM0", "lpt0.review", "x.", "A/a"])(
   "rejects nonportable output ID %s",
   async (id, { cli }) => {
     const root = await createTestTempDirectory("rea-batch-id-");
