@@ -2167,6 +2167,17 @@ it.each([
   ...scopeCases(
     {
       code: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      web_network: false,
+    },
+    "scripts/lib/browser-process-startup.mts",
+    "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
+  ),
+  ...scopeCases(
+    {
+      code: true,
       runtime: true,
       browser: true,
       web_runtime: false,
