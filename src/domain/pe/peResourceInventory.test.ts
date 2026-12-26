@@ -199,17 +199,35 @@ describe("portable PE resource parsing", () => {
           { type: 10 },
           { type: 20, name: "7" },
           { type: 20, name: 7 },
+          { type: 99, name: 1, language: 1033, payload: Buffer.from("opaque") },
         ]).bytes,
       ),
     );
     expect(paths(mixed)).toMatchObject([
       [],
-      [{ kind: "name", name: "10", utf16le_hex: "31003000" }],
+      [
+        {
+          kind: "name",
+          name: "10",
+          utf16le_hex: "31003000",
+          location: { offset: 0x400 + 16 + 8 * 4, bytes: 6 },
+        },
+      ],
       [id(10)],
       [id(20)],
       [id(20), { kind: "name", name: "7", utf16le_hex: "3700" }],
       [id(20), id(7)],
+      [id(99)],
+      [id(99), id(1)],
     ]);
+    expect(mixed.coverage).toEqual({
+      status: "complete",
+      examined_entries: 8,
+      resources: 1,
+    });
+    expect(mixed.directories.at(-1)?.entry_locations).toEqual(
+      mixed.resources[0]?.entry_locations.slice(0, 2),
+    );
     for (const { path, entry_locations } of mixed.directories)
       expect(entry_locations).toHaveLength(path.length);
 
@@ -316,6 +334,28 @@ describe("portable PE resource parsing", () => {
     await expect(parse(fixture.bytes)).rejects.toMatchObject({
       kind: "malformed",
     });
+  });
+});
+
+it("reports a name past the image before spending the metadata budget on it", async () => {
+  const fixture = peResourceFixture(
+    false,
+    [
+      ...Array.from({ length: 38 }, (_, index) => ({
+        type: 10,
+        name: "R".repeat(40_000),
+        language: index + 1,
+        payload: Buffer.from("x"),
+      })),
+      { type: 11, name: "SECOND", language: 1033, payload: Buffer.from("x") },
+    ],
+    256 * 1024,
+  );
+  const nameDirectory = fixture.directoryOffsets.at(-2)!;
+  const name = fixture.bytes.readUInt32LE(nameDirectory + 16) & 0x7fff_ffff;
+  fixture.bytes.writeUInt16LE(65_535, fixture.directoryOffsets[0]! + name);
+  await expect(parse(fixture.bytes)).rejects.toMatchObject({
+    kind: "malformed",
   });
 });
 
