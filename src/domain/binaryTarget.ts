@@ -735,13 +735,27 @@ export const parsePeRecordFacts = (
   });
 };
 
+const codeViewPathOffset = (magic: string): number | undefined =>
+  magic === "RSDS" ? 24 : magic === "NB10" ? 16 : undefined;
+
+const namesNoPdbPath = (buffer: Buffer, sizeOfData: number): boolean => {
+  const pathOffset = codeViewPathOffset(
+    buffer.subarray(0, 4).toString("binary"),
+  );
+  return (
+    pathOffset !== undefined &&
+    sizeOfData > pathOffset &&
+    buffer[pathOffset] === 0
+  );
+};
+
 export const parseCodeViewData = (
   buffer: Buffer,
   sizeOfData: number,
 ): PeCodeViewRecord | undefined => {
   if (sizeOfData < 16 || buffer.length < 16) return undefined;
   const magic = buffer.subarray(0, 4).toString("binary");
-  const pathOffset = magic === "RSDS" ? 24 : magic === "NB10" ? 16 : undefined;
+  const pathOffset = codeViewPathOffset(magic);
   if (
     pathOffset === undefined ||
     sizeOfData <= pathOffset ||
@@ -949,7 +963,7 @@ function* inspectPeCodeViewSteps(
   );
   if (debugFileOffset === undefined || size < debugFileOffset + debugSize)
     return incomplete("PE debug directory is unmapped or truncated.");
-  let sawCodeView = false;
+  let undecoded = false;
   for (
     let directoryOffset = 0;
     directoryOffset < debugSize;
@@ -968,12 +982,13 @@ function* inspectPeCodeViewSteps(
       numberOfSections,
       sizeOfHeaders,
     )) {
-      sawCodeView = true;
       if (
         fileOffset === undefined ||
         size - fileOffset < Math.min(declaredSize, 24)
-      )
+      ) {
+        undecoded = true;
         continue;
+      }
       const data = yield {
         offset: fileOffset,
         length: Math.min(
@@ -984,9 +999,10 @@ function* inspectPeCodeViewSteps(
       };
       const parsed = parseCodeViewData(data, declaredSize);
       if (parsed !== undefined) return ok(parsed);
+      undecoded ||= !namesNoPdbPath(data, declaredSize);
     }
   }
-  return sawCodeView
+  return undecoded
     ? incomplete("PE CodeView records could not be decoded completely.")
     : ok(undefined);
 }
