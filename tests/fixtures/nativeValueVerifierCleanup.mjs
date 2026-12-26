@@ -4,7 +4,14 @@ import { registerHooks } from "node:module";
 
 import { nativeCleanupState } from "./nativeVerifierCleanupMock.mjs";
 
-const faults = new Set(["none", "client", "transport", "both", "early"]);
+const faults = new Set([
+  "none",
+  "client",
+  "transport",
+  "both",
+  "early",
+  "evidence",
+]);
 const fault = process.argv[2];
 if (!faults.has(fault))
   throw new Error(`Unexpected native verifier cleanup fault: ${String(fault)}`);
@@ -26,6 +33,7 @@ registerHooks({
     if (
       redirected.has(specifier) ||
       specifier.endsWith("/evidence.js") ||
+      specifier.endsWith("/evidenceValidation.js") ||
       specifier.endsWith("/analysisProfile.js") ||
       specifier.endsWith("/nativeValueTrace.js") ||
       specifier.endsWith("/mcp-verifier-results.mjs") ||
@@ -72,7 +80,7 @@ try {
     failures.includes(nativeCleanupState.primary),
     "Original verification failure was lost",
   );
-  if (fault === "early") {
+  if (fault === "early" || fault === "evidence") {
     assert.deepEqual(nativeCleanupState.events, ["rm"]);
     assert.equal(present, false);
   } else {
