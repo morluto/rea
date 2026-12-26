@@ -73,7 +73,7 @@ it("retains identity when Linux teardown reports unavailable group and session I
 });
 
 it.each([
-  ["missing PID", "(worker) S 1 2 3"],
+  ["missing PID", statRecord({ pid: "" })],
   ["PID zero", statRecord({ pid: "0" })],
   ["malformed state", statRecord({ state: "??" })],
   ["malformed start time", statRecord({ startTime: "not-a-number" })],
@@ -95,12 +95,16 @@ it.each(["R", "S", "D"])(
   },
 );
 
-it.each(["Z", "X", "x"])(
+it.each([
+  ["Z", "zombie"],
+  ["X", "dead"],
+  ["x", "dead"],
+])(
   "recognizes terminal native state %s independently of flags",
-  (state) => {
+  (state, expected) => {
     expect(
       parseLinuxProcessStat(statRecord({ state, flags: "invalid" }))?.lifecycle,
-    ).toBe(state === "Z" ? "zombie" : "dead");
+    ).toBe(expected);
   },
 );
 
@@ -120,21 +124,16 @@ it.each(["invalid", "-1", "4.1", "9007199254740992"])(
   },
 );
 
-it("distinguishes a kernel thread from a process sharing its flags", () => {
-  expect(parseLinuxProcessStat(statRecord({ flags: "2097408" }))).toMatchObject(
-    {
-      kernelThread: true,
-      lifecycle: "non-zombie",
-    },
-  );
-  expect(parseLinuxProcessStat(statRecord({ flags: "2097156" }))).toMatchObject(
-    {
-      kernelThread: true,
-      lifecycle: "exiting",
-    },
-  );
-  expect(parseLinuxProcessStat(statRecord({ flags: "4" }))).toMatchObject({
-    kernelThread: false,
-    lifecycle: "exiting",
-  });
-});
+it.each([
+  ["2097408", true, "non-zombie"],
+  ["2097156", true, "exiting"],
+  ["4", false, "exiting"],
+] as const)(
+  "distinguishes kernel threads from exiting processes for flags %s",
+  (flags, kernelThread, lifecycle) => {
+    expect(parseLinuxProcessStat(statRecord({ flags }))).toMatchObject({
+      kernelThread,
+      lifecycle,
+    });
+  },
+);
