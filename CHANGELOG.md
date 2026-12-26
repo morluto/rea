@@ -182,6 +182,8 @@
 
 - Run reconstruction readiness when its CLI launcher, Evidence reader, MCP transport, or cleanup helper changes. [#740](https://github.com/morluto/rea/issues/740).
 
+- Stop reading the process table when a capture first omits a changed or new process sample at its limit. Earlier samples stay available and process coverage stays partial. [#13280](https://github.com/morluto/rea/issues/13280).
+
 - Avoid an extra process scan when starting a supervised command on macOS and Linux. REA recognizes the completed inventory command in its own listing and still checks other processes that disappear.
 
 - Start JavaScript analysis workers faster by keeping archive readers and runtime version checks out of the source analysis process.
