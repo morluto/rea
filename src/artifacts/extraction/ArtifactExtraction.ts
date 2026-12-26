@@ -33,7 +33,7 @@ import {
   resolveAsarHeaderAdmission,
 } from "../../resources/index.js";
 import { absoluteCallerPath } from "../../filesystem/callerPath.js";
-import { readFileHandleRange } from "../../filesystem/readFileHandleRange.js";
+import { createExactArtifactRead } from "../ArtifactFileRange.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import type { EspFlashSelection } from "../../domain/firmware/espFlashLocation.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
@@ -725,10 +725,12 @@ const requireExtractableFormat = async (
           (format === "pe" && (await hasEmbeddedManagedResources(probes))) ||
           (format === "elf" &&
             (await locatesQualcommMbnHashSegment(
-              (offset, length) =>
-                readFileHandleRange(source.handle, offset, length, () =>
-                  abortIfNeeded(signal),
-                ),
+              createExactArtifactRead(
+                "qualcomm-mbn",
+                source.handle,
+                source.initial.size,
+                () => abortIfNeeded(signal),
+              ),
               source.initial.size,
             )));
         if (pack && input.expectedRootSha256 !== undefined) {
