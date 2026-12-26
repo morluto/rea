@@ -1,0 +1,273 @@
+import { setImmediate } from "node:timers/promises";
+
+import { BinaryResourceFailure } from "../../domain/binaryContainer.js";
+import {
+  PDB_LIMITATIONS,
+  type InspectPdbInput,
+  type Pdb,
+  type PdbDbi,
+  type PdbModule,
+  type PdbStoredName,
+  type PdbStream,
+  type PdbUnreadContent,
+} from "../../domain/native/pdb.js";
+import {
+  DBI_HEADER_BYTES,
+  DBI_STREAM,
+  dbiModuleRecords,
+  parseDbiHeader,
+  type DbiHeader,
+  type DbiModuleRecord,
+} from "../../domain/pdb/dbiStream.js";
+import {
+  MsfBlockClaims,
+  msfBlockMapRange,
+  msfStreamRanges,
+  parseMsfBlockMap,
+  parseMsfDirectory,
+  type MsfStream,
+} from "../../domain/pdb/msfDirectory.js";
+import {
+  parseMsfSuperblock,
+  type MsfSuperblock,
+} from "../../domain/pdb/msfSuperblock.js";
+import {
+  parsePdbInfo,
+  PDB_INFO_HEADER_BYTES,
+  PDB_INFO_STREAM,
+} from "../../domain/pdb/pdbInfoStream.js";
+import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
+import {
+  assertArtifactReadActive,
+  readAdmittedRange,
+  type StableArtifactHandle,
+} from "../../resources/index.js";
+
+export const PDB_TEXT_LIMIT = "max_text_bytes";
+const YIELD_EVERY = 4096;
+const TYPE_STREAM = 2;
+const ID_STREAM = 4;
+const EMPTY = Buffer.alloc(0);
+
+export const pdbStoredName = (bytes: Buffer): PdbStoredName => {
+  const text = decodeUtf8PreservingBomOrNull(bytes);
+  return text === null ? { text, bytes_hex: bytes.toString("hex") } : { text };
+};
+
+const readStream = async (
+  handle: StableArtifactHandle,
+  { blockSize }: MsfSuperblock,
+  stream: MsfStream,
+  start: number,
+  length: number,
+): Promise<Buffer> => {
+  const parts: Buffer[] = [];
+  for (const range of msfStreamRanges(stream, blockSize, start, length))
+    parts.push(
+      await readAdmittedRange("PDB", handle, range.offset, range.length),
+    );
+  return parts.length === 1 ? parts[0]! : Buffer.concat(parts);
+};
+
+const readContainer = async (handle: StableArtifactHandle) => {
+  const superblock = parseMsfSuperblock(handle.prefix, handle.size);
+  const claims = new MsfBlockClaims(superblock);
+  const mapRange = msfBlockMapRange(superblock, claims);
+  const directory = parseMsfBlockMap(
+    superblock,
+    await readAdmittedRange("PDB", handle, mapRange.offset, mapRange.length),
+    claims,
+  );
+  const streams = parseMsfDirectory(
+    superblock,
+    await readStream(
+      handle,
+      superblock,
+      directory,
+      0,
+      superblock.directoryBytes,
+    ),
+    claims,
+  );
+  return { superblock, streams };
+};
+
+interface Page<Row> {
+  readonly total: number;
+  readonly rows: readonly Row[];
+}
+
+const pageModules = async (
+  bytes: Buffer,
+  input: InspectPdbInput,
+  signal: AbortSignal | undefined,
+): Promise<Page<PdbModule>> => {
+  const offset = input.view === "modules" ? input.offset : 0;
+  const limit = input.view === "modules" ? input.limit : 0;
+  const selected: DbiModuleRecord[] = [];
+  let total = 0;
+  let textBytes = 0;
+  for (const record of dbiModuleRecords(bytes)) {
+    if (total >= offset && selected.length < limit) {
+      selected.push(record);
+      textBytes += record.name.length + record.objectFile.length;
+    }
+    total++;
+    if (total % YIELD_EVERY === 0) {
+      await setImmediate();
+      assertArtifactReadActive(signal);
+    }
+  }
+  if (textBytes > input.max_text_bytes)
+    throw new BinaryResourceFailure(
+      "structure",
+      input.max_text_bytes,
+      `The selected module names need ${String(textBytes)} bytes, above max_text_bytes (${String(input.max_text_bytes)})`,
+      PDB_TEXT_LIMIT,
+      "bytes",
+      textBytes,
+    );
+  return {
+    total,
+    rows: selected.map((record, index) => ({
+      index: offset + index,
+      name: pdbStoredName(record.name),
+      object_file: pdbStoredName(record.objectFile),
+      symbol_stream: record.symbolStream,
+      source_file_count: record.sourceFiles,
+    })),
+  };
+};
+
+const pageStreams = (
+  streams: readonly MsfStream[],
+  input: InspectPdbInput,
+): Page<PdbStream> => ({
+  total: streams.length,
+  rows:
+    input.view === "streams"
+      ? streams
+          .slice(input.offset, input.offset + input.limit)
+          .map(({ bytes, blocks }, index) => ({
+            index: input.offset + index,
+            bytes,
+            blocks: blocks.length,
+          }))
+      : [],
+});
+
+const unreadContent = (
+  streams: readonly MsfStream[],
+  dbi: DbiHeader | null,
+): PdbUnreadContent[] => {
+  const at = (
+    content: PdbUnreadContent["content"],
+    stream: number | null,
+  ): PdbUnreadContent => {
+    const found = stream === null ? undefined : streams[stream];
+    return {
+      content,
+      stream: found === undefined ? null : stream,
+      stream_bytes: found?.bytes ?? null,
+    };
+  };
+  return [
+    at("public_symbols", dbi?.symbolRecordStream ?? null),
+    at("global_symbols", dbi?.symbolRecordStream ?? null),
+    at("types", TYPE_STREAM),
+    at("ids", ID_STREAM),
+    at("module_symbols", null),
+    at("line_information", null),
+    at("section_contributions", dbi === null ? null : DBI_STREAM),
+    at("frame_data", null),
+    at("named_streams", PDB_INFO_STREAM),
+  ];
+};
+
+const dbiFacts = (dbi: DbiHeader): PdbDbi => ({
+  version: dbi.version,
+  age: dbi.age,
+  build_number: dbi.buildNumber,
+  toolchain_version: dbi.toolchain,
+  machine: dbi.machine,
+  incrementally_linked: dbi.incrementallyLinked,
+  stripped: dbi.stripped,
+  conflicting_types: dbi.conflictingTypes,
+  global_symbol_stream: dbi.globalStream,
+  public_symbol_stream: dbi.publicStream,
+  symbol_record_stream: dbi.symbolRecordStream,
+});
+
+export const parsePdbFromHandle = async (
+  handle: StableArtifactHandle,
+  artifact: Pdb["artifact"],
+  input: InspectPdbInput,
+  signal?: AbortSignal,
+): Promise<Pdb> => {
+  const { superblock, streams } = await readContainer(handle);
+  const read = (index: number, start: number, length: number) => {
+    const stream = streams[index];
+    const available = (stream?.bytes ?? 0) - start;
+    return stream === undefined || available <= 0
+      ? Promise.resolve(EMPTY)
+      : readStream(
+          handle,
+          superblock,
+          stream,
+          start,
+          Math.min(length, available),
+        );
+  };
+  const identity = parsePdbInfo(
+    await read(PDB_INFO_STREAM, 0, PDB_INFO_HEADER_BYTES),
+  );
+  const dbiBytes = streams[DBI_STREAM]?.bytes ?? 0;
+  const dbi =
+    dbiBytes === 0
+      ? null
+      : parseDbiHeader(await read(DBI_STREAM, 0, DBI_HEADER_BYTES), dbiBytes);
+  assertArtifactReadActive(signal);
+  const modules = await pageModules(
+    await read(DBI_STREAM, DBI_HEADER_BYTES, dbi?.moduleBytes ?? 0),
+    input,
+    signal,
+  );
+  const streamPage = pageStreams(streams, input);
+  const selected = input.view === "modules" ? modules : streamPage;
+  const end = input.offset + selected.rows.length;
+  return {
+    artifact,
+    format: "msf-7.00",
+    container: {
+      block_size: superblock.blockSize,
+      block_count: superblock.blockCount,
+      free_block_map_block: superblock.freeBlockMapBlock,
+      block_map_block: superblock.blockMapBlock,
+      directory_bytes: superblock.directoryBytes,
+      trailing_bytes:
+        handle.size - superblock.blockCount * superblock.blockSize,
+    },
+    identity,
+    dbi: dbi === null ? null : dbiFacts(dbi),
+    pe_match: null,
+    coverage: {
+      streams: { status: "complete", total: streams.length },
+      modules: { status: "complete", total: modules.total },
+      not_read: unreadContent(streams, dbi),
+    },
+    page: {
+      view: input.view,
+      offset: input.offset,
+      limit: input.limit,
+      returned: selected.rows.length,
+      total: selected.total,
+      next_offset: end < selected.total ? end : null,
+    },
+    modules: [...modules.rows],
+    streams: [...streamPage.rows],
+    limitations: [
+      PDB_LIMITATIONS.notRead,
+      ...(dbi === null ? [PDB_LIMITATIONS.noDbi] : []),
+    ],
+  };
+};
