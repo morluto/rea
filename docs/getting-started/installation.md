@@ -671,6 +671,7 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Factory Droid             | `droid`                 |
 | Trae                      | `trae`                  |
 | WorkBuddy                 | `workbuddy`             |
+| MiniMax Code              | `minimax_code`          |
 | LM Studio                 | `lm_studio`             |
 | ZCode                     | `zcode`                 |
 | DeepSeek Harness          | `dsh`                   |
@@ -699,7 +700,7 @@ reject `rea setup --client freebuff` as an unsupported client. `lm_studio`
 requires a release after 6.8.0. `cline_vscode`, `cline_vscode_insiders`,
 `cline_vscodium`, `cline_cursor`, `cline_windsurf`, `kiro`, `mastracode`, `zed`,
 `amp`, `mcporter`, `fx`, `junie`, `goose` and `kilo` require a release after
-6.9.0. `vibe` requires a release after 7.0.0. Setup never selects
+6.9.0. `vibe` requires a release after 7.0.0. `minimax_code` requires a release after 7.1.0. Setup never selects
 `mcporter` from detection, because MCPorter already imports the registrations
 setup writes for other clients; select it with `--client mcporter`.
 

@@ -1271,6 +1271,21 @@ changing the file. Doctor retains any established launcher ownership while
 reporting alignment as unknown. This does not prevent safe removal of a row
 whose REA ownership is established.
 
+## MiniMax Code
+
+For [MiniMax Code](https://github.com/MiniMax-AI/minimax-code) (`mcode`), setup
+writes `mcpServers.rea` into the user-level `<dataDir>/mcp.json`, a plain
+`mcpServers` JSON file. Entries carry `command`, `args`, and `env`. MiniMax
+Code discovers personal skills from `<dataDir>/skills`, so setup installs its
+skill copy there. Setup detects MiniMax Code from the data directory.
+
+The data directory is `MINIMAX_DATA_DIR`, then `MAVIS_DATA_DIR`, then
+`~/.minimax`, the same order MiniMax Code uses; a blank value counts as unset.
+Setup preserves every other server and top-level key when it upserts `rea`.
+MiniMax Code also reads a project-level `<workspace>/.mcp.json`, which setup
+does not touch. Named profiles (`~/.minimax-<profile>`) and the legacy
+`~/.mavis` directory are not detected.
+
 ## ZCode
 
 For [ZCode](https://zcode.z.ai/en/docs/mcp-services), setup registers `rea` in the nested `mcp.servers` table of the

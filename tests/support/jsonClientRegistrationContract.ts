@@ -22,6 +22,7 @@ type JsonClientRegistrationContractInput = {
     | "codebuddy"
     | "droid"
     | "freebuff"
+    | "minimax_code"
     | "qoder"
     | "trae"
     | "workbuddy";
