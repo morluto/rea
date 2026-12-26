@@ -266,6 +266,22 @@ it("reports unknown NRO flag bits as unknown coverage while keeping its assets",
     flags: 4,
     unknown_flags: 4,
   });
+  expect(snapshot.occurrences.map((row) => row.logical_path).sort()).toEqual([
+    ".",
+    "assets/icon.jpg",
+    "data.bin",
+    "rodata.bin",
+    "text.bin",
+  ]);
+  const reader = closedAfterTest(
+    new SwitchExecutableArtifactReader(path, "nro"),
+  );
+  const { entries } = await collectEntriesWithCoverage(reader);
+  const icon = entries.find((entry) => entry.path === "assets/icon.jpg");
+  if (icon === undefined) throw new Error("The NRO icon was not listed.");
+  expect(await buffer(await reader.open(icon))).toEqual(
+    Buffer.from("icon-bytes"),
+  );
 });
 
 it("inventories NRO segments and ASET icon, NACP and RomFS", async () => {
