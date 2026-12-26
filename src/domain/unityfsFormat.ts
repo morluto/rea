@@ -1,6 +1,6 @@
 import { BinaryReader } from "./binaryContainer.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
-export const UNITYFS_SIGNATURE = Buffer.from("UnityFS\0", "latin1");
+const UNITYFS_SIGNATURE = Buffer.from("UnityFS\0", "latin1");
 
 export const hasUnityFsHeader = (bytes: Uint8Array): boolean =>
   bytes.length >= UNITYFS_SIGNATURE.length &&
@@ -10,7 +10,7 @@ export const hasUnityFsHeader = (bytes: Uint8Array): boolean =>
 
 const UNITYFS_SIGNATURE_PREFIX = Buffer.from("UnityFS", "latin1");
 
-export const hasUnityFsHeaderPrefix = (bytes: Uint8Array): boolean =>
+const hasUnityFsHeaderPrefix = (bytes: Uint8Array): boolean =>
   bytes.length >= UNITYFS_SIGNATURE_PREFIX.length &&
   Buffer.from(
     bytes.buffer,
@@ -119,6 +119,30 @@ export interface UnityFsHeaderFacts {
   readonly afterFixed: number;
 }
 
+export const unityFsHeaderIssue = (
+  facts: UnityFsHeaderFacts,
+  fileSize: number,
+):
+  | "unsupported-version"
+  | "truncated"
+  | "short-header"
+  | "short-blocks-info"
+  | undefined => {
+  if (
+    facts.formatVersion < UNITYFS_FORMAT_VERSION_MIN ||
+    facts.formatVersion > UNITYFS_FORMAT_VERSION_MAX
+  )
+    return "unsupported-version";
+  if (facts.declaredSize > BigInt(fileSize)) return "truncated";
+  if (facts.declaredSize < BigInt(facts.afterFixed)) return "short-header";
+  if (
+    facts.compressedBlocksInfoSize >
+    Number(facts.declaredSize) - facts.afterFixed
+  )
+    return "short-blocks-info";
+  return undefined;
+};
+
 export type UnityFsHeaderObservation =
   | {
       readonly state: "complete";
@@ -137,8 +161,13 @@ export type UnityFsHeaderObservation =
 
 export const observeUnityFsHeader = (
   bytes: Uint8Array,
+  fileSize = bytes.length,
 ): UnityFsHeaderObservation | undefined => {
-  if (bytes.length < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(bytes))
+  if (
+    fileSize === bytes.length &&
+    bytes.length < UNITYFS_SIGNATURE.length &&
+    hasUnityFsHeaderPrefix(bytes)
+  )
     return {
       state: "truncated",
       availableBytes: bytes.length,

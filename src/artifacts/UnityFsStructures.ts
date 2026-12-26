@@ -19,6 +19,7 @@ import {
 import { setImmediate } from "node:timers/promises";
 import {
   observeUnityFsHeader,
+  type UnityFsHeaderFacts,
   UNITYFS_COMPRESSION_LZ4,
   UNITYFS_COMPRESSION_LZ4HC,
   UNITYFS_COMPRESSION_LZMA,
@@ -28,6 +29,7 @@ import {
   UNITYFS_FORMAT_VERSION_MAX,
   UNITYFS_FORMAT_VERSION_MIN,
   UNITYFS_HEADER_PREFIX_BYTES,
+  unityFsHeaderIssue,
   unityFsLayoutFlags,
 } from "../domain/unityfsFormat.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
@@ -48,14 +50,11 @@ const directoryLimit = (): ArtifactReaderFailure =>
     { boundary: "memory" },
   );
 
-export interface UnityFsHeader {
-  readonly formatVersion: number;
-  readonly playerVersion: string;
-  readonly engineVersion: string;
+export interface UnityFsHeader extends Omit<
+  UnityFsHeaderFacts,
+  "declaredSize" | "afterFixed"
+> {
   readonly declaredSize: number;
-  readonly flags: number;
-  readonly compressedBlocksInfoSize: number;
-  readonly uncompressedBlocksInfoSize: number;
   readonly blocksInfoAtEnd: boolean;
   readonly compression: number;
   readonly layout:
@@ -144,19 +143,10 @@ const blockUnavailability = (
 export const UNITYFS_BLOCK_DECODED_BUDGET_BYTES = MAX_BLOCK_UNCOMPRESSED_BYTES;
 export const UNITYFS_BLOCK_ENCODED_BUDGET_BYTES = MAX_BLOCK_ENCODED_BYTES;
 
-export const readUnityFsHeader = async (
-  handle: FileHandle,
+const checkedUnityFsHeader = (
+  prefix: Uint8Array,
   size: number,
-  signal?: AbortSignal,
-): Promise<UnityFsHeader | undefined> => {
-  const prefix = await readArtifactFileBytes(
-    "unityfs",
-    handle,
-    0,
-    Math.min(size, UNITYFS_HEADER_PREFIX_BYTES),
-    size,
-    signal,
-  );
+): UnityFsHeaderFacts | undefined => {
   const observed = observeUnityFsHeader(prefix);
   if (observed === undefined) return undefined;
   if (observed.state === "truncated")
@@ -173,15 +163,13 @@ export const readUnityFsHeader = async (
   if (observed.state === "malformed")
     throw unityFsFormatFailure(observed.detail);
   const { facts } = observed;
-  if (
-    facts.formatVersion < UNITYFS_FORMAT_VERSION_MIN ||
-    facts.formatVersion > UNITYFS_FORMAT_VERSION_MAX
-  )
+  const issue = unityFsHeaderIssue(facts, size);
+  if (issue === "unsupported-version")
     throw new ArtifactReaderFailure(
       "unavailable",
       `UnityFS format ${String(facts.formatVersion)} is unsupported; ${String(UNITYFS_FORMAT_VERSION_MIN)}-${String(UNITYFS_FORMAT_VERSION_MAX)} are supported`,
     );
-  if (facts.declaredSize > BigInt(size))
+  if (issue === "truncated")
     throw truncatedArtifact(
       "unityfs",
       "UnityFS is truncated: declared size exceeds the file",
@@ -193,13 +181,31 @@ export const readUnityFsHeader = async (
           : {}),
       },
     );
-  if (facts.declaredSize < BigInt(facts.afterFixed))
+  if (issue === "short-header")
     throw unityFsFormatFailure("declared size excludes the header");
-  const declaredSize = Number(facts.declaredSize);
-  if (facts.compressedBlocksInfoSize > declaredSize - facts.afterFixed)
+  if (issue === "short-blocks-info")
     throw unityFsFormatFailure(
       "declared blocks-info exceeds the bundle extent",
     );
+  return facts;
+};
+
+export const readUnityFsHeader = async (
+  handle: FileHandle,
+  size: number,
+  signal?: AbortSignal,
+): Promise<UnityFsHeader | undefined> => {
+  const prefix = await readArtifactFileBytes(
+    "unityfs",
+    handle,
+    0,
+    Math.min(size, UNITYFS_HEADER_PREFIX_BYTES),
+    size,
+    signal,
+  );
+  const facts = checkedUnityFsHeader(prefix, size);
+  if (facts === undefined) return undefined;
+  const declaredSize = Number(facts.declaredSize);
   const blocksInfoAtEnd = (facts.flags & UNITYFS_FLAG_BLOCKS_INFO_AT_END) !== 0;
   const compression = facts.flags & UNITYFS_FLAG_COMPRESSION_MASK;
   const common = {
