@@ -154,6 +154,12 @@ it.each([
     metadata: { header_string: "REA", unparsed_header_bytes: 0 },
     limitation: "starting at file offset 25",
   },
+  {
+    label: "reserved field-control bits",
+    options: { fieldControl: 0x0008 },
+    metadata: { unknown_field_control: 0x0008, unparsed_header_bytes: 0 },
+    limitation: "reserved bit(s) 0x0008",
+  },
 ])("reports Zigbee $label as unknown coverage", async (row) => {
   const reader = new ZigbeeOtaArtifactReader(
     await writeOta("extended.ota", buildZigbeeOtaFile(row.options)),

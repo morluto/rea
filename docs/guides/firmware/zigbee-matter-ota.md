@@ -47,9 +47,9 @@ example `0-upgrade-image.bin`, `1-ecdsa-signature-suite-1.bin` or
 length header. Tags 0x0001 to 0x0006 (signatures, certificates, integrity code
 and picture data) are located but not checked.
 
-Header bytes beyond the known fields, nonzero bytes after the first NUL of the
-header string and bytes after `total_image_size` are not interpreted. Any of
-them makes coverage `unknown` and adds a limitation.
+Reserved field-control bits, header bytes beyond the known fields, nonzero bytes
+after the first NUL of the header string and bytes after `total_image_size` are
+not interpreted. Any of them makes coverage `unknown` and adds a limitation.
 
 The format bounds no sub-element count, so
 `artifact_limits.zigbee_ota.sub_element_count` bounds the sub-elements walked

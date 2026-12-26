@@ -253,7 +253,8 @@ export class ZigbeeOtaArtifactReader extends PositionalArtifactReader<ZigbeeOtaM
         status:
           trailingBytes > 0 ||
           header.unparsedHeaderBytes > 0 ||
-          header.headerStringRemainderOffset !== null
+          header.headerStringRemainderOffset !== null ||
+          header.unknownFieldControl !== 0
             ? "unknown"
             : "complete",
         limitations,
