@@ -392,24 +392,46 @@ it("recognizes the superblock and not its two magic bytes alone", () => {
   expect(recognized(magic)).toBeUndefined();
 });
 
-it("refuses group descriptor reads past the declared filesystem", async () => {
-  const { bytes, inodeOffset, directoryOffset, inodes } = buildExt4Image([
-    { path: "x", data: text },
-  ]);
-  const declaredBlocks = 13;
-  bytes.writeUInt32LE(6000, 1024);
-  bytes.writeUInt32LE(declaredBlocks, 1024 + 4);
-  bytes.writeUInt32LE(16, 1024 + 0x28);
-  bytes.writeUInt32LE(5633, directoryOffset.get("")! + 24);
-  const descriptor = declaredBlocks * 1024;
-  bytes.writeUInt32LE(3, descriptor + 8);
-  const inode = inodeOffset(inodes.get("x")!);
-  bytes.copy(bytes, 3 * 1024, inode, inode + 128);
-  const image = await listing(bytes);
-  expect(image.entries.has("x")).toBe(false);
-  expect(
-    image.coverage?.limitations.some((line) =>
-      line.includes("outside the filesystem"),
-    ),
-  ).toBe(true);
-});
+it.each([32, 64] as const)(
+  "distinguishes a %i-byte group descriptor outside the filesystem from a short image",
+  async (descriptorBytes) => {
+    const blocks = 14;
+    const blockSize = 1024;
+    const { bytes, directoryOffset, inodes } = buildExt4Image(
+      [{ path: "x", data: text }],
+      { blocks, blockSize, descriptorBytes },
+    );
+    const firstDescriptor = 2 * blockSize;
+    const lastDescriptor = bytes.length - descriptorBytes;
+    const group = (lastDescriptor - firstDescriptor) / descriptorBytes;
+    const inodesPerGroup = bytes.readUInt32LE(1024 + 0x28);
+    const inode = group * inodesPerGroup + inodes.get("x")!;
+    bytes.writeUInt32LE(inode, 1024);
+    bytes.writeUInt32LE(inode, directoryOffset.get("")! + 24);
+    bytes.copy(
+      bytes,
+      lastDescriptor,
+      firstDescriptor,
+      firstDescriptor + descriptorBytes,
+    );
+
+    const exact = await listing(bytes);
+    expectImageContent(exact.contents.get("x"), text);
+    expect(exact.coverage?.status).toBe("complete");
+
+    const short = await listing(bytes.subarray(0, -1));
+    expect(short.entries.has("x")).toBe(false);
+    expect(short.coverage?.limitations).toContainEqual(
+      expect.stringMatching(
+        /group descriptor .*past the .* available image bytes/u,
+      ),
+    );
+
+    bytes.writeUInt32LE(blocks - 1, 1024 + 4);
+    const outside = await listing(bytes);
+    expect(outside.entries.has("x")).toBe(false);
+    expect(outside.coverage?.limitations).toContainEqual(
+      expect.stringMatching(/group descriptor .*outside the .*filesystem/u),
+    );
+  },
+);
