@@ -1,10 +1,10 @@
 import { z } from "zod";
 
+import { supportsJavaScriptRuntime } from "./runtimeSupport.js";
 import {
   javaScriptRuntime,
   reportedRuntimeVersion,
   SUPPORTED_NODE_VERSION_RANGE,
-  supportsJavaScriptRuntime,
 } from "./runtimeVersion.js";
 
 export const versionReportSchema = z.strictObject({

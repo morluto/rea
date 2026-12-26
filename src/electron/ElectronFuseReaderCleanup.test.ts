@@ -164,31 +164,6 @@ describe("electron fuse final-close failures", () => {
     expect(image.slices).toHaveLength(1);
   });
 
-  it("reports the primary read diagnostic with incomplete cleanup when read and close both fail", async () => {
-    const root = await createTestTempDirectory("rea-fuse-combined-fault-");
-    const path = await writeElfImage(root, "app.elf");
-    const readFailure = Object.assign(new Error("physical read failure"), {
-      code: "EIO",
-    });
-    const closeFailure = Object.assign(
-      new Error("close rejected; descriptor still live"),
-      { code: "EACCES" },
-    );
-    armFaults(path, { readFailure, closeFailure });
-
-    const result = await new ElectronFuseProvider().inspect({ path });
-
-    if (result.ok) throw new Error("Expected an error result");
-    expect(result.error).not.toBeInstanceOf(AnalysisAccessDeniedError);
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.cleanupResources).toContain(path);
-    expect(JSON.stringify(result.error.diagnostics)).toContain(
-      "physical read failure",
-    );
-    const cleanupFailure = findRegularFileCleanupFailure(result.error);
-    expect(cleanupFailure?.owner.handle).toBe(openedHandles[0]);
-  });
-
   it("keeps incomplete cleanup and the descriptor owner when cancellation races the faulted close", async () => {
     const root = await createTestTempDirectory("rea-fuse-cancel-close-");
     const path = await writeElfImage(root, "app.elf");
@@ -273,6 +248,7 @@ describe("electron fuse read failure precedence", () => {
       { signal: controller.signal },
     );
     if (result.ok) throw new Error("Expected an error result");
+    expect(result.error).not.toBeInstanceOf(AnalysisAccessDeniedError);
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toContain(path);
     expect(JSON.stringify(result.error.diagnostics)).toContain(

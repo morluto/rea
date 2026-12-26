@@ -1,8 +1,4 @@
-import {
-  ParseFailureError,
-  malformedInput,
-  truncatedInput,
-} from "../domain/parseFailure.js";
+import { ParseFailureError, malformedInput } from "../domain/parseFailure.js";
 import { readFatContainerHeader } from "../domain/apple/machoContainer.js";
 import { describe, expect, it } from "vitest";
 
@@ -66,7 +62,15 @@ it.each([
     const bytes = Buffer.alloc(headerSize - 1);
     bytes.writeUInt32BE(magic);
     expect(() => layoutFor(bytes, "unrecognized")).toThrow(
-      truncatedInput("macho", "Truncated Mach-O header"),
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "macho",
+          field: "header",
+          offset: 0,
+          extent: { availableBytes: headerSize - 1, requiredBytes: headerSize },
+        }),
+      }),
     );
   },
 );
@@ -775,6 +779,23 @@ describe("native Mach-O fixup load command boundaries", () => {
       command.writeUInt32LE(kind, 0);
       command.writeUInt32LE(command.length, 4);
       expect(() => decode(command)).toThrow(/Truncated/u);
+      const thin = machoImage({ cpu: CPU.arm64, commands: [command] });
+      const fat = Buffer.from(fatImage([{ cpu: CPU.arm64, bytes: thin }]));
+      const slice = fatSliceRange(fat, 0);
+      expect(() => layoutFor(fat, "arm64", slice)).toThrow(
+        expect.objectContaining({
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "macho",
+            offset: slice.offset + 32,
+            field: "load_command",
+            extent: {
+              availableBytes: command.length,
+              requiredBytes: minimumSize,
+            },
+          }),
+        }),
+      );
     },
   );
 
@@ -925,3 +946,54 @@ it.each([0, 129])(
     );
   },
 );
+
+it.each(["thin", "fat"])(
+  "bounds a short command table to the selected %s slice",
+  (container) => {
+    const thin = Buffer.from(
+      machoImage({ cpu: CPU.arm64, commands: [] }),
+    ).subarray(0, 32);
+    thin.writeUInt32LE(1, 16);
+    thin.writeUInt32LE(8, 20);
+    const short = Buffer.concat([thin, Buffer.alloc(7)]);
+    const fat = container === "fat";
+    const bytes = fat
+      ? Buffer.concat([
+          fatImage([{ cpu: CPU.arm64, bytes: short }]),
+          Buffer.alloc(16),
+        ])
+      : short;
+    const slice = fat ? fatSliceRange(bytes, 0) : undefined;
+    expect(() => layoutFor(bytes, "arm64", slice)).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "macho",
+          field: "load_commands",
+          offset: fat ? 4096 + 32 : 32,
+          extent: { availableBytes: 7, requiredBytes: 8 },
+        }),
+      }),
+    );
+  },
+);
+it("keeps an impossible command count malformed when all declared bytes exist", () => {
+  const bytes = Buffer.from(machoImage({ cpu: CPU.arm64, commands: [] }));
+  bytes.writeUInt32LE(1, 16);
+  expect(() => layoutFor(bytes, "arm64")).toThrow(
+    expect.objectContaining({ kind: "malformed" }),
+  );
+});
+
+it("measures a partial magic before choosing a Mach-O header width", () => {
+  expect(() => layoutFor(Buffer.from([0xcf, 0xfa, 0xed]), "arm64")).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "truncated",
+        field: "magic",
+        offset: 0,
+        extent: { availableBytes: 3, requiredBytes: 4 },
+      }),
+    }),
+  );
+});

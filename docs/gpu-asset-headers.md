@@ -76,6 +76,9 @@ disagreement is reported as a fact, not a refusal:
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.
+- KTX 1.1 pads each mip level to a four-byte boundary with zeros. Nonzero
+  padding bytes are counted in a limitation with the first offset, and make
+  coverage `unknown`. The level region still ends at its stored size.
 - KTX2 bytes inside the declared extent that belong to no declared region,
   and declared regions that overlap the header, level index or each other,
   are named in a limitation and make coverage `unknown`. The reader
@@ -93,7 +96,8 @@ bytes give `extent_check: "trailing-bytes"`. Move that offset to 216 and
 `extent_check` becomes `truncated`. Check the member list before selecting
 a level for extraction.
 
-Coverage is `complete` only when `extent_check` is `consistent`.
+Coverage is `complete` only when `extent_check` is `consistent` and none of
+the limitations above makes it `unknown`.
 
 For example, a 4×4 BC7 texture with a DX10 header, one layer and one
 mip needs one 16-byte block at offset 148. Check `payload_bytes` before

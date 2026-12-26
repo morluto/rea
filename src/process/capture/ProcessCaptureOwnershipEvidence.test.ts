@@ -13,22 +13,11 @@ import {
   ProcessCaptureResourceScope,
 } from "./ProcessCaptureLifecycle.js";
 import { cleanupOwnedProcessGroup } from "../ProcessOwnership.js";
+import { processRow } from "../ProcessOwnership.fixture.js";
 
 const runId = "capture-run";
-const root: ProcessTableEntry = {
-  pid: 100,
-  parentPid: 1,
-  processGroupId: 100,
-  state: "S",
-  command: "capture-root",
-};
-const helper: ProcessTableEntry = {
-  pid: 101,
-  parentPid: 100,
-  processGroupId: 100,
-  state: "S",
-  command: "capture-helper",
-};
+const root: ProcessTableEntry = processRow(100, 1, 100, "capture-root");
+const helper: ProcessTableEntry = processRow(101, 100, 100, "capture-helper");
 
 describe("capture ownership evidence lifetime", () => {
   it("retains a same-generation helper that moves groups before its token is withheld", async () => {
@@ -174,13 +163,7 @@ it.each([
       );
     });
     if (child.pid === undefined) throw new Error("Missing inert child PID");
-    const row = {
-      pid: child.pid,
-      parentPid: process.pid,
-      processGroupId: child.pid,
-      state: "S",
-      command: "inert fixture",
-    };
+    const row = processRow(child.pid, process.pid, child.pid, "inert fixture");
     const observation: ProcessIdentityObservation =
       native === "absent" || native === "absent-after-unavailable"
         ? { state: "absent", reason: "not-in-snapshot" }

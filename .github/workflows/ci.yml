@@ -257,11 +257,16 @@ jobs:
         with:
           save: "true"
       - run: npm ci
-        env:
+        env: &npm-install-env
           UV_THREADPOOL_SIZE: &npm-install-workers >-
             ${{ runner.os == 'Linux' && runner.arch == 'ARM64' &&
                 steps.npm-cache.outputs.cache-hit == 'true' && '1' ||
                 runner.os != 'macOS' && env.UV_THREADPOOL_SIZE || '4' }}
+          NODE_OPTIONS: &npm-install-options >-
+            ${{ (runner.os == 'macOS' || (runner.os == 'Linux' && runner.arch == 'ARM64')) &&
+                steps.npm-cache.outputs.cache-hit == 'true' &&
+                format('--max-semi-space-size=16{0}', env.NODE_OPTIONS && format(' {0}', env.NODE_OPTIONS) || '') ||
+                env.NODE_OPTIONS }}
       - name: Validate source architecture
         if: needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''
         run: node scripts/verify/architecture-guards.mjs
@@ -322,9 +327,9 @@ jobs:
       - if: needs.changes.outputs.code == 'true'
         run: npm run check:ci:fast
       - name: Run typed lint on changed files
+        id: typed_lint
         if: >-
           needs.changes.outputs.tier == 'fast' &&
-          needs.changes.outputs.code == 'true' &&
           needs.changes.outputs.typed_lint_files != '[]'
         env:
           CI_TYPED_LINT_FILES: ${{ needs.changes.outputs.typed_lint_files }}
@@ -341,7 +346,11 @@ jobs:
           path: .turbo/cache/
           key: ${{ steps.static-cache.outputs.cache-primary-key }}
       - name: Upload complete static diagnostics
-        if: always() && needs.changes.outputs.code == 'true'
+        if: >-
+          always() &&
+          (needs.changes.outputs.code == 'true' ||
+           steps.typed_lint.outcome == 'success' ||
+           steps.typed_lint.outcome == 'failure')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ github.run_attempt == 1 && 'static-check-reports' || format('static-check-reports-attempt-{0}', github.run_attempt) }}
@@ -366,8 +375,7 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
-        env:
-          UV_THREADPOOL_SIZE: *npm-install-workers
+        env: *npm-install-env
       - name: Restore deep static task cache
         id: static-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -440,12 +448,11 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
-        env:
-          UV_THREADPOOL_SIZE: *npm-install-workers
+        env: *npm-install-env
       - name: Run source tests without waiting for build
         id: source
         timeout-minutes: 13
-        run: npm run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
+        run: node --run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
           VITEST_BLOB_LABEL: source
@@ -493,6 +500,7 @@ jobs:
         env:
           npm_config_audit: ${{ runner.os != needs.build.outputs.npm_os || runner.arch != needs.build.outputs.npm_arch }}
           UV_THREADPOOL_SIZE: *npm-install-workers
+          NODE_OPTIONS: *npm-install-options
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-test-runtime
@@ -505,7 +513,7 @@ jobs:
       - name: Run complete portable suite with coverage
         id: full
         if: needs.changes.outputs.tier == 'full'
-        run: npm run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary
+        run: node --run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary
         env:
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
       - name: Run built-dependent tests for fast feedback
@@ -576,8 +584,7 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
-        env:
-          UV_THREADPOOL_SIZE: *npm-install-workers
+        env: *npm-install-env
       - name: Require mutation targets in the checker projects
         run: npm run verify:mutation-targets
       - name: Reuse portable build outputs across runs
@@ -636,8 +643,7 @@ jobs:
         with:
           save: ${{ runner.os == 'Linux' && runner.arch == 'X64' }}
       - run: npm ci
-        env:
-          UV_THREADPOOL_SIZE: *npm-install-workers
+        env: *npm-install-env
       - name: Confirm whether selected tests require macOS
         id: apple-tests
         if: needs.changes.outputs.confirm_apple_tests == 'true'
@@ -655,26 +661,9 @@ jobs:
         with:
           save: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - run: npm run test:prepare
-      - name: Restore Knip analysis cache
-        if: needs.changes.outputs.code == 'true'
-        id: knip-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules/.cache/knip
-          key: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-${{ github.sha }}
-          restore-keys: knip-meta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('knip.json', 'tsconfig.json', 'package.json', 'package-lock.json') }}-
       - name: Check unused files, exports and dependencies
         if: needs.changes.outputs.code == 'true'
         run: node scripts/run-turbo.mjs run knip
-      - name: Save Knip analysis cache
-        if: >-
-          success() && needs.changes.outputs.code == 'true' &&
-          steps.npm-cache.outputs.can-save == 'true' &&
-          steps.knip-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules/.cache/knip
-          key: ${{ steps.knip-cache.outputs.cache-primary-key }}
       - name: Find available trusted timing history
         id: history
         if: >-
@@ -772,36 +761,40 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Identify the advertised schema engine interpreter
+      - name: Identify advertised schema engine versions
         if: needs.changes.outputs.advertised_schema_checks == 'true'
-        id: schema-python
-        run: python3 -c 'import sys; print(f"version={sys.version_info[0]}.{sys.version_info[1]}")' >> "$GITHUB_OUTPUT"
+        id: schema-versions
+        run: |
+          python3 -c 'import sys; print(f"python={sys.version_info[0]}.{sys.version_info[1]}")' >> "$GITHUB_OUTPUT"
+          go_version=$(GOTOOLCHAIN=local GOFLAGS="" go env GOVERSION) || go_version=unknown
+          echo "go=$go_version" >> "$GITHUB_OUTPUT"
       - name: Restore advertised schema engines
         if: needs.changes.outputs.advertised_schema_checks == 'true'
         id: schema-engines
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/rea-schema-engines
-          key: rea-schema-engines-v1-${{ runner.os }}-${{ runner.arch }}-py${{ steps.schema-python.outputs.version }}-${{ hashFiles('scripts/verify/advertised-schemas/requirements.txt') }}
+          key: rea-schema-engines-v2-${{ runner.os }}-${{ runner.arch }}-py${{ steps.schema-versions.outputs.python }}-${{ steps.schema-versions.outputs.go }}-${{ hashFiles('scripts/verify/advertised-schemas/requirements.txt', 'scripts/verify/advertised-schemas/regexp.go') }}
       - name: Install advertised schema engines
         if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
         run: |
           python3 -m venv ~/.cache/rea-schema-engines
           ~/.cache/rea-schema-engines/bin/pip install --disable-pip-version-check --no-input --require-hashes -r scripts/verify/advertised-schemas/requirements.txt
-      - name: Save advertised schema engines
-        if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/rea-schema-engines
-          key: ${{ steps.schema-engines.outputs.cache-primary-key }}
       - name: Check advertised schemas with client engines and validators
         if: needs.changes.outputs.advertised_schema_checks == 'true'
         env:
           REA_REQUIRE_SCHEMA_ENGINES: "1"
           SCHEMA_CHECK_OPTIONS: ${{ needs.changes.outputs.tier == 'full' && '--complete' || '' }}
         run: |
+          GOCACHE="$HOME/.cache/rea-schema-engines/go-build" \
           REA_SCHEMA_ENGINES_PYTHON="$HOME/.cache/rea-schema-engines/bin/python" \
-            node scripts/verify-advertised-schemas.mjs $SCHEMA_CHECK_OPTIONS
+            node scripts/verify-advertised-schemas.mjs ${SCHEMA_CHECK_OPTIONS:+"$SCHEMA_CHECK_OPTIONS"}
+      - name: Save advertised schema engines
+        if: needs.changes.outputs.advertised_schema_checks == 'true' && steps.schema-engines.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rea-schema-engines
+          key: ${{ steps.schema-engines.outputs.cache-primary-key }}
 
   sqlite-runtime:
     needs: [changes, static, build]
@@ -857,6 +850,7 @@ jobs:
         env:
           npm_config_ignore_scripts: "true"
           UV_THREADPOOL_SIZE: "1"
+          NODE_OPTIONS: *npm-install-options
         run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         id: report_blobs
@@ -871,7 +865,7 @@ jobs:
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'full'
         env:
-          NODE_OPTIONS: "--max-old-space-size=6144"
+          NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=32"
         run: >-
           node --run test:ci:merge --
           --coverage.reportsDirectory=coverage
@@ -888,6 +882,8 @@ jobs:
         if: >-
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'fast'
+        env:
+          NODE_OPTIONS: "--max-semi-space-size=32"
         run: >-
           node node_modules/vitest/vitest.mjs --merge-reports
           --reporter=minimal --silent=false
@@ -1104,8 +1100,7 @@ jobs:
           assert.equal(process.arch, process.env.EXPECTED_CI_ARCHITECTURE);
           console.log(JSON.stringify({ platform: process.platform, architecture: process.arch, node: process.version }));"
       - run: npm ci
-        env:
-          UV_THREADPOOL_SIZE: *npm-install-workers
+        env: *npm-install-env
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-build-cache
@@ -1117,7 +1112,7 @@ jobs:
       - run: npm run verify:windows-native:artifact
       - name: Verify NativeAOT diagnostic applicability on this host
         run: npm run test:focused -- tests/evaluation/package/nativeAotDiagnostics.test.ts
-      - run: npm run verify:package
+      - run: node --run verify:package
         env:
           npm_config_cache: ${{ steps.npm-cache.outputs.path }}
           REA_VERIFIED_PACKAGE_DIRECTORY: ${{ needs.changes.outputs.tier == 'full' && matrix.platform == 'linux' && matrix.architecture == 'x64' && '.cache/verified-package' || '' }}
@@ -1156,6 +1151,8 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+        env:
+          NODE_OPTIONS: *npm-install-options
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rea-build-cache
@@ -1177,19 +1174,25 @@ jobs:
           node scripts/verify/apple/legacy-simulator.mjs
           node scripts/verify/apple/dispatch.mjs
           node scripts/verify/apple/interface-builder.mjs
+      - name: Discover Apple test phases
+        id: apple-inventory
+        if: matrix.suite == 'tests'
+        run: node scripts/ci/apple-native-test-inventory.mjs --github-output >> "$GITHUB_OUTPUT"
       - name: Run native Apple, iNES, and process boundary regressions
         if: matrix.suite == 'tests'
-        run: |
-          tests="$(node scripts/ci/apple-native-test-inventory.mjs compiler)"
-          npm run test:focused -- $tests
+        env:
+          TEST_FILES: ${{ steps.apple-inventory.outputs.compiler }}
+        run: &apple-focused-tests |
+          read -r -a tests <<< "${TEST_FILES:?}"
+          npm run test:focused -- "${tests[@]}"
       - name: Build the packaged process ownership helper for the artifact tests
         if: matrix.suite == 'tests'
         run: node scripts/ci/prepare-apple-test-helper.mjs
       - name: Run macOS artifact tests with the packaged helper
         if: matrix.suite == 'tests'
-        run: |
-          tests="$(node scripts/ci/apple-native-test-inventory.mjs packaged)"
-          npm run test:focused -- $tests
+        env:
+          TEST_FILES: ${{ steps.apple-inventory.outputs.packaged }}
+        run: *apple-focused-tests
 
   reconstruction-readiness:
     name: Reconstruction readiness
@@ -1207,8 +1210,7 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
-        env:
-          UV_THREADPOOL_SIZE: *npm-install-workers
+        env: *npm-install-env
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
       - name: Verify static CLI/MCP journeys and synthetic report conformance
@@ -1347,7 +1349,9 @@ jobs:
           tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts
           tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts
           tests/boundary/android/workspaceGuardianRetry.test.ts
+          tests/boundary/process/jadxStartup.test.ts
           tests/acceptance/setup/homeDirectoryFallback.test.ts
+          tests/acceptance/setup/skillPathRecoveryCli.test.ts
           tests/boundary/filesystem/javascriptApplicationWorkflows.test.ts
           tests/boundary/filesystem/webScriptManifestPaths.test.ts
           tests/boundary/process/ProcessEvidence.host.test.ts
@@ -1368,6 +1372,11 @@ jobs:
           tests/boundary/providers/ghidra/ghidraClientTransport.test.ts
           tests/boundary/mcp/ghidraInventoryMcp.test.ts
           tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts
+          tests/boundary/providers/ghidra/ghidraClient.test.ts
+          tests/boundary/providers/startupCloseWaiters.test.ts
+          tests/boundary/filesystem/ghidraExecutableHeader.test.ts
+          tests/boundary/filesystem/ghidraInstallationProperties.test.ts
+          tests/boundary/providers/ghidra/ghidraLaunchOutcome.test.ts
           tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts
           tests/boundary/providers/ghidra/ghidraLauncher.test.ts
           tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts
@@ -1502,8 +1511,7 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
-        env:
-          UV_THREADPOOL_SIZE: *npm-install-workers
+        env: *npm-install-env
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
       - name: Check documented numeric limits

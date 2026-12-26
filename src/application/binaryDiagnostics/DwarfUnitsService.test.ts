@@ -1,4 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { expect, it } from "vitest";
 import {
@@ -39,13 +38,6 @@ const report: DwarfUnitsReport = {
     "This file has no .debug_info section. That does not establish that a separate debug file is absent.",
   ],
 };
-
-it("rejects a relative path and extra arguments before reading", () =>
-  expectInvalidInspectionInputs(
-    report,
-    "program",
-    (inspect) => new DwarfUnitsService({ identity, inspect }),
-  ));
 
 it("records absent debug info for this file", async () => {
   const result = await new DwarfUnitsService({

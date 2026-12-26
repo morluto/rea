@@ -1,4 +1,3 @@
-import { TOOL_FAMILY_IDS } from "../contracts/toolFamilyIds.js";
 import { UNTRUSTED_CONTENT_INSTRUCTIONS } from "./toolResultEncoding.js";
 import { recoveryInstructions } from "./recoveryInstructions.js";
 
@@ -24,8 +23,7 @@ const familyScopeInstructions = (
   hasSession: boolean,
   families: ReadonlySet<string> | undefined,
 ): string => {
-  if (families === undefined || families.size === TOOL_FAMILY_IDS.length)
-    return "";
+  if (families === undefined) return "";
   return `REA_MCP_TOOL_FAMILIES=${[...families].join(",")} limits this catalog.${hasSession ? NATIVE_WORKFLOW_FAMILIES : ""} If needed, ask the user to add families from the [workflow guide](https://github.com/morluto/rea/blob/main/docs/reference/mcp-contracts.md#choosing-families-for-common-workflows) and restart REA. `;
 };
 

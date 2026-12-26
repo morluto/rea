@@ -342,6 +342,7 @@ it("requires each retained view operation's declared parent Evidence predicate",
     "inspect_native_instruction",
     "trace_feature",
     "batch_decompile",
+    "capture_native_ui_scenario",
     "read_bytes",
   ]);
   const requiredPredicate = (operation: string) => {
