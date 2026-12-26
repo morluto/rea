@@ -13,6 +13,8 @@ on:
       - src/domain/java/jvm*.ts
       - src/application/java/JvmDebugMetadataService.ts
       - src/artifacts/JvmDebugArtifactReader.ts
+      - src/cli/jvmDebugMetadataCommands.ts
+      - src/composition/jvmDebugMetadata.ts
       - src/resources/ZipArtifactReader.ts
       - src/resources/zipJarManifest*.ts
   workflow_dispatch:

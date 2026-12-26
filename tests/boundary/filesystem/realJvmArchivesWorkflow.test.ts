@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
-it("runs real JVM archive checks for changes to JAR metadata and manifest owners", async () => {
+it("runs real JVM archive checks for changes to debug metadata and manifest owners", async () => {
   const source = await readFile(
     new URL(
       "../../../.github/workflows/real-jvm-archives.yml",
@@ -20,6 +20,8 @@ it("runs real JVM archive checks for changes to JAR metadata and manifest owners
   const paths = workflow.on.pull_request.paths;
   const changed = [
     "src/application/java/JvmDebugMetadataService.ts",
+    "src/cli/jvmDebugMetadataCommands.ts",
+    "src/composition/jvmDebugMetadata.ts",
     "src/resources/ZipArtifactReader.ts",
     "src/resources/zipJarManifest.ts",
     "src/artifacts/ZipArtifactReader.test.ts",
@@ -30,6 +32,8 @@ it("runs real JVM archive checks for changes to JAR metadata and manifest owners
     ),
   ).toEqual([
     "src/application/java/JvmDebugMetadataService.ts",
+    "src/cli/jvmDebugMetadataCommands.ts",
+    "src/composition/jvmDebugMetadata.ts",
     "src/resources/ZipArtifactReader.ts",
     "src/resources/zipJarManifest.ts",
   ]);
