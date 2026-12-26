@@ -779,6 +779,8 @@
 
 - Keep the complete MCP result reachable when investigation storage runs out while saving its selected view. The error includes a way to read the retained result without storing page copies. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Read members in desktop ZIP views and exported Python checks when the directory ends with one complete signature record. [#24734](https://github.com/morluto/rea/pull/24734). Thanks @XiaoBinGan.
+
 - Keep the files in desktop ZIP views and exported Python checks when a comment resembles an empty or invalid ZIP directory footer.
 
 - Mark created, deleted, unreadable, format-change and binary desktop state
