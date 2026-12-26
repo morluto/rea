@@ -58,7 +58,7 @@
         "!docs/.vitepress/dist/**"
       ],
       "outputs": [],
-      "env": ["REA_TYPESCRIPT_COMPILER"]
+      "env": ["REA_TYPESCRIPT_COMPILER", "TSRS_BINARY"]
     },
     "metadata:check": {
       "inputs": [
@@ -83,6 +83,7 @@
         "package.json",
         "package-lock.json",
         "scripts/lib/module-layers.baseline.json",
+        "nix/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}",
         "scripts/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}",
         "src/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}",
         "tests/**/*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}",

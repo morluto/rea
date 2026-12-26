@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import toolchain from "./package.json" with { type: "json" };
 
 export async function buildRecoveryFixtures(root, prefix) {
   if (!prefix)
@@ -12,9 +13,11 @@ export async function buildRecoveryFixtures(root, prefix) {
   const esbuild = require("esbuild");
   const webpack = require("webpack");
   const webpackVersion = require("webpack/package.json").version;
-  if (esbuild.version !== "0.25.10" || webpackVersion !== "5.101.3")
+  const { esbuild: expectedEsbuild, webpack: expectedWebpack } =
+    toolchain.dependencies;
+  if (esbuild.version !== expectedEsbuild || webpackVersion !== expectedWebpack)
     throw new Error(
-      "Fixture compilers must be esbuild 0.25.10 and webpack 5.101.3",
+      `Fixture compilers must be esbuild ${expectedEsbuild} and webpack ${expectedWebpack}`,
     );
   const source = fileURLToPath(new URL("./entry.mjs", import.meta.url));
   const webpackOutput = join(root, "webpack");

@@ -114,6 +114,7 @@ cliTest(
       "CONFIG_PADDED_HEX=00042",
       "CONFIG_PREFIXED_HEX=0xABcd",
       "CONFIG_NEGATIVE_INT=-42",
+      "CONFIG_NO_DEFAULT_INT=",
       "",
     ].join("\n");
     const elfHeader = kernelBuildConfigFixture().subarray(0, 64);
@@ -146,8 +147,8 @@ cliTest(
         status: "present",
         reason: null,
         sha256: createHash("sha256").update(config).digest("hex"),
-        option_count: 6,
-        matched_count: 6,
+        option_count: 7,
+        matched_count: 7,
         entries: [
           { name: "CONFIG_LOCALVERSION", kind: "string", value },
           { name: "CONFIG_OK", kind: "y", value: "y" },
@@ -155,6 +156,7 @@ cliTest(
           { name: "CONFIG_PADDED_HEX", kind: "number", value: "00042" },
           { name: "CONFIG_PREFIXED_HEX", kind: "number", value: "0xABcd" },
           { name: "CONFIG_NEGATIVE_INT", kind: "number", value: "-42" },
+          { name: "CONFIG_NO_DEFAULT_INT", kind: "empty", value: "" },
         ],
       },
     });

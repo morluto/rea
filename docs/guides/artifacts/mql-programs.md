@@ -146,9 +146,12 @@ the fixed MQL program resource record allowance; see
 For the gap scan only, REA rounds each resource length up to a multiple of
 16 bytes, capped at the file end. A five-byte payload therefore occupies a
 16-byte slot when space permits, but its `.stored` file contains five bytes.
-REA checks bytes outside these slots.
+REA checks both the bytes outside these slots and the slot padding between
+each stored payload and its slot end, except where another payload covers
+that padding.
 Observed non-NUL bytes leave coverage unknown, with their count and first
-offset reported. NUL bytes add no limitation. This is REA's coverage policy;
+offset reported for each of the two places. NUL bytes add no limitation.
+This is REA's coverage policy;
 the sampled layout does not establish the meaning of all zero-filled gaps.
 REA also charges the declared body and resource stored lengths together
 against `artifact_limits.expanded_bytes` before building entries; exceeding it

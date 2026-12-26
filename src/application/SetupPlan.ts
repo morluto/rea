@@ -74,10 +74,8 @@ export const discoverSetupState = async (input: {
     (hopperInstall.supported !== false &&
       input.proposeHopper &&
       (!input.providerConfigured || linuxHopperRepairNeeded));
-  const [clients, detectedClients] = await Promise.all([
-    input.host.supportedClients(),
-    input.host.detectedClients(),
-  ]);
+  const clients = await input.host.supportedClients();
+  const detectedClients = await input.host.detectedClients(clients);
   const detectedIds = new Set(detectedClients.map(({ name }) => name));
   const registrations = initialDoctor.identity?.registrations ?? [];
   const registrationByClient = new Map(
@@ -377,6 +375,8 @@ const setupPlan = (input: {
     .filter(({ client }) => client.format !== "unsupported")
     .map(({ client, operation, backupPath }): SetupAction => {
       const prerequisite = quitBeforeSetupPrerequisite(client);
+      const environment = clientEnvironment(input, client.name);
+      const toolFamilies = environment.REA_MCP_TOOL_FAMILIES;
       return {
         id: `configure_client:${client.name}`,
         kind: "configure_client",
@@ -385,9 +385,10 @@ const setupPlan = (input: {
         detail: clientConfigurationDetail(
           client,
           input.command,
-          clientEnvironment(input, client.name),
+          environment,
           input.installHopper,
         ),
+        ...(toolFamilies === undefined ? {} : { toolFamilies }),
         external: false,
         operation,
         ...(backupPath === undefined ? {} : { backupPath }),

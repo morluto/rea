@@ -1,22 +1,68 @@
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
   TOOL_CONTRACT_GROUPS,
   toolContract,
 } from "../../src/contracts/toolContracts.js";
+import { DISCOVER_TOOLS } from "../../src/contracts/catalog/catalogDiscovery.js";
+import { MCP_TOOL_PACKS } from "../../src/contracts/mcpToolPacks.js";
+import { contractsForToolFamilies } from "../../src/contracts/toolFamilies.js";
+import {
+  createEvidenceBundle,
+  serializeEvidenceBundle,
+} from "../../src/domain/evidenceBundle.js";
+import {
+  defaultMcpEnvironment,
+  listServedTools,
+} from "../fixtures/servedToolCatalog.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { analysisViewNativeEvidence } from "../fixtures/analysisView.js";
+
+it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
+  "keeps the $id pack within 128 KiB of default tool schemas and descriptions",
+  async ({ families }) => {
+    const tools = await listServedTools({
+      ...defaultMcpEnvironment(),
+      REA_MCP_TOOL_FAMILIES: families.join(","),
+    });
+    const expected = contractsForToolFamilies(new Set(families)).map(
+      ({ name }) => name,
+    );
+    expect(tools.map(({ name }) => name).sort()).toEqual(expected.sort());
+    expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThanOrEqual(
+      128 * 1024,
+    );
+  },
+);
 
 it.each([
-  { outputProfile: "off", scope: "session", runtimeTools: [] },
+  {
+    outputProfile: "off",
+    scope: "session",
+    runtimeTools: [],
+    managedOption: "--tool-pack dotnet",
+    nativeOption: "--tool-pack native",
+  },
   {
     outputProfile: "compact",
     scope: "session,javascript-runtime",
+    managedOption: "--tool-families session,javascript-runtime,managed",
+    nativeOption: "--tool-families session,javascript-runtime,native",
     runtimeTools:
       TOOL_CONTRACT_GROUPS.JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS,
   },
 ] as const)(
   "keeps stdio discovery, status and calls in the same $scope scope with $outputProfile schemas",
-  async ({ outputProfile, scope, runtimeTools }) => {
+  async ({
+    outputProfile,
+    scope,
+    runtimeTools,
+    managedOption,
+    nativeOption,
+  }) => {
     const { client, call } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: scope,
       ...(outputProfile === "compact"
@@ -48,6 +94,408 @@ it.each([
       call("inspect_native_exports", {
         path: join(process.cwd(), "disabled-target-is-never-read.elf"),
       }),
-    ).rejects.toThrow(/disabled/u);
+    ).rejects.toThrow(nativeOption);
+    await expect(call("inspect_managed_artifact", {})).rejects.toThrow(
+      managedOption,
+    );
+  },
+);
+
+it.each([
+  ["session", "inspect_analysis_view", "--tool-pack evidence"],
+  ["application", "import_evidence_bundle", "--tool-pack evidence"],
+  ["session", "inspect_artifact", "--tool-pack files"],
+  ["artifact", "binary_session", "--tool-pack files"],
+  ["session", "inspect_pe_resources", "--tool-pack native"],
+  ["native", "binary_session", "--tool-pack native"],
+  [
+    "native,session",
+    "inspect_artifact",
+    "--tool-families native,session,artifact",
+  ],
+  [
+    "artifact,session",
+    "inspect_analysis_view",
+    "--tool-families artifact,session,application",
+  ],
+  [
+    "managed,session",
+    "inspect_analysis_view",
+    "--tool-families managed,session,application",
+  ],
+])(
+  "keeps %s when recommending a selection for %s",
+  async (scope, name, option) => {
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: scope,
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+    });
+    const refused = parseMcpToolError(
+      await call("discover_tools", { names: [name] }),
+    ).error;
+    expect(refused.remediation.action).toContain(
+      `setup --client <id> ${option}.`,
+    );
+    expect(refused.remediation.action).not.toContain("--tool-pack all");
+    await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
+  },
+);
+
+it("finds native tools by compiler, section and stream names without loading them", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "native,session",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  const before = await client.listTools();
+  for (const [query, name] of [
+    ["gfortran", "identify_native_toolchain"],
+    ["Flang", "identify_native_toolchain"],
+    [".debug_str_offsets", "inspect_dwarf_units"],
+    ["__kcrctab", "inspect_kernel_module"],
+    ["DT_RUNPATH", "inspect_elf_dependencies"],
+    ["Memory64List", "inspect_windows_minidump"],
+  ] as const) {
+    const reply = await call("discover_tools", { query, load: false });
+    const page = DISCOVER_TOOLS.outputSchema.parse(reply.structuredContent);
+    expect
+      .soft(
+        page.tools.map((tool) => tool.name),
+        query,
+      )
+      .toContain(name);
+  }
+  expect(await client.listTools()).toEqual(before);
+});
+
+it("keeps the selected family when recommending a pack for a session tool", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "javascript-runtime",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  const before = await client.listTools();
+  const unrelated = parseMcpToolError(
+    await call("discover_tools", {
+      names: ["inspect_uefi_firmware", "inspect_firmware_regions"],
+    }),
+  ).error;
+  expect(unrelated.remediation.action).toContain(
+    "--tool-families javascript-runtime,uefi,firmware.",
+  );
+  expect(unrelated.remediation.action).not.toContain("--tool-pack");
+  const name = "binary_session";
+  const refused = parseMcpToolError(
+    await call("discover_tools", { names: [name] }),
+  ).error;
+  expect(refused.remediation.action).toMatch(
+    /excludes the session family.*Ask.*Add session.*--tool-pack web/u,
+  );
+  await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
+  expect(await client.listTools()).toEqual(before);
+});
+
+it("distinguishes excluded families from unknown names without loading part of a discovery request", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "session",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  const before = await client.listTools();
+  const refused = async (names: string[]) =>
+    parseMcpToolError(await call("discover_tools", { names })).error;
+  const managed = "inspect_managed_artifact";
+  const single = await refused([managed]);
+  expect(single.remediation.action).toMatch(
+    /excludes the managed family.*Ask.*--tool-pack dotnet/u,
+  );
+  expect(single.remediation.action).not.toContain("Search with query");
+
+  const preview = parseMcpToolError(
+    await call("discover_tools", { names: [managed], load: false }),
+  ).error;
+  expect(preview.remediation.action).toBe(single.remediation.action);
+  const web = ["inspect_web_page", "inspect_electron_page"];
+  const grouped = await refused(web);
+  expect(grouped.remediation.action).toMatch(
+    /Add browser,electron.*--tool-pack web/u,
+  );
+  expect((await refused([...web, managed])).remediation.action).not.toContain(
+    "--tool-pack",
+  );
+  const unknown = await refused(["missing_tool"]);
+  expect(unknown.remediation.action).toBe(
+    "Search with query to find exact in-scope names.",
+  );
+  const local = "list_unknowns";
+  const mixed = await refused([
+    local,
+    managed,
+    managed,
+    "missing_tool",
+    "inspect_web_page",
+  ]);
+  expect(mixed.details?.issues).toMatchObject([
+    { path: ["names", 1], message: expect.stringContaining("managed") },
+    { path: ["names", 3], message: "missing_tool" },
+    { path: ["names", 4], message: expect.stringContaining("browser") },
+  ]);
+  expect(mixed.remediation.action).toContain("Search with query");
+  expect(mixed.remediation.action).toContain(
+    "--tool-families session,managed,browser.",
+  );
+  expect(mixed.remediation.action).not.toContain("--tool-pack");
+  expect(await client.listTools()).toEqual(before);
+  expect((await call("discover_tools", { names: [local] })).isError).not.toBe(
+    true,
+  );
+  expect((await client.listTools()).tools.map(({ name }) => name)).toContain(
+    local,
+  );
+});
+
+it.each([
+  {
+    provider: "ghidra",
+    setting: "REA_GHIDRA_PROJECT_PATH",
+    value: "/projects/packed.gzf",
+  },
+  { provider: "ida", setting: "REA_IDA_MCP_CONFIG", value: "relative.json" },
+])(
+  "serves unrelated tools and refuses $provider when $setting is invalid",
+  async ({ provider: providerId, setting, value }) => {
+    const root = await createTestTempDirectory("rea-provider-config-");
+    const path = join(root, "target.elf");
+    const elf = Buffer.alloc(64);
+    elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+    elf.writeUInt16LE(2, 16);
+    elf.writeUInt16LE(62, 18);
+    elf.writeUInt32LE(1, 20);
+    elf.writeUInt16LE(64, 52);
+    await writeFile(path, elf);
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "session",
+      [setting]: value,
+    });
+
+    const status = toolContract("binary_session").outputSchema.parse(
+      (await call("binary_session", {})).structuredContent,
+    ).result;
+    expect(
+      status.analysis_provider_candidates.find(
+        ({ provider }) => provider.id === providerId,
+      )?.availability,
+    ).toMatchObject({
+      status: "unavailable",
+      code: "open_options_invalid",
+      reason: expect.stringContaining(setting),
+    });
+
+    const refused = await call("open_binary", {
+      path,
+      provider_id: providerId,
+    });
+    expect(refused.isError).toBe(true);
+    const [content] = refused.content;
+    if (content?.type !== "text") throw new Error("Expected an error body");
+    expect(JSON.parse(content.text)).toMatchObject({
+      error: {
+        code: "provider_unavailable",
+        retry_class: "change_first",
+        remediation: {
+          action: expect.stringContaining(setting),
+        },
+      },
+    });
+  },
+);
+
+const connectWithInputLimit = async (families: string, maximum: number) => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: families,
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+    REA_MCP_MAX_INPUT_ELEMENTS: String(maximum),
+  });
+  const discover = async (query: string) =>
+    expect((await call("discover_tools", { query })).isError).not.toBe(true);
+  const recovery = async (name: string, args: Record<string, unknown>) => {
+    const { error } = parseMcpToolError(await call(name, args));
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: { reported_limits: { max_input_elements: maximum } },
+    });
+    return error.remediation.action;
+  };
+  return { client, call, discover, recovery };
+};
+
+it.each([1, 2, 3, 4])(
+  "offers an admissible next call after an MCP discovery preview with %i input elements",
+  async (maximum) => {
+    const { client, call, recovery } = await connectWithInputLimit(
+      "application",
+      maximum,
+    );
+    const initial = await client.listTools();
+    const readPage = async (args: Record<string, unknown>) =>
+      DISCOVER_TOOLS.outputSchema.parse(
+        (await call("discover_tools", args)).structuredContent,
+      );
+    const preview = await readPage({ load: false });
+    const names = preview.tools.map(({ name }) => name);
+    expect(names).toHaveLength(3);
+    expect(await client.listTools()).toEqual(initial);
+    if (maximum === 1) {
+      expect(preview.next_step).toContain("query");
+      expect(preview.next_step).toContain("other matches");
+      const [first] = names;
+      const page = await readPage({ query: first });
+      expect(page.tools[0]).toMatchObject({
+        name: first,
+        input_schema: expect.any(Object),
+      });
+      return;
+    }
+
+    if (maximum <= names.length) {
+      await recovery("discover_tools", { names });
+      expect(await client.listTools()).toEqual(initial);
+      expect(preview.next_step).toContain(`up to ${String(maximum - 1)} exact`);
+    } else expect(preview.next_step).toContain("with the exact names");
+
+    for (let index = 0; index < names.length; index += maximum - 1) {
+      const batch = names.slice(index, index + maximum - 1);
+      const page = await readPage({ names: batch });
+      expect(page.tools.map(({ name }) => name)).toEqual(batch);
+      expect(
+        page.tools.every(({ input_schema }) => input_schema !== undefined),
+      ).toBe(true);
+    }
+  },
+);
+
+const comparison = "compare_web_captures";
+const importTool = "import_evidence_bundle";
+
+it.each(["browser", "browser,session"])(
+  "limits oversized input recovery to the tools available in %s",
+  async (families) => {
+    const { client, call, recovery } = await connectWithInputLimit(
+      families,
+      64,
+    );
+    const load = async (tool: string) =>
+      expect(
+        (await call("discover_tools", { names: [tool] })).isError,
+      ).not.toBe(true);
+    await load(comparison);
+    const recover = async () => {
+      const action = await recovery(comparison, {
+        before: { inspection: Array(64).fill(0) },
+      });
+      expect(action).toContain("retained-evidence");
+      return action;
+    };
+    const initial = await client.listTools();
+    const action = await recover();
+    expect(await client.listTools()).toEqual(initial);
+    if (families === "browser") {
+      expect(action).not.toMatch(/import_evidence_bundle|discover_tools/u);
+      return;
+    }
+    expect(action).toContain("discover_tools");
+    expect(action).toContain(importTool);
+    await load(importTool);
+    const loaded = await recover();
+    expect(loaded).toContain(importTool);
+    expect(loaded).not.toContain("discover_tools");
+  },
+);
+
+const retainedCapture = {
+  inspection: {
+    kind: "retained-evidence",
+    evidence_id: `ev_${"a".repeat(64)}`,
+  },
+};
+const captureComparison = { before: retainedCapture, after: retainedCapture };
+
+it("recommends restarting when the input allowance cannot fit a comparison with retained references", async () => {
+  const { client, call, discover, recovery } = await connectWithInputLimit(
+    "browser,session",
+    1,
+  );
+  await discover(comparison);
+  const compare = () => recovery(comparison, captureComparison);
+  const initial = await client.listTools();
+  const before = await compare();
+  await recovery("discover_tools", { names: [importTool] });
+  expect(await client.listTools()).toEqual(initial);
+
+  await discover(importTool);
+  const directory = await createTestTempDirectory("rea-mcp-minimum-input-");
+  const path = join(directory, "evidence.json");
+  await writeFile(path, serializeEvidenceBundle(createEvidenceBundle([])));
+  expect((await call(importTool, { path })).isError).not.toBe(true);
+  const after = await compare();
+
+  for (const action of [before, after]) {
+    expect(action).not.toMatch(
+      /retained-evidence|import_evidence_bundle|discover_tools/u,
+    );
+    expect(action).toContain("REA_MCP_MAX_INPUT_ELEMENTS");
+  }
+});
+
+it.each([2, 3])(
+  "checks whether a retained-reference field fits an allowance of %i elements",
+  async (maximum) => {
+    const { discover, recovery } = await connectWithInputLimit(
+      "browser,session",
+      maximum,
+    );
+    await discover(comparison);
+    const action = await recovery(comparison, captureComparison);
+    expect(action).toContain("REA_MCP_MAX_INPUT_ELEMENTS");
+    if (maximum === 2) {
+      expect(action).not.toMatch(
+        /retained-evidence|import_evidence_bundle|discover_tools/u,
+      );
+      return;
+    }
+    expect(action).toContain("retained-evidence");
+    expect(action).toContain("parent_evidence_id");
+  },
+);
+
+it.each([1, 4, 5])(
+  "checks Evidence-file view recovery against an allowance of %i elements",
+  async (maximum) => {
+    const { call, discover, recovery } = await connectWithInputLimit(
+      "application",
+      maximum,
+    );
+    const viewTool = "inspect_analysis_view";
+    await discover(viewTool);
+    const directory = await createTestTempDirectory("rea-mcp-minimum-view-");
+    const path = join(directory, "evidence.json");
+    const parent = analysisViewNativeEvidence();
+    await writeFile(path, JSON.stringify(parent));
+    const source = { kind: "evidence-file", path };
+    if (maximum === 5) {
+      const minimal = await call(viewTool, {
+        source,
+        view: { kind: "evidence-json" },
+      });
+      expect(minimal.isError, JSON.stringify(minimal.content)).not.toBe(true);
+      expect(minimal.structuredContent).toMatchObject({
+        normalized_result: { parent_evidence_id: parent.evidence_id },
+      });
+    }
+    const action = await recovery(viewTool, {
+      source,
+      view: { kind: "evidence-json", ...(maximum === 5 ? { limit: 1 } : {}) },
+    });
+    expect(action).toContain("REA_MCP_MAX_INPUT_ELEMENTS");
+    if (maximum < 5)
+      expect(action).not.toMatch(/evidence-file|retained-evidence/u);
+    else expect(action).toContain("evidence-file");
   },
 );

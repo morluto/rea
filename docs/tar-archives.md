@@ -7,8 +7,14 @@ which are gzip-compressed tar archives of `<guid>/asset`, `<guid>/asset.meta`
 and `<guid>/pathname` members.
 
 REA checks file bytes regardless of the file name. A tar inventory starts
-with a 512-byte ustar or GNU header with a valid checksum. For a gzip
-member (RFC 1952), REA checks the first decompressed block. A gzip stream
+with a 512-byte ustar or GNU header with a valid checksum. It can also start
+with the volume label that GNU `tar -V` writes. That block has typeflag `V`,
+a valid checksum, no magic and zeros from the magic field to its end. A validated
+header takes precedence over a ZIP, iNES or PlayStation signature in the
+first member name. If bytes in another archive resemble a damaged tar header,
+REA continues checking the other formats before reporting a tar error.
+
+For a gzip member (RFC 1952), REA checks the first decompressed block. A gzip stream
 that does not hold tar is not claimed. A gzip header that sets any reserved
 flag bit (`0x20`, `0x40` or `0x80`) is not claimed as tar, even when its
 decompressed payload holds a tar archive.
@@ -24,18 +30,21 @@ bytes, whether or not the header declares `hdrcharset=BINARY`; GNU tar
 writes such names without it. A named `SCHILY.xattr.*` record can contain
 arbitrary attribute bytes, as in archives written by bsdtar (libarchive).
 REA checks the record framing and skips the attribute without displaying or
-restoring it. Other pax values must be UTF-8. Member contents are hashed and classified like ZIP members, so an ELF, Godot PCK or
+restoring it. REA also accepts Latin-1 in `GNU.sparse.name`. Other pax
+values must be UTF-8. Member contents are hashed and classified like ZIP
+members, so an ELF, Godot PCK or
 UnityFS member inside a tarball is named by its format.
 
 Directory, symbolic link, device and FIFO headers store no data blocks, as
 POSIX ustar specifies, even when their size field is nonzero. The next header
-is read directly after them. A hard link keeps its declared size, because a
+is read directly after them. A GNU typeflag `D` folder record is the exception:
+its data is skipped. A hard link keeps its declared size, because a
 pax archive may store a body for it.
 
 The root occurrence's `format_metadata` (`kind: "tar"`) records:
 
 - `compression`: `none` or `gzip`.
-- `dialects`: the header magics seen (`ustar`, `gnu`).
+- `dialects`: the header magics seen (`ustar`, `gnu`). A volume label without a magic counts as `gnu`.
 - `pax_headers` counts pax headers separately. `member_count` counts listed members and excludes traversal omissions.
 - `tar_stream_bytes`: tar bytes examined, which is the decompressed size for gzip.
 - `end_state` and `end_offset`: where the walk stopped. `end-marker` means two consecutive 512-byte zero blocks. `eof` means the stream ended at a header boundary without reaching a zero block. When the walk encounters a zero block at a header boundary, `end_offset` identifies the first block of that marker attempt. `malformed` and `truncated` are described below.
@@ -97,20 +106,26 @@ archives separately to inventory both files.
 
 If an uncompressed file ends inside the first 512-byte header, REA can
 still identify tar once the complete dialect marker is present (263 bytes
-for ustar or 265 for GNU). Inspection reports a truncated header at offset
-0 with the available byte count and the 512 bytes required. Retrieve the
-complete archive before retrying. Padding the header cannot recover its
-missing fields.
+for ustar or 265 for GNU). If the numeric fields and stored checksum are
+readable, the header takes precedence over a format signature in the first
+member name. A marker alone is a fallback after checking the other formats.
+For example, an ar member can contain `ustar` at byte 257 of the archive.
+
+Inspection reports a truncated header at offset 0 with the available byte
+count and the 512 bytes required. REA can verify the checksum only with
+the full header. Retrieve the complete archive before retrying. Padding
+the header cannot recover its missing fields.
 
 A complete first header with a bad checksum is malformed. Neither failure
 produces an inventory. After the first valid header, the reader keeps what
 it has read and reports `unknown` coverage instead of refusing:
 
-- A later header that fails its checksum, has no ustar magic, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
+- A later header that fails its checksum, has no ustar magic and is not a volume label, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
 - A per-file pax header, GNU long name or long link that follows another of the same type before the member they describe sets `end_state: "malformed"` at the second one. Readers disagree on which applies: GNU tar 1.35 uses the later one, Python 3.13 `tarfile` merges them with the earlier header winning for a repeated key, and libarchive 3.8 refuses a repeated pax header and reports a repeated long name or long link as damage.
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
 - A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. A complete end marker after a per-file pax header, GNU long name or long link also reports `malformed` when the member it describes is missing. Earlier members remain available with `unknown` coverage.
+- Non-zero padding after member data or an extended header makes coverage `unknown`. The limitation gives the first such byte's offset in the uncompressed tar stream. The member remains readable, and padding does not contribute to `trailing_nonzero_bytes`.
 - Non-zero bytes after the first zero block are counted and named in a limitation, including any in an invalid second block.
 
 ### Distinguish missing member padding from a missing end marker
@@ -138,11 +153,25 @@ Hard links, character and block devices, FIFOs, GNU sparse members (typeflag
 `S` or pax `GNU.sparse.*`) and vendor typeflags are reported as traversal
 omissions, which make coverage `unknown`. A GNU volume label and the
 archive's own `./` root carry no occurrence. Pre-POSIX (v7) headers without
-the ustar magic are unsupported.
+the ustar magic are unsupported. So are the continuation headers
+that start the second and later volumes of a `tar -M` set.
+
+A GNU incremental backup (`tar -g`) also lists the names each folder held: in GNU
+format after a typeflag `D` folder record, in POSIX format in the pax record
+`GNU.dumpdir`. REA reports the folders but not these lists. They can
+record renames and name unchanged files that the archive does not contain, so a
+limitation counts them and coverage is `unknown`.
 
 Unsafe member paths are handled as they are for ZIP. An absolute path, a
 `..` component or a NUL refuses inventory with a path error, and
 extraction never writes outside its fresh output root.
+
+For pax sparse members, `GNU.sparse.name` supplies the path in the omission.
+The stored name still determines how much data to skip. The reader passes
+a sparse name such as `./` through the usual path checks even when a regular
+directory of that name would stand for the archive root. When a local pax path
+uses Latin-1, the traversal limitations keep the omitted name's original bytes
+in hexadecimal.
 
 ## Resource bounds
 

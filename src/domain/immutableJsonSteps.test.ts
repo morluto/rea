@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { completeSteps } from "../../tests/support/completeSteps.js";
 import {
   freezeOwnedJsonSnapshotSteps,
@@ -9,6 +9,38 @@ import { proxySnapshotFixture } from "./immutableJson.fixture.js";
 import { jsonValueValidationIssue, type JsonValue } from "./jsonValue.js";
 
 describe("cooperative owned snapshot sealing", () => {
+  it("yields before scanning every descriptor of a wide array", () => {
+    const values = Array.from({ length: 20_000 }, (_, index) => index);
+    const steps = freezeOwnedJsonSnapshotSteps(values);
+    const inspect = vi.spyOn(Object, "getOwnPropertyDescriptor");
+    let inspected: number;
+    try {
+      const first = steps.next();
+      inspected = inspect.mock.calls.filter(
+        ([target]) => target === values,
+      ).length;
+      expect(first.done).toBe(false);
+    } finally {
+      inspect.mockRestore();
+    }
+    expect(inspected).toBeLessThan(values.length);
+    expect(Object.isFrozen(values)).toBe(true);
+    expect(isImmutableJsonSnapshot(values)).toBe(false);
+    expect(completeSteps(steps)).toBe(values);
+    expect(isImmutableJsonSnapshot(values)).toBe(true);
+  });
+
+  it("rejects a deferred invalid scalar without registering the root", () => {
+    const values = Array.from({ length: 20_000 }, (_, index) => index);
+    values[0] = Number.NaN;
+    const steps = freezeOwnedJsonSnapshotSteps(values);
+    expect(steps.next().done).toBe(false);
+    expect(() => completeSteps(steps)).toThrow(
+      "Immutable JSON snapshots require JSON values",
+    );
+    expect(isImmutableJsonSnapshot(values)).toBe(false);
+  });
+
   it("locks reachable edges before yielding and authenticates only completion", () => {
     const deferred: { [key: string]: JsonValue } = { value: 1 };
     const value = {
@@ -58,6 +90,8 @@ describe("cooperative owned snapshot sealing", () => {
     expect(Object.isFrozen(shared)).toBe(true);
     const sparse: JsonValue[] = [];
     sparse.length = 2;
+    sparse[1] = 1;
+    Object.defineProperty(sparse, "extra", { value: 2 });
     const cycle: { [key: string]: JsonValue } = {};
     cycle.self = cycle;
     let accessed = false;

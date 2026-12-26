@@ -181,10 +181,7 @@ export const pushDispatchCoverage = (input: DispatchCoverageInput): void => {
   });
   const fixupReason = [
     describeFixups(fixups),
-    ...fixups.issues.map(
-      ({ code, location, message }) =>
-        `${code}${location === undefined ? "" : ` at ${location}`}: ${message}`,
-    ),
+    ...fixups.issues.map(formatIssue),
   ]
     .filter((line) => line.length > 0)
     .join("; ");

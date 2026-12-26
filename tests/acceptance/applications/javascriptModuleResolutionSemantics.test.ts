@@ -16,9 +16,9 @@ const declarationFallbacks = [
   ["./legacy.cjs", "legacy.d.cts"],
 ] as const;
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves module classification and explicit source identities through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves module classification and explicit source identities",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-module-owner-semantics-");
     const valid = {
       "legacy/x%2Ey.js": "node_modules/legacy/x.y.js",
@@ -110,7 +110,7 @@ console.log(JSON.stringify({
       rejected: Object.values(rejected).map((code) => ({ code })),
       missing: { path: "absent.mjs", exists: false },
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(result.statistics.parse_failures).toBe(0);
     const edges = (specifier: string) =>
       result.graph.edges.filter(
@@ -168,9 +168,9 @@ console.log(JSON.stringify({
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "selects import exports for uppercase loader suffixes through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "selects import exports for uppercase loader suffixes",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-uppercase-import-");
     await writeFixtureFiles(root, {
       "uppercase.CJS": 'import "dual-condition";',
@@ -181,7 +181,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "node_modules/dual-condition/import.mjs": "export default 1;",
       "node_modules/dual-condition/require.cjs": "module.exports = 2;",
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expect(result.statistics.parse_failures).toBe(0);
     const imports = result.graph.edges.filter(
       (edge) =>

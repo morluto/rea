@@ -302,13 +302,17 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
     const updateName = (action) => {
       if (title) button.setAttribute("aria-label", `${action}: ${title}`);
     };
-    labels.then((module) => {
-      if (!module) return;
-      title = module.headingText(heading, (node) =>
-        node.matches("button, .anchor-btn"),
-      );
-      updateName(button.textContent);
-    });
+    labels
+      .then((module) => {
+        if (!module) return;
+        title = module.headingText(heading, (node) =>
+          node.matches("button, .anchor-btn"),
+        );
+        updateName(button.textContent);
+      })
+      .catch((cause) => {
+        console.error(`Section heading label unavailable for #${id}`, cause);
+      });
     const setLabel = (getText) => {
       setCopyLabel(button, () => {
         const action = getText();
@@ -365,8 +369,43 @@ initializeWebsite().catch((cause) => {
   console.error("Website initialization failed", cause);
 });
 
+initializeScrollableCode();
+
 function isSameDocumentFragment(link) {
   return link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0];
+}
+
+function initializeScrollableCode() {
+  const blocks = Array.from(document.querySelectorAll("pre"));
+  if (blocks.length === 0) return;
+  const owned = new WeakSet();
+  const sync = () => {
+    for (const block of blocks) {
+      if (block.scrollWidth > block.clientWidth) {
+        if (block.hasAttribute("tabindex")) continue;
+        block.tabIndex = 0;
+        owned.add(block);
+      } else if (owned.has(block)) {
+        block.removeAttribute("tabindex");
+        owned.delete(block);
+      }
+    }
+  };
+  let scheduled = false;
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    window.requestAnimationFrame(() => {
+      scheduled = false;
+      sync();
+    });
+  };
+  window.addEventListener("resize", schedule, { passive: true });
+  if ("ResizeObserver" in window) {
+    const observer = new ResizeObserver(schedule);
+    blocks.forEach((block) => observer.observe(block));
+  }
+  sync();
 }
 
 function distinguishCopyCommands() {

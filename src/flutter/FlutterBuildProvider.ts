@@ -1,3 +1,4 @@
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import type { z } from "zod";
 import { FLUTTER_PROVIDER_IDENTITY } from "./FlutterProviderIdentity.js";
@@ -8,6 +9,7 @@ import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
   ArtifactReaderFailure,
+  zipPackageConstraint,
   type ArtifactEntry,
   ZipArtifactReader,
 } from "../resources/index.js";
@@ -59,7 +61,6 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { isAbortWithReason } from "../process/SignalAbort.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import {
   AnalysisError,
   type AnalysisPartialObservation,
@@ -84,10 +85,7 @@ import { privateWorkspaceFailure } from "../process/privateWorkspaceFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import type { ArtifactMemberCount } from "../domain/artifactReaderLimits.js";
-import {
-  operationZipMemberCount,
-  zipMemberCountConstraint,
-} from "../config/artifactMemberCount.js";
+import { operationZipMemberCount } from "../config/artifactMemberCount.js";
 
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 
@@ -216,34 +214,16 @@ const readerLimitFailure = (
   limits: FlutterApkLimits,
   memberCount: ArtifactMemberCount,
 ): AnalysisError => {
-  if (cause.fixedAllowance !== undefined)
-    return new AnalysisResourceConstraintError(
-      operation,
-      cause.boundary === "file-size" ? "file-size" : "memory",
-      cause.message,
-      null,
-      { cause, retryable: false, fixedAllowance: cause.fixedAllowance },
-    );
-  const count = zipMemberCountConstraint(operation, cause, memberCount);
-  if (count !== undefined) return count;
-  if (cause.readerLimit !== undefined) {
-    const { effective_value: limit, required_value: required } =
-      cause.readerLimit;
-    return new AnalysisResourceConstraintError(
-      operation,
-      "memory",
-      `The APK's declared member sizes${required === undefined ? "" : ` (${String(required)} bytes)`} exceed its ${String(limit)}-byte expansion allowance.`,
-      { max_expanded_bytes: limit },
-      {
-        cause,
-        ...fixedAllowanceOptions(
-          "The Flutter APK expansion allowance (derived from the APK size)",
-          "parser",
-          { limit, unit: cause.readerLimit.unit },
-        ),
-      },
-    );
-  }
+  const refusal = zipPackageConstraint(
+    operation,
+    cause,
+    memberCount,
+    fixedAllowanceOptions(
+      "The Flutter APK expansion allowance (derived from the APK size)",
+      "parser",
+    ).fixedAllowance,
+  );
+  if (refusal !== undefined) return refusal;
   return new AnalysisResourceConstraintError(
     operation,
     "memory",
@@ -554,14 +534,10 @@ export class FlutterBuildProvider {
   ): ZipArtifactReader {
     return this.ownResource(
       snapshot.root,
-      new ZipArtifactReader(
-        snapshot.path,
-        "apk",
-        limits.metadata_read_bytes,
-        undefined,
-        undefined,
-        memberCount.value,
-      ),
+      new ZipArtifactReader(snapshot.path, "apk", {
+        maximumMetadataReadBytes: limits.metadata_read_bytes,
+        memberCount: memberCount.value,
+      }),
     );
   }
 
@@ -1031,7 +1007,10 @@ export class FlutterBuildProvider {
     const abis = [...facts.entries()]
       .map(([abi, { libapp, libflutter }]) => ({ abi, libapp, libflutter }))
       .sort((left, right) => compareUnicodeCodePoints(left.abi, right.abi));
-    const flutterDetected = abis.some((entry) => entry.libapp.present);
+    const aotPayload = abis.some((entry) => entry.libapp.present);
+    const flutterDetected = abis.some(
+      (entry) => entry.libapp.present || entry.libflutter.present,
+    );
     const partial =
       abis.some(
         (entry) =>
@@ -1107,7 +1086,7 @@ export class FlutterBuildProvider {
                 (entry) =>
                   `lib/${entry.abi}/libapp.so has a truncated, malformed, or unsupported ELF header or table extent; byte-scanned hashes remain observations only`,
               ),
-            ...(flutterDetected
+            ...(aotPayload
               ? []
               : [
                   "No lib/*/libapp.so was found; the target does not carry a Flutter AOT payload",

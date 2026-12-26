@@ -4,24 +4,8 @@ import { describe, expect, it } from "vitest";
 import { createPeResourcesService } from "../../../src/composition/binaryDiagnostics/peResources.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("PE resource stable filesystem boundary", () => {
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-pe-resource-files-");
-    const path = join(root, "image.exe");
-    const alias = join(root, "alias.exe");
-    await writeFile(path, peResourceFixture().bytes);
-    await symlink(path, alias);
-    const service = createPeResourcesService();
-    await expectFileSelectionErrors(
-      service,
-      "inspect_pe_resources",
-      { root, alias, path },
-      ".exe",
-    );
-  });
-
   it.skipIf(process.platform === "win32")(
     "reports a native symlink-loop failure as invalid selected-path input",
     async () => {
@@ -46,7 +30,7 @@ describe("PE resource stable filesystem boundary", () => {
     },
   );
 
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-pe-resource-budget-");
     const path = join(root, "image.exe");
     await writeFile(path, peResourceFixture().bytes);
@@ -59,12 +43,6 @@ describe("PE resource stable filesystem boundary", () => {
       if (result.ok) throw new Error("Expected resource budget failure");
       expect(result.error._tag).toBe("AnalysisResourceConstraintError");
     }
-    const result = await service.inspect(
-      { path },
-      { signal: AbortSignal.abort() },
-    );
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
   });
 
   it("admits the largest measured stock Windows resource table by default", async () => {

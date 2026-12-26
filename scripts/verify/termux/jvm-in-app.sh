@@ -29,9 +29,8 @@ node --input-type=module -e '
   const problem = unsupportedRuntimeMessage(pkg.engines.node, process.versions.node);
   if (problem) throw new Error(problem);
 '
-npm install --prefix "$report/toolchain" --no-package-lock --ignore-scripts \
-  "$(node -p 'require("./package.json").packageManager')"
-export PATH="$report/toolchain/node_modules/.bin:$PATH"
+npm_bin=$(node scripts/ci/install-npm-toolchain.mjs "$report")
+export PATH="$npm_bin:$PATH"
 node --version
 npm --version
 dpkg-query -W nodejs-lts termux-exec

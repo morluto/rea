@@ -2,6 +2,7 @@ import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 import { admitElfLoadSegment, elfLoadSpans } from "../elfProgramHeader.js";
 import {
   declaredFileRange,
+  safeUnsignedBinaryNumber,
   BinaryFormatFailure,
   type BinaryContainer,
   type ElfDynamicSegment,
@@ -61,12 +62,22 @@ const requireElfFileRange = (
         ? { offset: Number(offset) }
         : {}),
     });
-  if (size > end - offset)
+  if (size > end - offset) {
+    const requiredBytes = safeUnsignedBinaryNumber(size);
     throw new BinaryFormatFailure("truncated", message, {
       format: "elf",
       field: label,
       offset: Number(offset),
+      ...(requiredBytes === null
+        ? {}
+        : {
+            extent: {
+              availableBytes: fileSize - Number(offset),
+              requiredBytes,
+            },
+          }),
     });
+  }
 };
 
 export const readElfImageFromDirectorySize = (

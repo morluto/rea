@@ -362,9 +362,15 @@ const javaCheck = (
             ? "unsupported_version"
             : "version_unresolved",
     detail,
-    remediation: javaRemediation(requirement, configuredHome, range, platform),
+    remediation:
+      requirement.unresolved === null && failure?.timeoutMs !== undefined
+        ? javaTimeoutRemediation(command, failure.timeoutMs)
+        : javaRemediation(requirement, configuredHome, range, platform),
   });
 };
+
+const javaTimeoutRemediation = (command: string, timeoutMs: number): string =>
+  `Java did not answer within ${String(timeoutMs / 1000)} seconds, so REA could not check its version. This usually means the computer is busy, not that Java is wrong. Try again when it is less busy. If it keeps happening, check that this Java starts when run with -version: ${command}`;
 
 const javaRemediation = (
   requirement: GhidraJavaRequirement,

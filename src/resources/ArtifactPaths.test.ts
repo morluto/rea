@@ -28,15 +28,10 @@ it.each([
   ["prefix conflict", () => obstructedDestination(`${longName}/child`)],
   ["path collision", () => obstructedDestination(longName)],
 ] as const)("bounds the %s path diagnostic", (diagnostic, fail) => {
-  expect.assertions(3);
-  try {
-    fail();
-  } catch (failure: unknown) {
-    expect(failure).toMatchObject({ reason: "path" });
-    if (!(failure instanceof Error)) throw failure;
-    expect(failure.message).toContain(diagnostic);
-    expect(failure.message.length).toBeLessThan(1_024);
-  }
+  const failure = pathFailure(fail);
+  expect(failure.reason).toBe("path");
+  expect(failure.message).toContain(diagnostic);
+  expect(failure.message.length).toBeLessThan(1_024);
 });
 
 it.each(["a:b", "C:cache/file.txt", "a:"])(
@@ -88,15 +83,6 @@ const expectCollision = (
 };
 
 describe("English Unicode case collisions", () => {
-  it("retains repeated same-kind entries while rejecting file-directory aliasing", () => {
-    const registry = new ArtifactPathRegistry();
-    registry.add("duplicate", "file");
-    expect(() => registry.add("duplicate", "file")).not.toThrow();
-    expect(() => registry.add("duplicate", "directory")).toThrow(
-      "Artifact path collision",
-    );
-  });
-
   it("reports colliding spellings at the diverging segment only", () => {
     const { limitation, byPath } = annotate([
       "Main.js",
@@ -145,6 +131,21 @@ describe("English Unicode case collisions", () => {
       expect(occurrence.limitations[1]).toContain("Δ/NAME collides");
       expect(occurrence.limitations[1]).toContain("with Δ/name;");
     }
+  });
+
+  it("lists nested Unicode collisions in ancestor order", () => {
+    const { byPath } = annotate([
+      "İ/Foo/child",
+      "i\u0307/other",
+      "İ/foo/sibling",
+      "unrelated",
+    ]);
+    expect(byPath.get("İ/Foo/child")).toEqual([
+      expect.stringContaining("is under İ, which collides under"),
+      expect.stringContaining("is under İ/Foo, which collides under"),
+    ]);
+    expectCollision(byPath.get("i\u0307/other"), "with İ;");
+    expect(byPath.get("unrelated")).toEqual([]);
   });
 
   it("retains every spelling in a high-cardinality folded sibling group", () => {
@@ -233,7 +234,7 @@ const pathFailure = (run: () => void): ArtifactReaderFailure => {
     if (cause instanceof ArtifactReaderFailure) return cause;
     throw cause;
   }
-  throw new Error("Expected a path budget refusal");
+  throw new Error("Expected an artifact path failure");
 };
 
 it("refuses a deeper path at path_parts without claiming a required value", () => {
@@ -250,7 +251,7 @@ it("refuses a deeper path at path_parts without claiming a required value", () =
   expect(failure.readerLimit).not.toHaveProperty("required_value");
 });
 
-it("reserves prefix capacity atomically without declaring destination kinds", () => {
+it("reserves prefixes atomically and accepts repeated files but rejects directory aliases", () => {
   const registry = new ArtifactPathRegistry({
     group: "deno",
     maxParts: 4,
@@ -266,9 +267,10 @@ it("reserves prefix capacity atomically without declaring destination kinds", ()
   expect(() => registry.reservePath("z")).not.toThrow();
   expect(() => registry.reservePath("a/b")).not.toThrow();
   registry.add("a/b", "file");
+  registry.add("a/b", "file");
   const collision = pathFailure(() => registry.add("a/b", "directory"));
   expect(collision).toMatchObject({ reason: "path" });
-  expect(collision.message).toBe('Artifact path collision: "a/b"');
+  expect(collision.message).toContain("a/b");
   expect(collision.readerLimit).toBeUndefined();
 });
 

@@ -18,6 +18,7 @@ import {
   RegularFileCapacityError,
 } from "../filesystem/readStableFileBytes.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { fixedProducerInputAllowance } from "../domain/fixedAllowanceRemediation.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
@@ -164,10 +165,17 @@ export const copyGhidraRegularFile = async (
   );
 };
 
+const profileReadAllowance = (maximumBytes: number) =>
+  fixedProducerInputAllowance(
+    maximumBytes,
+    "the Ghidra profile file size limit",
+  );
+
 const ghidraPhysicalFailure = (
   primary: unknown,
   operation: string,
   diagnostics: Readonly<Record<string, JsonValue>>,
+  readAllowance: typeof profileReadAllowance,
 ): unknown => {
   if (primary instanceof RegularFileCapacityError)
     return new AnalysisResourceConstraintError(
@@ -178,7 +186,7 @@ const ghidraPhysicalFailure = (
         maximum_bytes: primary.maximumBytes,
         observed_bytes: primary.observedBytes.toString(),
       },
-      { cause: primary, diagnostics, retryable: false },
+      { cause: primary, diagnostics, ...readAllowance(primary.maximumBytes) },
     );
   if (primary instanceof RegularFileChangedError)
     return new AnalysisArtifactChangedError(
@@ -208,13 +216,14 @@ const ghidraPhysicalFailure = (
 export const ghidraFileDialect = (
   operation: string,
   diagnostics: Readonly<Record<string, JsonValue>> = {},
+  readAllowance = profileReadAllowance,
 ): ProviderFailureDialect => ({
   providerId: "ghidra",
   operation,
   diagnostics,
   recognise: (cause) => {
     const mapped = mapArtifactFileFailure(cause, (primary) =>
-      ghidraPhysicalFailure(primary, operation, diagnostics),
+      ghidraPhysicalFailure(primary, operation, diagnostics, readAllowance),
     );
     const { cause: primary, origin } = artifactFilePrimaryFacts(mapped);
     if (origin !== "owned-or-classified" || !(primary instanceof AnalysisError))

@@ -55,6 +55,7 @@ export {
   truncatedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
+  assertArtifactReadLength,
   readFailureError,
   artifactPrimaryCleanupLeases,
   assertProducedEntry,
@@ -62,7 +63,14 @@ export {
   sameArtifactEntry,
   sameArtifactSourceIdentity,
 } from "./ArtifactReader.js";
-export { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
+export {
+  artifactReaderLimitFailure,
+  zipPackageConstraint,
+} from "./ArtifactReaderLimits.js";
+export {
+  admitArtifactExpansion,
+  chargeArtifactExpansion,
+} from "./ArtifactExpansionAdmission.js";
 export type {
   ArtifactEntry,
   ArtifactFixedLimit,
@@ -120,6 +128,7 @@ export {
   writeTextParts,
 } from "./TextFileWrite.js";
 export {
+  admittedByteSource,
   assertStableArtifactState,
   completedStableArtifact,
   completedStableArtifactStream,
@@ -185,6 +194,7 @@ export {
 export {
   isZipFileEntry,
   readBoundedZipMember,
+  readZipMemberData,
   zipMemberSize,
 } from "./boundedZipMember.js";
 export { RandomAccessZipReader } from "./RandomAccessZipReader.js";
@@ -195,9 +205,11 @@ export {
   decodeZipEntryText,
   zipEntryNameLimitations,
   zipEntryPath,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipMemberCoverage,
+  zipReaderListingCoverage,
+  zipListingRecord,
   throwZipPackageFailure,
   ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";

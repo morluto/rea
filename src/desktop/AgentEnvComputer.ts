@@ -10,6 +10,7 @@ import {
   isAborted,
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
+import type { HostCapacityBudget } from "../domain/analysisRefusal.js";
 import { Deadline } from "../domain/deadline.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import { isCanonicalBase64 } from "../domain/stringPatterns.js";
@@ -64,6 +65,18 @@ export const guestFileAnswerCeiling = (): number => heapQuarter();
 export const guestFileAnswerWorkingBytes = (answerCeiling: number): number =>
   Math.floor(answerCeiling / GUEST_FILE_ANSWER_COPIES);
 
+export const desktopFileReadBudget = (
+  answerCeiling = guestFileAnswerCeiling(),
+): HostCapacityBudget => ({
+  effectiveBytes: guestFileAnswerWorkingBytes(answerCeiling),
+  derivation: {
+    source: GUEST_FILE_ANSWER_SOURCE,
+    observedBytes: answerCeiling,
+    simultaneousCopies: GUEST_FILE_ANSWER_COPIES,
+  },
+  recovery: "node-heap-startup",
+});
+
 const guestFileAnswerError = (
   fileBytes: number,
   files: number,
@@ -94,7 +107,8 @@ export const guestFileAnswerRefusal = (
   answerCeiling: number,
 ): AnalysisResourceConstraintError | undefined => {
   const answerBytes = guestFileAnswerBytes(fileBytes, files);
-  const workingBytes = guestFileAnswerWorkingBytes(answerCeiling);
+  const budget = desktopFileReadBudget(answerCeiling);
+  const workingBytes = budget.effectiveBytes;
   if (answerBytes <= workingBytes) return undefined;
   const reason = `This data/get answer is limited to ${String(workingBytes)} wire bytes, one quarter of this process's V8 heap divided by ${String(GUEST_FILE_ANSWER_COPIES)} copies held while the answer is parsed (source ${GUEST_FILE_ANSWER_SOURCE}; the heap quarter is ${String(answerCeiling)} bytes). The computer reported ${String(fileBytes)} file bytes across ${String(files)} paths, which expand to ${String(answerBytes)} bytes once each file is base64 and its envelope is counted. The reported size does not raise the ceiling.`;
   return guestFileAnswerError(
@@ -105,14 +119,9 @@ export const guestFileAnswerRefusal = (
     { answer_bytes: answerBytes },
     {
       hostCapacity: {
-        effectiveBytes: workingBytes,
+        ...budget,
+        representation: "wire",
         requiredBytes: answerBytes,
-        derivation: {
-          source: GUEST_FILE_ANSWER_SOURCE,
-          observedBytes: answerCeiling,
-          simultaneousCopies: GUEST_FILE_ANSWER_COPIES,
-        },
-        recovery: "node-heap-startup",
       },
       retryable: false,
     },

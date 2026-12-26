@@ -1,7 +1,7 @@
 # Model file declarations
 
 Use `inspect_model_artifact` (CLI: `inspect-model-artifact`) to inspect a local
-GGUF v2/v3 or safetensors file, a PyTorch checkpoint (`.pt`, `.pth`, `.ckpt` or
+GGUF v2/v3 file, a safetensors file or shard index, a PyTorch checkpoint (`.pt`, `.pth`, `.ckpt` or
 `.bin`, in the ZIP layout or the legacy `torch.save` layout) or a pickle stream.
 Detection uses content, including GGUF byte order, rather than its extension.
 REA does not load a model, interpret weights, run inference, unpickle, import
@@ -46,9 +46,10 @@ tensor's declared `data_offsets` end extends past it fails the same way with
 `details.offset` at the start of the tensor data section, `details.field` as
 `tensors.<name>.data_offsets`, `details.available_bytes` from that section start
 to the file end and `details.required_bytes` as the declared end offset. A
-declared length or offset that exceeds exact host offset precision, or bytes
-without the opening brace after the length prefix, remain `malformed` or
-`unrecognized` as appropriate.
+declared length or offset that exceeds exact host offset precision remains
+`malformed`. A file that is not a GGUF, ZIP or pickle prefix, does not begin
+like a shard index and has no opening brace after the length prefix, including
+an empty file or one too short to hold that brace, fails as `unrecognized`.
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf --json
@@ -68,9 +69,34 @@ rea inspect-model-artifact /absolute/path/model.gguf \
 
 ## Choosing a safetensors shard
 
-If the model directory contains `model.safetensors.index.json`, passing that
-JSON file to `inspect-model-artifact` returns `unsupported_target`. Look up
-the tensor name in the index's `weight_map`. For example, if it maps
+Inspect a local [Hugging Face shard index](https://huggingface.co/docs/transformers/en/models#sharded-checkpoints)
+to find which file declares a tensor.
+
+```bash
+rea inspect-model-artifact model.safetensors.index.json --detail complete --json
+```
+
+For `format: "safetensors-index"`, `normalized_result.shard_index` reports
+`tensor_count`, `shard_count` and the declared `metadata.total_size` in bytes
+as `declared_total_size` (decimal string, null when absent).
+`declared_total_parameters` reports `metadata.total_parameters`, which recent
+Transformers versions write. It accepts an unsigned 64-bit integer or its
+decimal string and is null when absent. Any other value is null with a
+limitation. The UTF-8 JSON object must have a nonempty `weight_map` from tensor names to strings ending
+in `.safetensors`, and its opening brace must be within the first nine bytes.
+Duplicate keys are rejected. The entire index must fit the header and report
+budgets. Both hash modes cover only the selected index.
+
+Look up `weight_map.output.weight` in the metadata collection. Each
+`SHARD_REFERENCE` row carries the original string and JSON pointer.
+Derived `SHARD_TENSOR_COUNT` rows use `shard_counts.<filename>` and group
+exact strings. Page these rows through the retained metadata view. If the read stops at a
+later mapping, partial Evidence keeps the rows already checked. No
+shard is opened. Tensor rows are empty and `totals.parameter_count` and
+`totals.tensor_bytes` are null because the index supplies no physical tensor
+descriptors.
+
+If `weight_map` maps
 `output.weight` to `model-00002-of-00002.safetensors`, run this command
 from the model directory.
 
@@ -115,7 +141,9 @@ before retrying. Adding or removing padding would change the evidence.
 `hash: "full"` additionally streams the remaining file bytes through SHA-256.
 It returns a full-file digest and Evidence subject, while retaining the same
 header digest. It uses bounded buffers and does not interpret tensor data, but
-it does read the whole file. Cost therefore grows with file size. Both modes
+it does read the whole file. Cost therefore grows with file size. For GGUF it
+also checks alignment padding, as described under
+[facts and selected queries](#facts-and-selected-queries). Both modes
 check descriptor and selected-path identity and metadata before completion;
 this detects observed replacement or modification, not adversarial modification
 that defeats filesystem metadata checks.
@@ -123,6 +151,8 @@ that defeats filesystem metadata checks.
 If full-file hashing fails or is cancelled after either format's header has
 been validated, partial Evidence retains the parsed metadata and tensor directory.
 Header coverage is complete; digests and final file identity remain unknown.
+Nonzero GGUF padding found before the interruption is kept as a limitation, with
+"At least" before the count when some padding was not reached.
 Safetensors header parsing is atomic, so interruption before validation does not
 expose unvalidated JSON rows.
 
@@ -285,6 +315,15 @@ the file, are named in a limitation with their count and starting offset, and
 tensor are not named as unindexed, because that tensor may account for them;
 a proven gap before it still is.
 
+The [GGUF specification](https://github.com/ggml-org/ggml/blob/cd6d2b75f5d3e4b2f3fe8e8fbc6c8b84ac80e74a/docs/gguf.md)
+pads with `0x00` bytes. With `hash: "full"`, nonzero bytes in the padding
+before the tensor data, between tensors or after the last tensor are named in a
+limitation with their count and first offset, and `coverage.tensor_ranges` is
+`partial`. The default `hash: "header"` does not read padding, so its
+`complete` tensor ranges do not establish that the padding is empty. Neither
+mode checks padding after an unknown-length tensor, such as a nonempty
+K-quantized one, because its end is unknown.
+
 For example, with 32-byte alignment, suppose a 16-byte tensor starts at
 offset 0 relative to the tensor data section. A second tensor at offset 32
 leaves exactly 16 bytes of alignment padding. Moving it to offset 4096
@@ -409,13 +448,37 @@ If the file contains only the `PROTO` marker (`0x80`), the protocol number
 is missing. `inspect-model-artifact --json` reports `unsupported_target` with
 `details.failure_kind` set to `truncated` and `details.offset` set to `0`.
 Retrieve the complete file before checking which protocol it uses. A lone
-`0x7f`, for example, does not identify a pickle and is reported as `malformed`.
+`0x7f`, for example, does not identify a pickle and is reported as
+`unrecognized`.
 
 A file holding only the first one to three bytes of the ZIP local header
 signature (`50 4B 03 04`) is reported as `unsupported_target` with
 `details.failure_kind` set to `truncated`, `details.field` set to `header`,
 `details.available_bytes` set to the file length, and `details.required_bytes`
 set to `4`.
+
+A PyTorch ZIP without an end of central directory record whose entries run
+past the end of the file is also `truncated`, with `details.format` set to
+`zip`. `details.offset` is the record the file ends inside, `details.field` is
+`header`, `data` or `directory`, and `details.available_bytes` and
+`details.required_bytes` count from that record. For example, a checkpoint cut
+100 bytes into a 317-byte first entry reports offset `0`, field `data`, 100
+available and 317 required bytes.
+
+`torch.save` writes each entry's size in a data descriptor after the entry's
+data. For these entries REA searches the data for a descriptor whose compressed
+size matches its position and that is followed by another ZIP record or the end
+of the file. It recognizes 32-bit and ZIP64 descriptors, with or without the
+optional signature. At the end of the file, an unsigned descriptor must
+describe a nonempty entry to establish its boundary. If the scan finds no
+descriptor and the end record is missing, the result
+is `truncated` with field `data` and no byte counts. The reason states that
+where the entry ends is undetermined. This search reads the file up to its end.
+A file that ends exactly at an entry boundary, or whose local headers defer
+sizes to a ZIP64 extra field, stays `malformed`. So does an archive whose
+entries are complete and only the end record is missing or damaged. The check
+follows at most one local and one central record per session ZIP member, plus
+the end records, and stops when the request is cancelled.
 
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 
@@ -450,6 +513,8 @@ set to `4`.
   pickles, `tensor_data_offset` is the first storage count, and each storage
   and tensor has a file offset. A storage count that disagrees with its
   persistent ID, or storage bytes past the end of the file, is refused.
+  Only the first `torch.save` in the file is read. A limitation gives the
+  number of bytes after it, unless a storage has an unknown element size.
 - `pickle`: any other protocol 2–5 stream. Only the first stream is read;
   trailing bytes are noted. A standalone pickle has no storage bytes, so
   storage sizes and tensor file offsets are unknown.

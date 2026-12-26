@@ -1,5 +1,7 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
 import { appendAll } from "../domain/appendAll.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isRecord, ownField } from "../kernel/isRecord.js";
 
 export type OutputFilterSegment =
   | { readonly key: string }
@@ -149,3 +151,210 @@ export const resolveOutputFilter = (
       ? afterSeparator
       : literal;
   });
+
+type FilterProjection = Result<unknown, string>;
+
+export const applyCliOutputFilter = (
+  value: unknown,
+  paths: readonly OutputFilterPath[],
+): FilterProjection => {
+  if (paths.length === 0) return ok(value);
+  if (Array.isArray(value)) {
+    if (paths.some((path) => path[0] !== undefined && !("key" in path[0])))
+      return projectArraySlices(value, paths, "row");
+    const selected: unknown[] = [];
+    for (const item of value) {
+      const projection = applyCliOutputFilter(item, paths);
+      if (!projection.ok) return projection;
+      selected.push(projection.value);
+    }
+    return ok(selected);
+  }
+  return projectObjectPaths(value, paths, "root");
+};
+
+const projectSingleField = (
+  value: unknown,
+  key: string,
+  position: "root" | "nested",
+): FilterProjection => {
+  const selected =
+    typeof value === "object" && value !== null
+      ? ownField(value as Record<string, unknown>, key)
+      : undefined;
+  if (
+    position === "root" &&
+    (typeof selected !== "object" || selected === null)
+  )
+    return ok(selected);
+  return ok(selected === undefined ? {} : { [key]: selected });
+};
+
+const projectObjectPaths = (
+  value: unknown,
+  paths: readonly OutputFilterPath[],
+  position: "root" | "nested",
+): FilterProjection => {
+  const first = paths[0];
+  if (
+    paths.length === 1 &&
+    first?.length === 1 &&
+    first[0] !== undefined &&
+    "key" in first[0]
+  )
+    return projectSingleField(value, first[0].key, position);
+  if (typeof value !== "object" || value === null) return ok({});
+  const byKey = new Map<string, OutputFilterPath[]>();
+  for (const path of paths) {
+    const [segment, ...tail] = path;
+    if (segment === undefined || !("key" in segment)) continue;
+    appendToMapList(byKey, segment.key, tail);
+  }
+  const result = new Map<string, unknown>();
+  for (const key of [...byKey.keys()].sort()) {
+    const siblings = byKey.get(key)!;
+    if (!Object.hasOwn(value, key)) continue;
+    const child = (value as Record<string, unknown>)[key];
+    if (child === undefined) continue;
+    if (siblings.some((path) => path.length === 0)) {
+      result.set(key, child);
+      continue;
+    }
+    const projection = projectChildPaths(child, siblings);
+    if (!projection.ok) return projection;
+    if (projection.value !== undefined) result.set(key, projection.value);
+  }
+  return ok(Object.fromEntries(result));
+};
+
+const projectChildPaths = (
+  value: unknown,
+  paths: readonly OutputFilterPath[],
+): FilterProjection => {
+  if (typeof value !== "object" || value === null) return ok(undefined);
+  return Array.isArray(value) &&
+    paths.some((path) => path[0] !== undefined && !("key" in path[0]))
+    ? projectArraySlices(value, paths, "index")
+    : projectObjectPaths(value, paths, "nested");
+};
+
+interface FilterInterval {
+  readonly start: number;
+  readonly end: number;
+  readonly tail: OutputFilterPath;
+  readonly order: number;
+}
+
+const selectImplicitRows = (
+  source: readonly unknown[],
+  key: string,
+  path: OutputFilterPath,
+  select: (start: number, end: number, tail: OutputFilterPath) => void,
+): void => {
+  let runStart = 0;
+  for (let index = 0; index < source.length; index++) {
+    const item = source[index];
+    if (isRecord(item) && Object.hasOwn(item, key)) continue;
+    if (runStart < index) select(runStart, index, path);
+    runStart = index + 1;
+    if (Array.isArray(item))
+      selectImplicitRows(item, key, path, (start, end, tail) =>
+        select(index, index + 1, [{ start, end }, ...tail]),
+      );
+  }
+  if (runStart < source.length) select(runStart, source.length, path);
+};
+
+const projectArraySlices = (
+  source: readonly unknown[],
+  paths: readonly OutputFilterPath[],
+  keyMode: "row" | "index",
+): FilterProjection => {
+  const intervals: FilterInterval[] = [];
+  const select = (start: number, end: number, tail: OutputFilterPath): void => {
+    if (start < end)
+      intervals.push({ start, end, tail, order: intervals.length });
+  };
+  for (const path of paths) {
+    const [segment, ...tail] = path;
+    if (segment === undefined) continue;
+    if ("key" in segment) {
+      if (keyMode === "row") {
+        selectImplicitRows(source, segment.key, path, select);
+        continue;
+      }
+      if (!Object.hasOwn(source, segment.key)) continue;
+      const index = Number(segment.key);
+      if (
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= 0xffff_ffff ||
+        String(index) !== segment.key
+      )
+        return err(
+          `The --filter-output selection mixes array slices with the non-index property ${JSON.stringify(segment.key)}. These selections cannot share an array result.`,
+        );
+      select(index, index + 1, tail);
+      continue;
+    }
+    if ("index" in segment) {
+      const { index } = segment;
+      const position = index < 0 ? source.length + index : index;
+      if (position >= 0 && position < source.length)
+        select(position, position + 1, tail);
+      continue;
+    }
+    select(
+      normalizeSliceIndex(segment.start, source.length),
+      normalizeSliceIndex(segment.end, source.length),
+      tail,
+    );
+  }
+  intervals.sort((left, right) => left.start - right.start);
+  return projectIntervals(source, intervals);
+};
+
+const projectIntervals = (
+  source: readonly unknown[],
+  intervals: readonly FilterInterval[],
+): FilterProjection => {
+  const result: unknown[] = [];
+  let active: FilterInterval[] = [];
+  let next = 0;
+  let start = 0;
+  while (next < intervals.length || active.length > 0) {
+    if (active.length === 0) start = intervals[next]!.start;
+    if (intervals[next]?.start === start) {
+      while (intervals[next]?.start === start) active.push(intervals[next++]!);
+      if (active.length > 1)
+        active.sort((left, right) => left.order - right.order);
+    }
+    let end = intervals[next]?.start ?? source.length;
+    const siblings: OutputFilterPath[] = [];
+    for (const interval of active) {
+      end = Math.min(end, interval.end);
+      siblings.push(interval.tail);
+    }
+    const wholeRow = siblings.some((path) => path.length === 0);
+    for (let index = start; index < end; index += 1) {
+      const item = source[index];
+      if (wholeRow) {
+        result.push(item === undefined ? null : item);
+        continue;
+      }
+      const projection = projectChildPaths(item, siblings);
+      if (!projection.ok) return projection;
+      result.push(projection.value ?? {});
+    }
+    active = active.filter((interval) => interval.end > end);
+    start = end;
+  }
+  return ok(result);
+};
+
+const normalizeSliceIndex = (index: number, length: number): number => {
+  const integer = Number.isNaN(index) ? 0 : Math.trunc(index);
+  return integer < 0
+    ? Math.max(length + integer, 0)
+    : Math.min(integer, length);
+};

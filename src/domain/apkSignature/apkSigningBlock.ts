@@ -20,7 +20,9 @@ import {
 } from "../parseFailure.js";
 import { type Result, err, ok } from "../result.js";
 import type { PrefixedByteSource } from "../byteSource.js";
-import { zipSignatureShortfall } from "../zipPackageFormat.js";
+import { zipEntryShortfall } from "../zip/zipEntryShortfall.js";
+import { ZIP_LOCAL_HEADER_BYTES } from "../zip/zipLocalHeader.js";
+import { zipPackageTruncation } from "../zipPackageFormat.js";
 
 const BLOCK_MAGIC = "APK Sig Block 42";
 const BLOCK_FOOTER_BYTES = 8 + BLOCK_MAGIC.length;
@@ -132,6 +134,7 @@ const parseApkSigningBlockBytes = (
   blockBytes: Uint8Array,
   blockStart: number,
   trailingSize: number,
+  maxPairs = APK_SIGNING_BLOCK_MAX_PAIRS,
 ): Result<ApkSigningBlock, ApkSigningBlockError> => {
   const reader = new BinaryReader(
     Buffer.from(
@@ -165,14 +168,14 @@ const parseApkSigningBlockBytes = (
         offset: blockStart + cursor,
         detail: "pair length out of range",
       });
-    if (pairs.length >= APK_SIGNING_BLOCK_MAX_PAIRS)
+    if (pairs.length >= maxPairs)
       return err(
         decodeLimit(
           "apk-signing-block",
-          `APK Signing Block holds more signing-block-pairs than the ${String(APK_SIGNING_BLOCK_MAX_PAIRS)} limit.`,
+          `APK Signing Block holds more signing-block-pairs than the ${String(maxPairs)} limit.`,
           {
             name: "max_signing_block_pairs",
-            maximum: APK_SIGNING_BLOCK_MAX_PAIRS,
+            maximum: maxPairs,
           },
           { offset: blockStart + cursor },
         ),
@@ -199,13 +202,13 @@ export const parseZipTailFromReader = async (
     ApkSigningBlockError
   >
 > => {
-  const extent = zipSignatureShortfall(source.prefix, source.size);
-  if (extent !== undefined)
+  const cut = await zipPackageTruncation(source.prefix, source.size);
+  if (cut !== undefined)
     return err(
-      truncatedInput("zip", "APK ends inside its four-byte ZIP signature.", {
+      truncatedInput("zip", `APK ${cut.reason}.`, {
         offset: 0,
         field: "header",
-        extent,
+        extent: cut.extent,
       }),
     );
   if (source.size < ZIP_EOCD_BYTES)
@@ -226,18 +229,39 @@ export const parseZipTailFromReader = async (
       detail: `${String(candidates.length)} end-of-central-directory records each end the archive (one inside another's comment); the central directory is ambiguous`,
     });
   const eocd = candidates[0];
-  if (eocd === undefined)
-    return hasLocalFileHeader(source.prefix)
-      ? err({
-          kind: "malformed-zip",
-          offset: source.size,
-          detail:
-            "ZIP local headers present but no end-of-central-directory (truncated or damaged archive)",
-        })
-      : err({
-          kind: "not-a-zip",
-          detail: "no end-of-central-directory record",
-        });
+  if (eocd === undefined) {
+    if (!hasLocalFileHeader(source.prefix))
+      return err({
+        kind: "not-a-zip",
+        detail: "no end-of-central-directory record",
+      });
+    if (tailStart === 0) {
+      const shortfall = await zipEntryShortfall(
+        source.size,
+        (offset, length) =>
+          Promise.resolve(tailBuf.subarray(offset, offset + length)),
+        {
+          maximumEntries: Math.floor(source.size / ZIP_LOCAL_HEADER_BYTES),
+          windowBytes: ZIP_TAIL_WINDOW_BYTES,
+          checkpoint: () => undefined,
+        },
+      );
+      if (shortfall?.extent !== undefined)
+        return err(
+          truncatedInput("zip", shortfall.detail, {
+            field: shortfall.field,
+            offset: shortfall.offset,
+            extent: shortfall.extent,
+          }),
+        );
+    }
+    return err({
+      kind: "malformed-zip",
+      offset: source.size,
+      detail:
+        "ZIP local headers present but no end-of-central-directory (truncated or damaged archive)",
+    });
+  }
 
   const eocdOffset = eocd.offset;
   let cd: Result<CentralDirectory, ApkSigningBlockError>;
@@ -427,6 +451,7 @@ export const parseZipTailFromReader = async (
 export const locateApkSigningBlockFromReader = async (
   source: PrefixedByteSource,
   tail: ZipTail,
+  maxPairs = APK_SIGNING_BLOCK_MAX_PAIRS,
 ): Promise<Result<ApkSigningBlock | null, ApkSigningBlockError>> => {
   const cdOffset = tail.centralDirectoryOffset;
   if (cdOffset < BLOCK_MAGIC.length) return ok(null);
@@ -464,5 +489,10 @@ export const locateApkSigningBlockFromReader = async (
       detail: "block extends before file start",
     });
   const blockBytes = await source.readRange(blockStart, cdOffset - blockStart);
-  return parseApkSigningBlockBytes(blockBytes, blockStart, trailingSize);
+  return parseApkSigningBlockBytes(
+    blockBytes,
+    blockStart,
+    trailingSize,
+    maxPairs,
+  );
 };

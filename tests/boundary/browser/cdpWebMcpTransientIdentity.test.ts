@@ -160,84 +160,8 @@ it.each([
   },
 );
 
-it("keeps near-miss temporary URLs outside the approved frame inventory", async () => {
-  const rejectedUrls = [
-    "about:blanker#details",
-    "about:srcdoc-other#details",
-    "about:blank?policy=1#details",
-    "https://foreign.invalid/child#about:blank",
-  ];
-  const childIds = rejectedUrls.map((_, index) => `excluded-${index}`);
-  const browser = await startFakeCdpBrowser({
-    eventsBeforeReply: ["WebMCP.enable"],
-    commandResult: ({ method }, origin) =>
-      method === "Page.getFrameTree"
-        ? {
-            frameTree: {
-              frame: {
-                id: "frame-main",
-                loaderId: "loader-frame-main",
-                url: origin + "/app",
-              },
-              childFrames: [...rejectedUrls, origin + "/child#about:blank"].map(
-                (url, index) => ({
-                  frame: {
-                    id: childIds[index] ?? "allowed",
-                    loaderId: `loader-${index}`,
-                    parentId: "frame-main",
-                    url,
-                  },
-                }),
-              ),
-            },
-          }
-        : undefined,
-    commandEvents: ({ method, sessionId }) =>
-      method === "WebMCP.enable"
-        ? [
-            {
-              method: "WebMCP.toolsAdded",
-              sessionId,
-              params: {
-                tools: [...childIds, "allowed"].map((id) => ({
-                  name: `read-${id}`,
-                  frameId: id,
-                })),
-              },
-            },
-          ]
-        : undefined,
-  });
-  trackBrowser(browser);
-  const result = await new CdpBrowserProvider().discoverWebMcpTools(
-    discoverWebMcpToolsInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 0,
-    }),
-  );
-  if (!result.ok) throw result.error;
-  expect(result.value.tools.items).toMatchObject([
-    {
-      name: "read-allowed",
-      frame_id: "allowed",
-      frame_url: browser.allowedOrigin + "/child#about:blank",
-    },
-  ]);
-  expect(result.value.completeness.policy_filtered_sections).toContain(
-    "webmcp_tools",
-  );
-  expect(result.value.completeness.attach_limited_sections).toContain(
-    "webmcp_tools",
-  );
-  expect(result.value.completeness.excluded).toEqual([
-    { section: "webmcp_tools", reason: "out_of_target_scope", count: 8 },
-  ]);
-});
-
 const discoverWithChildEvents = async (
-  childIds: readonly string[],
+  children: readonly (string | { readonly id: string; readonly url: string })[],
   events: (origin: string, sessionId: string | undefined) => CdpEvent[],
 ) => {
   const browser = await startFakeCdpBrowser({
@@ -251,14 +175,18 @@ const discoverWithChildEvents = async (
                 loaderId: "loader-frame-main",
                 url: origin + "/app",
               },
-              childFrames: childIds.map((id) => ({
-                frame: {
-                  id,
-                  parentId: "frame-main",
-                  loaderId: "loader-A",
-                  url: `${origin}/${id}`,
-                },
-              })),
+              childFrames: children.map((child) => {
+                const id = typeof child === "string" ? child : child.id;
+                const path = typeof child === "string" ? `/${id}` : child.url;
+                return {
+                  frame: {
+                    id,
+                    parentId: "frame-main",
+                    loaderId: "loader-A",
+                    url: path.startsWith("/") ? origin + path : path,
+                  },
+                };
+              }),
             },
           }
         : undefined,
@@ -276,6 +204,51 @@ const discoverWithChildEvents = async (
   );
   return { result, origin: browser.allowedOrigin };
 };
+
+it("keeps near-miss temporary URLs outside the approved frame inventory", async () => {
+  const rejectedUrls = [
+    "about:blanker#details",
+    "about:srcdoc-other#details",
+    "about:blank?policy=1#details",
+    "https://foreign.invalid/child#about:blank",
+  ];
+  const childIds = rejectedUrls.map((_, index) => `excluded-${index}`);
+  const { result, origin } = await discoverWithChildEvents(
+    [
+      ...rejectedUrls.map((url, index) => ({ id: `excluded-${index}`, url })),
+      { id: "allowed", url: "/child#about:blank" },
+    ],
+    (_origin, sessionId) => [
+      {
+        method: "WebMCP.toolsAdded",
+        sessionId,
+        params: {
+          tools: [...childIds, "allowed"].map((id) => ({
+            name: `read-${id}`,
+            frameId: id,
+          })),
+        },
+      },
+    ],
+  );
+  if (!result.ok) throw result.error;
+  expect(result.value.tools.items).toMatchObject([
+    {
+      name: "read-allowed",
+      frame_id: "allowed",
+      frame_url: origin + "/child#about:blank",
+    },
+  ]);
+  expect(result.value.completeness.policy_filtered_sections).toContain(
+    "webmcp_tools",
+  );
+  expect(result.value.completeness.attach_limited_sections).toContain(
+    "webmcp_tools",
+  );
+  expect(result.value.completeness.excluded).toEqual([
+    { section: "webmcp_tools", reason: "out_of_target_scope", count: 8 },
+  ]);
+});
 
 it("invalidates only registrations attributable to malformed committed frame facts", async () => {
   const cases = [
@@ -394,70 +367,32 @@ it("retires registered and transient descendants when their parent detaches", as
 });
 
 it("retains the committed loader through same-document updates before a replacement", async () => {
-  const browser = await startFakeCdpBrowser({
-    webMcpTools: true,
-    eventsBeforeReply: ["WebMCP.enable"],
-    commandResult: ({ method }, origin) =>
-      method === "Page.getFrameTree"
-        ? {
-            frameTree: {
-              frame: {
-                id: "frame-main",
-                loaderId: "loader-frame-main",
-                url: origin + "/app",
-              },
-              childFrames: [
-                {
-                  frame: {
-                    id: "child",
-                    parentId: "frame-main",
-                    loaderId: "loader-A",
-                    url: origin + "/child",
-                  },
-                },
-              ],
-            },
-          }
-        : undefined,
-    commandEvents: ({ method, sessionId }, origin) => {
-      if (method !== "WebMCP.enable") return undefined;
-      const scope = sessionId === undefined ? {} : { sessionId };
-      return [
-        {
-          method: "WebMCP.toolsAdded",
-          ...scope,
-          params: {
-            tools: [{ name: "old", frameId: "child", inputSchema: {} }],
+  const { result } = await discoverWithChildEvents(
+    ["child"],
+    (origin, sessionId) => [
+      {
+        method: "WebMCP.toolsAdded",
+        sessionId,
+        params: { tools: [{ name: "old", frameId: "child", inputSchema: {} }] },
+      },
+      {
+        method: "Page.navigatedWithinDocument",
+        sessionId,
+        params: { frameId: "child", url: origin + "/child#updated" },
+      },
+      {
+        method: "Page.frameNavigated",
+        sessionId,
+        params: {
+          frame: {
+            id: "child",
+            parentId: "frame-main",
+            loaderId: "loader-B",
+            url: origin + "/child#updated",
           },
         },
-        {
-          method: "Page.navigatedWithinDocument",
-          ...scope,
-          params: { frameId: "child", url: origin + "/child#updated" },
-        },
-        {
-          method: "Page.frameNavigated",
-          ...scope,
-          params: {
-            frame: {
-              id: "child",
-              parentId: "frame-main",
-              loaderId: "loader-B",
-              url: origin + "/child#updated",
-            },
-          },
-        },
-      ];
-    },
-  });
-  trackBrowser(browser);
-  const result = await new CdpBrowserProvider().discoverWebMcpTools(
-    discoverWebMcpToolsInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
-      observation_ms: 0,
-    }),
+      },
+    ],
   );
   if (!result.ok) throw result.error;
   expect(result.value.tools.items).toEqual([]);
@@ -597,27 +532,12 @@ it.each([
 ] as const)(
   "limits coverage for a live subframe's tools after a navigation with %s",
   async (_label, loader, limited, first) => {
-    const browser = await startFakeCdpBrowser({
-      webMcpTools: true,
-      eventsBeforeReply: ["WebMCP.enable"],
-      commandResult: ({ method }, origin) =>
-        method === "Page.getFrameTree"
-          ? {
-              frameTree: {
-                frame: {
-                  id: "frame-main",
-                  loaderId: "loader-frame-main",
-                  url: origin + "/app",
-                },
-              },
-            }
-          : undefined,
-      commandEvents: ({ method, sessionId }, origin) => {
-        if (method !== "WebMCP.enable") return undefined;
-        const scope = sessionId === undefined ? {} : { sessionId };
+    const { result } = await discoverWithChildEvents(
+      [],
+      (origin, sessionId) => {
         const child = (extra: Record<string, unknown>) => ({
           method: "Page.frameNavigated",
-          ...scope,
+          sessionId,
           params: {
             frame: {
               id: "child",
@@ -632,12 +552,12 @@ it.each([
             ? child({ loaderId: "loader-A" })
             : {
                 method: "Page.navigatedWithinDocument",
-                ...scope,
+                sessionId,
                 params: { frameId: "child", url: origin + "/child" },
               },
           {
             method: "WebMCP.toolsAdded",
-            ...scope,
+            sessionId,
             params: {
               tools: [{ name: "live", frameId: "child", inputSchema: {} }],
             },
@@ -645,15 +565,6 @@ it.each([
           child(loader),
         ];
       },
-    });
-    trackBrowser(browser);
-    const result = await new CdpBrowserProvider().discoverWebMcpTools(
-      discoverWebMcpToolsInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
-        observation_ms: 0,
-      }),
     );
     if (!result.ok) throw result.error;
     expect(result.value.tools.items.map((tool) => tool.name)).toEqual(["live"]);
