@@ -398,6 +398,7 @@ const PATH_SCOPES = {
     "scripts/verify-release-artifact.mjs",
     "scripts/lib/release-package-canary.mjs",
     VERIFIER_MCP_OWNER,
+    OWNED_MCP_STDIO,
     COMPLETE_EVIDENCE_VERIFIER,
     "scripts/lib/verify-package-core.*",
     "tests/boundary/mcp/packageCatalogVerification.test.ts",

@@ -2748,7 +2748,7 @@ it.each([
     {
       code: true,
       runtime: true,
-      package: false,
+      package: true,
       readiness: true,
       packet_capture: true,
       signal_recording: true,
