@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 
 import type { UndeliveredSourceClosure } from "../../../src/application/AnalysisEvidenceSources.js";
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
-import { CliOutcome, cliFailureFromDocument } from "../../../src/cliLogging.js";
+import { CliOutcome, cliAnalysisFailure } from "../../../src/cliLogging.js";
 import {
   deliverCliAnalysisEvidence,
   publishCliEvidenceOutcome,
@@ -22,7 +22,6 @@ import {
 } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { jsonByteLength } from "../../../src/domain/jsonSerialization.js";
-import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
@@ -48,7 +47,7 @@ const observed = (links: readonly string[]) =>
     evidenceLinks: [...links],
   });
 
-const cancelledWith = (observation: unknown): JsonValue =>
+const cancelledWith = (observation: unknown) =>
   projectAnalysisError(
     new AnalysisCancelledError("fixture_observation", {
       partialObservation: observation as Evidence,
@@ -84,7 +83,7 @@ it("reports never-captured links as explicit omissions without fabricating recor
   const observation = observed([held.evidence_id, neverCaptured]);
   const closure = closureOf(
     await expectPublicationFailure(
-      cliFailureFromDocument(cancelledWith(observation)),
+      cliAnalysisFailure(cancelledWith(observation)),
       delivery(root, [held]),
     ),
   );
@@ -111,7 +110,7 @@ it("reports an unlinked captured source and stops at nothing linked or captured"
   expect(
     closureOf(
       await expectPublicationFailure(
-        cliFailureFromDocument(cancelledWith(observation)),
+        cliAnalysisFailure(cancelledWith(observation)),
         delivery(root, [selected]),
       ),
     ).records,
@@ -120,13 +119,13 @@ it("reports an unlinked captured source and stops at nothing linked or captured"
   const failure = cancelledWith(observation);
   expect(
     await expectPublicationFailure(
-      cliFailureFromDocument(failure),
+      cliAnalysisFailure(failure),
       delivery(root, []),
     ),
   ).toEqual(failure);
   expect(
     await expectPublicationFailure(
-      cliFailureFromDocument(failure),
+      cliAnalysisFailure(failure),
       delivery(root, [observation]),
     ),
   ).toEqual(failure);
@@ -140,7 +139,7 @@ it("leaves failures untouched unless a completed observation requested delivery"
 
   const noOutput = cancelledWith(observation);
   expect(
-    await expectPublicationFailure(cliFailureFromDocument(noOutput), {
+    await expectPublicationFailure(cliAnalysisFailure(noOutput), {
       ...requested,
       evidenceOutput: undefined,
     }),
@@ -152,17 +151,14 @@ it("leaves failures untouched unless a completed observation requested delivery"
   );
   expect(
     await expectPublicationFailure(
-      cliFailureFromDocument(noObservation),
+      cliAnalysisFailure(noObservation),
       requested,
     ),
   ).toBe(noObservation);
 
   const notEvidence = cancelledWith({ kind: "file-snapshot-read" });
   expect(
-    await expectPublicationFailure(
-      cliFailureFromDocument(notEvidence),
-      requested,
-    ),
+    await expectPublicationFailure(cliAnalysisFailure(notEvidence), requested),
   ).toBe(notEvidence);
 
   const altered = cancelledWith({
@@ -171,7 +167,7 @@ it("leaves failures untouched unless a completed observation requested delivery"
     normalized_result: { completed: false },
   });
   expect(
-    await expectPublicationFailure(cliFailureFromDocument(altered), requested),
+    await expectPublicationFailure(cliAnalysisFailure(altered), requested),
   ).toBe(altered);
 });
 
@@ -193,7 +189,7 @@ it("bounds records and listed omissions while counting everything", async () => 
   ]);
   const closure = closureOf(
     await expectPublicationFailure(
-      cliFailureFromDocument(cancelledWith(observation)),
+      cliAnalysisFailure(cancelledWith(observation)),
       delivery(root, held),
     ),
   );
@@ -234,7 +230,7 @@ it.each(["final-close cancellation", "missing sources"] as const)(
     const output = await expectPublicationFailure(
       failure === "missing sources"
         ? new CliOutcome(observation)
-        : cliFailureFromDocument(cancelledWith(observation)),
+        : cliAnalysisFailure(cancelledWith(observation)),
       requested,
     );
     expect(output).toMatchObject(
@@ -261,7 +257,7 @@ it("reports a data-sized link set cited by the observation itself", async () => 
   const root = await createTestTempDirectory("rea-closure-wide-observation-");
   const closure = closureOf(
     await expectPublicationFailure(
-      cliFailureFromDocument(
+      cliAnalysisFailure(
         cancelledWith(
           observed(
             Array.from({ length: DATA_SIZED_LINKS }, (_, index) =>
@@ -293,7 +289,7 @@ it("examines repeated links once across every captured source", async () => {
   });
   const closure = closureOf(
     await expectPublicationFailure(
-      cliFailureFromDocument(
+      cliAnalysisFailure(
         cancelledWith(observed([first.evidence_id, second.evidence_id])),
       ),
       delivery(root, [first, second, shared]),
@@ -319,19 +315,15 @@ it.each([
         },
       }) as Evidence;
     const observation = observed([held.evidence_id]);
-    const projected = cancelledWith(observation) as {
-      details: Record<string, JsonValue>;
-    };
+    const projected = cancelledWith(observation);
     const partial =
-      thrower === "observation"
-        ? (failing(observation) as unknown as JsonValue)
-        : projected.details.partial_observation!;
+      thrower === "observation" ? failing(observation) : observation;
     const failure = {
       ...projected,
       details: { ...projected.details, partial_observation: partial },
-    } as JsonValue;
+    };
     const output = (await expectPublicationFailure(
-      cliFailureFromDocument(failure),
+      cliAnalysisFailure(failure),
       delivery(root, thrower === "captured" ? [failing(held)] : [held]),
     )) as {
       code: string;
@@ -339,7 +331,7 @@ it.each([
       details: Record<string, unknown>;
     };
     expect(output.code).toBe("cancelled");
-    expect(output.message).toBe((failure as { message: string }).message);
+    expect(output.message).toBe(failure.message);
     expect(output.details.partial_observation).toBe(partial);
     expect(output.details.operation).toBe("fixture_observation");
     expect(output.details.source_closure).toEqual({
@@ -365,7 +357,7 @@ it("spends the allowance on smaller later records after a record does not fit", 
   const small = source("small");
   const closure = closureOf(
     await expectPublicationFailure(
-      cliFailureFromDocument(
+      cliAnalysisFailure(
         cancelledWith(observed([large.evidence_id, small.evidence_id].sort())),
       ),
       delivery(root, [large, small]),
@@ -383,7 +375,7 @@ it("keeps captured records out of error output under explicit exclusions", async
   const root = await createTestTempDirectory("rea-closure-sensitive-");
   const held = source("literal-secret-value");
   const output = await expectPublicationFailure(
-    cliFailureFromDocument(cancelledWith(observed([held.evidence_id]))),
+    cliAnalysisFailure(cancelledWith(observed([held.evidence_id]))),
     { ...delivery(root, [held]), sensitiveValues: ["literal-secret-value"] },
   );
   const closure = closureOf(output);
@@ -410,7 +402,7 @@ it("does not duplicate sources an artifact inspection already embeds", async () 
     evidenceLinks: [embedded.evidence_id],
   });
   const output = await expectPublicationFailure(
-    cliFailureFromDocument(cancelledWith(observation)),
+    cliAnalysisFailure(cancelledWith(observation)),
     { ...delivery(root), evidenceOutput: join(root, "bundle.json") },
   );
   expect(closureOf(output)).toMatchObject({
@@ -737,7 +729,7 @@ it.each([false, true])(
       },
     );
     const { value: output } = await publishCliEvidenceOutcome(
-      cliFailureFromDocument(cancelledWith(observation)),
+      cliAnalysisFailure(cancelledWith(observation)),
       delivery(root, captured ? [held] : []),
     );
     expect(output).toMatchObject({
@@ -764,7 +756,7 @@ it("reports missing links as unknown when an embedded source list cannot be read
     evidenceLinks: [missing],
   });
   const { value: output } = await publishCliEvidenceOutcome(
-    cliFailureFromDocument(cancelledWith(observation)),
+    cliAnalysisFailure(cancelledWith(observation)),
     delivery(root, []),
   );
   expect(closureOf(output)).toMatchObject({
