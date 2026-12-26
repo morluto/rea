@@ -992,8 +992,10 @@ const readDirectForm = (
     case 0x1b:
     case 0x1f01:
     case 0x22:
-    case 0x23:
-      return cursor.ulebSafe() === -1 ? null : FORM_SKIP;
+    case 0x23: {
+      const value = cursor.ulebSafe();
+      return value === -1 ? null : value === -2 ? FORM_UNUSABLE : FORM_SKIP;
+    }
     case 0x17:
       return constantForm(cursor, unit.offsetSize);
     case 0x19:

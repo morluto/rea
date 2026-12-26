@@ -84,6 +84,27 @@ it.each([2, 3, 4])(
   },
 );
 
+it("keeps an overlong ULEB form operand out of skipped attribute values", () => {
+  const abbrev = abbrevTable([
+    {
+      code: 1,
+      tag: 0x11,
+      children: false,
+      attributes: [{ name: 0x03, form: 0x15 }],
+    },
+  ]);
+  const overlong = Buffer.concat([Buffer.alloc(9, 0x80), Buffer.from([0x7f])]);
+  const parsed = walk(compileUnit({ code: 1, attributes: [overlong] }), abbrev);
+  expect(parsed.units[0]).toMatchObject({
+    issues: [
+      {
+        code: "value_out_of_range",
+        detail: "String index exceeds the exact integer range",
+      },
+    ],
+  });
+});
+
 it("keeps a unit with a reserved zero abbreviation tag incomplete", () => {
   const abbrev = abbrevTable([
     { code: 1, tag: 0, children: false, attributes: [] },
