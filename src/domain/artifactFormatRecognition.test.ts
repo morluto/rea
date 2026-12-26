@@ -13,6 +13,9 @@ import {
 } from "../../tests/fixtures/espImage.js";
 import { androidSuperFixture } from "../../tests/fixtures/androidSuperImage.js";
 import { buildFv } from "../../tests/fixtures/uefiImage.js";
+import { buildUnityFs } from "../../tests/fixtures/unityfs.js";
+import { buildExt4Image } from "../../tests/fixtures/ext4Image.js";
+import { buildErofsImage } from "../../tests/fixtures/erofsImage.js";
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
 import { hermesBytecodeFixture } from "../../tests/fixtures/hermesBytecode.js";
 import { arArchive } from "./arFormat.fixture.js";
@@ -774,6 +777,20 @@ it.each([
 
 it.each([
   {
+    label: "a Godot signature without a supported pack header",
+    prepare: (bytes: Buffer) => {
+      bytes.write("GDPC", 0, "ascii");
+    },
+    fallback: recognizedFormat("godot-pck"),
+  },
+  {
+    label: "a UnityFS signature without a supported bundle header",
+    prepare: (bytes: Buffer) => {
+      bytes.write("UnityFS\0", 0, "ascii");
+    },
+    fallback: recognizedFormat("unityfs"),
+  },
+  {
     label: "a refused cartridge header",
     prepare: (bytes: Buffer) => {
       bytes.set(headerOnlyInes());
@@ -1035,7 +1052,93 @@ it.each(["readme.txt", "report--NRO0"])(
 );
 
 it.each([
+  ["ext4", () => buildExt4Image([]).bytes],
+  ["erofs", () => buildErofsImage([]).bytes],
+] as const)(
+  "recognizes %s behind an incomplete pack or bundle header",
+  (format, build) => {
+    const bytes = build();
+    const input = {
+      prefix: bytes.subarray(0, 4096),
+      fileSize: bytes.length,
+      iso9660Descriptor: Buffer.alloc(7),
+      xmlPlistSignature: false,
+      espFlashLayout: false,
+    };
+    const check = (expected: RecognizedArtifactFormat) => {
+      expect(recognizeArtifactFormat(input)).toMatchObject(
+        recognizedFormat(expected),
+      );
+      expect(recognizeBoundedArtifactFormat(input)).toBe(expected);
+    };
+    check(format);
+    bytes.write("GDPC", 0, "ascii");
+    check(format);
+    bytes.write("UnityFS\0", 0, "ascii");
+    bytes.writeUInt32BE(8, 8);
+    check(format);
+    buildGodotPck(2, []).copy(bytes);
+    check("godot-pck");
+    buildUnityFs([{ path: "file", data: "sample" }]).copy(bytes);
+    check("unityfs");
+  },
+);
+
+it.each([
+  ["header padding", 52n, false],
+  ["inline directory", 97n, false],
+  ["trailing directory", 97n, true],
+  ["data padding", 111n, false],
+] as const)(
+  "keeps an ISO descriptor when a UnityFS size omits required %s bytes",
+  (_, declaredSize, blocksInfoAtEnd) => {
+    const bundle = buildUnityFs([], {
+      blockCompression: 0,
+      blocksInfoCompression: 0,
+      blocksInfoAtEnd,
+    });
+    expect(bundle.readUInt32BE(40)).toBe(34);
+    expect(bundle.length).toBe(blocksInfoAtEnd ? 98 : 112);
+    const { bytes } = buildIso9660Image();
+    bundle.copy(bytes);
+    expect(recognize(bytes)).toMatchObject(recognizedFormat("unityfs"));
+    bytes.writeBigUInt64BE(declaredSize, 32);
+    if (declaredSize === 52n) {
+      bytes.writeUInt32BE(0, 40);
+      bytes.writeUInt32BE(0, 44);
+    }
+    expect(recognize(bytes)).toMatchObject(recognizedFormat("iso9660"));
+    expect(
+      recognizeBoundedArtifactFormat({
+        prefix: bytes.subarray(0, 4096),
+        fileSize: bytes.length,
+        xmlPlistSignature: false,
+        iso9660Descriptor: bytes.subarray(32768, 32775),
+      }),
+    ).toBe("iso9660");
+  },
+);
+
+it("applies the UnityFS alignment change to format 6 from Unity 2019.4.15", () => {
+  const { bytes } = buildIso9660Image();
+  for (const [engineVersion, expected] of [
+    ["2019.4.14f1", "unityfs"],
+    ["2019.4.15f1", "iso9660"],
+  ] as const) {
+    buildUnityFs([], {
+      formatVersion: 6,
+      engineVersion,
+      blockCompression: 0,
+      blocksInfoCompression: 0,
+    }).copy(bytes);
+    expect(recognize(bytes)).toMatchObject(recognizedFormat(expected));
+  }
+});
+
+it.each([
   ["nro", buildNro],
+  ["godot-pck", () => buildGodotPck(2, [])],
+  ["unityfs", () => buildUnityFs([{ path: "data", data: "sample" }])],
   ["nso", buildNso],
 ] as const)(
   "recognizes a complete %s without reading an unrelated ISO descriptor",
