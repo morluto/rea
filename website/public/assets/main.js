@@ -215,11 +215,16 @@ async function initializeWebsite() {
     window.addEventListener("hashchange", () =>
       revealTarget(window.location.hash),
     );
-    document.querySelectorAll('a[href^="#"]').forEach((link) => {
-      link.addEventListener("click", (event) => {
-        if (isPlainFragmentClick(event)) revealTarget(link.hash);
-      });
+    document.addEventListener("click", (event) => {
+      if (!(event.target instanceof Element)) return;
+      const link = event.target.closest("a[href]");
+      if (
+        link instanceof HTMLAnchorElement &&
+        isPlainFragmentClick(event, link)
+      )
+        revealTarget(link.hash);
     });
+
     revealTarget(window.location.hash);
   }
 
@@ -267,8 +272,7 @@ async function initializeWebsite() {
   return stars;
 }
 
-function isPlainFragmentClick(event) {
-  const link = event.currentTarget;
+function isPlainFragmentClick(event, link = event.currentTarget) {
   const target =
     link.getAttribute("target") ||
     document.querySelector("base[target]")?.target;
@@ -302,13 +306,17 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
     const updateName = (action) => {
       if (title) button.setAttribute("aria-label", `${action}: ${title}`);
     };
-    labels.then((module) => {
-      if (!module) return;
-      title = module.headingText(heading, (node) =>
-        node.matches("button, .anchor-btn"),
-      );
-      updateName(button.textContent);
-    });
+    labels
+      .then((module) => {
+        if (!module) return;
+        title = module.headingText(heading, (node) =>
+          node.matches("button, .anchor-btn"),
+        );
+        updateName(button.textContent);
+      })
+      .catch((cause) => {
+        console.error(`Section heading label unavailable for #${id}`, cause);
+      });
     const setLabel = (getText) => {
       setCopyLabel(button, () => {
         const action = getText();
@@ -365,8 +373,43 @@ initializeWebsite().catch((cause) => {
   console.error("Website initialization failed", cause);
 });
 
+initializeScrollableCode();
+
 function isSameDocumentFragment(link) {
   return link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0];
+}
+
+function initializeScrollableCode() {
+  const blocks = Array.from(document.querySelectorAll("pre"));
+  if (blocks.length === 0) return;
+  const owned = new WeakSet();
+  const sync = () => {
+    for (const block of blocks) {
+      if (block.scrollWidth > block.clientWidth) {
+        if (block.hasAttribute("tabindex")) continue;
+        block.tabIndex = 0;
+        owned.add(block);
+      } else if (owned.has(block)) {
+        block.removeAttribute("tabindex");
+        owned.delete(block);
+      }
+    }
+  };
+  let scheduled = false;
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    window.requestAnimationFrame(() => {
+      scheduled = false;
+      sync();
+    });
+  };
+  window.addEventListener("resize", schedule, { passive: true });
+  if ("ResizeObserver" in window) {
+    const observer = new ResizeObserver(schedule);
+    blocks.forEach((block) => observer.observe(block));
+  }
+  sync();
 }
 
 function distinguishCopyCommands() {

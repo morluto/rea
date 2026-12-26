@@ -24,6 +24,50 @@ const targetDigest = "a".repeat(64);
 const foreignDigest = "b".repeat(64);
 
 describe("artifact manifest projection", () => {
+  it("keeps both providers when records share a file declaration", () => {
+    const providers = [provider, { ...provider, id: "second" }];
+    const records = providers.map((source) =>
+      createEvidence(ANALYSIS_SNAPSHOT_TARGET, source, {
+        operation: "inspect_artifact",
+        parameters: {},
+        result: { observed: true },
+      }),
+    );
+    const bundle = createImmutableEvidenceBundle(records);
+    expect(bundle.artifacts).toHaveLength(1);
+    expect(bundle.providers).toEqual(providers);
+  });
+
+  it("retains distinct declarations for one file digest", () => {
+    const declarations = [
+      { format: "raw-binary" },
+      { format: "gamecube-dol", architecture: "powerpc" },
+      { format: "raw-binary", architecture: "arm64" },
+      { format: "raw-binary" },
+    ] as const;
+    const records = declarations.map((declaration, index) =>
+      createEvidence(
+        { path: "/fixtures/artifact", sha256: targetDigest, ...declaration },
+        provider,
+        {
+          operation: "inspect_artifact",
+          parameters: { index },
+          result: { observed: true },
+        },
+      ),
+    );
+    const bundle = createImmutableEvidenceBundle(records);
+    const digest = { sha256: targetDigest };
+    expect(bundle.artifacts).toEqual([
+      { digest, format: "gamecube-dol", architecture: "powerpc" },
+      { digest, format: "raw-binary", architecture: "arm64" },
+      { digest, format: "raw-binary", architecture: null },
+    ]);
+    expect(parseEvidenceBundle(JSON.parse(JSON.stringify(bundle)))).toEqual(
+      bundle,
+    );
+  });
+
   it("round-trips GameCube DOL Evidence through retained bundles and target selection", () => {
     const record = createEvidence(
       {
@@ -90,6 +134,46 @@ it("borrows only exclusively owned bundle payloads and validates their JSON", ()
 });
 
 describe("evidence bundle failure classification", () => {
+  it.each(["format", "architecture"])(
+    "suggests a compatible reader for an unfamiliar artifact %s",
+    (field) => {
+      const bundle = createEvidenceBundle([]);
+      const artifact = {
+        digest: { sha256: targetDigest },
+        format: "elf",
+        architecture: "arm",
+        [field]: "future-target",
+      };
+      const result = safeParseEvidenceBundle({
+        ...bundle,
+        artifacts: [artifact, artifact, artifact],
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          kind: "invalid-bundle",
+          message: expect.stringContaining("reader that supports"),
+        },
+      });
+      if (result.ok) throw new Error("Expected an unfamiliar artifact");
+      expect(result.error.message).toContain(
+        `at artifacts.0.${field}: Unexpected ${field} "future-target" (2 more issues)`,
+      );
+    },
+  );
+
+  it("quotes and bounds the rejected manifest value", () => {
+    const format = 'odd"\n' + "x".repeat(200);
+    const result = safeParseEvidenceBundle({
+      ...createEvidenceBundle([]),
+      artifacts: [{ digest: { sha256: targetDigest }, format }],
+    });
+    if (result.ok) throw new Error("Expected an unfamiliar format");
+    expect(result.error.message).toContain(
+      `Unexpected format ${JSON.stringify(format.slice(0, 64))}… (205 UTF-16 code units)`,
+    );
+  });
+
   it.each([
     ["providers", (bundle: EvidenceBundle) => ({ ...bundle, providers: [] })],
     [

@@ -2,7 +2,6 @@ import { BinaryFormatFailure, BinaryReader } from "../binaryContainer.js";
 import type { Devicetree } from "./devicetree.js";
 
 export const FDT_MAX_HEADER_BYTES = 40;
-const FDT_MAGIC = 0xd00dfeed;
 
 const malformed = (detail: string): never => {
   throw new BinaryFormatFailure("malformed", detail);
@@ -31,6 +30,14 @@ const startsWithDevicetreeMagic = (bytes: Buffer): boolean =>
     .subarray(0, FDT_MAGIC_BYTES.length)
     .equals(FDT_MAGIC_BYTES.subarray(0, bytes.length));
 
+export const hasDevicetreeMagicOnly = (
+  prefix: Buffer,
+  fileSize: number,
+): boolean =>
+  prefix.length === fileSize &&
+  prefix.length <= FDT_MAGIC_BYTES.length &&
+  startsWithDevicetreeMagic(prefix);
+
 export const hasDevicetreeMagic = (prefix: Buffer): boolean =>
   prefix.length >= FDT_MAGIC_BYTES.length && startsWithDevicetreeMagic(prefix);
 
@@ -40,21 +47,19 @@ export const readDevicetreeHeader = (
   bytes: Buffer,
 ): {
   header: DevicetreeHeader;
+  headerEnd: number;
   structureEnd: number;
   reservationEnd: number;
 } => {
-  if (bytes.length < FDT_MIN_HEADER_BYTES) {
-    if (!startsWithDevicetreeMagic(bytes))
-      malformed("Not a flattened devicetree blob");
-    truncatedHeader(bytes.length, FDT_MIN_HEADER_BYTES);
-  }
-  const reader = new BinaryReader(bytes, false, "devicetree");
-  const magic = reader.u32(0);
-  if (magic !== FDT_MAGIC)
+  if (!startsWithDevicetreeMagic(bytes))
     throw new BinaryFormatFailure(
       "unsupported",
       "Not a flattened devicetree blob",
     );
+  if (bytes.length < FDT_MIN_HEADER_BYTES)
+    truncatedHeader(bytes.length, FDT_MIN_HEADER_BYTES);
+  const reader = new BinaryReader(bytes, false, "devicetree");
+  const magic = reader.u32(0);
   const version = reader.u32(20);
   const lastCompatibleVersion = reader.u32(24);
   if (version < 16 || (version > 17 && lastCompatibleVersion > 17))
@@ -127,5 +132,5 @@ export const readDevicetreeHeader = (
     malformed("Reservation block overlaps another FDT block");
   if (header.off_mem_rsvmap > reservationEnd - 16)
     malformed("Unterminated or overlapping FDT reservation block");
-  return { header, structureEnd, reservationEnd };
+  return { header, headerEnd: headerBytes, structureEnd, reservationEnd };
 };

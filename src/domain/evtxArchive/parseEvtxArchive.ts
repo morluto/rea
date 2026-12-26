@@ -1,5 +1,5 @@
 import { crc32 } from "node:zlib";
-import { hasEvtxHeader } from "./evtxArchiveFormat.js";
+import { EVTX_FILE_HEADER_BYTES, hasEvtxHeader } from "./evtxArchiveFormat.js";
 import { readEvtxEventXml } from "./eventXml.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -16,8 +16,7 @@ const CHUNK_MAGIC = "ElfChnk\u0000";
 
 const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
 const RECORD_ENDPOINTS = ["first", "last"] as const;
-const FILE_HEADER_BYTES = 128;
-const NO_HEADER_CHECKSUM = 0x4;
+const NO_CHECKSUM = 0x4;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
 const RECORD_MIN_BYTES = RECORD_HEADER_BYTES + 4;
@@ -65,7 +64,6 @@ const chunkHeaderChecksum = (
   chunk: Buffer,
   reading: BinaryReader,
 ): EvtxArchive["chunks"][number]["checksum"] => {
-  if ((reading.u32(0x78) & NO_HEADER_CHECKSUM) !== 0) return "not-checked";
   const prefixCrc = crc32(chunk.subarray(0, 0x78));
   const checksum = crc32(chunk.subarray(0x80, CHUNK_HEADER_BYTES), prefixCrc);
   return checksum === reading.u32(0x7c) ? "matched" : "mismatched";
@@ -111,6 +109,14 @@ const readChunk = (
       `Invalid free-space offset ${freeSpaceOffset}; the record region is unknown.`,
     );
   const recordLimit = validOffset ? freeSpaceOffset : CHUNK_HEADER_BYTES;
+  const checksumsEnabled = (reading.u32(0x78) & NO_CHECKSUM) === 0;
+  let recordDataChecksum: EvtxArchive["chunks"][number]["checksum"] =
+    "not-checked";
+  if (checksumsEnabled && validOffset) {
+    const computed = crc32(chunk.subarray(CHUNK_HEADER_BYTES, recordLimit));
+    recordDataChecksum =
+      computed === reading.u32(0x34) ? "matched" : "mismatched";
+  }
   const lastRecordOffset = reading.u32(0x2c);
   const empty =
     lastRecordOffset === 0 &&
@@ -280,7 +286,10 @@ const readChunk = (
         ? null
         : timestampMilliseconds(reading.word(lastCursor + 16, 64)),
     events,
-    checksum: chunkHeaderChecksum(chunk, reading),
+    checksum: checksumsEnabled
+      ? chunkHeaderChecksum(chunk, reading)
+      : "not-checked",
+    record_data_checksum: recordDataChecksum,
   };
 };
 
@@ -330,7 +339,7 @@ const coverage = (
 const LIMITATIONS = [
   "Record headers and embedded event XML are read; event templates are not resolved.",
   "UserData contents and binary event payloads are not decoded.",
-  "File and chunk header checksums are evaluated when enabled; per-record integrity and template resolution are not verified.",
+  "File header, chunk header, and chunk record-data checksums are evaluated when enabled and the covered bytes are available. Integrity is not verified for individual records.",
 ];
 
 const recordPage = (state: DecodeState): EvtxArchive["page"] => {
@@ -415,7 +424,7 @@ export const parseEvtxArchive = (
     );
     return finish();
   }
-  if (bytes.length < FILE_HEADER_BYTES) {
+  if (bytes.length < EVTX_FILE_HEADER_BYTES) {
     diagnose(
       state,
       null,
@@ -428,7 +437,7 @@ export const parseEvtxArchive = (
   const header = reader(bytes);
   const headerBlockBytes = header.u16(0x28);
   const declaredChunkCount = header.u32(0x2a);
-  if (headerBlockBytes < FILE_HEADER_BYTES)
+  if (headerBlockBytes < EVTX_FILE_HEADER_BYTES)
     diagnose(
       state,
       null,
@@ -438,7 +447,7 @@ export const parseEvtxArchive = (
     );
   const flags = header.u32(0x78);
   if (
-    (flags & NO_HEADER_CHECKSUM) === 0 &&
+    (flags & NO_CHECKSUM) === 0 &&
     crc32(bytes.subarray(0, 0x78)) !== header.u32(0x7c)
   )
     diagnose(
@@ -462,7 +471,7 @@ export const parseEvtxArchive = (
       "The file header marks the log full; if it wrapped, earlier records may have been overwritten and file order may not be oldest first.",
     ];
   const chunkCount =
-    headerBlockBytes < FILE_HEADER_BYTES
+    headerBlockBytes < EVTX_FILE_HEADER_BYTES
       ? 0
       : Math.max(
           0,
@@ -494,7 +503,7 @@ export const parseEvtxArchive = (
       "chunk-number-mismatch",
       `The file header states first and last chunk numbers ${firstChunkNumber} and ${lastChunkNumber}, which do not span the declared ${declaredChunkCount} chunk(s).`,
     );
-  if (headerBlockBytes < FILE_HEADER_BYTES) return finish();
+  if (headerBlockBytes < EVTX_FILE_HEADER_BYTES) return finish();
   const headerDiagnostics = state.diagnostics.length;
   if (declaredChunkCount !== usedSlotCount)
     diagnose(
@@ -542,6 +551,14 @@ export const parseEvtxArchive = (
         null,
         "chunk-checksum-mismatch",
         `Chunk at position ${index} stores a header checksum that does not match its bytes.`,
+      );
+    if (inventory.record_data_checksum === "mismatched")
+      diagnose(
+        state,
+        index,
+        null,
+        "record-data-checksum-mismatch",
+        `Chunk at position ${index} stores an event-record data checksum that does not match its declared record region.`,
       );
     chunks.push(inventory);
   }

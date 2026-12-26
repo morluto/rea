@@ -313,10 +313,15 @@ For example, `rea inspect-sqlite-database ./application.sqlite
 --worker-timeout-ms 60000 --json` selects 60 seconds; equivalent MCP input is
 `{"path":"/artifacts/application.sqlite","worker_timeout_ms":60000}`.
 
-SQLite native allocations are separate from the JavaScript heap;
-overall native heap and total resident memory are not capped. Row limits do not
-override these byte and resource limits. Resource-limit failures do not return
-an incomplete schema as successful complete evidence.
+SQLite allocates memory separately from the worker's JavaScript heap. REA
+does not cap the native heap or total resident memory. When SQLite returns
+`SQLITE_NOMEM`, the error includes `diagnostics.sqlite_primary_code` 7 and
+`reported_limits` is null. Check available memory before retrying. Raising
+`worker_timeout_ms` cannot provide more memory. A JavaScript heap failure
+still reports `javascript_heap_bytes`.
+
+Row limits do not override these byte and resource limits. Resource-limit
+failures do not return an incomplete schema as successful complete evidence.
 
 If the combined database and WAL exceed the snapshot budget, the refusal is a
 `resource_constraint` and reports both the effective byte limit and the exact
@@ -334,23 +339,15 @@ unavailable. It does not assume an inaccessible sidecar is absent. Use the
 application's supported consistent offline export or copy workflow to place
 the complete known file set at a shorter path.
 
-`inspect_sqlite_database` is an agent-budget operation. With `detail` omitted,
-the CLI and an MCP session that retains Evidence and offers
-`inspect_analysis_view` return complete Evidence inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-which defaults to 32,768 compact JSON bytes. Larger results include
-`delivery` facts and return a summary when it also fits: database and WAL
+`inspect_sqlite_database` follows the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+for automatic delivery and recovery. Its summary contains database and WAL
 identity, engine, encoding, schema scope and object counts, and the selected
 row window (table, column count, returned rows, order and next offset) without
-cell values. When the summary is withheld, the CLI prints the delivery facts
-and MCP returns `resource_constraint` with its paging call at
-`details.reported_limits.agent_budget.next`. Follow `delivery.next` when
-present to page the complete Evidence through `inspect_analysis_view` kind
-`evidence-json` without reopening the database. Its offsets page the retained
-result, while `row_offset` selects new database rows.
-`--detail complete` / `detail: "complete"` requests the full Evidence inline
-even when it exceeds the agent result budget; the MCP transport limit still
-applies. Other MCP sessions deliver complete Evidence within that limit.
+cell values. Follow `delivery.next` when present to page the complete Evidence
+through `inspect_analysis_view` kind `evidence-json` without reopening the
+database. Its offsets page the retained result, while `row_offset` selects new
+database rows.
 
 The CLI accepts `--detail summary --evidence_output /absolute/path/sqlite.json`
 to retain the complete Evidence in a bundle of your choosing and print the

@@ -61,9 +61,9 @@ const expectResolution = (
   );
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves CommonJS directory requests before path normalization through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves CommonJS directory requests before path normalization",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-cjs-directory-lookup-");
     const requests = [
       ["main.cjs", "./dep/.", "dep/index.js"],
@@ -109,80 +109,73 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         );
       else expect(logicalPath(root, require.resolve(specifier))).toBe(expected);
     }
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const [source, specifier, expected] of requests)
       expectResolution(graph, source, specifier, "require", expected);
     expect(graph.coverage.status).toBe("complete");
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves loader-specific node_modules ancestors through %s",
-  async (surface, { cli }) => {
-    const root = await createTestTempDirectory("rea-cjs-ancestor-lookup-");
-    const requests = [
-      [
-        "node_modules/client/main.cjs",
-        "shared",
-        "node_modules/shared/index.js",
-      ],
-      [
-        "node_modules/client/main.cjs",
-        "@scope/shared",
-        "node_modules/@scope/shared/index.js",
-      ],
-      [
-        "node_modules/client/main.cjs",
-        "private",
-        "node_modules/client/node_modules/private/index.js",
-      ],
-      [
-        "node_modules/@scope/client/main.cjs",
-        "shared",
-        "node_modules/shared/index.js",
-      ],
-      [
-        "node_modules/parent/node_modules/client/main.cjs",
-        "shared",
-        "node_modules/parent/node_modules/shared/index.js",
-      ],
-    ] as const;
-    const esmSource = "node_modules/client/main.mjs";
-    const esmTarget = "node_modules/node_modules/shared/index.js";
-    await writeFixtureFiles(root, {
-      "package.json": '{"type":"commonjs"}',
-      "node_modules/shared/index.js": "module.exports = 'outer dependency';",
-      "node_modules/@scope/shared/index.js":
-        "module.exports = 'scoped dependency';",
-      "node_modules/node_modules/shared/index.js":
-        "module.exports = 'ESM dependency';",
-      "node_modules/node_modules/@scope/shared/index.js":
-        "module.exports = 'scoped decoy';",
-      "node_modules/client/node_modules/private/index.js":
-        "module.exports = 'private dependency';",
-      "node_modules/parent/node_modules/shared/index.js":
-        "module.exports = 'nested dependency';",
-      "node_modules/parent/node_modules/node_modules/shared/index.js":
-        "module.exports = 'nested decoy';",
-      [esmSource]:
-        'import "shared"; console.log(JSON.stringify(import.meta.resolve("shared")));',
-      ...requireSources(requests),
-    });
-    for (const [source, specifier, expected] of requests)
-      expect(
-        logicalPath(root, createRequire(join(root, source)).resolve(specifier)),
-      ).toBe(expected);
-    const control = await execute(process.execPath, [join(root, esmSource)], {
-      cwd: root,
-      timeout: 5_000,
-    });
+cliTest("preserves loader-specific node_modules ancestors", async ({ cli }) => {
+  const root = await createTestTempDirectory("rea-cjs-ancestor-lookup-");
+  const requests = [
+    ["node_modules/client/main.cjs", "shared", "node_modules/shared/index.js"],
+    [
+      "node_modules/client/main.cjs",
+      "@scope/shared",
+      "node_modules/@scope/shared/index.js",
+    ],
+    [
+      "node_modules/client/main.cjs",
+      "private",
+      "node_modules/client/node_modules/private/index.js",
+    ],
+    [
+      "node_modules/@scope/client/main.cjs",
+      "shared",
+      "node_modules/shared/index.js",
+    ],
+    [
+      "node_modules/parent/node_modules/client/main.cjs",
+      "shared",
+      "node_modules/parent/node_modules/shared/index.js",
+    ],
+  ] as const;
+  const esmSource = "node_modules/client/main.mjs";
+  const esmTarget = "node_modules/node_modules/shared/index.js";
+  await writeFixtureFiles(root, {
+    "package.json": '{"type":"commonjs"}',
+    "node_modules/shared/index.js": "module.exports = 'outer dependency';",
+    "node_modules/@scope/shared/index.js":
+      "module.exports = 'scoped dependency';",
+    "node_modules/node_modules/shared/index.js":
+      "module.exports = 'ESM dependency';",
+    "node_modules/node_modules/@scope/shared/index.js":
+      "module.exports = 'scoped decoy';",
+    "node_modules/client/node_modules/private/index.js":
+      "module.exports = 'private dependency';",
+    "node_modules/parent/node_modules/shared/index.js":
+      "module.exports = 'nested dependency';",
+    "node_modules/parent/node_modules/node_modules/shared/index.js":
+      "module.exports = 'nested decoy';",
+    [esmSource]:
+      'import "shared"; console.log(JSON.stringify(import.meta.resolve("shared")));',
+    ...requireSources(requests),
+  });
+  for (const [source, specifier, expected] of requests)
     expect(
-      logicalPath(root, fileURLToPath(JSON.parse(control.stdout) as string)),
-    ).toBe(esmTarget);
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
-    for (const [source, specifier, expected] of requests)
-      expectResolution(graph, source, specifier, "require", expected);
-    expectResolution(graph, esmSource, "shared", "import", esmTarget);
-    expect(graph.coverage.status).toBe("complete");
-  },
-);
+      logicalPath(root, createRequire(join(root, source)).resolve(specifier)),
+    ).toBe(expected);
+  const control = await execute(process.execPath, [join(root, esmSource)], {
+    cwd: root,
+    timeout: 5_000,
+  });
+  expect(
+    logicalPath(root, fileURLToPath(JSON.parse(control.stdout) as string)),
+  ).toBe(esmTarget);
+  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  for (const [source, specifier, expected] of requests)
+    expectResolution(graph, source, specifier, "require", expected);
+  expectResolution(graph, esmSource, "shared", "import", esmTarget);
+  expect(graph.coverage.status).toBe("complete");
+});

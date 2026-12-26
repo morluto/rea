@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect } from "vitest";
 import { z } from "zod";
 
@@ -12,8 +11,8 @@ import { observed } from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { webBundleContainmentSource } from "../../fixtures/webBundleAnalysis.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 cliTest(
   "retains an aggregate web-analysis timeout and analyzes the next CLI request",
   async ({ cli }) => {
@@ -127,25 +126,20 @@ cliTest(
         }),
       },
     );
-    const client = new Client(
+    const client = await connectFixtureClient(
+      server,
       {
         name: "web-bundle-containment-test",
         version: "1",
       },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+      resources,
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    resources.push(client, server, session);
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    resources.push(session);
 
     const interrupted = await client.callTool({
       name: "analyze_web_bundle",
       arguments: {
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         max_heap_mb: 128,
         analysis_timeout_ms: 1,
@@ -212,9 +206,7 @@ cliTest(
     const recovered = await client.callTool({
       name: "analyze_web_bundle",
       arguments: {
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       },
     });

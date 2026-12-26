@@ -2,7 +2,6 @@ import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
 import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
 import {
@@ -23,7 +22,7 @@ import {
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const TOOL = "export_environment_bundle";
 
@@ -37,19 +36,15 @@ const connect = async () => {
       environment: { ...process.env },
     },
   );
-  const client = new Client(
-    { name: "environment-bundle-mcp", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "environment-bundle-mcp",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return { client, session };
 };
 
@@ -292,6 +287,38 @@ it("refuses an existing or parentless output directory and leaves it as it was",
   expect(parseMcpToolError(relative).error).toMatchObject({
     code: "invalid_request",
     details: { issues: [{ path: ["output_directory"] }] },
+  });
+});
+
+it("names the projection budget a bundle refusal can raise", async () => {
+  const { client, session } = await connect();
+  const root = await createTestTempDirectory("rea-bundle-mcp-budget-");
+  const capture = analysisViewCaptureEvidence(
+    environmentManifestCaptureFixture(),
+  );
+  expect(session.recordEvidence(capture).ok).toBe(true);
+  const plan = (max_projection_bytes: number) =>
+    client.callTool({
+      name: TOOL,
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: capture.evidence_id },
+        output_directory: join(root, "env"),
+        dry_run: true,
+        max_projection_bytes,
+      },
+    });
+  expect(parseMcpToolError(await plan(4096)).error).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: {
+        control_kind: "parameter",
+        parameter: "max_projection_bytes",
+        effective_value: 4096,
+      },
+    },
+  });
+  expect((await plan(100_663_296)).structuredContent).toMatchObject({
+    status: "planned",
   });
 });
 

@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import pino from "pino";
 import { expect, it } from "vitest";
 
-import { createManagedBinarySession } from "../../../src/composition/binary.js";
+import { createManagedBinarySession } from "../../../src/composition/managedSession.js";
 import { MCP_SHUTDOWN_FAILED } from "../../../src/main/messages.js";
 import { createShutdown } from "../../../src/main/shutdown.js";
 import {

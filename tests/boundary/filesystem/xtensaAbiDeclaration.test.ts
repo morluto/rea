@@ -167,11 +167,14 @@ describe("Xtensa ELF target resolution", () => {
     expect(ghidraXtensaUnsupportedReason(target)).toBeNull();
     expect(isGhidraXtensaCall0Target(target)).toBe(true);
     expect(ghidraXtensaProfileParameters(target)).toEqual({
+      xtensa_hardware_loops: "loop-back-v1",
       xtensa_calling_convention: "call0-prototype-v1",
     });
     const windowed = await resolveFixture(xtensaElf());
     expect(isGhidraXtensaCall0Target(windowed)).toBe(false);
-    expect(ghidraXtensaProfileParameters(windowed)).toEqual({});
+    expect(ghidraXtensaProfileParameters(windowed)).toEqual({
+      xtensa_hardware_loops: "loop-back-v1",
+    });
   });
 
   it("reads big-endian note words and keeps the header-selected admission", async () => {

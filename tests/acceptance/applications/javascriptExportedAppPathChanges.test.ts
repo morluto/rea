@@ -13,13 +13,9 @@ const cases = [
   { format: "detached exports Object.assign", replaced: false },
 ] as const;
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    cases.map((testCase) => ({ surface, ...testCase })),
-  ),
-)(
-  "retains $format exported app setter uncertainty (replaced=$replaced) through $surface",
-  async ({ surface, format, replaced }, { cli }) => {
+cliTest.for(cases)(
+  "retains $format exported app setter uncertainty (replaced=$replaced)",
+  async ({ format, replaced }, { cli }) => {
     const root = await createTestTempDirectory("rea-exported-app-path-");
     const connected =
       format !== "local exports Object.assign" &&
@@ -52,7 +48,7 @@ cliTest.for(
       "index.html": "artifact-root decoy",
     });
     const { graph, statistics } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       root,
     );

@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { adbDouble } from "../support/adb/adbProcessDouble.js";
 
@@ -7,7 +6,7 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
 vi.mock("../../src/adb/AdbProcess.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/adb/AdbProcess.js")>()),
@@ -57,15 +56,11 @@ it.each(["start_adb_app", "start_adb_activity"] as const)(
       { adbDeviceAnalysis: new AdbProvider({ environment: {} }) },
     );
     onTestFinished(() => server.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client(
-      { name: "adb-start-boundary", version: "0.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "adb-start-boundary",
+      version: "0.0.0",
+    });
     onTestFinished(() => client.close());
-    await client.connect(clientTransport);
     const input =
       operation === "start_adb_app"
         ? { serial: "emulator-5554", package: "com.example" }

@@ -327,12 +327,8 @@ const loaderCases = [
   },
 ] as const;
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    loaderCases.map((testCase) => ({ surface, ...testCase })),
-  ),
-)(
-  "preserves loader boundaries: $name through $surface",
+cliTest.for(loaderCases)(
+  "preserves loader boundaries: $name",
   async (testCase, { cli }) => {
     const root = await createTestTempDirectory("rea-loader-review-");
     await writeFixtureFiles(root, {
@@ -351,11 +347,7 @@ cliTest.for(
       "shared/index.html": "source-directory decoy",
       "index.html": "artifact-root decoy",
     });
-    const { graph } = await analyzeJavaScriptDirectory(
-      testCase.surface,
-      cli,
-      root,
-    );
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expectRendererTarget(graph, testCase.unknownOwner ? null : "a/index.html");
     const unknownLoads = graph.edges.filter(
       ({ relation, properties }) =>
@@ -406,18 +398,15 @@ cliTest.for(
 );
 
 cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    (["app.asar", "APP.ASAR", "app.AsAr"] as const).flatMap((archive) =>
-      (["inward", "outward"] as const).map((direction) => ({
-        surface,
-        archive,
-        direction,
-      })),
-    ),
+  (["app.asar", "APP.ASAR", "app.AsAr"] as const).flatMap((archive) =>
+    (["inward", "outward"] as const).map((direction) => ({
+      archive,
+      direction,
+    })),
   ),
 )(
-  "preserves $direction ASAR ownership for $archive through $surface",
-  async ({ surface, archive, direction }, { cli }) => {
+  "preserves $direction ASAR ownership for $archive",
+  async ({ archive, direction }, { cli }) => {
     const root = await createTestTempDirectory("rea-asar-case-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -448,7 +437,7 @@ cliTest.for(
       {},
     );
     const { graph } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       application,
     );

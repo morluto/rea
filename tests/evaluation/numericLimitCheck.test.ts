@@ -16,6 +16,12 @@ it.each([
   String.raw`Number(process.env.REA_SAMPLE_M\u0041X_BYTES)`,
   String.raw`Number(process.env["\x52EA_SAMPLE_MAX_BYTES"])`,
   String.raw`Number(process.env["\u0052EA_SAMPLE_MAX_BYTES"])`,
+  String.raw`Number(settings["R\EA_SAMPLE_MAX_BYTES"])`,
+  String.raw`Number(settings["R\x45A_SAMPLE_MAX_BYTES"])`,
+  String.raw`Number(settings["R\105A_SAMPLE_MAX_BYTES"])`,
+  String.raw`Number(settings["R\
+EA_SAMPLE_MAX_BYTES"])`,
+  String.raw`Number(settings.R\u0045A_SAMPLE_MAX_BYTES)`,
 ])("retains the numeric setting in %s", (source) => {
   const discovered = discoverSourceLimits("src/example.ts", source);
   expect([...discovered.keys()]).toEqual(["REA_SAMPLE_MAX_BYTES"]);

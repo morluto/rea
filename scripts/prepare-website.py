@@ -124,11 +124,19 @@ def breadcrumb_list(source, url):
     from bs4 import BeautifulSoup, Comment
 
     def inactive(node):
-        return (
+        if (
             node.name in ("template", "script", "style")
             or node.has_attr("hidden")
             or (node.get("aria-hidden") or "").lower() == "true"
-        )
+        ):
+            return True
+        for parent in node.parents:
+            if parent.name != "details" or parent.has_attr("open"):
+                continue
+            summary = parent.find("summary", recursive=False)
+            if summary is None or (node is not summary and summary not in node.parents):
+                return True
+        return False
 
     document = BeautifulSoup(source, "html5lib")
     trail = next(

@@ -112,21 +112,22 @@ const addressesWorkRam = (start: number, end: number): boolean =>
     end: WORK_RAM_MIRROR_END,
   }) && busAddress(end) - busAddress(start) + 1 <= WORK_RAM_BYTES;
 
-const addressesRom = (
-  address: number,
-  romStart: number,
-  romEnd: number,
-): boolean =>
-  busRangeWithin(address, address, {
-    start: busAddress(romStart),
-    end: busAddress(romEnd),
-  });
+export const megaDriveRomWindow = (start: number, end: number) => {
+  const rom = busRange(start, end);
+  const declaredBytes =
+    rom.bus_end >= rom.bus_start ? rom.bus_end - rom.bus_start + 1 : null;
+  return {
+    rom,
+    declaredBytes,
+    checksumEnd: declaredBytes === null ? rom.bus_end : declaredBytes - 1,
+  };
+};
 
 const EXTERNAL_RAM_TYPES: Readonly<
   Record<
     number,
     {
-      readonly access: "word" | "byte-even" | "byte-odd";
+      readonly access: "word" | "byte-even" | "byte-odd" | null;
       readonly battery: boolean;
     }
   >
@@ -135,6 +136,7 @@ const EXTERNAL_RAM_TYPES: Readonly<
   0xb0: { access: "byte-even", battery: false },
   0xb8: { access: "byte-odd", battery: false },
   0xe0: { access: "word", battery: true },
+  0xe8: { access: null, battery: true },
   0xf0: { access: "byte-even", battery: true },
   0xf8: { access: "byte-odd", battery: true },
 };
@@ -331,12 +333,12 @@ export interface MegaDriveWordSum {
 
 export const megaDriveWordSum = (
   image: Uint8Array,
-  romEnd: number,
+  imageEnd: number,
 ): MegaDriveWordSum => {
-  if (!Number.isInteger(romEnd) || romEnd < CHECKSUM_START)
+  if (!Number.isInteger(imageEnd) || imageEnd < CHECKSUM_START)
     return { computed: 0, summedBytes: 0, empty: true, bounded: false };
   const lastAvailable = image.length - 1;
-  const last = romEnd < lastAvailable ? romEnd : lastAvailable;
+  const last = imageEnd < lastAvailable ? imageEnd : lastAvailable;
   let computed = 0;
   let summedBytes = 0;
   for (let offset = CHECKSUM_START; offset + 1 <= last; offset += 2) {
@@ -349,7 +351,7 @@ export const megaDriveWordSum = (
     computed,
     summedBytes,
     empty: false,
-    bounded: romEnd > lastAvailable,
+    bounded: imageEnd > lastAvailable,
   };
 };
 
@@ -432,7 +434,24 @@ const deinterleaveSmd = (file: Uint8Array): Uint8Array | undefined => {
 interface SmdFacts {
   readonly blocks: number;
   readonly splitFlag: number;
+  readonly reservedNonzero: {
+    readonly count: number;
+    readonly firstOffset: number;
+  } | null;
 }
+
+const SMD_KNOWN_HEADER_BYTES = new Set([0, 1, 2, 8, 9, 10]);
+
+const smdReservedNonzero = (file: Uint8Array): SmdFacts["reservedNonzero"] => {
+  let count = 0;
+  let firstOffset = -1;
+  for (let offset = 0; offset < MEGA_DRIVE_SMD_HEADER_BYTES; offset += 1) {
+    if (SMD_KNOWN_HEADER_BYTES.has(offset) || file[offset] === 0) continue;
+    count += 1;
+    if (firstOffset === -1) firstOffset = offset;
+  }
+  return count === 0 ? null : { count, firstOffset };
+};
 
 const parseMegaDriveImage = (
   image: Uint8Array,
@@ -521,28 +540,28 @@ const parseMegaDriveImage = (
   const romEnd = readUint32At(image, ROM_END_OFFSET, false);
   const ramStart = readUint32At(image, RAM_START_OFFSET, false);
   const ramEnd = readUint32At(image, RAM_END_OFFSET, false);
-  const romBusStart = busAddress(romStart);
-  const romBusEnd = busAddress(romEnd);
-  const romOrdered = busOrdered(romStart, romEnd);
-  if (!romOrdered)
+  const { rom, declaredBytes, checksumEnd } = megaDriveRomWindow(
+    romStart,
+    romEnd,
+  );
+  if (declaredBytes === null)
     note(
       `Declared ROM end 0x${romEnd.toString(16)} is before ROM start 0x${romStart.toString(16)}.`,
     );
   else {
-    const declared = BigInt(romBusEnd) - BigInt(romBusStart) + 1n;
-    const imageBytes = BigInt(image.length);
-    if (declared > imageBytes)
+    const imageBytes = image.length;
+    if (declaredBytes > imageBytes)
       note(
-        `Declared ROM range 0x${romStart.toString(16)}-0x${romEnd.toString(16)} is ${declared.toString()} bytes, longer than the ${imageBytes.toString()}-byte image.`,
+        `Declared ROM range 0x${romStart.toString(16)}-0x${romEnd.toString(16)} is ${declaredBytes.toString()} bytes, longer than the ${imageBytes.toString()}-byte image.`,
       );
-    else if (declared < imageBytes)
+    else if (declaredBytes < imageBytes)
       note(
-        `The image is ${imageBytes.toString()} bytes and the declared ROM range covers ${declared.toString()} bytes; bytes after that range stay in program.bin.`,
+        `The image is ${imageBytes.toString()} bytes and the declared ROM range covers ${declaredBytes.toString()} bytes; bytes after that range stay in program.bin.`,
       );
   }
-  if (romBusStart !== 0)
+  if (rom.bus_start !== 0)
     note(
-      `Declared ROM start is 0x${romStart.toString(16)}; file offset 0 is mapped at that address, and the checksum still sums image offset 0x200.`,
+      `Declared ROM start is 0x${romStart.toString(16)}, where image offset 0 is mapped. The checksum window starts at image offset 0x200.`,
     );
   if (!busOrdered(ramStart, ramEnd))
     note(
@@ -577,14 +596,14 @@ const parseMegaDriveImage = (
       `External RAM end 0x${externalEnd.toString(16)} is before its start 0x${externalStart.toString(16)}.`,
     );
 
-  const summed = megaDriveWordSum(image, romBusEnd);
+  const summed = megaDriveWordSum(image, checksumEnd);
   if (summed.empty)
     note(
-      `Declared ROM end 0x${romEnd.toString(16)} is below 0x200, so the checksum window is empty and the computed sum is 0.`,
+      `The ROM checksum window ends at image offset 0x${checksumEnd.toString(16)}, below 0x200, so the computed sum is 0.`,
     );
   else if (summed.bounded)
     note(
-      `Declared ROM end 0x${romEnd.toString(16)} is past the image; the checksum sums the ${String(summed.summedBytes)} bytes present from 0x200.`,
+      `The ROM checksum window ends at image offset 0x${checksumEnd.toString(16)}, past the image. The checksum sums the ${String(summed.summedBytes)} bytes present from 0x200.`,
     );
   const declaredChecksum = readUint16At(image, CHECKSUM_OFFSET, false);
   if (declaredChecksum !== summed.computed)
@@ -603,13 +622,21 @@ const parseMegaDriveImage = (
     note(
       `Reset PC 0x${resetPc.toString(16)} is odd; a 68000 fetches instructions from even addresses.`,
     );
-  if (romOrdered && !addressesRom(resetPc, romStart, romEnd))
+  const resetPcBus = busAddress(resetPc);
+  if (
+    declaredBytes !== null &&
+    (resetPcBus < rom.bus_start || resetPcBus > rom.bus_end)
+  )
     note(
       `Reset PC 0x${resetPc.toString(16)} lies outside the declared ROM range 0x${romStart.toString(16)}-0x${romEnd.toString(16)}.`,
     );
   if (smd !== undefined && (smd.splitFlag & SMD_SPLIT_FOLLOWS) !== 0)
     note(
       `SMD copier header byte 2 is 0x${smd.splitFlag.toString(16)}, so more split parts follow; the file is still read as one image.`,
+    );
+  if (smd?.reservedNonzero != null)
+    note(
+      `${String(smd.reservedNonzero.count)} nonzero byte(s) in the reserved bytes of the SMD copier header, the first at file offset ${String(smd.reservedNonzero.firstOffset)}, were not exposed as entries.`,
     );
 
   const metadata = {
@@ -633,7 +660,7 @@ const parseMegaDriveImage = (
     memo,
     initial_ssp: initialSsp,
     reset_pc: resetPc,
-    reset_pc_bus: busAddress(resetPc),
+    reset_pc_bus: resetPcBus,
     vectors,
     checksum: {
       declared: declaredChecksum,
@@ -641,7 +668,7 @@ const parseMegaDriveImage = (
       matches: declaredChecksum === summed.computed,
       summed_bytes: summed.summedBytes,
     },
-    rom: busRange(romStart, romEnd),
+    rom,
     ram: busRange(ramStart, ramEnd),
     external_ram: {
       present: externalPresent,
@@ -713,6 +740,7 @@ export const decodeMegaDriveRom = (
   return parseMegaDriveImage(image, "smd", {
     blocks: image.length / MEGA_DRIVE_SMD_BLOCK_BYTES,
     splitFlag: bytes[2] ?? 0,
+    reservedNonzero: smdReservedNonzero(bytes),
   });
 };
 

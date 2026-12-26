@@ -8,6 +8,7 @@ import { createCommandCli } from "../../support/cli/commandCli.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
+import { decode as decodeToon } from "@toon-format/toon";
 import { estimateTokenCount } from "tokenx";
 import { expect, it } from "vitest";
 import { parseAllDocuments } from "yaml";
@@ -78,6 +79,21 @@ const runFilteredCli = (
   );
 
 it.each([
+  [9007199254740993n, "9007199254740993"],
+  [-9007199254740993n, "-9007199254740993"],
+  [9007199254740991n, Number.MAX_SAFE_INTEGER],
+] as const)(
+  "preserves TOON integer %s when selecting a single field",
+  async (count, expected) => {
+    const result = { count };
+    const complete = await runFilteredCli(result, "toon");
+    const selected = await runFilteredCli(result, "toon", "count");
+    expect(decodeToon(complete)).toEqual({ count: expected });
+    expect(decodeToon(selected)).toBe(expected);
+  },
+);
+
+it.each([
   "report\n",
   "report\n\n",
   "\n",
@@ -115,6 +131,24 @@ it.each([" \n", "  \n \n", " \t\n", " \n\t\n"])(
     expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
   },
 );
+
+it("round-trips YAML rows that share the same coverage object", async () => {
+  const coverage = Object.freeze({ complete: true });
+  const rows = Array.from({ length: 128 }, (_, id) => ({ id, coverage }));
+  const result = await runFilteredCli({ rows }, "yaml");
+  const documents = parseAllDocuments(result);
+  expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+  expect(documents.map((doc) => doc.toJSON())).toEqual([{ rows }]);
+});
+
+it("preserves line breaks around long indented YAML fields", async () => {
+  const text = `  ${"line ".repeat(20)}end\n  \nnext`;
+  const value = { rows: [{ text }, { text: `\n${text}\n` }] };
+  const result = await runFilteredCli(value, "yaml", "rows[].text");
+  const documents = parseAllDocuments(result);
+  expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+  expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
+});
 
 it("preserves a leading byte order mark in the first YAML key", async () => {
   const value = { "\ufeffname": "file", name: "other" };
@@ -203,6 +237,11 @@ it.each([
   ["rows[1,].name", ["second", "third"]],
   ["rows[-1,].name", ["third"]],
   ["rows[,2].name", ["first", "second"]],
+  ["rows[0,1.99999999999999999].name", ["first"]],
+  ["rows[1.99999999999999999,].name", ["second", "third"]],
+  ["rows[-1.99999999999999999,].name", ["third"]],
+  ["rows[ -.99999999999999999 , 1. ].name", ["first"]],
+  ["rows[.9,-.9].name", []],
   ["rows[-9,2].name", ["first", "second"]],
   ["rows[2,1].name", []],
   ["rows[].name", ["first", "second", "third"]],
@@ -311,6 +350,83 @@ it.each(["csv", "tsv"] as const)(
     ]);
   },
 );
+
+it.each(["csv", "tsv"] as const)(
+  "preserves the continuation and final page of a %s guidance export",
+  async (format) => {
+    for (const page of [
+      { offset: 0, has_more: true, next_cursor: "next-page" },
+      { offset: 1, has_more: false },
+    ]) {
+      const pagination = { limit: 1, total_matches: 2, ...page };
+      const output = await runFilteredCli(
+        {
+          matches: [{ heading: "Overview", next_cursor: "row" }],
+          ...pagination,
+        },
+        format,
+        "matches",
+        ["heading"],
+      );
+      const [metadataLine, ...rows] = output.trimEnd().split(/\r?\n/u);
+      expect(
+        JSON.parse(metadataLine!.slice("# rea-delimited-v1 ".length))
+          .pagination,
+      ).toEqual(pagination);
+      expect(rows).toEqual(["heading", "Overview"]);
+    }
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
+  "keeps the rest of source coverage when exporting its issues as %s",
+  async (format) => {
+    const source = freezeRecursively({
+      normalized_result: {
+        source_coverage: {
+          status: "partial",
+          issues: [{ code: "missing-body", detail: "not selected" }],
+        },
+      },
+    });
+    const output = await runFilteredCli(
+      source,
+      format,
+      "normalized_result.source_coverage.issues",
+      ["code"],
+    );
+    const [metadata, ...rows] = output.trimEnd().split(/\r?\n/u);
+    expect(
+      JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)),
+    ).toMatchObject({
+      selected_path: ["normalized_result", "source_coverage", "issues"],
+      source_coverage: { status: "partial", issues: null },
+    });
+    expect(output).not.toContain("not selected");
+    expect(rows).toEqual(["code", "missing-body"]);
+  },
+);
+
+it("does not substitute an outer field for a selected metadata collection", async () => {
+  const output = await runFilteredCli(
+    {
+      unknowns: [{ kind: "outer" }],
+      limitations: ["Partial capture"],
+      page: { unknowns: [{ kind: "inner", statement: "not selected" }] },
+    },
+    "csv",
+    "page.unknowns",
+    ["kind"],
+  );
+  const [metadata, ...rows] = output.trimEnd().split("\r\n");
+  expect(
+    JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)),
+  ).toMatchObject({
+    unknowns: null,
+    limitations: ["Partial capture"],
+  });
+  expect(rows).toEqual(["kind", "inner"]);
+});
 
 it("retains owning-view metadata when rows are selected through a nested page", async () => {
   const value = {
@@ -558,6 +674,29 @@ it("finishes JSONL after a bounded large record before a missing selection", asy
     null,
   ]);
   expect(output.failed).toBe(false);
+});
+
+it("keeps single fields wrapped inside slices even when the root would unwrap them", async () => {
+  const rows = freezeRecursively([
+    { ["__proto__"]: 0, extra: true },
+    { ["__proto__"]: null },
+    {},
+    { ["__proto__"]: { id: 1 } },
+  ]);
+  const root = await runFilteredCli(rows, "json", "__proto__");
+  const sliced = await runFilteredCli(rows, "json", "[0,].__proto__");
+  expect(JSON.parse(root)).toEqual([
+    0,
+    null,
+    null,
+    { ["__proto__"]: { id: 1 } },
+  ]);
+  expect(JSON.parse(sliced)).toEqual([
+    { ["__proto__"]: 0 },
+    { ["__proto__"]: null },
+    {},
+    { ["__proto__"]: { id: 1 } },
+  ]);
 });
 
 it("does not invent selected JSON members from the object prototype", async () => {
@@ -882,6 +1021,31 @@ it.each(["[0,1][0,1].left,right", "right,[0,1][0,1].left"])(
     expect(JSON.parse(await runFilteredCli(value, "json", filter))).toEqual([
       [{ left: 1, right: 2 }, { right: 4 }],
       [[{ right: 6 }]],
+    ]);
+  },
+);
+
+it.each(["id,[1,4].name", "[1,4].name,id"])(
+  "keeps gaps and nested runs when merging implicit fields for %s",
+  async (filter) => {
+    const rows = freezeRecursively([
+      { id: 1 },
+      { id: 2, name: "two" },
+      { name: "three" },
+      { id: 4, name: "four" },
+      { id: 5 },
+      { name: "skip" },
+      [{ id: 6 }, { id: 7 }, {}, { id: 8 }],
+      { id: 9 },
+    ]);
+    expect(JSON.parse(await runFilteredCli(rows, "json", filter))).toEqual([
+      { id: 1 },
+      { id: 2, name: "two" },
+      { name: "three" },
+      { id: 4, name: "four" },
+      { id: 5 },
+      [{ id: 6 }, { id: 7 }, { id: 8 }],
+      { id: 9 },
     ]);
   },
 );

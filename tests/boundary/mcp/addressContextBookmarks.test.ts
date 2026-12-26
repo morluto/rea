@@ -1,7 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -14,7 +15,7 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it.each([
   ["resolved padded", true, "0x00401000", "0x401000", "available"],
@@ -59,36 +60,29 @@ it.each([
       },
       close: async () => ok(null),
     }));
-    const server = createServer({ kind: "session", session });
-    const client = new Client(
-      { name: "bookmark-verifier", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const server = closedAfterTest(createServer({ kind: "session", session }));
+    const client = closedAfterTest(
+      await linkFixtureClient(server, {
+        name: "bookmark-verifier",
+        version: "1",
+      }),
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const opened = await client.callTool({
-        name: "open_binary",
-        arguments: { path: target, format: "dos-com" },
-      });
-      expect(opened.isError).not.toBe(true);
-      const response = await client.callTool({
-        name: "inspect_address_context",
-        arguments: { address, document: "fixture" },
-      });
-      expect(response.isError).not.toBe(true);
-      const body = response.structuredContent as {
-        result: { bookmarks: { state: string; value?: unknown } };
-      };
-      expect(body.result.bookmarks.state).toBe(state);
-      if (state === "available")
-        expect(body.result.bookmarks.value).toEqual([bookmark]);
-    } finally {
-      await client.close();
-      await server.close();
-    }
+    const opened = await client.callTool({
+      name: "open_binary",
+      arguments: { path: target, format: "dos-com" },
+    });
+    expect(opened.isError).not.toBe(true);
+    const response = await client.callTool({
+      name: "inspect_address_context",
+      arguments: { address, document: "fixture" },
+    });
+    expect(response.isError).not.toBe(true);
+    const body = response.structuredContent as {
+      result: { bookmarks: { state: string; value?: unknown } };
+    };
+    expect(body.result.bookmarks.state).toBe(state);
+    if (state === "available")
+      expect(body.result.bookmarks.value).toEqual([bookmark]);
   },
 );
 
@@ -121,41 +115,34 @@ it.each([false, true])(
       },
       close: async () => ok(null),
     }));
-    const server = createServer({ kind: "session", session });
-    const client = new Client(
-      { name: "context-cleanup", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const server = closedAfterTest(createServer({ kind: "session", session }));
+    const client = closedAfterTest(
+      await linkFixtureClient(server, {
+        name: "context-cleanup",
+        version: "1",
+      }),
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      expect(
-        (
-          await client.callTool({
-            name: "open_binary",
-            arguments: { path: target, format: "dos-com" },
-          })
-        ).isError,
-      ).not.toBe(true);
-      const response = await client.callTool({
-        name: "inspect_address_context",
-        arguments: { address: "0x401001", document: "fixture" },
-      });
-      expect(response.isError).toBe(true);
-      expect(parseMcpToolError(response)).toMatchObject({
-        error: {
-          code: "cleanup_incomplete",
-          details: {
-            cleanup: "incomplete",
-            resources: expect.arrayContaining(["comment", "inline_comment"]),
-          },
+    expect(
+      (
+        await client.callTool({
+          name: "open_binary",
+          arguments: { path: target, format: "dos-com" },
+        })
+      ).isError,
+    ).not.toBe(true);
+    const response = await client.callTool({
+      name: "inspect_address_context",
+      arguments: { address: "0x401001", document: "fixture" },
+    });
+    expect(response.isError).toBe(true);
+    expect(parseMcpToolError(response)).toMatchObject({
+      error: {
+        code: "cleanup_incomplete",
+        details: {
+          cleanup: "incomplete",
+          resources: expect.arrayContaining(["comment", "inline_comment"]),
         },
-      });
-    } finally {
-      await client.close();
-      await server.close();
-    }
+      },
+    });
   },
 );

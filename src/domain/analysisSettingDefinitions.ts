@@ -195,6 +195,7 @@ const hopperAndGhidraBridgeOperations = [
   "inspect_native_load_image",
   "search_bytes",
   "search_instructions",
+  "derive_byte_signature",
   "annotate_native_function",
   "define_native_data_types",
   "inspect_native_data_type",
@@ -228,6 +229,7 @@ export const ANALYSIS_SETTINGS = {
       "rea-playwright-trace",
       "web-network-capture",
       "jadx",
+      "rea-jvm-debug-metadata",
     ],
     operations: [
       "inspect_artifact",
@@ -238,6 +240,7 @@ export const ANALYSIS_SETTINGS = {
       "inspect_playwright_trace",
       "inspect_web_network_capture",
       "inspect_android_jni_bindings",
+      "inspect_jvm_debug_metadata",
     ],
   },
   "asar.max_listing_bytes": {
