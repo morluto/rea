@@ -75,7 +75,11 @@ it.each(cases)(
     const cancellation = new ProcessOwnershipInspectionCancelled(reason);
     const failure = batch
       ? new ProcessOwnershipIdentityBatchFailure(
-          [{ pid: 42, requestIndex: 0, cause: cancellation }],
+          [42, 43].map((pid, requestIndex) => ({
+            pid,
+            requestIndex,
+            cause: cancellation,
+          })),
           new Map([
             [
               41,
@@ -95,7 +99,7 @@ it.each(cases)(
     if (batch)
       expect(primary.diagnostics).toMatchObject({
         retained_observation_count: 1,
-        rejected_request_count: 1,
+        rejected_request_count: 2,
       });
     if (stage === "baseline")
       expect(observed.partialObservation).toMatchObject({
