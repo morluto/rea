@@ -16,19 +16,26 @@ export const createProducer = () =>
     kill: () => false,
   });
 
+export const supervise = (
+  ...args: ConstructorParameters<typeof ProviderProcessSupervisor>
+): ProviderProcessSupervisor => {
+  const supervisor = new ProviderProcessSupervisor(...args);
+  onTestFinished(() => {
+    supervisor.dispose();
+    const { stdin, stdout, stderr } = supervisor.launch.process;
+    for (const stream of [stdin, stdout, stderr]) stream?.destroy();
+  });
+  return supervisor;
+};
+
 export const supervisedOutput = (
   options: ProviderProcessSupervisorOptions &
     ProviderProcessOutputTokenOptions = {},
 ) => {
   const producer = createProducer();
-  const supervisor = new ProviderProcessSupervisor(
+  const supervisor = supervise(
     { process: producer, ownsProcessLifetime: false },
     options,
   );
-  onTestFinished(() => {
-    supervisor.dispose();
-    producer.stdout.destroy();
-    producer.stderr.destroy();
-  });
   return { producer, supervisor };
 };

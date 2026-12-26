@@ -1,6 +1,14 @@
 import type { Client, Transport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
+import type { VerifierFixture } from "./verifier-fixture.mjs";
+
+export function registerVerifierMcpCleanup(
+  fixture: VerifierFixture,
+  client: Pick<Client, "close">,
+  transport: Pick<Transport, "close">,
+): readonly (() => Promise<unknown>)[];
+
 export class VerifierStdioTransport extends StdioClientTransport {}
 
 type VerifierConnection = {
@@ -22,6 +30,20 @@ export function withLoggedVerifierMcpClient(
   options: {
     readonly entrypoint: string;
     readonly cwd: string;
+    readonly env: Readonly<NodeJS.ProcessEnv>;
+    readonly name: string;
+  },
+  useClient: (client: Client) => void | Promise<void>,
+): Promise<void>;
+
+export function withFixtureMcpClient(
+  options: {
+    readonly fixture: Pick<
+      import("./verifier-fixture.mjs").VerifierFixture,
+      "closeEarly"
+    >;
+    readonly command: string;
+    readonly args: readonly string[];
     readonly env: Readonly<NodeJS.ProcessEnv>;
     readonly name: string;
   },

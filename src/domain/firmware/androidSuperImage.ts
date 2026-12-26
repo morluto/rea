@@ -5,6 +5,7 @@ import {
   type AndroidSuperImageReaderLimits,
 } from "../artifactReaderLimits.js";
 import { readUint32At } from "../binaryContainer.js";
+import { NonzeroByteCounts } from "../nonzeroByteCounts.js";
 import type { AndroidSuperImageMetadata } from "../formatMetadata/androidSuperImageMetadata.js";
 import {
   ANDROID_SUPER_FORMAT,
@@ -74,6 +75,7 @@ export const hasAndroidSuperGeometry = (
 
 const LEGACY_HEADER_BYTES = 128;
 const EXPANDED_HEADER_BYTES = 256;
+const HEADER_RESERVED_OFFSET = LEGACY_HEADER_BYTES + 4;
 const SHA256_BYTES = 32;
 
 type ReadRange = (offset: number, length: number) => Promise<Buffer>;
@@ -147,6 +149,18 @@ const checkRange = (
         },
       },
     );
+};
+
+const nonzeroBytes = (
+  bytes: Buffer,
+  offset: number,
+  region: string,
+): string | undefined => {
+  const counts = new NonzeroByteCounts();
+  counts.observe(bytes, offset);
+  const { firstNonzero: first, nonzeroBytes: count } = counts;
+  if (first === undefined) return undefined;
+  return `${String(count)} nonzero byte(s) in the Android super ${region}, the first at offset ${String(first)}, were not interpreted.`;
 };
 
 const readGeometry = async (
@@ -290,8 +304,17 @@ const readCopy = async (
     group_count: descriptors.groups.count,
     block_device_count: descriptors.block_devices.count,
   };
+  const reserved =
+    minor === 2
+      ? nonzeroBytes(
+          header.subarray(HEADER_RESERVED_OFFSET),
+          offset + HEADER_RESERVED_OFFSET,
+          "metadata header reserved bytes",
+        )
+      : undefined;
   return {
     copy,
+    reserved,
     ...readSuperPartitions(
       bytes,
       tablesOffset,
@@ -418,17 +441,6 @@ const unexaminedDeviceTail = (
   );
 };
 
-const nonzeroBytes = (
-  bytes: Buffer,
-  offset: number,
-  region: string,
-): string | undefined => {
-  const first = bytes.findIndex((byte) => byte !== 0);
-  if (first === -1) return undefined;
-  const count = bytes.filter((byte) => byte !== 0).length;
-  return `${String(count)} nonzero byte(s) in the Android super ${region}, the first at offset ${String(offset + first)}, were not interpreted.`;
-};
-
 interface Inventory {
   readonly metadata: AndroidSuperImageMetadata;
   readonly partitions: readonly SuperPartition[];
@@ -495,14 +507,21 @@ export const readAndroidSuperImage = async (
     let templateEnd: number | undefined;
     let recordLimit: ParseFailureError | undefined;
     const partitions: SuperPartition[] = [];
+    const selectCopy = (selected: Awaited<ReturnType<typeof readAt>>) => {
+      copies.push(selected.copy);
+      partitions.push(...selected.partitions);
+      if (selected.reserved !== undefined) {
+        coverage = "unknown";
+        limitations.push(selected.reserved);
+      }
+    };
     if (template) {
       const parsed = await readAt({
         slot: null,
         copy: "template",
         metadata_offset: GEOMETRY_BLOCK,
       });
-      copies.push(parsed.copy);
-      partitions.push(...parsed.partitions);
+      selectCopy(parsed);
       templateEnd =
         parsed.copy.metadata_offset +
         parsed.copy.header_size +
@@ -556,8 +575,7 @@ export const readAndroidSuperImage = async (
             `Used backup Android super slot ${String(slot)} metadata after ${result.primaryFailure.detail}.`,
           );
         }
-        copies.push(result.value.copy);
-        partitions.push(...result.value.partitions);
+        selectCopy(result.value);
         superDeviceSizes.push(result.value.superDeviceBytes);
       }
       const firstFailure = failedCopies[0];

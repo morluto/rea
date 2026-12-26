@@ -1,4 +1,5 @@
 import { BinaryReader } from "../binaryContainer.js";
+import { NonzeroByteCounts } from "../nonzeroByteCounts.js";
 import {
   filesystemFeatureNames,
   filesystemNodeType,
@@ -76,6 +77,10 @@ export interface ErofsSuperblock {
   readonly features: ReadonlySet<string>;
   readonly uuid: string;
   readonly volumeName: string | null;
+  readonly reservedBytes: {
+    readonly count: number;
+    readonly firstOffset: number;
+  } | null;
 }
 
 export const erofsFields = (bytes: Buffer): BinaryReader =>
@@ -186,6 +191,16 @@ export const readErofsSuperblock = async (
       : 0;
   const wide = (at: number, field: string) =>
     safeNumber(bytes.word(at, 64), SUPERBLOCK_OFFSET + at, field);
+  const reserved = new NonzeroByteCounts();
+  for (const [start, end] of [
+    [104, 105],
+    [106, 108],
+    [120, SUPERBLOCK_BYTES],
+  ] as const)
+    reserved.observe(
+      bytes.bytes.subarray(start, end),
+      SUPERBLOCK_OFFSET + start,
+    );
   return {
     blockBits,
     blockSize,
@@ -206,6 +221,10 @@ export const readErofsSuperblock = async (
     features,
     uuid: filesystemUuid(bytes.bytes.subarray(48, 64)),
     volumeName: paddedFilesystemText(bytes.bytes.subarray(64, 80)),
+    reservedBytes:
+      reserved.firstNonzero === undefined
+        ? null
+        : { count: reserved.nonzeroBytes, firstOffset: reserved.firstNonzero },
   };
 };
 

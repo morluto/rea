@@ -39,13 +39,21 @@ const serveEnvironment = async (
 };
 const definitions = environmentToolDefinitions(source, source.manifest.name);
 
-const route = (method: string, path: string) => {
-  const found = environmentRoutes(
-    environmentCard("grafana-example", definitions),
-  ).find((entry) => entry.method === method && entry.path === path);
-  if (found === undefined) throw new Error(`No route ${method} ${path}`);
-  return found;
-};
+const rpc = environmentRoutes(
+  environmentCard("grafana-example", definitions),
+).find(
+  (entry) => entry.method === "POST" && entry.path === ENVIRONMENT_RPC_PATH,
+);
+if (!rpc) throw new Error("Missing environment RPC route");
+
+const post = (body: unknown, json = false) =>
+  rpc.handle(
+    new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
+      method: "POST",
+      ...(json ? { headers: { "content-type": "application/json" } } : {}),
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }),
+  );
 
 const served: ServedEnvironment[] = [];
 afterEach(async () => {
@@ -120,13 +128,9 @@ describe("replay value fidelity over MCP", () => {
 
 describe("environment routes", () => {
   it("answers every data-plane method with JSON-RPC method not found", async () => {
-    const rpc = route("POST", ENVIRONMENT_RPC_PATH);
-    const reset = await rpc.handle(
-      new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "data/reset" }),
-      }),
+    const reset = await post(
+      { jsonrpc: "2.0", id: 1, method: "data/reset" },
+      true,
     );
     expect(reset.status).toBe(200);
     await expect(reset.json()).resolves.toEqual({
@@ -134,24 +138,12 @@ describe("environment routes", () => {
       id: 1,
       error: { code: -32601, message: "method not found: data/reset" },
     });
-    const noMethod = await rpc.handle(
-      new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-        method: "POST",
-        body: JSON.stringify({ jsonrpc: "2.0", id: "a" }),
-      }),
-    );
+    const noMethod = await post({ jsonrpc: "2.0", id: "a" });
     expect(noMethod.status).toBe(400);
     await expect(noMethod.json()).resolves.toMatchObject({
       id: "a",
       error: { code: -32600, message: "invalid request" },
     });
-    const post = (body: unknown) =>
-      rpc.handle(
-        new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-          method: "POST",
-          body: JSON.stringify(body),
-        }),
-      );
     expect((await post({ jsonrpc: "2.0", method: "data/reset" })).status).toBe(
       202,
     );
@@ -173,12 +165,7 @@ describe("environment routes", () => {
       },
     ]);
     expect((await post([])).status).toBe(400);
-    const malformed = await rpc.handle(
-      new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-        method: "POST",
-        body: "{",
-      }),
-    );
+    const malformed = await post("{");
     expect(malformed.status).toBe(400);
     await expect(malformed.json()).resolves.toMatchObject({
       id: null,
@@ -187,12 +174,9 @@ describe("environment routes", () => {
   });
 
   it("refuses a data-plane body over the SDK bound with 413 before parsing it", async () => {
-    const response = await route("POST", ENVIRONMENT_RPC_PATH).handle(
-      new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: `{"jsonrpc":"2.0","id":1,"method":"${"x".repeat(DEFAULT_MAX_REQUEST_BODY_SIZE)}"}`,
-      }),
+    const response = await post(
+      `{"jsonrpc":"2.0","id":1,"method":"${"x".repeat(DEFAULT_MAX_REQUEST_BODY_SIZE)}"}`,
+      true,
     );
     expect(response.status).toBe(413);
     await expect(response.json()).resolves.toEqual({
@@ -214,11 +198,8 @@ it.each([
 ])(
   "refuses a numeric RPC id outside the exact conversion policy: %s",
   async (id) => {
-    const refused = await route("POST", ENVIRONMENT_RPC_PATH).handle(
-      new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-        method: "POST",
-        body: `{"jsonrpc":"2.0","id":${id},"method":"data/reset"}`,
-      }),
+    const refused = await post(
+      `{"jsonrpc":"2.0","id":${id},"method":"data/reset"}`,
     );
     expect(refused.status).toBe(400);
     await expect(refused.json()).resolves.toMatchObject({
@@ -230,14 +211,6 @@ it.each([
 
 describe("environment data plane validation", () => {
   it("refuses malformed JSON-RPC members and oversized batches as invalid requests", async () => {
-    const rpc = route("POST", ENVIRONMENT_RPC_PATH);
-    const post = (body: unknown) =>
-      rpc.handle(
-        new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-          method: "POST",
-          body: JSON.stringify(body),
-        }),
-      );
     for (const invalid of [
       { jsonrpc: "2.0", id: {}, method: "data/reset" },
       { jsonrpc: "2.0", id: true, method: "data/reset" },

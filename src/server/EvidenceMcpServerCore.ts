@@ -1,3 +1,4 @@
+import { isInputRequiredResult } from "@modelcontextprotocol/server";
 import {
   isToolFamilyAdvertised,
   type ToolFamilyId,
@@ -45,7 +46,10 @@ import {
   type ToolResultDelivery,
 } from "./ToolResultDelivery.js";
 import { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
-import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisOutputError,
+  AnalysisTargetFailureError,
+} from "../domain/analysisErrorCore.js";
 import {
   DISCOVER_TOOLS,
   progressiveCatalogIdentity,
@@ -69,7 +73,7 @@ import {
   COMPACT_INPUT_SCHEMA_PRESENTATION,
 } from "../contracts/mcpSchemaPresentation.js";
 import { ErrorEvidenceTransport } from "./ErrorEvidenceTransport.js";
-import type { DisabledToolReason } from "./mcpToolLookupRefusal.js";
+import type { ToolLookupFailure } from "./mcpToolLookupRefusal.js";
 import type {
   AdvertisedToolCatalog,
   AdvertisedToolDescriptor,
@@ -79,7 +83,7 @@ import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysis
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { registerRetainedEvidenceResource } from "./retainedEvidenceResource.js";
 
-export const advertisedArguments = (
+export const advertisedSchema = (
   jsonSchema: StandardSchemaWithJSON["~standard"]["jsonSchema"],
 ): StandardSchemaWithJSON => ({
   "~standard": {
@@ -229,12 +233,18 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       {
         ...config,
         ...presented,
-        inputSchema: advertisedArguments(
+        inputSchema: advertisedSchema(
           (presented.inputSchema ?? config.inputSchema)["~standard"].jsonSchema,
         ),
+        outputSchema: advertisedSchema(
+          config.outputSchema["~standard"].jsonSchema,
+        ),
       },
-      this.scopedTool(name, config.inputSchema, (input, { mcpReq }) =>
-        catalog.discover(input, mcpReq.signal),
+      this.scopedTool(
+        name,
+        config.inputSchema,
+        config.outputSchema,
+        (input, { mcpReq }) => catalog.discover(input, mcpReq.signal),
       ),
     );
     const catalog: ProgressiveToolCatalog = new ProgressiveToolCatalog(
@@ -255,7 +265,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         },
         delivery: () => this.delivery,
         maximumInputElements: this.maximumInputElements,
-        disabledReason: (name) => this.disabledToolReason(name),
+        lookupFailure: (name) => this.toolLookupFailure(name),
       },
     );
     this.discoveryTool = adapter;
@@ -385,13 +395,24 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       ...(presented.inputSchema === undefined
         ? {}
         : {
-            inputSchema: advertisedArguments(
+            inputSchema: advertisedSchema(
               presented.inputSchema["~standard"].jsonSchema,
             ),
           }),
-      ...(outputSchema === undefined ? {} : { outputSchema }),
+      ...(outputSchema === undefined
+        ? {}
+        : {
+            outputSchema: advertisedSchema(
+              outputSchema["~standard"].jsonSchema,
+            ),
+          }),
     };
-    const scoped = this.scopedTool(name, config.inputSchema, callback);
+    const scoped = this.scopedTool(
+      name,
+      config.inputSchema,
+      config.outputSchema,
+      callback,
+    );
     const registered = this.bindTool(
       name,
       registeredConfig,
@@ -406,6 +427,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   private scopedTool<Args extends StandardSchemaWithJSON | undefined>(
     name: string,
     schema: Args,
+    outputSchema: StandardSchemaWithJSON | undefined,
     callback: ToolCallback<Args>,
   ): ToolCallback<StandardSchemaWithJSON> {
     const registration = toolInputRegistration(schema);
@@ -471,15 +493,12 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
                 parsed,
                 context,
               );
-        let result: Awaited<ReturnType<typeof invoke>>;
-        try {
-          result = await (this.analysisSettings === undefined
-            ? invoke()
-            : this.analysisSettings.run(invoke));
-        } catch (cause: unknown) {
-          if (!(cause instanceof AnalysisTargetFailureError)) throw cause;
-          result = await this.delivery.toErrorToolResult(cause, true);
-        }
+        const result = await this.invokeTool(
+          name,
+          outputSchema,
+          invoke,
+          context.mcpReq.signal,
+        );
         if (request !== undefined)
           request.projectedErrorEncoding = projectedErrorEncoding(result);
         return result;
@@ -487,6 +506,45 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         request?.finishHandler();
       }
     };
+  }
+
+  private async invokeTool(
+    name: string,
+    schema: StandardSchemaWithJSON | undefined,
+    invoke: () => ReturnType<ToolCallback>,
+    signal: AbortSignal,
+  ) {
+    let result: Awaited<ReturnType<ToolCallback>>;
+    try {
+      result = await (this.analysisSettings === undefined
+        ? invoke()
+        : this.analysisSettings.run(invoke));
+    } catch (cause: unknown) {
+      if (!(cause instanceof AnalysisTargetFailureError)) throw cause;
+      return this.delivery.toErrorToolResult(cause, true);
+    }
+    if (schema === undefined || isInputRequiredResult(result) || result.isError)
+      return result;
+    const content = result.structuredContent;
+    if (content !== undefined) {
+      const validation = await schema["~standard"].validate(content);
+      signal.throwIfAborted();
+      if (validation.issues === undefined) return result;
+    }
+    const error = new AnalysisOutputError(
+      name,
+      content === undefined
+        ? "The tool omitted required structured content."
+        : "The structured content does not match the tool's output schema.",
+      {
+        remediationAction:
+          "Do not retry this call. Keep the original input and report the tool name and error to the REA maintainer.",
+      },
+    );
+    return this.delivery.toErrorToolResult(
+      error,
+      toolReturnsTargetContent(name),
+    );
   }
 
   private async inputRefusal(
@@ -602,10 +660,17 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     );
   }
 
-  private disabledToolReason(name: string): DisabledToolReason | undefined {
+  private toolLookupFailure(name: string): ToolLookupFailure | undefined {
+    const tool =
+      this.registrations.get(name) ??
+      (name === DISCOVER_TOOLS.name ? this.discoveryTool : undefined);
+    if (tool === undefined)
+      return this.registrations.size === 0 && this.discoveryTool === undefined
+        ? undefined
+        : { kind: "unknown" };
+    if (tool.enabled) return undefined;
     if (this.discoveryAvailable() && this.progressiveCatalog?.isUnloaded(name))
       return { kind: "unloaded" };
-    if (!this.registrations.has(name)) return undefined;
     const family = this.toolScope?.familyForTool(name);
     const selected = this.advertisedToolFamilies;
     return family !== undefined &&
@@ -644,13 +709,13 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         this.toolsListPageBudget,
         {
           advertised: () => this.advertisedToolCatalog(),
-          disabledReason: (name) => this.disabledToolReason(name),
+          lookupFailure: (name) => this.toolLookupFailure(name),
           canReferenceEvidence: (name) =>
             this.evidenceReferenceAlternatives.has(name),
           importAvailability: () => {
             const name = "import_evidence_bundle";
             if (this.registrations.get(name)?.enabled === true) return "loaded";
-            return this.disabledToolReason(name)?.kind === "unloaded"
+            return this.toolLookupFailure(name)?.kind === "unloaded"
               ? "unloaded"
               : undefined;
           },

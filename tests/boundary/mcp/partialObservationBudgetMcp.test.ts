@@ -448,16 +448,6 @@ it.each(["partial observation", "failure report"] as const)(
       throw new Error("Expected a complete Evidence resource link");
     const resource = { uri: link.uri };
     const options = { cacheMode: "bypass" } as const;
-    const complete = await reference.client.readResource(resource, options);
-    const contents = complete.contents[0];
-    if (!contents || !("text" in contents))
-      throw new Error("Expected the complete Evidence JSON");
-    const record = parseEvidence(JSON.parse(contents.text));
-    expect(record.operation).toBe(
-      kind === "partial observation"
-        ? "inspect_byte_entropy"
-        : "mcp_tool_error",
-    );
     expect(link.size).toBeGreaterThan(128 * 1024);
     const subject = await connectBudgetedLayout(
       "cancelled",
@@ -474,7 +464,8 @@ it.each(["partial observation", "failure report"] as const)(
         value === null ||
         typeof value !== "object" ||
         !("evidence_id" in value) ||
-        value.evidence_id !== record.evidence_id
+        typeof value.evidence_id !== "string" ||
+        retainedEvidenceUri(value.evidence_id) !== resource.uri
       ) {
         yield* jsonParts(value, pretty);
         return;
@@ -498,11 +489,22 @@ it.each(["partial observation", "failure report"] as const)(
           () => "fulfilled",
           () => "rejected",
         );
-      expect(await scanFinished.promise).toBe(false);
       expect(outcome).toBe("rejected");
+      expect(controller.signal.aborted).toBe(true);
+      expect(await scanFinished.promise).toBe(false);
     } finally {
       serialize.mockRestore();
     }
+    const complete = await reference.client.readResource(resource, options);
+    const contents = complete.contents[0];
+    if (!contents || !("text" in contents))
+      throw new Error("Expected the complete Evidence JSON");
+    const record = parseEvidence(JSON.parse(contents.text));
+    expect(record.operation).toBe(
+      kind === "partial observation"
+        ? "inspect_byte_entropy"
+        : "mcp_tool_error",
+    );
     expect(await subject.client.readResource(resource, options)).toEqual(
       complete,
     );

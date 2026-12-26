@@ -24,6 +24,15 @@ import { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { registerServiceTools } from "./serviceToolBindings.js";
 import { silentLogger } from "../logger.js";
 
+const retainedCancellation = (evidence_id: string) => ({
+  error: {
+    code: "cancelled",
+    details: {
+      partial_observation: { kind: "retained-evidence", evidence_id },
+    },
+  },
+});
+
 it.each([
   { cancel: false, refuseSource: false, budget: 1024 * 1024 },
   { cancel: true, refuseSource: false, budget: 1024 * 1024 },
@@ -70,6 +79,7 @@ it.each([
     const callback = registration.mock.calls.find(
       ([name]) => name === "compare_artifacts",
     )?.[2] as ToolCallback<StandardSchemaWithJSON> | undefined;
+    registration.mockRestore();
     if (callback === undefined)
       throw new Error("Comparison was not registered");
     const controller = new AbortController();
@@ -137,36 +147,29 @@ it.each([
         });
         return;
       }
-      const comparison = records.find(
+      const comparisons = records.filter(
         ({ operation }) => operation === "compare_artifacts",
       );
+      expect(comparisons).toHaveLength(1);
+      const [comparison] = comparisons;
+      if (comparison === undefined)
+        throw new Error("Missing retained comparison");
       expect(comparison).toMatchObject({
         predicate_type: "rea.artifact-comparison",
         evidence_links: expect.arrayContaining([
-          ARTIFACT_COMPARISON_EXAMPLE.left.evidence_id,
-          ARTIFACT_COMPARISON_EXAMPLE.right.evidence_id,
+          left.evidence_id,
+          right.evidence_id,
         ]),
       });
-      expect(
-        records.filter(({ operation }) => operation === "compare_artifacts"),
-      ).toHaveLength(1);
-      expect(records).toContainEqual(ARTIFACT_COMPARISON_EXAMPLE.left);
-      expect(records).toContainEqual(ARTIFACT_COMPARISON_EXAMPLE.right);
+      expect(records).toContainEqual(left);
+      expect(records).toContainEqual(right);
       if (cancel) {
         const failure = partial.mock.calls[0]?.[0];
         expect(failure?.cause).toBe(reason);
         expect(failure?.partialObservation).toEqual(comparison);
-        expect(parseMcpToolError(result)).toMatchObject({
-          error: {
-            code: "cancelled",
-            details: {
-              partial_observation: {
-                kind: "retained-evidence",
-                evidence_id: comparison?.evidence_id,
-              },
-            },
-          },
-        });
+        expect(parseMcpToolError(result)).toMatchObject(
+          retainedCancellation(comparison.evidence_id),
+        );
       } else {
         expect(result.isError).not.toBe(true);
         expect(result.structuredContent).toEqual(comparison);
@@ -219,18 +222,9 @@ it.each(["cancel", "refuse source"] as const)(
       expect(reply.isError).toBe(true);
       expect(session.evidenceForAnalysis(left.evidence_id)).toEqual(left);
       if (failure === "cancel") {
-        const text = reply.content.find((part) => part.type === "text")?.text;
-        expect(JSON.parse(text ?? "null")).toMatchObject({
-          error: {
-            code: "cancelled",
-            details: {
-              partial_observation: {
-                kind: "retained-evidence",
-                evidence_id: evidence.evidence_id,
-              },
-            },
-          },
-        });
+        expect(parseMcpToolError(reply)).toMatchObject(
+          retainedCancellation(evidence.evidence_id),
+        );
         expect(session.evidenceForAnalysis(right.evidence_id)).toEqual(right);
         expect(session.evidenceForAnalysis(evidence.evidence_id)).toEqual(
           evidence,
