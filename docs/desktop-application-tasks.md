@@ -102,7 +102,12 @@ operation `describe_desktop_application_task` and predicate type
   removing a line from a list requires keeping the list itself.
   A text file gains `lines_present` for its new lines and `lines_absent` for
   lines it lost (when either is at most ten), and `line_count` for each line
-  holding a letter whose count changed; a new line holding an XML attribute
+  holding a letter whose count changed. If a new line containing a letter
+  appears more than once, a complete pair of views lets the draft suggest
+  its exact count. For example, two identical expenses in a CSV file must
+  both be present. When the ten-check limit leaves too little room for
+  individual counts, the remaining lines share a presence check.
+  A new line holding an XML attribute
   REA recognizes as generated, such as a named epoch time or `ID_329023692`, gets a
   `line_count` of the lines `contains` its text up to that value, as
   `<node TEXT="Water filter" ID="`, at the end's number, where both views
