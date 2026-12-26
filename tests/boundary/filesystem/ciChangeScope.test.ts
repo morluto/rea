@@ -2209,6 +2209,18 @@ it.each([
     "scripts/lib/browser-process-startup.mts",
     "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
   ),
+  [
+    "scripts/lib/verifier-source-loader.mjs",
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      website: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+    },
+  ],
   ...scopeCases(
     {
       code: true,
@@ -2897,6 +2909,9 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   const { pull_request } = z
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
     .parse(workflow.on);
+  expect(pull_request.paths).toContain(
+    "scripts/lib/verifier-source-loader.mjs",
+  );
   expect(
     [
       "scripts/lib/mcp-verifier-results.mjs",

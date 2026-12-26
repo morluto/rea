@@ -114,6 +114,7 @@ const CLI_LAUNCHER_INPUTS = [
   "scripts/lib/runtime-admission.d.mts",
 ];
 
+const VERIFIER_SOURCE_LOADER = "scripts/lib/verifier-source-loader.mjs";
 const MCP_VERIFIER_RESULTS = "scripts/lib/mcp-verifier-results.mjs";
 const OWNED_MCP_STDIO = "scripts/lib/owned-mcp-stdio.mjs";
 const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
@@ -416,7 +417,7 @@ const PATH_SCOPES = {
     "src/domain/dosMz*.ts",
     "src/domain/peCoffHeader*.ts",
     "src/domain/result.ts",
-    "scripts/lib/verifier-source-loader.mjs",
+    VERIFIER_SOURCE_LOADER,
     "tests/boundary/process/windowsNativeArtifactVerifier.test.ts",
     "scripts/lib/windows-native-inspection-workspace.*",
     "tests/boundary/process/windowsNativeInspectionWorkspace.test.ts",
@@ -633,6 +634,7 @@ const PATH_SCOPES = {
     ...CHROME_VERIFICATION_ACTIONS,
     BROWSER_FIXTURE_STARTUP,
     "scripts/verify-real-browser.mjs",
+    VERIFIER_SOURCE_LOADER,
     "scripts/verify-browser-network.mjs",
     "scripts/verify-browser-request.mjs",
     "scripts/verify-screenshot-regions.mjs",
@@ -896,6 +898,7 @@ const PATH_SCOPES = {
     ...CHROME_VERIFICATION_ACTIONS,
     BROWSER_FIXTURE_STARTUP,
     "scripts/verify-browser-runtime.mjs",
+    VERIFIER_SOURCE_LOADER,
     "scripts/lib/browser-verifier-mcp.mjs",
     "scripts/lib/browser-runtime-*.mjs",
     "src/process/ProviderProcess.ts",
@@ -933,6 +936,7 @@ const PATH_SCOPES = {
     ...CHROME_VERIFICATION_ACTIONS,
     BROWSER_FIXTURE_STARTUP,
     "scripts/verify-browser-source-maps.mjs",
+    VERIFIER_SOURCE_LOADER,
     "scripts/lib/browser-verifier-mcp.mjs",
     "scripts/lib/browser-source-map-e2e.mjs",
     "scripts/lib/browser-nested-source-map-e2e.mjs",
@@ -1180,7 +1184,7 @@ export const CI_LANES = {
   website: sameJobs(PATH_SCOPES.website, ["website"], {
     earlyInputs: [
       ".agents/skills/reverse-engineer-anything/**",
-      "scripts/lib/verifier-source-loader.mjs",
+      VERIFIER_SOURCE_LOADER,
       "src/domain/skillManifest.ts",
       "src/domain/safeNonNegativeInteger.ts",
       "src/domain/result.ts",
