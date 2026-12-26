@@ -786,13 +786,11 @@ describe("buildEnvironment dry-run package tarball", () => {
         controller.abort(reason),
       );
       const read = failRead
-        ? vi
-            .spyOn(prototype, "read")
-            .mockRejectedValue(
-              Object.assign(new Error("controlled tarball read failure"), {
-                code: "EIO",
-              }),
-            )
+        ? vi.spyOn(prototype, "read").mockRejectedValue(
+            Object.assign(new Error("controlled tarball read failure"), {
+              code: "EIO",
+            }),
+          )
         : undefined;
       try {
         const planned = await buildEnvironment(input);
