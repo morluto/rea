@@ -457,7 +457,7 @@ cliTest.for([
   },
 );
 
-cliTest.for(["../escape", "CON", "x.", "A/a"])(
+cliTest.for(["../escape", "CON", "COM0", "lpt0.review", "x.", "A/a"])(
   "rejects nonportable output ID %s",
   async (id, { cli }) => {
     const root = await createTestTempDirectory("rea-batch-id-");
@@ -711,6 +711,30 @@ cliTest.for([2, 3])(
   },
 );
 
+cliTest(
+  "rejects directory-form snapshot paths before creating any batch outputs",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-batch-snapshot-directory-");
+    const directory = join(root, "results");
+    const endings =
+      process.platform === "win32"
+        ? ["/", "\\", "/.", "\\.."]
+        : ["/", "/.", "/.."];
+    for (const ending of endings) {
+      const path = join(root, "missing") + ending;
+      const result = await cli.run({
+        arguments: ["batch", "-", "--out", directory, "--snapshot", path],
+        input: JSON.stringify([list]),
+      });
+      expect(await readdir(root)).toEqual([]);
+      expect(result.exitCode).toBe(1);
+      expect(lines(result.stdout)).toMatchObject([
+        { id: null, error: { details: { reason: "not-file", path } } },
+      ]);
+    }
+  },
+);
+
 cliTest.runIf(process.platform !== "win32")(
   "writes through the selected parent and catches aliased snapshot destinations before dispatch",
   async ({ cli }) => {
@@ -721,17 +745,6 @@ cliTest.runIf(process.platform !== "win32")(
     await symlink(join(target, "child"), link);
     const out = `${link}/../results`;
     const input = JSON.stringify([list]);
-    const trailing = await cli.run({
-      arguments: ["batch", "-", "--snapshot", `${target}/missing/`],
-      input,
-    });
-    expect(trailing.exitCode).toBe(1);
-    expect(lines(trailing.stdout)).toMatchObject([
-      {
-        id: null,
-        error: { details: { reason: "not-file", path: `${target}/missing/` } },
-      },
-    ]);
     const collision = await cli.run({
       arguments: [
         "batch",
