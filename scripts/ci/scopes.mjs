@@ -117,9 +117,10 @@ const CLI_LAUNCHER_INPUTS = [
 const MCP_VERIFIER_RESULTS = "scripts/lib/mcp-verifier-results.mjs";
 const OWNED_MCP_STDIO = "scripts/lib/owned-mcp-stdio.mjs";
 const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
+const VERIFIER_COMMAND_OWNER = "scripts/lib/verifier-command-owner.mts";
 const VERIFIER_COMMAND_INPUTS = [
   "scripts/lib/verify-commands.mjs",
-  "scripts/lib/verifier-command-owner.mts",
+  VERIFIER_COMMAND_OWNER,
 ];
 
 const PATH_SCOPES = {
@@ -946,6 +947,7 @@ const PATH_SCOPES = {
     "scripts/verify-browser-source-maps.mjs",
     "scripts/lib/browser-verifier-mcp.mjs",
     "scripts/lib/browser-source-map-e2e.mjs",
+    VERIFIER_COMMAND_OWNER,
     "scripts/lib/browser-nested-source-map-e2e.mjs",
     "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
     "scripts/fixtures/browser-source-map-site.mjs",
@@ -1069,7 +1071,6 @@ const PATH_SCOPES = {
     "tests/fixtures/temporaryDirectory.ts",
   ],
   android_metadata: [
-    ...VERIFIER_COMMAND_INPUTS,
     ".github/workflows/real-android-metadata.yml",
     "bridge/android/**",
     "src/android/JadxRelease.ts",

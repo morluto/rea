@@ -1951,7 +1951,13 @@ it.each([
     "src/domain/native/peImage.ts",
     "src/domain/apple/machoImage.ts",
   ),
-  ...scopeCases(
+  ...(
+    [
+      ["scripts/lib/verify-commands.mjs", false],
+      ["scripts/lib/verifier-command-owner.mts", true],
+    ] as const
+  ).map(([path, sourceMap]): [string, Record<string, boolean>] => [
+    path,
     {
       code: true,
       runtime: true,
@@ -1965,16 +1971,14 @@ it.each([
       evm: true,
       ghidra_bridge: true,
       go_binary: true,
-      android_metadata: true,
+      android_metadata: false,
       web_network: false,
       web_runtime: false,
-      web_source_map: false,
+      web_source_map: sourceMap,
       apk_signature: false,
       website: false,
     },
-    "scripts/lib/verify-commands.mjs",
-    "scripts/lib/verifier-command-owner.mts",
-  ),
+  ]),
   ["website/src/index.ts", { code: false, website: true, package: false }],
   [
     "website/public/examples/notes-electron/preload.js",
