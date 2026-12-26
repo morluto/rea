@@ -779,8 +779,9 @@ it("rejects out-of-file bytes in an unmapped Mach-O segment", async () => {
   );
 });
 
-it("rejects oversized Mach-O file contents when initial protection is set", async () => {
+it("reads Go metadata beside a zero-size Mach-O segment whose initial protection is set", async () => {
   const fixture = createGoBinaryFixture({ format: "macho" });
+  const expected = await readBuildInfo(fixture.bytes);
   addLegacyMapping(fixture.bytes, "macho", {
     address: 0x20000n,
     fileOffset: 3072,
@@ -788,9 +789,7 @@ it("rejects oversized Mach-O file contents when initial protection is set", asyn
     memorySize: 0,
     protection: 3,
   });
-  await expect(readGoFixture(fixture.bytes)).rejects.toThrowError(
-    /addresses or sizes are invalid/i,
-  );
+  expect(await readBuildInfo(fixture.bytes)).toEqual(expected);
 });
 
 const unmappedBuildInfoFixture = (keepMapped: boolean) => {
@@ -1049,6 +1048,73 @@ it.each(pointerMappingCases)(
         module_bytes_base64: fixture.moduleBytes.toString("base64"),
         ...expectedBuildStringLocations(fixture),
       },
+    });
+  },
+);
+
+it("uses a retained prefix for Go build info and rejects extra bytes from an admitted read", async () => {
+  const { bytes, headerOffset } = createGoSplitElfFixture({
+    sectionless: true,
+    encoding: "pointer",
+  });
+  const read = (prefix: Buffer) =>
+    readGoBinaryImageFromHandle(
+      {
+        size: bytes.length,
+        prefix,
+        readRange: async (offset, length) => {
+          const part = bytes.subarray(offset, offset + length);
+          return offset === headerOffset
+            ? Buffer.concat([part, Buffer.alloc(1)])
+            : part;
+        },
+      },
+      undefined,
+      async () => {},
+    );
+  await expect(read(bytes)).resolves.toMatchObject({
+    build_info: { header_offset: headerOffset, go_version: "go1.26.0" },
+  });
+  await expect(read(bytes.subarray(0, 512))).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
+});
+
+it.each(["search", "header", "version", "module"] as const)(
+  "rejects an incomplete Go build-info %s read as an integrity failure",
+  async (part) => {
+    const { bytes, headerOffset, versionOffset, moduleOffset } =
+      createGoSplitElfFixture({ sectionless: true, encoding: "pointer" });
+    const target = {
+      search: headerOffset,
+      header: headerOffset,
+      version: versionOffset,
+      module: moduleOffset,
+    }[part];
+    await expect(
+      readGoBinaryImageFromHandle(
+        {
+          size: bytes.length,
+          prefix: bytes.subarray(0, 512),
+          readRange: async (offset, length) => {
+            if (offset !== target)
+              return bytes.subarray(offset, offset + length);
+            const cut = {
+              search: length > 32,
+              header: length === 32,
+              version: true,
+              module: true,
+            }[part];
+            return bytes.subarray(offset, offset + length - (cut ? 1 : 0));
+          },
+        },
+        undefined,
+        async () => {},
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
     });
   },
 );

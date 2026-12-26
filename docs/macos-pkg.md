@@ -9,8 +9,11 @@ portable: Linux and Windows hosts inventory the same bytes as macOS.
 A flat package is an XAR archive. The 28-byte header names the zlib-compressed
 table of contents (TOC). The TOC XML lists each stored file's name, type, heap
 offset, archived and extracted sizes, encoding, and the checksum values the
-archive recorded. REA reports those recorded checksums; it does not treat them
-as verified identities. Heap ranges that extend past the file are refused and
+archive recorded. REA compares each file's extracted contents with its
+`extracted-checksum` when that is SHA-1, SHA-256 or MD5. A mismatch is an
+integrity error, or a recorded contradiction under
+`--integrity-policy record-and-continue`. Archived checksums and other
+algorithms are reported and not compared. Heap ranges that extend past the file are refused and
 omitted; other TOC files stay visible.
 
 A product archive carries a `Distribution` document plus nested
@@ -25,6 +28,25 @@ install-location, auth, `postinstall-action`, bundle entries, and declared
 preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionString`
 reports it as `cf_bundle_short_version` alongside the build version in
 `cf_bundle_version`.
+
+### Bundles and install scripts in PackageInfo
+
+`bundles` lists each `<bundle>` under `<pkg-info>`, the bundles nested inside
+it, and those that older files describe inside `<bundle-version>`. A
+`<bundle-version>` entry is treated as a reference and not listed when it has no
+`path` or repeats the `path` of a bundle directly under `<pkg-info>`. A nested
+bundle has `parent_index`, the position of its
+parent in `bundles`, and its `path` starts from that parent. For example,
+`./Contents/Frameworks/Growl.framework` with `parent_index: 0` is inside the
+first bundle.
+
+`preinstall` and `postinstall` name the package's own scripts. If only bundles
+bring a script, the field names the first of those. A package can declare more:
+`pkgbuild` accepts separate scripts for each bundle, and some files repeat an
+element. `install_scripts` then lists every `<preinstall>` and `<postinstall>`
+in file order, with `component_id` naming the bundle a script belongs to, or
+`null` for the package's own. It is omitted when the two fields already cover
+all of them. Other script elements, such as `<preflight>`, are not reported.
 
 ### Reading installer check lengths
 
@@ -80,7 +102,9 @@ and the heap ranges that the TOC declares account for every heap byte: each
 file's data, each extended attribute's data, the TOC checksum, and the
 signature and x-signature blobs. Nonzero header bytes past the 28-byte header,
 bytes inside the declared compressed TOC extent after the TOC zlib stream, a
-`toc_length_uncompressed` that disagrees with the inflated TOC, and heap bytes
+`toc_length_uncompressed` that disagrees with the inflated TOC, a stored TOC
+checksum that differs from the digest of the compressed TOC or cannot be
+checked, and heap bytes
 after the last range or in a gap between ranges leave coverage `unknown`, and
 a limitation names the relevant sizes and, for unaccounted bytes, their first
 file offset. The one exception is a notarization ticket
@@ -102,8 +126,9 @@ Check whether inspection reached inventory. For example, if `installer.pkg`
 contains only `xar`, `rea inspect-artifact installer.pkg --json` returns
 `target_unavailable` before opening the package. With all four bytes of
 `xar!`, the same command returns an inventory whose root
-`format_metadata.refusals` includes `truncated-header`. The XAR header
-requires at least 28 bytes.
+`format_metadata.refusals` includes `truncated-header`. For this four-byte
+file, the refusal reports `offset` 0, `extent.availableBytes` 4 and
+`extent.requiredBytes` 28. Coverage stays unknown.
 
 The inventory reader itself also recognizes a `.pkg` file containing only
 `x`, `xa`, or `xar`. It preserves those bytes in `format_metadata.xar.magic`
@@ -129,7 +154,12 @@ magic byte (`1f`) is treated as a cut gzip stream: the refusal is
 The cpio trailer must declare a zero size. Zero padding after the trailer is
 accepted. If non-zero bytes follow it, the reader keeps the preceding members,
 reports `unknown` coverage, and names the first non-zero offset in the decoded
-cpio stream.
+cpio stream. Bytes after the gzip stream of a compressed `Scripts` or `Payload`
+are treated the same way: the refusal is `gzip-inflate`, and the
+offset in its message counts from the start of the stored member. If the cpio
+data is also damaged, both refusals are listed. Bytes that begin with the gzip
+magic are read as another part of the stream, so damage there refuses the whole
+archive.
 
 Extraction writes stored XAR files and expanded members from raw or
 gzip-compressed odc cpio into a new output directory. When you set
@@ -174,7 +204,8 @@ to 16 MiB and the uncompressed TOC XML to 64 MiB. A TOC may declare at most
 cpio members and 4 MiB of expanded cpio logical path bytes across the package;
 `Distribution` and `PackageInfo` metadata decoding defaults to 1 MiB per
 document, 4 MiB total across the package, 4,096 retained metadata records, and
-65,536 XML nodes per document. Every `Distribution` and `PackageInfo` read
+65,536 XML nodes per document. Each package, listed bundle and `install_scripts`
+entry is one record. Every `Distribution` and `PackageInfo` read
 (including repeated or aliased stored heap ranges) is charged against the
 shared `artifact_limits.expanded_bytes` budget alongside zlib XAR members and
 `Scripts`/`Payload` expansion. Setting `artifact_limits.expanded_bytes` raises

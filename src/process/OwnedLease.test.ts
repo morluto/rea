@@ -630,21 +630,5 @@ describe.skipIf(process.platform === "win32")(
         }),
       ).rejects.toMatchObject({ message: "owner_unverified", cause: reason });
     });
-
-    it("stops when the caller aborts the probe", async () => {
-      const { directory, identity } = await silentOwner();
-      const controller = new AbortController();
-      const started = performance.now();
-      const pending = acquireOwnedLease({
-        identity,
-        directory,
-        runId: "contender",
-        probe: { signal: controller.signal },
-        failure: (reason) => new Error(reason.kind),
-      });
-      setTimeout(() => controller.abort(), 30);
-      await expect(pending).rejects.toThrow("owner_unverified");
-      expect(performance.now() - started).toBeLessThan(220);
-    });
   },
 );

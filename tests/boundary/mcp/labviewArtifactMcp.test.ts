@@ -1,14 +1,13 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { buildLabviewRsrc } from "../../fixtures/labview/rsrc.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const connect = async () => {
   const session = createTestBinarySession(() => {
@@ -18,19 +17,15 @@ const connect = async () => {
     { kind: "session", session },
     { environment: {}, logger: silentLogger },
   );
-  const client = new Client(
-    { name: "labview-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "labview-test",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return client;
 };
 

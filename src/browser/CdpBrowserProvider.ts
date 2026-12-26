@@ -70,7 +70,6 @@ import {
   type CdpEndpointTarget,
 } from "./CdpEndpoint.js";
 import {
-  attachCdpTargetSession,
   closeCdpTargetSession,
   openCdpEndpoint,
   openCdpTargetSession,
@@ -98,16 +97,16 @@ import {
   bindCdpTransportCleanup,
 } from "./CdpTargetSessionOwner.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { RetryableClose } from "../kernel/RetryableClose.js";
+import { CdpProviderOperations } from "./CdpProviderOperations.js";
 import { fileScopeKey, fileUrlScopeKey } from "./CdpFileScope.js";
 export class CdpBrowserProvider implements BrowserObservationPort {
   readonly #owner = new CdpTargetSessionOwner();
   readonly #unclosedFiles = new ArtifactResourceScope();
   readonly #bundleAnalyzer: IsolatedWebBundleAnalyzer;
-  #activeOperations = 0;
-  #closing = false;
-  readonly #closeAttempt = new RetryableClose();
-  readonly #idleWaiters = new Set<() => void>();
+  readonly #operations = new CdpProviderOperations(
+    CDP_BROWSER_PROVIDER_IDENTITY.id,
+    "Browser",
+  );
 
   readonly #memberMutationAllowance: () => Result<
     JavaScriptMemberMutationAllowance,
@@ -125,13 +124,11 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     this.#memberMutationAllowance = memberMutationAllowance;
   }
 
-  async close(): Promise<void> {
-    this.#closing = true;
-    return await this.#closeAttempt.run(() => this.#closeResources());
+  close(): Promise<void> {
+    return this.#operations.close((drained) => this.#closeResources(drained));
   }
 
-  async #closeResources(): Promise<void> {
-    const drained = this.#waitForActiveOperations();
+  async #closeResources(drained: Promise<void>): Promise<void> {
     const outcomes = await Promise.allSettled([
       drained.then(() => this.#owner.close()),
       this.#bundleAnalyzer.close(),
@@ -167,34 +164,6 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     }
   }
 
-  async #waitForActiveOperations(): Promise<void> {
-    while (this.#activeOperations > 0)
-      await new Promise<void>((resolve) => this.#idleWaiters.add(resolve));
-  }
-
-  async #withAdmission<Value>(
-    operation: BrowserObservationOperation,
-    work: () => Promise<Result<Value, AnalysisError>>,
-  ): Promise<Result<Value, AnalysisError>> {
-    if (this.#closing)
-      return err(
-        new ProviderAdapterError(CDP_BROWSER_PROVIDER_IDENTITY.id, operation, {
-          diagnostics: { reason: "provider_closed" },
-          userMessage: "Browser provider is closed to new observations.",
-        }),
-      );
-    this.#activeOperations += 1;
-    try {
-      return await work();
-    } finally {
-      this.#activeOperations -= 1;
-      if (this.#activeOperations === 0) {
-        for (const resolve of this.#idleWaiters) resolve();
-        this.#idleWaiters.clear();
-      }
-    }
-  }
-
   identity(): ProviderIdentity {
     return CDP_BROWSER_PROVIDER_IDENTITY;
   }
@@ -203,7 +172,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: ListBrowserTargetsInput,
     options: ExecutionOptions = {},
   ): Promise<Result<BrowserTargetList, AnalysisError>> {
-    return await this.#withAdmission("list_browser_targets", () =>
+    return await this.#operations.run("list_browser_targets", () =>
       this.#listTargets(input, options),
     );
   }
@@ -275,7 +244,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: InspectWebPageInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebPageInspection, AnalysisError>> {
-    return await this.#withAdmission("inspect_web_page", () =>
+    return await this.#operations.run("inspect_web_page", () =>
       this.#inspectPage(input, options),
     );
   }
@@ -296,7 +265,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: AnalyzeWebBundleInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebBundleAnalysis, AnalysisError>> {
-    return await this.#withAdmission("analyze_web_bundle", () =>
+    return await this.#operations.run("analyze_web_bundle", () =>
       this.#analyzeBundle(input, options),
     );
   }
@@ -381,7 +350,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: ObserveWebSessionInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebObservationSession, AnalysisError>> {
-    return await this.#withAdmission("observe_web_session", () =>
+    return await this.#operations.run("observe_web_session", () =>
       this.#observeSession(input, options),
     );
   }
@@ -411,7 +380,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: DiscoverWebMcpToolsInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebMcpDiscovery, AnalysisError>> {
-    return await this.#withAdmission("discover_webmcp_tools", () =>
+    return await this.#operations.run("discover_webmcp_tools", () =>
       this.#discoverWebMcpTools(input, options),
     );
   }
@@ -441,7 +410,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
     input: CaptureWebScreenshotInput,
     options: ExecutionOptions = {},
   ): Promise<Result<WebScreenshot, AnalysisError>> {
-    return await this.#withAdmission("capture_web_screenshot", async () => {
+    return await this.#operations.run("capture_web_screenshot", async () => {
       try {
         return await this.#unclosedFiles.run(() =>
           this.#captureScreenshot(input, options),
@@ -574,25 +543,17 @@ const withTargetSession = async <
           )
             ? input
             : { ...input, allowed_origins: [...allowedOrigins] };
-        if (endpoint.connection === undefined) {
-          targetSession = await openCdpTargetSession(
-            endpoint.discovery,
-            target,
-            operation,
-            options.signal,
-            { commandTimeoutMs },
+        attachAttempted = endpoint.connection !== undefined;
+        targetSession = await openCdpTargetSession(
+          endpoint,
+          target,
+          operation,
+          {
+            signal: options.signal,
+            commandTimeoutMs,
             owner,
-          );
-        } else {
-          attachAttempted = true;
-          targetSession = await attachCdpTargetSession(
-            endpoint.connection,
-            target,
-            operation,
-            options.signal,
-            owner,
-          );
-        }
+          },
+        );
         return ok(
           await work({
             connection: targetSession.connection,

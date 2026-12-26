@@ -9,8 +9,18 @@ const FORMAT = "pyinstaller";
 
 export type PyInstallerFailure =
   | {
-      readonly reason: "malformed" | "truncated" | "limit";
+      readonly reason: "malformed" | "limit";
       readonly message: string;
+    }
+  | {
+      readonly reason: "truncated";
+      readonly message: string;
+      readonly site: {
+        readonly field: string;
+        readonly offset?: number;
+        readonly availableBytes: number;
+        readonly requiredBytes: number;
+      };
     }
   | {
       readonly reason: "integrity";
@@ -29,14 +39,14 @@ export const pyInstallerReaderFailure = (
     case "malformed":
       return malformedArtifact(FORMAT, error.message);
     case "truncated":
-      return truncatedArtifact(FORMAT, error.message);
+      return truncatedArtifact(FORMAT, error.message, error.site);
     case "limit":
       return new ArtifactReaderFailure(error.reason, error.message);
   }
 };
 
 export const pyInstallerFailure = (
-  reason: "malformed" | "truncated" | "limit",
+  reason: "malformed" | "limit",
   message: string,
 ): PyInstallerFailure => ({ reason, message });
 

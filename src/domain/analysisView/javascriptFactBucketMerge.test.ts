@@ -1,10 +1,11 @@
 import { expect, it } from "vitest";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
 import { buildSyntheticJavaScriptApplicationGraph } from "../javascript/javascriptApplicationGraph.fixture.js";
 import {
   javascriptFactGroupsViewRequestSchema,
   javascriptFactsViewRequestSchema,
-  projectJavaScriptFactGroups,
+  projectJavaScriptFactGroupSteps,
   projectJavaScriptFacts,
 } from "./javascriptFactsView.js";
 
@@ -65,7 +66,9 @@ it("matches linear filtering and grouping across interleaved indexed buckets", (
     offset: 1,
     limit: 3,
   });
-  const indexedGroups = projectJavaScriptFactGroups(nodes, groups, nodes);
+  const indexedGroups = completeSteps(
+    projectJavaScriptFactGroupSteps(nodes, groups, nodes),
+  );
   expect(indexedGroups.total).toBe(5);
   expect(indexedGroups.rows).toEqual(
     ["1", "2", "3"].map((channel) => ({
@@ -74,7 +77,30 @@ it("matches linear filtering and grouping across interleaved indexed buckets", (
       node_count: 13,
     })),
   );
-  expect(indexedGroups).toEqual(projectJavaScriptFactGroups(nodes, groups));
+  expect(indexedGroups).toEqual(
+    completeSteps(projectJavaScriptFactGroupSteps(nodes, groups)),
+  );
+
+  const filteredGroups = { ...groups, where: { ...where, paths: [paths[0]!] } };
+  const groupingOwner = freezeOwnedJsonTreeSnapshot({});
+  const buildAndGroup = () =>
+    projectJavaScriptFactGroupSteps(
+      nodes,
+      filteredGroups,
+      groupingOwner,
+      undefined,
+      true,
+    );
+  const interrupted = buildAndGroup();
+  expect(interrupted.next().done).toBe(false);
+  interrupted.return({ rows: [], total: 0 });
+  const cold = buildAndGroup();
+  expect(cold.next().done).toBe(false);
+  const grouped = completeSteps(cold);
+  expect(grouped).toEqual(
+    completeSteps(projectJavaScriptFactGroupSteps(nodes, filteredGroups)),
+  );
+  expect(buildAndGroup().next()).toEqual({ done: true, value: grouped });
 
   for (const selectedPaths of [paths, [paths[0]!], [], ["absent.js"]]) {
     for (const offset of [0, 50, 1000]) {

@@ -5,6 +5,7 @@ import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
 
 import { prefixedDigestSchema } from "./../domain/digests.js";
+import { nativeDocumentNameSchema } from "../domain/native/nativeDocument.js";
 import {
   EVIDENCE_LINK_INSPECTION_LIMIT,
   EVIDENCE_RECORD_SELECTION_LIMIT,
@@ -22,6 +23,7 @@ export const getEvidenceBundleInputSchema = z.strictObject({
   detail: z
     .enum(["complete", "summary", "records", "links"])
     .default("complete"),
+  compact: z.boolean().optional(),
   filters: evidenceRecordFiltersSchema.optional(),
   offset: z
     .int()
@@ -54,13 +56,15 @@ export const getEvidenceBundleInputSchema = z.strictObject({
     ),
 });
 
+const contextDocument = nativeDocumentNameSchema.min(1).optional();
+
 export const navigationContextInputSchema = z.strictObject({
-  document: z.string().min(1).optional(),
+  document: contextDocument,
 });
 
 export const addressContextInputSchema = z.strictObject({
   address: z.string().min(1),
-  document: z.string().min(1).optional(),
+  document: contextDocument,
 });
 
 export const importEvidenceBundleInputSchema = z.strictObject({

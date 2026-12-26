@@ -1,0 +1,411 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  buildMfcImage,
+  type MfcFixtureClass,
+  type MfcFixtureOptions,
+  type MfcMachine,
+} from "../../../tests/fixtures/mfcImage.js";
+import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import {
+  inspectMfcClassesInputSchema,
+  MFC_CLASS_LIMITATIONS,
+  type InspectMfcClassesInput,
+} from "../../domain/native/mfcClasses.js";
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
+import { MfcClassesProvider } from "./MfcClassesProvider.js";
+
+const inspectBytes = async (
+  bytes: Buffer,
+  input: Partial<InspectMfcClassesInput> = {},
+) => {
+  const path = join(await createTestTempDirectory("rea-mfc-"), "app.exe");
+  await writeFile(path, bytes);
+  const provider = new MfcClassesProvider();
+  try {
+    return await provider.inspect(
+      inspectMfcClassesInputSchema.parse({ path, ...input }),
+    );
+  } finally {
+    await provider.close();
+  }
+};
+
+const inspect = async (
+  classes: readonly MfcFixtureClass[],
+  options: MfcFixtureOptions = {},
+  input: Partial<InspectMfcClassesInput> = {},
+) => {
+  const image = buildMfcImage(classes, options);
+  const result = await inspectBytes(image.bytes, input);
+  if (!result.ok) throw result.error;
+  return {
+    ...image,
+    report: result.value,
+    classNamed: (name: string) =>
+      result.value.classes.find((row) => row.name === name)!,
+  };
+};
+
+const pointerBytes = (machine: MfcMachine) => (machine === "x86" ? 4 : 8);
+const root = (machine: MfcMachine): MfcFixtureClass => ({
+  name: "CObject",
+  size: pointerBytes(machine),
+});
+
+describe.each<MfcMachine>(["x86", "x64", "arm64"])("%s images", (machine) => {
+  it("ties a serializable class to its base, vftable and Serialize", async () => {
+    const image = await inspect(
+      [
+        root(machine),
+        {
+          name: "CShape",
+          size: 72,
+          schema: 0x80000003,
+          create: true,
+          base: "CObject",
+          vftables: [
+            {
+              type: ".?AVCShape@@",
+              serialize: "thunk",
+              thunkedGetter: true,
+            },
+          ],
+        },
+      ],
+      { machine },
+    );
+    const { report, classNamed } = image;
+    expect(report.base_links).toBe("direct");
+    expect(report.coverage).toEqual({
+      status: "complete",
+      total_classes: 2,
+      serializable_classes: 1,
+      unresolved_bases: 0,
+      classes_without_vftable: 1,
+      ambiguous_vftables: 0,
+    });
+    expect(classNamed("CObject")).toMatchObject({
+      base: { kind: "root" },
+      schema: null,
+      create_object_rva: null,
+      vftable_link: "none",
+      serialize_shared_by: null,
+    });
+    const record = image.records.get("CShape")!;
+    expect(classNamed("CShape")).toMatchObject({
+      record_rva: hex(record),
+      record_file_offset: image.fileOffset(record),
+      name_rva: hex(image.names.get("CShape")!),
+      object_size: 72,
+      schema: { number: 3, versionable: true },
+      create_object_rva: expect.stringMatching(/^0x1[0-9a-f]{3}$/u),
+      base: {
+        kind: "record",
+        name: "CObject",
+        record_rva: hex(image.records.get("CObject")!),
+      },
+      vftable_link: "exact",
+      serialize_shared_by: 0,
+      vftables: [
+        {
+          rva: hex(image.vftables.get("CShape")![0]!),
+          rtti_type: ".?AVCShape@@",
+          serialize: {
+            kind: "code",
+            rva: hex(image.serializers.get("CShape")!),
+          },
+        },
+      ],
+    });
+  });
+
+  it("follows base getters into the MFC DLL", async () => {
+    const { report, classNamed } = await inspect(
+      [
+        {
+          name: "CMyView",
+          base: { ordinal: 7173 },
+          vftables: [{ type: ".?AVCMyView@@", serialize: "import" }],
+        },
+        { name: "CMySubView", base: "CMyView", vftables: [{}] },
+      ],
+      { machine, getters: true },
+    );
+    expect(report.base_links).toBe("getter");
+    expect(report.coverage.status).toBe("complete");
+    expect(classNamed("CMyView").base).toMatchObject({
+      kind: "import",
+      module: "mfc140u.dll",
+      name: null,
+      ordinal: 7173,
+    });
+    expect(classNamed("CMyView").vftables[0]!.serialize).toMatchObject({
+      kind: "import",
+      ordinal: 1,
+    });
+    expect(classNamed("CMySubView")).toMatchObject({
+      base: { kind: "record", name: "CMyView" },
+      vftable_link: "single",
+    });
+    expect(report.limitations).toContain(MFC_CLASS_LIMITATIONS.ordinal);
+  });
+});
+
+describe("vftable links", () => {
+  const linked = (vftables: MfcFixtureClass["vftables"]) =>
+    inspect([
+      root("x64"),
+      { name: "CDoc", base: "CObject", vftables: vftables ?? [] },
+    ]);
+
+  it("lists every candidate when nothing says which one is the class's own", async () => {
+    const { report, classNamed } = await linked([{ serialize: 1 }, {}]);
+    expect(classNamed("CDoc")).toMatchObject({
+      vftable_link: "ambiguous",
+      serialize_shared_by: null,
+      vftables: [{ rtti_type: null }, { rtti_type: null }],
+    });
+    expect(report.coverage.ambiguous_vftables).toBe(1);
+  });
+
+  it("picks the vftable that RTTI names", async () => {
+    const { classNamed } = await linked([
+      { type: ".?AVCDocHelper@@" },
+      { type: ".?AVCDoc@App@@", serialize: 1 },
+    ]);
+    expect(classNamed("CDoc")).toMatchObject({
+      vftable_link: "exact",
+      serialize_shared_by: 0,
+    });
+  });
+
+  it("does not credit a class with a derived type's vftable", async () => {
+    const { classNamed } = await linked([{ type: ".?AVCDocHelper@@" }]);
+    expect(classNamed("CDoc")).toMatchObject({
+      vftable_link: "other-types",
+      serialize_shared_by: null,
+    });
+  });
+
+  it("counts the classes that share a Serialize function", async () => {
+    const { classNamed } = await inspect([
+      root("x64"),
+      { name: "CFirst", base: "CObject", vftables: [{}] },
+      { name: "CSecond", base: "CObject", vftables: [{}] },
+      { name: "CThird", base: "CObject", vftables: [{ serialize: 1 }] },
+    ]);
+    expect(classNamed("CFirst").serialize_shared_by).toBe(1);
+    expect(classNamed("CThird").serialize_shared_by).toBe(0);
+  });
+});
+
+it("finds records in a code section that also holds read-only data", async () => {
+  const image = buildMfcImage(
+    [root("x86"), { name: "CDoc", base: "CObject", vftables: [{}] }],
+    { machine: "x86" },
+  );
+  const sectionTable = 0x98 + 96 + 128;
+  for (const index of [1, 2])
+    image.bytes.writeUInt32LE(0x60000020, sectionTable + index * 40 + 36);
+  const result = await inspectBytes(image.bytes);
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      base_links: "direct",
+      classes: [
+        { name: "CObject" },
+        { name: "CDoc", base: { kind: "record" }, vftable_link: "single" },
+      ],
+    },
+  });
+});
+
+it("finds records in a section that starts with the resource directory", async () => {
+  const { bytes } = buildMfcImage([{ name: "CObject", size: 8 }]);
+  bytes.writeUInt32LE(0x4000, 0x98 + 112 + 16);
+  bytes.writeUInt32LE(0x10, 0x98 + 112 + 20);
+  expect(await inspectBytes(bytes)).toMatchObject({
+    ok: true,
+    value: { classes: [{ name: "CObject" }] },
+  });
+});
+
+it("reads nothing from address ranges that two sections share", async () => {
+  const { bytes } = buildMfcImage([{ name: "CObject", size: 8 }]);
+  const rdata = bytes.indexOf(".rdata");
+  bytes.writeUInt32LE(0x3000, rdata + 8);
+  bytes.writeUInt32LE(0x3000, rdata + 16);
+  expect(await inspectBytes(bytes)).toMatchObject({
+    ok: true,
+    value: {
+      coverage: { status: "partial", total_classes: 0 },
+      limitations: expect.arrayContaining([
+        expect.stringMatching(/sections of this image overlap/u),
+      ]),
+    },
+  });
+});
+
+it("follows short jumps to the getter and to Serialize", async () => {
+  const { bytes } = buildMfcImage([
+    { name: "CObject", size: 8, vftables: [{ serialize: 1 }] },
+    {
+      name: "CDoc",
+      base: "CObject",
+      vftables: [{ serialize: "thunk", thunkedGetter: true }],
+    },
+  ]);
+  const longJumps = await inspectBytes(bytes);
+  let jumps = 0;
+  for (let offset = 0x400; offset < 0x1400; offset += 16)
+    if (bytes[offset] === 0xe9) {
+      jumps++;
+      bytes.writeInt8(bytes.readInt32LE(offset + 1) + 3, offset + 1);
+      bytes[offset] = 0xeb;
+    }
+  expect(jumps).toBe(2);
+  const shortJumps = await inspectBytes(bytes);
+  if (!longJumps.ok || !shortJumps.ok) throw new Error("Expected both reports");
+  expect(shortJumps.value.classes).toEqual(longJumps.value.classes);
+  expect(shortJumps.value.coverage.classes_without_vftable).toBe(0);
+});
+
+it("keeps a class whose base is damaged and drops unlinked look-alikes", async () => {
+  const { report, classNamed } = await inspect([
+    { name: "CLinked", base: { rva: 0x4ff0 }, vftables: [{}] },
+    { name: "CLookAlike", base: { rva: 0x4ff0 } },
+    { name: "CChild", base: "CLinked", vftables: [{}] },
+  ]);
+  expect(report.classes.map(({ name }) => name)).toEqual(["CLinked", "CChild"]);
+  expect(classNamed("CLinked").base).toEqual({
+    kind: "unknown",
+    rva: "0x4ff0",
+  });
+  expect(report.coverage).toMatchObject({
+    status: "partial",
+    unresolved_bases: 2,
+  });
+  expect(report.limitations).toContain(MFC_CLASS_LIMITATIONS.chain);
+});
+
+it("stops at a base chain that loops", async () => {
+  const { report } = await inspect([
+    { name: "CLeft", base: "CRight", vftables: [{}] },
+    { name: "CRight", base: "CLeft" },
+  ]);
+  expect(report.classes.map(({ name }) => name)).toEqual(["CLeft"]);
+  expect(report.coverage.unresolved_bases).toBe(1);
+});
+
+it("keeps an imported base without a name when the import table is damaged", async () => {
+  const image = buildMfcImage([{ name: "CDoc", base: { ordinal: 5 } }]);
+  image.bytes.writeUInt32LE(0x7ffffff0, 0x98 + 112 + 8);
+  const result = await inspectBytes(image.bytes);
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      coverage: { status: "partial" },
+      classes: [
+        { name: "CDoc", base: { kind: "import", module: null, ordinal: null } },
+      ],
+      limitations: expect.arrayContaining([MFC_CLASS_LIMITATIONS.imports]),
+    },
+  });
+});
+
+it("treats a jump to an address before the image as unknown", async () => {
+  const image = buildMfcImage([
+    { name: "CDoc", base: { ordinal: 5 }, vftables: [{}] },
+  ]);
+  image.bytes.writeUInt32LE(0x7ffffff0, 0x98 + 112 + 8);
+  const jump = image.bytes.indexOf(Buffer.from([0x48, 0xff, 0x25]));
+  image.bytes.writeInt32LE(-0x7fffffff, jump + 3);
+  expect(await inspectBytes(image.bytes)).toMatchObject({
+    ok: true,
+    value: { classes: [{ name: "CDoc", base: { kind: "unknown" } }] },
+  });
+});
+
+it("does not call a jump outside the import table an import", async () => {
+  const image = buildMfcImage([
+    { name: "CDoc", base: { ordinal: 5 }, vftables: [{}] },
+  ]);
+  image.bytes.writeUInt32LE(0, 0x98 + 112 + 8);
+  image.bytes.writeUInt32LE(0, 0x98 + 112 + 12);
+  const result = await inspectBytes(image.bytes);
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      coverage: { status: "partial", unresolved_bases: 1 },
+      classes: [{ name: "CDoc", base: { kind: "unknown" } }],
+    },
+  });
+});
+
+it("reports a program without MFC classes", async () => {
+  const { report } = await inspect([]);
+  expect(report).toMatchObject({
+    base_links: null,
+    coverage: { status: "complete", total_classes: 0 },
+    classes: [],
+  });
+  expect(report.limitations).toContain(MFC_CLASS_LIMITATIONS.none);
+});
+
+it("pages and selects serializable classes", async () => {
+  const classes: readonly MfcFixtureClass[] = [
+    root("x64"),
+    { name: "CFirst", base: "CObject", schema: 1 },
+    { name: "CPlain", base: "CObject" },
+    { name: "CSecond", base: "CObject", schema: 0 },
+  ];
+  const { report } = await inspect(
+    classes,
+    {},
+    { kind: "serializable", limit: 1 },
+  );
+  expect(report.page).toEqual({
+    kind: "serializable",
+    offset: 0,
+    limit: 1,
+    returned: 1,
+    total: 2,
+    next_offset: 1,
+  });
+  expect(report.classes).toMatchObject([{ index: 1, name: "CFirst" }]);
+  const next = await inspect(classes, {}, { kind: "serializable", offset: 1 });
+  expect(next.report.classes).toMatchObject([
+    { index: 3, name: "CSecond", schema: { number: 0, versionable: false } },
+  ]);
+  expect(next.report.page.next_offset).toBeNull();
+});
+
+it("names the parameter that stopped the scan", async () => {
+  const { bytes } = buildMfcImage([
+    root("x64"),
+    { name: "A", base: "CObject" },
+  ]);
+  expect(await inspectBytes(bytes, { max_records: 1 })).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      limit: { parameter: "max_records", effective_value: 1 },
+    },
+  });
+  expect(await inspectBytes(bytes, { max_file_bytes: 4096 })).toMatchObject({
+    ok: false,
+    error: { limit: { parameter: "max_file_bytes" } },
+  });
+});
+
+it("refuses other machines", async () => {
+  const { bytes } = buildMfcImage([], { machine: "x86", machineNumber: 0x1c4 });
+  expect(await inspectBytes(bytes)).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining("machine 0x1c4") },
+  });
+});

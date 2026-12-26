@@ -1,6 +1,5 @@
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { getHeapStatistics } from "node:v8";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer } from "../../src/server/createServer.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { loadNativeMatchingBundleSources } from "../../src/application/native/NativeMatchingBundleSources.js";
@@ -24,7 +23,7 @@ import { requireAuthenticationHeadroom } from "../../src/application/JsonAuthent
 import { SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE } from "../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { holdFirstFileRead } from "../support/holdFirstFileRead.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../support/mcp/mcpFixture.js";
 
 vi.mock("../../src/application/JsonAuthenticationHeadroom.js", { spy: true });
 vi.mock("node:v8", { spy: true });
@@ -70,18 +69,11 @@ it.each(["compare_bundles", "match_native_functions"])(
           throw new Error("Comparison must not open a target");
         });
         const server = createServer({ kind: "session", session });
-        const client = new Client(
-          {
-            name: "bundle-operation-refusal",
-            version: "1",
-          },
-          { jsonSchemaValidator: createMcpSchemaValidation() },
-        );
-        const [clientTransport, serverTransport] =
-          InMemoryTransport.createLinkedPair();
+        const client = await linkFixtureClient(server, {
+          name: "bundle-operation-refusal",
+          version: "1",
+        });
         try {
-          await server.connect(serverTransport);
-          await client.connect(clientTransport);
           const result = await client.callTool({
             name: operation,
             arguments: { left_bundle_path: path, right_bundle_path: path },

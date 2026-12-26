@@ -1,0 +1,121 @@
+import { resolve } from "node:path";
+import { expect, it } from "vitest";
+import { inspectDelphiMapInputSchema } from "../../domain/native/delphiMap.js";
+import { hasDelphiMapHeader } from "../../domain/native/delphiMapSyntax.js";
+import { parseDelphiMap } from "./DelphiMapParser.js";
+
+it("keeps public symbols with spaces and counts rows with incomplete coordinates or names", async () => {
+  const text = [
+    "Address Publics by Name",
+    "0001:00F0\t  Unit.Café with spaces",
+    "unit:0000\tUnit.Invalid",
+    "0001:00F1",
+    "Address Publics by Value",
+    "1:f0 Unit.Café with spaces",
+  ].join("\n");
+  const path = resolve("program.map");
+  const input = inspectDelphiMapInputSchema.parse({ path });
+
+  const report = await parseDelphiMap(
+    text,
+    { path, sha256: "0".repeat(64), bytes: Buffer.byteLength(text) },
+    input,
+  );
+
+  expect(report).toMatchObject({
+    tables: {
+      by_name: { first_malformed_line: 3, malformed_rows: 2 },
+      by_value: { malformed_rows: 0 },
+    },
+    page: { status: "partial", observed_matches: 1 },
+    rows: [
+      {
+        address: "0001:00F0",
+        symbol: "Unit.Café with spaces",
+        by_name: { first_line: 2, rows: 1 },
+        by_value: { first_line: 6, rows: 1 },
+      },
+    ],
+  });
+});
+
+it("cooperates with cancellation while scanning MAP records", async () => {
+  const text =
+    "Address Publics by Name\n" + "0001:00F0 Unit.Foo\n".repeat(4096);
+  const path = resolve("program.map");
+  const input = inspectDelphiMapInputSchema.parse({ path });
+  const controller = new AbortController();
+  const parsing = parseDelphiMap(
+    text,
+    { path, sha256: "0".repeat(64), bytes: Buffer.byteLength(text) },
+    input,
+    controller.signal,
+  );
+  controller.abort();
+  await expect(parsing).rejects.toMatchObject({ reason: "cancelled" });
+});
+
+it("keeps line coverage partial across a malformed source table header", async () => {
+  const text = [
+    "Line numbers for UnitA",
+    "12 0001:0010",
+    "Line numbers for UnitA(Project (test)/UnitA.pas) segment .text",
+    "13 0001:0012 14 0001:0014",
+  ].join("\n");
+  const path = resolve("program.map");
+  const input = inspectDelphiMapInputSchema.parse({
+    path,
+    collection: "lines",
+  });
+
+  const report = await parseDelphiMap(
+    text,
+    { path, sha256: "0".repeat(64), bytes: Buffer.byteLength(text) },
+    input,
+  );
+
+  expect(report).toMatchObject({
+    tables: {
+      lines: {
+        first_header_line: 1,
+        first_malformed_line: 1,
+        malformed_rows: 1,
+      },
+    },
+    page: { status: "partial", observed_matches: 2 },
+    source_tables: [
+      {
+        module: "UnitA",
+        source: "Project (test)/UnitA.pas",
+        section: ".text",
+        header_line: 3,
+      },
+    ],
+    rows: [
+      {
+        address: "0001:0012",
+        header_line: 3,
+        map_line: 4,
+        source_line: "13",
+      },
+      {
+        address: "0001:0014",
+        header_line: 3,
+        map_line: 4,
+        source_line: "14",
+      },
+    ],
+  });
+});
+
+it("recognizes complete MAP header lines in a bounded prefix", () => {
+  const header = Buffer.from("Address Publics by Name");
+  const text = Buffer.from(
+    "\uFEFFAddress Publics by Name\n0001:0010 Unité.Foo",
+  );
+  const cut = text.indexOf(Buffer.from("é")) + 1;
+
+  expect(hasDelphiMapHeader(header, header.length)).toBe(true);
+  expect(hasDelphiMapHeader(header, header.length + 1)).toBe(false);
+  expect(hasDelphiMapHeader(text.subarray(0, cut), text.length)).toBe(true);
+});

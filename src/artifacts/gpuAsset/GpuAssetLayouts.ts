@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "../../domain/nonzeroByteCounts.js";
 import {
   fitRegions,
   malformed,
@@ -80,6 +81,12 @@ const storageUnits = (
   return formats.map((format) => [format, unit] as const);
 };
 
+const numericLegacyFourCcs = (...formats: readonly number[]): string[] =>
+  formats.map((format) => String.fromCharCode(format, 0, 0, 0));
+const AMBIGUOUS_LEGACY_DDS_FOUR_CCS = new Set(
+  numericLegacyFourCcs(36, 110, 111, 112, 113, 114, 115),
+);
+
 const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits([...dxgiRange(70, 72), ...dxgiRange(79, 81)], 4, 4, 8),
   ...storageUnits(["DXT1", "ATI1", "BC4U", "BC4S"], 4, 4, 8),
@@ -102,7 +109,9 @@ const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits([...dxgiRange(48, 59), 85, 86, 115, 191], 1, 1, 2),
   ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
-  ...storageUnits([68, 69, "RGBG", "GRGB"], 2, 1, 4),
+  ...storageUnits([68, 69, "RGBG", "GRGB", "UYVY", "YUY2"], 2, 1, 4),
+  ...storageUnits(numericLegacyFourCcs(116), 1, 1, 16),
+  ...storageUnits(numericLegacyFourCcs(117), 1, 1, 2),
 ]);
 
 const ddsStorageUnit = (
@@ -155,6 +164,8 @@ export const ddsLayout = (
   const pfFlags = u32(80);
   const fourCc =
     (pfFlags & DDPF_FOURCC) !== 0 ? header.toString("latin1", 84, 88) : null;
+  const ambiguousFourCc =
+    fourCc !== null && AMBIGUOUS_LEGACY_DDS_FOUR_CCS.has(fourCc);
   const hasDx10 = fourCc === "DX10";
   if (hasDx10 && header.length < 148)
     throw truncatedInput("dds", "DDS_HEADER_DXT10 is cut off", {
@@ -190,7 +201,9 @@ export const ddsLayout = (
         ? 6
         : 1;
   const layers = faces * (dx10 === null ? 1 : Math.max(1, dx10.array_size));
-  const unit = ddsStorageUnit(dx10?.dxgi_format ?? fourCc, pfFlags, u32(88));
+  const unit = ambiguousFourCc
+    ? undefined
+    : ddsStorageUnit(dx10?.dxgi_format ?? fourCc, pfFlags, u32(88));
   const pitchDeclared = (u32(8) & DDSD_PITCH) !== 0;
   const rowsUnpadded =
     unit === undefined ||
@@ -217,7 +230,11 @@ export const ddsLayout = (
       "DDS payload holds 0 bytes but the header declares at least one texel; the file is truncated.",
     );
   }
-  if (expected === null)
+  if (ambiguousFourCc)
+    limitations.push(
+      `DDS numeric FourCC ${String(u32(84))} can name a D3DFORMAT or DXGI_FORMAT. The payload size was not derived.`,
+    );
+  if (expected === null && (!ambiguousFourCc || mips === undefined))
     limitations.push(
       mips === undefined
         ? `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`
@@ -258,7 +275,7 @@ export const ddsLayout = (
             },
           ],
     limitations,
-    regionsExamined: "complete",
+    regionsExamined: ambiguousFourCc ? "unknown" : "complete",
   };
 };
 
@@ -403,7 +420,21 @@ export const glbLayout = async (
   let unresolvedImages = 0;
   let externalImages = 0;
   const buffers = arrayOf(json["buffers"]);
-  const bufferLength = indexOf(asRecord(buffers[0])?.["byteLength"]);
+  const firstBuffer = asRecord(buffers[0]);
+  const bufferLength = indexOf(firstBuffer?.["byteLength"]);
+  if (
+    version === 2 &&
+    firstBuffer?.["uri"] === undefined &&
+    bufferLength !== undefined &&
+    (bin === undefined ? at === declaredLength : bin.length < bufferLength)
+  ) {
+    regionsExamined = "unknown";
+    limitations.push(
+      bin === undefined
+        ? `GLB buffers[0] declares ${String(bufferLength)} embedded bytes but the file has no BIN chunk.`
+        : `The GLB BIN chunk declares ${String(bin.length)} bytes but buffers[0] requires ${String(bufferLength)}.`,
+    );
+  }
   const embeddedByteLimit =
     bufferLength === undefined
       ? undefined
@@ -559,6 +590,7 @@ export const ktxLayout = async (
     });
   let at = 64 + keyValueBytes;
   let levelsRead = 0;
+  const paddingCounts = new NonzeroByteCounts();
   const cube = faces === 6 && arrayElements === 0;
   for (; levelsRead < storedLevels; levelsRead++) {
     const sizeBytes = await read(at, 4);
@@ -568,13 +600,22 @@ export const ktxLayout = async (
       ? 6 * (imageSize + ((4 - (imageSize % 4)) % 4))
       : imageSize;
     regions.push(ktxLevel(levelsRead, at + 4, stored));
-    at += 4 + stored + ((4 - (stored % 4)) % 4);
+    const paddingStart = at + 4 + stored;
+    at = paddingStart + ((4 - (stored % 4)) % 4);
+    if (at === paddingStart || paddingStart >= fileSize) continue;
+    const padding = await read(paddingStart, at - paddingStart);
+    paddingCounts.observe(padding, paddingStart);
   }
   const fit = fitRegions("KTX", regions, fileSize, at);
   const missingLevels = levelsRead < storedLevels;
   if (missingLevels)
     fit.limitations.push(
       `KTX requires ${String(storedLevels)} image data block(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
+    );
+  const hasNonzeroPadding = paddingCounts.firstNonzero !== undefined;
+  if (hasNonzeroPadding)
+    fit.limitations.push(
+      `${String(paddingCounts.nonzeroBytes)} nonzero byte(s) in KTX mip padding, the first at offset ${String(paddingCounts.firstNonzero)}, were not exposed as entries.`,
     );
   const extent: AssetExtent = missingLevels ? "truncated" : fit.extent;
   return {
@@ -598,7 +639,7 @@ export const ktxLayout = async (
     },
     regions: fit.regions,
     limitations: fit.limitations,
-    regionsExamined: "complete",
+    regionsExamined: hasNonzeroPadding ? "unknown" : "complete",
   };
 };
 
@@ -629,21 +670,46 @@ const KTX2_LEVEL_ALIGNMENTS: readonly (readonly [number, number])[] = [
   [184, 16],
 ];
 
-const KTX2_ASTC_SFLOAT_FORMATS = { first: 1000066000, last: 1000066013 };
-const ASTC_BLOCK_BYTES = 16;
+const KTX2_EXTENSION_LEVEL_ALIGNMENTS: readonly (readonly [
+  first: number,
+  last: number,
+  alignment: number,
+])[] = [
+  [1000054000, 1000054007, 8],
+  [1000066000, 1000066013, 16],
+  [1000156000, 1000156001, 4],
+  [1000156007, 1000156008, 4],
+  [1000156009, 1000156011, 8],
+  [1000156017, 1000156018, 4],
+  [1000156019, 1000156021, 8],
+  [1000156027, 1000156028, 8],
+  [1000288000, 1000288029, 16],
+  [1000340000, 1000340001, 4],
+  [1000460000, 1000460003, 4],
+  [1000464000, 1000464000, 4],
+  [1000470000, 1000470001, 4],
+  [1000609000, 1000609001, 4],
+  [1000609002, 1000609002, 8],
+  [1000609003, 1000609004, 4],
+  [1000609005, 1000609005, 8],
+  [1000609006, 1000609007, 4],
+  [1000609008, 1000609008, 8],
+  [1000609009, 1000609010, 4],
+  [1000609011, 1000609011, 8],
+];
 
 const ktx2LevelAlignment = async (
   vkFormat: number,
   dfd: { readonly offset: number; readonly length: number },
   read: AssetRead,
 ): Promise<number | undefined> => {
-  if (
-    vkFormat >= KTX2_ASTC_SFLOAT_FORMATS.first &&
-    vkFormat <= KTX2_ASTC_SFLOAT_FORMATS.last
-  )
-    return ASTC_BLOCK_BYTES;
   if (vkFormat !== 0)
-    return KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1];
+    return (
+      KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1] ??
+      KTX2_EXTENSION_LEVEL_ALIGNMENTS.find(
+        ([first, last]) => vkFormat >= first && vkFormat <= last,
+      )?.[2]
+    );
   const sizeWordBytes = 4;
   const basicHeaderBytes = 24;
   const prefixBytes = sizeWordBytes + basicHeaderBytes;
@@ -726,6 +792,25 @@ const ktx2ExtentLimitations = async (
   ];
 };
 
+const ktx2LevelLengthLimitations = (
+  scheme: number,
+  levels: Ktx2Metadata["levels"],
+): string[] => {
+  if (scheme !== 0 && scheme !== 1) return [];
+  const limitations: string[] = [];
+  for (const [level, row] of levels.entries()) {
+    if (row.uncompressed_length === (scheme === 0 ? row.length : 0)) continue;
+    const requirement =
+      scheme === 0
+        ? `match byteLength ${String(row.length)} without supercompression`
+        : "be zero for BasisLZ";
+    limitations.push(
+      `KTX2 level ${String(level)} declares uncompressedByteLength ${String(row.uncompressed_length)}. It must ${requirement}.`,
+    );
+  }
+  return limitations;
+};
+
 export const ktx2Layout = async (
   header: Buffer,
   fileSize: number,
@@ -802,6 +887,7 @@ export const ktx2Layout = async (
   );
   const fit = fitRegions("KTX2", regions, fileSize, declaredEnd);
   const scheme = fields.u32(44);
+  const lengthLimitations = ktx2LevelLengthLimitations(scheme, levelRows);
   const extentLimitations = await ktx2ExtentLimitations(
     headerEnd,
     fit.extent === "trailing-bytes" ? declaredEnd : fileSize,
@@ -832,7 +918,14 @@ export const ktx2Layout = async (
       extent_check: fit.extent,
     },
     regions: fit.regions,
-    limitations: [...fit.limitations, ...extentLimitations],
-    regionsExamined: extentLimitations.length === 0 ? "complete" : "unknown",
+    limitations: [
+      ...fit.limitations,
+      ...extentLimitations,
+      ...lengthLimitations,
+    ],
+    regionsExamined:
+      extentLimitations.length === 0 && lengthLimitations.length === 0
+        ? "complete"
+        : "unknown",
   };
 };

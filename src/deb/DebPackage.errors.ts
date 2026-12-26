@@ -1,27 +1,35 @@
 import { ParseFailureError } from "../domain/parseFailure.js";
+import type { TargetFailureOf } from "../domain/targetFailure.js";
 import type {
   DEB_PACKAGE_LIMIT_MAXIMA,
   DebPackage,
 } from "../domain/deb/debPackage.js";
 
-export class DebPackageFormatFailure extends ParseFailureError<
-  "malformed" | "unsupported" | "truncated"
-> {
+type DebFormatKind = "malformed" | "unsupported" | "truncated";
+
+export class DebPackageFormatFailure extends ParseFailureError<DebFormatKind> {
   constructor(
-    kind: "malformed" | "unsupported" | "truncated",
-    message: string,
+    failure: TargetFailureOf<DebFormatKind>,
     readonly partial?: DebPackage,
     options?: ErrorOptions,
   ) {
-    super(
-      kind === "unsupported"
-        ? { kind, format: "deb", detail: message, undecodedContent: true }
-        : { kind, format: "deb", detail: message },
-      options,
-    );
+    super(failure, options);
     this.name = "DebPackageFormatFailure";
   }
 }
+
+export const debFormatFailure = (
+  kind: DebFormatKind,
+  detail: string,
+  options?: ErrorOptions,
+) =>
+  new DebPackageFormatFailure(
+    kind === "unsupported"
+      ? { kind, format: "deb", detail, undecodedContent: true }
+      : { kind, format: "deb", detail },
+    undefined,
+    options,
+  );
 
 export class DebPackageCapacityFailure extends ParseFailureError<"limit"> {
   constructor(

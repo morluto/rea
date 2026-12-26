@@ -5,7 +5,7 @@ import {
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import {
   link,
   lstat,
@@ -17,7 +17,7 @@ import {
   type FileHandle,
 } from "node:fs/promises";
 import type { Stats } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, resolve, sep } from "node:path";
 
 import {
   EvidenceFileError,
@@ -91,17 +91,25 @@ export function writeTextParts(
   recovery?: EvidencePublicationRecovery,
 ): Promise<TextWriteResult> {
   return resources
-    .run(() =>
-      writeTextPartsOwned(
-        parts,
-        path,
-        overwrite,
-        resources,
-        cancellation,
-        recovery,
-      ),
+    .run(
+      () =>
+        writeTextPartsOwned(
+          parts,
+          path,
+          overwrite,
+          resources,
+          cancellation,
+          recovery,
+        ),
+      cancellation?.signal,
     )
     .catch((cause: unknown) => {
+      if (
+        isAborted(cancellation?.signal) &&
+        cause instanceof ArtifactReaderFailure &&
+        cause.reason === "cancelled"
+      )
+        return err(cancelledBy(cancellation.operation, cancellation.signal));
       const cleanup =
         cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined
           ? cause.cleanup
@@ -127,10 +135,8 @@ const writeTextPartsOwned = async (
   const requestedPath = absoluteCallerPath(path);
   try {
     assertWriteActive(cancellation);
-    if (HOST_PLATFORM.platform !== "win32" && requestedPath.endsWith("/"))
-      return err(
-        new EvidenceFileError("write", "not-file", { path: requestedPath }),
-      );
+    if (isDirectoryPathForm(path.replaceAll(sep, "/")))
+      return err(new EvidenceFileError("write", "not-file", { path }));
     const selectedParent = dirname(requestedPath);
     if (!(await stat(selectedParent)).isDirectory())
       return err(

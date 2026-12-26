@@ -73,6 +73,7 @@ const normalizeText = (
   text: string,
   projection: AddressProjection,
   dimension: NormalizedViewDimension,
+  architecture: string | null,
 ): {
   readonly text: string;
   readonly counts: MaskingCounts;
@@ -96,6 +97,7 @@ const normalizeText = (
   const addressLocation = createTextAddressLocator(
     text,
     dimension === "assembly_normalized",
+    architecture,
   );
   if (text.includes(REPLACEMENT_DELIMITER)) return null;
   const normalized = transformProviderText(
@@ -394,11 +396,13 @@ const projectTexts = (
     viewText(left, dimension),
     leftProjection,
     dimension,
+    left.target.architecture,
   );
   const rightText = normalizeText(
     viewText(right, dimension),
     rightProjection,
     dimension,
+    right.target.architecture,
   );
   const sides = (leftFailed: boolean, rightFailed: boolean) =>
     [...(leftFailed ? ["Left"] : []), ...(rightFailed ? ["Right"] : [])].join(

@@ -73,6 +73,13 @@ export interface XarToc {
   readonly files: readonly XarTocFile[];
   readonly signatures: readonly XarTocSignature[];
   readonly metadataRanges: readonly XarHeapRange[];
+  readonly checksum:
+    | (XarHeapRange & {
+        readonly state: "declared";
+        readonly algorithm: string;
+      })
+    | { readonly state: "invalid_extent" }
+    | null;
   readonly refusals: readonly XarTocRefusal[];
 }
 
@@ -161,13 +168,19 @@ const heapRange = (
     : undefined;
 };
 
+const ESCAPED_COMMON_NAME =
+  /(?:^|\n| \+ )CN=((?:\\[^]|[^\\\n])*?)(?= \+ |\n|$)/u;
+
 const commonName = (distinguishedName: string): string | null => {
-  for (const line of distinguishedName.split(/\n/u)) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("CN=")) return trimmed.slice(3) || null;
-  }
-  const match = /(?:^|,)\s*CN\s*=\s*([^,]+)/u.exec(distinguishedName);
-  return match?.[1]?.trim() || null;
+  const escaped = ESCAPED_COMMON_NAME.exec(distinguishedName)?.[1] ?? "";
+  const value = escaped.replace(
+    /\\(?:([0-9A-F]{2})|([^]))/gu,
+    (_match, hex: string | undefined, character: string) =>
+      hex === undefined
+        ? character
+        : String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+  return value || null;
 };
 
 const parseCertificates = (parent: Element): XarCertificateNames[] => {
@@ -376,11 +389,23 @@ const parseXarTocDocument = (
     parseSignature(signature, "signature"),
     parseSignature(xSignature, "x-signature"),
   ].filter((record): record is XarTocSignature => record !== null);
-  for (const element of [
-    childElement(toc, "checksum"),
-    signature,
-    xSignature,
-  ]) {
+  const checksumElement = childElement(toc, "checksum");
+  let checksum: XarToc["checksum"] = null;
+  if (checksumElement !== undefined) {
+    const range = heapRange(checksumElement, "size");
+    if (range === undefined) checksum = { state: "invalid_extent" };
+    else {
+      state.metadataRanges.push(range);
+      checksum = {
+        ...range,
+        state: "declared",
+        algorithm: (checksumElement.getAttribute("style") ?? "")
+          .trim()
+          .toLowerCase(),
+      };
+    }
+  }
+  for (const element of [signature, xSignature]) {
     const range =
       element === undefined ? undefined : heapRange(element, "size");
     if (range !== undefined) state.metadataRanges.push(range);
@@ -389,6 +414,7 @@ const parseXarTocDocument = (
     files: state.files,
     signatures,
     metadataRanges: state.metadataRanges,
+    checksum,
     refusals: state.refusals,
   });
 };

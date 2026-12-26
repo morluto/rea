@@ -56,6 +56,7 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import {
   noProviderEffects,
   availableFixtureProvider,
+  createFixtureProviderIdentity,
   supportedFixtureTarget,
   observed,
 } from "../../fixtures/analysisExecution.js";
@@ -492,11 +493,12 @@ it("preserves caller-selected paths and verbatim crash signals", async () => {
   ).rejects.toThrow(/Invalid arguments/u);
 });
 
-describe("guided prompt completion registry", () => {
-  it("applies the MCP 100-value limit while reporting total and hasMore", async () => {
+describe("retained ID completion over MCP", () => {
+  it("drains ID completion before reset and stops cancelled scans", async () => {
     const session = fixtureSession();
+    retainPromptResources(session);
     const evidenceIds: string[] = [];
-    for (let index = 0; index < 150; index += 1) {
+    for (let index = 0; index < 2_100; index += 1) {
       const evidence = createEvidence(
         unknownTarget("not-observed"),
         fixtureProvider,
@@ -511,19 +513,80 @@ describe("guided prompt completion registry", () => {
       expect(session.recordEvidence(evidence).ok).toBe(true);
       evidenceIds.push(evidence.evidence_id);
     }
-    const client = await connect(createServer({ kind: "session", session }));
-    retainPromptResources(session);
-
+    const server = createServer({ kind: "session", session });
+    server.enableRequestTracking();
+    const client = new Client(
+      { name: "evidence-completion-cancellation", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    retainPromptResources(client, server);
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const clientSend = vi.spyOn(clientTransport, "send");
+    const serverSend = vi.spyOn(serverTransport, "send");
     const bundle = vi.spyOn(session, "immutableEvidenceBundle");
-    const result = await client.complete({
+    const roster = session.recordsForAnalysis();
+    const controller = new AbortController();
+    const readLastId = vi.fn();
+    const records = vi.spyOn(session, "recordsForAnalysis");
+    const readFirstId = vi
+      .fn()
+      .mockImplementationOnce(() => controller.abort());
+    const observed = roster.map((record, index) => {
+      if (index !== 0 && index !== roster.length - 1) return record;
+      return {
+        ...record,
+        get evidence_id() {
+          if (index === 0) readFirstId();
+          else readLastId();
+          return record.evidence_id;
+        },
+      };
+    });
+    records.mockReturnValueOnce(observed);
+    const prefixRequest = {
       ref: { type: "ref/prompt", name: "verify_reconstruction" },
       argument: { name: "comparison_evidence_id", value: "ＥＶ_" },
-    });
+    } as const;
+    await expect(
+      client.complete(prefixRequest, { signal: controller.signal }),
+    ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
+    const request = clientSend.mock.calls[0]?.[0];
+    expect(request).toMatchObject({ method: "completion/complete" });
+    expect(await server.drainRequests()).toBe(true);
+    expect(readLastId).not.toHaveBeenCalled();
+    expect(
+      serverSend.mock.calls.some(
+        ([message]) =>
+          request !== undefined &&
+          "id" in request &&
+          "id" in message &&
+          message.id === request.id,
+      ),
+    ).toBe(false);
+    await client.ping();
+    const result = await client.complete(prefixRequest);
     expect(result.completion).toEqual({
       values: evidenceIds.sort().slice(0, 100),
-      total: 150,
+      total: evidenceIds.length,
       hasMore: true,
     });
+    const clearing = vi.fn(() => Promise.resolve(ok(null)));
+    let reset: ReturnType<typeof session.resetInvestigation> | undefined;
+    readFirstId.mockImplementationOnce(() => {
+      reset = session.resetInvestigation({ retryCleanup: clearing });
+    });
+    records.mockReturnValueOnce(observed);
+    expect((await client.complete(prefixRequest)).completion).toEqual(
+      result.completion,
+    );
+    await expect(reset).resolves.toMatchObject({ ok: true });
+    expect(readLastId).toHaveBeenCalledBefore(clearing);
+    expect((await client.complete(prefixRequest)).completion.values).toEqual(
+      [],
+    );
     const newlyRetained = createEvidence(
       unknownTarget("not-observed"),
       fixtureProvider,
@@ -536,7 +599,7 @@ describe("guided prompt completion registry", () => {
       },
     );
     expect(session.recordEvidence(newlyRetained).ok).toBe(true);
-    const records = vi.spyOn(session, "recordsForAnalysis");
+    records.mockClear();
     expect(
       (
         await client.complete({
@@ -555,7 +618,8 @@ describe("guided prompt completion registry", () => {
     expect(records).not.toHaveBeenCalled();
     expect(bundle).not.toHaveBeenCalled();
   });
-
+});
+describe("guided prompt completion registry", () => {
   it("emits prompts/list_changed and scopes the updated prompt", async () => {
     const families = new Set([
       "session",
@@ -798,7 +862,146 @@ it.each(["replacement", "shutdown"])(
   },
 );
 
+const completionInventory = (
+  kind: "procedure" | "document",
+  onScan?: () => void,
+) => {
+  const lastName = `last-${kind}`;
+  const readLastName = vi.fn(() => lastName);
+  const names = Array.from({ length: 6_000 }, (_, index) => `${kind}-${index}`);
+  if (onScan !== undefined)
+    Object.defineProperty(names, 0, {
+      get() {
+        onScan();
+        return `${kind}-0`;
+      },
+    });
+  Object.defineProperty(names, names.length - 1, { get: readLastName });
+  const inventory = ok({
+    ...createAnalysisExecution([], createFixtureProviderIdentity()),
+    result:
+      kind === "document"
+        ? names
+        : Array.from({ length: names.length }, (_, index) => ({
+            address: `0x${index.toString(16)}`,
+            get value() {
+              return names[index]!;
+            },
+          })),
+  });
+  return { inventory, lastName, readLastName };
+};
 describe("guided prompt completion lifecycle", () => {
+  it.each(["procedure", "document"] as const)(
+    "discards %s suggestions when the target closes during the inventory scan",
+    async (kind) => {
+      const directory = await createTestTempDirectory("rea-completion-close-");
+      const target = join(directory, "target.hop");
+      await writeFile(target, "fixture target");
+      let closing: ReturnType<Client["callTool"]> | undefined;
+      const { inventory, lastName, readLastName } = completionInventory(
+        kind,
+        () => {
+          closing ??= client.callTool({ name: "close_binary", arguments: {} });
+        },
+      );
+      const { client } = await createWarmCompletionFixture(inventory);
+      const opened = await client.callTool({
+        name: "open_binary",
+        arguments: { path: target },
+      });
+      expect(opened.isError).not.toBe(true);
+      const warmed = await client.callTool({
+        name: "list_documents",
+        arguments: {},
+      });
+      expect(warmed.isError).not.toBe(true);
+      await withVerifierCleanup(async () => {
+        const suggestions = await complete(client, kind, lastName);
+        expect(closing).toBeDefined();
+        expect((await closing)?.isError).not.toBe(true);
+        expect(suggestions).toEqual([]);
+        expect(readLastName).not.toHaveBeenCalled();
+        expect(await complete(client, kind, "")).toEqual([]);
+      }, [() => Promise.allSettled(closing === undefined ? [] : [closing])]);
+    },
+  );
+
+  it.each(["procedure", "document"] as const)(
+    "cancels a %s completion after the provider returns its inventory",
+    async (kind) => {
+      const controller = new AbortController();
+      const { lastName, readLastName, inventory } = completionInventory(kind);
+      let cancellation: NodeJS.Immediate | undefined;
+      const server = new EvidenceMcpServer(
+        { name: `${kind}-completion-cancellation`, version: "1" },
+        {},
+        undefined,
+        createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
+      );
+      server.enableRequestTracking();
+      registerGuidedPrompts(server, {
+        execute(operation) {
+          expect(operation).toBe(
+            kind === "document" ? "list_documents" : "list_procedures",
+          );
+          if (cancellation === undefined)
+            cancellation = setImmediate(() => controller.abort());
+          return Promise.resolve(inventory);
+        },
+      });
+      const client = new Client(
+        { name: `${kind}-completion-client`, version: "1" },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      );
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      retainPromptResources(client, server);
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      const clientSend = vi.spyOn(clientTransport, "send");
+      const serverSend = vi.spyOn(serverTransport, "send");
+
+      try {
+        const outcome = await client
+          .complete(
+            {
+              ref: { type: "ref/prompt", name: "investigate_feature" },
+              argument: { name: kind, value: lastName },
+            },
+            { signal: controller.signal },
+          )
+          .then(
+            (reply) => reply,
+            (cause: unknown) => cause,
+          );
+        const request = clientSend.mock.calls[0]?.[0];
+        expect(request).toMatchObject({ method: "completion/complete" });
+        expect(await server.drainRequests()).toBe(true);
+        expect(readLastName).not.toHaveBeenCalled();
+        expect(outcome).toMatchObject({
+          code: "REQUEST_TIMEOUT",
+          message: expect.stringContaining("AbortError"),
+        });
+        await client.ping();
+        expect(await complete(client, kind, lastName)).toEqual([lastName]);
+        expect(readLastName).toHaveBeenCalled();
+        expect(
+          serverSend.mock.calls.some(
+            ([message]) =>
+              request !== undefined &&
+              "id" in request &&
+              "id" in message &&
+              "result" in message &&
+              message.id === request.id,
+          ),
+        ).toBe(false);
+      } finally {
+        if (cancellation !== undefined) clearImmediate(cancellation);
+      }
+    },
+  );
+
   it("survives a cancelled completion and ignores its late result", async () => {
     let calls = 0;
     const completionStart = phaseGate();
@@ -922,7 +1125,9 @@ describe("guided prompt completion lifecycle", () => {
   });
 });
 
-const createWarmCompletionFixture = async () => {
+const createWarmCompletionFixture = async (
+  inventory?: ReturnType<typeof completionInventory>["inventory"],
+) => {
   const identity = {
     id: "deep-fixture",
     name: "Deep fixture provider",
@@ -967,6 +1172,7 @@ const createWarmCompletionFixture = async () => {
             (operation !== "list_documents" && operation !== "list_procedures")
           )
             return Promise.resolve(undefined);
+          if (inventory !== undefined) return Promise.resolve(inventory);
           const gate = completionGate;
           if (gate === undefined)
             return Promise.resolve(

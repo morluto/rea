@@ -25,7 +25,6 @@ const BINDING_BUDGETS = {
     unit: "bytes",
   },
 } as const satisfies Record<string, ParameterBudget>;
-export type SolidityMetadataBudget = keyof typeof BINDING_BUDGETS;
 
 export const solidityMetadataBudgetLimit =
   parameterBudgetLimitFor(BINDING_BUDGETS);

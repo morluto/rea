@@ -19,38 +19,6 @@ const { parseSkillManifestMetadata } = await importVerifierSource(
   import.meta.url,
 );
 
-const { evaluateCodexEvents } = await tsImport(
-  new URL("../tests/evaluation/model-evals/CodexAgentEval.ts", import.meta.url)
-    .href,
-  import.meta.url,
-);
-const { MISSING_TARGET_SCENARIO, nativeProviderScenario } = await tsImport(
-  new URL(
-    "../tests/evaluation/model-evals/AgentEvaluationScenarios.ts",
-    import.meta.url,
-  ).href,
-  import.meta.url,
-);
-const {
-  createAgentEvaluationFixtures,
-  agentFixtureClaims,
-  agentFixtureAnswerInstructions,
-} = await tsImport(
-  new URL(
-    "../tests/evaluation/model-evals/AgentEvaluationFixtures.ts",
-    import.meta.url,
-  ).href,
-  import.meta.url,
-);
-const { assertAgentEvaluationReportPassed, summarizeAgentEvaluation } =
-  await tsImport(
-    new URL(
-      "../tests/evaluation/model-evals/AgentEvaluationReport.ts",
-      import.meta.url,
-    ).href,
-    import.meta.url,
-  );
-
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const verifierRun = createVerifierRun();
 const timeoutMs = Number(process.env.REA_AGENT_EVAL_TIMEOUT_MS ?? 480_000);
@@ -107,6 +75,40 @@ const { runCodex, runProcess, readCommandVersion } = commands;
 await withVerifierCleanup(
   async () => {
     const codexVersion = await readCommandVersion(codex);
+    const { evaluateCodexEvents } = await tsImport(
+      new URL(
+        "../tests/evaluation/model-evals/CodexAgentEval.ts",
+        import.meta.url,
+      ).href,
+      import.meta.url,
+    );
+    const { MISSING_TARGET_SCENARIO, nativeProviderScenario } = await tsImport(
+      new URL(
+        "../tests/evaluation/model-evals/AgentEvaluationScenarios.ts",
+        import.meta.url,
+      ).href,
+      import.meta.url,
+    );
+    const {
+      createAgentEvaluationFixtures,
+      agentFixtureClaims,
+      agentFixtureAnswerInstructions,
+    } = await tsImport(
+      new URL(
+        "../tests/evaluation/model-evals/AgentEvaluationFixtures.ts",
+        import.meta.url,
+      ).href,
+      import.meta.url,
+    );
+    const { assertAgentEvaluationReportPassed, summarizeAgentEvaluation } =
+      await tsImport(
+        new URL(
+          "../tests/evaluation/model-evals/AgentEvaluationReport.ts",
+          import.meta.url,
+        ).href,
+        import.meta.url,
+      );
+
     await Promise.all([
       mkdir(fixtureRoot, { recursive: true }),
       mkdir(account),
@@ -161,6 +163,7 @@ await withVerifierCleanup(
         .filter((value) => value.length > 0),
     );
     const targets = await createTargets(
+      createAgentEvaluationFixtures,
       fixtureRoot,
       requestedScenarioIds.size === 0 || requestedScenarioIds.has("managed"),
     );
@@ -393,7 +396,11 @@ await withVerifierCleanup(
   ],
 );
 
-async function createTargets(root, includeManaged) {
+async function createTargets(
+  createAgentEvaluationFixtures,
+  root,
+  includeManaged,
+) {
   const fixtures = await createAgentEvaluationFixtures(root, repositoryRoot);
   const largeJavascript = join(root, "large-app");
   await mkdir(join(largeJavascript, "lib"), { recursive: true });

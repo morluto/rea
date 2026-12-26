@@ -1,16 +1,18 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 it("reports an unrecognized file's leading bytes and the tools that accept any file", async () => {
   const root = await createTestTempDirectory("rea-open-unrecognized-");
   const path = join(root, "image.bin");
   const content = "plain text, not an executable\n";
   await writeFile(path, content);
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await sharedMcp();
 
   for (const name of ["open_binary", "inspect_artifact"]) {
     const refused = parseMcpToolError(await call(name, { path }));
@@ -23,7 +25,7 @@ it("reports an unrecognized file's leading bytes and the tools that accept any f
       },
       remediation: {
         action:
-          'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.',
+          'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. If it could be a device update, extract_firmware looks for firmware layers anywhere in it, such as a compressed file system, and returns the programs inside. It needs Linux and Unblob. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.',
       },
     });
   }
@@ -53,7 +55,7 @@ it.each([
     const path = join(root, "cut.bin");
     const bytes = Buffer.from(hex, "hex");
     await writeFile(path, bytes);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
 
     for (const name of ["open_binary", "inspect_artifact"]) {
       const refused = parseMcpToolError(await call(name, { path }));

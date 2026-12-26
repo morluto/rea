@@ -13,6 +13,7 @@ import {
   vsixPackageMalformedManifestFixture,
 } from "../../src/vsix/VsixPackage.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 // distinct-adapter: CLI checks web extension host entry point, extension identity/activation, malformed manifest limitations and CLI/MCP budget parity. MCP checks default summary framing, manifest description bounds, absolute path validation and Zstandard refusal facts.
 
@@ -198,6 +199,81 @@ cliTest(
     expect(evidence.normalized_result.limitations).toEqual(
       expect.arrayContaining([expect.stringContaining("not well-formed XML")]),
     );
+  },
+);
+
+cliTest(
+  "uses the selected VSIX structure budget for refusal and retry in both adapters",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-vsix-structure-");
+    const path = join(root, "pkg.vsix");
+    await writeFile(
+      path,
+      await vsixPackageFixture({
+        vsixmanifest: "<PackageManifest><Metadata/><Assets/></PackageManifest>",
+        packageJson: '{"name":"hello","publisher":"demo","version":"1.0.0"}',
+      }),
+    );
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    for (const [boundary, count] of [
+      ["xml_nodes", 3],
+      ["json_values", 7],
+    ] as const) {
+      const parameter = `max_${boundary}`;
+      const flag = `--${parameter.replaceAll("_", "-")}`;
+      const run = (maximum: number) =>
+        cli.run({
+          arguments: [
+            "inspect-vsix-package",
+            path,
+            flag,
+            String(maximum),
+            "--json",
+          ],
+        });
+      const failed = await run(1);
+      expect(failed.exitCode).toBe(1);
+      const refusal = {
+        code: "resource_constraint",
+        details: {
+          reported_limits: { boundary, maximum: 1, lower_bound: 2 },
+          limit: {
+            control_kind: "parameter",
+            parameter,
+            effective_value: 1,
+            minimum: 1,
+            default_value: 1_048_576,
+            unit: "count",
+            applies_at: "next_call",
+          },
+        },
+      };
+      expect(failed.json).toMatchObject(refusal);
+      expect(failed.json).toMatchObject({
+        details: { limit: { cli_flag: flag } },
+      });
+      const error = parseMcpToolError(
+        await call("inspect_vsix_package", { path, [parameter]: 1 }),
+      ).error;
+      expect(error).toMatchObject(refusal);
+      expect(error).not.toHaveProperty("details.limit.cli_flag");
+      for (const failure of [failed.json, error]) {
+        expect(failure).not.toHaveProperty("details.limit.required_value");
+        expect(failure).not.toHaveProperty("details.reported_limits.required");
+      }
+      const retried = await run(count);
+      expect(retried.exitCode, retried.stderr).toBe(0);
+      const input = { path, [parameter]: count };
+      const reply = await call("inspect_vsix_package", input);
+      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+      const evidence = completeVsixEvidenceSchema.parse(retried.json);
+      const mcp = completeVsixEvidenceSchema.parse(reply.structuredContent);
+      expect(evidence.parameters).toEqual(input);
+      expect(mcp.parameters).toEqual(input);
+      expect(mcp.normalized_result).toEqual(evidence.normalized_result);
+      expect(evidence.normalized_result.package_identity?.name).toBe("hello");
+    }
   },
 );
 

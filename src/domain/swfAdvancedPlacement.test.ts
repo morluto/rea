@@ -24,15 +24,33 @@ const movie = (bytes: number[], version = 13, code = 70) => {
 };
 const pad = (n: number) => Array<number>(n).fill(0xa5);
 
+const black = [0, 0, 0, 255];
+const white = [255, 255, 255, 255];
+const fixed = (whole: number) => [0, 0, whole, 0];
+const blur = [...fixed(4), ...fixed(3)];
+const angle = fixed(1);
+const distance = fixed(2);
+const strength = [0, 1];
+const compositeAndOnePass = 0x21;
+const shadow = [
+  ...blur,
+  ...angle,
+  ...distance,
+  ...strength,
+  compositeAndOnePass,
+];
+const glow = [2, ...black, ...blur, ...strength, compositeAndOnePass];
+const gradientGlow = [4, 2, ...black, ...white, 0, 255, ...shadow];
+
 it.each([
-  [0, ...pad(23)],
-  [1, ...pad(9)],
-  [2, ...pad(15)],
-  [3, ...pad(27)],
-  [4, 2, ...pad(29)],
+  [0, ...black, ...shadow],
+  [1, ...blur, 8],
+  glow,
+  [3, ...black, ...white, ...shadow],
+  gradientGlow,
   [5, 3, 2, ...pad(37)],
   [6, ...pad(80)],
-  [7, 3, ...pad(34)],
+  [7, 3, ...black, ...white, ...black, 0, 128, 255, ...shadow],
 ])(
   "skips the complete filter of type %i before reading a handler",
   (type, ...fields) => {
@@ -51,6 +69,31 @@ it.each([
     );
     expect(script.bytes).toEqual(Buffer.of(7, 0));
     expect(script.metadata.normalized_payload_offset).toBe(file.length - 8);
+  },
+);
+
+it.each([70, 94])(
+  "reads the key handler after the bitmap cache byte in tag %i",
+  (code) => {
+    for (const cache of [0, 1, 2, 255]) {
+      const file = movie(
+        [0x82, 0x26, 9, 0, 23, 0, 14, cache, 1, ...handler],
+        19,
+        code,
+      );
+      const result = decode(file);
+      if (!result.ok)
+        throw new Error(`BitmapCache ${cache}: ${result.error.message}`);
+      expect(result.value.scripts).toHaveLength(1);
+      const script = result.value.scripts[0]!;
+      expect(script.metadata).toMatchObject({
+        tag_code: code,
+        normalized_payload_offset: file.length - 8,
+        clip: { key_code: 65, events: ["keyPress"] },
+        reconstruction: { source: "stop();" },
+      });
+      expect(script.bytes).toEqual(Buffer.of(7, 0));
+    }
   },
 );
 
@@ -74,9 +117,9 @@ it("reads class, display, multiple filter and compositing fields in a sprite", (
     0,
     2,
     1,
-    ...pad(9),
-    2,
-    ...pad(15),
+    ...blur,
+    8,
+    ...glow,
     14,
     1,
     1,
@@ -129,6 +172,47 @@ it("uses the character ID for an image from the same movie", () => {
   });
 });
 
+it("reads the implicit class name of an image without a character ID", () => {
+  const result = decode(
+    movie([0x80, 0x10, 9, 0, ...Buffer.from("Movie\0"), ...handler]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.scripts[0]!.metadata).toMatchObject({
+    tag_code: 70,
+    clip: { depth: 9, character_id: null, key_code: 65, events: ["keyPress"] },
+    reconstruction: { source: "stop();" },
+  });
+});
+
+it("extracts only the PlaceObject4 handler after the image class", () => {
+  const tail = [6, 5, 65, 66];
+  const file = movie(
+    [0x80, 0x10, 9, 0, ...Buffer.from("Movie\0"), ...handler, ...tail],
+    19,
+    94,
+  );
+  const result = decode(file);
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.scripts).toHaveLength(1);
+  const script = result.value.scripts[0]!;
+  expect(script.metadata).toMatchObject({
+    tag_code: 94,
+    clip: { character_id: null, key_code: 65, events: ["keyPress"] },
+    normalized_payload_offset: file.length - tail.length - 8,
+  });
+  expect(script.bytes).toEqual(Buffer.of(7, 0));
+});
+
+it("reads the explicit class before the character ID when both are present", () => {
+  const file = movie([0x82, 0x18, 9, 0, 67, 0, 23, 0, ...handler]);
+  expect(decode(file)).toMatchObject({
+    ok: true,
+    value: {
+      scripts: [{ metadata: { clip: { character_id: 23, key_code: 65 } } }],
+    },
+  });
+});
+
 it("keeps PlaceObject4 data after the action terminator out of the script", () => {
   for (const tail of [[], [6, 5, 65, 66]]) {
     const result = decode(movie([...plain, ...handler, ...tail], 19, 94));
@@ -152,11 +236,17 @@ it.each([
   [[0x82, 32, 9, 0, 23, 0, 1, ...handler], 10, 70],
   [[0x82, 128, 9, 0, 23, 0, ...handler], 13, 70],
   [[0x82, 1, 9, 0, 23, 0, 1, 8, ...handler], 13, 70],
+  [[0x82, 1, 9, 0, 23, 0, 1, ...glow.slice(0, -1), ...handler], 19, 94],
+  [[0x82, 1, 9, 0, 23, 0, 1, ...gradientGlow.slice(0, -1), ...handler], 13, 70],
   [[0x82, 1, 9, 0, 23, 0, 1, 4, 255, ...handler], 13, 70],
   [[0x82, 1, 9, 0, 23, 0, 1, 5, 255, 255, ...handler], 13, 70],
   [[0x82, 1, 9, 0, 23, 0, 1, 6, ...handler], 13, 70],
   [[0x82, 8, 9, 0, 65, 66], 13, 70],
+  [[0x80, 16, 9, 0, 65, 66], 13, 70],
+  [[0x80, 16, 9, 0, 65, 0, ...handler.slice(0, -1)], 19, 94],
   [[0x82, 2, 9, 0, 23, 0, 15, ...handler], 13, 70],
+  [[0x82, 4, 9, 0, 23, 0, ...handler], 8, 70],
+  [[0x82, 4, 9, 0, 23, 0, ...handler], 19, 94],
   [[0x82, 32, 9, 0, 23, 0, 2, ...handler], 13, 70],
   [[...plain, ...handler, 6, 1], 13, 70],
   [[...plain, ...handler.slice(0, -1)], 19, 94],

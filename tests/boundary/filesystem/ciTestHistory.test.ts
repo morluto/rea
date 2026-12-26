@@ -1,9 +1,10 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
 
+import { writeCommandStub } from "../../fixtures/shellStub.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { executeWorkflowFixture } from "../../support/workflowGit.js";
 
@@ -164,9 +165,8 @@ async function invoke(
   await writeResponses(directory, artifacts, runs, options);
   await writeFile(output, "");
   await writeFile(calls, "");
-  const fakeGh = join(fakeBin, "gh");
-  await writeFile(
-    fakeGh,
+  await writeCommandStub(
+    join(fakeBin, "gh"),
     [
       "#!/bin/sh",
       'printf \'%s\\n\' "$*" >> "$GH_API_CALLS"',
@@ -202,7 +202,6 @@ async function invoke(
       "",
     ].join("\n"),
   );
-  await chmod(fakeGh, 0o755);
   const result = await executeWorkflowFixture(process.execPath, [script], {
     cwd: directory,
     env: {
@@ -420,18 +419,39 @@ it("keeps concurrent attempt proofs but starts no further lookups after a rate l
   expect(calls).not.toContain("actions/runs/15");
 });
 
-it("stops at a rate-limited schedule listing", async () => {
+it.each(["artifacts", "workflows/ci.yml/runs"])(
+  "starts both complete-suite listings but no further reads when %s is rate limited",
+  async (endpoint) => {
+    const { result, calls } = await invoke(
+      [54, 53, 52].map((id) => artifact(id)),
+      { 54: run(54) },
+      {
+        tier: "full",
+        limitedEndpoint: `repos/example/rea/actions/${endpoint}`,
+      },
+    );
+    expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
+    expect(calls.trim().split("\n")).toHaveLength(2);
+    expect(calls).toContain("name=test-timings-full");
+    expect(calls).toContain("event=schedule");
+  },
+);
+
+it("uses the schedule listing even when only one complete-suite sample exists", async () => {
   const { result, calls } = await invoke(
-    [54, 53, 52].map((id) => artifact(id)),
-    { 54: run(54) },
+    [artifact(54)],
+    {},
     {
       tier: "full",
-      limitedEndpoint: "repos/example/rea/actions/workflows/ci.yml/runs",
+      scheduledRuns: [run(54)],
     },
   );
-  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["54"],
+    artifact_name: "test-timings-full",
+  });
   expect(calls.trim().split("\n")).toHaveLength(2);
-  expect(calls).toContain("event=schedule");
+  expect(calls).not.toContain("actions/runs/54");
 });
 
 it("uses the newest three distinct trusted full runs", async () => {

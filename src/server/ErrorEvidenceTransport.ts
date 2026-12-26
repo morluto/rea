@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
+  ProtocolErrorCode,
   specTypeSchemas,
   isCallToolResult,
   isJSONRPCErrorResponse,
@@ -19,10 +20,9 @@ import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjection
 import { transportClosedByOwner } from "./transportOwnerClose.js";
 import { ForwardingTransport } from "./ForwardingTransport.js";
 import {
-  formatUnknownMcpToolMessage,
-  formatDisabledMcpToolMessage,
-  type AdvertisedToolCatalog,
-} from "./toolCatalogSearch.js";
+  mcpToolLookupRefusal,
+  type McpToolLookup,
+} from "./mcpToolLookupRefusal.js";
 import {
   advertiseToolOutput,
   type AdvertisedToolPresentation,
@@ -31,12 +31,12 @@ import type { EvidenceWriter } from "../application/investigation/InvestigationR
 import {
   AnalysisResourceConstraintError,
   CallerAbort,
+  isAborted,
   OwnerCancellation,
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
 import type { ExclusiveLimitOrRemediation } from "../domain/analysisErrorBase.js";
-import { projectAnalysisErrorWithoutPartialObservation } from "../domain/analysisErrorProjection.js";
-import { mcpInputRefusal } from "./mcpInputRefusal.js";
+import { excerptEnd } from "../domain/excerpt.js";
 import { failureEvidence } from "../domain/agentBudgetFailure.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
@@ -52,11 +52,11 @@ import {
   TARGET_CONTENT_RESULT_META,
 } from "./toolResultEncoding.js";
 import { mcpResponseBudgetLimit } from "../config/mcpResponseBudget.js";
-import { mcpInputElementLimit } from "../config/mcpInputBudget.js";
-import type {
-  ToolAdmission,
-  WithAdmittedAnalysis,
-} from "./analysisAdmission.js";
+import {
+  mcpInputElementRefusal,
+  type McpEvidenceInputLookup,
+} from "./mcpInputRefusal.js";
+import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
 import type { McpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
 import { paginateToolsList } from "./toolListPagination.js";
 import {
@@ -71,17 +71,33 @@ const currentRequestSignal = new AsyncLocalStorage<AbortSignal>();
 export const currentMcpRequestSignal = (): AbortSignal | undefined =>
   currentRequestSignal.getStore();
 
+interface TransportConstraint {
+  readonly operation: string;
+  readonly reason: string;
+  readonly options: ExclusiveLimitOrRemediation & ResourceConstraintRecovery;
+  readonly limits: Readonly<Record<string, JsonValue>>;
+}
+
 interface InFlightMcpRequest {
   readonly id: RequestId;
-  toolName?: string;
-  validation?: McpToolRequest;
-  tracksToolList: boolean;
-  toolListCursor?: string;
+  toolRequest?: McpToolRequest;
+  toolList?: {
+    readonly cursor: string | undefined;
+    readonly cancellation: AbortController;
+  };
   completion?: AbortController;
   replySettling: boolean;
 }
 
 const currentInFlight = new AsyncLocalStorage<InFlightMcpRequest>();
+
+const diagnosticPreview = (text: string, maximum: number) => {
+  const prefix = text.slice(0, excerptEnd(text, maximum));
+  return {
+    diagnostic_preview: prefix,
+    diagnostic_truncated: prefix.length < text.length,
+  };
+};
 
 const replaceToolResultPayload = (
   original: CallToolResult,
@@ -139,10 +155,6 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
   private readonly inFlight = new Map<RequestId, InFlightMcpRequest>();
   private closing = false;
 
-  private get recordEvidence(): EvidenceWriter["recordEvidence"] | undefined {
-    return this.currentEvidenceWriter();
-  }
-
   private get delivery(): ToolResultDelivery {
     return this.currentDelivery();
   }
@@ -154,14 +166,10 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       | undefined,
     private readonly currentDelivery: () => ToolResultDelivery,
     private readonly currentAdmission: () => WithAdmittedAnalysis | undefined,
-    private readonly currentToolAdmission: () => ToolAdmission | undefined,
     private readonly outputPresentation: AdvertisedToolPresentation["output"],
     private readonly maximumInputElements: number,
-    private readonly evidenceReferenceAlternatives: ReadonlySet<string>,
     private readonly toolsListPageBudget: McpToolsListPageBudget,
-    private readonly currentAdvertisedTools: (
-      requested?: string,
-    ) => AdvertisedToolCatalog,
+    private readonly toolLookup: McpToolLookup & McpEvidenceInputLookup,
   ) {
     super(transport);
   }
@@ -193,20 +201,22 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     }
     const owner: InFlightMcpRequest = {
       id: message.id,
-      tracksToolList: false,
       replySettling: false,
     };
     this.inFlight.set(message.id, owner);
-    const schema = discoveryRequestSchema(message.method);
-    const result = schema?.["~standard"].validate(message);
-    if (result?.issues !== undefined) {
+    const refusal =
+      message.method === "tools/call"
+        ? mcpToolLookupRefusal(
+            message,
+            this.toolLookup,
+            this.maximumInputElements,
+          )
+        : discoveryRequestRefusal(message);
+    if (refusal !== undefined) {
       void this.send({
         jsonrpc: "2.0",
         id: message.id,
-        error: {
-          code: -32602,
-          message: `Invalid ${message.method} request: ${JSON.stringify(result.issues)}`,
-        },
+        error: { code: ProtocolErrorCode.InvalidParams, message: refusal },
       }).catch((cause: unknown) =>
         this.onerror?.(
           cause instanceof Error ? cause : new Error(String(cause)),
@@ -244,15 +254,25 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       typeof message.params?.["name"] === "string"
     ) {
       const name = message.params["name"];
-      owner.toolName = name;
-      owner.validation = new McpToolRequest(message.id, name);
+      owner.toolRequest = new McpToolRequest(
+        message.id,
+        name,
+        this.outputPresentation === undefined
+          ? message.params._meta?.["rea.tools/known-metadata"]
+          : undefined,
+        message.params["arguments"],
+      );
       return;
     }
     if (message.method === "tools/list") {
-      owner.tracksToolList = true;
       const params = message.params;
-      if (isRecord(params) && typeof params.cursor === "string")
-        owner.toolListCursor = params.cursor;
+      owner.toolList = {
+        cursor:
+          isRecord(params) && typeof params.cursor === "string"
+            ? params.cursor
+            : undefined,
+        cancellation: new AbortController(),
+      };
       return;
     }
     if (message.method === "completion/complete")
@@ -265,8 +285,8 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     extra: MessageExtraInfo | undefined,
   ): void {
     const deliver = (): void => this.onmessage?.(message, extra);
-    if (owner.validation !== undefined)
-      runMcpToolRequest(owner.validation, deliver);
+    if (owner.toolRequest !== undefined)
+      runMcpToolRequest(owner.toolRequest, deliver);
     else if (owner.completion === undefined) deliver();
     else currentRequestSignal.run(owner.completion.signal, deliver);
   }
@@ -280,16 +300,22 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       "request-cancelled",
       message.params?.["reason"],
     );
-    owner.validation?.cancel(cancellation);
-    owner.completion?.abort(cancellation);
+    this.cancelRequest(owner, cancellation);
     if (!owner.replySettling) this.inFlight.delete(id);
   }
 
+  private cancelRequest(
+    owner: InFlightMcpRequest,
+    reason: CallerAbort | OwnerCancellation,
+  ): void {
+    owner.toolRequest?.cancel(reason);
+    owner.toolList?.cancellation.abort(reason);
+    owner.completion?.abort(reason);
+  }
+
   private cancelAll(reason: CallerAbort | OwnerCancellation): void {
-    for (const owner of this.inFlight.values()) {
-      owner.validation?.cancel(reason);
-      owner.completion?.abort(reason);
-    }
+    for (const owner of this.inFlight.values())
+      this.cancelRequest(owner, reason);
     this.inFlight.clear();
   }
 
@@ -333,15 +359,35 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
           : undefined;
     if (owner !== undefined && this.inFlight.get(owner.id) === owner)
       owner.replySettling = true;
-    const tool = owner?.toolName;
-    const request = this.toolRequestForReply(id, owner);
-    const toolList =
-      owner?.tracksToolList === true
-        ? { cursor: owner.toolListCursor }
+    const failedToolCall =
+      isJSONRPCResultResponse(message) &&
+      isCallToolResult(message.result) &&
+      message.result.isError === true
+        ? message.result
         : undefined;
+    const tool = owner?.toolRequest?.tool;
+    const request = this.toolRequestForReply(id, owner);
+    const toolList = owner?.toolList;
+    request?.beginPublication();
     try {
       const publish = async (): Promise<void> => {
-        const recovered = this.recoverProtocolError(message, tool, request);
+        const reply =
+          failedToolCall !== undefined &&
+          request?.deliverInputRefusal !== undefined
+            ? {
+                ...message,
+                result: replaceToolResultPayload(
+                  failedToolCall,
+                  await request.deliverInputRefusal(),
+                ),
+              }
+            : message;
+        if (isAborted(request?.cancellation.signal)) return;
+        const recovered = await this.recoverError(reply, tool, request);
+        if (
+          (toolList?.cancellation ?? owner?.completion)?.signal.aborted === true
+        )
+          return;
         const advertised =
           toolList !== undefined && id !== undefined
             ? presentOutputSchemasForToolsList(
@@ -356,9 +402,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       if (
         admission !== undefined &&
         request?.holdsAdmission !== true &&
-        isJSONRPCResultResponse(message) &&
-        isCallToolResult(message.result) &&
-        message.result.isError === true
+        failedToolCall !== undefined
       ) {
         const admitted = await admission(
           tool ?? "mcp_tool_error",
@@ -370,8 +414,8 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
             {
               ...message,
               result: replaceToolResultPayload(
-                message.result,
-                this.delivery.toErrorToolResult(
+                failedToolCall,
+                await this.delivery.toErrorToolResult(
                   admitted.error,
                   tool !== undefined && toolReturnsTargetContent(tool),
                 ),
@@ -393,7 +437,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     id: RequestId | undefined,
     owner: InFlightMcpRequest | undefined,
   ): McpToolRequest | undefined {
-    if (owner?.validation !== undefined) return owner.validation;
+    if (owner?.toolRequest !== undefined) return owner.toolRequest;
     if (owner !== undefined || id === undefined) return undefined;
     const scoped = currentMcpToolRequest();
     return scoped?.id === id ? scoped : undefined;
@@ -414,22 +458,42 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     tool: string | undefined,
     options: TransportSendOptions | undefined,
     request: McpToolRequest | undefined,
-    toolList: { readonly cursor: string | undefined } | undefined,
+    toolList: InFlightMcpRequest["toolList"],
   ): Promise<void> {
-    request?.beginPublication();
+    const signal = request?.cancellation.signal;
+    if (isAborted(signal)) return;
     const paged =
       toolList !== undefined &&
       isJSONRPCResultResponse(message) &&
       message.id !== undefined
-        ? paginateToolsList(message, toolList.cursor, this.toolsListPageBudget)
+        ? await paginateToolsList(
+            message,
+            toolList.cursor,
+            this.toolsListPageBudget,
+            toolList.cancellation.signal,
+          )
         : message;
-    if (
-      !isJSONRPCResultResponse(paged) ||
-      !isCallToolResult(paged.result) ||
-      paged.result.isError !== true
-    ) {
+    if (paged === undefined || isAborted(toolList?.cancellation.signal)) return;
+    if (!isJSONRPCResultResponse(paged) || !isCallToolResult(paged.result)) {
       await this.transport.send(paged, options);
       return;
+    }
+    if (paged.result.isError !== true) {
+      const known = request?.knownMetadata;
+      const result =
+        known?.retainedId === undefined
+          ? paged.result
+          : await this.delivery.presentKnownMetadata(
+              paged.result,
+              known.retainedId,
+              known.digest,
+              signal,
+            );
+      if (result === undefined || isAborted(signal)) return;
+      return this.transport.send(
+        result === paged.result ? paged : { ...paged, result },
+        options,
+      );
     }
     const { structuredContent: _diagnostic, ...result } = paged.result;
     const marked =
@@ -444,11 +508,11 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     await this.transport.send({ ...paged, result: marked }, options);
   }
 
-  private recoverError(
+  private async recoverError(
     message: JSONRPCMessage,
     tool: string | undefined,
     request: McpToolRequest | undefined,
-  ): JSONRPCMessage {
+  ): Promise<JSONRPCMessage> {
     if (
       !isJSONRPCResultResponse(message) ||
       !isCallToolResult(message.result) ||
@@ -502,32 +566,35 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
             },
           }
         : message.result;
-    const sdkDiagnostic = !isStructured
+    const inputDiagnostic = preencodedOverflow?.inputDiagnostic;
+    const diagnostic = !isStructured
       ? message.result.content.find((item) => item.type === "text")?.text
-      : undefined;
+      : inputDiagnostic;
     let encoded =
       preencodedOverflow !== undefined
         ? preencodedOverflow.encoding
         : structured !== undefined
           ? encodeToolResult(structured, budget, "error-text", targetContent)
           : measureMcpResultWithinBudget(sdkResultWithMarker, budget);
-    const normalized = encoded.ok
-      ? this.normalizeSdkInputError(
-          message,
-          tool,
-          targetContent,
-          sdkDiagnostic,
-          request,
-        )
-      : undefined;
-    if (
-      normalized !== undefined &&
-      isJSONRPCResultResponse(normalized) &&
-      isCallToolResult(normalized.result)
-    ) {
-      const { structuredContent, ...wireResult } = normalized.result;
+    const refusal =
+      encoded.ok &&
+      tool !== undefined &&
+      request?.exceededInputLimit(this.maximumInputElements) === true
+        ? mcpInputElementRefusal(
+            tool,
+            this.maximumInputElements,
+            this.toolLookup,
+          )
+        : undefined;
+    if (refusal !== undefined) {
+      const normalized = replaceToolResultPayload(
+        message.result,
+        await this.transportConstraintResult(refusal, targetContent),
+      );
+      const { structuredContent, ...wireResult } = normalized;
+      if (isAborted(request?.cancellation.signal)) return message;
       encoded =
-        normalized.result.content.length === 0
+        normalized.content.length === 0
           ? encodeToolResult(
               ownedJsonObjectSchema.parse(structuredContent),
               budget,
@@ -535,78 +602,73 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
               targetContent,
             )
           : measureMcpResultWithinBudget(wireResult, budget);
-      if (encoded.ok) return normalized;
+      if (encoded.ok) return { ...message, result: normalized };
     }
     if (encoded.ok) return message;
     const operation = tool ?? "mcp_tool_error";
-    const originalResult = ownedJsonObjectSchema.parse(message.result);
+    const originalResult = ownedJsonObjectSchema.parse(
+      inputDiagnostic === undefined
+        ? message.result
+        : {
+            ...message.result,
+            content: [{ type: "text", text: inputDiagnostic }],
+          },
+    );
     const retainedResult = structured ?? originalResult;
     const originalError = isStructured
       ? analysisErrorProjectionSchema.safeParse(structured?.["error"])
       : undefined;
+    const preview =
+      diagnostic === undefined ? undefined : diagnosticPreview(diagnostic, 256);
     const evidence = failureEvidence(
       "mcp",
       operation,
-      sdkDiagnostic === undefined
+      preview === undefined
         ? retainedResult
         : {
-            boundary: "sdk-input-validation",
-            diagnostic_preview: sdkDiagnostic.slice(0, 256),
-            diagnostic_truncated: sdkDiagnostic.length > 256,
+            boundary:
+              inputDiagnostic === undefined
+                ? "sdk-input-validation"
+                : "mcp-input-validation",
+            ...preview,
           },
       originalResult,
     );
-    const recorded = this.recordEvidence?.(evidence);
-    const retained = recorded !== undefined && recorded.ok;
-    const nextStep = retained
-      ? "Export the retained original error through export_evidence_bundle to a caller-selected path. The connection remains usable."
-      : encoded.constraint === "string-length"
-        ? "The original error could not be retained by this server, and repeating the unchanged call fails the same way. Narrow the request so its failure reports less."
-        : "The original error could not be retained by this server. Restart REA with a larger REA_MCP_MAX_RESPONSE_BYTES and a matching client receive buffer, then retry.";
+    const { nextStep, limits } = this.delivery.recoverErrorOverflow(
+      evidence,
+      this.currentEvidenceWriter(),
+      encoded.constraint,
+    );
     const projected = mcpResponseOverflowProjection({
       completed: false,
       constraint: encoded.constraint,
       effectiveResponseBytes: this.delivery.maximumResponseBytes,
       nextStep,
     });
-    const replacement = this.transportConstraintResult(
-      operation,
-      projected.reason,
-      encoded.constraint === "string-length"
-        ? mcpResultStringAllowance(nextStep)
-        : {
-            remediationAction: projected.remediationAction,
-            limit: mcpResponseBudgetLimit(this.delivery.maximumResponseBytes),
-          },
+    const replacement = await this.transportConstraintResult(
       {
-        boundary: "mcp-response",
-        ...(originalError?.success
-          ? { original_error_code: originalError.data.code }
-          : {}),
-        result_budget_bytes: budget,
-        response_bytes_at_least: encoded.bytesAtLeast,
-        constraint: encoded.constraint,
-        ...(sdkDiagnostic === undefined
-          ? {}
-          : {
-              diagnostic_preview: sdkDiagnostic.slice(0, 256),
-              diagnostic_truncated: sdkDiagnostic.length > 256,
-            }),
-        ...(retained
-          ? {
-              evidence_reference: {
-                kind: "retained-evidence",
-                evidence_id: evidence.evidence_id,
+        operation,
+        reason: projected.reason,
+        options:
+          encoded.constraint === "string-length"
+            ? mcpResultStringAllowance(nextStep)
+            : {
+                remediationAction: projected.remediationAction,
+                limit: mcpResponseBudgetLimit(
+                  this.delivery.maximumResponseBytes,
+                ),
               },
-            }
-          : { retention: recorded === undefined ? "unavailable" : "failed" }),
-        ...(recorded !== undefined && !recorded.ok
-          ? {
-              retention_error: projectAnalysisErrorWithoutPartialObservation(
-                recorded.error,
-              ),
-            }
-          : {}),
+        limits: {
+          boundary: "mcp-response",
+          ...(originalError?.success
+            ? { original_error_code: originalError.data.code }
+            : {}),
+          result_budget_bytes: budget,
+          response_bytes_at_least: encoded.bytesAtLeast,
+          constraint: encoded.constraint,
+          ...preview,
+          ...limits,
+        },
       },
       targetContent,
     );
@@ -616,16 +678,13 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     };
   }
 
-  private transportConstraintResult(
-    operation: string,
-    reason: string,
-    options: ExclusiveLimitOrRemediation & ResourceConstraintRecovery,
-    limits: Readonly<Record<string, JsonValue>>,
+  private async transportConstraintResult(
+    { operation, reason, options, limits }: TransportConstraint,
     targetContent: boolean,
-  ): CallToolResult {
+  ): Promise<CallToolResult> {
     const deliver = (
       reportedLimits: Readonly<Record<string, JsonValue>>,
-    ): CallToolResult =>
+    ): Promise<CallToolResult> =>
       this.delivery.toErrorToolResult(
         new AnalysisResourceConstraintError(
           operation,
@@ -636,9 +695,14 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         ),
         targetContent,
       );
-    const delivered = deliver(limits);
+    const signal = currentMcpToolRequest()?.cancellation.signal;
+    const delivered = await deliver(limits);
     const preview = limits.diagnostic_preview;
-    if (delivered.content.length > 0 || typeof preview !== "string")
+    if (
+      isAborted(signal) ||
+      delivered.content.length > 0 ||
+      typeof preview !== "string"
+    )
       return delivered;
     let low = 0;
     let high = preview.length - 1;
@@ -646,115 +710,24 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     let fittedLength = -1;
     while (low <= high) {
       const length = Math.floor((low + high) / 2);
-      const candidate = deliver({
-        ...limits,
-        diagnostic_preview: preview.slice(0, length),
-        diagnostic_truncated: true,
-      });
+      const shortened = diagnosticPreview(preview, length);
+      const candidate = await deliver({ ...limits, ...shortened });
+      if (isAborted(signal)) return candidate;
       if (candidate.content.length > 0) {
         fitted = candidate;
-        fittedLength = length;
+        fittedLength = shortened.diagnostic_preview.length;
         low = length + 1;
-      } else high = length - 1;
+      } else high = shortened.diagnostic_preview.length - 1;
     }
     if (fitted !== undefined && fittedLength > 0) return fitted;
     const { diagnostic_preview: _preview, ...withoutPreview } = limits;
-    const omitted = deliver({
+    const omitted = await deliver({
       ...withoutPreview,
       diagnostic_truncated: preview.length > 0,
     });
     return omitted.content.length > 0 || fitted === undefined
       ? omitted
       : fitted;
-  }
-
-  private normalizeSdkInputError(
-    message: JSONRPCMessage,
-    tool: string | undefined,
-    targetContent: boolean,
-    text: string | undefined,
-    request: McpToolRequest | undefined,
-  ): JSONRPCMessage | undefined {
-    if (
-      request?.handlerStarted === true ||
-      tool === undefined ||
-      text === undefined ||
-      !isJSONRPCResultResponse(message) ||
-      !isCallToolResult(message.result)
-    )
-      return undefined;
-    if (
-      text ===
-      `Invalid arguments for tool ${tool}: arguments contain more than the maximum of ${String(this.maximumInputElements)} elements`
-    ) {
-      const error = new AnalysisResourceConstraintError(
-        tool,
-        "transport",
-        "The MCP tool arguments exceed the configured input element allowance; schema validation and tool execution did not start.",
-        { max_input_elements: this.maximumInputElements },
-        {
-          remediationAction:
-            tool === "inspect_analysis_view"
-              ? 'If using inline Evidence, save the Evidence record as a local JSON file and use source {"kind":"evidence-file","path":"..."}; if it is retained, use its retained-evidence ID. Otherwise reduce the combined array elements and object members, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance.'
-              : this.evidenceReferenceAlternatives.has(tool)
-                ? 'If the source Evidence is retained, use {"kind":"retained-evidence","evidence_id":"ev_..."} for declared Evidence fields; use a summary\'s parent_evidence_id for its complete source. Otherwise import the originating Evidence bundle when available. Reduce the arguments, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance.'
-                : "Reduce the combined array elements and object members in the arguments, or restart REA with a larger REA_MCP_MAX_INPUT_ELEMENTS allowance for this workload.",
-          limit: mcpInputElementLimit(this.maximumInputElements),
-        },
-      );
-      const result = this.delivery.toErrorToolResult(error, targetContent);
-      return {
-        ...message,
-        result: replaceToolResultPayload(message.result, result),
-      };
-    }
-    const error = mcpInputRefusal({
-      tool,
-      validation: request?.validation,
-      text,
-      budget: this.delivery.resultBudgetBytes,
-      admission: this.currentToolAdmission(),
-    });
-    if (error === undefined) return undefined;
-    const result = this.delivery.toErrorToolResult(error, targetContent);
-    return {
-      ...message,
-      result: replaceToolResultPayload(message.result, result),
-    };
-  }
-
-  private recoverProtocolError(
-    message: JSONRPCMessage,
-    tool: string | undefined,
-    request: McpToolRequest | undefined,
-  ): JSONRPCMessage {
-    const recovered = this.recoverError(message, tool, request);
-    if (
-      !isJSONRPCErrorResponse(recovered) ||
-      tool === undefined ||
-      recovered.error.code !== -32602
-    )
-      return recovered;
-    if (recovered.error.message === `Tool ${tool} disabled`) {
-      const message = formatDisabledMcpToolMessage(
-        tool,
-        this.currentAdvertisedTools(tool),
-      );
-      return message === undefined
-        ? recovered
-        : { ...recovered, error: { ...recovered.error, message } };
-    }
-    if (recovered.error.message !== `Tool ${tool} not found`) return recovered;
-    return {
-      ...recovered,
-      error: {
-        ...recovered.error,
-        message: formatUnknownMcpToolMessage(
-          tool,
-          this.currentAdvertisedTools(),
-        ),
-      },
-    };
   }
 }
 
@@ -771,4 +744,14 @@ const discoveryRequestSchema = (method: string) => {
     default:
       return undefined;
   }
+};
+
+const discoveryRequestRefusal = (
+  request: JSONRPCRequest,
+): string | undefined => {
+  const schema = discoveryRequestSchema(request.method);
+  const result = schema?.["~standard"].validate(request);
+  return result?.issues === undefined
+    ? undefined
+    : `Invalid ${request.method} request: ${JSON.stringify(result.issues)}`;
 };

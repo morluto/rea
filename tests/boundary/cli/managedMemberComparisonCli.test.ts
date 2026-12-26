@@ -154,6 +154,7 @@ cliTest(
     });
     expect(refused.exitCode, refused.stderr).toBe(1);
     expect(refused.json).toMatchObject({
+      error: "Analysis failed",
       code: "resource_constraint",
       details: {
         operation: "inspect_managed_members",
@@ -483,6 +484,7 @@ it("retains the left Evidence when the right target's cleanup fails", async () =
   try {
     const result = await managedComparisonCommand()(leftPath, rightPath);
     expect(result).toMatchObject({
+      error: "Analysis failed",
       code: "cleanup_incomplete",
       details: {
         resources: [rightPath],
@@ -515,6 +517,7 @@ it("retains both sources' Evidence when interrupted as the last target settles",
       return evidence;
     })(leftPath, rightPath);
     expect(result).toMatchObject({
+      error: "Analysis failed",
       code: "cancelled",
       details: {
         argument_observations: [

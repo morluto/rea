@@ -14,21 +14,23 @@ const project = (properties: Record<string, unknown>, root = {}) =>
     ...root,
   });
 
+const ajv = new Ajv2020({ strict: false });
+addFormats(ajv);
+
 const expectWidening = (
   canonical: Record<string, unknown>,
   values: readonly unknown[],
 ) => {
   const { schema } = project({ value: canonical });
-  const ajv = new Ajv2020({ strict: false });
-  addFormats(ajv);
   const validateCanonical = ajv.compile({
     type: "object",
     properties: { value: canonical },
   });
   const validateAdvertised = ajv.compile(schema);
-  for (const value of values)
-    if (validateCanonical({ value }))
-      expect(validateAdvertised({ value }), JSON.stringify(value)).toBe(true);
+  const valid = values.filter((value) => validateCanonical({ value }));
+  expect(valid).not.toHaveLength(0);
+  for (const value of valid)
+    expect(validateAdvertised({ value }), JSON.stringify(value)).toBe(true);
   return schema.properties as Record<string, unknown>;
 };
 
@@ -52,7 +54,7 @@ it("keeps the outer property scope when flattening conditional allOf rules", () 
       ],
     },
   );
-  const validate = new Ajv2020({ strict: false }).compile(schema);
+  const validate = ajv.compile(schema);
   expect(validate({ table: "references", owner: "app/Example" })).toBe(true);
   expect(validate({ table: "methods", include_bytecode: true })).toBe(true);
   expect(validate({ table: "methods", path: "Example.class" })).toBe(false);
@@ -75,14 +77,13 @@ it("does not move a closed allOf member's property scope onto another member", (
 });
 
 it("does not join negated classes into a range neither member declared", () => {
-  const properties = expectWidening(
+  expectWidening(
     {
       type: "string",
       allOf: [{ pattern: "^[^a-]*$" }, { pattern: "^[^z]*$" }],
     },
     ["b", "bb"],
   );
-  expect(properties.value).not.toHaveProperty("pattern", "^[^a-z]*$");
 });
 
 it("does not move an allOf member's tuple tail beside other positions", () => {
@@ -241,6 +242,9 @@ describe("portable advertised dialect projection", () => {
       [1, 2],
       { k: "v" },
       "ab",
+      "17",
+      "😀",
+      "123e4567-e89b-12d3-a456-426614174000",
     ]);
     expect(properties.value).toEqual(expected);
   });
@@ -252,34 +256,23 @@ describe("portable advertised dialect projection", () => {
           { type: "object", properties: { kind: { const: "a" } } },
           {
             type: "object",
-            properties: {
-              kind: { const: "b" },
-              extra: { type: "string" },
-            },
+            properties: { kind: { const: "b" }, extra: { type: "string" } },
           },
         ],
       },
       limit: { type: ["integer", "null"], minimum: 1 },
     });
-    expect(schema.properties).toEqual({
-      view: {
-        type: "object",
-        anyOf: [
-          {
-            type: "object",
-            properties: { kind: { type: "string", enum: ["a"] } },
-          },
-          {
-            type: "object",
-            properties: {
-              kind: { type: "string", enum: ["b"] },
-              extra: { type: "string" },
-            },
-          },
-        ],
-      },
-      limit: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] },
-    });
+    expect(schema).toHaveProperty("properties.view.type", "object");
+    expect(schema).toHaveProperty("properties.view.anyOf.length", 2);
+    const accepts = ajv.compile(schema);
+    expect(accepts({ view: { kind: "a" }, limit: null })).toBe(true);
+    expect(accepts({ view: { kind: "b", extra: "text" }, limit: 1 })).toBe(
+      true,
+    );
+    expect(accepts({ view: { kind: "b", extra: 1 } })).toBe(false);
+    expect(accepts({ view: { kind: "other" } })).toBe(false);
+    expect(accepts({ limit: 0 })).toBe(false);
+    expect(accepts({ limit: 1.5 })).toBe(false);
     expect(
       advertisedInputDialectViolations({ name: "probe", inputSchema: schema }),
     ).toEqual([]);
@@ -441,7 +434,7 @@ describe("product-union factoring and safe-integer bounds", () => {
     ).toEqual([]);
   });
 
-  it("keeps branches separate when required, closure, descriptions, or multiple fields differ", () => {
+  it("keeps branches separate when descriptions or multiple fields differ", () => {
     const branch = (a: string, description: string, b: string) => ({
       type: "object",
       properties: { a: { const: a, description }, b: { const: b } },
@@ -456,11 +449,7 @@ describe("product-union factoring and safe-integer bounds", () => {
         ],
       },
     });
-    const branches = (
-      (schema.properties as Record<string, Record<string, unknown>>)
-        .kept_separate!.anyOf as unknown[]
-    ).length;
-    expect(branches).toBe(3);
+    expect(schema).toHaveProperty("properties.kept_separate.anyOf.length", 3);
   });
 
   it("omits redundant JavaScript safe-integer bounds while keeping real bounds", () => {

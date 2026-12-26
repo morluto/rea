@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseConfig } from "../config/parseConfig.js";
@@ -98,6 +100,29 @@ describe("bounded Ghidra ARM admission", () => {
       "EABI4 ET_EXEC",
       { flags: 0x04000000, cpuArch: null, cpuArchProfile: null },
     ],
+    [
+      "soft-float ARMv5TEJ ET_DYN with PT_INTERP",
+      {
+        type: 3,
+        hasInterpreter: true,
+        flags: 0x05000200,
+        cpuArch: 5,
+        cpuArchProfile: null,
+      },
+    ],
+    ["soft-float ARMv7-A ET_EXEC", { flags: 0x05000200 }],
+    [
+      "soft-float ARMv7-A ET_DYN with hardware divide and virtualization",
+      {
+        type: 3,
+        hasInterpreter: true,
+        flags: 0x05000200,
+        extensions: [
+          { tag: 44, value: 2 },
+          { tag: 68, value: 3 },
+        ],
+      },
+    ],
   ])(
     "uses the header-selected Ghidra importer for %s",
     async (_name, metadata) => {
@@ -156,6 +181,19 @@ describe("bounded Ghidra ARM admission", () => {
     expect(ghidra.inspectTargetSupport(value).status).toBe("supported");
   });
 
+  it("keeps the v7 pin for ARMv7-A images that declare hardware divide and virtualization", () => {
+    expect(
+      ghidraArmLanguageOverride(
+        target({
+          extensions: [
+            { tag: 44, value: 2 },
+            { tag: 68, value: 3 },
+          ],
+        }),
+      ),
+    ).toEqual({ languageId: "ARM:LE:32:v7", compilerSpecId: "default" });
+  });
+
   it("records an unspecified float convention as such", () => {
     const parameters = ghidraArmProfileParameters(
       target({ flags: 0x05000000 }),
@@ -171,7 +209,11 @@ describe("bounded Ghidra ARM admission", () => {
     [{ type: 3, hasInterpreter: true, flags: 0x04000000 }, "EABI5"],
     [{ type: 0xffa0 }, "ET_EXEC"],
     [{ flags: 0x03000400 }, "EABI5"],
-    [{ flags: 0x05000200 }, "FLOAT_SOFT"],
+    [{ flags: 0x05000200, cpuArch: 6 }, "FLOAT_SOFT"],
+    [{ flags: 0x05000200, cpuArch: null }, "FLOAT_SOFT"],
+    [{ flags: 0x05000200, cpuArchProfile: "R" }, "FLOAT_SOFT"],
+    [{ flags: 0x05000200, cpuArch: 5 }, "FLOAT_SOFT"],
+    [{ type: 3, flags: 0x05000200 }, "PT_INTERP"],
     [{ flags: 0x05800400 }, "BE8"],
     [{ flags: 0x05000600 }, "FLOAT_SOFT"],
     [{ flags: 0x05000000 }, "requires EF_ARM_ABI_FLOAT_HARD"],
@@ -198,8 +240,20 @@ describe("bounded Ghidra ARM admission", () => {
       },
       "exceeds the 65536-byte inspection bound",
     ],
-    [{ extensions: [{ tag: 44, value: 2 }] }, "Tag_DIV_use=2"],
-    [{ extensions: [{ tag: 68, value: 3 }] }, "Tag_Virtualization_use=3"],
+    [
+      {
+        flags: 0x05000200,
+        cpuArch: 5,
+        cpuArchProfile: null,
+        extensions: [{ tag: 68, value: 3 }],
+      },
+      "Tag_Virtualization_use=3",
+    ],
+    [{ extensions: [{ tag: 68, value: 4 }] }, "Tag_Virtualization_use=4"],
+    [
+      { flags: 0x05000200, extensions: [{ tag: 68, value: 127 }] },
+      "Tag_Virtualization_use=127",
+    ],
     [{ extensions: [{ tag: 66, value: 1 }] }, "Tag_T2EE_use=1"],
   ] satisfies [Partial<ArmElfMetadata>, string][])(
     "refuses an unverified ARM interpretation %j",
@@ -271,33 +325,30 @@ describe("Ghidra ARM client import wiring", () => {
       ).resolveAnalysisProfile(target());
       if (!resolved.ok || resolved.value.profile === null)
         throw new Error("Expected ARM profile");
-      const client = ghidra.createClient(target(), resolved.value.profile);
-      try {
-        const health = await client.execute("health", {});
-        if (mode === "conflicting override") {
-          expect(health.ok).toBe(false);
-          expect(observed).toHaveLength(0);
-          return;
-        }
-        if (!health.ok) throw health.error;
-        const language =
-          mode === "pinned" ? "ARM:LE:32:v7" : "ARM:LE:32:Cortex";
-        const [options] = observed;
-        if (options === undefined) throw new Error("Expected client options");
-        expect(options.expectedLanguageId).toBe(language);
-        expect(options.expectedCompilerSpecId).toBe("default");
-        expect(
-          (options.launcher as GhidraHeadlessLauncher).options.languageOverride,
-        ).toEqual({ languageId: language, compilerSpecId: "default" });
-        expect(
-          health.value.limitations.some((value) => value.includes("lane pins")),
-        ).toBe(mode === "pinned");
-        expect(health.value.limitations).toEqual(
-          expect.arrayContaining([expect.stringContaining("float ABI")]),
-        );
-      } finally {
-        await client.close();
+      const client = closedAfterTest(
+        ghidra.createClient(target(), resolved.value.profile),
+      );
+      const health = await client.execute("health", {});
+      if (mode === "conflicting override") {
+        expect(health.ok).toBe(false);
+        expect(observed).toHaveLength(0);
+        return;
       }
+      if (!health.ok) throw health.error;
+      const language = mode === "pinned" ? "ARM:LE:32:v7" : "ARM:LE:32:Cortex";
+      const [options] = observed;
+      if (options === undefined) throw new Error("Expected client options");
+      expect(options.expectedLanguageId).toBe(language);
+      expect(options.expectedCompilerSpecId).toBe("default");
+      expect(
+        (options.launcher as GhidraHeadlessLauncher).options.languageOverride,
+      ).toEqual({ languageId: language, compilerSpecId: "default" });
+      expect(
+        health.value.limitations.some((value) => value.includes("lane pins")),
+      ).toBe(mode === "pinned");
+      expect(health.value.limitations).toEqual(
+        expect.arrayContaining([expect.stringContaining("float ABI")]),
+      );
     },
   );
 });

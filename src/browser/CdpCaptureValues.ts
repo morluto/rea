@@ -1,5 +1,9 @@
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
-import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
+import {
+  cancelledBy,
+  carriedReason,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
 import { waitForAbortableDelay } from "../process/ProviderDeadline.js";
 import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
@@ -77,8 +81,7 @@ export const sourceExcluded = (
 export const throwIfElectronInspectionCancelled = (
   signal?: AbortSignal,
 ): void => {
-  if (signal?.aborted === true)
-    throw cancelledBy("inspect_electron_page", signal);
+  if (isAborted(signal)) throw cancelledBy("inspect_electron_page", signal);
 };
 
 export const delayWithCancellation = async (
@@ -88,7 +91,7 @@ export const delayWithCancellation = async (
 ): Promise<void> => {
   let remaining = durationMs;
   while (remaining > 0) {
-    if (signal?.aborted === true) throw cancelledBy(operation, signal);
+    if (isAborted(signal)) throw cancelledBy(operation, signal);
     const delay = Math.min(remaining, MAX_NODE_TIMER_DELAY_MS);
     if ((await waitForAbortableDelay(delay, signal)) === "aborted")
       throw cancelledBy(operation, carriedReason(signal?.reason));

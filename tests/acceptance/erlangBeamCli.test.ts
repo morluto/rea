@@ -10,9 +10,11 @@ import {
   erlangBeamLegacyAtomsFixture,
   erlangBeamOtp29Fixture,
 } from "../../src/erlang/Beam.fixture.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 const completeBeamEvidenceSchema = toolContract(
   "inspect_erlang_beam",
@@ -144,7 +146,7 @@ cliTest(
     const extension = erlangBeamChunksFixture([["FunT", Buffer.alloc(0)]]);
     const emptyLambda = Buffer.concat([original, extension.subarray(12)]);
     emptyLambda.writeUInt32BE(emptyLambda.length - 8, 4);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     for (const {
       label,
       bytes,
@@ -362,7 +364,7 @@ cliTest(
     expect(report.limitations).toContain(
       "The selected AtU8 table has 1 trailing byte that was not examined.",
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const reply = await call("inspect_erlang_beam", { path });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
     expect(

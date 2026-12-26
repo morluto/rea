@@ -42,11 +42,14 @@ const TRPC_CLIENT_FACTORIES: ReadonlySet<string> = new Set([
   "createTRPCClient",
   "createTRPCProxyClient",
 ]);
-const TRPC_URL_LINKS: ReadonlySet<string> = new Set([
+const TRPC_URL_FACTORIES: ReadonlySet<string> = new Set([
   "httpLink",
   "httpBatchLink",
   "httpBatchStreamLink",
+  "unstable_httpBatchStreamLink",
   "httpSubscriptionLink",
+  "unstable_httpSubscriptionLink",
+  "createWSClient",
 ]);
 const TRPC_SOURCE_MARKERS = ["TRPCClientError", "trpc-accept", "/trpc"];
 
@@ -66,7 +69,7 @@ const BROWSER_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "frames",
 ]);
 
-const PROCEDURE_SEGMENT = /^[A-Za-z_$][\w$]*$/u;
+const PROCEDURE_SEGMENT = /^[A-Za-z_$][\w$-]*$/u;
 
 interface MemberPath {
   readonly root: t.Node;
@@ -115,7 +118,7 @@ const trpcLinkUrl = (
 ): JavaScriptRpcEndpoint | undefined => {
   const name = calleeName(node.callee);
   const factory = name.slice(name.lastIndexOf(".") + 1);
-  if (!TRPC_URL_LINKS.has(factory)) return undefined;
+  if (!TRPC_URL_FACTORIES.has(factory)) return undefined;
   const options = node.arguments[0];
   if (!t.isObjectExpression(options)) return undefined;
   const url = semanticFinalObjectStringProperty(options, "url");
@@ -152,7 +155,9 @@ export const createJavaScriptRpcScan = (
     if (method === undefined || first === undefined) return undefined;
     if (!bound && segments.includes("endpoints")) return undefined;
     const recognized = TRPC_HOOK_METHODS.has(method)
-      ? true
+      ? bound ||
+        !segments.some((segment) => segment.includes("-")) ||
+        hasMarker()
       : TRPC_REQUEST_METHODS.has(method)
         ? bound || (segments.length >= 2 && hasMarker())
         : method === "subscribe" &&

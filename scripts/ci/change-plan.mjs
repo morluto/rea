@@ -46,6 +46,7 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/artifacts.d.mts",
   "scripts/ci/artifacts.mjs",
   "scripts/ci/coverage-blob-reporter.mjs",
+  "scripts/ci/coverage-files-reporter.mjs",
   "scripts/ci/coverage-merge-provider.mjs",
   "scripts/ci/coverage-ranges.mjs",
   "scripts/ci/failure-report.d.mts",
@@ -54,6 +55,7 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/github-api.mjs",
   "scripts/ci/job-timings.mjs",
   "scripts/ci/job-timings-batch.mjs",
+  "scripts/ci/junit-reporter.mjs",
   ...PR_CI_HEALTH_INPUTS,
   "scripts/ci/summary-text.mjs",
   "scripts/ci/test-progress-reporter.mjs",
@@ -339,6 +341,7 @@ export function planChanges(request, repository) {
         file,
       ) ||
       file.startsWith("docs/") ||
+      file === "scripts/documentation-routes.mjs" ||
       file === "scripts/verify-documentation-routes.mjs" ||
       file.startsWith(".github/ISSUE_TEMPLATE/")
     ) {
@@ -473,7 +476,7 @@ export function planChanges(request, repository) {
       if (commentsOnly)
         reasons.push("Verified standalone TypeScript comment removals");
       else for (const file of files) classifyFile(file, base, head);
-      if (!commentsOnly && (!selected.apple || !selected.package))
+      if (!commentsOnly)
         changedTests = readChangedTests(repository, head, files);
     }
     if (event === "schedule") selected.code = true;
@@ -508,7 +511,7 @@ export function planChanges(request, repository) {
     },
   });
   const selectedSources =
-    testSelection.mode === "selected" && (!selected.apple || !selected.package)
+    testSelection.mode === "selected"
       ? repository.readFiles("HEAD", testSelection.files)
       : new Map();
   const candidateSources = [...changedTests, ...selectedSources];
@@ -519,16 +522,17 @@ export function planChanges(request, repository) {
     selected.apple = true;
     reasons.push(`Test may be gated to macOS: ${appleCandidates[0]}`);
   }
-  const windowsTestFiles = selected.package
-    ? []
-    : gatedTestCandidates(candidateSources, mayGateTestToWindows).sort();
+  const windowsTestFiles = gatedTestCandidates(
+    candidateSources,
+    mayGateTestToWindows,
+  ).sort();
   if (windowsTestFiles.length > 0)
     reasons.push(
       `Affected Windows test candidates: ${windowsTestFiles.length}`,
     );
   const fastPullRequest = event === "pull_request" && tier === "fast";
   const typedLintFiles =
-    fastPullRequest && selected.code
+    fastPullRequest && (selected.code || selected.website)
       ? selectTypedLintFiles(files, listCheckedOutFiles)
       : [];
   return {

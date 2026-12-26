@@ -19,6 +19,11 @@ import {
   parseEspFlashAddress,
 } from "../domain/firmware/espFlashSelection.js";
 import { analysisProviderSelectorSchema } from "../domain/providerSelection.js";
+import { FUNCTION_BOUNDS_ONLY_REQUIRES_PATH } from "../domain/functionBounds.js";
+
+const dsymPathSchema = absoluteLocalPathStringSchema.describe(
+  "Absolute path to a caller-selected .dSYM bundle with a DWARF member matching the Mach-O executable's selected CPU slice and LC_UUID. Omission preserves automatic sibling discovery for Ghidra.",
+);
 
 const snapshotPathSchema = absoluteLocalPathStringSchema.describe(
   "Absolute local filesystem path for the analysis snapshot; relative paths are rejected.",
@@ -99,10 +104,39 @@ export const openBinaryInputSchema = z
       .describe(
         "Flash address (0xhex, a multiple of 0x1000) of the partition table, which disables the table scan. Only with format=esp-flash-image.",
       ),
+    function_bounds_path: absoluteLocalPathStringSchema
+      .optional()
+      .describe(
+        "Absolute path of a function map the caller trusts over discovery: one START-END (END exclusive) or START+SIZE per line, optional =NAME, # comments. Each range is exactly one function; ranges must not overlap. Kuna only.",
+      ),
+    function_bounds_only: z
+      .boolean()
+      .optional()
+      .describe(
+        "Drop functions discovered outside the map, so the inventory is the map. Only with function_bounds_path.",
+      ),
     provider_id: analysisProviderSelectorSchema.optional(),
     snapshot_path: snapshotPathSchema.optional(),
+    dsym_path: dsymPathSchema.optional(),
   })
   .superRefine((value, context) => {
+    if (value.dsym_path !== undefined && value.format !== undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["dsym_path"],
+        message:
+          "dsym_path applies only to detected Mach-O executable targets, not to explicit format selections",
+      });
+    }
+    if (
+      value.function_bounds_only !== undefined &&
+      value.function_bounds_path === undefined
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["function_bounds_only"],
+        message: FUNCTION_BOUNDS_ONLY_REQUIRES_PATH,
+      });
     const flash = espFlashSelectionError({
       format: value.format,
       flashOffset:
@@ -160,11 +194,23 @@ export const openBinaryTargetSelection = (
     | "base_address"
     | "architecture_variant"
     | "vector_table_address"
+    | "dsym_path"
     | "flash_offset"
     | "partition_table_offset"
+    | "function_bounds_path"
+    | "function_bounds_only"
   >,
 ) => ({
   loadSelection: openBinaryLoadSelection(input),
+  ...(input.dsym_path === undefined ? {} : { dsymPath: input.dsym_path }),
+  ...(input.function_bounds_path === undefined
+    ? {}
+    : {
+        functionBounds: {
+          path: input.function_bounds_path,
+          only: input.function_bounds_only === true,
+        },
+      }),
   ...(input.flash_offset === undefined &&
   input.partition_table_offset === undefined
     ? {}

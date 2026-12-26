@@ -5,10 +5,13 @@ on:
     paths:
       - .github/workflows/real-jvm-source.yml
       - scripts/verify-jvm.mjs
+      - scripts/lib/mcp-verifier-results.mjs
+      - scripts/lib/verifier-run.mjs
       - scripts/verify/jvm/**
       - src/jvm/**
       - src/domain/jvm/**
       - src/contracts/jvm/**
+      - src/application/analysisView/AnalysisViewService.ts
       - src/cli/jvmCommands.ts
       - src/composition/jvm.ts
   workflow_dispatch:

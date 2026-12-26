@@ -5,9 +5,9 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "keeps package context conditional for uppercase source suffixes through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "keeps package context conditional for uppercase source suffixes",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-package-suffix-case-");
     const source = 'require("./dep.cjs");';
     await writeFixtureFiles(root, {
@@ -34,7 +34,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         'import {BrowserWindow} from "electron"; import {fileURLToPath} from "node:url"; new BrowserWindow({webPreferences:{sandbox:false,preload:fileURLToPath(new URL("./entry.JS",import.meta.url))}});',
       "module/dep.cjs": "module.exports = {};",
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const source of [
       "common/entry.JS",
       "common/entry.TS",

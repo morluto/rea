@@ -16,6 +16,7 @@ import {
   schemaDepth,
   serializedBytes,
 } from "./compactJsonSchema.js";
+import { rootUnionSchemaForReduction } from "./inputSchemaPresentation.js";
 import { JsonSchemaReferences } from "./jsonSchemaReferences.js";
 import { fallbackPropertyDescription } from "./propertyFallbackDescriptions.js";
 
@@ -137,6 +138,10 @@ export const compactAdvertisedInputSchema = (
         presentation: "inline",
       };
   }
+  const reductionSource =
+    expanded === undefined
+      ? schema
+      : rootUnionSchemaForReduction(schema, references, budgetBytes);
   for (const [keepScalarRules, keepDescription] of [
     [true, () => true],
     [true, isAuthoredDescription],
@@ -144,7 +149,7 @@ export const compactAdvertisedInputSchema = (
   ] as const) {
     const reduced = projectToAdvertisedDialect(
       reduceToShallowProperties(
-        schema,
+        reductionSource,
         INPUT_REDUCED_ANNOTATION,
         references,
         keepScalarRules,

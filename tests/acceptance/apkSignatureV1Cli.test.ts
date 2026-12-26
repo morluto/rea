@@ -698,10 +698,15 @@ cliTest(
             resource: "capacity",
             reason: parserReason,
             reported_limits: { max_v1_signature_entries: 4096 },
-            refusal: {
-              kind: "fixed_ceiling",
-              operation: "inspect_apk_signature",
-              allowance_kind: "count",
+            limit: {
+              control_kind: "parameter",
+              parameter: "max_v1_signature_entries",
+              effective_value: 4096,
+              unit: "count",
+              minimum: 1,
+              maximum: 65_536,
+              default_value: 4096,
+              applies_at: "next_call",
             },
           },
         },
@@ -732,6 +737,25 @@ cliTest(
       expect(
         parseMcpToolError(await call("inspect_apk_signature", { path })).error,
       ).toMatchObject(expected);
+      if (name === "framed") {
+        const raisedCli = await cli.run({
+          arguments: [
+            "inspect-apk-signature",
+            path,
+            "--max-v1-signature-entries",
+            "4097",
+            "--json",
+          ],
+        });
+        expect(raisedCli.exitCode, raisedCli.stderr).toBe(0);
+        const raisedMcp = await call("inspect_apk_signature", {
+          path,
+          max_v1_signature_entries: 4097,
+        });
+        expect(raisedMcp.isError, JSON.stringify(raisedMcp.content)).not.toBe(
+          true,
+        );
+      }
     }
   },
 );

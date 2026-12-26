@@ -4,6 +4,7 @@ import {
   artifactInventoryResultSchema,
   type ArtifactInventoryResult,
 } from "../../domain/artifactGraph.js";
+import type { AnalysisPartialObservation } from "../../domain/analysisErrorBase.js";
 import {
   scanCanonicalArtifactInventoryInScope,
   scanCanonicalArtifactInventoryForExtractionInScope,
@@ -15,10 +16,34 @@ import type {
 } from "./types.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import type { ArtifactEmbeddedFormatProbeFacts } from "../ArtifactEmbeddedFormatProbes.js";
+import { isRecord } from "../../kernel/isRecord.js";
 import {
   abortIfNeeded,
   resolveArtifactSourcePath,
 } from "../../resources/index.js";
+
+const inventoryResultInput = (
+  snapshot: Readonly<Record<string, unknown>>,
+  readerLimits: ArtifactInventoryOptions["readerLimits"],
+) => ({
+  ...snapshot,
+  ...(readerLimits === undefined ? {} : { effective_limits: readerLimits }),
+});
+
+export const capturedArtifactInventory = (
+  observation: AnalysisPartialObservation | undefined,
+  readerLimits: ArtifactInventoryOptions["readerLimits"],
+): ArtifactInventoryResult | undefined => {
+  if (
+    observation?.kind !== "artifact-inventory" ||
+    !isRecord(observation.inventory)
+  )
+    return undefined;
+  const parsed = artifactInventoryResultSchema.safeParse(
+    inventoryResultInput(observation.inventory, readerLimits),
+  );
+  return parsed.success ? parsed.data : undefined;
+};
 
 export const inventoryArtifact = async (
   inputPath: string,
@@ -27,12 +52,9 @@ export const inventoryArtifact = async (
   const snapshot = await options.resourceScope.run(() =>
     scanArtifactInventoryInScope(inputPath, options),
   );
-  return artifactInventoryResultSchema.parse({
-    ...snapshot,
-    ...(options.readerLimits === undefined
-      ? {}
-      : { effective_limits: options.readerLimits }),
-  });
+  return artifactInventoryResultSchema.parse(
+    inventoryResultInput(snapshot, options.readerLimits),
+  );
 };
 
 export const inventoryArtifactInScope = async (

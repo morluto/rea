@@ -8,14 +8,19 @@ import {
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 import { z } from "zod";
 
+import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { silentLogger } from "../../../src/logger.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
+import { ErrorEvidenceTransport } from "../../../src/server/ErrorEvidenceTransport.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { withAdmittedAnalysis } from "../../../src/server/analysisAdmission.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -26,11 +31,11 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const fixture = () =>
+const fixture = (delivery = createToolResultDelivery(4096)) =>
   createApplicationMcpHarness({
     serverOptions: {
       logger: silentLogger,
-      delivery: createToolResultDelivery(4096),
+      delivery,
       environment: {
         REA_MCP_MAX_INPUT_ELEMENTS: "1024",
       },
@@ -231,9 +236,18 @@ it("drains retained error publication before checkpointing a later reset", async
   }
 });
 
-it("does not retain or offer a validation-error reference after shutdown admission closes", async () => {
-  const test = await fixture();
-  try {
+it.each([
+  ["transport overflow", createToolResultDelivery(4096)],
+  [
+    "agent budget",
+    createToolResultDelivery(undefined, {
+      REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+    }),
+  ],
+] as const)(
+  "does not retain or offer a %s reference after shutdown admission closes",
+  async (_, delivery) => {
+    const test = closedAfterTest(await fixture(delivery));
     test.session.beginShutdown();
     const reply = await test.client.callTool(invalidRequest);
     const projected = parseMcpToolError(reply).error;
@@ -241,8 +255,78 @@ it("does not retain or offer a validation-error reference after shutdown admissi
     expect(projected.details).not.toHaveProperty(
       "reported_limits.evidence_reference",
     );
+    expect(projected.details).not.toHaveProperty("failure_delivery");
     expect(test.session.exportEvidenceBundle().records).toEqual([]);
+  },
+);
+
+it("suppresses a recovered error reply cancelled before its transport write", async () => {
+  const test = await fixture();
+  const recovery = phaseGate();
+  const deliver = ToolResultDelivery.prototype.toErrorToolResult;
+  const encoding = vi
+    .spyOn(ToolResultDelivery.prototype, "toErrorToolResult")
+    .mockImplementation(async function (this: ToolResultDelivery, ...args) {
+      const [error] = args;
+      if (
+        error instanceof AnalysisResourceConstraintError &&
+        error.resource === "transport"
+      )
+        await recovery.hold();
+      return deliver.apply(this, args);
+    });
+  const offered = vi.spyOn(ErrorEvidenceTransport.prototype, "send");
+  const wire = vi.spyOn(InMemoryTransport.prototype, "send");
+  const controller = new AbortController();
+  const pending = test.client
+    .callTool(invalidRequest, { signal: controller.signal })
+    .catch((cause: unknown) => cause);
+  try {
+    await recovery.reached(
+      pending,
+      "encoding the response limit after the SDK offers the validation error",
+    );
+    const index = offered.mock.calls.findIndex(
+      ([message]) =>
+        isJSONRPCResultResponse(message) &&
+        isCallToolResult(message.result) &&
+        message.result.isError === true,
+    );
+    const offer = offered.mock.calls[index]?.[0];
+    const writing = offered.mock.results[index];
+    if (offer === undefined || !("id" in offer) || writing?.type !== "return")
+      throw new Error("Expected the SDK to offer the validation error reply");
+    controller.abort();
+    expect(await pending).toBeInstanceOf(Error);
+    await expect(test.client.ping()).resolves.toEqual({});
+    recovery.release();
+    await writing.value;
+    expect(
+      encoding.mock.calls.filter(
+        ([error]) =>
+          error instanceof AnalysisResourceConstraintError &&
+          error.resource === "transport",
+      ),
+    ).toHaveLength(1);
+    expect(
+      wire.mock.calls.some(
+        ([message]) =>
+          isJSONRPCResultResponse(message) && message.id === offer.id,
+      ),
+    ).toBe(false);
+    expect(test.session.exportEvidenceBundle().records).toHaveLength(1);
+    const summary = await test.client.callTool({
+      name: "get_evidence_bundle",
+      arguments: { detail: "summary" },
+    });
+    expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
   } finally {
+    controller.abort();
+    recovery.release();
+    await pending;
+    wire.mockRestore();
+    offered.mockRestore();
+    encoding.mockRestore();
     await test.close();
   }
 });
@@ -353,29 +437,24 @@ it.each(["handler throws", "output fails validation"] as const)(
         return { content: [], structuredContent: { accepted: false } };
       },
     );
-    const test = await fixture.connect();
+    const test = closedAfterTest(await fixture.connect());
     const root = await createTestTempDirectory("rea-sdk-error-publication-");
     const path = join(root, "saved.json");
-    try {
-      const reply = await test.client
-        .callTool({ name: "fixture_publication", arguments: {} })
-        .then(
-          (result) => result,
-          (cause: unknown) => cause,
-        );
-      if (reply instanceof Error)
-        expect(reply.message.length).toBeGreaterThan(0);
-      else expect(reply).toMatchObject({ isError: true });
-      const reset = await test.client.callTool({
-        name: "reset_investigation",
-        arguments: { save_path: path },
-      });
-      expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
-      expect((await readBundle(path)).records).toContainEqual(record);
-      expect(test.session.exportEvidenceBundle().records).toEqual([]);
-    } finally {
-      await test.close();
-    }
+    const reply = await test.client
+      .callTool({ name: "fixture_publication", arguments: {} })
+      .then(
+        (result) => result,
+        (cause: unknown) => cause,
+      );
+    if (reply instanceof Error) expect(reply.message.length).toBeGreaterThan(0);
+    else expect(reply).toMatchObject({ isError: true });
+    const reset = await test.client.callTool({
+      name: "reset_investigation",
+      arguments: { save_path: path },
+    });
+    expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
+    expect((await readBundle(path)).records).toContainEqual(record);
+    expect(test.session.exportEvidenceBundle().records).toEqual([]);
   },
 );
 

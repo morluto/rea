@@ -1,3 +1,4 @@
+import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { callOk, structured } from "../../support/mcp/toolResult.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
@@ -7,8 +8,10 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { afterEach, expect, it, vi } from "vitest";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
+import type { RecordUnknownInput } from "../../../src/domain/residualUnknown.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import type {
@@ -38,6 +41,12 @@ import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/proce
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 
 import { processCaptureSchema } from "../../../src/domain/process/processCapture.js";
+import * as queuedInterrupts from "../../../src/process/queuedInterrupts.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
+import {
+  observeToolCall,
+  type ObservedToolCall,
+} from "../../support/mcpToolCallObserver.js";
 const resources: Array<{ close(): Promise<void> }> = [];
 
 afterEach(async () => {
@@ -408,23 +417,20 @@ it("records capture disagreement as a contradicted unknown", async () => {
   ).toEqual(beforeRepeat);
 });
 
-it("pages filtered Unknowns without narrowing MCP completion", async () => {
+const openUnknownRoster = async (name: string) => {
   const session = createTestBinarySession(providerWithCapabilities([]));
   const server = createServer({ kind: "session", session });
+  server.enableRequestTracking();
   const client = await connectFixtureClient(
     server,
-    { name: "unknown-pagination", version: "1" },
+    { name, version: "1" },
     resources,
   );
-
-  const created = [
-    ["matching c", "high", "pagination"],
-    ["matching a", "high", "pagination"],
-    ["matching b", "high", "pagination"],
-    ["filtered severity", "medium", "pagination"],
-    ["filtered domain", "high", "other"],
-  ] as const;
-  for (const [question, severity, domain] of created) {
+  const record = (
+    question: string,
+    severity: RecordUnknownInput["severity"] = "high",
+    domain = "pagination",
+  ) => {
     const result = session.recordUnknown({
       question,
       severity,
@@ -438,7 +444,23 @@ it("pages filtered Unknowns without narrowing MCP completion", async () => {
       contradicting_evidence_ids: [],
     });
     if (!result.ok) throw result.error;
-  }
+    return result.value.unknown_id;
+  };
+  return { server, client, record, session };
+};
+
+it("pages filtered Unknowns without narrowing MCP completion", async () => {
+  const { client, record, session } =
+    await openUnknownRoster("unknown-pagination");
+  const created = [
+    ["matching c", "high", "pagination"],
+    ["matching a", "high", "pagination"],
+    ["matching b", "high", "pagination"],
+    ["filtered severity", "medium", "pagination"],
+    ["filtered domain", "high", "other"],
+  ] as const;
+  for (const [question, severity, domain] of created)
+    record(question, severity, domain);
 
   const defaultPage = structured(
     await client.callTool({ name: "list_unknowns", arguments: {} }),
@@ -580,6 +602,186 @@ it("pages filtered Unknowns without narrowing MCP completion", async () => {
         .isError,
     ).toBe(true);
   }
+});
+
+const startUnknownScan = async () => {
+  const { client, record, server } = await openUnknownRoster(
+    "unknown-cancellation",
+  );
+  const ids = Array.from({ length: 530 }, (_, index) =>
+    record(`Unknown ${index}`),
+  ).sort();
+  const request = {
+    name: "list_unknowns",
+    arguments: { domain: "pagination", limit: 1 },
+  } as const;
+  const checkpoint = queuedInterrupts.dispatchQueuedInterrupts;
+  const dispatch = vi.spyOn(queuedInterrupts, "dispatchQueuedInterrupts");
+  onTestFinished(() => dispatch.mockRestore());
+
+  const cancelRead = async (
+    boundary: string,
+    run: (signal: AbortSignal) => Promise<unknown>,
+    observed?: ObservedToolCall,
+  ) => {
+    const controller = new AbortController();
+    const paused = phaseGate();
+    dispatch.mockClear().mockImplementationOnce(() => paused.hold());
+    const pending = run(controller.signal);
+    await withVerifierCleanup(async () => {
+      await paused.reached(pending, boundary);
+      controller.abort(new Error(boundary));
+      await expect(pending).rejects.toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(boundary),
+      });
+      await observed?.cancelled(server.drainRequests(), boundary);
+      expect(await server.drainRequests(0)).toBe(false);
+      await checkpoint();
+    }, [
+      () => paused.release(),
+      () => Promise.allSettled([pending]),
+      () => observed?.settled(server.drainRequests(), boundary),
+      async () => {
+        expect(await server.drainRequests()).toBe(true);
+      },
+    ]);
+    await expect(client.ping()).resolves.toEqual({});
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  };
+
+  const cancelPage = async (
+    args: { domain?: string; limit: number },
+    boundary: string,
+  ) => {
+    const observed = observeToolCall(request.name, { kind: "none" });
+    try {
+      await cancelRead(
+        boundary,
+        (signal) =>
+          client.callTool({ name: request.name, arguments: args }, { signal }),
+        observed,
+      );
+      expect(observed.replies).toEqual([]);
+    } finally {
+      observed.restore();
+    }
+  };
+
+  return {
+    client,
+    ids,
+    record,
+    request,
+    checkpoint,
+    dispatch,
+    cancelRead,
+    cancelPage,
+  };
+};
+
+it("cancels an unfiltered Unknown sort and a cached page copy before replying", async () => {
+  const { client, ids, request, cancelPage, dispatch } =
+    await startUnknownScan();
+  const first = { name: request.name, arguments: { limit: 1 } };
+  await cancelPage(first.arguments, "stop sorting Unknown heads");
+  const page = structured(await client.callTool(first)).result;
+  expect(page).toMatchObject({
+    items: [{ unknown_id: ids[0] }],
+    total: ids.length,
+    next_offset: 1,
+  });
+  dispatch.mockClear();
+  expect(structured(await client.callTool(first)).result).toEqual(page);
+  expect(dispatch).not.toHaveBeenCalled();
+  await cancelPage({ limit: ids.length }, "stop copying cached Unknown heads");
+  const offset = ids.length - 2;
+  const tail = structured(
+    await client.callTool({
+      name: first.name,
+      arguments: { offset, limit: 2 },
+    }),
+  ).result;
+  expect(tail).toMatchObject({
+    items: ids.slice(-2).map((unknown_id) => ({ unknown_id })),
+    total: ids.length,
+    offset,
+    next_offset: null,
+  });
+});
+
+it("cancels filtered Unknown scans and prompt completion and keeps retries consistent", async () => {
+  const {
+    client,
+    ids,
+    request,
+    record,
+    dispatch,
+    checkpoint,
+    cancelRead,
+    cancelPage,
+  } = await startUnknownScan();
+  await cancelPage(request.arguments, "stop filtering Unknown heads");
+
+  let concurrent: string | undefined;
+  dispatch.mockImplementationOnce(async () => {
+    concurrent = record("Added while paging");
+    await checkpoint();
+  });
+  const first = structured(await client.callTool(request)).result;
+  expect(first).toMatchObject({
+    items: [{ unknown_id: ids[0] }],
+    total: ids.length,
+    offset: 0,
+    next_offset: 1,
+  });
+  if (concurrent === undefined)
+    throw new Error("Expected a write during the read");
+
+  const updated = [...ids, concurrent].sort();
+  const last = structured(
+    await client.callTool({
+      ...request,
+      arguments: { ...request.arguments, offset: updated.length - 2, limit: 2 },
+    }),
+  ).result;
+  expect(last).toMatchObject({
+    items: updated.slice(-2).map((unknown_id) => ({ unknown_id })),
+    total: updated.length,
+    offset: updated.length - 2,
+    next_offset: null,
+  });
+
+  const completionRequest = {
+    ref: { type: "ref/prompt", name: "audit_residual_unknowns" },
+    argument: { name: "unknown_id", value: "" },
+  } as const;
+  const transport = vi.spyOn(InMemoryTransport.prototype, "send");
+  onTestFinished(() => transport.mockRestore());
+  await cancelRead("stop completing Unknown IDs", (signal) =>
+    client.complete(completionRequest, { signal }),
+  );
+  const completionFrame = transport.mock.calls
+    .map(([frame]) => frame)
+    .find(
+      (frame) => "method" in frame && frame.method === "completion/complete",
+    );
+  if (completionFrame === undefined || !("id" in completionFrame))
+    throw new Error("Expected a completion request frame");
+  expect(
+    transport.mock.calls.some(
+      ([frame]) =>
+        "id" in frame &&
+        frame.id === completionFrame.id &&
+        ("result" in frame || "error" in frame),
+    ),
+  ).toBe(false);
+  const retry = (await client.complete(completionRequest)).completion;
+  expect(retry).toEqual({
+    values: updated.slice(0, 100),
+    total: updated.length,
+    hasMore: true,
+  });
 });
 
 it("reports contradictory unknown input as a correctable request", async () => {

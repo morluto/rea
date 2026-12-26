@@ -61,6 +61,51 @@ cliTest(
   },
 );
 
+cliTest(
+  "lists and extracts the stored deltas of a Godot patch",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pck-delta-cli-");
+    const source = join(root, "patch.pck");
+    const environment = { TMPDIR: root, TMP: root, TEMP: root };
+    const delta = "GDDL stored delta";
+    await writeFile(
+      source,
+      buildGodotPck(4, [
+        { path: "res://changed.txt", data: delta, flags: 4 },
+        { path: "res://whole.txt", data: "two" },
+      ]),
+    );
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+      environment,
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const graph = graphFrom(inspected.json);
+    expect(graph.coverage.status).toBe("complete");
+    expect(graph.limitations).toContain(
+      "1 Godot PCK member(s) store delta patches, not finished files.",
+    );
+    const limitationsOf = (path: string) =>
+      graph.occurrences
+        .find((row) => row.logical_path === path)
+        ?.limitations.join(" ");
+    expect(limitationsOf("changed.txt")).toContain("not the finished file");
+    expect(limitationsOf("whole.txt")).toBe("");
+    const extracted = await cli.run({
+      arguments: [
+        "extract-artifact",
+        source,
+        "--output-root",
+        join(root, "extracted"),
+        "--json",
+      ],
+      environment,
+    });
+    const { output_root: outputRoot } = readArtifactExtraction(extracted);
+    expect(await readFile(join(outputRoot, "changed.txt"), "utf8")).toBe(delta);
+  },
+);
+
 cliTest.for([1, 2, 3, 4] as const)(
   "inspects and safely extracts format %s PCK through the compiled CLI",
   async (version, { cli }) => {
@@ -453,7 +498,7 @@ cliTest(
             reader_limit: {
               parameter: "artifact_limits.expanded_bytes",
               effective_value: 268_435_456,
-              required_value: 268_697_600,
+              required_value: 288_358_400,
               unit: "bytes",
               can_increase: true,
             },

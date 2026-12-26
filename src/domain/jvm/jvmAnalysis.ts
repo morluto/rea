@@ -3,6 +3,22 @@ import { localPathStringSchema } from "../localPath.js";
 import { rejectUnpairedSurrogates } from "../stringPatterns.js";
 import { digestSchema } from "../digests.js";
 
+export const VINEFLOWER_DIAGNOSTIC_BYTES = 4 * 1024 * 1024;
+export const VINEFLOWER_MAX_DIAGNOSTIC_BYTES = 64 * 1024 * 1024;
+
+const vineflowerProducerLimitsSchema = z
+  .strictObject({
+    diagnostic_bytes: z
+      .int()
+      .positive()
+      .max(VINEFLOWER_MAX_DIAGNOSTIC_BYTES)
+      .optional(),
+  })
+  .optional()
+  .describe(
+    "Per-call decompilation budget. diagnostic_bytes bounds the stdout and stderr retained from the Vineflower decompilation command (default 4 MiB, maximum 64 MiB); generated sources are published separately and are not charged. The version probe keeps its own allowance.",
+  );
+
 export const jvmInputSchemas = {
   inspect_jvm_decompiler: z.strictObject({}),
   decompile_jvm_artifact: z.strictObject({
@@ -32,6 +48,7 @@ export const jvmInputSchemas = {
         "JVM slash-name prefix such as org/example/Widget. Omit the leading slash. Dots, backslashes, NUL and whitespace are invalid.",
       )
       .optional(),
+    producer_limits: vineflowerProducerLimitsSchema,
   }),
 } as const;
 

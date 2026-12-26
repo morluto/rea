@@ -1,5 +1,4 @@
 import type { z } from "zod";
-import { toolContract } from "../contracts/toolContracts.js";
 import { OFFICIAL_TOOL_CONTRACTS } from "../contracts/officialToolContracts.js";
 import { NATIVE_TOOL_CONTRACTS } from "../contracts/native/nativeToolContracts.js";
 import {
@@ -27,6 +26,7 @@ export type DirectAnalysisTool =
   | "read_bytes"
   | "search_bytes"
   | "search_instructions"
+  | "derive_byte_signature"
   | "address_to_file_offset"
   | "binary_overview"
   | "procedure_pseudo_code"
@@ -80,15 +80,16 @@ const schemasByName = <
     contracts.map(({ name, inputSchema }) => [name, inputSchema]),
   ) as ContractSchemas<Contracts>;
 
+const officialSchemas = schemasByName(OFFICIAL_TOOL_CONTRACTS);
 const schemas = {
-  ...schemasByName(OFFICIAL_TOOL_CONTRACTS),
+  ...officialSchemas,
   ...schemasByName(NATIVE_TOOL_CONTRACTS),
   ...schemasByName(ARTIFACT_TOOL_CONTRACTS),
   ...schemasByName(MANAGED_TOOL_CONTRACTS),
   ...enhancedInputSchemas,
-  inspect_native_load_image: toolContract(
-    "inspect_native_load_image",
-  ).inputSchema.omit({ detail: true }),
+  inspect_native_load_image: officialSchemas.inspect_native_load_image.omit({
+    detail: true,
+  }),
   inspect_managed_artifact: managedArtifactInputSchema.omit({ detail: true }),
   inspect_managed_members: managedMembersInputSchema.omit({ detail: true }),
   inventory_artifact: artifactInventoryInputSchema,

@@ -55,7 +55,13 @@ it.each([
           ? { ok: true, value: null }
           : {
               ok: false,
-              error: `truncated Mach-O header: a ${wide ? 64 : 32}-bit header needs ${format.headerSize} bytes; the file has 32`,
+              error: {
+                message: `truncated Mach-O header: a ${wide ? 64 : 32}-bit header needs ${format.headerSize} bytes; the file has 32`,
+                extent: {
+                  availableBytes: length,
+                  requiredBytes: format.headerSize,
+                },
+              },
             },
       );
     }
@@ -72,8 +78,11 @@ it.each([
       wide
         ? {
             ok: false,
-            error:
-              "truncated Mach-O header: a 64-bit header needs 32 bytes; the file has 32",
+            error: {
+              message:
+                "truncated Mach-O header: a 64-bit header needs 32 bytes; the file has 32",
+              extent: { availableBytes: 28, requiredBytes: 32 },
+            },
           }
         : { ok: true, value: expected },
     );

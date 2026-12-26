@@ -3,7 +3,6 @@ import * as byteBoundedRows from "../../../src/domain/analysisView/byteBoundedVi
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -35,6 +34,7 @@ import {
 } from "./enhancedToolsHarness.js";
 import { SUPPORTED_GHIDRA_VERSION } from "../../../src/ghidra/GhidraReleasePolicy.js";
 import { connectGhidraMcp, ghidraFixtureResult } from "./ghidraMcpHarness.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const MAIN_BODY = "int main(void) { return 0; }";
 
@@ -852,21 +852,14 @@ it("keeps the caller's own source when a page cannot fit, without retaining its 
     },
     { delivery: createToolResultDelivery(budget) },
   );
-  const fixedClient = new Client(
-    {
-      name: "batch-unretained",
-      version: "1.0.0",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const fixedClient = await linkFixtureClient(unretained, {
+    name: "batch-unretained",
+    version: "1.0.0",
+  });
   onTestFinished(async () => {
     await fixedClient.close();
     await unretained.close();
   });
-  await unretained.connect(serverTransport);
-  await fixedClient.connect(clientTransport);
   const inlineWithoutRetention = await fixedClient.callTool({
     name: "inspect_analysis_view",
     arguments: {

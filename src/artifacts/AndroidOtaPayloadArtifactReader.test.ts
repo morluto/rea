@@ -4,6 +4,8 @@ import { buffer } from "node:stream/consumers";
 import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { AndroidOtaPayloadArtifactReader } from "./AndroidOtaPayloadArtifactReader.js";
 import { ArtifactEntryContentUnavailable } from "../resources/ArtifactReader.js";
 import {
@@ -335,28 +337,24 @@ it("checks the stored OTA operation bytes when a partition hash is absent", asyn
         ],
       }),
     );
-    const reader = new AndroidOtaPayloadArtifactReader(path);
-    try {
-      const entries = await collectEntries(reader);
-      expect(entries).toHaveLength(1);
-      const [entry] = entries;
-      if (entry === undefined) throw new Error("Missing boot partition");
-      expect(entry).toMatchObject({
-        path: "boot.img",
-        declaredIntegrity: null,
+    const reader = closedAfterTest(new AndroidOtaPayloadArtifactReader(path));
+    const entries = await collectEntries(reader);
+    expect(entries).toHaveLength(1);
+    const [entry] = entries;
+    if (entry === undefined) throw new Error("Missing boot partition");
+    expect(entry).toMatchObject({
+      path: "boot.img",
+      declaredIntegrity: null,
+    });
+    const opened = reader.open(entry).then(buffer);
+    if (data === original) {
+      expect((await opened).equals(original)).toBe(true);
+    } else {
+      await expect(opened).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "declared-digest",
+        message: expect.stringContaining("operation 0"),
       });
-      const opened = reader.open(entry).then(buffer);
-      if (data === original) {
-        expect((await opened).equals(original)).toBe(true);
-      } else {
-        await expect(opened).rejects.toMatchObject({
-          reason: "integrity",
-          integrityCheck: "declared-digest",
-          message: expect.stringContaining("operation 0"),
-        });
-      }
-    } finally {
-      await reader.close();
     }
   }
 });

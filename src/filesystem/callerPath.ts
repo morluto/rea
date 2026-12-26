@@ -2,6 +2,16 @@ import { posix, win32 } from "node:path";
 
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
+export const windowsShellDrivePath = (
+  path: string,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+): string | undefined => {
+  if (platform !== "win32" || path.includes("\\")) return undefined;
+  const match = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(path);
+  if (match === null) return undefined;
+  return `${match[1]?.toUpperCase()}:/${match[2] ?? ""}`;
+};
+
 export const isQualifiedCallerPath = (
   path: string,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
@@ -29,7 +39,10 @@ export const absoluteCallerPath = (
   {
     cwd,
     platform = HOST_PLATFORM.platform,
-  }: { readonly cwd?: string; readonly platform?: NodeJS.Platform } = {},
+  }: {
+    readonly cwd?: string | undefined;
+    readonly platform?: NodeJS.Platform;
+  } = {},
 ): string => {
   if (platform === "win32")
     return isQualifiedCallerPath(path, platform)

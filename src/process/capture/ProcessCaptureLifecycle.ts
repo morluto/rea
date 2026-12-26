@@ -68,6 +68,7 @@ import { analysisErrorWithCleanupDependencies } from "../../domain/analysisError
 import { jsonValueSchema } from "../../domain/jsonValue.js";
 import {
   hasCaptureTruncation,
+  PROCESS_TREE_COVERAGE_LIMITATIONS,
   type NormalizedTerminalRetention,
   type TerminalRetention,
   type ProcessCaptureTruncationDetails,
@@ -342,6 +343,10 @@ export const buildCaptureResult = (
     options.before,
     options.after,
   );
+  const processLimitation =
+    PROCESS_TREE_COVERAGE_LIMITATIONS[
+      options.truncationDetails.process.coverage
+    ];
   const filesystemUnknowns = [
     ...new Set(
       filesystemEffects.flatMap((effect) =>
@@ -377,7 +382,7 @@ export const buildCaptureResult = (
             "Wall-clock completion time precedes start time; elapsed capture timing is recorded separately and remains monotonic.",
           ]
         : []),
-      "Process trees are sampled and may omit short-lived descendants.",
+      processLimitation,
       ...(options.manifest.platform !== "win32"
         ? [POSIX_PTY_SESSION_LEADER_SIGHUP_LIMITATION]
         : []),
@@ -396,8 +401,7 @@ export const buildCaptureResult = (
     residual_unknowns: [
       {
         scope: "process",
-        reason:
-          "Process trees are sampled and may omit short-lived descendants.",
+        reason: processLimitation,
       },
       {
         scope: "process",

@@ -12,7 +12,6 @@ import { ProcessAdmissionError } from "../process/ProcessAdmissionError.js";
 import {
   createSystemProcessOwnershipHost,
   LinuxOwnedProcessPrerequisiteError,
-  processOwnershipAdmissionRecovery,
 } from "../process/ProcessOwnershipObservation.js";
 import {
   inspectOwnedProcessPrerequisites,
@@ -29,100 +28,64 @@ import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 
 describe("Linux process table prerequisite discovery", () => {
-  it.each(["ENOENT", "EACCES", "EIO"])(
-    "reports %s with its own recovery",
+  const prepare = (cause: Error) => {
+    const command = vi
+      .spyOn(processOutput, "execFileOutput")
+      .mockRejectedValue(cause);
+    onTestFinished(() => command.mockRestore());
+    return createSystemProcessOwnershipHost("linux", {}).prepare!();
+  };
+
+  it.each(["ENOENT", "EACCES", "EIO", undefined])(
+    "reports ps failure %s with its own recovery",
     async (code) => {
-      const cause = Object.assign(new Error(`ps failed: ${code}`), { code });
-      const command = vi
-        .spyOn(processOutput, "execFileOutput")
-        .mockRejectedValue(cause);
-      onTestFinished(() => command.mockRestore());
-      const host = createSystemProcessOwnershipHost("linux", {});
-      let failure: unknown;
-      try {
-        await host.prepare?.();
-      } catch (error) {
-        failure = error;
-      }
+      const cause =
+        code === undefined
+          ? new Error("ps probe failed")
+          : Object.assign(new Error(`ps failed: ${code}`), { code });
+      const failure: unknown = await prepare(cause).catch((error) => error);
       expect(failure).toBeInstanceOf(LinuxOwnedProcessPrerequisiteError);
+      const diagnostics = {
+        ps_command: expect.stringMatching(/(?:^|\/)ps$/u),
+        ps_source: expect.stringMatching(/^(?:system|path)$/u),
+        ...(code === undefined ? {} : { system_code: code }),
+      };
       expect(failure).toMatchObject({
         cause,
         message: expect.stringMatching(/\(ran ps (?:at \/|from REA's PATH)/u),
-        diagnostics: {
-          system_code: code,
-          ps_command: expect.stringMatching(/(?:^|\/)ps$/u),
-          ps_source: expect.stringMatching(/^(?:system|path)$/u),
-        },
+        diagnostics,
       });
       const availability = ownedProcessPrerequisiteAvailability(failure);
       expect(availability).toMatchObject({
         status: "unavailable",
-        reason: expect.stringContaining(code),
+        code: "runtime_unavailable",
+        reason: expect.stringContaining(
+          code === undefined
+            ? "could not obtain the process table using ps: ps probe failed"
+            : cause.message,
+        ),
         diagnostics: {
-          system_code: code,
-          ps_command: expect.stringMatching(/(?:^|\/)ps$/u),
-          ps_source: expect.stringMatching(/^(?:system|path)$/u),
+          ...diagnostics,
+          stage: "ownership_preparation",
+          prerequisite_provider_id: "process-ownership",
+          prerequisite_operation: "prepare_owned_process",
         },
       });
       if (availability?.status !== "unavailable")
         throw new Error("expected unavailability");
+      if (code === undefined)
+        expect(availability.diagnostics).not.toHaveProperty("system_code");
       expect(availability.remediation).toContain(
-        code === "ENOENT" ? "procps" : code,
+        code === "ENOENT" ? "procps" : (code ?? "process ownership inspection"),
       );
       if (code !== "ENOENT")
-        expect(availability.remediation).not.toContain("Install");
+        expect(availability.remediation).not.toMatch(/Install|procps|PATH/u);
     },
   );
 
-  it("reports a ps probe failure with no error code without blaming missing procps", async () => {
-    const cause = new Error("ps failed without error code");
-    const command = vi
-      .spyOn(processOutput, "execFileOutput")
-      .mockRejectedValue(cause);
-    onTestFinished(() => command.mockRestore());
-    const host = createSystemProcessOwnershipHost("linux", {});
-    let failure: unknown;
-    try {
-      await host.prepare?.();
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toBeInstanceOf(LinuxOwnedProcessPrerequisiteError);
-    expect(failure).toMatchObject({
-      cause,
-      reason: expect.stringContaining(
-        "could not obtain the process table using ps: ps failed without error code",
-      ),
-    });
-    const availability = ownedProcessPrerequisiteAvailability(failure);
-    expect(availability).toMatchObject({
-      status: "unavailable",
-      code: "runtime_unavailable",
-      remediation: processOwnershipAdmissionRecovery(
-        "baseline_unavailable",
-        "linux",
-      ),
-      diagnostics: {
-        stage: "ownership_preparation",
-        prerequisite_provider_id: "process-ownership",
-        prerequisite_operation: "prepare_owned_process",
-      },
-    });
-    if (availability?.status !== "unavailable")
-      throw new Error("expected unavailability");
-    expect(availability.diagnostics).not.toHaveProperty("system_code");
-    expect(availability.remediation).not.toContain("procps");
-    expect(availability.remediation).not.toContain("Install");
-  });
-
   it("does not convert host spawn capacity exhaustion to unavailability", async () => {
     const cause = Object.assign(new Error("capacity"), { code: "EAGAIN" });
-    const command = vi
-      .spyOn(processOutput, "execFileOutput")
-      .mockRejectedValue(cause);
-    onTestFinished(() => command.mockRestore());
-    const host = createSystemProcessOwnershipHost("linux", {});
-    await expect(host.prepare?.()).rejects.toBe(cause);
+    await expect(prepare(cause)).rejects.toBe(cause);
   });
 });
 
@@ -204,58 +167,37 @@ describe("Darwin ownership prerequisite discovery", () => {
 });
 
 describe("Linux ownership prerequisite discovery", () => {
-  it("restricts procps/PATH remediation to missing ps and preserves system error codes", () => {
-    const psMissing = new LinuxOwnedProcessPrerequisiteError(
-      Object.assign(new Error("spawn ps ENOENT"), { code: "ENOENT" }),
-    );
-    const wrappedMissing = new AnalysisCapabilityUnavailableError(
-      "jadx",
-      "inspect_jadx_client",
-      "prerequisite failed",
-      {
-        cause: psMissing,
-        diagnostics: { stage: "ownership_preparation" },
-      },
-    );
-    expect(ownedProcessPrerequisiteAvailability(wrappedMissing)).toMatchObject({
-      status: "unavailable",
-      code: "runtime_unavailable",
-      remediation: expect.stringContaining("procps"),
-      diagnostics: {
-        stage: "ownership_preparation",
-        system_code: "ENOENT",
-      },
-    });
+  it.each(["ENOENT", "EIO"])(
+    "keeps %s recovery through a provider wrapper",
+    (code) => {
+      const refusal = new LinuxOwnedProcessPrerequisiteError(
+        Object.assign(new Error(`ps failed: ${code}`), { code }),
+        code === "EIO" ? code : undefined,
+      );
+      const wrapped = new AnalysisCapabilityUnavailableError(
+        "jadx",
+        "inspect_jadx_client",
+        "prerequisite failed",
+        {
+          cause: refusal,
+          diagnostics: { stage: "ownership_preparation" },
+        },
+      );
+      const availability = ownedProcessPrerequisiteAvailability(wrapped);
+      expect(availability).toMatchObject({
+        status: "unavailable",
+        code: "runtime_unavailable",
+        remediation: expect.stringContaining(
+          code === "ENOENT" ? "procps" : "EIO",
+        ),
+        diagnostics: { stage: "ownership_preparation", system_code: code },
+      });
+      if (code === "EIO" && availability?.status === "unavailable")
+        expect(availability.remediation).not.toMatch(/procps|PATH/u);
+    },
+  );
 
-    const eioError = new LinuxOwnedProcessPrerequisiteError(
-      Object.assign(new Error("ps EIO"), { code: "EIO" }),
-      "EIO",
-    );
-    const wrappedEio = new AnalysisCapabilityUnavailableError(
-      "jadx",
-      "inspect_jadx_client",
-      "prerequisite failed",
-      {
-        cause: eioError,
-        diagnostics: { stage: "ownership_preparation" },
-      },
-    );
-    const eioAvailability = ownedProcessPrerequisiteAvailability(wrappedEio);
-    expect(eioAvailability).toMatchObject({
-      status: "unavailable",
-      code: "runtime_unavailable",
-      remediation: expect.stringContaining("EIO"),
-      diagnostics: {
-        stage: "ownership_preparation",
-        system_code: "EIO",
-      },
-    });
-    expect(eioAvailability?.status).toBe("unavailable");
-    if (eioAvailability?.status === "unavailable") {
-      expect(eioAvailability.remediation).not.toContain("procps");
-      expect(eioAvailability.remediation).not.toContain("PATH");
-    }
-
+  it("keeps admission codes separate from system errors", () => {
     const unreported = new LinuxOwnedProcessPrerequisiteError(
       new ProcessAdmissionError("current_process_unreported"),
     );

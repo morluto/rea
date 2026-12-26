@@ -32,6 +32,95 @@ import {
   artifactExtractionResultSchema,
 } from "../../src/domain/artifactGraph.js";
 
+cliTest.for([
+  { count: 0, memoryReservations: [] },
+  {
+    count: 2,
+    memoryReservations: [
+      { address: 0x8000_0000n, size: 0x1000n },
+      { address: 0xa000_0000n, size: 0x2000n },
+    ],
+  },
+])(
+  "reports coverage for a FIT with $count memory reservations",
+  async ({ count, memoryReservations }, { cli }) => {
+    const directory = await createTestTempDirectory(
+      "rea-fit-reservations-cli-",
+    );
+    const source = join(directory, "boot.itb");
+    const data = Buffer.from("kernel");
+    await writeFile(
+      source,
+      fitFixture({ images: [{ name: "kernel", data }], memoryReservations }),
+    );
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    const { graph } = readArtifactInspection(inspected);
+    expect(graph.manifest.root_format).toBe("fit");
+    expect(graph.occurrences.map(({ logical_path }) => logical_path)).toEqual([
+      ".",
+      "images/kernel.bin",
+    ]);
+    expect(graph.coverage.status).toBe(count === 0 ? "complete" : "unknown");
+    if (count === 0) {
+      expect(graph.limitations.join(" ")).not.toContain("memory reservations");
+      return;
+    }
+    expect(graph.limitations).toContainEqual(
+      expect.stringMatching(
+        /2 memory reservations.*offset 40.*inspect_devicetree/u,
+      ),
+    );
+    const devicetree = await cli.run({
+      arguments: ["inspect-devicetree", source, "--json"],
+    });
+    expect(devicetree.exitCode, devicetree.stderr).toBe(0);
+    expect(parseEvidence(devicetree.json).normalized_result).toMatchObject({
+      reservations: [
+        { offset: 40, address: "0x80000000", size: "0x1000" },
+        { offset: 56, address: "0xa0000000", size: "0x2000" },
+      ],
+    });
+  },
+);
+
+cliTest(
+  "recognizes FIT after a large root property through CLI and MCP",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-fit-prefix-");
+    const source = join(directory, "firmware");
+    const bytes = devicetreeFixture({
+      name: "",
+      properties: { description: dtString("a".repeat(5000)) },
+      children: [
+        {
+          name: "images",
+          children: [{ name: "kernel", properties: { data: FIT_KERNEL } }],
+        },
+      ],
+    });
+    expect(bytes.indexOf(Buffer.from("images\0"))).toBeGreaterThan(4096);
+    await writeFile(source, bytes);
+    const { graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", source, "--json"] }),
+    );
+    expect(graph.manifest.root_format).toBe("fit");
+    expect(graph.occurrences.map((row) => row.logical_path)).toEqual([
+      ".",
+      "images/kernel.bin",
+    ]);
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path: source });
+    try {
+      const { summary } = await inspectInventorySummary(call);
+      expect(summary.root_format_metadata).toMatchObject({ kind: "fit" });
+    } finally {
+      await callOk(call, "close_binary");
+    }
+  },
+);
+
 const cases = [
   { mode: "embedded", bytes: FIT_EMBEDDED },
   { mode: "external", bytes: FIT_EXTERNAL },

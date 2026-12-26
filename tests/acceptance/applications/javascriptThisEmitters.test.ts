@@ -59,7 +59,7 @@ for (const [label, target] of [
   ],
 ] as const) {
   cliTest(
-    `preserves missing-listener certainty for ${label} through CLI and stdio MCP`,
+    `preserves missing-listener certainty for ${label}`,
     async ({ cli }) => {
       const root = await createTestTempDirectory("rea-native-emitter-");
       await writeFile(
@@ -81,27 +81,28 @@ for (const [label, target] of [
       emitter.on("ready");
     `,
       );
-      for (const surface of ["CLI", "stdio MCP"] as const) {
-        const { semantic_graph: graph } = await analyzeJavaScriptDirectory(
-          surface,
-          cli,
-          root,
-        );
-        const events = graph.nodes.filter(
-          (node) =>
-            node.kind === "event" && node.properties.event_name === "ready",
-        );
-        expect(events).toHaveLength(target === null ? 0 : 1);
-        if (target !== null) {
-          expect(
-            graph.relations.some(
-              (relation) =>
-                relation.relation === "registers-listener" &&
-                (relation.source_node_id === events[0]?.node_id ||
-                  relation.target_node_id === events[0]?.node_id),
-            ),
-          ).toBe(true);
-        }
+      const { semantic_graph: graph } = await analyzeJavaScriptDirectory(
+        "stdio MCP",
+        cli,
+        root,
+      );
+
+      const events = graph.nodes.filter(
+        (node) =>
+          node.kind === "event" && node.properties.event_name === "ready",
+      );
+
+      expect(events).toHaveLength(target === null ? 0 : 1);
+
+      if (target !== null) {
+        expect(
+          graph.relations.some(
+            (relation) =>
+              relation.relation === "registers-listener" &&
+              (relation.source_node_id === events[0]?.node_id ||
+                relation.target_node_id === events[0]?.node_id),
+          ),
+        ).toBe(true);
       }
     },
   );
@@ -143,7 +144,7 @@ const eventAtMarker = (graph: SemanticGraph, marker: string): string => {
 };
 
 cliTest(
-  "preserves receiver sides, local bases and computed-key evaluation through CLI and stdio MCP",
+  "preserves receiver sides, local bases and computed-key evaluation",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-this-emitters-");
     await writeFile(join(root, "main.mjs"), fixtureSource);

@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
-  ANDROID_MAPPING_LIMITS,
   projectAndroidMapping,
+  resolveAndroidMappingLimits,
 } from "./androidMapping.js";
 import {
   parseProguardMapping,
@@ -51,7 +51,7 @@ const fixture = [
 ].join("\n");
 
 const parse = (text: string): ProguardMapping => {
-  const parsed = parseProguardMapping(text, ANDROID_MAPPING_LIMITS);
+  const parsed = parseProguardMapping(text);
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
   return parsed.value;
 };
@@ -199,6 +199,168 @@ it("keeps same-range overloads that are not an inline stack", () => {
   });
 });
 
+const synthesized = '      # {"id":"com.android.tools.r8.synthesized"}';
+const residualSignature = (signature: string) =>
+  `      # {"id":"com.android.tools.r8.residualsignature","signature":"${signature}"}`;
+const listSource = (name: string, parameter_types: readonly string[] = []) => ({
+  class: "com.example.List",
+  name,
+  return_type: "void",
+  parameter_types,
+});
+
+it.each([
+  {
+    title: "a renamed intermediate class",
+    lines: [
+      "    1:1:void ensureIndex(int):36:36 -> j",
+      "    1:1:void a.List.ensureIndex(int):0 -> j",
+      synthesized,
+    ],
+    descriptor: "(I)V",
+    mapped: listSource("ensureIndex", ["int"]),
+  },
+  {
+    title: "later ranges without a marker",
+    lines: [
+      "    1:1:void a.List.clear():0:0 -> j",
+      synthesized,
+      "    2:2:void com.example.Util.log():5:5 -> j",
+      "    2:2:void clear():11 -> j",
+      "    2:2:void a.List.clear():0 -> j",
+      "    3:3:void clear():12:12 -> j",
+    ],
+    descriptor: "()V",
+    mapped: listSource("clear"),
+  },
+  {
+    title: "reordered parameters without a residual signature",
+    lines: [
+      "    1:4:void <init>(java.lang.Object[],int):74:77 -> <init>",
+      "    1:4:void a.List.<init>(int,java.lang.Object[]):0 -> <init>",
+      synthesized,
+      "    5:5:void <init>(java.lang.Object[],int):77:77 -> <init>",
+    ],
+    name: "<init>",
+    descriptor: "(I[Ljava/lang/Object;)V",
+    mapped: listSource("<init>", ["java.lang.Object[]", "int"]),
+  },
+  {
+    title: "a residual signature on the synthesized frame",
+    lines: [
+      "    1:1:void add(java.util.Map):61:61 -> j",
+      "    1:1:void add(java.util.IdentityHashMap):0 -> j",
+      synthesized,
+      residualSignature("(La/m;)V"),
+    ],
+    descriptor: "(La/m;)V",
+    mapped: listSource("add", ["java.util.Map"]),
+  },
+])(
+  "keeps the source method inside a synthesized frame for $title",
+  ({ lines, name = "j", descriptor, mapped }) => {
+    const wrapped = parse(["com.example.List -> a.a:", ...lines].join("\n"));
+    expect(
+      resolveProguardMethod(wrapped, methodRef("a.a", name, descriptor)),
+    ).toEqual({ status: "mapped", mapped, verified_by: "descriptor" });
+    expect(
+      resolveProguardMethod(wrapped, methodRef("a.a", name, "(J)J")),
+    ).toEqual({
+      status: "ambiguous",
+      reason: "descriptor-mismatch",
+      candidate_count: 1,
+      candidates: [mapped],
+    });
+  },
+);
+
+it.each([
+  {
+    title: "a lambda body with another name",
+    lines: [
+      "    1:1:void com.example.Main.lambda$onCreate$0(android.view.View):9:9 -> j",
+      "    1:1:void onClick(android.view.View):0 -> j",
+      synthesized,
+    ],
+    descriptor: "(Landroid/view/View;)V",
+    mapped: listSource("onClick", ["android.view.View"]),
+  },
+  {
+    title: "another parameter count",
+    lines: [
+      "    1:1:void close():9:9 -> j",
+      "    1:1:void close(int):0 -> j",
+      synthesized,
+    ],
+    descriptor: "(I)V",
+    mapped: listSource("close", ["int"]),
+  },
+  {
+    title: "a method reference to another class",
+    lines: [
+      "    1:1:void com.example.Main.run():9:9 -> j",
+      "    1:1:void run():0 -> j",
+      synthesized,
+    ],
+    descriptor: "()V",
+    mapped: listSource("run"),
+  },
+  {
+    title: "different enclosed methods",
+    lines: [
+      "    1:1:void add(java.util.Map):9:9 -> j",
+      "    1:1:void add(java.util.HashMap):0 -> j",
+      synthesized,
+      "    2:2:void add(java.util.Set):10:10 -> j",
+      "    2:2:void add(java.util.HashMap):0 -> j",
+    ],
+    descriptor: "(Ljava/util/HashMap;)V",
+    mapped: listSource("add", ["java.util.HashMap"]),
+  },
+  {
+    title: "a marker on the inlined frame only",
+    lines: [
+      "    1:1:void clear():9:9 -> j",
+      synthesized,
+      "    1:1:void com.example.Base.clear():7 -> j",
+    ],
+    descriptor: "()V",
+    mapped: { ...listSource("clear"), class: "com.example.Base" },
+  },
+  {
+    title: "no marker",
+    lines: [
+      "    1:1:void clear():9:9 -> j",
+      "    1:1:void com.example.Base.clear():7 -> j",
+    ],
+    descriptor: "()V",
+    mapped: { ...listSource("clear"), class: "com.example.Base" },
+  },
+])(
+  "keeps the outermost method around $title",
+  ({ lines, descriptor, mapped }) => {
+    const wrapped = parse(["com.example.List -> a.a:", ...lines].join("\n"));
+    expect(
+      resolveProguardMethod(wrapped, methodRef("a.a", "j", descriptor)),
+    ).toEqual({ status: "mapped", mapped, verified_by: "descriptor" });
+  },
+);
+
+it("admits the source method of a synthesized frame against both budgets", () => {
+  const text = [
+    "com.example.List -> a.a:",
+    `    1:1:void clear(${"x".repeat(600)}):9:9 -> j`,
+    "    1:1:void a.List.clear(int):0 -> j",
+    synthesized,
+  ].join("\n");
+  expect(parseProguardMapping(text).ok).toBe(true);
+  for (const limits of [{ indexBytes: 4000 }, { projectionBytes: 1300 }])
+    expect(parseProguardMapping(text, limits)).toMatchObject({
+      ok: false,
+      error: { kind: "capacity", line: 3 },
+    });
+});
+
 it("never maps a lone name-only method candidate", () => {
   expect(resolveProguardMethod(mapping, methodRef("a.a", "c", "(I)I"))).toEqual(
     {
@@ -267,6 +429,7 @@ it("disambiguates overloads collapsed to one name and caps reported candidates",
     {
       file: { path: "/tmp/mapping.txt", sha256: "a".repeat(64), bytes: 1 },
       mapping: overloads,
+      limits: resolveAndroidMappingLimits(),
     },
     [
       { kind: "class", name: "a.m", raw_name: "a.m" },
@@ -289,7 +452,7 @@ it("disambiguates overloads collapsed to one name and caps reported candidates",
   const resolution = report.symbols[1]?.resolution;
   expect(
     resolution?.status === "ambiguous" ? resolution.candidates : [],
-  ).toHaveLength(ANDROID_MAPPING_LIMITS.candidates);
+  ).toHaveLength(PROGUARD_MAPPING_LIMITS.candidates);
   expect(report.coverage).toEqual({
     symbols: 3,
     mapped: 1,
@@ -640,7 +803,7 @@ it.each([
   ["usage.txt", "com.example.Unused\n    void unused()\n    int field\n"],
   ["seeds.txt", "com.example.Keep: void keep()\n"],
 ])("fails closed on a %s file without class records", (_name, text) => {
-  expect(parseProguardMapping(text, ANDROID_MAPPING_LIMITS)).toEqual({
+  expect(parseProguardMapping(text)).toEqual({
     ok: false,
     error: { kind: "no-class-records" },
   });

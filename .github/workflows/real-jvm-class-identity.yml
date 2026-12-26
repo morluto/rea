@@ -10,7 +10,12 @@ on:
       - tests/fixtures/jvm/Probe.java
       - tests/fixtures/jvm/Word.java
       - tests/acceptance/applications/jvmAdmissionIdentity.test.ts
+      - src/artifacts/ArtifactClassificationProbe.ts
+      - src/artifacts/ArtifactHash.ts
       - src/artifacts/JvmMemberReader.ts
+      - src/artifacts/inventory/ArtifactGraphConstruction.ts
+      - src/artifacts/inventory/classify.ts
+      - src/artifacts/inventory/scanCanonical.ts
       - src/domain/formatMetadata/jvmClassMetadata.ts
       - src/domain/java/jvm*.ts
       - tests/acceptance/applications/jvmMemberInspection.test.ts

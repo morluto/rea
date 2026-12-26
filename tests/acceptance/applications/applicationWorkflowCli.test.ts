@@ -711,7 +711,7 @@ describe("application workflow CLI parity", () => {
     const comparisonPath = join(root, "comparison.json");
     await writeFile(
       comparisonPath,
-      JSON.stringify(JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE),
+      JSON.stringify(JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input),
     );
     const compared = await runCli([
       "compare-application-versions",
@@ -1114,10 +1114,11 @@ describe("application workflow CLI input", () => {
       [
         "compare-application-versions",
         JSON.stringify({
-          left: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.left
+          left: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.left
             .evidence_id,
           right:
-            JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.right.evidence_id,
+            JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.right
+              .evidence_id,
         }),
         "--json",
       ],

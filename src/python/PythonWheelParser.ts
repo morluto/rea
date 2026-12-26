@@ -32,7 +32,6 @@ import {
   type PythonWheelRecordRow,
 } from "../domain/python/wheelMetadataText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import {
   hasZipSignature,
@@ -44,6 +43,7 @@ import {
   isZipFileEntry,
   RandomAccessZipReader,
   readBoundedZipMember,
+  readZipMemberData,
   throwZipPackageFailure,
   Zip64TailReader,
   ZIP_READER_OPTIONS,
@@ -51,8 +51,8 @@ import {
   zipDirectoryRecords,
   zipEntryNameLimitations,
   zipEntryPath,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipReaderListingCoverage,
+  zipListingRecord,
   zipMemberSize,
 } from "../resources/index.js";
 
@@ -181,7 +181,7 @@ const hashMember = async (
     },
   });
   try {
-    await member.entry.getData(writable, {
+    await readZipMemberData(member.entry, writable, {
       checkSignature: true,
       ...(zipSignal === undefined ? {} : { signal: zipSignal }),
     });
@@ -265,15 +265,11 @@ export const parsePythonWheel = async (
       return wrapZipFailure(cause);
     }
     assertArtifactReadActive(signal);
-    const directoryOffset = reader.directoryOffset;
-    const listing = zipListingCoverage(
-      directoryOffset === undefined
-        ? undefined
-        : await accountZipMemberRegion(
-            entries.map(zipLocalRecord),
-            directoryOffset,
-            (at, length) => source.readRange(at, length),
-          ),
+    const listing = await zipReaderListingCoverage(
+      reader,
+      entries.map(zipListingRecord),
+      source.size,
+      (at, length) => source.readRange(at, length),
     );
     limitations.push(...listing.limitations);
 

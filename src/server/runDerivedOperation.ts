@@ -1,9 +1,8 @@
-import type { ServerContext } from "@modelcontextprotocol/server";
 import { setImmediate } from "node:timers/promises";
 
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
-import { err, ok } from "../domain/result.js";
+import { err, ok, type Result } from "../domain/result.js";
 import { mcpProgressReporter, type McpProgressContext } from "./mcpProgress.js";
 import type { EvidenceWorkflowExecution } from "../application/investigation/EvidenceWorkflowExecution.js";
 import {
@@ -11,15 +10,14 @@ import {
   type AnalysisResultWithSources,
 } from "../application/investigation/recordEvidenceSources.js";
 
-export interface DerivedOperationContext extends McpProgressContext {
-  readonly mcpReq: McpProgressContext["mcpReq"] &
-    Pick<ServerContext["mcpReq"], "signal">;
-}
+export type DerivedComputation<Value> = () =>
+  | Result<Value, AnalysisError>
+  | Promise<Result<Value, AnalysisError>>;
 
 export const runDerivedOperation = async <Value>(
-  context: DerivedOperationContext,
+  context: McpProgressContext,
   operation: string,
-  compute: () => Value,
+  compute: DerivedComputation<Value>,
   retainCompleted?: (value: Value) => EvidenceWorkflowExecution,
 ): Promise<AnalysisResultWithSources<Value>> => {
   const progress = mcpProgressReporter(context);
@@ -34,25 +32,22 @@ export const runDerivedOperation = async <Value>(
     return err(cancelledBy(operation, context.mcpReq.signal));
   let value: Value;
   try {
-    value = compute();
+    const result = await compute();
+    if (!result.ok) return result;
+    value = result.value;
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
   }
   const cancelledCompletion = (): AnalysisResultWithSources<Value> => {
     const completed = retainCompleted?.(value);
-    return withEvidenceSources(
-      err(
-        cancelledBy(
-          operation,
-          context.mcpReq.signal,
-          completed === undefined
-            ? {}
-            : { partialObservation: completed.evidence },
-        ),
-      ),
-      completed?.sources ?? [],
-    );
+    const failure = err(cancelledBy(operation, context.mcpReq.signal));
+    return completed === undefined
+      ? failure
+      : withEvidenceSources(
+          { ...failure, completedEvidence: completed.evidence },
+          completed.sources,
+        );
   };
   await progress.report({
     phase: "compute",

@@ -120,6 +120,43 @@ cliTest.for(cases)(
 );
 
 cliTest(
+  "reports ambiguous numeric DDS sizing through CLI and MCP",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-dds-ambiguous-cli-");
+    const source = join(directory, "numeric.dds");
+    const bytes = ddsDx10Fixture(36, 24, { width: 3, height: 2 });
+    const header = bytes.subarray(0, 128);
+    header.writeUInt32LE(36, 84);
+    await writeFile(source, Buffer.concat([header, bytes.subarray(148)]));
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    const { graph } = readArtifactInspection(inspected);
+    expect(graph.coverage.status).toBe("unknown");
+    const root = graph.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    expect(root).toMatchObject({
+      kind: "dds",
+      four_cc: "$\0\0\0",
+      dx10: null,
+      expected_payload_bytes: null,
+      payload_bytes: 24,
+      extent_check: "consistent",
+    });
+
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path: source });
+    try {
+      const view = await inspectInventorySummary(call);
+      expect(view.summary.root_format_metadata).toEqual(root);
+    } finally {
+      await callOk(call, "close_binary");
+    }
+  },
+);
+
+cliTest(
   "reports a truncated DDS payload as a size mismatch through the CLI",
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-dds-truncated-cli-");

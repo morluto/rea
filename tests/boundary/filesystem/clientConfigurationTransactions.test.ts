@@ -31,6 +31,7 @@ import {
   ownedPackageCommand,
   ownedPackageRegistration,
 } from "../../fixtures/ownedPackageRegistration.js";
+import { clientConfigurationFile } from "../../support/clientConfigurationFile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
 import {
@@ -38,13 +39,19 @@ import {
   supportedClientRegistrationProfile,
 } from "../../fixtures/clientRegistrationProfile.js";
 
-const codexClientAt = (configPath: string) =>
-  ({
-    name: "codex",
-    registrationProfile: supportedClientRegistrationProfile("codex"),
-    format: "toml",
-    configPath,
-  }) as const;
+const codexFile = async (prefix: string) => {
+  const root = await createTestTempDirectory(prefix);
+  return clientConfigurationFile(
+    root,
+    {
+      name: "codex",
+      registrationProfile: supportedClientRegistrationProfile("codex"),
+      format: "toml",
+      configPath: join(root, "config.toml"),
+    },
+    ownedPackageCommand,
+  );
+};
 
 it
   .skipIf(process.platform === "win32")
@@ -402,24 +409,17 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 describe("TOML client configuration comparison", () => {
   it("replaces a registration containing a non-finite TOML float and preserves unrelated settings", async () => {
     const value = "-inf";
-    const root = await createTestTempDirectory("rea-client-toml-");
-    const configPath = join(root, "config.toml");
+    const file = await codexFile("rea-client-toml-");
     const original = `unrelated = ${value}\n[mcp_servers.rea]\ncommand = "npx"\nargs = ["-y", "rea-agents@6.1.0", "mcp"]\nstartup_timeout_sec = ${value}\n`;
-    await writeFile(configPath, original);
-    const client = codexClientAt(configPath);
-    expect(
-      await configureClientConfiguration(client, {}, ownedPackageCommand),
-    ).toEqual({
+    await file.write(original);
+
+    expect(await file.setup()).toEqual({
       status: "configured",
-      backupPath: `${configPath}.rea.backup`,
+      backupPath: `${file.client.configPath}.rea.backup`,
     });
-    expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(original);
-    expect(await readFile(configPath, "utf8")).toContain(
-      `unrelated = ${value}`,
-    );
-    expect(
-      await configureClientConfiguration(client, {}, ownedPackageCommand),
-    ).toEqual({
+    expect(await file.readBackup()).toBe(original);
+    expect(await file.read()).toContain(`unrelated = ${value}`);
+    expect(await file.setup()).toEqual({
       status: "unchanged",
     });
   });
@@ -476,88 +476,70 @@ describe("Codex configuration text preservation", () => {
   ])(
     "preserves unrelated text through $name setup and uninstall",
     async ({ original, preserved }) => {
-      const root = await createTestTempDirectory("rea-codex-preserve-");
-      const configPath = join(root, "config.toml");
-      const client = codexClientAt(configPath);
-      await writeFile(configPath, original);
+      const file = await codexFile("rea-codex-preserve-");
 
-      expect(
-        await configureClientConfiguration(client, {}, ownedPackageCommand),
-      ).toMatchObject({ status: "configured" });
-      const configured = await readFile(configPath, "utf8");
+      await file.write(original);
+
+      expect(await file.setup()).toMatchObject({ status: "configured" });
+      const configured = await file.read();
       for (const text of preserved) expect(configured).toContain(text);
       expect(unrelatedValues(configured)).toEqual(unrelatedValues(original));
       expect(configured.startsWith("\uFEFF")).toBe(
         original.startsWith("\uFEFF"),
       );
-      expect(
-        await configureClientConfiguration(client, {}, ownedPackageCommand),
-      ).toEqual({ status: "unchanged" });
-      expect(await readFile(configPath, "utf8")).toBe(configured);
+      expect(await file.setup()).toEqual({ status: "unchanged" });
+      expect(await file.read()).toBe(configured);
 
-      expect(
-        (await systemUninstallHost(root).removeClient(client)).status,
-      ).toBe("removed");
-      const removed = await readFile(configPath, "utf8");
+      expect((await file.uninstall()).status).toBe("removed");
+      const removed = await file.read();
       for (const text of preserved) expect(removed).toContain(text);
       expect(unrelatedValues(removed)).toEqual(unrelatedValues(original));
       expect(parseToml(removed)).not.toHaveProperty("mcp_servers.rea");
       expect(removed.startsWith("\uFEFF")).toBe(original.startsWith("\uFEFF"));
-      expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(original);
+      expect(await file.readBackup()).toBe(original);
     },
   );
 
   it("preserves a comments-only file and its first backup through uninstall and setup again", async () => {
-    const root = await createTestTempDirectory("rea-codex-backup-");
-    const configPath = join(root, "config.toml");
-    const client = codexClientAt(configPath);
+    const file = await codexFile("rea-codex-backup-");
+
     const original =
       "# Keep this explanation.\n# And this trailing comment.\n\n";
-    const backup = `${configPath}.rea.backup`;
-    const configure = () =>
-      configureClientConfiguration(client, {}, ownedPackageCommand);
-    await writeFile(configPath, original);
-    expect(await configure()).toEqual({
+    const backup = `${file.client.configPath}.rea.backup`;
+    await file.write(original);
+    expect(await file.setup()).toEqual({
       status: "configured",
       backupPath: backup,
     });
-    const configured = await readFile(configPath, "utf8");
+    const configured = await file.read();
     expect(configured).toContain(original.trimEnd());
     expect(parseToml(configured)).toHaveProperty("mcp_servers.rea");
-    expect(await configure()).toEqual({ status: "unchanged" });
-    expect(await readFile(configPath, "utf8")).toBe(configured);
+    expect(await file.setup()).toEqual({ status: "unchanged" });
+    expect(await file.read()).toBe(configured);
 
-    expect((await systemUninstallHost(root).removeClient(client)).status).toBe(
-      "removed",
-    );
-    const removed = await readFile(configPath, "utf8");
+    expect((await file.uninstall()).status).toBe("removed");
+    const removed = await file.read();
     expect(removed).toContain(original.trimEnd());
     expect(parseToml(removed)).not.toHaveProperty("mcp_servers.rea");
-    expect(await readFile(backup, "utf8")).toBe(original);
-    expect(await configure()).toMatchObject({ status: "configured" });
-    expect(parseToml(await readFile(configPath, "utf8"))).toHaveProperty(
-      "mcp_servers.rea",
-    );
-    expect(await readFile(backup, "utf8")).toBe(original);
+    expect(await file.readBackup()).toBe(original);
+    expect(await file.setup()).toMatchObject({ status: "configured" });
+    expect(parseToml(await file.read())).toHaveProperty("mcp_servers.rea");
+    expect(await file.readBackup()).toBe(original);
   });
 
   it("refuses malformed Codex TOML unchanged without creating a backup", async () => {
-    const root = await createTestTempDirectory("rea-codex-malformed-");
-    const configPath = join(root, "config.toml");
-    const client = codexClientAt(configPath);
+    const file = await codexFile("rea-codex-malformed-");
+
     const original =
       "# Keep this explanation.\n[mcp_servers.rea]\ncommand = [broken\n";
-    await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(client, {}, ownedPackageCommand),
-    ).toEqual({ status: "failed", reason: "readback" });
-    expect((await systemUninstallHost(root).removeClient(client)).status).toBe(
-      "failed",
-    );
-    expect(await readFile(configPath, "utf8")).toBe(original);
-    await expect(
-      readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toMatchObject({ code: "ENOENT" });
+    await file.write(original);
+    expect(await file.setup()).toEqual({
+      status: "failed",
+      reason: "readback",
+    });
+    expect((await file.uninstall()).status).toBe("failed");
+    expect(await file.read()).toBe(original);
+    await file.expectNoBackup();
   });
 });
 

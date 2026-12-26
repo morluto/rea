@@ -115,6 +115,11 @@ export type NormalizedTerminalRetention = NonNullable<
 export type ProcessSamplingCoverage =
   ProcessCaptureTruncationDetails["process"];
 
+export const PROCESS_TREE_COVERAGE_LIMITATIONS = {
+  sampled:
+    "Process-tree event coverage is unknown. Sampling may miss short-lived descendants.",
+} as const satisfies Record<ProcessSamplingCoverage["coverage"], string>;
+
 const omitted = (retention: TerminalRetention): boolean =>
   retention.observed_frames > retention.retained_frames;
 const filesystemTruncated = (coverage: FilesystemCoverage): boolean =>

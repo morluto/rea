@@ -1,4 +1,4 @@
-import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../../../src/cliLogging.js";
 import { getEventListeners } from "node:events";
 import { createReadStream } from "node:fs";
 import {
@@ -617,7 +617,8 @@ it("projects each payload shape through the owned snapshot", async () => {
 
 it("detects a Flutter build that ships the engine without an AOT payload", async () => {
   const path = await buildApk("jit.apk", [
-    { path: "lib/arm64-v8a/libflutter.so", bytes: libflutter() },
+    { path: "./lib/./libflutter.so", bytes: libflutter() },
+    { path: "lib/./arm64-v8a/libflutter.so", bytes: libflutter() },
     {
       path: "assets/flutter_assets/kernel_blob.bin",
       bytes: Buffer.from("kernel"),
@@ -636,6 +637,11 @@ it("detects a Flutter build that ships the engine without an AOT payload", async
   expect(value.flutter_detected).toBe(true);
   expect(value.coverage).toBe("partial");
   expect(value.abis).toMatchObject([
+    {
+      abi: ".",
+      libapp: { present: false },
+      libflutter: { present: true },
+    },
     {
       abi: "arm64-v8a",
       libapp: { present: false },
@@ -753,7 +759,7 @@ it("retains failed snapshot cleanup and retries it on close", async () => {
     "flutter",
     "identify_flutter_build",
     new AbortController().signal,
-  ).then(projectCliAnalysisResult);
+  ).then((outcome) => cliOutcomeFromResult(outcome).value);
   expect(result).toMatchObject({
     code: "cleanup_incomplete",
     details: {
@@ -1202,6 +1208,7 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
     });
     expect(projected.details?.reported_limits).toEqual({
       max_expanded_bytes: 256 * 1024 ** 2,
+      required_expanded_bytes: 300 * 1024 ** 2,
     });
   },
 );
@@ -1442,6 +1449,7 @@ it.each([
   ["identify_flutter_build", "ABI", 32, "apk_limits.abi_count"],
   ["inspect_dart_aot", "ABI", 32, "apk_limits.abi_count"],
   ["identify_flutter_build", "path", 1024, "apk_limits.library_path_bytes"],
+  ["inspect_dart_aot", "prefixed path", 1024, "apk_limits.library_path_bytes"],
 ] as const)(
   "%s refuses %s metadata expansion before opening empty libraries",
   async (operation, shape, limit, parameter) => {
@@ -1454,7 +1462,10 @@ it.each([
           }))
         : [
             {
-              path: `lib/${"a".repeat(1024)}/libapp.so`,
+              path:
+                shape === "prefixed path"
+                  ? `${"./".repeat(512)}lib/x86/libapp.so`
+                  : `lib/${"a".repeat(1024)}/libapp.so`,
               bytes: Buffer.alloc(0),
             },
           ],

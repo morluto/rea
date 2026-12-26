@@ -11,6 +11,8 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
@@ -502,29 +504,23 @@ describe("ReleaseExposureReader", () => {
       join(root, "notes.txt"),
       `-----BEGIN PRIVATE KEY-----\n${PLANTED_KEY}\n-----END PRIVATE KEY-----\n`,
     );
-    const reader = new ReleaseExposureReader();
-    try {
-      const visited = new Map<string, string>();
-      const result = await reader.inspect(
-        { path: root },
-        undefined,
-        (text, location) => visited.set(location, text),
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.source_maps.embedded).toBe(1);
-      expect(
-        result.value.debug_companions.paths.some((path) =>
-          path.endsWith(".pdb"),
-        ),
-      ).toBe(true);
-      expect(visited.get(join(root, "notes.txt"))).toContain(PLANTED_KEY);
-      const serialized = JSON.stringify(result.value);
-      expect(serialized).not.toContain(PLANTED_SOURCE);
-      expect(serialized).not.toContain(PLANTED_KEY);
-      expect(serialized).not.toContain("BEGIN PRIVATE KEY");
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const visited = new Map<string, string>();
+    const result = await reader.inspect(
+      { path: root },
+      undefined,
+      (text, location) => visited.set(location, text),
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.source_maps.embedded).toBe(1);
+    expect(
+      result.value.debug_companions.paths.some((path) => path.endsWith(".pdb")),
+    ).toBe(true);
+    expect(visited.get(join(root, "notes.txt"))).toContain(PLANTED_KEY);
+    const serialized = JSON.stringify(result.value);
+    expect(serialized).not.toContain(PLANTED_SOURCE);
+    expect(serialized).not.toContain(PLANTED_KEY);
+    expect(serialized).not.toContain("BEGIN PRIVATE KEY");
   });
 
   it("reads a source map inside an ASAR, including one stored under a directory", async () => {
@@ -1061,81 +1057,71 @@ describe("ReleaseExposureReader package carrier identity", () => {
           { name: "b.txt", bytes: Buffer.from(prefix + " second member") },
         ]);
       await writeFile(archive, packageWithText("original"));
-      const reader = new ReleaseExposureReader();
+      const reader = closedAfterTest(new ReleaseExposureReader());
       const observed: string[] = [];
       let released = false;
-      try {
-        const result = await withPostInventoryFallbackArchive(
-          archive,
-          (source) => {
-            const prepare = source.prepareContainer?.bind(source);
-            if (prepare === undefined)
-              throw new Error("Expected digest binding");
-            let initialPreparation = true;
-            source.prepareContainer = async (...args) => {
-              if (initialPreparation) {
-                initialPreparation = false;
-                if (replaced)
-                  await writeFile(archive, packageWithText("replacement"));
-                if (interrupted)
-                  throw Object.assign(
-                    new Error("temporary digest read failure"),
-                    { code: "EIO" },
-                  );
-              }
-              await prepare(...args);
-            };
-            const close = source.close.bind(source);
-            source.close = async () => {
-              await close();
-              released = true;
-            };
-            return source;
-          },
-          () =>
-            reader.inspect({ path: root }, undefined, (text) => {
-              observed.push(text);
-            }),
-        );
-        if (replaced) {
-          if (result.ok)
-            throw new Error(
-              "Expected changed artifact. Examined: " +
-                JSON.stringify(observed),
-            );
-          expect(result.error).toBeInstanceOf(AnalysisArtifactChangedError);
-          expect(observed).toEqual([]);
-        } else {
-          if (!result.ok) throw result.error;
-          expect(observed).toEqual(["original second member"]);
-          expect(result.value.coverage).toBe("unknown");
-        }
-        expect(released).toBe(true);
-      } finally {
-        await reader.close();
+      const result = await withPostInventoryFallbackArchive(
+        archive,
+        (source) => {
+          const prepare = source.prepareContainer?.bind(source);
+          if (prepare === undefined) throw new Error("Expected digest binding");
+          let initialPreparation = true;
+          source.prepareContainer = async (...args) => {
+            if (initialPreparation) {
+              initialPreparation = false;
+              if (replaced)
+                await writeFile(archive, packageWithText("replacement"));
+              if (interrupted)
+                throw Object.assign(
+                  new Error("temporary digest read failure"),
+                  { code: "EIO" },
+                );
+            }
+            await prepare(...args);
+          };
+          const close = source.close.bind(source);
+          source.close = async () => {
+            await close();
+            released = true;
+          };
+          return source;
+        },
+        () =>
+          reader.inspect({ path: root }, undefined, (text) => {
+            observed.push(text);
+          }),
+      );
+      if (replaced) {
+        if (result.ok)
+          throw new Error(
+            "Expected changed artifact. Examined: " + JSON.stringify(observed),
+          );
+        expect(result.error).toBeInstanceOf(AnalysisArtifactChangedError);
+        expect(observed).toEqual([]);
+      } else {
+        if (!result.ok) throw result.error;
+        expect(observed).toEqual(["original second member"]);
+        expect(result.value.coverage).toBe("unknown");
       }
+      expect(released).toBe(true);
     },
   );
 });
 
 it("names the path to correct for a missing artifact", async () => {
   const root = await createTestTempDirectory("rea-release-exposure-missing-");
-  const reader = new ReleaseExposureReader();
-  try {
-    const result = await reader.inspect(
-      { path: join(root, "missing.asar") },
-      undefined,
-      ignoreText,
-    );
-    if (result.ok) throw new Error("Expected a missing artifact refusal.");
-    const projected = projectAnalysisError(result.error);
-    expect(projected.recovery).toBeUndefined();
-    expect(projected.remediation.action).toBe(
-      "Select an existing, readable regular file as path, then retry.",
-    );
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ReleaseExposureReader());
+  const result = await reader.inspect(
+    { path: join(root, "missing.asar") },
+    undefined,
+    ignoreText,
+  );
+  if (result.ok) throw new Error("Expected a missing artifact refusal.");
+  const projected = projectAnalysisError(result.error);
+  expect(projected.recovery).toBeUndefined();
+  expect(projected.remediation.action).toBe(
+    "Select an existing, readable regular file as path, then retry.",
+  );
 });
 
 describe("ReleaseExposureReader package cleanup", () => {
@@ -2025,21 +2011,17 @@ describe("ReleaseExposureReader nested packages in a host", () => {
         { name: "second.node", bytes: elf },
       ]),
     );
-    const reader = new ReleaseExposureReader();
-    try {
-      const result = await reader.inspect(
-        { path: root, max_file_bytes: 96 },
-        undefined,
-        () => undefined,
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.coverage).toBe("unknown");
-      expect(result.value.omitted).toContainEqual(
-        expect.objectContaining({ subject: "embedded package probes" }),
-      );
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const result = await reader.inspect(
+      { path: root, max_file_bytes: 96 },
+      undefined,
+      () => undefined,
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.coverage).toBe("unknown");
+    expect(result.value.omitted).toContainEqual(
+      expect.objectContaining({ subject: "embedded package probes" }),
+    );
   });
 });
 
@@ -2161,60 +2143,56 @@ describe("ReleaseExposureReader packaged probe allowance", () => {
     );
     let firstOpens = 0;
     let secondOpens = 0;
-    const reader = new ReleaseExposureReader();
-    try {
-      const result = await withPostInventoryArchive(
-        archive,
-        (source) => {
-          const open = source.open.bind(source);
-          source.open = (entry, signal) => {
-            if (entry.path.endsWith("01-first.node")) {
-              firstOpens += 1;
-              if (firstOpens > 1) {
-                return Promise.resolve(
-                  Readable.from(
-                    (function* (): Generator<Buffer> {
-                      yield Buffer.alloc(4096);
-                      throw new Error("damaged image");
-                    })(),
-                  ),
-                );
-              }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const result = await withPostInventoryArchive(
+      archive,
+      (source) => {
+        const open = source.open.bind(source);
+        source.open = (entry, signal) => {
+          if (entry.path.endsWith("01-first.node")) {
+            firstOpens += 1;
+            if (firstOpens > 1) {
+              return Promise.resolve(
+                Readable.from(
+                  (function* (): Generator<Buffer> {
+                    yield Buffer.alloc(4096);
+                    throw new Error("damaged image");
+                  })(),
+                ),
+              );
             }
-            if (entry.path.endsWith("02-second.node")) secondOpens += 1;
-            return open(entry, signal);
-          };
-          return source;
-        },
-        () =>
-          reader.inspect(
-            { path: root, max_file_bytes: 8192 },
-            undefined,
-            () => undefined,
-          ),
-      );
-      if (!result.ok) throw result.error;
-      expect(firstOpens).toBe(2);
-      expect(secondOpens).toBe(2);
-      expect(result.value.limitations).toContainEqual(
-        expect.stringMatching(
-          /^Did not probe .*01-first\.node for an embedded package\.$/u,
+          }
+          if (entry.path.endsWith("02-second.node")) secondOpens += 1;
+          return open(entry, signal);
+        };
+        return source;
+      },
+      () =>
+        reader.inspect(
+          { path: root, max_file_bytes: 8192 },
+          undefined,
+          () => undefined,
         ),
-      );
-      expect(result.value.limitations).toContainEqual(
-        expect.stringMatching(
-          /^Did not probe .*02-second\.node for an embedded package\.$/u,
-        ),
-      );
-      expect(result.value.omitted).toContainEqual(
-        expect.objectContaining({
-          subject: "embedded package probes",
-          count: 2,
-        }),
-      );
-    } finally {
-      await reader.close();
-    }
+    );
+    if (!result.ok) throw result.error;
+    expect(firstOpens).toBe(2);
+    expect(secondOpens).toBe(2);
+    expect(result.value.limitations).toContainEqual(
+      expect.stringMatching(
+        /^Did not probe .*01-first\.node for an embedded package\.$/u,
+      ),
+    );
+    expect(result.value.limitations).toContainEqual(
+      expect.stringMatching(
+        /^Did not probe .*02-second\.node for an embedded package\.$/u,
+      ),
+    );
+    expect(result.value.omitted).toContainEqual(
+      expect.objectContaining({
+        subject: "embedded package probes",
+        count: 2,
+      }),
+    );
   });
 });
 
@@ -2302,24 +2280,14 @@ describe("ReleaseExposureReader undecided PE text", () => {
         { name: "payload.map", typeCode: "x", compress: false, payload },
       ]),
     );
-    const reader = new ReleaseExposureReader();
-    try {
-      const texts: string[] = [];
-      const result = await reader.inspect(
-        { path: target },
-        undefined,
-        (text) => {
-          texts.push(text);
-        },
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.coverage).toBe("unknown");
-      expect(texts.some((text) => text.includes("BEGIN PRIVATE KEY"))).toBe(
-        true,
-      );
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const texts: string[] = [];
+    const result = await reader.inspect({ path: target }, undefined, (text) => {
+      texts.push(text);
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value.coverage).toBe("unknown");
+    expect(texts.some((text) => text.includes("BEGIN PRIVATE KEY"))).toBe(true);
   });
 });
 
@@ -2558,17 +2526,13 @@ const textEncodingFixture = () => {
   };
 
   const visited = async (path: string) => {
-    const reader = new ReleaseExposureReader();
-    try {
-      const texts: string[] = [];
-      const result = await reader.inspect({ path }, undefined, (text) => {
-        texts.push(text);
-      });
-      if (!result.ok) throw result.error;
-      return { texts, members: result.value.text_members };
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const texts: string[] = [];
+    const result = await reader.inspect({ path }, undefined, (text) => {
+      texts.push(text);
+    });
+    if (!result.ok) throw result.error;
+    return { texts, members: result.value.text_members };
   };
 
   return { marker, inlineMap, utf16, visited };
@@ -3328,26 +3292,24 @@ describe("ReleaseExposureReader nested ASAR admission", () => {
       join(root, "app.asar"),
       asarHeaderBytes(`${" ".repeat(1100)}${json}`),
     );
-    const reader = new ReleaseExposureReader({
-      maximumBytes: 1024,
-      source: "runtime",
+    const reader = closedAfterTest(
+      new ReleaseExposureReader({
+        maximumBytes: 1024,
+        source: "runtime",
+      }),
+    );
+    const result = await reader.inspect(
+      { path: join(root, "app.asar") },
+      undefined,
+      () => undefined,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    expect(result.error.limit).toMatchObject({
+      setting: "asar.max_header_bytes",
+      effective_value: 1024,
     });
-    try {
-      const result = await reader.inspect(
-        { path: join(root, "app.asar") },
-        undefined,
-        () => undefined,
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
-      expect(result.error.limit).toMatchObject({
-        setting: "asar.max_header_bytes",
-        effective_value: 1024,
-      });
-    } finally {
-      await reader.close();
-    }
   });
 });
 
@@ -3629,30 +3591,26 @@ describe("ReleaseExposureReader unexpanded packages", () => {
     ]).bytes;
     expect(bundle.length).toBeLessThan(maxFileBytes);
     await writeFile(host, bundle);
-    const reader = new ReleaseExposureReader();
-    try {
-      const result = await reader.inspect(
-        { path: root, max_file_bytes: maxFileBytes },
-        undefined,
-        ignoreText,
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.coverage).toBe("unknown");
-      expect(result.value.omitted).toContainEqual(
-        expect.objectContaining({
-          subject: "embedded package probes",
-          count: 1,
-        }),
-      );
-      expect(result.value.pdb).toMatchObject({
-        examined: 2,
-        failed: 0,
-        paths: [pdbPath],
-        image_paths: [`${host}/bounded.dll`],
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const result = await reader.inspect(
+      { path: root, max_file_bytes: maxFileBytes },
+      undefined,
+      ignoreText,
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.coverage).toBe("unknown");
+    expect(result.value.omitted).toContainEqual(
+      expect.objectContaining({
+        subject: "embedded package probes",
+        count: 1,
+      }),
+    );
+    expect(result.value.pdb).toMatchObject({
+      examined: 2,
+      failed: 0,
+      paths: [pdbPath],
+      image_paths: [`${host}/bounded.dll`],
+    });
   });
 
   it("keeps a packaged PE header beyond the probe unresolved", async () => {
@@ -4074,19 +4032,15 @@ describe("ReleaseExposureReader bounded listing and cleanup", () => {
       join(root, "app.exe"),
       pe(0x8664, 64, 0x0002, false, { pdbPath: "C:\\build\\app.pdb" }),
     );
-    const reader = new ReleaseExposureReader();
-    try {
-      const result = await reader.inspect(
-        { path: root, max_file_bytes: 64 },
-        undefined,
-        ignoreText,
-      );
-      if (!result.ok) throw result.error;
-      expect(result.value.pdb).toMatchObject({ failed: 1, paths: [] });
-      expect(result.value.coverage).toBe("unknown");
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const result = await reader.inspect(
+      { path: root, max_file_bytes: 64 },
+      undefined,
+      ignoreText,
+    );
+    if (!result.ok) throw result.error;
+    expect(result.value.pdb).toMatchObject({ failed: 1, paths: [] });
+    expect(result.value.coverage).toBe("unknown");
   });
 
   it("stops reading a large parent directory at the sibling allowance", async () => {
@@ -4221,24 +4175,20 @@ describe("ReleaseExposureReader cleanup-bearing read failures", () => {
     await writeFile(join(root, "b.txt"), "first\n");
     await writeFile(join(root, "c.txt"), "second\n");
     const controller = new AbortController();
-    const reader = new ReleaseExposureReader();
+    const reader = closedAfterTest(new ReleaseExposureReader());
     const interrupted: ReleaseExposureScan[] = [];
-    try {
-      const result = await reader.inspect(
-        { path: root },
-        { signal: controller.signal },
-        () => controller.abort(new Error("stop")),
-        (scan) => interrupted.push(scan),
-      );
-      if (result.ok) throw new Error("expected cancellation");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(interrupted).toHaveLength(1);
-      expect(interrupted[0]?.coverage).toBe("unknown");
-      expect(interrupted[0]?.source_maps.without_sources).toBe(1);
-      expect(interrupted[0]?.limitations[0]).toContain("cancelled");
-    } finally {
-      await reader.close();
-    }
+    const result = await reader.inspect(
+      { path: root },
+      { signal: controller.signal },
+      () => controller.abort(new Error("stop")),
+      (scan) => interrupted.push(scan),
+    );
+    if (result.ok) throw new Error("expected cancellation");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(interrupted).toHaveLength(1);
+    expect(interrupted[0]?.coverage).toBe("unknown");
+    expect(interrupted[0]?.source_maps.without_sources).toBe(1);
+    expect(interrupted[0]?.limitations[0]).toContain("cancelled");
   });
 
   it("does not read cleanup-incomplete inventory as unknown coverage", async () => {
@@ -4325,51 +4275,47 @@ describe("ReleaseExposureReader same-name members", () => {
           })),
         }),
       );
-      const reader = new ReleaseExposureReader();
+      const reader = closedAfterTest(new ReleaseExposureReader());
       const texts: string[] = [];
       const inspect = () =>
         reader.inspect({ path: file }, undefined, (text) => {
           texts.push(text);
         });
-      try {
-        let shouldInterrupt = true;
-        const result =
-          listing === "complete"
-            ? await inspect()
-            : await withPostInventoryFallbackArchive(
-                file,
-                (source) => {
-                  const entries = source.entries.bind(source);
-                  source.entries = async function* (signal, options) {
-                    for await (const entry of entries(signal, options)) {
-                      yield entry;
-                      if (shouldInterrupt && entry.path === "config.txt") {
-                        shouldInterrupt = false;
-                        throw new Error("interrupted archive listing");
-                      }
+      let shouldInterrupt = true;
+      const result =
+        listing === "complete"
+          ? await inspect()
+          : await withPostInventoryFallbackArchive(
+              file,
+              (source) => {
+                const entries = source.entries.bind(source);
+                source.entries = async function* (signal, options) {
+                  for await (const entry of entries(signal, options)) {
+                    yield entry;
+                    if (shouldInterrupt && entry.path === "config.txt") {
+                      shouldInterrupt = false;
+                      throw new Error("interrupted archive listing");
                     }
-                  };
-                  return source;
-                },
-                inspect,
-              );
-        if (!result.ok) throw result.error;
-        expect(texts).toEqual(
-          listing === "complete"
-            ? ["", "first body", "second body"]
-            : ["", "second body"],
-        );
-        expect(result.value.coverage).toBe(
-          listing === "complete" ? "complete" : "unknown",
-        );
-        expect(result.value.text_members).toMatchObject(
-          listing === "complete"
-            ? { scanned: 3, skipped: 0 }
-            : { scanned: 2, skipped: 1 },
-        );
-      } finally {
-        await reader.close();
-      }
+                  }
+                };
+                return source;
+              },
+              inspect,
+            );
+      if (!result.ok) throw result.error;
+      expect(texts).toEqual(
+        listing === "complete"
+          ? ["", "first body", "second body"]
+          : ["", "second body"],
+      );
+      expect(result.value.coverage).toBe(
+        listing === "complete" ? "complete" : "unknown",
+      );
+      expect(result.value.text_members).toMatchObject(
+        listing === "complete"
+          ? { scanned: 3, skipped: 0 }
+          : { scanned: 2, skipped: 1 },
+      );
     },
   );
 });
@@ -4531,17 +4477,13 @@ const sourceMapSourcesStatus = (scan: ReleaseExposureScan) =>
     ?.status;
 
 const inspect = async (path: string, admission?: AsarHeaderAdmission) => {
-  const reader = new ReleaseExposureReader(admission);
-  try {
-    const textLocations: string[] = [];
-    const result = await reader.inspect({ path }, undefined, (_, location) => {
-      textLocations.push(location);
-    });
-    if (!result.ok) throw result.error;
-    return { ...result.value, textLocations };
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ReleaseExposureReader(admission));
+  const textLocations: string[] = [];
+  const result = await reader.inspect({ path }, undefined, (_, location) => {
+    textLocations.push(location);
+  });
+  if (!result.ok) throw result.error;
+  return { ...result.value, textLocations };
 };
 
 describe("ReleaseExposureReader inline map reads", () => {
@@ -6169,23 +6111,19 @@ describe("ReleaseExposureReader inventory reuse regressions", () => {
     const root = await createTestTempDirectory("rea-release-oversized-fast-");
     const bigFile = join(root, "oversized.bin");
     await writeFile(bigFile, Buffer.alloc(64, 0x41));
-    const reader = new ReleaseExposureReader();
-    try {
-      const result = await reader.inspect(
-        { path: bigFile, max_file_bytes: 16 },
-        undefined,
-        ignoreText,
-      );
-      if (result.ok) throw new Error("Expected file-size limit failure");
-      expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        details: {
-          limit: { parameter: "max_file_bytes", required_value: 64 },
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const result = await reader.inspect(
+      { path: bigFile, max_file_bytes: 16 },
+      undefined,
+      ignoreText,
+    );
+    if (result.ok) throw new Error("Expected file-size limit failure");
+    expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      details: {
+        limit: { parameter: "max_file_bytes", required_value: 64 },
+      },
+    });
   });
 
   it("closes the container reader if a scoped member consumer throws before releasing", async () => {

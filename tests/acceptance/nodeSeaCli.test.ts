@@ -336,3 +336,32 @@ cliTest(
     });
   },
 );
+
+cliTest(
+  "keeps ELF inventory and reports the blob-relative SEA shortage through inspect-artifact",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-sea-cut-cli-");
+    const source = join(root, "application");
+    const blob = buildNodeSeaBlob({ codePath: "a.js", main: "abc" });
+    const carrier = nodeSeaElf({ blob: blob.subarray(0, -1) });
+    await writeFile(source, carrier);
+    const { graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", source, "--json"] }),
+    );
+    expect(graph.manifest.root_format).toBe("elf");
+    expect(
+      graph.occurrences.find((row) => row.logical_path === "."),
+    ).toMatchObject({
+      artifact_format: "elf",
+    });
+    expect(graph.limitations).toContainEqual(
+      expect.stringMatching(/Node SEA recognition remains unknown/iu),
+    );
+    expect(graph.limitations).toContainEqual(
+      expect.stringContaining(
+        `value at blob offset ${blob.length - 3} has 2 bytes and needs at least 3`,
+      ),
+    );
+    expect((await readFile(source)).equals(carrier)).toBe(true);
+  },
+);

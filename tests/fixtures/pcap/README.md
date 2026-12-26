@@ -5,6 +5,13 @@ actual official Wireshark 4.4.19 TShark output on generated, offline captures.
 They contain no external network traffic. The projection keeps `frame`, the
 DNS-family protocol tree and its corresponding raw tuple unchanged.
 
+`dns-raw-tree-5.0.1.json` and `dns-family-tree-5.0.1.json` are the same
+projections of official Wireshark 5.0.1 output. Their captures were rebuilt from
+the DNS bytes in the 4.4.19 recordings, with new Ethernet, IPv4, UDP and TCP
+headers. Wireshark 4.6.0 and later append the data source index, or `null`, to
+each raw tuple. The first five elements match between versions; the reassembled
+TCP response has index 1 and the other messages have index 0.
+
 The first capture has two UDP responses whose displayed `a.b.example` names
 have different wire labels (`a.b` / `example` versus `a` / `b` / `example`),
 the same two responses in one TCP frame, and one response reassembled from two

@@ -519,34 +519,57 @@ try {
         resolved.value.arm?.hasInterpreter === true,
         variant.hasInterpreter,
       );
-      const analyzed = await execute(
-        process.execPath,
-        [
-          entrypoint,
-          ...(await completeEvidenceCliArguments([
-            "function",
-            variant.path,
-            "rea_arm_compatibility",
-            "--provider",
-            "ghidra",
-            "--json",
-          ])),
-        ],
-        { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
-      );
-      const evidence = parseEvidence(JSON.parse(analyzed.stdout));
+      const analyze = async (procedure) => {
+        const analyzed = await execute(
+          process.execPath,
+          [
+            entrypoint,
+            ...(await completeEvidenceCliArguments([
+              "function",
+              variant.path,
+              procedure,
+              "--provider",
+              "ghidra",
+              "--json",
+            ])),
+          ],
+          { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+        );
+        return parseEvidence(JSON.parse(analyzed.stdout));
+      };
+      const evidence = await analyze("rea_arm_compatibility");
       assert.equal(evidence.subject?.identity.sha256, resolved.value.sha256);
+      const pinned = variant.name === "armhf-divide-exec";
       assert.equal(
         evidence.analysis_profile?.parameters.arm_support_lane,
-        "elf32-le-header-selected",
+        pinned ? "elf32-exec-le-eabi5-v7-pinned" : "elf32-le-header-selected",
       );
       assert.equal(
         evidence.analysis_profile?.parameters.language_id,
-        "auto-from-header",
+        pinned ? "ARM:LE:32:v7" : "auto-from-header",
+      );
+      assert.equal(
+        evidence.limitations.some((item) =>
+          item.includes("declares the soft-float ABI"),
+        ),
+        (variant.flags & 0x200) !== 0,
       );
       const dossier = functionDossierSchema.parse(evidence.normalized_result);
       assert.match(dossier.pseudocode, /\* 3\b/u);
       assert.match(dossier.pseudocode, /\+ 7\b/u);
+      if (variant.hardwareDivide)
+        for (const [procedure, pattern] of [
+          ["rea_arm_divide", /\bvalue \/ divisor\b/u],
+          ["rea_arm_divide_thumb", /\bvalue \/ divisor\b/u],
+          ["rea_arm_privileged", /hvc[\s\S]*smc/iu],
+        ])
+          assert.match(
+            functionDossierSchema.parse(
+              (await analyze(procedure)).normalized_result,
+            ).pseudocode,
+            pattern,
+            `${variant.name} ${procedure}`,
+          );
       assert.equal(
         createHash("sha256")
           .update(await readFile(variant.path))
@@ -566,7 +589,8 @@ try {
         "pinned ARM:LE:32:v7 language checked after import",
         "ARM and Thumb-2 probe encodings",
         "typed refusals for EABI3, BE8, v8-A, Realtime profile, and absent attributes",
-        "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, and EABI4 fixtures",
+        "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, ARMv5TEJ and ARMv7-A, and EABI4 fixtures",
+        "hardware divide and HVC/SMC decoding in the header-selected and pinned languages",
         stripReceipt,
         "snapshot round-trip and CLI parity",
       ],

@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { amigaLoadFile } from "../domain/amigaHunk.fixture.js";
 import {
@@ -33,27 +35,42 @@ it("acquires the largest resident-library header in fewer than 40 reads", () => 
 });
 
 const read = async (bytes: Buffer, limits?: AmigaHunkLimits) => {
-  const reader = new AmigaHunkArtifactReader(
-    await createTestTempFile("rea-amiga-hunk-boundary-", "program.hunk", bytes),
-    undefined,
-    limits,
+  const reader = closedAfterTest(
+    new AmigaHunkArtifactReader(
+      await createTestTempFile(
+        "rea-amiga-hunk-boundary-",
+        "program.hunk",
+        bytes,
+      ),
+      undefined,
+      limits,
+    ),
   );
   const coverage: ArtifactReaderTraversal[] = [];
   const entries: ArtifactEntry[] = [];
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
-    return {
-      entries,
-      coverage: coverage[0],
-      metadata: reader.formatMetadata(),
-    };
-  } finally {
-    await reader.close();
-  }
+  for await (const entry of reader.entries(undefined, {
+    onCoverage: (value) => coverage.push(value),
+  }))
+    entries.push(entry);
+  return {
+    entries,
+    coverage: coverage[0],
+    metadata: reader.formatMetadata(),
+  };
 };
+
+it("reports a two-byte header with its available and required bounds", async () => {
+  await expect(read(Buffer.from([0x3f, 0x03]))).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "amiga-hunk",
+      offset: 0,
+      field: "magic",
+      extent: { availableBytes: 2, requiredBytes: 4 },
+    },
+  });
+});
 
 it("reports a truncated header as unknown coverage and no entries", async () => {
   const result = await read(Buffer.from([0x00, 0x00, 0x03, 0xf3]));

@@ -42,6 +42,11 @@ For example, an `AtU8` chunk at offset 12 with a 50-byte payload spans
 60 bytes. Hash bytes 20 through 69 inclusive. Bytes 70 and 71 are
 padding, and the next chunk starts at 72.
 
+Nonzero alignment padding makes coverage `partial`. The limitation identifies
+the chunk, the number of nonzero bytes and the first affected file offset.
+Padding belongs to the form, so it does not increase `coverage.trailing_bytes`
+or change the chunk's payload digest.
+
 The BEAM form size bounds the parsed chunks. Bytes after the form remain part
 of the artifact's byte length and SHA-256. They are unexamined by the chunk
 reader, so the report sets `coverage.status` to `partial` and gives their exact

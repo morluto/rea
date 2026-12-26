@@ -1145,6 +1145,54 @@ describe("RIFF chunk framing", () => {
     expectCoverageLimitation(result, "without its pad byte");
   });
 
+  it("reports nonzero RIFF chunk alignment pad bytes as unknown coverage while keeping zero-padded chunks complete", async () => {
+    const paddedChunk = (id: string, payload: Buffer, pad: number): Buffer =>
+      Buffer.concat([chunk(id, payload), Buffer.from([pad])]);
+    const zeroPadded = riff([
+      fmt(),
+      paddedChunk("data", Buffer.from([1, 2, 3]), 0),
+    ]);
+    const clean = await read("riff-xma2", zeroPadded);
+    expect(clean.metadata).toMatchObject({ extent_check: "consistent" });
+    expect(clean.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(
+      clean.contents.get("chunks/1.data")?.equals(Buffer.from([1, 2, 3])),
+    ).toBe(true);
+
+    const single = Buffer.from(zeroPadded);
+    const firstPadOffset = 12 + fmt().length + 8 + 3;
+    single[firstPadOffset] = 0x41;
+    const oneBad = await read("riff-xma2", single);
+    expect(oneBad.metadata).toMatchObject({ extent_check: "consistent" });
+    expect(
+      oneBad.contents.get("chunks/1.data")?.equals(Buffer.from([1, 2, 3])),
+    ).toBe(true);
+    expect(oneBad.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `1 nonzero RIFF chunk alignment pad byte(s), first at offset ${String(firstPadOffset)}, were not exposed as entries.`,
+        ],
+      },
+    ]);
+
+    const multi = riff([
+      fmt(),
+      paddedChunk("JUNK", Buffer.from([0xaa]), 0x42),
+      paddedChunk("data", Buffer.from([1, 2, 3]), 0x43),
+    ]);
+    const twoBad = await read("riff-xma2", multi);
+    expect(twoBad.metadata).toMatchObject({ extent_check: "consistent" });
+    expect(twoBad.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `2 nonzero RIFF chunk alignment pad byte(s), first at offset ${String(12 + fmt().length + 8 + 1)}, were not exposed as entries.`,
+        ],
+      },
+    ]);
+  });
+
   it("names a chunk with a non-alphanumeric FourCC by index, keeping its ID", async () => {
     const bytes = riff([fmt(), chunk("../x", Buffer.from([7, 7]))]);
     const result = await read("riff-xma2", bytes);
