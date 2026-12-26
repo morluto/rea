@@ -1,6 +1,10 @@
+import { once } from "node:events";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import {
+  phaseArrival,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 
 import {
   getNavigationContext,
@@ -469,10 +473,33 @@ it("retains both facet cleanup owners until their independent retries succeed", 
   );
 });
 
+const cancelDuringComment = async (
+  controller: AbortController,
+  outcome: Result<AnalysisExecution, AnalysisError>,
+) => {
+  const comment = phaseGate<void, Result<AnalysisExecution, AnalysisError>>();
+  const pending = inspectAddressContext(
+    {
+      execute: async (operation) =>
+        operation === "comment"
+          ? comment.hold()
+          : ok(createAnalysisExecution(null, provider)),
+    },
+    { address: "0x401000", document: "fixture" },
+    controller.signal,
+  );
+  try {
+    await comment.reached(pending, "comment facet started");
+    controller.abort();
+    expect(await Promise.race([pending, nextTurn("waiting")])).toBe("waiting");
+  } finally {
+    comment.release(outcome);
+    await pending;
+  }
+  return pending;
+};
+
 it("waits for late facet cleanup after cancellation and retains its owner", async () => {
-  const controller = new AbortController();
-  const started = createDeferred<void>();
-  const late = createDeferred<Result<AnalysisExecution, AnalysisError>>();
   const failure = new AnalysisCapabilityUnavailableError(
     provider.id,
     "comment",
@@ -483,39 +510,8 @@ it("waits for late facet cleanup after cancellation and retains its owner", asyn
   );
   const lease = new AnalysisCleanupLease(async () => {}, ["late-owner"]);
   lease.bindCleanupError(failure);
-  const analysis: AnalysisOperationPort = {
-    execute: (operation) => {
-      if (operation === "comment") {
-        started.resolve();
-        return late.promise;
-      }
-      return Promise.resolve(ok(createAnalysisExecution(null, provider)));
-    },
-  };
-  let settled = false;
-  const pending = inspectAddressContext(
-    analysis,
-    { address: "0x401000", document: "fixture" },
-    controller.signal,
-  ).then((result) => {
-    settled = true;
-    return result;
-  });
-  onTestFinished(async () => {
-    controller.abort();
-    late.resolve(err(failure));
-    try {
-      await pending;
-    } finally {
-      await lease.release();
-    }
-  });
-  await awaitAcknowledgement(started.promise, pending, "facet execution");
-  controller.abort();
-  await Promise.resolve();
-  expect(settled).toBe(false);
-  late.resolve(err(failure));
-  const result = await pending;
+  onTestFinished(() => lease.release());
+  const result = await cancelDuringComment(new AbortController(), err(failure));
   if (result.ok) throw new Error("expected cancellation with cleanup failure");
   expect(projectAnalysisError(result.error).code).toBe("cleanup_incomplete");
   expect(result.error.cleanupResources).toEqual(["late-owner"]);
@@ -528,30 +524,10 @@ it("reports cancellation after a late successful facet that ignored its signal",
   controller.signal.addEventListener("abort", (event) => {
     event.stopImmediatePropagation();
   });
-  const started = createDeferred<void>();
-  const late = createDeferred<Result<AnalysisExecution, AnalysisError>>();
-  const pending = inspectAddressContext(
-    {
-      execute: (operation) => {
-        if (operation === "comment") {
-          started.resolve();
-          return late.promise;
-        }
-        return Promise.resolve(ok(createAnalysisExecution(null, provider)));
-      },
-    },
-    { address: "0x401000", document: "fixture" },
-    controller.signal,
+  const result = await cancelDuringComment(
+    controller,
+    ok(createAnalysisExecution("finished", provider)),
   );
-  onTestFinished(async () => {
-    controller.abort();
-    late.resolve(ok(createAnalysisExecution("finished", provider)));
-    await pending;
-  });
-  await awaitAcknowledgement(started.promise, pending, "facet execution");
-  controller.abort();
-  late.resolve(ok(createAnalysisExecution("finished", provider)));
-  const result = await pending;
   if (result.ok) throw new Error("expected cancellation");
   expect(projectAnalysisError(result.error).code).toBe("cancelled");
 });
@@ -577,28 +553,21 @@ it("does not start facets for an already-cancelled explicit document", async () 
 
 it("preserves a provider's cancellation for the same signal", async () => {
   const controller = new AbortController();
-  const started = createDeferred<void>();
+  const started = phaseArrival();
   const reason = { request: "controlled cancellation" };
   let providerCancellation: AnalysisCancelledError | undefined;
   const pending = inspectAddressContext(
     {
-      execute: (operation) => {
+      execute: async (operation) => {
         if (operation !== "address_name")
-          return Promise.resolve(ok(createAnalysisExecution(null, provider)));
-        started.resolve();
-        return new Promise((resolve) => {
-          controller.signal.addEventListener(
-            "abort",
-            () => {
-              providerCancellation = new AnalysisCancelledError(operation, {
-                cause: controller.signal.reason,
-                diagnostics: { owner: "controlled provider" },
-              });
-              resolve(err(providerCancellation));
-            },
-            { once: true },
-          );
+          return ok(createAnalysisExecution(null, provider));
+        started.arrive();
+        await once(controller.signal, "abort");
+        providerCancellation = new AnalysisCancelledError(operation, {
+          cause: controller.signal.reason,
+          diagnostics: { owner: "controlled provider" },
         });
+        return err(providerCancellation);
       },
     },
     { address: "0x401000", document: "fixture" },
@@ -608,7 +577,7 @@ it("preserves a provider's cancellation for the same signal", async () => {
     controller.abort(reason);
     await pending;
   });
-  await awaitAcknowledgement(started.promise, pending, "provider execution");
+  await started.reached(pending, "provider execution");
   controller.abort(reason);
   const result = await pending;
   if (result.ok) throw new Error("expected cancellation");
@@ -622,7 +591,7 @@ it.each([false, true])(
   "keeps an earlier cleanup failure primary when cancellation arrives later (cancellation cleanup=%s)",
   async (cancelCleanup) => {
     const controller = new AbortController();
-    const firstDone = createDeferred<void>();
+    const firstDone = phaseArrival();
     const failure = new AnalysisCapabilityUnavailableError(
       provider.id,
       "comment",
@@ -650,16 +619,12 @@ it.each([false, true])(
     if (cancelCleanup) cancellationLease.bindCleanupError(cancelled);
     const analysis: AnalysisOperationPort = {
       execute: async (operation) => {
-        if (operation === "address_name")
-          return new Promise((resolve) => {
-            controller.signal.addEventListener(
-              "abort",
-              () => resolve(err(cancelled)),
-              { once: true },
-            );
-          });
+        if (operation === "address_name") {
+          await once(controller.signal, "abort");
+          return err(cancelled);
+        }
         if (operation === "comment") {
-          firstDone.resolve();
+          firstDone.arrive();
           return err(failure);
         }
         return ok(createAnalysisExecution(null, provider));
@@ -670,9 +635,8 @@ it.each([false, true])(
       { address: "0x401000", document: "fixture" },
       controller.signal,
     );
-    await firstDone.promise;
-    await Promise.resolve();
-    await Promise.resolve();
+    await firstDone.reached(pending, "first cleanup failure");
+    await nextTurn();
     controller.abort();
     const result = await pending;
     if (result.ok) throw new Error("expected retained cleanup failure");
