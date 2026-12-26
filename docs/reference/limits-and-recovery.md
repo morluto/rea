@@ -119,6 +119,11 @@ the named parameter for the next call. The file limit reports the observed
 length as `required_value` when it is a safe integer. Fact collection stops
 at the first excess, so it omits `required_value`.
 
+`inspect_api_contract` accepts `max_fact_bytes` for the estimated facts
+retained by its OpenAPI or GraphQL inventory. It defaults to 32 MiB and
+accepts 1 byte through 128 MiB. On refusal, adjust `max_fact_bytes` for the next
+call. The full total is unknown because collection stops at the first excess.
+
 `inspect_evtx_archive` walks every record but lists at most `max_records`
 (default and maximum 20,000, which bounds retained Evidence) from the
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
@@ -210,7 +215,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `inspect_elf_dependencies` accepts `max_file_bytes` (default 64 MiB, at most 512 MiB), `max_needed` (default 1,024, at most 1,048,576), `max_versions` (default 4,096, at most 1,048,576), `max_imports` (default 65,536, at most 4,194,304), and `max_dynamic_symbols` (default 262,144, at most 4,194,304, covering `.dynsym` entries and GNU hash decoding; omitting `required_value` when a chain walk stops at a lower bound), and the text scan/retained-text budget stays a derived allowance equal to the admitted image length. `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
 `inspect_apple_ips`,
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
-`inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`),
+`inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`, `max_fact_bytes`),
 `compare_wasm_interfaces` (`max_interface_bytes`),
 `trace_web_source_location` (`source_map_limits.*`),
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and

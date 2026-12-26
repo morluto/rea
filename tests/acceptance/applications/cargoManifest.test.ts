@@ -137,6 +137,52 @@ registry-index = "https://example.test/index"
 );
 
 cliTest(
+  "marks Cargo coverage partial when a path dependency has a malformed version",
+  async () => {
+    const root = await createTestTempDirectory("rea-cargo-source-");
+    const path = join(root, "Cargo.toml");
+    await writeFile(
+      path,
+      `[package]
+name = "demo"
+
+[target.'cfg(windows)'.dependencies]
+adapter = { path = "../adapter", version = 2 }
+other = { path = "../other", version = "2" }
+`,
+    );
+    const { call } = await sharedMcp();
+    const response = await call("inspect_cargo_manifest", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const report = cargoManifestSchema.parse(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+    expect(report.dependencies).toMatchObject([
+      {
+        name: "adapter",
+        source: "path",
+        source_detail: "../adapter",
+        requirement: null,
+      },
+      {
+        name: "other",
+        source: "path",
+        source_detail: "../other",
+        requirement: "2",
+      },
+    ]);
+    expect(report.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/target/cfg(windows)/dependencies/adapter",
+        message: expect.stringContaining("version is not a string"),
+      },
+    ]);
+    expect(report.source_coverage.status).toBe("partial");
+  },
+);
+
+cliTest(
   "reports optional workspace dependencies without rejecting member opt-ins",
   async () => {
     const root = await createTestTempDirectory("rea-cargo-optional-");

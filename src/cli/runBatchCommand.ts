@@ -13,6 +13,7 @@ import {
 import { EvidenceFileError } from "../domain/evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { isPathWithinRoot } from "../domain/localPath.js";
+import { isWindowsReservedDeviceName } from "../domain/portablePathSegment.js";
 import { jsonParts } from "../domain/jsonSerialization.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { ArtifactResourceScope, writeTextParts } from "../resources/index.js";
@@ -200,7 +201,7 @@ const preflightOutput = async (
         !/^[A-Za-z0-9_.-]+$/u.test(id) ||
         id.endsWith(".") ||
         id.length + ".json".length > 255 ||
-        /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(id) ||
+        isWindowsReservedDeviceName(id) ||
         filenames.has(id.toLowerCase())
       )
         throw new AnalysisInputError("batch", {

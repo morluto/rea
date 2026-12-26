@@ -131,6 +131,84 @@ it.each([0x20, 0x30])(
   },
 );
 
+describe("managed CIL section mapping", () => {
+  const inspect = (bytes: Buffer) =>
+    inspectManagedMembersBytes(bytes, managedPeFixtureTarget(bytes));
+
+  it.each([
+    [0x800, "malformed"],
+    [0x801, "malformed"],
+    [0x802, "present"],
+  ] as const)(
+    "bounds a method body by the section's virtual size %i",
+    (virtualSectionSize, status) => {
+      const complete = status === "present";
+      expect(
+        inspect(
+          buildManagedPeFixture({
+            virtualSectionSize,
+            ilBody: Buffer.from([0x06, 0x2a]),
+          }),
+        ),
+      ).toMatchObject({
+        methods: [
+          {
+            rva: 0x2800,
+            body: {
+              status,
+              normalized_il_sha256: complete ? expect.any(String) : null,
+            },
+          },
+        ],
+        coverage: { state: complete ? "complete" : "partial" },
+      });
+    },
+  );
+
+  it("reads no member through a section without a virtual size", () => {
+    expect(
+      inspect(buildManagedPeFixture({ virtualSectionSize: 0 })),
+    ).toMatchObject({
+      methods: [],
+      metadata: { status: "malformed" },
+      coverage: { state: "unavailable" },
+    });
+  });
+
+  it.each([0x800, 0x900])(
+    "tells raw padding from an overlapping virtual section (size %i)",
+    (virtualSectionSize) => {
+      const bytes = buildManagedPeFixture({ virtualSectionSize });
+      const coff = bytes.readUInt32LE(0x3c) + 4;
+      const second = coff + 20 + bytes.readUInt16LE(coff + 16) + 40;
+      bytes.writeUInt16LE(2, coff + 2);
+      bytes.write(".il", second, "ascii");
+      for (const [index, value] of [0x100, 0x2800, 0x100, 0x0a00].entries())
+        bytes.writeUInt32LE(value, second + 8 + index * 4);
+      const adjacent = virtualSectionSize === 0x800;
+      expect(inspect(bytes)).toMatchObject({
+        methods: [
+          {
+            rva: 0x2800,
+            body: adjacent
+              ? {
+                  status: "present",
+                  file_offset: 0x0a00,
+                  normalized_il_sha256: expect.any(String),
+                }
+              : {
+                  status: "malformed",
+                  normalized_il_sha256: null,
+                  issue: expect.stringContaining("ambiguous overlapping"),
+                },
+          },
+        ],
+        coverage: { state: adjacent ? "complete" : "partial" },
+      });
+    },
+  );
+});
+
 describe("managed CIL decoding", () => {
   it("reads fat method header size from the full flags-and-size word", () => {
     const il = Buffer.from([
