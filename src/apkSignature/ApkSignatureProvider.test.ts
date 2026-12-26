@@ -1,6 +1,7 @@
 import { u16, u32, u64 } from "../../tests/fixtures/apkSignature/integers.js";
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
+import { lstat, open, realpath } from "node:fs/promises";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,7 +24,10 @@ import {
   zipWith,
 } from "../../tests/fixtures/apkSignature/v1SignatureBlock.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
+import {
+  ArtifactReaderFailure,
+  type StableArtifactFileSystem,
+} from "../resources/index.js";
 import { apkSignatureResultSchema } from "../domain/apkSignature/apkSignatureReport.js";
 import { ApkSignatureProvider } from "./ApkSignatureProvider.js";
 import { APK_SIGNATURE_BUDGETS } from "../domain/apkSignature/apkSignatureQuery.js";
@@ -920,3 +924,139 @@ it.each([
     }
   },
 );
+
+it("rejects post-acquisition short reads across central directory, v1, signing block, and digest reads with read-coverage and cleanup", async () => {
+  const apk = withSigningBlock(
+    await zipWith([
+      { name: "META-INF/A.SF", data: "Signature-Version: 1.0" },
+      { name: "META-INF/A.RSA", data: OPENSSL_BLOCK_ISSUER_SERIAL },
+    ]),
+    [{ id: APK_SIGNATURE_V2_ID, value: v2SchemeValue(LEAF_CERTIFICATE) }],
+  );
+  const path = await write("short-read-coverage.apk", apk);
+  const expectedSha256 = createHash("sha256").update(apk).digest("hex");
+
+  const makeFileSystem = (
+    targetIndex?: number,
+    recorded?: Array<{ readonly offset: number; readonly length: number }>,
+  ): {
+    readonly fileSystem: StableArtifactFileSystem;
+    readonly counts: { opened: number; closed: number };
+  } => {
+    const counts = { opened: 0, closed: 0 };
+    const fileSystem: StableArtifactFileSystem = {
+      lstat: (target) => lstat(target, { bigint: true }),
+      realpath,
+      open: async (target, flags, mode) => {
+        const handle = await open(target, flags, mode);
+        counts.opened += 1;
+        const originalRead = handle.read.bind(handle);
+        const originalClose = handle.close.bind(handle);
+        let streamed = false;
+        let postIndex = 0;
+        handle.read = (async (
+          buffer: Buffer,
+          bufOffset?: number | null,
+          length?: number | null,
+          position?: number | bigint | null,
+        ) => {
+          const requested = length ?? buffer.length;
+          const res = await originalRead(
+            buffer,
+            bufOffset ?? 0,
+            requested,
+            position ?? null,
+          );
+          if (res.bytesRead === 0) {
+            streamed = true;
+          } else if (streamed && typeof position === "number") {
+            const current = postIndex++;
+            recorded?.push({ offset: position, length: res.bytesRead });
+            if (current === targetIndex) {
+              return { bytesRead: 0, buffer };
+            }
+          }
+          return res;
+        }) as typeof handle.read;
+        handle.close = (async () => {
+          try {
+            return await originalClose();
+          } finally {
+            counts.closed += 1;
+          }
+        }) as typeof handle.close;
+        return handle;
+      },
+    };
+    return { fileSystem, counts };
+  };
+
+  const baselineReads: Array<{
+    readonly offset: number;
+    readonly length: number;
+  }> = [];
+  const baselineFs = makeFileSystem(undefined, baselineReads);
+  const baselineProvider = new ApkSignatureProvider({
+    fileSystem: baselineFs.fileSystem,
+  });
+  try {
+    const okResult = await baselineProvider.inspect({ path });
+    expect(okResult.ok, okResult.ok ? "" : okResult.error.message).toBe(true);
+  } finally {
+    await baselineProvider.close();
+  }
+  expect(baselineFs.counts.closed).toBe(baselineFs.counts.opened);
+  expect(baselineReads.length).toBeGreaterThanOrEqual(5);
+
+  const apkBuffer = Buffer.from(apk);
+  const eocdOffset = apkBuffer.lastIndexOf(
+    Buffer.from([0x50, 0x4b, 0x05, 0x06]),
+  );
+  const cdSize = apkBuffer.readUInt32LE(eocdOffset + 12);
+  const cdOffset = apkBuffer.readUInt32LE(eocdOffset + 16);
+  const centralDirIndex = baselineReads.findIndex(
+    (r) => r.offset === cdOffset && r.length === cdSize,
+  );
+  const v1Index = baselineReads.findIndex(
+    (r, idx) => idx > centralDirIndex && r.offset < cdOffset,
+  );
+  const digestIndex = baselineReads.findIndex(
+    (r, idx) => idx > v1Index && r.offset === 0,
+  );
+  expect(centralDirIndex).toBeGreaterThanOrEqual(0);
+  expect(v1Index).toBeGreaterThan(centralDirIndex);
+  expect(digestIndex).toBeGreaterThan(v1Index);
+
+  for (let idx = 0; idx < baselineReads.length; idx += 1) {
+    const fsHarness = makeFileSystem(idx);
+    const shortProvider = new ApkSignatureProvider({
+      fileSystem: fsHarness.fileSystem,
+    });
+    try {
+      const result = await shortProvider.inspect({ path });
+      expect(result.ok, `expected read-coverage failure at read ${idx}`).toBe(
+        false,
+      );
+      if (result.ok) continue;
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(result.error.partialObservation).toEqual({
+        kind: "file-snapshot-hash",
+        path,
+        sha256: expectedSha256,
+        bytes: apk.length,
+      });
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "artifact_changed",
+        details: {
+          operation: "inspect_apk_signature",
+          path,
+          boundary: "stable-artifact-read",
+          integrity_check: "read-coverage",
+        },
+      });
+    } finally {
+      await shortProvider.close();
+    }
+    expect(fsHarness.counts.closed).toBe(fsHarness.counts.opened);
+  }
+});
