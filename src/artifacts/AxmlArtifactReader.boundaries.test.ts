@@ -48,6 +48,9 @@ const withReader = async <T>(
   }
 };
 
+const xmlOf = async (reader: AxmlArtifactReader): Promise<string> =>
+  text(await reader.open((await list(reader))[0]!));
+
 describe("axml per-call artifact_limits", () => {
   it("enforces a caller-selected output budget", async () => {
     const bytes = buildAxml(AXML_MANIFEST_EVENTS);
@@ -254,6 +257,55 @@ describe("axml malformed extents", () => {
     });
   });
 
+  it("accepts a styled string pool with offset zero and the no-style sentinel", async () => {
+    const base = buildAxml([
+      { kind: "start", name: "root" },
+      { kind: "start", name: "child" },
+      { kind: "end", name: "child" },
+      { kind: "end", name: "root" },
+    ]);
+    const poolSize = base.readUInt32LE(12);
+    const pool = base.subarray(8, 8 + poolSize);
+    const tail = base.subarray(8 + poolSize);
+    const stringCount = pool.readUInt32LE(8);
+    const stringsStart = pool.readUInt32LE(20);
+    const stringOffsets = pool.subarray(28, 28 + stringCount * 4);
+    const stringData = pool.subarray(stringsStart);
+    const styleCount = 2;
+    const styleOffsets = Buffer.alloc(styleCount * 4);
+    styleOffsets.writeUInt32LE(0, 0);
+    styleOffsets.writeUInt32LE(0xffffffff, 4);
+    const newStringsStart = 28 + (stringCount + styleCount) * 4;
+    const newStylesStart = newStringsStart + stringData.length;
+    const stylesData = Buffer.alloc(8, 0xff);
+    const newPoolSize = newStylesStart + stylesData.length;
+    const poolHeader = Buffer.alloc(28);
+    poolHeader.writeUInt16LE(0x0001, 0);
+    poolHeader.writeUInt16LE(28, 2);
+    poolHeader.writeUInt32LE(newPoolSize, 4);
+    poolHeader.writeUInt32LE(stringCount, 8);
+    poolHeader.writeUInt32LE(styleCount, 12);
+    poolHeader.writeUInt32LE(pool.readUInt32LE(16), 16);
+    poolHeader.writeUInt32LE(newStringsStart, 20);
+    poolHeader.writeUInt32LE(newStylesStart, 24);
+    const newPool = Buffer.concat([
+      poolHeader,
+      stringOffsets,
+      styleOffsets,
+      stringData,
+      stylesData,
+    ]);
+    const docHeader = Buffer.alloc(8);
+    docHeader.writeUInt16LE(0x0003, 0);
+    docHeader.writeUInt16LE(8, 2);
+    docHeader.writeUInt32LE(8 + newPool.length + tail.length, 4);
+    const styledDoc = Buffer.concat([docHeader, newPool, tail]);
+    await withReader(styledDoc, async (reader) => {
+      const xml = await xmlOf(reader);
+      expect(xml).toBe("<root>\n  <child/>\n</root>\n");
+    });
+  });
+
   it("rejects a cdata chunk missing its value extension", async () => {
     const cdata = Buffer.alloc(20);
     cdata.writeUInt16LE(0x0104, 0);
@@ -324,12 +376,29 @@ describe("axml projection fidelity regressions", () => {
   });
 
   it("rejects names that are not XML NCNames", async () => {
+    for (const bad of ["not a name", "a:b", "1bad", "\u037ebad"]) {
+      const events: readonly AxmlEvent[] = [
+        { kind: "start", name: bad },
+        { kind: "end", name: bad },
+      ];
+      await withReader(buildAxml(events), async (reader) => {
+        await expect(list(reader)).rejects.toMatchObject({
+          reason: "malformed",
+        });
+      });
+    }
+  });
+
+  it("accepts valid XML 1.0 NCName characters including combining marks and middle dot", async () => {
     const events: readonly AxmlEvent[] = [
-      { kind: "start", name: "not a name" },
-      { kind: "end", name: "not a name" },
+      { kind: "start", name: "e\u0301" },
+      { kind: "start", name: "a\u00b7b\u203fc" },
+      { kind: "end", name: "a\u00b7b\u203fc" },
+      { kind: "end", name: "e\u0301" },
     ];
     await withReader(buildAxml(events), async (reader) => {
-      await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
+      const xml = await xmlOf(reader);
+      expect(xml).toBe("<e\u0301>\n  <a\u00b7b\u203fc/>\n</e\u0301>\n");
     });
   });
 
