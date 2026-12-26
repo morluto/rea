@@ -2426,6 +2426,37 @@ describe("exportDesktopApplication launch document", () => {
     }
   });
 
+  it.each(["%f", "%U"])(
+    "exports the seed at the position of an interior %s and keeps caller arguments",
+    async (field) => {
+      const base = seedEndCapture();
+      const recorded: DesktopApplicationCapture = {
+        ...base,
+        application: {
+          ...base.application,
+          argv: [
+            "notes",
+            "--mode",
+            "draft",
+            "--read-only",
+            "--caller",
+            "keep me",
+          ],
+        },
+      };
+      const { module, result } = await exportSeeded(
+        `notes --mode draft ${field} --read-only`,
+        { recorded },
+      );
+      expect(
+        module.split("\n").find((line) => line.includes("launch=Launch(")),
+      ).toContain(
+        String.raw`command=["sh", "-c", "cd \"$HOME\" 2>/dev/null; exec 'notes' '--mode' 'draft' \"$HOME\"/'Documents/today.txt' '--read-only' '--caller' 'keep me'"]`,
+      );
+      expect(launchLimitations(result.limitations)).toEqual([]);
+    },
+  );
+
   it.each([
     ["elsewhere in the home", "settings/MuseScore"],
     [

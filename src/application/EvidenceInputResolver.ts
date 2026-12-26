@@ -168,37 +168,45 @@ export function resolveEvidenceRequest(
     : result;
 }
 
+export const summaryParentReference = (selected: unknown) => {
+  if (!isRecord(selected) || selected.operation !== "inspect_analysis_view")
+    return undefined;
+  const summary = selected.normalized_result;
+  if (
+    !isRecord(summary) ||
+    summary.kind !== "summary" ||
+    typeof summary.parent_operation !== "string" ||
+    typeof summary.parent_evidence_id !== "string"
+  )
+    return undefined;
+  return {
+    operation: summary.parent_operation,
+    source: {
+      kind: "retained-evidence",
+      evidence_id: summary.parent_evidence_id,
+    },
+  } as const;
+};
+
 export const resolveSummaryParent = <Selected>(
   selected: Selected,
   acceptsProducer: (operation: string) => boolean,
   lookup: EvidenceLookup | undefined,
   referenceScope?: EvidenceReferenceError["referenceScope"],
 ): Result<Selected | Evidence, EvidenceReferenceError> => {
-  if (!isRecord(selected) || selected.operation !== "inspect_analysis_view")
+  const reference = summaryParentReference(selected);
+  if (reference === undefined || !acceptsProducer(reference.operation))
     return ok(selected);
-  const summary = selected.normalized_result;
-  if (
-    !isRecord(summary) ||
-    summary.kind !== "summary" ||
-    typeof summary.parent_operation !== "string" ||
-    !acceptsProducer(summary.parent_operation) ||
-    typeof summary.parent_evidence_id !== "string"
-  )
-    return ok(selected);
-  const parent = resolveEvidenceInput(
-    { kind: "retained-evidence", evidence_id: summary.parent_evidence_id },
-    lookup,
-    referenceScope,
-  );
+  const parent = resolveEvidenceInput(reference.source, lookup, referenceScope);
   if (!parent.ok) return parent;
-  return parent.value.operation === summary.parent_operation
+  return parent.value.operation === reference.operation
     ? parent
     : err(
         new EvidenceReferenceError(
-          summary.parent_evidence_id,
+          reference.source.evidence_id,
           "wrong_operation",
           {
-            expected: summary.parent_operation,
+            expected: reference.operation,
             actual: parent.value.operation,
           },
         ),
@@ -207,6 +215,7 @@ export const resolveSummaryParent = <Selected>(
 
 export interface EvidenceSourceResolutionOptions extends EvidenceFileReadOptions {
   readonly operation: string;
+  readonly readFileSource?: typeof readEvidenceFileSource;
   readonly resolveEvidence?: (
     evidence: Evidence,
     lookup: EvidenceLookup | undefined,
@@ -248,16 +257,21 @@ export const resolveEvidenceSource = async (
   options: EvidenceSourceResolutionOptions,
 ): Promise<Result<Evidence, AnalysisError>> => {
   if ("kind" in input && input.kind === "evidence-file")
-    return readEvidenceFileSource(input.path, options, input.evidence_id, {
-      operation: options.operation,
-      path: [side],
-      resolveSelected: (selected, fileLookup) =>
-        options.resolveEvidence?.(
-          selected,
-          (id) => fileLookup(id) ?? lookup?.(id),
-          side,
-        ) ?? ok(selected),
-    });
+    return (options.readFileSource ?? readEvidenceFileSource)(
+      input.path,
+      options,
+      input.evidence_id,
+      {
+        operation: options.operation,
+        path: [side],
+        resolveSelected: (selected, fileLookup) =>
+          options.resolveEvidence?.(
+            selected,
+            (id) => fileLookup(id) ?? lookup?.(id),
+            side,
+          ) ?? ok(selected),
+      },
+    );
   const selected = resolveEvidenceInput(input, lookup);
   if (!selected.ok) return selected;
   const resolved = await (options.resolveEvidence?.(

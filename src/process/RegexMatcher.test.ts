@@ -1,7 +1,8 @@
+import { getEventListeners } from "node:events";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { parseConfig } from "../config/parseConfig.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
   DEFAULT_REGEX_MATCHING_DEADLINE,
@@ -12,6 +13,7 @@ import {
   regexWorkerHeapRequestRecovery,
   DEFAULT_REGEX_WORKER_HEAP_REQUEST,
 } from "../config/regexWorkerHeapRequest.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   invalidRegexPatternError,
@@ -687,4 +689,72 @@ it("defaults invalidRegexPatternError issue path to pattern and accepts a custom
       message: "Unclosed character class at index 0",
     },
   ]);
+});
+
+it("disposes queued regex worker abort listeners on cancellation and on worker grant", async () => {
+  const realAny = AbortSignal.any.bind(AbortSignal);
+  let cancelledQueueSignal: AbortSignal | undefined;
+  let grantedQueueSignal: AbortSignal | undefined;
+  const anySpy = vi.spyOn(AbortSignal, "any").mockImplementation((signals) => {
+    const composite = realAny(signals);
+    if (cancelledQueueSignal === undefined) cancelledQueueSignal = composite;
+    else if (grantedQueueSignal === undefined) grantedQueueSignal = composite;
+    return composite;
+  });
+  const activeRuns = Array.from({ length: 4 }, () =>
+    matchRegexValues({
+      operation: "search_strings",
+      pattern: "^(a+)+$",
+      caseSensitive: true,
+      values: [`${"a".repeat(40)}b`],
+      deadline: { deadlineMs: 400, source: "runtime" },
+    }).then(() => "active-settled" as const),
+  );
+  const cancelController = new AbortController();
+  const grantController = new AbortController();
+  const reason = { caller: "cancelled while queued" };
+  const queuedRuns: Promise<unknown>[] = [];
+  try {
+    const queuedCancelled = matchRegexValues({
+      operation: "search_strings",
+      pattern: "storage",
+      caseSensitive: true,
+      values: ["storage/read"],
+      signal: cancelController.signal,
+    });
+    queuedRuns.push(queuedCancelled);
+    const queuedGranted = matchRegexValues({
+      operation: "search_strings",
+      pattern: "storage",
+      caseSensitive: true,
+      values: ["storage/read"],
+      signal: grantController.signal,
+    });
+    queuedRuns.push(queuedGranted);
+    anySpy.mockRestore();
+    expect(cancelledQueueSignal).toBeDefined();
+    expect(grantedQueueSignal).toBeDefined();
+    expect(getEventListeners(cancelledQueueSignal!, "abort")).toHaveLength(1);
+    expect(getEventListeners(grantedQueueSignal!, "abort")).toHaveLength(1);
+
+    cancelController.abort(reason);
+    const settled = await Promise.race([queuedCancelled, ...activeRuns]);
+    expect(settled).not.toBe("active-settled");
+    const cancelResult = await queuedCancelled;
+    expect(cancelResult.ok).toBe(false);
+    if (!cancelResult.ok) {
+      expect(cancelResult.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(cancelResult.error.cause).toBe(reason);
+    }
+    expect(getEventListeners(cancelledQueueSignal!, "abort")).toEqual([]);
+
+    const grantResult = await queuedGranted;
+    expect(grantResult).toEqual({ ok: true, value: [0] });
+    expect(getEventListeners(grantedQueueSignal!, "abort")).toEqual([]);
+  } finally {
+    anySpy.mockRestore();
+    cancelController.abort(reason);
+    grantController.abort();
+    await Promise.allSettled([...activeRuns, ...queuedRuns]);
+  }
 });

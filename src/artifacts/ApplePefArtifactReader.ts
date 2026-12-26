@@ -1,4 +1,4 @@
-import { admitPositionalRegionBytes } from "./artifactExpansionAdmission.js";
+import { admitRepeatedStoredRanges } from "./artifactExpansionAdmission.js";
 import {
   applePefMetadataSchema,
   type ApplePefEntryMetadata,
@@ -27,11 +27,6 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Inventory a Classic Mac OS PEF (`Joy!peff`) container's headers, section
- * table, CFM loader tables, and stored section byte ranges. Pattern-initialized
- * data is not expanded and relocations are not applied.
- */
 export class ApplePefArtifactReader extends PositionalArtifactReader<ApplePefMetadata> {
   override readonly format = "apple-pef" as const;
   readonly #outOfRange = new Map<string, string>();
@@ -124,8 +119,9 @@ export class ApplePefArtifactReader extends PositionalArtifactReader<ApplePefMet
         field: "header",
       });
 
-    admitPositionalRegionBytes(
-      inspection.entries.filter((entry) => entry.in_bounds),
+    admitRepeatedStoredRanges(
+      inspection.entries,
+      (entry) => (entry.in_bounds ? entry.length : null),
       initial.size,
       this.expandedBytes,
     );

@@ -576,6 +576,104 @@ const addressParts = (ampersand?: "and") => [
   },
 ];
 
+describe("ambiguous slug sources", () => {
+  const first = {
+    id: 1,
+    title: "A Day",
+    subtitle: "Note",
+    series: "One",
+    slug: "a-day",
+  };
+  const second = {
+    id: 2,
+    title: "Beach",
+    subtitle: "Sand",
+    series: "Two",
+    slug: "beach",
+  };
+  const initial: TimedCaptureRow[] = [
+    ["GET", "/api/books", [first, second]],
+    ["GET", "/api/books/1", first],
+    ["GET", "/api/books/2", second],
+  ];
+
+  it.each([
+    { title: "Blue Bay", subtitle: "Blue Bay!", series: "Blue Bay?" },
+    { series: "Blue Bay?", subtitle: "Blue Bay!", title: "Blue Bay" },
+  ])("does not pick the first matching member of %j", (body) => {
+    const written = { ...body, slug: "blue-bay" };
+    const added = { id: 3, ...written };
+    const changed = { id: 1, ...written };
+    const create = planOf(
+      [
+        ...initial,
+        ["POST", "/api/books", added, 201, body],
+        ["GET", "/api/books/3", added],
+        ["GET", "/api/books", [first, second, added]],
+      ],
+      "post_books",
+    );
+    expect(create.body?.fixed).toEqual(
+      expect.arrayContaining([
+        { member: "title", sent: body.title },
+        { member: "subtitle", sent: body.subtitle },
+        { member: "series", sent: body.series },
+      ]),
+    );
+    expect(
+      planOf(
+        [
+          ...initial,
+          ["PATCH", "/api/books/1", changed, 200, body],
+          ["GET", "/api/books/1", changed],
+          ["GET", "/api/books", [changed, second]],
+        ],
+        "patch_books_by_id",
+      ),
+    ).toMatchObject({ served: false });
+    expect(
+      planOf(
+        [
+          ...initial,
+          [
+            "PATCH",
+            "/api/books/1",
+            changed,
+            200,
+            { ...body, slug: first.slug },
+          ],
+          ["GET", "/api/books/1", changed],
+          ["GET", "/api/books", [changed, second]],
+        ],
+        "patch_books_by_id",
+      ),
+    ).toMatchObject({ served: false });
+  });
+
+  it("keeps independently observed generation when a slug spelling also matches", () => {
+    const before = { ...first, token: numberedUuid(11) };
+    const other = { ...second, token: numberedUuid(12) };
+    const token = numberedUuid(13);
+    const body = { title: `(${token})`, subtitle: `${token}!` };
+    const after = { ...before, ...body, token };
+    const update = planOf(
+      [
+        ["GET", "/api/books", [before, other]],
+        ["GET", "/api/books/1", before],
+        ["GET", "/api/books/2", other],
+        ["PATCH", "/api/books/1", after, 200, body],
+        ["GET", "/api/books/1", after],
+        ["GET", "/api/books", [after, other]],
+      ],
+      "patch_books_by_id",
+    );
+    expect(update).toMatchObject({
+      served: true,
+      rules: expect.arrayContaining([{ field: "token", rule: "unique" }]),
+    });
+  });
+});
+
 describe("slug spellings across creates", () => {
   it("learns that a slug spells & as the word from the first create that sends one", () => {
     const rows = folderCreates(

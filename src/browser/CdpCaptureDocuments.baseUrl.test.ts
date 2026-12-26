@@ -838,6 +838,176 @@ describe("XML SVG roots and namespace scope restoration", () => {
     }
   });
 
+  it("resolves SVG links when XML namespaces start below an unprefixed root", () => {
+    const prefixed = captureSnapshot(
+      domSnapshot([
+        { name: "root", parent: 0 },
+        {
+          name: "svg:svg",
+          parent: 1,
+          attributes: [
+            ["xmlns:svg", SVG_NAMESPACE],
+            ["xmlns:p", XLINK_NAMESPACE],
+          ],
+        },
+        {
+          name: "svg:a",
+          parent: 2,
+          attributes: [["p:href", "/prefixed-descendant"]],
+        },
+        {
+          name: "svg:a",
+          parent: 2,
+          attributes: [
+            ["p:href", "/xlink-loses"],
+            ["href", "/plain-wins"],
+          ],
+        },
+        {
+          name: "svg:a",
+          parent: 1,
+          attributes: [["p:href", "/out-of-scope"]],
+        },
+      ]),
+    );
+    expect(prefixed.urls).toEqual([
+      approvedHref(3, `${origin}/prefixed-descendant`),
+      approvedHref(4, `${origin}/plain-wins`),
+    ]);
+
+    const defaulted = captureSnapshot(
+      domSnapshot([
+        { name: "root", parent: 0 },
+        { name: "wrapper", parent: 1 },
+        {
+          name: "svg",
+          parent: 2,
+          attributes: [
+            ["xmlns", SVG_NAMESPACE],
+            ["xmlns:p", XLINK_NAMESPACE],
+          ],
+        },
+        {
+          name: "a",
+          parent: 3,
+          attributes: [["p:href", "/default-descendant"]],
+        },
+        {
+          name: "a",
+          parent: 3,
+          attributes: [["xlink:href", "/unbound-xlink"]],
+        },
+        {
+          name: "a",
+          parent: 1,
+          attributes: [["xlink:href", "/outside-svg"]],
+        },
+      ]),
+    );
+    expect(defaulted.urls).toEqual([
+      approvedHref(4, `${origin}/default-descendant`),
+    ]);
+  });
+
+  it("excludes malformed descendant namespace data under an unprefixed root", () => {
+    const base = domSnapshot([
+      { name: "root", parent: 0 },
+      { name: "svg", parent: 1 },
+      {
+        name: "a",
+        svg: true,
+        parent: 2,
+        attributes: [["xlink:href", "/malformed-branch"]],
+      },
+    ]);
+    const completeness = new CdpCaptureCompleteness();
+    const capture = captureDom(
+      {
+        ...base,
+        documents: base.documents.map((document) => ({
+          ...document,
+          nodes: {
+            ...document.nodes,
+            attributes: [[], [], [999, 999], document.nodes.attributes[3]!],
+          },
+        })),
+      },
+      new Set([origin]),
+      completeness,
+    );
+    let step = capture.next();
+    while (!step.done) step = capture.next(step.value.map(() => true));
+    expect(step.value.urls).toEqual([]);
+    expect(
+      completeness
+        .snapshot()
+        .excluded.some(
+          ({ section, reason }) =>
+            section === "metadata" && reason === "invalid_protocol_value",
+        ),
+    ).toBe(true);
+
+    const mixedBase = domSnapshot([
+      { name: "root", parent: 0 },
+      { name: "svg", parent: 1 },
+      {
+        name: "a",
+        svg: true,
+        parent: 2,
+        attributes: [["xlink:href", "/malformed-sibling"]],
+      },
+      {
+        name: "svg:svg",
+        parent: 1,
+        attributes: [
+          ["xmlns:svg", SVG_NAMESPACE],
+          ["xmlns:p", XLINK_NAMESPACE],
+        ],
+      },
+      {
+        name: "svg:a",
+        parent: 4,
+        attributes: [["p:href", "/valid-sibling"]],
+      },
+    ]);
+    const mixedCompleteness = new CdpCaptureCompleteness();
+    const mixedCapture = captureDom(
+      {
+        ...mixedBase,
+        documents: mixedBase.documents.map((document) => ({
+          ...document,
+          nodes: {
+            ...document.nodes,
+            attributes: [
+              [],
+              [],
+              [999, 999],
+              document.nodes.attributes[3]!,
+              document.nodes.attributes[4]!,
+              document.nodes.attributes[5]!,
+            ],
+          },
+        })),
+      },
+      new Set([origin]),
+      mixedCompleteness,
+    );
+    let mixedStep = mixedCapture.next();
+    while (!mixedStep.done)
+      mixedStep = mixedCapture.next(mixedStep.value.map(() => true));
+    expect(mixedStep.value.urls).toEqual([
+      approvedHref(5, `${origin}/valid-sibling`),
+    ]);
+    expect(
+      mixedCompleteness
+        .snapshot()
+        .excluded.some(
+          ({ section, reason }) =>
+            section === "metadata" && reason === "invalid_protocol_value",
+        ),
+    ).toBe(true);
+  });
+
   it("retains only links with readable XML ancestry", () => {
     const result = captureSnapshot(
       domSnapshot([
@@ -1109,6 +1279,19 @@ it("leaves HTML documents on literal svg and xlink:href names", () => {
           ["xmlns:xlink", XLINK_NAMESPACE],
           ["xlink:href", "/xl-prefixed-html"],
         ],
+      },
+      {
+        name: "svg:svg",
+        parent: 1,
+        attributes: [
+          ["xmlns:svg", SVG_NAMESPACE],
+          ["xmlns:p", XLINK_NAMESPACE],
+        ],
+      },
+      {
+        name: "svg:a",
+        parent: 6,
+        attributes: [["p:href", "/xl-nested-prefixed-html"]],
       },
       {
         name: "A",

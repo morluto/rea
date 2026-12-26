@@ -4,6 +4,8 @@ import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "../../../src/contracts/nuget/nupkgToolContracts.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -16,6 +18,7 @@ import { zstandardZipRefusalFixture } from "../../fixtures/zipZstandard.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
 
+// distinct-adapter: Packaged acceptance checks identity parity. This suite covers advertised hints, refusals, and retained delivery.
 const nupkgContract = contractNamed(
   NUGET_NUPKG_TOOL_CONTRACTS,
   "inspect_nuget_nupkg",
@@ -33,35 +36,11 @@ const connect = async (mcp: TestMcp) => {
 };
 
 mcpTest(
-  "advertises inspect_nuget_nupkg and reads package identity",
-  async ({ mcp }) => {
-    const { client, session } = await connect(mcp);
-    try {
-      await expectInspectionHints(client, "inspect_nuget_nupkg");
-      const root = await createTestTempDirectory("rea-nupkg-mcp-");
-      const path = join(root, "Demo.Package.nupkg");
-      await writeFile(path, await nugetNupkgFixture());
-      const response = await client.callTool({
-        name: "inspect_nuget_nupkg",
-        arguments: { path },
-      });
-      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-      const evidence = completeNupkgEvidenceSchema.parse(
-        response.structuredContent,
-      );
-      expect(evidence.normalized_result.identity?.id).toBe("Demo.Package");
-      expect(evidence.normalized_result.identity?.version).toBe("1.2.3");
-    } finally {
-      await session.close();
-    }
-  },
-);
-
-mcpTest(
   "advises a fixed allowance, not more memory, for a Zstandard window refusal",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
     try {
+      await expectInspectionHints(client, "inspect_nuget_nupkg");
       const root = await createTestTempDirectory("rea-nupkg-mcp-");
       const path = join(root, "Demo.Package.nupkg");
       await writeFile(
@@ -144,9 +123,11 @@ mcpTest(
 mcpTest(
   "summarizes a package over the agent result budget and keeps complete Evidence retained",
   async ({ mcp }) => {
-    const session = createTestBinarySession(() => {
-      throw new Error("NuGet inspection must not start a deep provider");
-    });
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("NuGet inspection must not start a deep provider");
+      }),
+    );
     const environment = testDeliveryEnvironment(process.env, "budgeted");
     const client = await mcp.connect(
       createServer({ kind: "session", session }, { environment }),
@@ -154,66 +135,64 @@ mcpTest(
       undefined,
       "budgeted",
     );
-    try {
-      const root = await createTestTempDirectory("rea-nupkg-mcp-");
-      const small = join(root, "Small.nupkg");
-      await writeFile(small, await nugetNupkgFixture());
-      const inline = await client.callTool({
-        name: "inspect_nuget_nupkg",
-        arguments: { path: small },
-      });
-      expect(inline.isError, JSON.stringify(inline.content)).not.toBe(true);
-      expect(
-        completeNupkgEvidenceSchema.parse(inline.structuredContent).operation,
-      ).toBe("inspect_nuget_nupkg");
+    const root = await createTestTempDirectory("rea-nupkg-mcp-");
+    const small = join(root, "Small.nupkg");
+    await writeFile(small, await nugetNupkgFixture());
+    const inline = await client.callTool({
+      name: "inspect_nuget_nupkg",
+      arguments: { path: small },
+    });
+    expect(inline.isError, JSON.stringify(inline.content)).not.toBe(true);
+    expect(
+      completeNupkgEvidenceSchema.parse(inline.structuredContent),
+    ).toMatchObject({
+      operation: "inspect_nuget_nupkg",
+      normalized_result: {
+        identity: { id: "Demo.Package", version: "1.2.3" },
+      },
+    });
 
-      const large = join(root, "Large.nupkg");
-      const members = Object.fromEntries(
-        Array.from({ length: 400 }, (_, index) => [
-          `lib/net8.0/Generated.Member.${String(index).padStart(4, "0")}.dll`,
-          "x",
-        ]),
-      );
-      await writeFile(
-        large,
-        await nugetNupkgFixture({ extraMembers: members }),
-      );
-      const summarized = await client.callTool({
-        name: "inspect_nuget_nupkg",
-        arguments: { path: large },
-      });
-      expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
-        true,
-      );
-      const summary = nupkgContract.outputSchema.parse(
-        budgetedSummaryOf(summarized),
-      );
-      expect(summary).toMatchObject({
-        operation: "inspect_analysis_view",
-        normalized_result: {
-          kind: "summary",
-          parent_operation: "inspect_nuget_nupkg",
-          summary: { identity: { id: "Demo.Package" } },
-        },
-      });
-      const { parent_evidence_id: parentId, summary: facts } =
-        summary.normalized_result as {
-          readonly parent_evidence_id: string;
-          readonly summary: { readonly content_count: number };
-        };
-      const complete = await client.callTool({
-        name: "inspect_nuget_nupkg",
-        arguments: { path: large, detail: "complete" },
-      });
-      const evidence = completeNupkgEvidenceSchema.parse(
-        complete.structuredContent,
-      );
-      expect(evidence.evidence_id).toBe(parentId);
-      expect(facts.content_count).toBe(
-        evidence.normalized_result.contents.length,
-      );
-    } finally {
-      await session.close();
-    }
+    const large = join(root, "Large.nupkg");
+    const members = Object.fromEntries(
+      Array.from({ length: 400 }, (_, index) => [
+        `lib/net8.0/Generated.Member.${String(index).padStart(4, "0")}.dll`,
+        "x",
+      ]),
+    );
+    await writeFile(large, await nugetNupkgFixture({ extraMembers: members }));
+    const summarized = await client.callTool({
+      name: "inspect_nuget_nupkg",
+      arguments: { path: large },
+    });
+    expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
+      true,
+    );
+    const summary = nupkgContract.outputSchema.parse(
+      budgetedSummaryOf(summarized),
+    );
+    expect(summary).toMatchObject({
+      operation: "inspect_analysis_view",
+      normalized_result: {
+        kind: "summary",
+        parent_operation: "inspect_nuget_nupkg",
+        summary: { identity: { id: "Demo.Package" } },
+      },
+    });
+    const { parent_evidence_id: parentId, summary: facts } =
+      summary.normalized_result as {
+        readonly parent_evidence_id: string;
+        readonly summary: { readonly content_count: number };
+      };
+    const complete = await client.callTool({
+      name: "inspect_nuget_nupkg",
+      arguments: { path: large, detail: "complete" },
+    });
+    const evidence = completeNupkgEvidenceSchema.parse(
+      complete.structuredContent,
+    );
+    expect(evidence.evidence_id).toBe(parentId);
+    expect(facts.content_count).toBe(
+      evidence.normalized_result.contents.length,
+    );
   },
 );

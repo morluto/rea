@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { ApktoolProvider } from "./ApktoolProvider.js";
 import {
   LinuxOwnedProcessPrerequisiteError,
@@ -112,6 +114,7 @@ const decodeStub = (
     readonly ymlFile?: string;
     readonly manifestFile?: string;
     readonly stringsFile?: string;
+    readonly resourceIdsFile?: string;
     readonly stringsXml?: string;
     readonly version?: string;
     readonly extraValuesDirectories?: readonly string[];
@@ -152,6 +155,7 @@ if [ "$1" = "d" ]; then
   ${manifestWrite}
   mkdir -p "$5/res/values"${withGerman ? ' "$5/res/values-de"' : ""}${extraValuesDirectories.map((name) => ` "$5/res/values-${name}"`).join("")}
   ${withStrings ? stringsWrite : ""}
+  ${options.resourceIdsFile === undefined ? "" : `cp '${options.resourceIdsFile}' "$5/res/values/public.xml"`}
   ${withGerman ? `printf '%s\\n' '${DE_STRINGS.replace(/'/gu, "'\\''")}' > "$5/res/values-de/strings.xml"` : ""}
   ${qualifierStrings}
   printf 'I: Using Apktool on stub\\n'
@@ -538,6 +542,136 @@ it("decodes resources with target identity, metadata, and strings", async () => 
   expect(result.decoded_file_count).toBeGreaterThan(2);
   expect(result.coverage).toBe("complete");
 });
+
+it("returns requested published resource IDs with the APK identity and locale", async () => {
+  const resourceIdsFile = (root: string) => join(root, "public.xml");
+  const { command, root } = await writeApktoolStub((path) =>
+    decodeStub({ resourceIdsFile: resourceIdsFile(path) })(path),
+  );
+  await writeFile(
+    resourceIdsFile(root),
+    '<resources><public type="color" name="accent" id="0x7f010000"/><public type="string" name="title" id="0X7F0200aB"/></resources>',
+  );
+  const apk = await apkFixture(root);
+  const provider = providerOver(command);
+  onTestFinished(() => provider.close());
+  const plain = await evidenceResult(provider, {
+    operation: "decode_android_resources",
+    input: { path: apk.path, include_strings: true },
+  });
+  expect(plain).not.toHaveProperty("resource_ids");
+
+  const withSmallBudget = await evidenceResult(provider, {
+    operation: "decode_android_resources",
+    input: {
+      path: apk.path,
+      include_strings: true,
+      include_resource_ids: true,
+      locale: "de",
+      max_resource_id_table_bytes: 32,
+    },
+  });
+  expect(withSmallBudget).toMatchObject({
+    target: apk,
+    locale: "de",
+    resource_ids: { status: "truncated", coverage: "unknown", entries: [] },
+  });
+  const selected = await evidenceResult(provider, {
+    operation: "decode_android_resources",
+    input: {
+      path: apk.path,
+      include_strings: true,
+      include_resource_ids: true,
+      locale: "de",
+      max_resource_id_table_bytes: 1024,
+    },
+  });
+  expect(selected).toMatchObject({
+    target: apk,
+    locale: "de",
+    coverage: "complete",
+    resource_ids: {
+      source_path: "res/values/public.xml",
+      status: "present",
+      coverage: "complete",
+      unparsed_count: 0,
+      entries: [
+        { type: "color", name: "accent", id: "0x7f010000" },
+        { type: "string", name: "title", id: "0X7F0200aB" },
+      ],
+    },
+  });
+});
+
+it.each([
+  {
+    label: "absent",
+    xml: null,
+    status: "missing",
+    coverage: "unknown",
+    unparsedCount: null,
+  },
+  {
+    label: "empty",
+    xml: "<resources/>",
+    status: "present",
+    coverage: "complete",
+    unparsedCount: 0,
+  },
+  {
+    label: "malformed document",
+    xml: "<resources>",
+    status: "malformed",
+    coverage: "unknown",
+    unparsedCount: null,
+  },
+  {
+    label: "oversized",
+    xml: "<resources>" + " ".repeat(512 * 1024) + "</resources>",
+    status: "truncated",
+    coverage: "unknown",
+    unparsedCount: null,
+  },
+  {
+    label: "non-ID declaration",
+    xml: '<resources><public type="color" name="accent"/></resources>',
+    status: "present",
+    coverage: "partial",
+    unparsedCount: 1,
+  },
+])(
+  "preserves resource ID coverage for an $label table",
+  async ({ xml, status, coverage, unparsedCount }) => {
+    const { command, root } = await writeApktoolStub((path) =>
+      decodeStub(
+        xml === null ? {} : { resourceIdsFile: join(path, "public.xml") },
+      )(path),
+    );
+    if (xml !== null) await writeFile(join(root, "public.xml"), xml);
+    const apk = await apkFixture(root);
+    const provider = providerOver(command);
+    onTestFinished(() => provider.close());
+    const result = await evidenceResult(provider, {
+      operation: "decode_android_resources",
+      input: {
+        path: apk.path,
+        include_strings: false,
+        include_resource_ids: true,
+      },
+    });
+    expect(result).toMatchObject({
+      target: apk,
+      coverage: coverage === "complete" ? "complete" : "partial",
+      resource_ids: {
+        source_path: "res/values/public.xml",
+        status,
+        coverage,
+        unparsed_count: unparsedCount,
+        entries: [],
+      },
+    });
+  },
+);
 
 it.each([
   {
@@ -1028,38 +1162,34 @@ it.each([2000, 2001])(
       `<resources>${entries}<string name="styled"><b>unknown</b></string></resources>`,
     );
     const apk = await apkFixture(root);
-    const provider = providerOver(command);
-    try {
-      const observation = await createApktoolResourceAnalysisService(
-        provider,
-      ).execute("decode_android_resources", {
-        path: apk.path,
-        include_strings: true,
-        locale: "pt-BR",
-        locales: ["de", "es", "it", "pt-rBR"],
-      });
-      if (!observation.ok) throw observation.error;
-      const result = apktoolResultSchemas.decode_android_resources.parse(
-        observation.value.normalized_result,
-      );
-      expect(result.string_tables?.at(-1)).toEqual({
-        locale: "pt-rBR",
-        status: "skipped",
-        strings: [],
-        total_count: entryCount,
-        unparsed_count: 1,
-        coverage: "partial",
-      });
-      expect(result.strings).toHaveLength(2000);
-      expect(
-        observation.value.limitations.some((note) =>
-          note.startsWith("Locale pt-rBR strings reports the first"),
-        ),
-      ).toBe(false);
-      expect(result.coverage).toBe("partial");
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(providerOver(command));
+    const observation = await createApktoolResourceAnalysisService(
+      provider,
+    ).execute("decode_android_resources", {
+      path: apk.path,
+      include_strings: true,
+      locale: "pt-BR",
+      locales: ["de", "es", "it", "pt-rBR"],
+    });
+    if (!observation.ok) throw observation.error;
+    const result = apktoolResultSchemas.decode_android_resources.parse(
+      observation.value.normalized_result,
+    );
+    expect(result.string_tables?.at(-1)).toEqual({
+      locale: "pt-rBR",
+      status: "skipped",
+      strings: [],
+      total_count: entryCount,
+      unparsed_count: 1,
+      coverage: "partial",
+    });
+    expect(result.strings).toHaveLength(2000);
+    expect(
+      observation.value.limitations.some((note) =>
+        note.startsWith("Locale pt-rBR strings reports the first"),
+      ),
+    ).toBe(false);
+    expect(result.coverage).toBe("partial");
   },
 );
 
@@ -1459,55 +1589,53 @@ it.each(["decode", "projection"] as const)(
       );
     }
     const controller = new AbortController();
-    const provider = new ApktoolProvider({
-      environment: { REA_APKTOOL_COMMAND: command },
-      removeWorkspace: async (path) => {
-        controller.abort({ caller: "after decode refusal" });
-        await rm(path, { recursive: true, force: true });
-      },
-    });
-    try {
-      const result = await provider.execute(
-        {
-          operation: "decode_android_resources",
-          input: { path: apk.path, include_strings: true },
+    const provider = closedAfterTest(
+      new ApktoolProvider({
+        environment: { REA_APKTOOL_COMMAND: command },
+        removeWorkspace: async (path) => {
+          controller.abort({ caller: "after decode refusal" });
+          await rm(path, { recursive: true, force: true });
         },
-        { signal: controller.signal },
+      }),
+    );
+    const result = await provider.execute(
+      {
+        operation: "decode_android_resources",
+        input: { path: apk.path, include_strings: true },
+      },
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected decode refusal");
+    expect(controller.signal.aborted).toBe(true);
+    expect(result.error._tag).toBe(
+      stage === "decode"
+        ? "AnalysisTargetFailureError"
+        : "AnalysisProtocolError",
+    );
+    if (stage === "decode")
+      expect(result.error.capturedOutput?.stderr).toContain(
+        "Could not decode the APK",
       );
-      if (result.ok) throw new Error("Expected decode refusal");
-      expect(controller.signal.aborted).toBe(true);
-      expect(result.error._tag).toBe(
-        stage === "decode"
-          ? "AnalysisTargetFailureError"
-          : "AnalysisProtocolError",
-      );
-      if (stage === "decode")
-        expect(result.error.capturedOutput?.stderr).toContain(
-          "Could not decode the APK",
-        );
-      expect(result.error.partialObservation).toMatchObject(
-        stage === "decode"
-          ? {
-              kind: "file-snapshot-hash",
-              path: apk.path,
-              sha256: apk.sha256,
-            }
-          : {
-              operation: "decode_android_resources",
-              subject: {
-                local_path: apk.path,
-                identity: { sha256: apk.sha256 },
-              },
-              normalized_result: {
-                coverage: "partial",
-                metadata: { package_name: "com.rea.apktool.probe" },
-                strings: [],
-              },
+    expect(result.error.partialObservation).toMatchObject(
+      stage === "decode"
+        ? {
+            kind: "file-snapshot-hash",
+            path: apk.path,
+            sha256: apk.sha256,
+          }
+        : {
+            operation: "decode_android_resources",
+            subject: {
+              local_path: apk.path,
+              identity: { sha256: apk.sha256 },
             },
-      );
-    } finally {
-      await provider.close();
-    }
+            normalized_result: {
+              coverage: "partial",
+              metadata: { package_name: "com.rea.apktool.probe" },
+              strings: [],
+            },
+          },
+    );
   },
 );
 
@@ -1600,22 +1728,18 @@ it.each(["first-selected.apk", "second-selected.apk"])(
     );
     const path = join(root, name);
     await writeFile(path, "authored target");
-    const provider = providerOver(command);
-    try {
-      const projected = await refusedBy(provider, {
-        operation: "decode_android_resources",
-        input: { path, include_strings: true },
-      });
-      expect(projected).toMatchObject({
-        code: "unsupported_target",
-        details: { path, captured_output: { exit_code: 1 } },
-      });
-      expect(projected.message).toContain(path);
-      expect(projected.message).toContain("Could not decode");
-      expect(projected.message).not.toContain(command);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(providerOver(command));
+    const projected = await refusedBy(provider, {
+      operation: "decode_android_resources",
+      input: { path, include_strings: true },
+    });
+    expect(projected).toMatchObject({
+      code: "unsupported_target",
+      details: { path, captured_output: { exit_code: 1 } },
+    });
+    expect(projected.message).toContain(path);
+    expect(projected.message).toContain("Could not decode");
+    expect(projected.message).not.toContain(command);
   },
 );
 
@@ -1625,28 +1749,24 @@ it("reports launcher disappearance after version admission as apktool unavailabl
       `if [ "$1" = "--version" ]; then rm -- "$0"; ${VERSION_BLOCK}; exit 0; fi`,
   );
   const apk = await apkFixture(root);
-  const provider = providerOver(command);
-  try {
-    const result = await provider.execute({
-      operation: "decode_android_resources",
-      input: { path: apk.path, include_strings: true },
-    });
-    if (result.ok) throw new Error("Expected missing launcher");
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisCapabilityUnavailableError",
-      providerId: "apktool",
-      diagnostics: {
-        boundary: "provider-launch",
-        system_code: "ENOENT",
-      },
-    });
-    expect(projectAnalysisError(result.error).code).not.toBe(
-      "unsupported_target",
-    );
-    expect(result.error.cause).toBeDefined();
-  } finally {
-    await provider.close();
-  }
+  const provider = closedAfterTest(providerOver(command));
+  const result = await provider.execute({
+    operation: "decode_android_resources",
+    input: { path: apk.path, include_strings: true },
+  });
+  if (result.ok) throw new Error("Expected missing launcher");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisCapabilityUnavailableError",
+    providerId: "apktool",
+    diagnostics: {
+      boundary: "provider-launch",
+      system_code: "ENOENT",
+    },
+  });
+  expect(projectAnalysisError(result.error).code).not.toBe(
+    "unsupported_target",
+  );
+  expect(result.error.cause).toBeDefined();
 });
 
 it("discloses qualified and unfamiliar strings tables while preserving exact locale selection (#4612)", async () => {
@@ -1674,61 +1794,57 @@ it("discloses qualified and unfamiliar strings tables while preserving exact loc
     }),
   );
   const apk = await apkFixture(root);
-  const provider = providerOver(command);
-  try {
-    for (const locale of [
-      undefined,
-      "fr",
-      "b+sr+Latn",
-      "b+sr+Latn+RS+REVISED",
-      "b+fil+Latn+419+ABCDEFGH",
-      "en-rUS",
-    ] as const) {
-      const result = await provider.execute({
-        operation: "decode_android_resources",
-        input: {
-          path: apk.path,
-          include_strings: true,
-          ...(locale === undefined ? {} : { locale }),
-        },
-      });
-      if (!result.ok) throw result.error;
+  const provider = closedAfterTest(providerOver(command));
+  for (const locale of [
+    undefined,
+    "fr",
+    "b+sr+Latn",
+    "b+sr+Latn+RS+REVISED",
+    "b+fil+Latn+419+ABCDEFGH",
+    "en-rUS",
+  ] as const) {
+    const result = await provider.execute({
+      operation: "decode_android_resources",
+      input: {
+        path: apk.path,
+        include_strings: true,
+        ...(locale === undefined ? {} : { locale }),
+      },
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value.result).toMatchObject({
+      locales: [
+        "b+fil+Latn+419+ABCDEFGH",
+        "b+sr+Latn",
+        "b+sr+Latn+RS+REVISED",
+        "de",
+        "fr",
+      ],
+      locale: locale ?? null,
+      coverage: "complete",
+    });
+    const otherTables = result.value.limitations.find((line) =>
+      line.includes("values-unknown_CONFIGURATION"),
+    );
+    expect(otherTables).toMatch(/without inferring.*runtime matching/iu);
+    for (const suffix of tables)
+      expect(otherTables).toContain(JSON.stringify(`values-${suffix}`));
+    if (locale === undefined)
       expect(result.value.result).toMatchObject({
-        locales: [
-          "b+fil+Latn+419+ABCDEFGH",
-          "b+sr+Latn",
-          "b+sr+Latn+RS+REVISED",
-          "de",
-          "fr",
+        strings: [
+          { name: "api_endpoint", value: "https://api.example.com/v1" },
+          { name: "app_name", value: "ApktoolProbe" },
         ],
-        locale: locale ?? null,
-        coverage: "complete",
       });
-      const otherTables = result.value.limitations.find((line) =>
-        line.includes("values-unknown_CONFIGURATION"),
+    else if (locale === "en-rUS") {
+      expect(result.value.result).toMatchObject({ strings: [] });
+      expect(result.value.limitations).toContainEqual(
+        expect.stringMatching(/strings\.xml.*locale en-rUS/iu),
       );
-      expect(otherTables).toMatch(/without inferring.*runtime matching/iu);
-      for (const suffix of tables)
-        expect(otherTables).toContain(JSON.stringify(`values-${suffix}`));
-      if (locale === undefined)
-        expect(result.value.result).toMatchObject({
-          strings: [
-            { name: "api_endpoint", value: "https://api.example.com/v1" },
-            { name: "app_name", value: "ApktoolProbe" },
-          ],
-        });
-      else if (locale === "en-rUS") {
-        expect(result.value.result).toMatchObject({ strings: [] });
-        expect(result.value.limitations).toContainEqual(
-          expect.stringMatching(/strings\.xml.*locale en-rUS/iu),
-        );
-      } else
-        expect(result.value.result).toMatchObject({
-          strings: [{ name: "wrong", value: "Wrong" }],
-        });
-    }
-  } finally {
-    await provider.close();
+    } else
+      expect(result.value.result).toMatchObject({
+        strings: [{ name: "wrong", value: "Wrong" }],
+      });
   }
 });
 
@@ -1750,59 +1866,51 @@ it.each([
       decodeStub()(root).replace(VERSION_BLOCK, `printf '%s\\n' '${version}'`),
     );
     const apk = await apkFixture(root);
-    const provider = providerOver(command);
-    try {
-      const inspect = await provider.execute({
-        operation: "inspect_apktool_client",
-        input: {},
-      });
-      const decode = await provider.execute({
-        operation: "decode_android_resources",
-        input: { path: apk.path, include_strings: true },
-      });
-      if (!inspect.ok) throw inspect.error;
-      if (!decode.ok) throw decode.error;
-      const warnings = inspect.value.limitations.filter((limitation) =>
-        limitation.includes("CVE-2024-21633"),
-      );
-      expect(warnings.length).toBe(
-        ["2.7.0-dirty", "2.9.1", "2.9.2-rc.1"].includes(version) ? 1 : 0,
-      );
-      expect(
-        inspect.value.limitations.filter((warning) =>
-          warning.includes("CVE-2026-39973"),
-        ).length,
-      ).toBe(["3.0.0", "3.0.1", "3.0.2-rc.1"].includes(version) ? 1 : 0);
-      expect(
-        inspect.value.limitations.filter((warning) =>
-          warning.includes("GHSA-vgwr-4w3p-xmjv"),
-        ).length,
-      ).toBe(
-        process.platform === "win32" &&
-          [
-            "2.7.0-dirty",
-            "2.9.1",
-            "2.9.2-rc.1",
-            "2.9.2",
-            "2.9.2-dirty",
-          ].includes(version)
-          ? 1
-          : 0,
-      );
+    const provider = closedAfterTest(providerOver(command));
+    const inspect = await provider.execute({
+      operation: "inspect_apktool_client",
+      input: {},
+    });
+    const decode = await provider.execute({
+      operation: "decode_android_resources",
+      input: { path: apk.path, include_strings: true },
+    });
+    if (!inspect.ok) throw inspect.error;
+    if (!decode.ok) throw decode.error;
+    const warnings = inspect.value.limitations.filter((limitation) =>
+      limitation.includes("CVE-2024-21633"),
+    );
+    expect(warnings.length).toBe(
+      ["2.7.0-dirty", "2.9.1", "2.9.2-rc.1"].includes(version) ? 1 : 0,
+    );
+    expect(
+      inspect.value.limitations.filter((warning) =>
+        warning.includes("CVE-2026-39973"),
+      ).length,
+    ).toBe(["3.0.0", "3.0.1", "3.0.2-rc.1"].includes(version) ? 1 : 0);
+    expect(
+      inspect.value.limitations.filter((warning) =>
+        warning.includes("GHSA-vgwr-4w3p-xmjv"),
+      ).length,
+    ).toBe(
+      process.platform === "win32" &&
+        ["2.7.0-dirty", "2.9.1", "2.9.2-rc.1", "2.9.2", "2.9.2-dirty"].includes(
+          version,
+        )
+        ? 1
+        : 0,
+    );
 
-      for (const warning of inspect.value.limitations)
-        expect(decode.value.limitations).toContain(warning);
-      expect(inspect.value.result).toMatchObject({
-        client: { apktool_version: version },
-      });
-      expect(decode.value.result).toMatchObject({
-        client: { apktool_version: version },
-        target: { sha256: apk.sha256 },
-        coverage: "complete",
-      });
-    } finally {
-      await provider.close();
-    }
+    for (const warning of inspect.value.limitations)
+      expect(decode.value.limitations).toContain(warning);
+    expect(inspect.value.result).toMatchObject({
+      client: { apktool_version: version },
+    });
+    expect(decode.value.result).toMatchObject({
+      client: { apktool_version: version },
+      target: { sha256: apk.sha256 },
+      coverage: "complete",
+    });
   },
 );
 
@@ -1825,41 +1933,37 @@ it.each([
       decodeStub({ stringsXml }),
     );
     const apk = await apkFixture(root);
-    const provider = providerOver(command);
-    try {
-      const result = await provider.execute({
-        operation: "decode_android_resources",
-        input: {
-          path: apk.path,
-          include_strings: true,
-          max_string_table_bytes: DEFAULT_APKTOOL_STRING_TABLE_BYTES,
-        },
-      });
-      if (!result.ok) throw result.error;
-      expect(result.value.result).toMatchObject({
-        strings,
-        target: { sha256: apk.sha256 },
-        coverage: "partial",
-        string_tables: [
-          kind === "unsupported"
-            ? {
-                locale: null,
-                status: "present",
-                unparsed_count: 2,
-                coverage: "partial",
-              }
-            : {
-                locale: null,
-                status: "malformed",
-                total_count: null,
-                unparsed_count: null,
-                coverage: "partial",
-              },
-        ],
-      });
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(providerOver(command));
+    const result = await provider.execute({
+      operation: "decode_android_resources",
+      input: {
+        path: apk.path,
+        include_strings: true,
+        max_string_table_bytes: DEFAULT_APKTOOL_STRING_TABLE_BYTES,
+      },
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value.result).toMatchObject({
+      strings,
+      target: { sha256: apk.sha256 },
+      coverage: "partial",
+      string_tables: [
+        kind === "unsupported"
+          ? {
+              locale: null,
+              status: "present",
+              unparsed_count: 2,
+              coverage: "partial",
+            }
+          : {
+              locale: null,
+              status: "malformed",
+              total_count: null,
+              unparsed_count: null,
+              coverage: "partial",
+            },
+      ],
+    });
   },
 );
 
@@ -1917,32 +2021,30 @@ it("matches the launcher variable by the selected host's environment rules", asy
 });
 
 test("reports a Windows batch launcher refusal as invalid configuration when decoding", async () => {
-  const provider = new ApktoolProvider({
-    platform: "win32",
-    environment: {
-      REA_APKTOOL_COMMAND: "C:\\tools\\apk%tool%.cmd",
-      COMSPEC: "C:\\Windows\\System32\\cmd.exe",
-      SYSTEMROOT: "C:\\Windows",
-    },
+  const provider = closedAfterTest(
+    new ApktoolProvider({
+      platform: "win32",
+      environment: {
+        REA_APKTOOL_COMMAND: "C:\\tools\\apk%tool%.cmd",
+        COMSPEC: "C:\\Windows\\System32\\cmd.exe",
+        SYSTEMROOT: "C:\\Windows",
+      },
+    }),
+  );
+  expect(await provider.inspectAvailability()).toMatchObject({
+    status: "unavailable",
+    code: "not_configured",
   });
-  try {
-    expect(await provider.inspectAvailability()).toMatchObject({
-      status: "unavailable",
-      code: "not_configured",
-    });
-    const result = await provider.execute({
-      operation: "decode_android_resources",
-      input: { path: "C:\\targets\\app.apk", include_strings: true },
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toBeInstanceOf(ConfigurationError);
-    const projected = projectAnalysisError(result.error);
-    expect(projected.code).toBe("configuration_invalid");
-    expect(projected.message).toContain("apk%tool%");
-    expect(projected.message).toContain("REA_APKTOOL_COMMAND");
-    expect(projected.message).not.toContain("rea doctor");
-  } finally {
-    await provider.close();
-  }
+  const result = await provider.execute({
+    operation: "decode_android_resources",
+    input: { path: "C:\\targets\\app.apk", include_strings: true },
+  });
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error).toBeInstanceOf(ConfigurationError);
+  const projected = projectAnalysisError(result.error);
+  expect(projected.code).toBe("configuration_invalid");
+  expect(projected.message).toContain("apk%tool%");
+  expect(projected.message).toContain("REA_APKTOOL_COMMAND");
+  expect(projected.message).not.toContain("rea doctor");
 });

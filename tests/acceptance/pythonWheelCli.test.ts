@@ -19,6 +19,7 @@ import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
+// distinct-adapter: CLI checks flags and exit codes. MCP checks advertised hints and budgeted Evidence delivery.
 const wheelContract = contractNamed(
   PYTHON_WHEEL_TOOL_CONTRACTS,
   "inspect_python_wheel",

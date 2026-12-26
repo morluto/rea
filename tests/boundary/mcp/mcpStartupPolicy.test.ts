@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { readFile, watch } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { setInterval } from "node:timers/promises";
 import { performance } from "node:perf_hooks";
 import { PassThrough } from "node:stream";
 
+import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { settledCause } from "../../support/lifecycleHarness.js";
@@ -130,7 +132,6 @@ it("preserves a split UTF-8 path in module profiles and startup failures", async
       if (!(stderr instanceof PassThrough)) {
         throw new Error("Expected the startup probe's piped stderr");
       }
-      // Supply two distinct data events before the real MCP child starts.
       stderr.write(diagnostic.subarray(0, split));
       stderr.write(diagnostic.subarray(split));
       if (repeatDiagnostic) stderr.write(diagnostic);
@@ -160,6 +161,72 @@ it("preserves a split UTF-8 path in module profiles and startup failures", async
   } finally {
     transportStart.mockRestore();
   }
+});
+
+describe.each([
+  { name: "startup timing", run: measureMcpStartup },
+  { name: "module profile", run: profileMcpModuleLoading },
+])("$name cleanup", ({ run }) => {
+  it.each(["success", "failure"] as const)(
+    "keeps each close failure after %s",
+    async (outcome) => {
+      const primary = new Error("connection failed");
+      const clientFailure = new Error("client cleanup failed");
+      const transportFailure = new Error("transport cleanup failed");
+      const connect = vi.spyOn(Client.prototype, "connect");
+      if (outcome === "failure") connect.mockRejectedValueOnce(primary);
+      else connect.mockResolvedValueOnce(undefined);
+      const list = vi
+        .spyOn(Client.prototype, "listTools")
+        .mockResolvedValue({ tools: [] });
+      const clientClose = vi.spyOn(Client.prototype, "close");
+      if (outcome === "success")
+        clientClose.mockRejectedValueOnce(clientFailure);
+      else
+        clientClose.mockImplementationOnce(() => {
+          throw clientFailure;
+        });
+      const transportClose = vi
+        .spyOn(StdioClientTransport.prototype, "close")
+        .mockRejectedValue(transportFailure);
+      try {
+        const failure = await settledCause(
+          run({
+            command: process.execPath,
+            args: [probeChild],
+            environment: {},
+            policy: probePolicy(),
+            packageName: "fixture-package",
+          }),
+        );
+        expect(clientClose).toHaveBeenCalledOnce();
+        expect(transportClose).toHaveBeenCalledOnce();
+        expect(failure).toBeInstanceOf(AggregateError);
+        if (!(failure instanceof AggregateError)) throw failure;
+        expect(failure.errors.slice(-2)).toEqual([
+          clientFailure,
+          transportFailure,
+        ]);
+        if (outcome === "success") {
+          expect(failure.errors).toHaveLength(2);
+          expect(failure.cause).toBeUndefined();
+          expect(list).toHaveBeenCalledOnce();
+        } else {
+          expect(failure.errors).toHaveLength(3);
+          expect(failure.cause).toBe(failure.errors[0]);
+          if (run === measureMcpStartup)
+            expect(failure.cause).toMatchObject({ cause: primary });
+          else expect(failure.cause).toBe(primary);
+          expect(list).not.toHaveBeenCalled();
+        }
+      } finally {
+        transportClose.mockRestore();
+        clientClose.mockRestore();
+        list.mockRestore();
+        connect.mockRestore();
+      }
+    },
+  );
 });
 
 describe("packaged MCP startup probe failures", () => {
@@ -288,26 +355,25 @@ describe("packaged MCP first-catalog budget while a phase is pending", () => {
         ...phaseOverride,
         firstCatalogBudgetMs: 800,
       });
-      const watcher = new AbortController();
+      const readiness = new AbortController();
+      const signal = AbortSignal.any([
+        readiness.signal,
+        AbortSignal.timeout(testWaitDeadline()),
+      ]);
       const pendingMethod = (async () => {
-        for await (const event of watch(root, {
-          signal: AbortSignal.any([
-            watcher.signal,
-            AbortSignal.timeout(testWaitDeadline()),
-          ]),
-        })) {
-          if (event.filename !== marker) continue;
-          const requested = await readFile(path, "utf8").catch(
-            (cause: unknown) => {
-              if (
-                cause instanceof Error &&
-                "code" in cause &&
-                cause.code === "ENOENT"
-              )
-                return "";
-              throw cause;
-            },
-          );
+        for await (const _ of setInterval(20, undefined, { signal })) {
+          const requested = await readFile(path, {
+            encoding: "utf8",
+            signal,
+          }).catch((cause: unknown) => {
+            if (
+              cause instanceof Error &&
+              "code" in cause &&
+              cause.code === "ENOENT"
+            )
+              return "";
+            throw cause;
+          });
           if (requested.length > 0) return requested;
         }
         return undefined;
@@ -336,7 +402,7 @@ describe("packaged MCP first-catalog budget while a phase is pending", () => {
         );
         expect(message).not.toContain(phaseSetting);
       } finally {
-        watcher.abort();
+        readiness.abort();
         await vi.advanceTimersByTimeAsync(policy.firstCatalog.milliseconds);
         await settled;
         clock.mockRestore();

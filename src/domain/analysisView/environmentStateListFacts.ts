@@ -1,5 +1,5 @@
 import { jsonPointerTokens } from "../jsonPointer.js";
-import { identifierWords } from "./environmentStateWords.js";
+import { identifierWords } from "../environment/environmentStateWords.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import type { StateGateContext, StatePlan } from "./environmentStateGate.js";
@@ -125,12 +125,18 @@ const CONTINUATION_NAMES = new Set([
   "nexttoken",
 ]);
 
-const continues = (name: string, value: JsonValue | undefined): boolean =>
-  CONTINUATION_NAMES.has(identifierWords(name).join("")) &&
-  value !== undefined &&
-  value !== null &&
-  value !== false &&
-  value !== "";
+const continues = (name: string, value: JsonValue | undefined): boolean => {
+  const key = identifierWords(name).join("");
+  if (key === "hasnextpage") return value === true;
+  if (key === "islastpage") return value === false;
+  return (
+    CONTINUATION_NAMES.has(key) &&
+    value !== undefined &&
+    value !== null &&
+    value !== false &&
+    value !== ""
+  );
+};
 
 const hasContinuation = (
   parent: JsonObject,

@@ -1,7 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { numberedUuid as ID } from "../../../tests/fixtures/numberedUuid.js";
 import type { JsonValue } from "../jsonValue.js";
-import type { JsonObject } from "./environmentStateRules.js";
+import {
+  selectedCollection,
+  type JsonObject,
+} from "./environmentStateRules.js";
 import {
   compareValues,
   documentPointerOf,
@@ -922,6 +925,18 @@ it.each<[string, string, Record<string, string> | undefined]>([
   );
 });
 
+it("prefers a verbatim collection over an equivalent encoded spelling", () => {
+  const segments = [
+    { text: "orgs", supplied: false },
+    { text: "Caf%c3%a9", supplied: true },
+    { text: "books", supplied: false },
+  ];
+  const held = "/orgs/Caf%C3%A9/books";
+  const exact = "/orgs/Caf%c3%a9/books";
+  expect(selectedCollection(segments, [held])).toBe(held);
+  expect(selectedCollection(segments, [held, exact])).toBe(exact);
+});
+
 it.each<[string, string, boolean]>([
   ["/users", "/users/{id}", true],
   ["/users/{id}/posts", "/users/42", true],
@@ -930,6 +945,10 @@ it.each<[string, string, boolean]>([
   ["/users/42", "/users/43", false],
   ["/users", "/teams/{id}", false],
   ["/{tenant}/users", "/acme/teams", false],
+  ["/orgs/Caf%C3%A9/books", "/orgs/Caf%c3%a9/books/1", true],
+  ["/orgs/Caf%C3%A9/books", "/orgs/%43af%C3%A9/books/1", true],
+  ["/orgs/Caf%C3%A9/books", "/orgs/caf%c3%a9/books/1", false],
+  ["/orgs/Caf%C3/books", "/orgs/Caf%c3/books/1", false],
   ["/orgs/%61cme/books", "/orgs/acme/books/1", true],
   ["/orgs/%2561cme/books", "/orgs/%61cme/books/1", true],
   ["/orgs/%2561cme/books", "/orgs/acme/books/1", false],

@@ -3,10 +3,7 @@ import { pathToFileURL } from "node:url";
 
 const load = (root, path) => import(pathToFileURL(join(root, path)).href);
 
-export const names = (contracts) =>
-  contracts
-    .map(({ name }) => name)
-    .sort((left, right) => left.localeCompare(right));
+export const names = (contracts) => contracts.map(({ name }) => name).sort();
 
 export const assertSameNames = (label, actual, expected) => {
   const actualSet = new Set(actual);

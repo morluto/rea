@@ -21,6 +21,7 @@ const encryption = (
     readonly cryptoff: number;
     readonly cryptsize: number;
     readonly cryptid: number;
+    readonly pad?: number;
   },
   wide = true,
   size = wide ? 24 : 20,
@@ -34,6 +35,7 @@ const encryption = (
     view.setUint32(12, fields.cryptsize, true);
     view.setUint32(16, fields.cryptid, true);
   }
+  if (wide && size >= 24) view.setUint32(20, fields.pad ?? 0, true);
   return bytes;
 };
 
@@ -441,31 +443,35 @@ describe("Mach-O encryption reader: segment VM extent", () => {
     cryptid: 1,
   });
 
-  it("keeps file-only segment bytes without VM addresses", async () => {
-    const fileOnly = segment("__FILE", {
-      vmAddress: 0x4000n,
-      vmSize: 0n,
-      fileOffset: 0x4000,
-      fileSize: 0x2000,
-    });
-    const slice = await onlySlice(
-      padded(machoImage({ commands: [fileOnly, ciphertext] })),
-    );
-    expect(slice.status).toBe("encrypted");
-    expect(slice.range?.mapping).toEqual({
-      status: "mapped",
-      fragments: [
-        {
-          slice_start: 0x4000,
-          slice_end: 0x6000,
-          segment: "__FILE",
-          vm_start: null,
-          vm_end: null,
-        },
-      ],
-      sections: [],
-    });
-  });
+  it.each([0, 1])(
+    "keeps file-only segment bytes without VM addresses at protection %i",
+    async (protection) => {
+      const fileOnly = segment("__FILE", {
+        vmAddress: 0x4000n,
+        vmSize: 0n,
+        fileOffset: 0x4000,
+        fileSize: 0x2000,
+        protection,
+      });
+      const slice = await onlySlice(
+        padded(machoImage({ commands: [fileOnly, ciphertext] })),
+      );
+      expect(slice.status).toBe("encrypted");
+      expect(slice.range?.mapping).toEqual({
+        status: "mapped",
+        fragments: [
+          {
+            slice_start: 0x4000,
+            slice_end: 0x6000,
+            segment: "__FILE",
+            vm_start: null,
+            vm_end: null,
+          },
+        ],
+        sections: [],
+      });
+    },
+  );
 
   it.each([
     [
@@ -497,25 +503,6 @@ describe("Mach-O encryption reader: segment VM extent", () => {
       });
     },
   );
-
-  it("rejects a protected segment with zero VM size and file bytes", async () => {
-    const invalid = segment("__BAD", {
-      vmAddress: 0x4000n,
-      vmSize: 0n,
-      fileOffset: 0x4000,
-      fileSize: 0x2000,
-      protection: 1,
-    });
-    const slice = await onlySlice(
-      padded(machoImage({ commands: [invalid, ciphertext] })),
-    );
-    expect(slice.status).toBe("encrypted");
-    expect(slice.range?.mapping).toEqual({
-      status: "unknown",
-      reason:
-        "load command 0 segment __BAD file size 8192 exceeds its VM size 0",
-    });
-  });
 
   it("admits a segment with no file bytes regardless of its declared file offset", async () => {
     const noFile = segment("__NOFILE", {
@@ -889,6 +876,25 @@ describe("Mach-O encryption reader: defects are never absent", () => {
     expect(slice).toMatchObject({ status: "malformed", reason, range: null });
     expect(slice.commands.length).toBeGreaterThan(0);
   });
+
+  it.each([
+    { cryptid: 0, pad: 1 },
+    { cryptid: 1, pad: 0x80000000 },
+  ])(
+    "retains nonzero reserved padding for cryptid $cryptid without classifying the range",
+    async ({ cryptid, pad }) => {
+      const command = encryption({ cryptoff: 0, cryptsize: 0, cryptid, pad });
+      expect(
+        await onlySlice(machoImage({ commands: [command] })),
+      ).toMatchObject({
+        status: "malformed",
+        malformed_kind: "structure",
+        reason: expect.stringContaining(`nonzero reserved pad ${pad}`),
+        commands: [{ kind: "LC_ENCRYPTION_INFO_64", index: 0, cryptid, pad }],
+        range: null,
+      });
+    },
+  );
 
   it("retains two of many encryption commands and counts the rest", async () => {
     const slice = await onlySlice(

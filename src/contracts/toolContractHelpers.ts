@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { jsonValueSchema } from "../domain/jsonValue.js";
+import { requestExamples } from "./deferredToolExample.js";
 import { TOOL_EXAMPLE_OVERRIDES } from "./toolContractExamples.js";
 import type { ToolExample } from "./toolContractTypes.js";
 
@@ -21,17 +21,11 @@ export const procedure = z
   .string()
   .min(1)
   .describe("The procedure name or address");
-const exampleInputSchema = z.record(z.string(), jsonValueSchema);
 
 export const examplesFor = (
   name: string,
   inputSchema: z.ZodObject,
-): readonly ToolExample[] => {
-  const parsed = inputSchema.parse(TOOL_EXAMPLE_OVERRIDES[name] ?? {});
-  return [
-    {
-      title: `Example ${name.replaceAll("_", " ")} request`,
-      input: exampleInputSchema.parse(parsed),
-    },
-  ];
-};
+): readonly ToolExample[] =>
+  requestExamples(name, () =>
+    inputSchema.parse(TOOL_EXAMPLE_OVERRIDES[name] ?? {}),
+  );

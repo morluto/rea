@@ -21,6 +21,7 @@ import {
   AnalysisOutputError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -34,7 +35,7 @@ export const runDesktopBuildOwnedCommand = async (input: {
   readonly partialPath?: string;
   readonly workspace?: string;
   readonly signal?: AbortSignal;
-}): Promise<void> => {
+}): Promise<string> => {
   let retained = false;
   let cleanupReason: string | undefined;
   const paths = [input.partialPath, input.workspace].filter(
@@ -62,7 +63,7 @@ export const runDesktopBuildOwnedCommand = async (input: {
       );
   };
   try {
-    await runOwnedCommand(
+    const result = await runOwnedCommand(
       {
         command: input.command,
         arguments: input.arguments,
@@ -111,6 +112,7 @@ export const runDesktopBuildOwnedCommand = async (input: {
       throw new Error(
         `Setup command cleanup incomplete: ${cleanupReason ?? "unknown reason"}`,
       );
+    return result.stdout.text;
   } catch (cause: unknown) {
     let failure: unknown = cause;
     if (!retained && paths.length > 0) {
@@ -189,7 +191,7 @@ export const runDesktopBuildOwnedCommand = async (input: {
               primary,
               cancelledBy("setup", carriedReason(command.cancellation.reason)),
             );
-    if (input.signal?.aborted)
+    if (isAborted(input.signal))
       primary = analysisErrorWithCancellation(
         primary,
         cancelledBy("setup", input.signal),

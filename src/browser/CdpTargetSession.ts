@@ -8,6 +8,7 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
   AnalysisCancelledError,
+  isAborted,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
@@ -231,7 +232,7 @@ export const openCdpEndpoint = async (
       } catch (cause: unknown) {
         const releaseLeaseOnly =
           reuseBrowserSocket &&
-          deadlineSignal.aborted &&
+          isAborted(deadlineSignal) &&
           cause instanceof AnalysisCancelledError &&
           acquired.connection.isReusable();
         return await failCdpOpenAfterCleanup(
@@ -252,27 +253,31 @@ export const openCdpEndpoint = async (
 };
 
 export const openCdpTargetSession = async (
-  discovery: CdpEndpointDiscovery,
+  endpoint: CdpOpenedEndpoint,
   target: CdpEndpointTarget,
   operation: BrowserObservationOperation,
-  signal?: AbortSignal,
-  limits?: {
+  {
+    signal,
+    owner,
+    ...limits
+  }: {
+    readonly signal: AbortSignal | undefined;
+    readonly owner: CdpTargetSessionOwner;
+    readonly commandTimeoutMs: number;
     readonly maxPayloadBytes?: number;
-    readonly commandTimeoutMs?: number;
   },
-  owner?: CdpTargetSessionOwner,
 ): Promise<CdpTargetSession> => {
-  const webSocket = cdpTargetWebSocket(discovery, target, operation);
-  const connection =
-    owner === undefined
-      ? await CdpConnection.connect(webSocket.url, operation, signal, limits)
-      : await owner.connect(
-          webSocket.url,
-          operation,
-          signal === undefined ? {} : { signal },
-          target.id,
-          limits,
-        );
+  const borrowed = endpoint.connection;
+  if (borrowed !== undefined)
+    return attachCdpTargetSession(borrowed, target, operation, signal, owner);
+  const webSocket = cdpTargetWebSocket(endpoint.discovery, target, operation);
+  const connection = await owner.connect(
+    webSocket.url,
+    operation,
+    signal === undefined ? {} : { signal },
+    target.id,
+    limits,
+  );
   if (webSocket.scope === "page")
     return createCdpTargetSession(connection, undefined);
   try {
@@ -284,7 +289,6 @@ export const openCdpTargetSession = async (
       owner,
     );
   } catch (cause: unknown) {
-    if (owner === undefined) throw cause;
     return await failCdpOpenAfterCleanup(connection, cause, operation, owner);
   }
 };
@@ -385,9 +389,9 @@ const cleanupCdpTargetCommands = async (
   );
   timeout.unref();
   try {
-    if (signal?.aborted !== true) {
+    if (!isAborted(signal)) {
       for (const command of [...targetSession.domainCleanup].reverse()) {
-        if (domainSignal.aborted) break;
+        if (isAborted(domainSignal)) break;
         try {
           await connection.send(command, {}, sessionId, domainSignal);
         } catch {
@@ -396,7 +400,7 @@ const cleanupCdpTargetCommands = async (
       }
     }
     if (sessionId === undefined) return true;
-    if (cleanup.signal.aborted) return false;
+    if (isAborted(cleanup.signal)) return false;
     try {
       await connection.send(
         "Target.detachFromTarget",

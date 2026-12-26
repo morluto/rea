@@ -18,7 +18,12 @@ describe("a checkpoint being saved by another session", () => {
     );
     const projected = projectSessionError(
       "list_documents",
-      new GhidraSessionError("checkpoint", busy.message, {}, { cause: busy }),
+      GhidraSessionError.create(
+        "checkpoint",
+        busy.message,
+        {},
+        { cause: busy },
+      ),
       {
         limits: { ghidraStartupTimeoutMs: 1_000 },
         programName: undefined,
@@ -71,7 +76,7 @@ describe("a checkpoint being saved by another session", () => {
     );
     const projected = projectSessionError(
       "list_documents",
-      new GhidraSessionError(
+      GhidraSessionError.create(
         "checkpoint",
         superseded.message,
         {},

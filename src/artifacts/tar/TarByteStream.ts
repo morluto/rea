@@ -5,7 +5,10 @@ import { crc32, createInflateRaw, type InflateRaw } from "node:zlib";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
 import { waitForAbortable } from "../../process/AbortablePromise.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
-import { OwnerCancellation } from "../../domain/analysisErrorCore.js";
+import {
+  OwnerCancellation,
+  isAborted,
+} from "../../domain/analysisErrorCore.js";
 import { hasGzipMagic, TAR_BLOCK_BYTES } from "../../domain/tarFormat.js";
 import { readUint16At, readUint32At } from "../../domain/binaryContainer.js";
 import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
@@ -15,6 +18,14 @@ import {
 } from "../../domain/parseFailure.js";
 
 const SCAN_CHUNK_BYTES = 64 * 1024;
+
+export const countNonZeroBytes = (bytes: Buffer): number => {
+  let count = 0;
+  for (let index = 0; index < bytes.length; index += 1) {
+    if (bytes[index] !== 0) count += 1;
+  }
+  return count;
+};
 
 export interface TrailingCarrierBytes {
   readonly offset: number;
@@ -199,7 +210,7 @@ export class GzipTarStream implements TarByteStream {
     let offset = 0;
     do {
       const body = await this.#memberBody(offset);
-      if (body === undefined || this.#closeSignal.signal.aborted)
+      if (body === undefined || isAborted(this.#closeSignal.signal))
         return undefined;
       const member = await this.#inflateMember(body);
       if (member === undefined) return undefined;
@@ -214,7 +225,7 @@ export class GzipTarStream implements TarByteStream {
       offset += GZIP_TRAILER_BYTES;
     } while (
       this.#state === "open" &&
-      !this.#closeSignal.signal.aborted &&
+      !isAborted(this.#closeSignal.signal) &&
       hasGzipMagic(await this.#carrierBytes(offset, 3))
     );
     return offset;
@@ -271,7 +282,7 @@ export class GzipTarStream implements TarByteStream {
     for (const flag of [GZIP_FNAME, GZIP_FCOMMENT]) {
       if ((flags & flag) === 0) continue;
       for (;;) {
-        if (this.#closeSignal.signal.aborted) return undefined;
+        if (isAborted(this.#closeSignal.signal)) return undefined;
         const chunk = await this.#carrierBytes(
           position,
           SCAN_CHUNK_BYTES,
@@ -398,7 +409,7 @@ export class GzipTarStream implements TarByteStream {
         signal,
       );
       if (chunk.length === 0) break;
-      for (const byte of chunk) if (byte !== 0) nonZeroBytes++;
+      nonZeroBytes += countNonZeroBytes(chunk);
       position += chunk.length;
     }
     return { offset, nonZeroBytes };
@@ -429,7 +440,7 @@ export class GzipTarStream implements TarByteStream {
           this.#inflater?.resume();
         return chunk;
       }
-      if (this.#closeSignal.signal.aborted) return undefined;
+      if (isAborted(this.#closeSignal.signal)) return undefined;
       const state = this.#state;
       if (state === "ended") return undefined;
       if (state !== "open") {

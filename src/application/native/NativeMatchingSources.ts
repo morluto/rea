@@ -9,6 +9,7 @@ import {
 } from "../../domain/evidence.js";
 import { readEvidence } from "../../domain/evidenceValidation.js";
 import { retainedEvidenceReferenceSchema } from "../../domain/evidenceReference.js";
+import { sameTargetIdentity } from "../../domain/targetIdentity.js";
 import {
   resolveEvidenceInput,
   type EvidenceLookup,
@@ -120,8 +121,10 @@ export const resolveNativeMatchingSources = async (
     for (const [index, input] of inputs.entries()) {
       const record = await select(input, [field, index], OBSERVATION_ROLE);
       if (
-        digestCanonicalValue(record.subject) !==
-          digestCanonicalValue(inventory.subject) ||
+        !sameTargetIdentity(
+          record.subject.identity,
+          inventory.subject.identity,
+        ) ||
         digestCanonicalValue(record.provider) !==
           digestCanonicalValue(inventory.provider) ||
         digestCanonicalValue(record.analysis_profile) !==

@@ -10,10 +10,7 @@ import {
   kunaExternalSpecRecordSchema,
   type KunaExternalSpecRecord,
 } from "./KunaSpecIdentity.js";
-import type {
-  KunaInventoryFunction,
-  KunaProjectFunction,
-} from "./KunaProjectFiles.js";
+import type { KunaInventory, KunaProjectFunction } from "./KunaProjectFiles.js";
 import type { KunaProjectFileStates } from "./KunaProjectState.js";
 
 export const MANIFEST_MAX_BYTES = 64 * 1024;
@@ -21,6 +18,13 @@ export const MANIFEST_MAX_BYTES = 64 * 1024;
 export const KEY_PATTERN = /^[0-9a-f]{64}$/u;
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
+
+const functionBoundsRecordSchema = z.strictObject({
+  sha256: z.string().regex(SHA256_PATTERN),
+  only: z.boolean(),
+});
+
+type KunaFunctionBoundsRecord = z.infer<typeof functionBoundsRecordSchema>;
 
 export interface KunaProjectKeyInputs {
   readonly targetSha256: string;
@@ -31,6 +35,7 @@ export interface KunaProjectKeyInputs {
   readonly kunaVersion: string;
   readonly jobs: number;
   readonly externalSpecs: readonly KunaExternalSpecRecord[];
+  readonly functionBounds?: KunaFunctionBoundsRecord | undefined;
 }
 
 export const kunaProjectKey = (inputs: KunaProjectKeyInputs): string =>
@@ -47,6 +52,9 @@ export const kunaProjectKey = (inputs: KunaProjectKeyInputs): string =>
       ...(inputs.externalSpecs.length === 0
         ? {}
         : { external_specs: inputs.externalSpecs }),
+      ...(inputs.functionBounds === undefined
+        ? {}
+        : { function_bounds: inputs.functionBounds }),
     }) ?? "",
   );
 
@@ -69,6 +77,7 @@ const manifestSchema = z
       kuna_version: z.string().min(1),
       jobs: z.int().positive(),
       external_specs: z.array(kunaExternalSpecRecordSchema).default([]),
+      function_bounds: functionBoundsRecordSchema.exactOptional(),
     }),
     files: z.strictObject({
       c: fileSchema,
@@ -101,6 +110,7 @@ const manifestSchema = z
         kunaVersion: inputs.kuna_version,
         jobs: inputs.jobs,
         externalSpecs: inputs.external_specs ?? [],
+        functionBounds: inputs.function_bounds,
       })
     )
       context.addIssue({
@@ -141,7 +151,7 @@ export interface KunaProject {
   readonly directory: string;
   readonly manifest: KunaProjectManifest;
   readonly functions: readonly KunaProjectFunction[];
-  readonly inventory: readonly KunaInventoryFunction[];
+  readonly inventory: KunaInventory;
 }
 
 export const parseManifest = (

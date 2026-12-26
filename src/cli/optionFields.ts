@@ -1,5 +1,18 @@
 import { z } from "zod";
 
+export const hasOptionPath = (
+  data: unknown,
+  path: readonly PropertyKey[],
+): boolean => {
+  let current = data;
+  for (const part of path) {
+    if (typeof current !== "object" || current === null) return false;
+    if (!Object.hasOwn(current, part)) return false;
+    current = (current as Record<PropertyKey, unknown>)[part];
+  }
+  return true;
+};
+
 export const optionFlagName = (key: string): string =>
   key === "evidence_output"
     ? key

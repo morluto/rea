@@ -20,6 +20,7 @@ export async function readQualifiedNpmRelease(version, tag, request = fetch) {
     signal,
     "application/vnd.npm.install-v1+json",
   );
+  let referenced = false;
   if (response.status !== 404) {
     if (!response.ok)
       throw new Error(`npm registry lookup failed: HTTP ${response.status}`);
@@ -28,6 +29,7 @@ export async function readQualifiedNpmRelease(version, tag, request = fetch) {
       throw new Error("Unexpected npm package name");
     const versions = requireRecord(metadata.versions);
     const tags = requireTags(metadata["dist-tags"]);
+    referenced = Object.values(tags).includes(version);
     if (Object.hasOwn(versions, version))
       return publishedState(
         version,
@@ -42,7 +44,11 @@ export async function readQualifiedNpmRelease(version, tag, request = fetch) {
     `${packageName}/${encodeURIComponent(version)}`,
     signal,
   );
-  if (exact.status === 404) return { status: "absent" };
+  if (exact.status === 404) {
+    if (referenced)
+      throw new Error("npm dist-tag still references the missing version");
+    return { status: "absent" };
+  }
   if (!exact.ok)
     throw new Error(`npm version lookup failed: HTTP ${exact.status}`);
   const published = requireRecord(await exact.json());

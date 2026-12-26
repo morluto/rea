@@ -25,6 +25,7 @@ import {
   webNetworkCaptureSchema,
 } from "../../../src/domain/webNetworkCapture.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { createSharedMcpSession } from "../../support/mcp/sharedMcpSession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { protobufFrame } from "../../fixtures/protobufCapture.js";
@@ -46,8 +47,11 @@ const it = runtimeTest.skipIf(!hasMemoryBound || !runtimeSupported);
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
-const connectSazMcp = () =>
-  connectLocalToolsMcp({}, undefined, {}, schemaValidation);
+const sazMcp = createSharedMcpSession((registerCleanup) =>
+  connectLocalToolsMcp({}, registerCleanup, {}, schemaValidation),
+);
+afterAll(() => sazMcp.close());
+const connectSazMcp = () => sazMcp.session.call();
 
 const compressedBody = gzipSync(Buffer.from("stored compressed body"));
 const members = (): [string, Buffer][] => [

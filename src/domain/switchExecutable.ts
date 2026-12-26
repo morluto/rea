@@ -1,4 +1,5 @@
 import { BinaryReader } from "./binaryContainer.js";
+import type { NsoSegmentCompression } from "./formatMetadata/packageAndGameMetadata.js";
 import { ParseFailureError, type ParseFailure } from "./parseFailure.js";
 import { err, ok, type Result } from "./result.js";
 
@@ -10,7 +11,12 @@ const NRO_MAGIC_OFFSET = 0x10;
 export const SWITCH_SEGMENT_NAMES = ["text", "rodata", "data"] as const;
 export type SwitchSegmentName = (typeof SWITCH_SEGMENT_NAMES)[number];
 
-const NSO_KNOWN_FLAGS = 0x3f;
+const NSO_KNOWN_FLAGS = 0xbf;
+const NSO_USE_ZBIC_COMPRESSION = 0x80;
+const NSO_RESERVED_HEADER_RANGES = [
+  { offset: 0x08, size: 4 },
+  { offset: 0x6c, size: 28 },
+] as const;
 
 const fail = (failure: ParseFailure): Result<never, ParseFailureError> =>
   err(new ParseFailureError(failure));
@@ -26,7 +32,7 @@ export interface NsoSegment {
   readonly memoryOffset: number;
   readonly size: number;
   readonly fileSize: number;
-  readonly compressed: boolean;
+  readonly compression: NsoSegmentCompression;
   readonly hashChecked: boolean;
   readonly sha256: string;
   readonly truncated: boolean;
@@ -46,6 +52,8 @@ interface SwitchModuleHeader<Segment> {
 export interface NsoHeader extends SwitchModuleHeader<NsoSegment> {
   readonly format: "nso";
   readonly unknownFlags: number;
+  readonly nonzeroReservedHeaderRanges: readonly SwitchExtent[];
+  readonly moduleName: SwitchExtent;
 }
 
 export interface NroSegment {
@@ -81,11 +89,22 @@ const ascii = (bytes: Buffer, offset: number, magic: string): boolean =>
   bytes.length >= offset + magic.length &&
   bytes.toString("latin1", offset, offset + magic.length) === magic;
 
-export const hasNsoMagic = (prefix: Buffer): boolean =>
-  ascii(prefix, 0, "NSO0");
+const magicOrCutBeforeLastByte = (
+  bytes: Buffer,
+  fileSize: number,
+  offset: number,
+  magic: string,
+): boolean =>
+  ascii(bytes, offset, magic) ||
+  (fileSize === offset + magic.length - 1 &&
+    bytes.length === fileSize &&
+    ascii(bytes, offset, magic.slice(0, -1)));
 
-export const hasNroMagic = (prefix: Buffer): boolean =>
-  ascii(prefix, NRO_MAGIC_OFFSET, "NRO0");
+export const hasNsoMagic = (prefix: Buffer, fileSize: number): boolean =>
+  magicOrCutBeforeLastByte(prefix, fileSize, 0, "NSO0");
+
+export const hasNroMagic = (prefix: Buffer, fileSize: number): boolean =>
+  magicOrCutBeforeLastByte(prefix, fileSize, NRO_MAGIC_OFFSET, "NRO0");
 
 const readSwitchHeader = (
   bytes: Buffer,
@@ -93,7 +112,11 @@ const readSwitchHeader = (
   format: "nso" | "nro",
 ): Result<BinaryReader, ParseFailureError> => {
   const label = format.toUpperCase();
-  if (!(format === "nso" ? hasNsoMagic(bytes) : hasNroMagic(bytes)))
+  if (
+    !(format === "nso"
+      ? hasNsoMagic(bytes, fileSize)
+      : hasNroMagic(bytes, fileSize))
+  )
     return fail({
       kind: "malformed",
       format,
@@ -132,16 +155,21 @@ export const parseNsoHeader = (
   const segments = SWITCH_SEGMENT_NAMES.map((name, index): NsoSegment => {
     const at = 0x10 + index * 0x10;
     const compressed = (flags & (1 << index)) !== 0;
+    const compression = !compressed
+      ? "none"
+      : (flags & NSO_USE_ZBIC_COMPRESSION) !== 0
+        ? "zbic"
+        : "lz4";
     const size = reader.u32(at + 8);
     const fileOffset = reader.u32(at);
-    const stored = compressed ? reader.u32(0x60 + index * 4) : size;
+    const stored = compression === "none" ? size : reader.u32(0x60 + index * 4);
     return {
       name,
       fileOffset,
       memoryOffset: reader.u32(at + 4),
       size,
       fileSize: stored,
-      compressed,
+      compression,
       hashChecked: (flags & (1 << (index + 3))) !== 0,
       sha256: bytes.toString("hex", 0xa0 + index * 0x20, 0xc0 + index * 0x20),
       truncated: fileOffset + stored > fileSize,
@@ -161,6 +189,13 @@ export const parseNsoHeader = (
     version: reader.u32(0x04),
     flags,
     unknownFlags: (flags & ~NSO_KNOWN_FLAGS) >>> 0,
+    nonzeroReservedHeaderRanges: NSO_RESERVED_HEADER_RANGES.filter(
+      ({ offset, size }) =>
+        reader
+          .range(offset, size, "reserved NSO header range")
+          .some((byte) => byte !== 0),
+    ),
+    moduleName: { offset: reader.u32(0x1c), size: reader.u32(0x2c) },
     moduleId: bytes.toString("hex", 0x40, 0x60),
     bssSize: reader.u32(0x3c),
     embedded: extent(reader, 0x88),

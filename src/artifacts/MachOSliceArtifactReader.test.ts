@@ -1,12 +1,17 @@
 import { NativeFixtureRunner } from "../../tests/fixtures/nativeCommands.js";
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import { EventEmitter, getEventListeners, once } from "node:events";
 import { PassThrough } from "node:stream";
 import { buffer } from "node:stream/consumers";
-import { truncate, writeFile } from "node:fs/promises";
+import { appendFile, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { waitFor } from "../../tests/support/testWait.js";
@@ -239,12 +244,9 @@ describe("MachOSliceArtifactReader hidden architectures", () => {
     await writeFile(binary, bytes);
     const reader = new MachOSliceArtifactReader(binary, {}, runner);
     onTestFinished(() => reader.close());
-    const enumerate = async (): Promise<void> => {
-      for await (const _entry of reader.entries()) {
-        /* enumerate */
-      }
-    };
-    await expect(enumerate()).rejects.toMatchObject({ reason: "integrity" });
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({ reason: "integrity" });
   });
 });
 
@@ -535,37 +537,161 @@ describe("universal slices outside the structural index", () => {
   );
 });
 
+describe("Mach-O FAT alignment padding coverage", () => {
+  const paddingFixture = async (fill: (bytes: Buffer) => void) => {
+    const root = await createTestTempDirectory("rea-fat-padding-");
+    const binary = join(root, "fat");
+    const arm64 = machoImage({ cpu: CPU.arm64 });
+    const x86 = machoImage({ cpu: CPU.x86_64 });
+    const bytes = Buffer.from(
+      fatImage([
+        { cpu: CPU.arm64, bytes: arm64 },
+        { cpu: CPU.x86_64, bytes: x86 },
+      ]),
+    );
+    fill(bytes);
+    await writeFile(binary, bytes);
+    const stdout =
+      `architecture arm64\n cputype 16777228\n cpusubtype 0\n offset 4096\n size ${String(arm64.length)}\n align 2^12 (4096)\n` +
+      `architecture x86_64\n cputype 16777223\n cpusubtype 3\n offset 8192\n size ${String(x86.length)}\n align 2^12 (4096)\n`;
+    return { binary, runner: new NativeFixtureRunner({ lipo: stdout }) };
+  };
+
+  it("keeps all-zero alignment padding complete", async () => {
+    const { binary, runner } = await paddingFixture(() => undefined);
+    const reader = new MachOSliceArtifactReader(binary, {}, runner);
+    onTestFinished(() => reader.close());
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map(({ path }) => path)).toEqual([
+      "slices/arm64",
+      "slices/x86_64",
+    ]);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
+  it("counts sparse padding across slices without carrying bytes between ranges", async () => {
+    const { binary, runner } = await paddingFixture((bytes) => {
+      bytes[4095] = 1;
+      bytes[4144] = 2;
+    });
+    const reader = new MachOSliceArtifactReader(binary, {}, runner);
+    onTestFinished(() => reader.close());
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "2 nonzero byte(s) in Mach-O FAT alignment padding, the first at offset 4095, were not exposed as entries.",
+        ],
+      },
+    ]);
+  });
+
+  it("downgrades nonzero padding before the first and between slices", async () => {
+    const { binary, runner } = await paddingFixture((bytes) => {
+      bytes.fill(0x41, 48, 4096);
+      bytes.fill(0x42, 4096 + 48, 8192);
+    });
+    const reader = new MachOSliceArtifactReader(binary, {}, runner);
+    onTestFinished(() => reader.close());
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(4096 - 48 + (8192 - 4144))} nonzero byte(s) in Mach-O FAT alignment padding, the first at offset 48, were not exposed as entries.`,
+        ],
+      },
+    ]);
+  });
+
+  it("reports padding past the scan budget as unchecked", async () => {
+    const { binary, runner } = await paddingFixture(() => undefined);
+    const reader = new MachOSliceArtifactReader(
+      binary,
+      {},
+      runner,
+      undefined,
+      "fail",
+      16,
+    );
+    onTestFinished(() => reader.close());
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(4096 - 48 + (8192 - 4144) - 16)} byte(s) of Mach-O FAT alignment padding, the first at offset 64, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
+        ],
+      },
+    ]);
+  });
+
+  it("downgrades nonzero padding on the record-and-continue path", async () => {
+    const root = await createTestTempDirectory("rea-fat-padding-report-");
+    const binary = join(root, "fat");
+    const arm64 = machoImage({ cpu: CPU.arm64 });
+    const bytes = Buffer.from(fatImage([{ cpu: CPU.arm64, bytes: arm64 }]));
+    bytes.fill(0x41, 28, 4096);
+    await writeFile(binary, bytes);
+    const stdout = `architecture arm64\n cputype 16777228\n cpusubtype 0\n offset 4096\n size 999\n align 2^12 (4096)\n`;
+    const reader = new MachOSliceArtifactReader(
+      binary,
+      {},
+      new NativeFixtureRunner({ lipo: stdout }),
+      undefined,
+      "record-and-continue",
+    );
+    onTestFinished(() => reader.close());
+    const { coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage[0]?.status).toBe("unknown");
+    expect(coverage[0]?.limitations).toContain(
+      "4068 nonzero byte(s) in Mach-O FAT alignment padding, the first at offset 28, were not exposed as entries.",
+    );
+  });
+
+  it("rejects a source changed after the last slice is yielded", async () => {
+    const { binary, runner } = await paddingFixture((bytes) => {
+      bytes.fill(0x41, 48, 4096);
+    });
+    const reader = new MachOSliceArtifactReader(binary, {}, runner);
+    onTestFinished(() => reader.close());
+    const iterator = reader.entries()[Symbol.asyncIterator]();
+    await iterator.next();
+    await iterator.next();
+    await appendFile(binary, "changed");
+    await expect(iterator.next()).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "container-identity",
+    });
+  });
+});
+
 describe("Mach-O slice stream ownership", () => {
   it.each(["unread", "abandoned", "cancelled"] as const)(
     "retires an %s opened slice before closing its carrier",
     async (mode) => {
       const fixture = await sliceOwnershipFixture();
-      const reader = new MachOSliceArtifactReader(
-        fixture.path,
-        {},
-        fixture.runner,
+      const reader = closedAfterTest(
+        new MachOSliceArtifactReader(fixture.path, {}, fixture.runner),
       );
-      try {
-        const [entry] = await collectEntries(reader);
-        const caller = new AbortController();
-        const stream = await reader.open(entry!, caller.signal);
-        await once(stream, "readable");
-        if (mode === "abandoned") {
-          for await (const _chunk of stream) break;
-        } else if (mode === "cancelled") {
-          const failure = once(stream, "error");
-          const reason = { caller: "slice owner cancellation" };
-          caller.abort(reason);
-          await expect(failure).resolves.toMatchObject([
-            { reason: "cancelled", cause: reason },
-          ]);
-        }
-        await Promise.all([reader.close(), reader.close()]);
-        expect(stream.destroyed).toBe(true);
-        expect(stream.closed).toBe(true);
-      } finally {
-        await reader.close();
+      const [entry] = await collectEntries(reader);
+      const caller = new AbortController();
+      const stream = await reader.open(entry!, caller.signal);
+      await once(stream, "readable");
+      if (mode === "abandoned") {
+        for await (const _chunk of stream) break;
+      } else if (mode === "cancelled") {
+        const failure = once(stream, "error");
+        const reason = { caller: "slice owner cancellation" };
+        caller.abort(reason);
+        await expect(failure).resolves.toMatchObject([
+          { reason: "cancelled", cause: reason },
+        ]);
       }
+      await Promise.all([reader.close(), reader.close()]);
+      expect(stream.destroyed).toBe(true);
+      expect(stream.closed).toBe(true);
     },
   );
 
@@ -643,19 +769,17 @@ describe("Mach-O slice stream ownership", () => {
     "retires a slice discovered by the installed lipo",
     async () => {
       const fixture = await sliceOwnershipFixture();
-      const reader = new MachOSliceArtifactReader(fixture.path, process.env);
-      try {
-        const [entry] = await collectEntries(reader);
-        const stream = await reader.open(entry!);
-        await once(stream, "readable");
-        await reader.close();
-        expect(stream.closed).toBe(true);
-        expect(reader.provenance()).toMatchObject([
-          { tool: "lipo", exit_code: 0 },
-        ]);
-      } finally {
-        await reader.close();
-      }
+      const reader = closedAfterTest(
+        new MachOSliceArtifactReader(fixture.path, process.env),
+      );
+      const [entry] = await collectEntries(reader);
+      const stream = await reader.open(entry!);
+      await once(stream, "readable");
+      await reader.close();
+      expect(stream.closed).toBe(true);
+      expect(reader.provenance()).toMatchObject([
+        { tool: "lipo", exit_code: 0 },
+      ]);
     },
   );
 });
@@ -713,30 +837,24 @@ it.each([
   "refuses to complete a paused slice enumeration after %s (more slices: %s)",
   async (action, moreSlices) => {
     const fixture = await sliceOwnershipFixture(moreSlices);
-    const reader = new MachOSliceArtifactReader(
-      fixture.path,
-      {},
-      fixture.runner,
+    const reader = closedAfterTest(
+      new MachOSliceArtifactReader(fixture.path, {}, fixture.runner),
     );
     const caller = new AbortController();
     const reason = { stage: "after final slice" };
     const traversal = reader.entries(caller.signal)[Symbol.asyncIterator]();
-    try {
-      expect((await traversal.next()).done).toBe(false);
-      if (action === "cancel") caller.abort(reason);
-      else await reader.close();
-      const failure: unknown = await traversal.next().then(
-        () => {
-          throw new Error("Expected paused enumeration to fail");
-        },
-        (cause: unknown) => cause,
-      );
-      expect(failure).toMatchObject({
-        reason: action === "cancel" ? "cancelled" : "unavailable",
-      });
-      if (action === "cancel") expect((failure as Error).cause).toBe(reason);
-    } finally {
-      await reader.close();
-    }
+    expect((await traversal.next()).done).toBe(false);
+    if (action === "cancel") caller.abort(reason);
+    else await reader.close();
+    const failure: unknown = await traversal.next().then(
+      () => {
+        throw new Error("Expected paused enumeration to fail");
+      },
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
+      reason: action === "cancel" ? "cancelled" : "unavailable",
+    });
+    if (action === "cancel") expect((failure as Error).cause).toBe(reason);
   },
 );

@@ -17,6 +17,7 @@ const TARGET_NAME_OFFSET = 11;
 const TARGET_NAME_BYTES = 255;
 const ELEMENT_HEADER_BYTES = 8;
 export const DFUSE_SUFFIX_BYTES = 16;
+const MINIMUM_BYTES = PREFIX_BYTES + DFUSE_SUFFIX_BYTES;
 const DFUSE_VERSION = 1;
 const DFU_SUFFIX_VERSION = 0x011a;
 const ADDRESS_SPACE = 0x1_0000_0000;
@@ -39,6 +40,7 @@ export interface DfuSeElement {
 }
 
 export interface DfuSeImage {
+  readonly complete: boolean;
   readonly metadata: DfuSeMetadata;
   readonly elements: readonly DfuSeElement[];
   readonly limitations: readonly string[];
@@ -56,8 +58,40 @@ const startsWith = (
   signature: readonly number[],
 ): boolean => signature.every((byte, index) => bytes[offset + index] === byte);
 
+const hasDfuSeSignature = (bytes: Uint8Array): boolean =>
+  startsWith(bytes, 0, SIGNATURE);
+
 export const hasDfuSePrefix = (prefix: Uint8Array): boolean =>
-  startsWith(prefix, 0, SIGNATURE) && prefix[5] === DFUSE_VERSION;
+  hasDfuSeSignature(prefix) && prefix[SIGNATURE.length] === DFUSE_VERSION;
+
+const isCutDfuSeSignature = (prefix: Uint8Array, fileBytes: number): boolean =>
+  fileBytes > 0 &&
+  fileBytes < SIGNATURE.length &&
+  prefix.length === fileBytes &&
+  SIGNATURE.slice(0, fileBytes).every((byte, index) => prefix[index] === byte);
+
+const truncatedDfuSeExtent = (
+  prefix: Uint8Array,
+  fileBytes: number,
+): number | undefined => {
+  if (fileBytes < MINIMUM_BYTES) {
+    const recognized =
+      fileBytes < SIGNATURE.length
+        ? isCutDfuSeSignature(prefix, fileBytes)
+        : fileBytes === SIGNATURE.length
+          ? hasDfuSeSignature(prefix)
+          : hasDfuSePrefix(prefix);
+    return recognized ? MINIMUM_BYTES : undefined;
+  }
+  if (prefix.length < PREFIX_BYTES || !hasDfuSePrefix(prefix)) return undefined;
+  const imageSize = readUint32(prefix, 6);
+  return imageSize > fileBytes ? imageSize : undefined;
+};
+
+export const isTruncatedDfuSe = (
+  prefix: Uint8Array,
+  fileBytes: number,
+): boolean => truncatedDfuSeExtent(prefix, fileBytes) !== undefined;
 
 const hasDfuSeSuffix = (suffix: Uint8Array): boolean =>
   suffix.length === DFUSE_SUFFIX_BYTES &&
@@ -70,7 +104,7 @@ export const isDfuSeFile = (
   suffix: Uint8Array,
   fileBytes: number,
 ): boolean =>
-  fileBytes >= PREFIX_BYTES + DFUSE_SUFFIX_BYTES &&
+  fileBytes >= MINIMUM_BYTES &&
   hasDfuSePrefix(prefix) &&
   hasDfuSeSuffix(suffix);
 
@@ -79,6 +113,14 @@ export const createDfuSeDecoder = (
 ): Result<RegionDecoder<DfuSeImage>, RegionDecodeFailure> =>
   regionFileSizeLimit(fileBytes, DFUSE_MAX_FILE_BYTES) ??
   ok(createBufferedRegionDecoder(fileBytes, parseDfuSe));
+
+const firstNonzeroOffset = (
+  bytes: Uint8Array,
+  baseOffset: number,
+): number | undefined => {
+  const index = bytes.findIndex((byte) => byte !== 0);
+  return index === -1 ? undefined : baseOffset + index;
+};
 
 const malformedAt = (
   offset: number,
@@ -99,11 +141,22 @@ const parseDfuSe = (
   bytes: Uint8Array,
 ): Result<DfuSeImage, RegionDecodeFailure> => {
   const suffixStart = bytes.length - DFUSE_SUFFIX_BYTES;
-  if (
-    bytes.length < PREFIX_BYTES + DFUSE_SUFFIX_BYTES ||
-    !hasDfuSePrefix(bytes) ||
-    !hasDfuSeSuffix(bytes.subarray(suffixStart))
-  )
+  const hasSuffix =
+    bytes.length >= MINIMUM_BYTES &&
+    hasDfuSeSuffix(bytes.subarray(suffixStart));
+  const requiredBytes = hasSuffix
+    ? undefined
+    : truncatedDfuSeExtent(bytes, bytes.length);
+  if (requiredBytes !== undefined)
+    return err({
+      kind: "truncated",
+      message:
+        bytes.length < MINIMUM_BYTES
+          ? `DfuSe image is ${String(bytes.length)} bytes, shorter than the ${String(MINIMUM_BYTES)}-byte prefix and suffix`
+          : `DFUImageSize declares ${String(requiredBytes)} bytes, but the file holds ${String(bytes.length)} bytes`,
+      extent: { availableBytes: bytes.length, requiredBytes },
+    });
+  if (!hasSuffix || !hasDfuSePrefix(bytes))
     return malformedAt(
       0,
       "the file does not begin with a DfuSe prefix and end with a DFU 1.1a suffix",
@@ -150,6 +203,8 @@ const parseDfuSe = (
       computed_crc: computedCrc,
     },
     elements,
+    complete:
+      walk.firstNameTail === undefined && walk.firstUnnamedName === undefined,
     limitations: [
       ...(overlaps.count === 0
         ? []
@@ -161,6 +216,16 @@ const parseDfuSe = (
         : [
             `DfuSe declarations without bytes have no entry: ${named(walk.unlisted, walk.unlistedCount)}.`,
           ]),
+      ...(walk.firstNameTail === undefined
+        ? []
+        : [
+            `Nonzero data after a DfuSe target name terminator starts at file offset ${String(walk.firstNameTail)}.`,
+          ]),
+      ...(walk.firstUnnamedName === undefined
+        ? []
+        : [
+            `Nonzero data in an unnamed DfuSe target name field starts at file offset ${String(walk.firstUnnamedName)}.`,
+          ]),
     ],
   });
 };
@@ -168,6 +233,8 @@ const parseDfuSe = (
 class TargetWalk {
   readonly elements: DfuSeElement[] = [];
   readonly unlisted: string[] = [];
+  firstNameTail: number | undefined;
+  firstUnnamedName: number | undefined;
   unlistedCount = 0;
   elementCount = 0;
   emptyElements = 0;
@@ -206,13 +273,8 @@ class TargetWalk {
       alternateSetting: bytes[offset + 6] ?? 0,
       targetName:
         readUint32(bytes, offset + 7) === 0
-          ? null
-          : latin1UntilNul(
-              bytes.subarray(
-                offset + TARGET_NAME_OFFSET,
-                offset + TARGET_NAME_OFFSET + TARGET_NAME_BYTES,
-              ),
-            ),
+          ? this.#unnamedTargetName(offset + TARGET_NAME_OFFSET)
+          : this.#targetName(offset + TARGET_NAME_OFFSET),
     };
     if (declaredElements === 0)
       this.#unlisted(
@@ -285,18 +347,32 @@ class TargetWalk {
     return ok(dataOffset + size);
   }
 
+  #targetName(start: number): string {
+    const field = this.bytes.subarray(start, start + TARGET_NAME_BYTES);
+    const end = field.indexOf(0);
+    if (end < 0) return String.fromCharCode(...field);
+    if (this.firstNameTail === undefined)
+      this.firstNameTail = firstNonzeroOffset(
+        field.subarray(end + 1),
+        start + end + 1,
+      );
+    return String.fromCharCode(...field.subarray(0, end));
+  }
+
+  #unnamedTargetName(start: number): null {
+    if (this.firstUnnamedName === undefined)
+      this.firstUnnamedName = firstNonzeroOffset(
+        this.bytes.subarray(start, start + TARGET_NAME_BYTES),
+        start,
+      );
+    return null;
+  }
+
   #unlisted(describe: () => string): void {
     this.unlistedCount += 1;
     if (this.unlisted.length < NAMED_ELEMENTS) this.unlisted.push(describe());
   }
 }
-
-const latin1UntilNul = (field: Uint8Array): string => {
-  const end = field.indexOf(0);
-  return String.fromCharCode(
-    ...field.subarray(0, end < 0 ? field.length : end),
-  );
-};
 
 const elementText = (element: DfuSeElement): string =>
   `target ${String(element.targetIndex)} element ${String(element.elementIndex)} (${hex32(element.address)}-${hex32(element.address + element.bytes.length - 1)})`;

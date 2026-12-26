@@ -208,9 +208,6 @@ static napi_value readOutput(napi_env env, Handle& read, bool& ended) {
   constexpr size_t kMaximumReadPerPoll = 1024 * 1024;
   std::array<unsigned char, 65536> chunk;
   std::vector<unsigned char> bytes;
-  // A close-blocked pipe is EOF. Its number may have been reused, so this
-  // poll must not pass it to PeekNamedPipe or ReadFile. process_close still
-  // owns that value.
   if (!read.valid() || read.closeBlocked()) ended = true;
   else {
     while (bytes.size() < kMaximumReadPerPoll) {
@@ -465,6 +462,7 @@ napi_value inspect(napi_env env, std::unique_ptr<Runtime>& pending) {
   napi_value filesystem;
   try {
     filesystem = identity(env, pending->directory.get(), pending->path, pending->filesystem);
+    verifyRuntimeFileWrite(*pending);
   } catch (Failure& primary) {
     cleanupFailedRuntime(pending, primary);
     throw;
@@ -495,6 +493,7 @@ napi_value inspect(napi_env env, std::unique_ptr<Runtime>& pending) {
   set(env, result, "runtimeWriteTransient", boolean(env, true));
   set(env, result, "processSample", boolean(env, true));
   set(env, result, "configPathOwnership", boolean(env, true));
+  set(env, result, "loadedImageBinding", boolean(env, true));
   if (probeNativeUi()) set(env, result, "nativeUi", boolean(env, true));
   set(env, result, "runtimeKeepFiles", boolean(env, true));
   return result;

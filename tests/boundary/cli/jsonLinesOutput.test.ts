@@ -184,6 +184,11 @@ describe("JSON Lines selection refusals", () => {
   it.each<[string[], "format" | "filter-output", Observed]>([
     [[], "format", [at("null", "data", "normalized_result", "rows")]],
     [
+      ["--filter-output", "normalized_result.list.0.id"],
+      "filter-output",
+      [at("string", "data", "normalized_result", "list", "0", "id")],
+    ],
+    [
       ["--filter-output", "normalized_result.missing"],
       "filter-output",
       [at("absent", "data", "normalized_result", "missing")],
@@ -193,7 +198,10 @@ describe("JSON Lines selection refusals", () => {
     async (filter, option, observed) => {
       const stream = capture(["--format", "jsonl", "--full-output", ...filter]);
       await stream.output.write(
-        { evidence_id: "ev:parent", normalized_result: { rows: null } },
+        {
+          evidence_id: "ev:parent",
+          normalized_result: { rows: null, list: [{ id: "first" }] },
+        },
         metadata,
       );
       expect(lines(stream.text())).toEqual([
@@ -216,6 +224,11 @@ describe("JSON Lines selection refusals", () => {
     ["nested.value", [at("null", "nested", "value")]],
     ["nested.absent", [at("absent", "nested", "absent")]],
     ["nested.list[0,1]", [at("array", "nested", "list")]],
+    ["nested.list.0", [at("number", "nested", "list", "0")]],
+    ["nested.list.2", [at("absent", "nested", "list", "2")]],
+    ["nested.list.map", [at("absent", "nested", "list", "map")]],
+    ["nested.list.length", [at("number", "nested", "list", "length")]],
+    ["table.values.0.0", [at("object", "table", "values", "0", "0")]],
     ["table", [at("object", "table")]],
     ["table.values", [at("array", "table", "values")]],
     ["rows,items", [at("array", "rows"), at("array", "items")]],
@@ -245,6 +258,11 @@ describe("JSON Lines selection refusals", () => {
 describe("JSON Lines admission and selection", () => {
   it.each([
     { value: [1, "two", null, false, [3]] },
+    {
+      value: Object.assign([1, "two", null, false, [3]], {
+        page: { rows: [4] },
+      }),
+    },
     { value: { rows: [1, "two", null, false, [3]] } },
   ])(
     "emits primitive and array records verbatim, one per line: %j",

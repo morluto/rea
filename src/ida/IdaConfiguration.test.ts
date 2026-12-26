@@ -100,6 +100,44 @@ describe("IDA registration and MCP result boundaries", () => {
       error: { message: expect.stringContaining("64 KiB") },
     });
   });
+
+  it("accepts one leading UTF-8 signature and rejects any other", async () => {
+    const root = await createTestTempDirectory("rea-ida-config-");
+    const path = join(root, "mcp.json");
+    const signature = Buffer.from([0xef, 0xbb, 0xbf]);
+    const registration = (command: string) =>
+      Buffer.from(
+        JSON.stringify({ command, protocol: "native" }, null, 2).replaceAll(
+          "\n",
+          "\r\n",
+        ),
+      );
+    for (const [bytes, command] of [
+      [registration("python"), "python"],
+      [Buffer.concat([signature, registration("python")]), "python"],
+      [
+        Buffer.concat([signature, registration("E:/工具/idalib-mcp.exe")]),
+        "E:/工具/idalib-mcp.exe",
+      ],
+    ] as const) {
+      await writeFile(path, bytes);
+      expect(await read(path)).toMatchObject({ ok: true, value: { command } });
+    }
+    for (const bytes of [
+      Buffer.concat([signature, signature, registration("python")]),
+      Buffer.concat([
+        registration("python").subarray(0, 1),
+        signature,
+        registration("python").subarray(1),
+      ]),
+    ]) {
+      await writeFile(path, bytes);
+      expect(await read(path)).toMatchObject({
+        ok: false,
+        error: { message: expect.stringContaining("readable JSON") },
+      });
+    }
+  });
 });
 
 it("rejects registration growth beyond the byte limit after descriptor admission", async () => {

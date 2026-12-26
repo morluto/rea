@@ -21,6 +21,7 @@ import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExam
 import {
   artifactInspectionSources,
   createArtifactInspection,
+  readArtifactInspectionSources,
 } from "./artifactInspection.js";
 import {
   ArtifactInventoryValidationError,
@@ -125,6 +126,36 @@ it("rejects an inspection carrier whose Evidence subject disagrees with its nest
       cause: expect.any(ArtifactInventoryValidationError),
     });
   }
+});
+
+it("keeps carrier subject checks after reading a sealed inspection's sources", () => {
+  const carrier = immutableEvidence(
+    inspectionEvidence(
+      structuredClone(inspection),
+      changedEvidenceSubject(target, { sha256: "a".repeat(64) }),
+    ),
+  );
+  const sources = readArtifactInspectionSources(carrier);
+  expect(sources.ok).toBe(true);
+  if (!sources.ok) throw sources.error;
+  expect(sources.value[0]?.evidence_id).toBe(inventoryEvidence.evidence_id);
+  expect(() => parseArtifactInventoryEvidence(carrier)).toThrow(
+    "Artifact inspection Evidence subject does not match its root manifest",
+  );
+});
+
+it("revalidates a mutable inspection payload after its substeps change", () => {
+  const payload = structuredClone(inspection);
+  const carrier = {
+    ...inspectionEvidence(payload),
+    normalized_result: payload,
+  };
+  expect(readArtifactInspectionSources(carrier).ok).toBe(true);
+  payload.substeps.length = 0;
+  expect(readArtifactInspectionSources(carrier).ok).toBe(false);
+  expect(() => parseArtifactInspectionInventoryResult(payload, target)).toThrow(
+    z.ZodError,
+  );
 });
 
 it("rejects an inspection declaration whose root manifest disagrees with its nested inventory", () => {
@@ -411,5 +442,56 @@ it.each(
         mode === "single" ? page([0, 1]) : [first, second],
       ),
     ).toThrow(EvidenceIntegrityError);
+  },
+);
+
+it.each([{}, { reconstruction: null, abc: null, button: null }])(
+  "preserves the graph commitment of SWF scripts saved without timeline metadata %j",
+  (fields) => {
+    const inventory = artifactInventoryResultSchema.parse(
+      inventoryEvidence.normalized_result,
+    );
+    const occurrences = inventory.occurrences.map((row) => ({
+      ...row,
+      format_metadata: {
+        kind: "swf-script" as const,
+        tag_code: 12 as const,
+        normalized_tag_offset: 16,
+        normalized_payload_offset: 18,
+        init_sprite_id: null,
+        abc_flags: null,
+        abc_name: null,
+        ...fields,
+      },
+    }));
+    const digest = artifactGraphDigest({
+      nodes: inventory.nodes,
+      occurrences,
+      edges: inventory.edges,
+      contradictions: inventory.integrity_contradictions,
+    });
+    const carrier = createEvidence(
+      fileSubjectTarget(target),
+      inventoryEvidence.provider,
+      {
+        operation: "inventory_artifact",
+        parameters: {},
+        result: {
+          ...inventory,
+          occurrences,
+          manifest: {
+            ...inventory.manifest,
+            graph_sha256: digest,
+            manifest_id: artifactManifestId(
+              inventory.manifest.root_artifact_id,
+              digest,
+            ),
+          },
+        },
+      },
+    );
+    expect(
+      parseArtifactInventoryEvidence(carrier).inventory.occurrences,
+    ).toEqual(occurrences);
   },
 );

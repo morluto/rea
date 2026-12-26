@@ -15,5 +15,6 @@ export async function createOwnedMcpStdioTransport(options) {
     maxFrameBytes: 10 * 1024 * 1024,
     gracefulInputCloseMs: 2000,
     maxDiagnosticBytes: 64 * 1024,
+    diagnosticRetention: "tail",
   });
 }

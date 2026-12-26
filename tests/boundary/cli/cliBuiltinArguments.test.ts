@@ -173,3 +173,120 @@ describe("project-scoped Amp registration launcher", () => {
     }
   });
 });
+
+describe("command option values spelled like REA's own flags", () => {
+  const valueFlags = (command: string) =>
+    command === "capture"
+      ? new Set(["--argument", "--output", "-a"])
+      : undefined;
+  const parse = (arguments_: readonly string[]) =>
+    parseCliGlobalArguments(arguments_, valueFlags);
+
+  it("keeps the token after a value-taking option as that option's value", () => {
+    for (const value of [
+      "--version",
+      "--help",
+      "-h",
+      "--schema",
+      "--llms",
+      "--mcp",
+      "--json",
+      "--full-output",
+      "--no-retain",
+      "--update",
+    ]) {
+      const global = parse(["capture", "--argument", value, "--json"]);
+      expect(global.command, value).toEqual(["capture", "--argument", value]);
+      expect([...global.flags], value).toEqual(["--json"]);
+      expect([...global.optionValueIndices], value).toEqual([2]);
+    }
+    expect(parse(["capture", "-a", "--help"])).toMatchObject({
+      command: ["capture", "-a", "--help"],
+      flags: new Set(),
+    });
+  });
+
+  it("keeps option values out of timings, output controls and the end of globals", () => {
+    expect(parse(["capture", "--argument", "--timings"])).toMatchObject({
+      command: ["capture", "--argument", "--timings"],
+      timings: false,
+      timingIndices: [],
+    });
+    expect(parse(["capture", "--argument", "--", "--timings"])).toMatchObject({
+      command: ["capture", "--argument", "--"],
+      timings: true,
+    });
+    expect(
+      parse(["capture", "--argument", "--format", "--format", "json"]),
+    ).toMatchObject({
+      command: ["capture", "--argument", "--format"],
+      outputValues: [{ flag: "--format", index: 4 }],
+    });
+  });
+
+  it("still reads REA's flags after boolean options, without a value flag table, and for other commands", () => {
+    expect(parse(["capture", "--verbose", "--help"]).flags).toEqual(
+      new Set(["--help"]),
+    );
+    expect(parse(["capture", "--argument=--x", "--help"]).flags).toEqual(
+      new Set(["--help"]),
+    );
+    expect(parse(["other", "--argument", "--help"]).flags).toEqual(
+      new Set(["--help"]),
+    );
+    expect(
+      parseCliGlobalArguments(["capture", "--argument", "--help"]).flags,
+    ).toEqual(new Set(["--help"]));
+    expect(
+      parse(["--json", "capture", "--argument", "--version"]),
+    ).toMatchObject({
+      command: ["capture", "--argument", "--version"],
+      flags: new Set(["--json"]),
+    });
+  });
+});
+
+describe("one-shot command option values spelled like REA's own flags", () => {
+  it("passes them to the command instead of answering with REA's version or help", async () => {
+    const home = await createTestTempDirectory("rea-option-value-home-");
+    for (const value of ["--version", "--help", "-h", "--schema", "--json"]) {
+      const result = spawnSync(
+        process.execPath,
+        [
+          resolve("scripts/rea.mjs"),
+          "instrument-with-frida",
+          "attach",
+          "71",
+          "--script",
+          "send(1)",
+          "--argument",
+          value,
+          "--json",
+        ],
+        {
+          env: {
+            PATH: process.env.PATH ?? "",
+            HOME: home,
+            REA_LOG_LEVEL: "silent",
+          },
+          encoding: "utf8",
+          timeout: 60_000,
+        },
+      );
+      expect(result.error, value).toBeUndefined();
+      expect(result.status, value).toBe(1);
+      expect(JSON.parse(result.stdout), value).toMatchObject({
+        code: "invalid_request",
+        details: {
+          issues: [
+            {
+              path: ["argument"],
+              message:
+                "--argument is only valid in spawn mode; remove it when attaching to a process.",
+            },
+          ],
+        },
+      });
+    }
+  });
+});

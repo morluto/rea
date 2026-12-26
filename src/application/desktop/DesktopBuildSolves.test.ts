@@ -2,19 +2,19 @@ import * as buildEnvironment from "../../desktop/BuildComputerEnvironment.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { renderSmokeTask } from "../../domain/desktop/appExport.js";
 import { MEASURE_BUILD_TASK_CONTRACT } from "../../contracts/desktopBuildMeasureContract.js";
-import {
-  guestFileAnswerCeiling,
-  guestFileAnswerWorkingBytes,
-} from "../../desktop/AgentEnvComputer.js";
 import { OwnedStagedOutput } from "../../filesystem/OwnedStagedOutput.js";
 import { DesktopBuildOwnedWork } from "./DesktopBuildOwnedWork.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { mkdir, readFile, truncate, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import * as hostFiles from "../../desktop/HostFileRead.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
+import { RegularFileCapacityError } from "../../filesystem/readStableFileBytes.js";
+import { analysisErrorProjectionSchema } from "../../domain/analysisErrorProjectionSchema.js";
 import {
   SolveCancelledError,
   SolveCleanupError,
@@ -87,24 +87,34 @@ const request = (bundle: string, task: string) => ({
 });
 
 describe("measureBuildTask's record of a bundle", () => {
-  it("reports a host capacity refusal rather than claiming the task is missing", async () => {
+  it("keeps a verifier size beyond the safe integer range exact", async () => {
     const bundle = await bundleWith("large");
-    await truncate(
-      join(bundle, "tasks", "large.json"),
-      guestFileAnswerWorkingBytes(guestFileAnswerCeiling()) + 1,
-    );
+    const verifier = join(bundle, "artifacts", "large-check", "verify.py");
+    const size = 9_007_199_254_740_993n;
+    const reader: HostFileReader = async (path, maximum, signal, preserve) => {
+      if (path === verifier)
+        throw new RegularFileCapacityError(path, maximum, size);
+      return hostFiles.readHostFile(path, maximum, signal, preserve);
+    };
     const { calls, solver } = counting();
-    const result = await measureBuildTask(
+    const result = await measureTaskWithReader(
       request(bundle, "large"),
       solver,
       new AbortController().signal,
+      reader,
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("Expected capacity refusal");
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisResourceConstraintError",
-      resource: "capacity",
+    if (result.ok) throw new Error("Expected verifier capacity refusal");
+    const failure = projectAnalysisError(result.error);
+    expect(analysisErrorProjectionSchema.parse(failure)).toMatchObject({
+      details: {
+        reported_limits: { path: verifier },
+        refusal: { representation: "file", required_value: "9007199254740993" },
+      },
     });
+    expect(failure.remediation.action).toContain("9007199254740993 file bytes");
+    expect(
+      projectAnalysisError(result.error, "invocation").remediation.action,
+    ).toContain("Start the next REA invocation");
     expect(calls).toEqual([]);
   });
 
@@ -323,7 +333,7 @@ it.each([
   "retains the failed close of %s, including cancellation during finalization",
   async (suffix, occurrence, cancel) => {
     const bundle = await bundleWith("add-eggs");
-    const work = new DesktopBuildOwnedWork();
+    const work = closedAfterTest(new DesktopBuildOwnedWork());
     const controller = new AbortController();
     const reason = new Error("cancel during close");
     let reads = 0;
@@ -347,40 +357,36 @@ it.each([
       }
       return hostFiles.readHostFile(path, ...rest);
     };
-    try {
-      const result = await measureBuildTask(
-        request(bundle, "add-eggs"),
-        counting().solver,
-        controller.signal,
-        undefined,
-        work.resources,
-        reader,
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok) throw new Error("Expected cleanup failure");
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(result.error.cleanupResources).toContain(join(bundle, suffix));
-      if (cancel) {
-        expect(result.error._tag).toBe("AnalysisCancelledError");
-        expect(result.error.cause).toBe(reason);
-        expect(result.error.partialObservation).toMatchObject({
-          kind: "partial-task-measurement",
-          solves: [{}, {}, {}],
-        });
-      }
-      expect(await work.close()).toHaveLength(1);
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(await work.close()).toEqual([]);
-      expect(result.error.cleanupIncomplete).toBe(false);
-    } finally {
-      await work.close();
+    const result = await measureBuildTask(
+      request(bundle, "add-eggs"),
+      counting().solver,
+      controller.signal,
+      undefined,
+      work.resources,
+      reader,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Expected cleanup failure");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toContain(join(bundle, suffix));
+    if (cancel) {
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe(reason);
+      expect(result.error.partialObservation).toMatchObject({
+        kind: "partial-task-measurement",
+        solves: [{}, {}, {}],
+      });
     }
+    expect(await work.close()).toHaveLength(1);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(await work.close()).toEqual([]);
+    expect(result.error.cleanupIncomplete).toBe(false);
   },
 );
 
 it("keeps an input read failure primary when cancellation also arrives during close", async () => {
   const bundle = await bundleWith("add-eggs");
-  const work = new DesktopBuildOwnedWork();
+  const work = closedAfterTest(new DesktopBuildOwnedWork());
   const controller = new AbortController();
   const reader: HostFileReader = async (path, ...rest) => {
     if (!path.endsWith("tasks/add-eggs.json"))
@@ -395,24 +401,20 @@ it("keeps an input read failure primary when cancellation also arrives during cl
       }),
     );
   };
-  try {
-    const result = await measureBuildTask(
-      request(bundle, "add-eggs"),
-      counting().solver,
-      controller.signal,
-      undefined,
-      work.resources,
-      reader,
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("Expected failure");
-    expect(result.error._tag).toBe("ProviderAdapterError");
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(await work.close()).toEqual([]);
-    expect(result.error.cleanupIncomplete).toBe(false);
-  } finally {
-    await work.close();
-  }
+  const result = await measureBuildTask(
+    request(bundle, "add-eggs"),
+    counting().solver,
+    controller.signal,
+    undefined,
+    work.resources,
+    reader,
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) throw new Error("Expected failure");
+  expect(result.error._tag).toBe("ProviderAdapterError");
+  expect(result.error.cleanupIncomplete).toBe(true);
+  expect(await work.close()).toEqual([]);
+  expect(result.error.cleanupIncomplete).toBe(false);
 });
 
 it("retains a solve when cancellation arrives after the helper report", async () => {

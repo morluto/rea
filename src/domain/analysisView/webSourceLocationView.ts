@@ -225,28 +225,29 @@ const projectMatches = (
           source_location: context,
           items,
         };
-  result.coverage.examined = Number.MAX_SAFE_INTEGER;
-  result.coverage.next_offset = Number.MAX_SAFE_INTEGER;
-  let bytes = viewPageBytesWithDigest(result, maxBytes);
+  const bytes = viewPageBytesWithDigest(result, maxBytes);
   if (bytes > maxBytes) return tooLarge(maxBytes, shared.parent_evidence_id);
+  let remaining = maxBytes - bytes + jsonValueByteLength(result.coverage);
   for (
     let index = offset;
     index < matches.length && items.length < limit;
     index++
   ) {
     const item = metadata(matches[index]!, index);
+    const coverage = pageViewCoverage(offset, items.length + 1, matches.length);
+    const allowance = remaining - jsonValueByteLength(coverage);
     const added =
-      jsonValueByteLength(item as JsonValue, maxBytes - bytes) +
+      jsonValueByteLength(item as JsonValue, allowance) +
       (items.length === 0 ? 0 : 1);
-    if (bytes + added > maxBytes) {
+    if (added > allowance) {
       if (items.length === 0)
         return tooLarge(maxBytes, shared.parent_evidence_id);
       break;
     }
     items.push(item);
-    bytes += added;
+    remaining -= added;
+    result.coverage = coverage;
   }
-  result.coverage = pageViewCoverage(offset, items.length, matches.length);
   return ok(result);
 };
 export const projectWebSourceLocationView = createReportProjector(

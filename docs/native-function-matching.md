@@ -26,7 +26,10 @@ Unique exact names with observed symbol origin are paired first. Inventory rows
 or optional `list_names` Evidence identify dynamic/default names to exclude.
 Unknown or conflicting origin does not establish name correspondence; complete
 independent body bytes remain eligible. Exact names establish name correspondence,
-not unchanged code or original-source identity. Ghidra publishes its symbol facts;
+not unchanged code or original-source identity. Ghidra publishes its symbol facts.
+Its loaders name the entry point of an ELF, PE or Mach-O file `entry` and mark that
+symbol `imported`. When the file's own symbol and export tables hold no such name,
+the symbol also has `loader_role: "entry-point"` and does not pair functions.
 Hopper, IDA and older imported dossiers retain unknown origin when no such facts
 were observed. Display spelling alone, including `EntryPoint` or `FUN_` prefixes,
 does not establish whether a name was generated.
@@ -41,13 +44,32 @@ For unmatched candidates, optionally supply `left_observations` and
 give exact inclusive body ranges; `read_bytes` supplies memory bytes. An MCP
 `analyze_function` summary reply is not a dossier: pass its
 `parent_evidence_id` as a `retained-evidence` reference instead. Observations
-must belong to the side's exact target/provider/profile and document context.
+must match the target identity, provider, analysis profile and document context
+of the inventory on that side. Observations from a renamed or relocated copy
+can still match when the file digest and target selection agree.
 Adjacent, consistent overlapping and partially returned reads compose by their
 observed extent; conflicting intervals remain gaps. A byte match requires every
 body byte, equal total size, equal ordered range lengths, a unique SHA-256
 fingerprint and the same known architecture. Extents are never guessed from the
 next entry, and relocations are not normalized. A larger mapped read can serve
 several observed bodies; only needed ranges need to be captured.
+
+If a selected read returns `evidence_integrity_mismatch` with `details.reason`
+set to `requested_address_unverified` or `address_space_unverified`, use
+`details.side` and `details.evidence_id` to locate the observation. Compare
+`details.requested_address` and `details.reported_address` before choosing a
+replacement:
+
+- `requested_address_unverified` means the request cannot be parsed as a
+  coordinate. For example, a request for `30` does not establish that the
+  caller meant the reported `0x30`.
+- `address_space_unverified` can occur when the offsets agree but only one
+  address names a space, as with `CODE:0x30` and `0x30`.
+
+For these two reasons, verify the intended offset and address space, then
+select a consistent read or omit it if you can compare without the bytes.
+Two different offsets or two conflicting explicit spaces contradict the
+request. REA marks that failure with `retry_class: "never"`.
 
 For a matched function, its `evidence_links` include the selected byte reads
 that covered its body. Request the `function-matches` view with
@@ -143,22 +165,52 @@ rea list-procedures right.exe --provider ghidra \
 #                "right": {"kind": "retained-evidence", "evidence_id": "<right parent_evidence_id>"}}
 rea match-native-functions request.json \
   --source-bundle left-bundle.json --source-bundle right-bundle.json \
-  --evidence_output matching-bundle.json --json
+  --evidence_output matching-bundle.json --json > matching-reply.json
 ```
 
-Each summary's `normalized_result.parent_evidence_id` names the complete
-inventory in its bundle. Without `--detail summary`, `list-procedures --json`
-prints the complete Evidence, which the request can carry inline as `left` or
+Each JSON reply's `summary.normalized_result.parent_evidence_id` names the complete
+inventory in its bundle. The `list_procedures` inventory is an
+[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget):
+with `detail` omitted, `list-procedures --json` prints the complete Evidence
+when it fits the default 32,768-byte agent result budget. A larger inventory
+prints a retained summary with `delivery` metadata instead of the complete
+rows, so the default output is not always a matchable inventory.
+
+For a budgeted CLI result with `delivery.next`, use `delivery.evidence_id`
+as the `retained-evidence` reference and pass the bundle at
+`delivery.next.arguments.source.path` with `--source-bundle`. Follow
+`delivery.next` with `rea inspect-analysis-view` to page that record. If the
+summary also exceeds the budget, the CLI keeps the delivery facts and omits the
+summary. If the CLI could not save the bundle, rerun with
+`--detail summary --evidence_output FILE` for a portable bundle or with
+`--detail complete` to supply the complete Evidence inline as `left` or
 `right`.
+
+MCP applies the same budget when `detail` is omitted and the session can retain
+and page the result. Use `delivery.evidence_id` as a retained reference in that
+session, or request `detail: "complete"` for the full rows. When MCP withholds
+an over-budget summary, the complete inventory stays in the session and the
+error includes its paging request.
 
 `source_bundle` resolves exact references from authenticated local bundles.
 Default summary requires `evidence_output`, retaining full matching Evidence and
 its selected source closure, including transitive Evidence links across supplied
 bundles. Missing dependencies fail with an integrity error; unrelated records
 are omitted. Publication never overwrites. Set `detail: "complete"`
-in the JSON for all groups inline. Import the bundle into MCP for views, or
-extract its matching Evidence record to a JSON file for the existing CLI
-`inspect-analysis-view` `evidence-file` source. Input bundles are unchanged.
+in the JSON for all groups inline. Input bundles are unchanged.
+
+Import the bundle into MCP for views or read the matching record directly
+from the bundle on the CLI. The bundle also contains the source inventories,
+so select the matching record using the summary's parent ID. The summary's
+own Evidence ID identifies a different record.
+
+```sh
+jq '{source: {kind: "evidence-file", path: .evidence_bundle.path,
+              evidence_id: .summary.normalized_result.parent_evidence_id},
+     view: {kind: "function-matches", collection: "functions",
+            states: ["matched"], sides: ["left"], fields: ["name"]}}' matching-reply.json |
+  rea inspect-analysis-view - --json
+```
 
 Representation admission is bounded before cloning selected observations
 and expanding matching indexes and repeated per-function source links. Each

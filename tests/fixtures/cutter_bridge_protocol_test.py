@@ -531,7 +531,6 @@ class ProtocolProducerTest(unittest.TestCase):
                 stalled.append(peer)
                 _send(peer, {"kind": "rea-auth-v2", "nonce": nonce * 64})
                 self.assertEqual(_frame(peer)["session_id"], self.server.session_id)
-            # Both slots now hold peers that never prove the token.
             response, _nonce = self.exchange({
                 "kind": "status",
                 "session_id": self.server.session_id,
@@ -539,8 +538,6 @@ class ProtocolProducerTest(unittest.TestCase):
             self.assertTrue(response["ok"])
             self._assert_closed_by_bridge(stalled[0])
             self._wait_for_slot_count(1)
-            # The newer stalled peer kept its slot; refill the second one,
-            # and the next client evicts the oldest remaining stalled peer.
             refill = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
             stalled.append(refill)
             _send(refill, {"kind": "rea-auth-v2", "nonce": "f" * 64})
@@ -551,9 +548,6 @@ class ProtocolProducerTest(unittest.TestCase):
             })
             self.assertTrue(response["ok"])
             self._assert_closed_by_bridge(stalled[1])
-            # Only the refill peer is left once the status worker exits. A
-            # worker closes its socket before releasing it, so inspect the
-            # set only after it settles.
             self._wait_for_slot_count(1)
             with self.server._connections_lock:
                 self.assertEqual(list(self.server._unauthenticated), [
@@ -564,7 +558,6 @@ class ProtocolProducerTest(unittest.TestCase):
             for peer in stalled:
                 peer.close()
             bridge.MAX_CONNECTION_WORKERS = previous
-        # Evicted workers released their slots and accounting.
         self._wait_for_idle_workers()
         with self.server._connections_lock:
             self.assertEqual(self.server._connections, set())
@@ -622,9 +615,6 @@ class ProtocolProducerTest(unittest.TestCase):
         frames = {}
 
         def receive_frame(connection, *args, **kwargs):
-            # The victim's authenticated frame stays in processing after
-            # eviction, as a buffered frame being parsed would, and does not
-            # read the socket again until the gate opens.
             count = frames.get(connection, 0) + 1
             frames[connection] = count
             if count == 2 and len(frames) == 1:
@@ -638,8 +628,6 @@ class ProtocolProducerTest(unittest.TestCase):
             _send(victim, {"kind": "rea-auth-v2", "nonce": "d" * 64})
             self.assertEqual(_frame(victim)["session_id"], self.server.session_id)
             self.assertTrue(busy.wait(2))
-            # The victim's worker is still running, so this accept gets no
-            # slot: its hello is never answered.
             refused = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
             try:
                 try:
@@ -704,8 +692,6 @@ class ProtocolProducerTest(unittest.TestCase):
                     if len(self.server._evicted) == 1:
                         break
                 time.sleep(0.005)
-            # The accept thread is now waiting for the evicted slot; stopping
-            # must wake it and close the pending connection unserved.
             self.server.stop()
             self._assert_closed_by_bridge(pending)
         finally:
@@ -730,8 +716,6 @@ class ProtocolProducerTest(unittest.TestCase):
             server_nonce = _frame(connection)["nonce"]
             with self.server._connections_lock:
                 [victim] = list(self.server._unauthenticated)
-                # Evict without shutting the socket down, so the valid proof
-                # still arrives and reaches the authentication transition.
                 del self.server._unauthenticated[victim]
                 self.server._evicted.add(victim)
             request_bytes = json.dumps({
@@ -829,8 +813,6 @@ class ProtocolProducerTest(unittest.TestCase):
 
     def test_oversized_hello_is_rejected_before_any_command_is_read(self):
         with socket.create_connection(("127.0.0.1", self.server.port), timeout=2) as connection:
-            # One byte past the hello ceiling, with no terminating LF: the
-            # bridge must refuse on the bound itself, not wait for a frame end.
             connection.sendall(
                 b'{"kind":"rea-auth-v2","nonce":"' + b"a" * bridge.HELLO_FRAME_MAX_BYTES
             )

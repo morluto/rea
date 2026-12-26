@@ -18,7 +18,6 @@ func archiveView(includeNil: Bool) -> Data {
     return archiver.encodedData
 }
 
-// Foundation reads UID markers as opaque objects. Preserve XML markers for the oracle.
 final class PlistElement {
     let kind: String
     var text = ""
@@ -114,7 +113,6 @@ guard views.compactMap({ $0["identifier"] as? String }) == ["Root", "Kept", "Cha
     fatalError("Unexpected native identifiers")
 }
 
-// Check generic XML-marker serialization against Foundation's opaque UID interpretation.
 let rewrittenOriginal = try PropertyListSerialization.data(fromPropertyList: originalFields, format: .xml, options: 0)
 guard try canonicalFoundationXML(original) == canonicalFoundationXML(rewrittenOriginal) else {
     fatalError("Oracle changed the native archived property list")
@@ -129,11 +127,10 @@ changedTable[collectionUID] = changedCollection
 var mutantFields = originalFields
 mutantFields["$objects"] = changedTable
 let dangling = try PropertyListSerialization.data(fromPropertyList: mutantFields, format: .xml, options: 0)
-_ = try canonicalFoundationXML(dangling) // Plist syntax is valid; its reference is deliberately malformed.
+_ = try canonicalFoundationXML(dangling)
 let rereadMutant = readXML(dangling)
 guard try json(rereadMutant) == json(mutantFields) else { fatalError("Mutant serialization changed the table") }
 
-// Independent inverse comparison proves exactly one actual serialized UID slot changed.
 guard var restoredTable = rereadMutant["$objects"] as? [Any],
       var restoredCollection = restoredTable[collectionUID] as? [String: Any],
       var restoredReferences = restoredCollection["NS.objects"] as? [Any],
@@ -145,7 +142,6 @@ var restoredArchive = rereadMutant
 restoredArchive["$objects"] = restoredTable
 guard try json(restoredArchive) == json(originalFields) else { fatalError("More than one UID slot changed") }
 
-// A real optional top-level nil is not a synthetic nil element in an NSArray.
 let nilControl = archiveView(includeNil: true)
 var nilFields = readXML(nilControl)
 guard var nilTop = nilFields["$top"] as? [String: Any], uid(nilTop["OptionalNil"]) == 0 else {

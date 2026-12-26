@@ -11,7 +11,7 @@ import {
   statePath,
 } from "./appTaskDraft.fixture.js";
 import { evaluateTaskChecks, type TaskFileView } from "./appTaskChecks.js";
-import { jsonCounts } from "./appTaskDraftJson.js";
+import { isLikeDefault, jsonCounts } from "./appTaskDraftJson.js";
 import { pairRecordsById } from "./jsonRecordPairing.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 
@@ -64,6 +64,32 @@ it("guards the count of a top-level JSON array when a member is edited", () => {
     equals: 2,
   });
   expect(passing(after, file.guards).every(Boolean)).toBe(true);
+});
+
+describe("defaults for an added JSON record", () => {
+  const added = new Set(["/entries/0"]);
+  const agrees = (...peers: JsonValue[]) =>
+    isLikeDefault(
+      {
+        baseline: { entries: [{ kind: "note", done: true }] },
+        final: { entries: [{ kind: "note", done: false }, ...peers] },
+      },
+      added,
+      "/entries/0/done",
+      false,
+    );
+  it("requires an actual sibling of the same kind", () => {
+    expect(agrees()).toBe(false);
+    expect(agrees({ kind: "folder", done: false })).toBe(false);
+    expect(
+      agrees({ kind: "folder", done: true }, { kind: "note", done: false }),
+    ).toBe(true);
+  });
+  it("keeps a distinguishing value when a later sibling disagrees or lacks the field", () => {
+    const first = { kind: "note", done: false };
+    expect(agrees(first, { kind: "note", done: true })).toBe(false);
+    expect(agrees(first, { kind: "note" })).toBe(false);
+  });
 });
 
 describe("draftTaskFiles for a root JSON array of records", () => {
@@ -844,5 +870,22 @@ describe("jsonCounts over many edited records", () => {
     expect(
       pairRecordsById(records("Ada Lane"), records("Ada")),
     ).toBeUndefined();
+  });
+});
+
+it("counts a large named array and preserves an unchanged sibling guard", () => {
+  const items = Array.from({ length: 100000 }, (_, i) => i);
+  const stable = [1, 2];
+  const result = jsonCounts(
+    "data.json",
+    { added: ["/items/100000"], removed: [], changed: ["/stable/1"] },
+    {
+      baseline: { items, stable },
+      final: { items: [...items, 100000], stable: [1, 3] },
+    },
+  );
+  expect(result).toMatchObject({
+    checks: [{ pointer: "/items", equals: 100001 }],
+    guards: [{ pointer: "/stable", equals: 2 }],
   });
 });

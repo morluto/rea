@@ -41,7 +41,11 @@ import {
   diffNamedMembers,
   type DesktopStateDifference,
 } from "./stateChanges.js";
-import { pairMembers, pairedAtSeed } from "./memberPairing.js";
+import {
+  pairMembers,
+  pairedAtSeed,
+  withSeedPairingCache,
+} from "./memberPairing.js";
 import { isXmlElement, locatePointer, resolvePointer } from "./viewPointer.js";
 import {
   ARCHIVE,
@@ -461,7 +465,7 @@ const attributeTexts = (
   change: DesktopStateDifference,
 ) => {
   const { file, ends, tree, limit } = collected.context;
-  const covered: { element: string; key: string }[] = [];
+  const covered = new Map<string, readonly string[]>();
   for (const { owner, key } of textAttributes(
     change,
     ends,
@@ -481,18 +485,15 @@ const attributeTexts = (
             key,
           )
         : undefined;
-    if (
-      found !== undefined &&
-      !covered.some(({ element }) => element === found.element)
-    ) {
-      covered.push({ element: found.element, key });
+    if (found !== undefined && !covered.has(found.element)) {
+      covered.set(found.element, [key]);
       take(collected, "elements", [found.check]);
     }
   }
   return readsText(covered);
 };
 
-export const namedDraft = (
+const namedDraftWithin = (
   file: string,
   ends: AddedContext["ends"],
   tree: CheckTree,
@@ -617,6 +618,14 @@ export const namedDraft = (
     }),
   };
 };
+
+export const namedDraft = (
+  file: string,
+  ends: AddedContext["ends"],
+  tree: CheckTree,
+  options: NamedOptions,
+): NamedDraft =>
+  withSeedPairingCache(() => namedDraftWithin(file, ends, tree, options));
 
 const factsOf = (
   checks: Collected,

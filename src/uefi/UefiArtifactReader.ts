@@ -18,7 +18,11 @@ import {
   unsupportedVolumeBodyReason,
   type FirmwareVolumeHeader,
 } from "./FirmwareVolume.js";
-import { hexOffset as hex, imageRegion } from "./UefiBytes.js";
+import {
+  hexOffset as hex,
+  imageRegion,
+  nonErasedRangesOutside,
+} from "./UefiBytes.js";
 import {
   ArtifactReaderFailure,
   sameArtifactEntry,
@@ -184,6 +188,22 @@ export class UefiArtifactReader implements ArtifactReader {
         break;
       }
     }
+    checkpoint();
+    const covered = [
+      ...scan.volumes.map(
+        ({ header }) => [header.absoluteBase, header.declaredLength] as const,
+      ),
+      ...scan.rejected.flatMap(({ absoluteBase, truncation }) =>
+        truncation === undefined
+          ? []
+          : [[absoluteBase, truncation.observedLength] as const],
+      ),
+    ];
+    for (const { start, end } of nonErasedRangesOutside(image, covered))
+      omit(
+        `unknown-region-${hex(start)}`,
+        `Unparsed region outside every located firmware volume at ${hex(start)}: ${end - start} bytes.`,
+      );
     options?.onCoverage?.({
       status: limitations.size === 0 ? "complete" : "unknown",
       limitations: [...limitations],

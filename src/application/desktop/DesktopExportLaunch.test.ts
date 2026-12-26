@@ -24,6 +24,53 @@ const file = (physical: string, role: StatePath["role"]): StatePath =>
   ({ path: physical, role }) as StatePath;
 
 describe("planLaunch captured paths", () => {
+  it.each(["--file=", "document:"])(
+    "keeps a seed in %s when replay rewrites the env prefix",
+    (prefix) => {
+      const selected = `${HOME}/selected`;
+      const capture = {
+        host: { home: HOME },
+        application: {
+          argv: [
+            "env",
+            "--chdir=../selected",
+            "--",
+            "editor",
+            prefix,
+            "--read-only",
+          ],
+          working_directory: `${HOME}/ambient`,
+          application_working_directory: selected,
+          desktop_entry: {
+            exec: `env --chdir=../selected -- editor ${prefix}%u`,
+          },
+          state_directories: [],
+        },
+        state: { state_directories: [] },
+      } as unknown as DesktopApplicationCapture;
+      const files = new Map([
+        [
+          "selected/Project notes.txt",
+          file(`${selected}/Project notes.txt`, "document"),
+        ],
+      ]);
+      const seeds = new Map([
+        [
+          "selected/Project notes.txt",
+          { sha256: "a".repeat(64), format: "text" },
+        ],
+      ]);
+      const launch = launchWithReplay(capture, true, seeds, files);
+      expect(launch.opens).toEqual({
+        kind: "seed",
+        document: "selected/Project notes.txt",
+      });
+      expect(launch.command[2]).toContain(
+        `'editor' '--no-sandbox' '${prefix}'"$HOME"/'selected/Project notes.txt''' '--read-only'`,
+      );
+    },
+  );
+
   it("uses the env-selected directory to identify and replay a relative document", () => {
     const first = `${HOME}/ambient`;
     const selected = `${HOME}/selected`;

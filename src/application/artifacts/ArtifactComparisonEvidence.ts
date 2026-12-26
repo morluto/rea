@@ -4,8 +4,15 @@ import {
 } from "../EvidenceInputResolver.js";
 import type { z } from "zod";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import type { EvidenceFileReadOptions } from "../analysisView/evidenceFileSource.js";
+import {
+  AnalysisInputError,
+  cancelledBy,
+  isAborted,
+} from "../../domain/analysisErrorCore.js";
+import {
+  shareEvidenceFileSource,
+  type EvidenceFileReadOptions,
+} from "../analysisView/evidenceFileSource.js";
 import {
   artifactComparisonInputSchema,
   type artifactPathSourceSchema,
@@ -58,13 +65,23 @@ export const resolveArtifactComparisonSources = async (
   evidenceById: EvidenceLookup | undefined,
   options: ArtifactComparisonSourceOptions = {},
 ): Promise<Result<ArtifactComparisonSources, AnalysisError>> => {
+  const { signal } = options;
   const request = parseAnalysisInput(
     OPERATION,
     input,
     artifactComparisonInputSchema,
-    options.signal,
+    signal,
   );
   if (!request.ok) return request;
+  const { left: leftSource, right: rightSource } = request.value;
+  const readFileSource =
+    "kind" in leftSource &&
+    leftSource.kind === "evidence-file" &&
+    "kind" in rightSource &&
+    rightSource.kind === "evidence-file" &&
+    leftSource.path === rightSource.path
+      ? shareEvidenceFileSource(leftSource.path)
+      : undefined;
   const resolveSide = async (
     side: "left" | "right",
   ): Promise<
@@ -86,7 +103,7 @@ export const resolveArtifactComparisonSources = async (
             },
           ]),
         );
-      const inventoried = await options.inventoryPath(source, options.signal);
+      const inventoried = await options.inventoryPath(source, signal);
       return inventoried.ok
         ? ok({
             evidence: inventoried.value,
@@ -100,6 +117,7 @@ export const resolveArtifactComparisonSources = async (
     let linkedSources: readonly Evidence[] = [];
     const resolved = await resolveEvidenceSource(source, side, evidenceById, {
       ...options,
+      ...(readFileSource === undefined ? {} : { readFileSource }),
       operation: OPERATION,
       resolveEvidence: async (candidate, related) => {
         const owner = await resolveArtifactInventoryEvidence(
@@ -124,10 +142,23 @@ export const resolveArtifactComparisonSources = async (
   };
   const left = await resolveSide("left");
   if (!left.ok) return left;
+  if (isAborted(signal))
+    return err(
+      cancelledBy(OPERATION, signal).retainArgumentObservation(
+        "left",
+        left.value.evidence,
+      ),
+    );
   const right = await resolveSide("right");
   if (!right.ok)
     return err(
       right.error.retainArgumentObservation("left", left.value.evidence),
+    );
+  if (isAborted(signal))
+    return err(
+      cancelledBy(OPERATION, signal)
+        .retainArgumentObservation("left", left.value.evidence)
+        .retainArgumentObservation("right", right.value.evidence),
     );
   return ok({
     left: left.value.evidence,

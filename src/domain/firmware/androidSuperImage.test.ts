@@ -9,7 +9,10 @@ import {
   DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS,
   type AndroidSuperImageReaderLimits,
 } from "../artifactReaderLimits.js";
-import { readAndroidSuperImage } from "./androidSuperImage.js";
+import {
+  hasAndroidSuperGeometry,
+  readAndroidSuperImage,
+} from "./androidSuperImage.js";
 
 const read = (bytes: Buffer, limits?: AndroidSuperImageReaderLimits) =>
   readAndroidSuperImage(
@@ -428,6 +431,18 @@ describe("Android super image metadata", () => {
     });
   });
 
+  it("recognizes a raw geometry cut after its magic so the reader reports truncated", async () => {
+    const bytes = Buffer.alloc(4096 + 4);
+    bytes.writeUInt32LE(0x616c4467, 4096);
+    expect(hasAndroidSuperGeometry(bytes)).toBe(true);
+    expect(await read(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "truncated", field: "geometry", offset: 4096 },
+      },
+    });
+  });
+
   it("reports a truncated metadata-only template as a typed failure", async () => {
     expect(
       await read(androidSuperFixture("template").subarray(0, 4400)),
@@ -671,13 +686,42 @@ describe("Android super image metadata", () => {
     });
   });
 
-  it("keeps a geometry-block byte outside the checksummed struct", async () => {
+  it("counts nonzero bytes separately in the reserved area and geometry padding", async () => {
     const bytes = androidSuperFixture("raw");
-    const padding = 4096 + 52;
-    bytes[padding] = bytes[padding]! ^ 1;
+    bytes[4095] = 1;
+    bytes[4096 + 52] = 2;
+    bytes[8191] = 3;
     expect(await read(bytes)).toMatchObject({
       ok: true,
-      value: { metadata: { geometry_offset: 4096 } },
+      value: {
+        coverage: "unknown",
+        metadata: { geometry_offset: 4096 },
+        limitations: [
+          "1 nonzero byte(s) in the Android super reserved area, the first at offset 4095, were not interpreted.",
+          "2 nonzero byte(s) in the Android super geometry padding, the first at offset 4148, were not interpreted.",
+        ],
+      },
+    });
+  });
+
+  it("checks backup geometry padding only when the backup is selected", async () => {
+    const bytes = androidSuperFixture("raw");
+    bytes[8192 + 52] = 1;
+    expect(await read(bytes)).toMatchObject({
+      ok: true,
+      value: { coverage: "complete", limitations: [] },
+    });
+
+    bytes.fill(0, 4096, 4100);
+    expect(await read(bytes)).toMatchObject({
+      ok: true,
+      value: {
+        coverage: "unknown",
+        metadata: { geometry_offset: 8192 },
+        limitations: expect.arrayContaining([
+          "1 nonzero byte(s) in the Android super geometry padding, the first at offset 8244, were not interpreted.",
+        ]),
+      },
     });
   });
 
@@ -713,6 +757,28 @@ describe("Android super image metadata", () => {
       outcome: {
         ok: true,
         value: { partitions: [{ name: "A".repeat(36) }, { name: "vendor_a" }] },
+      },
+    },
+    {
+      name: "the -cow suffix of a Virtual A/B snapshot",
+      write: (bytes: Buffer, at: number) => {
+        bytes.fill(0, at, at + 36);
+        bytes.write("system_b-cow", at, "ascii");
+      },
+      outcome: {
+        ok: true,
+        value: { partitions: [{ name: "system_b-cow" }, { name: "vendor_a" }] },
+      },
+    },
+    {
+      name: "a path separator",
+      write: (bytes: Buffer, at: number) => {
+        bytes.fill(0, at, at + 36);
+        bytes.write("system/a", at, "ascii");
+      },
+      outcome: {
+        ok: false,
+        error: { failure: { kind: "malformed", field: "name", offset: 4352 } },
       },
     },
     {

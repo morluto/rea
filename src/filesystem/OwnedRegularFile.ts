@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import type { FileHandle } from "node:fs/promises";
 
 import { OwnedFileHandle } from "./OwnedFileHandle.js";
@@ -199,7 +200,7 @@ export const withOwnedFileHandle = async <Value>(
             cause: operationFailure.operationCause,
           };
     const completionCancellation =
-      outcome.kind === "completed" && options.signal?.aborted === true
+      outcome.kind === "completed" && isAborted(options.signal)
         ? { reason: options.signal.reason }
         : undefined;
     const retention = retainOwner(options.retainFailedClose, owner);
@@ -215,7 +216,7 @@ export const withOwnedFileHandle = async <Value>(
     });
   }
   if (outcome.kind === "failed") throw outcome.cause;
-  if (options.signal?.aborted === true)
+  if (isAborted(options.signal))
     throw new RegularFileCancelled(path, owner, {
       outcome,
       reason: options.signal.reason,

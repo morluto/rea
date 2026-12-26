@@ -1,14 +1,19 @@
-import { createHash } from "node:crypto";
+import { createHash, hash, type Hash } from "node:crypto";
 import { JsonKeyEncoder } from "./jsonSerialization.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
 export const createCanonicalKeyEncoder = (): JsonKeyEncoder =>
-  new JsonKeyEncoder();
+  new JsonKeyEncoder(":");
+
+let sharedKeyEncoder: JsonKeyEncoder | undefined;
+
+const canonicalKeyEncoder = (): JsonKeyEncoder =>
+  (sharedKeyEncoder ??= createCanonicalKeyEncoder());
 
 export const digestCanonicalValue = (
   value: unknown,
   context = "Comparison",
-  keys?: JsonKeyEncoder,
+  keys: JsonKeyEncoder = canonicalKeyEncoder(),
 ): string => {
   if (value === null || typeof value !== "object") {
     const encoded = canonicalScalarText(value);
@@ -16,17 +21,17 @@ export const digestCanonicalValue = (
       throw new TypeError(`${context} could not canonicalize data`);
     return sha256Hex(encoded);
   }
-  const hash = createHash("sha256");
+  let streamingHash: Hash | undefined;
   let buffered = "";
   const flush = (): void => {
     if (buffered.length === 0) return;
-    hash.update(buffered);
+    (streamingHash ??= createHash("sha256")).update(buffered);
     buffered = "";
   };
   const emit = (part: string): void => {
     if (part.length >= 8192) {
       flush();
-      hash.update(part);
+      (streamingHash ??= createHash("sha256")).update(part);
       return;
     }
     buffered += part;
@@ -34,8 +39,9 @@ export const digestCanonicalValue = (
   };
   const encoded = emitCanonical(value, emit, new Set(), keys);
   if (!encoded) throw new TypeError(`${context} could not canonicalize data`);
+  if (streamingHash === undefined) return hash("sha256", buffered, "hex");
   flush();
-  return hash.digest("hex");
+  return streamingHash.digest("hex");
 };
 
 export const prefixedCanonicalId = (prefix: string, facts: unknown): string =>
@@ -49,6 +55,7 @@ export const serializeCanonicalValue = (value: unknown): string | undefined => {
       text += part;
     },
     new Set(),
+    canonicalKeyEncoder(),
   );
   return encoded ? text : undefined;
 };
@@ -115,7 +122,7 @@ const emitCanonical = (
     if (Array.isArray(value)) {
       emit("[");
       const length = value.length;
-      let keys = rowKeys;
+      let keys = rowKeys === sharedKeyEncoder ? undefined : rowKeys;
       for (let index = 0; index < length; index += 1) {
         if (index > 0) emit(",");
         if (!(index in value)) continue;
@@ -140,25 +147,26 @@ const emitCanonical = (
       let first = true;
       const record = value as Readonly<Record<string, unknown>>;
       const keys = Object.keys(record);
+      const keysIncludeSeparator = rowKeys?.suffix === ":";
       if (keys.length === 2) {
         if (keys[0]! > keys[1]!) {
           const firstKey = keys[0]!;
           keys[0] = keys[1]!;
           keys[1] = firstKey;
         }
-      } else if (keys.length > 2) {
-        // Match canonicalize/RFC 8785, including supplementary-plane keys.
-        keys.sort();
       }
-      for (let index = 0; index < keys.length; index += 1) {
-        const key = keys[index]!;
+      const ordered =
+        keys.length > 2 ? (rowKeys?.order(keys) ?? keys.sort()) : keys;
+      for (let index = 0; index < ordered.length; index += 1) {
+        const key = ordered[index]!;
         if (record[key] === undefined || typeof record[key] === "symbol")
           continue;
         const item: unknown = record[key];
         if (!first) emit(",");
         first = false;
-        emit(rowKeys?.encode(key) ?? JSON.stringify(key));
-        emit(":");
+        const encoded = rowKeys?.encode(key);
+        emit(encoded ?? JSON.stringify(key));
+        if (encoded === undefined || !keysIncludeSeparator) emit(":");
         if (!emitCanonical(item, emit, ancestors, rowKeys)) emit("undefined");
       }
       emit("}");

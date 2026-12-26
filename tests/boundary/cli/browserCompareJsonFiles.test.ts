@@ -207,8 +207,9 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
   const damagedBytes = noisePng(1, 1);
   damagedBytes[29] = (damagedBytes[29] ?? 0) ^ 1;
   const damaged = JSON.stringify(createWebScreenshotArtifact(damagedBytes));
+  const valid = JSON.stringify(createWebScreenshotArtifact(noisePng(1, 1)));
   const damagedPng = await cli.run({
-    arguments: ["compare-web-screenshots", damaged, damaged, "--json"],
+    arguments: ["compare-web-screenshots", valid, damaged, "--json"],
     environment: process.env,
   });
   expect(damagedPng.exitCode, damagedPng.stderr).toBe(1);
@@ -218,7 +219,11 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
     details: {
       operation: "compare_web_screenshots",
       issues: [
-        { path: [], reason: "invalid_format", message: expect.any(String) },
+        {
+          path: ["afterJson", "data_base64"],
+          reason: "invalid_format",
+          message: expect.any(String),
+        },
       ],
     },
   });
@@ -238,12 +243,7 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
     ),
   );
   const malformedDeflatePng = await cli.run({
-    arguments: [
-      "compare-web-screenshots",
-      malformedDeflate,
-      malformedDeflate,
-      "--json",
-    ],
+    arguments: ["compare-web-screenshots", malformedDeflate, valid, "--json"],
     environment: process.env,
   });
   expect(malformedDeflatePng.exitCode, malformedDeflatePng.stderr).toBe(1);
@@ -252,7 +252,13 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
     code: "invalid_request",
     details: {
       operation: "compare_web_screenshots",
-      issues: [{ path: [], reason: "invalid_format" }],
+      issues: [
+        {
+          path: ["beforeJson", "data_base64"],
+          reason: "invalid_format",
+          message: "Invalid PNG image data",
+        },
+      ],
     },
   });
 

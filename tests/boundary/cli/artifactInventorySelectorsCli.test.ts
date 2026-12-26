@@ -144,10 +144,16 @@ cliTest("selects inventory occurrences by path glob", async ({ cli }) => {
   expect(
     paths(await view({ fields, path_globs: ["lib/**/lib?ee?.so"] })),
   ).toEqual(["lib/x86_64/deep/libdeep.so"]);
-  expect(paths(await view({ fields, path_globs: ["assets/**"] }))).toEqual([
-    "assets/a/b.txt",
-    "assets/c.txt",
-  ]);
+  const assets = { fields, path_globs: ["assets/**"], limit: 1 };
+  const first = await view(assets);
+  expect(paths(first)).toEqual(["assets/a/b.txt"]);
+  expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  const continuation = await view({
+    ...assets,
+    offset: first.coverage.next_offset,
+  });
+  expect(paths(continuation)).toEqual(["assets/c.txt"]);
+  expect(continuation.coverage).toMatchObject({ total: 2, next_offset: null });
   expect(
     paths(
       await view({

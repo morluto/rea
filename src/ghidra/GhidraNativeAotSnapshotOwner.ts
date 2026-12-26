@@ -268,7 +268,7 @@ export class GhidraNativeAotSnapshotOwner {
     try {
       if (this.input.readSnapshot === undefined)
         return err(
-          new GhidraSessionError(
+          GhidraSessionError.create(
             "protocol",
             "The Ghidra client does not expose its immutable target snapshot for NativeAOT metadata inspection.",
           ),
@@ -282,7 +282,7 @@ export class GhidraNativeAotSnapshotOwner {
       const partialObservation = this.#observation();
       if (signal.aborted)
         return err(
-          new GhidraSessionError(
+          GhidraSessionError.create(
             "cancelled",
             "NativeAOT snapshot derivation stopped",
             {},
@@ -297,14 +297,11 @@ export class GhidraNativeAotSnapshotOwner {
         );
       const parsed =
         snapshot.value.kind === "over-capacity"
-          ? {
-              summary: nativeAotSnapshotOverCapacity(
-                this.input.targetSha256,
-                snapshot.value.sourceBytesAtLeast,
-                NATIVE_AOT_MAX_REPORT_BYTES,
-              ),
-              readTypeDetail: () => undefined,
-            }
+          ? nativeAotSnapshotOverCapacity(
+              this.input.targetSha256,
+              snapshot.value.sourceBytesAtLeast,
+              NATIVE_AOT_MAX_REPORT_BYTES,
+            )
           : parseNativeAotPe(
               snapshot.value.bytes,
               this.input.targetSha256,
@@ -315,7 +312,7 @@ export class GhidraNativeAotSnapshotOwner {
     } catch (cause: unknown) {
       const partialObservation = this.#observation();
       return err(
-        new GhidraSessionError(
+        GhidraSessionError.create(
           "protocol",
           "NativeAOT metadata could not be derived from the captured target snapshot.",
           {},

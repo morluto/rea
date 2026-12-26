@@ -10,7 +10,8 @@ import {
   TAGGED_ROWS,
 } from "../../../tests/fixtures/environmentStateDerivedValues.js";
 import { environmentStateViewOf } from "../../../tests/fixtures/environmentStateWrites.js";
-import type { StateEntity } from "./environmentStateRules.js";
+import { ITEM_REFERENCES_ROWS } from "../../../tests/fixtures/environmentStateItemWrites.js";
+import { isObject, type StateEntity } from "./environmentStateRules.js";
 import { ClockSpellings } from "./environmentStateViewSpellings.js";
 import { alikeRules, type FieldRule } from "./environmentStateWriteRules.js";
 import {
@@ -79,6 +80,46 @@ describe("objects that repeat the entity a member names", () => {
     });
   });
 
+  const pairs = [
+    ["标签", "作者"],
+    ["卷१", "卷२"],
+    ["क", "का"],
+    ["📚", "📖"],
+    ["€", "¥"],
+  ] as const;
+  it.each(pairs)(
+    "distinguishes %s from %s when choosing a reference",
+    (field, other) => {
+      const named = () => [held("/api/shelves", "2", SHELF)];
+      const member = `${field}_id`;
+      const foreign = `${other}_id`;
+      expect(
+        referenceRule(field, SHELF, { [member]: 2, [foreign]: 2 }, named),
+      ).toMatchObject({ member });
+    },
+  );
+
+  it.each(pairs)("matches %s lists independently of %s", (field, other) => {
+    const named = () => [held("/api/shelves", "2", SHELF)];
+    const list = `${field}Ids`;
+    const unrelated = `${other}Ids`;
+    expect(
+      referenceRule(field, [SHELF], { [unrelated]: [2] }, named),
+    ).toBeUndefined();
+    expect(
+      referenceRule(field, [SHELF], { [list]: [2], [unrelated]: [2] }, named),
+    ).toMatchObject({ member: list, many: true });
+    expect(
+      referenceRule(
+        field,
+        [SHELF],
+        { [list]: [2], [`${field}_ids`]: [2] },
+        named,
+      ),
+    ).toBeUndefined();
+    expect(referenceRule(field, [], { [list]: [] }, named)).toBeUndefined();
+  });
+
   it("names the member whose entity the object repeats, the one named like the field when several do", () => {
     const named = (id: string) =>
       id === "2"
@@ -91,6 +132,9 @@ describe("objects that repeat the entity a member names", () => {
       id === "2" ? [held("/api/shelves", "2", SHELF)] : [];
     expect(
       referenceRule("shelf", SHELF, { shelf_id: 2, room_id: 2 }, shelves),
+    ).toMatchObject({ member: "shelf_id", type: "/api/shelves" });
+    expect(
+      referenceRule("shelf", SHELF, { shelf_id: 2, shelfIDs: 2 }, shelves),
     ).toMatchObject({ member: "shelf_id", type: "/api/shelves" });
     expect(
       referenceRule("shelf", { id: 2 }, { shelf_id: 2 }, shelves),
@@ -112,6 +156,51 @@ describe("objects that repeat the entity a member names", () => {
         { shelf_id: 2 },
         shelves,
       ),
+    ).toBeUndefined();
+  });
+
+  it.each(["tagIDs", "TAG_IDS"])(
+    "serves creates with tags named by %s",
+    (member) => {
+      const rows = ITEM_REFERENCES_ROWS.map((row): TimedCaptureRow => {
+        const [method, path, body, status, request] = row;
+        if (!isObject(request)) return row;
+        const { tagIds, ...rest } = request;
+        if (!Array.isArray(tagIds)) return row;
+        return [method, path, body!, status!, { ...rest, [member]: tagIds }];
+      });
+      const view = environmentStateViewOf(timedCaptureEvidence(rows));
+      expect(
+        view.writes.find((plan) => plan.tool === "post_items"),
+      ).toMatchObject({
+        served: true,
+        rules: expect.arrayContaining([
+          expect.objectContaining({
+            field: "tags",
+            rule: "reference",
+            member,
+            many: true,
+          }),
+        ]),
+      });
+    },
+  );
+
+  it("keeps a list reference when the response uses the request key", () => {
+    const tag = { id: "1", name: "Tools" };
+    expect(
+      referenceRule("tagIDs", [tag], { tagIDs: ["1"] }, () => [
+        held("/api/tags", "1", tag),
+      ]),
+    ).toMatchObject({ member: "tagIDs", many: true });
+  });
+
+  it("does not choose between two spellings of the tag id list", () => {
+    const tag = { id: "1", name: "Tools" };
+    expect(
+      referenceRule("tags", [tag], { tagIds: ["1"], tagIDs: ["1"] }, () => [
+        held("/api/tags", "1", tag),
+      ]),
     ).toBeUndefined();
   });
 
@@ -162,6 +251,19 @@ describe("objects that repeat the entity a member names", () => {
     expect(
       referenceRule("tags", [{}], { tagIds: ["1"] }, named),
     ).toBeUndefined();
+  });
+
+  it("keeps list references ambiguous across collections of the same type", () => {
+    const tag = { id: "2", name: "Winter" };
+    const primary = held("/api/tags", "2", tag);
+    const other = {
+      ...held("/api/tags", "2", { ...tag, name: "Summer" }),
+      collection: "/api/archive/tags",
+    };
+    const infer = (entities: readonly StateEntity[]) =>
+      referenceRule("tags", [tag], { tagIds: ["2"] }, () => entities);
+    expect(infer([primary, other])).toBeUndefined();
+    expect(infer([primary])).toMatchObject({ many: true, type: "/api/tags" });
   });
 
   it("refuses a call naming an entity the environment does not hold, or holds in several collections", () => {
@@ -251,4 +353,34 @@ describe("scalar reference candidates", () => {
       ]),
     ).toBeUndefined();
   });
+});
+
+it("rejects mixed targets near the start of a large list and ambiguous matches", () => {
+  const values = Array.from({ length: 20000 }, (_, i) => ({ id: i + 1 }));
+  const body = { tag_ids: values.map((item) => item.id) };
+  const visited: string[] = [];
+  expect(
+    referenceRule("tags", values, body, (id) => {
+      visited.push(id);
+      return [held(id === "1" ? "alpha" : "beta", id, { id: Number(id) })];
+    }),
+  ).toBeUndefined();
+  expect(visited).toEqual(["1", "2"]);
+  const one = [{ id: 1 }];
+  const sent = { tag_ids: [1] };
+  expect(
+    referenceRule("tags", one, sent, (id) => [
+      held("a", id, { id: 1 }),
+      held("b", id, { id: 1 }),
+    ]),
+  ).toBeUndefined();
+  expect(
+    referenceRule("tags", one, sent, (id) => [
+      held("a", id, { id: 1 }),
+      held("a", id, { id: 2 }),
+    ]),
+  ).toBeUndefined();
+  expect(
+    referenceRule("tags", one, sent, (id) => [held("a", id, { id: 1 })]),
+  ).toMatchObject({ member: "tag_ids", type: "a", many: true });
 });

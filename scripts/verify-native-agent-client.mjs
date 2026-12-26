@@ -1,3 +1,4 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -84,6 +85,7 @@ await withVerifierCleanup(async () => {
     ]);
     await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH ?? "",
       HOME: account,
       USERPROFILE: account,

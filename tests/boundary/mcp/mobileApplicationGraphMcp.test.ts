@@ -55,6 +55,7 @@ const writeApk = async (directory: string): Promise<string> => {
       Uint8Array.from([0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x35, 0]),
     ),
   );
+  await writer.add("lib/x86_64/libfixture.so", new TextReader("fixture"));
   await writeFile(path, await writer.close());
   return path;
 };
@@ -218,6 +219,13 @@ it("advertises and executes Android and Apple inventory projections", async () =
   expect(android.structuredContent).toMatchObject({
     operation: "project_android_application_graph",
     provider: { id: "rea-android-application" },
+    normalized_result: {
+      components: {
+        native_libraries: [
+          { path: "lib/x86_64/libfixture.so", abi_directory: "x86_64" },
+        ],
+      },
+    },
   });
   const androidEvidence = parseEvidence(android.structuredContent);
   const retainedAndroid = await client.callTool({

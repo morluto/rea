@@ -4,7 +4,6 @@ runs:
   using: composite
   steps:
     - uses: ./.github/actions/ubuntu-archive
-    # Install and select only the POSIX variant used by the Windows add-on.
     - uses: ./.github/actions/host-apt-packages
       with:
         packages: g++-mingw-w64-x86-64-posix

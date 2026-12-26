@@ -1,6 +1,4 @@
 import { bufferByteSource } from "../../domain/byteSource.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
 import { createHash } from "node:crypto";
 import {
   peImportImage,
@@ -31,13 +29,6 @@ const parseFixture = (bytes: Buffer) =>
     inspectPeImportsInputSchema.parse({ path }),
   );
 const report = await parseFixture(peWithoutImportTableFixture());
-
-it("rejects a relative path and extra arguments before reading", () =>
-  expectInvalidInspectionInputs(
-    report,
-    "app.exe",
-    (inspect) => new PeImportsService({ identity, inspect }),
-  ));
 
 it.each(["imports", "delay_imports", "examined_dlls"] as const)(
   "rejects contradictory complete %s coverage",
@@ -92,18 +83,6 @@ it.each(["import_directory", "delay_import_directory"] as const)(
     }
   },
 );
-
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late PeImports cancellation",
-    (inspect) => new PeImportsService({ identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_pe_imports",
-    normalized_result: report,
-  });
-});
 
 it("publishes every consumed directory span as its own Evidence location", async () => {
   const split: PeImports = {

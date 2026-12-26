@@ -76,7 +76,6 @@ cliTest.for(cases)(
     )?.format_metadata;
     expect(root).toMatchObject({ kind: format, extent_check: "consistent" });
 
-    // KTX2 exposes the format descriptor separately from the extracted level.
     const path = format === "ktx2" ? "dfd.bin" : region;
     const metadata = graph.occurrences.find(
       (row) => row.logical_path === path,

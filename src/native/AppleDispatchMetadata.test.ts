@@ -10,6 +10,8 @@ import { machoWithPropertyAttributes } from "../../tests/fixtures/objcPropertyMa
 import { objcRecordBudgetMacho } from "../../tests/fixtures/objcRecordBudgetMacho.js";
 import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
 import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
+import { pushDispatchCoverage } from "./AppleDispatchCoverage.js";
+import type { DispatchFacet } from "../domain/apple/appleDispatchDecodeFacts.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 
 const refusalOf = (decode: () => unknown) => {
@@ -21,6 +23,11 @@ const refusalOf = (decode: () => unknown) => {
   }
   throw new Error("expected the decode to be refused");
 };
+
+const coverageOf = <Row extends { readonly facet: string }>(
+  { coverage }: { readonly coverage: readonly Row[] },
+  facet: Row["facet"],
+) => coverage.find((row) => row.facet === facet);
 
 const base = 0x100000000n;
 const fixture = (
@@ -166,11 +173,10 @@ describe("decoded Objective-C property attributes", () => {
         setter: null,
       })),
     );
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_properties_categories",
-      ),
-    ).toMatchObject({ status: "complete", reason: null });
+    expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
+      status: "complete",
+      reason: null,
+    });
   });
 
   it.each([
@@ -193,11 +199,10 @@ describe("decoded Objective-C property attributes", () => {
           is_readonly: true,
         })),
       );
-      expect(
-        result.coverage.find(
-          ({ facet }) => facet === "objc_properties_categories",
-        ),
-      ).toMatchObject({ status: "complete", reason: null });
+      expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
+        status: "complete",
+        reason: null,
+      });
     },
   );
 
@@ -239,9 +244,7 @@ describe("decoded Objective-C property attributes", () => {
           is_readonly: readonly,
         })),
       );
-      const coverage = result.coverage.find(
-        ({ facet }) => facet === "objc_properties_categories",
-      );
+      const coverage = coverageOf(result, "objc_properties_categories");
       expect(coverage).toMatchObject({ status: "partial" });
       expect(coverage?.reason).toContain(
         "property_attributes_incomplete at 0x100000508: Fixture: property first",
@@ -278,9 +281,9 @@ it("retains Objective-C++ template commas in decoded property facts", () => {
       setter: null,
     })),
   );
-  expect(
-    result.coverage.find(({ facet }) => facet === "objc_properties_categories"),
-  ).toMatchObject({ status: "complete" });
+  expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
+    status: "complete",
+  });
 });
 
 it("retains duplicate encoded method candidates without choosing one class-method address", () => {
@@ -490,9 +493,7 @@ describe("Imported class symbol byte identities", () => {
       expect(result.objc_class_import_binding_coverage).toMatchObject({
         status: nameKind === "invalid bytes" ? "partial" : "complete",
       });
-      expect(
-        result.coverage.find(({ facet }) => facet === "pointer_fixups"),
-      ).toMatchObject({
+      expect(coverageOf(result, "pointer_fixups")).toMatchObject({
         status: nameKind === "invalid bytes" ? "partial" : "complete",
       });
       if (nameKind === "invalid bytes")
@@ -560,9 +561,7 @@ describe("Imported library byte identities", () => {
       expect(result.objc_class_import_binding_coverage).toMatchObject({
         status: nameKind === "invalid bytes" ? "partial" : "complete",
       });
-      expect(
-        result.coverage.find(({ facet }) => facet === "pointer_fixups"),
-      ).toMatchObject({
+      expect(coverageOf(result, "pointer_fixups")).toMatchObject({
         status: nameKind === "invalid bytes" ? "partial" : "complete",
       });
       expect(result.objc_classes[0]?.name).toBe("Fixture");
@@ -603,9 +602,7 @@ describe("Swift imported protocol references", () => {
       decode: { status: "partial" },
     });
     expect(
-      result.coverage.find(
-        ({ facet }) => facet === "swift_conformances_static_witness_slots",
-      ),
+      coverageOf(result, "swift_conformances_static_witness_slots"),
     ).toMatchObject({ status: "partial" });
   });
 
@@ -630,9 +627,7 @@ describe("Swift imported protocol references", () => {
       },
     ]);
     expect(
-      result.coverage.find(
-        ({ facet }) => facet === "swift_conformances_static_witness_slots",
-      ),
+      coverageOf(result, "swift_conformances_static_witness_slots"),
     ).toMatchObject({ status: "partial" });
   });
 
@@ -663,9 +658,7 @@ describe("Swift imported protocol references", () => {
     bytes.writeUInt32LE(0, dyldInfo + 16);
     bytes.writeUInt32LE(0, dyldInfo + 20);
     const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
-    expect(
-      result.coverage.find(({ facet }) => facet === "pointer_fixups"),
-    ).toEqual({
+    expect(coverageOf(result, "pointer_fixups")).toEqual({
       facet: "pointer_fixups",
       status: "complete",
       reason: "LC_DYLD_INFO rebase opcodes",
@@ -704,9 +697,7 @@ describe("Swift imported protocol references", () => {
       },
     ]);
     expect(
-      result.coverage.find(
-        ({ facet }) => facet === "swift_conformances_static_witness_slots",
-      ),
+      coverageOf(result, "swift_conformances_static_witness_slots"),
     ).toMatchObject({ status: "partial" });
   });
 });
@@ -949,9 +940,7 @@ describe("Swift partial conformance reference retention", () => {
     ]);
     expect(result.swift_dispatch_slots).toHaveLength(1);
     expect(
-      result.coverage.find(
-        ({ facet }) => facet === "swift_conformances_static_witness_slots",
-      ),
+      coverageOf(result, "swift_conformances_static_witness_slots"),
     ).toMatchObject({ status: "partial" });
   });
 });
@@ -985,9 +974,7 @@ describe("Swift unresolved conformance type references", () => {
       ]);
       expect(result.swift_dispatch_slots).toEqual([]);
       expect(
-        result.coverage.find(
-          ({ facet }) => facet === "swift_conformances_static_witness_slots",
-        ),
+        coverageOf(result, "swift_conformances_static_witness_slots"),
       ).toMatchObject({ status: "partial" });
     },
   );
@@ -1051,9 +1038,7 @@ describe("Swift unresolved conformance type references", () => {
       ]);
       expect(result.swift_dispatch_slots).toEqual([]);
       expect(
-        result.coverage.find(
-          ({ facet }) => facet === "swift_conformances_static_witness_slots",
-        ),
+        coverageOf(result, "swift_conformances_static_witness_slots"),
       ).toMatchObject({ status: "partial" });
     },
   );
@@ -1163,9 +1148,7 @@ describe("Apple dispatch pointer fixup metadata", () => {
         name: "Fixture",
         super_class: "NSObject",
       });
-      expect(
-        result.coverage.find(({ facet }) => facet === "pointer_fixups"),
-      ).toMatchObject({
+      expect(coverageOf(result, "pointer_fixups")).toMatchObject({
         status: "partial",
         examined: 2,
         decoded: missingTarget ? 2 : 1,
@@ -1204,9 +1187,11 @@ describe("Apple dispatch pointer fixup metadata", () => {
       selector: "performAction:",
       implementation_address: "0x100000700",
     });
-    expect(
-      result.coverage.find(({ facet }) => facet === "pointer_fixups"),
-    ).toMatchObject({ status: "complete", examined: 1, decoded: 1 });
+    expect(coverageOf(result, "pointer_fixups")).toMatchObject({
+      status: "complete",
+      examined: 1,
+      decoded: 1,
+    });
   });
 });
 describe("Apple dispatch binary metadata", () => {
@@ -1228,14 +1213,12 @@ describe("Apple dispatch binary metadata", () => {
     expect(result.objc_classes[0]?.decode).toMatchObject({
       status: "partial",
     });
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({ status: "partial" });
-    expect(
-      result.coverage.find(({ facet }) => facet === "pointer_fixups"),
-    ).toMatchObject({ status: "partial" });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      { status: "partial" },
+    );
+    expect(coverageOf(result, "pointer_fixups")).toMatchObject({
+      status: "partial",
+    });
   });
 
   it.each([false, true])(
@@ -1402,6 +1385,30 @@ const swiftLayoutFixture = (initializer: boolean) => {
   return decodeAppleDispatchMetadata(bytes, 100, provenance);
 };
 
+const zeroFillOffsetFixture = (initializer: boolean) => {
+  const bytes = fixture();
+  bytes.writeUInt32LE(initializer ? 0x42 : 2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(0x2000n, 64);
+  bytes.writeUInt32LE(2, 0x504);
+  bytes.writeUInt32LE(3, 0x520);
+  bytes.writeUInt32LE(8, 0x524);
+  bytes.writeBigUInt64LE(base + 0x1ffcn, 0x508);
+  bytes.writeBigUInt64LE(base + 0x1ffdn, 0x528);
+  bytes.writeBigUInt64LE(base + 0x6c0n, 0x530);
+  bytes.writeBigUInt64LE(base + 0x6e0n, 0x538);
+  bytes.writeUInt32LE(3, 0x540);
+  bytes.writeUInt32LE(8, 0x544);
+  bytes.write("beyond\0", 0x6c0);
+  bytes.write("q\0", 0x6e0);
+  return bytes;
+};
+
+const zeroFillOffsetIvars = (bytes: Buffer) =>
+  decodeAppleDispatchMetadata(bytes, 100, provenance).objc_ivars.map(
+    ({ name, offset, decode }) => ({ name, offset, decode }),
+  );
+
 describe("Objective-C ivar layout assigned by a Swift metadata initializer", () => {
   it("reports placeholder offsets and layouts as unknown when the class has a Swift initializer", () => {
     const result = swiftLayoutFixture(true);
@@ -1442,14 +1449,75 @@ describe("Objective-C ivar layout assigned by a Swift metadata initializer", () 
         decode: { status: "partial", reason: "ivar_layout_assigned_at_load" },
       },
     ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
-      status: "partial",
-      reason:
-        "ivar Fixture.tail: ivar_layout_assigned_at_load; ivar Fixture.registrar: ivar_layout_assigned_at_load",
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      {
+        status: "partial",
+        reason:
+          "ivar Fixture.tail: ivar_layout_assigned_at_load; ivar Fixture.registrar: ivar_layout_assigned_at_load",
+      },
+    );
+  });
+
+  it("reads an ivar offset held in zero-fill memory as a placeholder, not as an unresolved pointer", () => {
+    const bytes = zeroFillOffsetFixture(true);
+    expect(zeroFillOffsetIvars(bytes)).toEqual([
+      {
+        name: "state",
+        offset: null,
+        decode: { status: "partial", reason: "ivar_layout_assigned_at_load" },
+      },
+      {
+        name: "beyond",
+        offset: null,
+        decode: { status: "partial", reason: "ivar_offset_pointer_unresolved" },
+      },
+    ]);
+    const reason = decodeAppleDispatchMetadata(
+      bytes,
+      100,
+      provenance,
+    ).coverage.find(
+      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    )?.reason;
+    expect(reason).toContain(
+      `Unresolved ivar offset pointer 0x${(base + 0x1ffdn).toString(16)}`,
+    );
+    expect(reason).not.toContain(
+      `Unresolved ivar offset pointer 0x${(base + 0x1ffcn).toString(16)}`,
+    );
+  });
+
+  it("keeps a zero-fill offset of a class without a Swift initializer as the stored zero", () => {
+    expect(zeroFillOffsetIvars(zeroFillOffsetFixture(false))).toEqual([
+      {
+        name: "state",
+        offset: 0,
+        decode: { status: "decoded", reason: null },
+      },
+      {
+        name: "beyond",
+        offset: null,
+        decode: { status: "partial", reason: "ivar_offset_pointer_unresolved" },
+      },
+    ]);
+  });
+
+  it("leaves an ivar offset unresolved when file bytes also map its zero-fill address", () => {
+    const bytes = zeroFillOffsetFixture(true);
+    bytes.writeUInt32LE(2, 16);
+    bytes.writeUInt32LE(224, 20);
+    bytes.writeUInt32LE(0x19, 184);
+    bytes.writeUInt32LE(72, 188);
+    bytes.write("__SHADOW", 192);
+    bytes.writeBigUInt64LE(base + 0x1000n, 208);
+    bytes.writeBigUInt64LE(0x1000n, 216);
+    bytes.writeBigUInt64LE(0n, 224);
+    bytes.writeBigUInt64LE(0x1000n, 232);
+    bytes.writeUInt32LE(1, 244);
+    expect(zeroFillOffsetIvars(bytes)[0]).toEqual({
+      name: "state",
+      offset: null,
+      decode: { status: "partial", reason: "ivar_offset_pointer_unresolved" },
     });
   });
 
@@ -1474,11 +1542,9 @@ describe("Objective-C ivar layout assigned by a Swift metadata initializer", () 
         status: "decoded",
       },
     ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({ status: "complete", reason: null });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      { status: "complete", reason: null },
+    );
   });
 });
 
@@ -1527,25 +1593,21 @@ describe("Objective-C metadata strings longer than a page", () => {
         decode: { status: "decoded", reason: null },
       },
     ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({ status: "complete", reason: null });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      { status: "complete", reason: null },
+    );
   });
 
   it("reports a string without a terminator before its mapping ends", () => {
     const result = longStringFixture(false);
     expect(result.objc_classes).toEqual([]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
-      status: "partial",
-      reason:
-        "0x100000180: Unterminated or unmapped metadata string 0x100001000",
-    });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      {
+        status: "partial",
+        reason:
+          "0x100000180: Unterminated or unmapped metadata string 0x100001000",
+      },
+    );
   });
 });
 
@@ -1637,14 +1699,12 @@ describe("Metadata text that rows repeat", () => {
     ).toEqual([
       { class_name: pageSizedClassName, selector: pageSizedSelector },
     ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
-      status: "partial",
-      reason: expect.stringMatching(/; max_records_reached$/u),
-    });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      {
+        status: "partial",
+        reason: expect.stringMatching(/; max_records_reached$/u),
+      },
+    );
   });
 
   it("fails the records that need a long string when rows would repeat long strings past the allowance", () => {
@@ -1658,24 +1718,20 @@ describe("Metadata text that rows repeat", () => {
     }
     expect(result.objc_classes).toEqual([]);
     expect(result.objc_ivars).toEqual([]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
-      status: "partial",
-      reason:
-        "0x100000180: Metadata string 0x100001000 is 4096 bytes or longer; rows that copy strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
-    });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      {
+        status: "partial",
+        reason:
+          "0x100000180: Metadata string 0x100001000 is 4096 bytes or longer; rows that copy strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
+      },
+    );
   });
 
   it("counts a class name once for each row that copies it", () => {
     const withheld = longClassNameFixture(100);
     expect(withheld.objc_classes).toEqual([]);
     expect(
-      withheld.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      )?.reason,
+      coverageOf(withheld, "objc_class_method_ivar_metadata")?.reason,
     ).toMatch(/rows that copy strings that long would pass 409600/u);
     expect(
       longClassNameFixture(1000).objc_classes.map(
@@ -1696,11 +1752,9 @@ describe("Metadata text that rows repeat", () => {
       { name: "tail", shared: true },
       { name: "registrar", shared: true },
     ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({ status: "complete", reason: null });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      { status: "complete", reason: null },
+    );
   });
 
   it("keeps later long strings that fit after refusing a larger one", () => {
@@ -1733,15 +1787,13 @@ describe("Metadata text that rows repeat", () => {
       "state",
       "tail",
     ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
-      status: "partial",
-      reason:
-        "0x100000180: Metadata string 0x100001002 is 4096 bytes or longer; distinct strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
-    });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      {
+        status: "partial",
+        reason:
+          "0x100000180: Metadata string 0x100001002 is 4096 bytes or longer; distinct strings that long would pass 409600 characters (4096 per max_records); retry with a larger max_records, at most 20000",
+      },
+    );
   });
 });
 
@@ -1806,21 +1858,22 @@ describe("Apple dispatch coverage ownership", () => {
       implementation_address: null,
       decode: { status: "partial" },
     });
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
-      status: "partial",
-      reason: expect.stringContaining("method Fixture instance performAction:"),
-    });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      {
+        status: "partial",
+        reason: expect.stringContaining(
+          "method Fixture instance performAction:",
+        ),
+      },
+    );
     const truncated = decodeAppleDispatchMetadata(fixture(), 1, provenance);
-    expect(truncated.coverage[0]?.reason).toContain("max_records_reached");
     expect(
-      truncated.coverage.find(
-        ({ facet }) => facet === "objc_properties_categories",
-      ),
-    ).toMatchObject({ status: "partial", reason: "max_records_reached" });
+      coverageOf(truncated, "objc_class_method_ivar_metadata")?.reason,
+    ).toContain("max_records_reached");
+    expect(coverageOf(truncated, "objc_properties_categories")).toMatchObject({
+      status: "partial",
+      reason: "max_records_reached",
+    });
   });
   it("keeps partial category methods in category coverage only", () => {
     const baseline = decodeAppleDispatchMetadata(fixture(), 100, provenance);
@@ -1839,19 +1892,14 @@ describe("Apple dispatch coverage ownership", () => {
         },
       }),
     );
-    const baselineClassCoverage = baseline.coverage.find(
-      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    const baselineClassCoverage = coverageOf(
+      baseline,
+      "objc_class_method_ivar_metadata",
     );
-    const classCoverage = result.coverage.find(
-      ({ facet }) => facet === "objc_class_method_ivar_metadata",
-    );
+    const classCoverage = coverageOf(result, "objc_class_method_ivar_metadata");
     expect(baselineClassCoverage).toBeDefined();
     expect(classCoverage).toEqual(baselineClassCoverage);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_properties_categories",
-      ),
-    ).toMatchObject({
+    expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
       status: "partial",
       reason: expect.stringContaining("category method FixtureCategory"),
     });
@@ -1878,11 +1926,7 @@ describe("Apple dispatch coverage ownership", () => {
         implementation_address: "0x100000700",
       }),
     );
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_properties_categories",
-      ),
-    ).toMatchObject({
+    expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
       status: "partial",
       reason: expect.stringContaining(
         "category_class_unresolved at 0x100000b48: Category FixtureCategory class reference 0x100005000",
@@ -1896,19 +1940,14 @@ describe("Apple dispatch coverage ownership", () => {
       100,
       provenance,
     );
-    const baselineClassCoverage = baseline.coverage.find(
-      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    const baselineClassCoverage = coverageOf(
+      baseline,
+      "objc_class_method_ivar_metadata",
     );
-    const classCoverage = result.coverage.find(
-      ({ facet }) => facet === "objc_class_method_ivar_metadata",
-    );
+    const classCoverage = coverageOf(result, "objc_class_method_ivar_metadata");
     expect(baselineClassCoverage).toBeDefined();
     expect(classCoverage).toEqual(baselineClassCoverage);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_properties_categories",
-      ),
-    ).toMatchObject({
+    expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
       status: "partial",
       reason: expect.stringContaining("category_decode_failed"),
     });
@@ -1926,9 +1965,7 @@ describe("Objective-C category class references without a class name", () => {
         decode: { status: "partial", reason: "category_class_unresolved" },
       },
     ]);
-    return result.coverage.find(
-      ({ facet }) => facet === "objc_properties_categories",
-    );
+    return coverageOf(result, "objc_properties_categories");
   };
 
   it("names a class reference bound to a Swift class metadata symbol", () => {
@@ -1982,8 +2019,7 @@ describe("Objective-C categories in __objc_catlist2", () => {
   };
   const categoryCoverage = (result: {
     coverage: readonly { facet: string }[];
-  }) =>
-    result.coverage.find(({ facet }) => facet === "objc_properties_categories");
+  }) => coverageOf(result, "objc_properties_categories");
 
   it("decodes a category listed in __objc_catlist2 like one in __objc_catlist", () => {
     const catlist = decodeAppleDispatchMetadata(
@@ -2242,11 +2278,7 @@ describe("malformed Objective-C property records", () => {
         expect(result.objc_categories).toMatchObject([
           { name: "FixtureCategory", class_name: "Fixture", properties: [] },
         ]);
-      expect(
-        result.coverage.find(
-          ({ facet }) => facet === "objc_properties_categories",
-        ),
-      ).toMatchObject({
+      expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
         status: "partial",
         reason: expect.stringContaining(
           "property_decode_failed at 0x100001000",
@@ -2272,11 +2304,7 @@ describe("malformed Objective-C property records", () => {
           properties: properties.map((property) => property.name),
         })),
       ).toEqual([{ name: "Fixture", properties: [kept] }]);
-      expect(
-        result.coverage.find(
-          ({ facet }) => facet === "objc_properties_categories",
-        ),
-      ).toMatchObject({
+      expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
         status: "partial",
         reason: expect.stringContaining(
           `property_decode_failed at ${location}: Fixture: property`,
@@ -2300,9 +2328,7 @@ describe("Objective-C malformed identity recovery", () => {
           { name: "FixtureCategory", instance_methods: ["categoryAction:"] },
         ]);
         expect(
-          result.coverage.find(
-            ({ facet }) => facet === "objc_class_method_ivar_metadata",
-          ),
+          coverageOf(result, "objc_class_method_ivar_metadata"),
         ).toMatchObject({
           status: "partial",
           reason: expect.stringContaining(
@@ -2315,11 +2341,7 @@ describe("Objective-C malformed identity recovery", () => {
         expect(result.objc_classes[0]?.methods).toMatchObject([
           { selector: "performAction:" },
         ]);
-        expect(
-          result.coverage.find(
-            ({ facet }) => facet === "objc_properties_categories",
-          ),
-        ).toMatchObject({
+        expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
           status: "partial",
           reason: expect.stringContaining("empty name"),
         });
@@ -2341,14 +2363,12 @@ describe("Objective-C malformed identity recovery", () => {
       super_class: null,
       superclass_address: "0x100000c00",
     });
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
-      status: "partial",
-      reason: expect.stringContaining("Superclass pointer 0x100000c00"),
-    });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      {
+        status: "partial",
+        reason: expect.stringContaining("Superclass pointer 0x100000c00"),
+      },
+    );
   });
 
   it("keeps a category whose local owner has an empty name", () => {
@@ -2378,11 +2398,7 @@ describe("Objective-C malformed identity recovery", () => {
         implementation_address: "0x100000700",
       }),
     );
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_properties_categories",
-      ),
-    ).toMatchObject({
+    expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
       status: "partial",
       reason: expect.stringContaining("empty name"),
     });
@@ -2420,9 +2436,7 @@ describe("Objective-C malformed identity recovery", () => {
         decode: { status: "partial", reason: "protocol_method_selector_empty" },
       });
       expect(
-        result.coverage.find(
-          ({ facet }) => facet === "objc_class_method_ivar_metadata",
-        ),
+        coverageOf(result, "objc_class_method_ivar_metadata"),
       ).toMatchObject({
         status: "partial",
         reason: expect.stringContaining("empty selector"),
@@ -2447,14 +2461,12 @@ describe("malformed Apple dispatch metadata", () => {
       "LaterClass",
     ]);
     expect(result.objc_ivars).toEqual([]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
-      status: "partial",
-      reason: expect.stringContaining("empty name"),
-    });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      {
+        status: "partial",
+        reason: expect.stringContaining("empty name"),
+      },
+    );
   });
 
   it("retains valid class siblings when one class has an empty name", () => {
@@ -2467,11 +2479,9 @@ describe("malformed Apple dispatch metadata", () => {
       "KeptClass",
       "LaterClass",
     ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({ status: "partial", examined: 3 });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      { status: "partial", examined: 3 },
+    );
   });
 
   it("retains valid Swift class vtable siblings when one descriptor has an empty class name", () => {
@@ -2527,9 +2537,7 @@ describe("malformed Apple dispatch metadata", () => {
       "EarlierClass",
       "LaterClass",
     ]);
-    const coverage = result.coverage.find(
-      ({ facet }) => facet === "swift_class_vtable_descriptors",
-    );
+    const coverage = coverageOf(result, "swift_class_vtable_descriptors");
     expect(coverage).toMatchObject({
       status: "partial",
       examined: 2,
@@ -2770,10 +2778,7 @@ const unmappedProtocolImage = (bad: "protocol" | "class" | "neither") => {
 };
 const unmappedProtocolClassCoverage = (result: {
   coverage: { facet: string; status: string; reason: string | null }[];
-}) =>
-  result.coverage.find(
-    ({ facet }) => facet === "objc_class_method_ivar_metadata",
-  );
+}) => coverageOf(result, "objc_class_method_ivar_metadata");
 
 describe("Apple dispatch unmapped protocol-list slot", () => {
   it("returns the class when every list slot is mapped", () => {
@@ -3001,16 +3006,14 @@ describe("malformed Objective-C protocol method lists", () => {
     expect(result.objc_dispatch_implementations).toMatchObject([
       { selector: "performAction:" },
     ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
-    ).toMatchObject({
-      status: "partial",
-      reason: expect.stringContaining(
-        "Protocol 0x100000740: Objective-C protocol FixtureProtocol required instance method 0 at 0x100000808 has an empty selector",
-      ),
-    });
+    expect(coverageOf(result, "objc_class_method_ivar_metadata")).toMatchObject(
+      {
+        status: "partial",
+        reason: expect.stringContaining(
+          "Protocol 0x100000740: Objective-C protocol FixtureProtocol required instance method 0 at 0x100000808 has an empty selector",
+        ),
+      },
+    );
   });
 });
 
@@ -3037,11 +3040,9 @@ it("retains protocol methods when its instance-property list is unreadable", () 
     properties: [],
   });
   expect(result.objc_protocol_records[0]?.decode.status).toBe("partial");
-  expect(
-    result.coverage.find(
-      ({ facet }) => facet === "objc_class_method_ivar_metadata",
-    )?.status,
-  ).toBe("partial");
+  expect(coverageOf(result, "objc_class_method_ivar_metadata")?.status).toBe(
+    "partial",
+  );
 });
 it("retains conformance facts beside an empty Swift protocol name", () => {
   const bytes = swiftConformanceTypeReferenceImage(2);
@@ -3096,12 +3097,33 @@ it.each([false, true])(
       decode: { status: "decoded" },
     });
     expect(
-      result.coverage.find(
-        ({ facet }) => facet === "swift_conformances_static_witness_slots",
-      )?.status,
+      coverageOf(result, "swift_conformances_static_witness_slots")?.status,
     ).toBe(unreadParent ? "partial" : "complete");
   },
 );
+
+it("does not place a witness implementation in a zero-size executable segment", () => {
+  const bytes = swiftBoundWitnessSlotImage();
+  bytes.writeUInt32LE(0, 280);
+  bytes.writeUInt32LE(0, 284);
+  const segment = 312;
+  bytes.fill(0, segment, 0x180);
+  bytes.writeUInt32LE(0x19, segment);
+  bytes.writeUInt32LE(72, segment + 4);
+  bytes.write("__EXEC", segment + 8);
+  bytes.writeBigUInt64LE(base + 0x2000n, segment + 24);
+  bytes.writeBigUInt64LE(0xb00n, segment + 40);
+  bytes.writeBigUInt64LE(0x100n, segment + 48);
+  bytes.writeUInt32LE(5, segment + 56);
+  bytes.writeUInt32LE(5, segment + 60);
+  bytes.writeUInt32LE(352, 20);
+  bytes.writeBigUInt64LE(base + 0x2000n, 0xe08);
+  const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+  expect(result.swift_dispatch_slots[0]).toMatchObject({
+    implementation_address: null,
+    decode: { status: "partial" },
+  });
+});
 
 describe("Objective-C adopted protocol-list count limit", () => {
   const rootClass = (protocolCount: bigint, category?: "partial-method") => {
@@ -3115,10 +3137,7 @@ describe("Objective-C adopted protocol-list count limit", () => {
   };
   const classCoverage = (
     result: ReturnType<typeof decodeAppleDispatchMetadata>,
-  ) =>
-    result.coverage.find(
-      ({ facet }) => facet === "objc_class_method_ivar_metadata",
-    );
+  ) => coverageOf(result, "objc_class_method_ivar_metadata");
 
   it("retains the class and metaclass rows when the list exceeds its count limit", () => {
     const result = decodeAppleDispatchMetadata(
@@ -3194,11 +3213,9 @@ describe("Objective-C adopted protocol-list count limit", () => {
     ]);
     expect(result.objc_categories[0]?.properties).toHaveLength(3);
     expect(classCoverage(result)?.status).toBe("complete");
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_properties_categories",
-      ),
-    ).toMatchObject({ status: "partial" });
+    expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
+      status: "partial",
+    });
   });
 
   it("retains an adopting protocol's own method declarations after a list refusal", () => {
@@ -3291,10 +3308,7 @@ describe("Objective-C adopted protocol lists continue past an unreadable entry",
   ) => result.objc_protocol_records.find((record) => record.name === name);
   const listCoverage = (
     result: ReturnType<typeof decodeAppleDispatchMetadata>,
-  ) =>
-    result.coverage.find(
-      ({ facet }) => facet === "objc_class_method_ivar_metadata",
-    );
+  ) => coverageOf(result, "objc_class_method_ivar_metadata");
 
   it("reads entries after an unreadable adopted-protocol entry", () => {
     const result = decodeAppleDispatchMetadata(
@@ -3406,9 +3420,11 @@ describe("Objective-C adopted protocol lists continue past an unreadable entry",
     ]);
     expect(listCoverage(result)?.reason).toContain("_OBJC_PROTOCOL_$_External");
     expect(listCoverage(result)?.reason).toContain("0x100000a10");
-    expect(
-      result.coverage.find(({ facet }) => facet === "pointer_fixups"),
-    ).toMatchObject({ status: "complete", examined: 1, decoded: 1 });
+    expect(coverageOf(result, "pointer_fixups")).toMatchObject({
+      status: "complete",
+      examined: 1,
+      decoded: 1,
+    });
   });
 
   it("does not read a bound protocol-list field as an empty list", () => {
@@ -3500,9 +3516,11 @@ describe("Swift type record sections", () => {
         ],
       },
     ]);
-    expect(
-      result.coverage.find(({ facet }) => facet === "swift_declarations"),
-    ).toMatchObject({ status: "complete", examined: 2, decoded: 2 });
+    expect(coverageOf(result, "swift_declarations")).toMatchObject({
+      status: "complete",
+      examined: 2,
+      decoded: 2,
+    });
   });
 });
 
@@ -3526,9 +3544,7 @@ const categoryFacts = (bytes: Buffer) => {
   const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
   return {
     decode: result.objc_categories.map(({ decode }) => decode),
-    coverage: result.coverage.find(
-      ({ facet }) => facet === "objc_properties_categories",
-    ),
+    coverage: coverageOf(result, "objc_properties_categories"),
   };
 };
 
@@ -3590,11 +3606,7 @@ describe("Objective-C category class properties", () => {
         },
       },
     ]);
-    expect(
-      result.coverage.find(
-        ({ facet }) => facet === "objc_properties_categories",
-      ),
-    ).toMatchObject({
+    expect(coverageOf(result, "objc_properties_categories")).toMatchObject({
       status: "partial",
       reason: expect.stringContaining(
         `category_class_properties_unreadable at ${field}: Category FixtureCategory class property list: `,
@@ -3740,6 +3752,14 @@ const protocolClassPropertiesImage = (
 
 type ObjcDispatchFixture = Parameters<typeof decodeObjcDispatchFacets>[0];
 
+const noSwiftFacet = (facet: DispatchFacet) => ({
+  facet,
+  examined: 0,
+  decoded: 0,
+  exhaustive: true,
+  issues: [],
+});
+
 const emptyObjcDispatchResult = (): ObjcDispatchFixture["result"] => ({
   objc_classes: [],
   objc_protocols: [],
@@ -3763,7 +3783,7 @@ const objcDispatchLocation = (addr: bigint) => ({
 
 const objcDispatchSourceReaders: Pick<
   ObjcDispatchFixture["readers"],
-  "location" | "evidence" | "offset"
+  "location" | "evidence" | "offset" | "isZeroFill"
 > = {
   location: objcDispatchLocation,
   evidence: (addr, description) => [
@@ -3776,6 +3796,7 @@ const objcDispatchSourceReaders: Pick<
     },
   ],
   offset: () => 0,
+  isZeroFill: () => false,
 };
 
 describe("Objective-C protocol class properties", () => {
@@ -3820,9 +3841,7 @@ describe("Objective-C protocol class properties", () => {
     return {
       protocols: result.objc_protocols,
       decode: result.objc_protocol_records.map(({ decode }) => decode),
-      coverage: result.coverage.find(
-        ({ facet }) => facet === "objc_class_method_ivar_metadata",
-      ),
+      coverage: coverageOf(result, "objc_class_method_ivar_metadata"),
     };
   };
 
@@ -4029,6 +4048,345 @@ describe("Objective-C protocol class properties", () => {
   });
 });
 
+describe("Objective-C class-list slots", () => {
+  const scan = (
+    slot: ObjcDispatchFixture["readers"]["resolvePointer"],
+    slots = 1,
+  ) => {
+    const readers: ObjcDispatchFixture["readers"] = {
+      pointer: () => 0n,
+      u32: () => 0,
+      u64: () => 0n,
+      i32: () => 0,
+      resolvePointer: slot,
+      bound: () => undefined,
+      string: () => "",
+      ...objcDispatchSourceReaders,
+    };
+    return decodeObjcDispatchFacets({
+      sections: [
+        { name: "__objc_classlist", address: 0x1000n, size: slots * 8 },
+      ],
+      segments: [],
+      readers,
+      budget: {
+        truncated: false,
+        admit: () => true,
+        isFull: () => false,
+        markTruncated: () => {},
+      },
+      maxListSlots: Math.max(10, slots),
+      result: emptyObjcDispatchResult(),
+    });
+  };
+  const boundTo = (symbol: string) => () => ({
+    kind: "bind" as const,
+    symbol,
+    binding_source: "bind" as const,
+    library_ordinal: 1,
+    library: "/System/Library/Frameworks/AppKit.framework/AppKit",
+    weak: false,
+    addend: 0n,
+  });
+
+  it("keeps a bound slot unresolved rather than empty", () => {
+    const decoded = scan(boundTo("_OBJC_CLASS_$_Document"));
+    expect(decoded.classList).toMatchObject({
+      examined: 1,
+      unread: 0,
+      unresolved: 1,
+    });
+    expect(decoded.failures).toEqual([
+      'class list slot bound to "_OBJC_CLASS_$_Document", not an object in this image, at 0x1000',
+    ]);
+  });
+
+  it("names a repeated bound symbol once and bounds the slot diagnostics", () => {
+    const symbol = `_OBJC_CLASS_$_${"A".repeat(1 << 16)}`;
+    const decoded = scan(boundTo(symbol), 1000);
+    expect(decoded.classList).toMatchObject({
+      examined: 1000,
+      unread: 0,
+      unresolved: 1000,
+    });
+    expect(decoded.failures).toHaveLength(1);
+    const [diagnostic] = decoded.failures;
+    expect(diagnostic!.length).toBeLessThanOrEqual(8192);
+    expect(diagnostic).toMatch(
+      /^class list slot bound to "_OBJC_CLASS_\$_A+"… \(65550 UTF-16 code units\), not an object in this image, at 0x1000, 0x1008, /,
+    );
+    expect(diagnostic).toMatch(
+      /; further class list slot diagnostics omitted$/,
+    );
+  });
+
+  it("keeps a zero slot whose fixups are unknown unresolved", () => {
+    const decoded = scan(() => ({
+      kind: "unknown",
+      raw: 0n,
+      reason: "fixups were not decoded",
+    }));
+    expect(decoded.classList).toMatchObject({ examined: 1, unresolved: 1 });
+  });
+
+  it("counts a nonzero slot whose fixups are unknown as unresolved, keeping its stored word", () => {
+    const decoded = scan(() => ({
+      kind: "unknown",
+      raw: 0x2000n,
+      reason: "fixups were not decoded",
+    }));
+    expect(decoded.classList).toMatchObject({ examined: 1, unresolved: 1 });
+    expect(decoded.failures).toContain(
+      "0x1000: fixups were not decoded; read from its stored word 0x2000",
+    );
+  });
+
+  const listedTwice = (
+    list: "__objc_classlist" | "__objc_protolist",
+    slots: readonly ("raw" | "unknown")[],
+  ) => {
+    const target = list === "__objc_classlist" ? 0x2000n : 0x5000n;
+    const pointers = new Map<bigint, bigint>([
+      [0x2020n, 0x3000n],
+      [0x3018n, 0x4000n],
+      [0x5008n, 0x6000n],
+    ]);
+    const readers: ObjcDispatchFixture["readers"] = {
+      pointer: (addr) => pointers.get(addr) ?? 0n,
+      u32: (addr) => (addr === 0x3000n ? 2 : addr === 0x5040n ? 72 : 0),
+      u64: () => 0n,
+      i32: () => 0,
+      resolvePointer: (addr) => {
+        const slot = Number((addr - 0x1000n) / 8n);
+        if (addr >= 0x1000n && slot < slots.length)
+          return slots[slot] === "unknown"
+            ? {
+                kind: "unknown",
+                raw: target,
+                reason: "fixups were not decoded",
+              }
+            : { kind: "raw", target };
+        return { kind: "raw", target: pointers.get(addr) ?? 0n };
+      },
+      bound: () => undefined,
+      string: (addr) =>
+        addr === 0x4000n ? "Listed" : addr === 0x6000n ? "ListedProtocol" : "",
+      ...objcDispatchSourceReaders,
+    };
+    const result = emptyObjcDispatchResult();
+    const decoded = decodeObjcDispatchFacets({
+      sections: [{ name: list, address: 0x1000n, size: slots.length * 8 }],
+      segments: [],
+      readers,
+      budget: {
+        truncated: false,
+        admit: () => true,
+        isFull: () => false,
+        markTruncated: () => {},
+      },
+      maxListSlots: 10,
+      result,
+    });
+    return { decoded, result };
+  };
+
+  it("keeps a class read only through a slot whose fixups are unknown unestablished and uncounted", () => {
+    const { decoded, result } = listedTwice("__objc_classlist", ["unknown"]);
+    expect(result.objc_classes).toMatchObject([
+      { name: "Listed", list_membership: "unresolved" },
+    ]);
+    pushDispatchCoverage({
+      result,
+      failures: decoded.failures,
+      categoryIssues: decoded.categoryIssues,
+      examined: decoded.examined,
+      categoriesExamined: decoded.categoriesExamined,
+      truncated: false,
+      objcListScanTruncated: decoded.objcListScanTruncated,
+      objcClassListScanTruncated: decoded.objcClassListScanTruncated,
+      classList: decoded.classList,
+      fixups: {
+        kind: "none",
+        formats: [],
+        failures: [],
+        issues: [],
+        decode: (_address, raw) => ({ kind: "rebase", target: raw }),
+        examined: 0,
+        decoded: 0,
+        legacyRebaseStreams: 0,
+        legacyBindStreams: 0,
+        unreadRebaseBytes: 0,
+        hasUnresolvedLegacyBytes: () => false,
+      },
+      declarations: noSwiftFacet("swift_declarations"),
+      swift: noSwiftFacet("swift_conformances_static_witness_slots"),
+      vtables: noSwiftFacet("swift_class_vtable_descriptors"),
+    });
+    expect(coverageOf(result, "objc_class_list")).toMatchObject({
+      status: "partial",
+      examined: 1,
+      decoded: 0,
+    });
+  });
+
+  it.each([[["unknown", "raw"]], [["raw", "unknown"]]] as const)(
+    "establishes a class and a protocol that any slot resolves (%j)",
+    (slots) => {
+      expect(
+        listedTwice("__objc_classlist", slots).result.objc_classes,
+      ).toMatchObject([{ name: "Listed", list_membership: "established" }]);
+      expect(
+        listedTwice("__objc_protolist", slots).result.objc_protocol_records,
+      ).toMatchObject([
+        { name: "ListedProtocol", list_membership: "established" },
+      ]);
+    },
+  );
+
+  const listedRaw = (
+    list: "__objc_classlist" | "__objc_protolist",
+    targets: readonly bigint[],
+    pointers: ReadonlyMap<bigint, bigint>,
+    words: ReadonlyMap<bigint, number>,
+    strings: ReadonlyMap<bigint, string>,
+  ) => {
+    const slot = (addr: bigint) => {
+      const index = Number((addr - 0x1000n) / 8n);
+      return addr >= 0x1000n && index < targets.length
+        ? targets[index]
+        : undefined;
+    };
+    const readers: ObjcDispatchFixture["readers"] = {
+      pointer: (addr) => slot(addr) ?? pointers.get(addr) ?? 0n,
+      u32: (addr) => words.get(addr) ?? 0,
+      u64: (addr) => BigInt(words.get(addr) ?? 0),
+      i32: () => 0,
+      resolvePointer: (addr) => ({
+        kind: "raw",
+        target: slot(addr) ?? pointers.get(addr) ?? 0n,
+      }),
+      bound: () => undefined,
+      string: (addr) => strings.get(addr) ?? "",
+      ...objcDispatchSourceReaders,
+    };
+    const result = emptyObjcDispatchResult();
+    const decoded = decodeObjcDispatchFacets({
+      sections: [{ name: list, address: 0x1000n, size: targets.length * 8 }],
+      segments: [],
+      readers,
+      budget: {
+        truncated: false,
+        admit: () => true,
+        isFull: () => false,
+        markTruncated: () => {},
+      },
+      maxListSlots: 10,
+      result,
+    });
+    pushDispatchCoverage({
+      result,
+      failures: decoded.failures,
+      categoryIssues: decoded.categoryIssues,
+      examined: decoded.examined,
+      categoriesExamined: decoded.categoriesExamined,
+      truncated: false,
+      objcListScanTruncated: decoded.objcListScanTruncated,
+      objcClassListScanTruncated: decoded.objcClassListScanTruncated,
+      classList: decoded.classList,
+      fixups: {
+        kind: "none",
+        formats: [],
+        failures: [],
+        issues: [],
+        decode: (_address, raw) => ({ kind: "rebase", target: raw }),
+        examined: 0,
+        decoded: 0,
+        legacyRebaseStreams: 0,
+        legacyBindStreams: 0,
+        unreadRebaseBytes: 0,
+        hasUnresolvedLegacyBytes: () => false,
+      },
+      declarations: noSwiftFacet("swift_declarations"),
+      swift: noSwiftFacet("swift_conformances_static_witness_slots"),
+      vtables: noSwiftFacet("swift_class_vtable_descriptors"),
+    });
+    return result;
+  };
+
+  it("establishes a listed protocol first decoded as another listed protocol's adoption", () => {
+    const result = listedRaw(
+      "__objc_protolist",
+      [0x5000n, 0x7000n],
+      new Map([
+        [0x5008n, 0x6000n],
+        [0x5010n, 0x9000n],
+        [0x9008n, 0x7000n],
+        [0x7008n, 0x8000n],
+      ]),
+      new Map([
+        [0x5040n, 72],
+        [0x7040n, 72],
+        [0x9000n, 1],
+      ]),
+      new Map([
+        [0x6000n, "Adopting"],
+        [0x8000n, "Adopted"],
+      ]),
+    );
+    expect(
+      result.objc_protocol_records.map(({ name, list_membership }) => [
+        name,
+        list_membership,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["Adopting", "established"],
+        ["Adopted", "established"],
+      ]),
+    );
+  });
+
+  it("establishes a listed object first reached as an isa, and leaves its conflicting role unknown", () => {
+    const result = listedRaw(
+      "__objc_classlist",
+      [0x2000n, 0xa000n],
+      new Map([
+        [0x2000n, 0xa000n],
+        [0x2020n, 0x3000n],
+        [0xa020n, 0x3000n],
+        [0x3018n, 0x4000n],
+      ]),
+      new Map([[0x3000n, 2]]),
+      new Map([[0x4000n, "Listed"]]),
+    );
+    expect(
+      result.objc_classes.map(({ is_meta_class, list_membership }) => [
+        is_meta_class,
+        list_membership,
+      ]),
+    ).toEqual([
+      [false, "established"],
+      [null, "established"],
+    ]);
+    expect(coverageOf(result, "objc_class_list")).toMatchObject({
+      status: "partial",
+      reason: "class_roles_unknown: 1",
+      examined: 2,
+      decoded: 1,
+    });
+  });
+
+  it("reads a rebased zero slot as an empty slot", () => {
+    const decoded = scan(() => ({ kind: "rebase", target: 0n }));
+    expect(decoded.classList).toMatchObject({
+      examined: 1,
+      unread: 0,
+      unresolved: 0,
+      truncated: false,
+    });
+  });
+});
+
 describe("Objective-C class method ownership", () => {
   it("attaches methods to the class object that lists them, also when two classes share a name", () => {
     const result = emptyObjcDispatchResult();
@@ -4048,10 +4406,14 @@ describe("Objective-C class method ownership", () => {
         size: classNames.length * 8,
       },
     ];
+    const classListSlot = (addr: bigint) =>
+      addr >= 0x20000n && addr < 0x20000n + BigInt(classNames.length * 8)
+        ? 0x100000n + BigInt(Number((addr - 0x20000n) / 8n) * 256)
+        : undefined;
     const readers: ObjcDispatchFixture["readers"] = {
       pointer: (addr) => {
-        if (addr >= 0x20000n && addr < 0x20000n + BigInt(classNames.length * 8))
-          return 0x100000n + BigInt(Number((addr - 0x20000n) / 8n) * 256);
+        const slot = classListSlot(addr);
+        if (slot !== undefined) return slot;
         if (addr >= 0x100000n && addr < 0x101000n) {
           const off = Number(addr - 0x100000n) % 256;
           const baseAddr = addr - BigInt(off);
@@ -4089,7 +4451,10 @@ describe("Objective-C class method ownership", () => {
       },
       u64: () => 0n,
       i32: () => 0,
-      resolvePointer: () => ({ kind: "raw", target: 0n }),
+      resolvePointer: (addr) => ({
+        kind: "raw",
+        target: classListSlot(addr) ?? 0n,
+      }),
       bound: () => undefined,
       string: (addr) => {
         if (addr >= 0x200000n && addr < 0x201000n) {

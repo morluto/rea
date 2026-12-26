@@ -106,11 +106,13 @@ type Element = Record<string, JsonValue> & {
   children: JsonValue[];
 };
 
-const elementsAlong = (
+type Along = (
   view: JsonValue | null,
   pointer: string,
   format: string,
-): Element[] => {
+) => Element[];
+
+const elementsAlong: Along = (view, pointer, format) => {
   if (format !== "xml") return [];
   const segments = pointer.split("/");
   const elements: Element[] = [];
@@ -124,6 +126,23 @@ const elementsAlong = (
     if (isXmlElement(element)) elements.push(element);
   }
   return elements;
+};
+
+const scopedAlong = (): Along => {
+  const byView = new Map<JsonValue | null, Map<string, Element[]>>();
+  return (view, pointer, format) => {
+    if (format !== "xml") return [];
+    let byPointer = byView.get(view);
+    if (byPointer === undefined) {
+      byPointer = new Map();
+      byView.set(view, byPointer);
+    }
+    const cached = byPointer.get(pointer);
+    if (cached !== undefined) return cached;
+    const elements = elementsAlong(view, pointer, format);
+    byPointer.set(pointer, elements);
+    return elements;
+  };
 };
 
 const stampedAlong = (elements: readonly Element[]) => {
@@ -322,6 +341,7 @@ const upkeepOf = (
   change: Pick<DesktopStateDifference, "added" | "changed" | "removed">,
   ends: Ends,
   noise: (pointer: string) => NoiseReason | undefined,
+  along: Along,
 ) => {
   const added = new Set(change.added);
   const pointers = [...change.added, ...change.changed, ...change.removed];
@@ -369,8 +389,8 @@ const upkeepOf = (
         (key !== undefined &&
           /style-name$/iu.test(key) &&
           automatic(pointer, key)) ||
-        elementsAlong(view, pointer, ends.format(view, pointer)).some(
-          ({ name }) => STYLE_AREA.test(name),
+        along(view, pointer, ends.format(view, pointer)).some(({ name }) =>
+          STYLE_AREA.test(name),
         ))
     );
   };
@@ -388,11 +408,9 @@ const upkeepOf = (
         ? 0
         : (filled.get(entry)?.get(key) ?? 0);
     const view = viewAt(ends, pointer);
-    const inStyleArea = elementsAlong(
-      view,
-      pointer,
-      ends.format(view, pointer),
-    ).some(({ name }) => STYLE_AREA.test(name));
+    const inStyleArea = along(view, pointer, ends.format(view, pointer)).some(
+      ({ name }) => STYLE_AREA.test(name),
+    );
     const automaticName =
       key !== undefined && /style-name$/iu.test(key) && automatic(pointer, key);
     return (
@@ -477,9 +495,10 @@ const drawingLayout = (
   change: Pick<DesktopStateDifference, "added" | "changed" | "removed">,
   ends: Ends,
   noise: (pointer: string) => NoiseReason | undefined,
+  along: Along,
 ) => {
   const drawn = (pointer: string) =>
-    elementsAlong(
+    along(
       viewAt(ends, pointer),
       pointer,
       ends.format(viewAt(ends, pointer), pointer),
@@ -575,12 +594,13 @@ export const changeNoise = (
           added.has(segments.slice(0, index + 1).join("/")),
         ));
   const known = new Map<string, NoiseReason | undefined>();
+  const along = scopedAlong();
   const base = (pointer: string): NoiseReason | undefined => {
     if (known.has(pointer)) return known.get(pointer);
     const view = viewAt(ends, pointer);
     const isXml = ends.format(view, pointer) === "xml";
     const key = isXml ? attributeKeyOf(pointer) : undefined;
-    const elements = elementsAlong(view, pointer, ends.format(view, pointer));
+    const elements = along(view, pointer, ends.format(view, pointer));
     const value = resolvePointer(view, pointer, ends.format(view, pointer));
     const reason: NoiseReason | undefined =
       elements.some(showsView) || (key !== undefined && isViewStateName(key))
@@ -608,17 +628,23 @@ export const changeNoise = (
     known.set(pointer, reason);
     return reason;
   };
-  const upkeep = upkeepOf(change, ends, base);
+  const upkeep = upkeepOf(change, ends, base, along);
   const layout = derivedLayout(change, ends);
-  const drawing = drawingLayout(change, ends, base);
+  const drawing = drawingLayout(change, ends, base, along);
   const mirror = mirrorsOf(xmlChange, ends);
   const reference = idReferencesOf(xmlChange, ends);
-  return (pointer) =>
-    base(pointer) ??
-    (isXmlPointer(pointer) &&
-    (upkeep(pointer) || mirror(pointer) || reference(pointer))
-      ? "upkeep"
-      : isXmlPointer(pointer) && (layout(pointer) || drawing(pointer))
-        ? "layout"
-        : undefined);
+  const classified = new Map<string, NoiseReason | undefined>();
+  return (pointer) => {
+    if (classified.has(pointer)) return classified.get(pointer);
+    const reason =
+      base(pointer) ??
+      (isXmlPointer(pointer) &&
+      (upkeep(pointer) || mirror(pointer) || reference(pointer))
+        ? "upkeep"
+        : isXmlPointer(pointer) && (layout(pointer) || drawing(pointer))
+          ? "layout"
+          : undefined);
+    classified.set(pointer, reason);
+    return reason;
+  };
 };

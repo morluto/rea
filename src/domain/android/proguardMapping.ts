@@ -49,16 +49,20 @@ interface MemberRecord<Mapped> {
   readonly mapped: Mapped;
   residual: string | undefined;
   residualConflict: boolean;
+  source?: Mapped | null;
+}
+interface MethodRecord extends MemberRecord<MappedMethod> {
+  synthesized: boolean;
 }
 interface MethodIdentityRecords {
-  readonly first: MemberRecord<MappedMethod>;
-  readonly byResidual: Map<string, MemberRecord<MappedMethod>>;
+  readonly first: MethodRecord;
+  readonly byResidual: Map<string, MethodRecord>;
 }
 interface ClassRecord {
   readonly name: string;
   readonly residualName: string;
   readonly fields: Map<string, MemberRecord<MappedField>[]>;
-  readonly methods: Map<string, MemberRecord<MappedMethod>[]>;
+  readonly methods: Map<string, MethodRecord[]>;
   readonly methodIndex: Map<string, MethodIdentityRecords>;
 }
 
@@ -153,6 +157,8 @@ interface MethodGroup {
   readonly obfuscated: string;
   readonly range: string | null;
   outermost: MappedMethod;
+  enclosed: MappedMethod | undefined;
+  synthesized: boolean;
   residual: string | undefined;
   residualConflict: boolean;
   line: number;
@@ -291,6 +297,49 @@ const memberIndexBytes = (
   return bytes;
 };
 
+const ownMethod = (mapped: MappedMethod, section: string): MappedMethod => ({
+  ...ownMemberOwner(mapped, section),
+  return_type: detachText(mapped.return_type),
+  parameter_types: mapped.parameter_types.map(detachText),
+});
+
+const isSourceOfFrame = (
+  enclosed: MappedMethod,
+  frame: MappedMethod,
+  section: string,
+): boolean =>
+  enclosed.name === frame.name &&
+  enclosed.parameter_types.length === frame.parameter_types.length &&
+  (enclosed.class === section || frame.class !== section);
+
+const applySynthesizedFrame = (
+  state: ParseState,
+  { record: owner, outermost, enclosed, synthesized, line }: MethodGroup,
+  record: MethodRecord,
+): void => {
+  record.synthesized ||= synthesized;
+  if (
+    !record.synthesized ||
+    record.source === null ||
+    enclosed === undefined ||
+    !isSourceOfFrame(enclosed, outermost, owner.name)
+  )
+    return;
+  if (record.source !== undefined) {
+    if (
+      methodKey("", record.source, owner.name) !==
+      methodKey("", enclosed, owner.name)
+    )
+      record.source = null;
+    return;
+  }
+  if (
+    chargeIndex(state, memberIndexBytes(enclosed, owner.name), line) &&
+    chargeProjection(state, owner, memberProjectionBytes(enclosed), line)
+  )
+    record.source = ownMethod(enclosed, owner.name);
+};
+
 const closeGroup = (state: ParseState): void => {
   const group = state.group;
   state.group = undefined;
@@ -310,6 +359,7 @@ const closeGroup = (state: ParseState): void => {
       indexed?.byResidual.set(same.residual, same);
     }
     same.residualConflict ||= group.residualConflict;
+    applySynthesizedFrame(state, group, same);
     return;
   }
   const bytes =
@@ -328,16 +378,14 @@ const closeGroup = (state: ParseState): void => {
     )
   )
     return;
-  const record = {
-    mapped: {
-      ...ownMemberOwner(group.outermost, group.record.name),
-      return_type: detachText(group.outermost.return_type),
-      parameter_types: group.outermost.parameter_types.map(detachText),
-    },
+  const record: MethodRecord = {
+    mapped: ownMethod(group.outermost, group.record.name),
     residual:
       group.residual === undefined ? undefined : detachText(group.residual),
     residualConflict: group.residualConflict,
+    synthesized: false,
   };
+  applySynthesizedFrame(state, group, record);
   appendToMapList(group.record.methods, detachText(group.obfuscated), record);
   const identity = indexed ?? { first: record, byResidual: new Map() };
   if (record.residual !== undefined)
@@ -484,7 +532,9 @@ const parseMethod = (
     originalStart !== undefined &&
     originalEnd === undefined
   ) {
+    group.enclosed = group.outermost;
     group.outermost = mapped;
+    group.synthesized = false;
     group.line = state.line;
     return true;
   }
@@ -495,6 +545,8 @@ const parseMethod = (
     obfuscated,
     range,
     outermost: mapped,
+    enclosed: undefined,
+    synthesized: false,
     residual: undefined,
     residualConflict: false,
     line: state.line,
@@ -585,8 +637,13 @@ const parseMetadata = (
     else malformed(state, number, "metadata");
     return;
   }
-  if (metadata.id !== "com.android.tools.r8.residualsignature") return;
   const target = state.last;
+  if (metadata.id === "com.android.tools.r8.synthesized") {
+    if (target !== undefined && "outermost" in target)
+      target.synthesized = true;
+    return;
+  }
+  if (metadata.id !== "com.android.tools.r8.residualsignature") return;
   if (target === undefined) {
     malformed(state, number, "metadata");
     return;
@@ -820,6 +877,19 @@ interface MemberQuery<Mapped, Verifier extends "descriptor" | "type"> {
   readonly matches: (record: MemberRecord<Mapped>) => boolean;
 }
 
+const distinctMappings = <Mapped>(
+  records: readonly MemberRecord<Mapped>[],
+): ((mapped: Mapped) => boolean) => {
+  if (!records.some(({ source }) => source)) return () => true;
+  const seen = new Set<string>();
+  return (mapped) => {
+    const key = JSON.stringify(mapped);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  };
+};
+
 const resolveMember = <Mapped, Verifier extends "descriptor" | "type">(
   mapping: ProguardMapping,
   observed: Readonly<{ className: string; name: string }>,
@@ -835,19 +905,26 @@ const resolveMember = <Mapped, Verifier extends "descriptor" | "type">(
   let conflict = false;
   let only: Mapped | undefined;
   for (const owner of records) {
-    for (const record of query.members(owner).get(observed.name) ?? []) {
-      count++;
-      if (candidates.length < sampleLimit) candidates.push(record.mapped);
+    const members = query.members(owner).get(observed.name) ?? [];
+    const isNewCandidate = distinctMappings(members);
+    const isNewMatch = distinctMappings(members);
+    for (const record of members) {
+      const original = record.source ?? record.mapped;
+      if (isNewCandidate(original)) {
+        count++;
+        if (candidates.length < sampleLimit) candidates.push(original);
+      }
       conflict ||= record.residualConflict;
       if (
         records.length > 1 ||
         record.residualConflict ||
-        !query.matches(record)
+        !query.matches(record) ||
+        !isNewMatch(original)
       )
         continue;
       verifiedCount++;
-      only = record.mapped;
-      if (verified.length < sampleLimit) verified.push(record.mapped);
+      only = original;
+      if (verified.length < sampleLimit) verified.push(original);
     }
   }
   if (count === 0) return { status: "unmapped" };

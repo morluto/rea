@@ -37,13 +37,50 @@ Any change to a member's content, name or kind, or an added or removed member,
 gives a new one. The identity does not depend on modification times,
 ownership, permission bits or the order the host lists entries in.
 
-The inventory result carries the same fact as `root_digest`, with
-`member_count`, and the root node's `sha256` is the root digest.
+For a complete walk, the inventory result carries the same fact as
+`root_digest`, with `member_count`, and the root node's `sha256` is the root
+digest.
+
+## Check executable changes when digests match
+
+On a POSIX host, suppose `a/tool` and `b/tool` are the only files in two
+directories and have identical bytes. The first has mode `0644` and the
+second has mode `0755`. Both inspections report the same
+`subject.identity.sha256`.
+
+```sh
+rea inspect-artifact a --detail complete --json
+rea inspect-artifact b --detail complete --json
+rea compare-artifacts '{"left":{"kind":"path","path":"a"},"right":{"kind":"path","path":"b"}}' --json
+```
+
+The comparison reports `normalized_result.status: "changed"`. Find
+`tool` in `normalized_result.changes` and check `dimensions`. It contains
+only `"executable"`, even though the artifact and occurrence IDs match
+across the two sides.
+
+With modes `0644` and `0600`, the comparison reports `"unchanged"`.
+Check file modes separately if the release requires specific read or
+write permissions.
+
+## Account for symlinks marked `not-hashed`
+
+A symlink occurrence can have `hash_status: "not-hashed"` and a null
+`artifact_id` even when `root_digest.status` is `complete`. The directory
+digest includes the stored link target bytes. REA does not follow the
+link to hash the destination.
+
+For example, take two otherwise identical build trees with a file named
+`target` and a symlink named `link`. In one tree the link stores `target`,
+in the other it stores `./target`. Both spellings resolve to the same
+relative file. The root digests differ and `compare-artifacts` reports
+a `content` change for both `.` and `link`. Compare `link_target.hex` on
+the two occurrences to see the extra `2e2f` prefix.
 
 ## Partial walks
 
-Hashing reads every member, so it is bounded by the existing inventory limits
-and coverage. When a limit stops the walk, or a member cannot be read (a
+Computing the directory digest requires a complete inventory within the
+walk limits. When a limit stops the walk, or a member cannot be read (a
 directory or file the host denies, a name that is not valid UTF-8, a symlink
 whose target cannot be read), `root_digest` is:
 
@@ -59,6 +96,13 @@ whose target cannot be read), `root_digest` is:
 A partial walk has no digest, and its Evidence subject is
 `{"kind":"unknown","reason":"not-observed"}`. A digest of only the members a
 walk reached is never presented as the directory's identity.
+
+The manifest still records `root_sha256`, and the root node its `sha256`, as a
+canonical digest over the observed child occurrences. That value is not the
+directory digest: two partial walks that omit content behind the same
+unreadable path can share it while their hidden subtrees differ, and different
+omissions alone can change it. Read `root_digest.status` and the Evidence
+subject before comparing directory identities.
 
 ## Encoding, version 1
 

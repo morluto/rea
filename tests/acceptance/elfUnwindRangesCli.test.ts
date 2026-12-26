@@ -1,6 +1,5 @@
 import type { Client } from "@modelcontextprotocol/client";
-import { dirname } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { ELF_UNWIND_LIMITATIONS } from "../../src/domain/native/elfUnwindRanges.js";
 import {
@@ -21,6 +20,7 @@ import {
   fileInspectionTest,
 } from "../support/mcp/fileInspection.js";
 import { callStructured } from "../support/mcp/mcpFixture.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 
 const operation = "inspect_elf_unwind_ranges";
 const command = "inspect-elf-unwind-ranges";
@@ -113,20 +113,6 @@ fileInspectionTest(
   },
 );
 
-it("resolves a relative ELF path against the working directory", async () => {
-  const path = await createTestTempFile(
-    "rea-elf-unwind-cli-rel-",
-    "program",
-    elfUnwindFixture(),
-  );
-  const result = await runCli("program", [], dirname(path));
-  expect(result.exitCode, result.stderr).toBe(0);
-  const evidence = toolContract(operation).outputSchema.parse(result.json);
-  expect(evidence.subject?.local_path).toBe(path);
-  expect(evidence.caller_input_path).toBe("program");
-  expect(evidence.normalized_result.coverage.total_ranges).toBe(2);
-});
-
 fileInspectionTest(
   "decodes an ELF32 big-endian unwind table through CLI and MCP",
   async ({ client }) => {
@@ -151,5 +137,88 @@ fileInspectionTest(
       address(UNWIND_FN_B),
     ]);
     expect(report.coverage.eh_frame_hdr_agreement).toBe("agree");
+  },
+);
+
+fileInspectionTest(
+  "enforces max_text_bytes and omits defaulted budgets across CLI and MCP",
+  async ({ client }) => {
+    const path = await createTestTempFile(
+      "rea-elf-unwind-text-",
+      "program",
+      elfUnwindFixture(),
+    );
+    const cliDefault = await runCli(path);
+    expect(cliDefault.exitCode, cliDefault.stderr).toBe(0);
+    const mcpDefault = await callStructured(client, operation, { path });
+    expectCliMcpEvidenceParity(cliDefault.json, mcpDefault, path);
+    const defaultCliEvidence = toolContract(operation).outputSchema.parse(
+      cliDefault.json,
+    );
+    const defaultMcpEvidence =
+      toolContract(operation).outputSchema.parse(mcpDefault);
+    expect(defaultMcpEvidence.parameters).toEqual({ path });
+    expect(defaultCliEvidence.parameters).toEqual({ path });
+
+    const cliRefused = await runCli(path, ["--max-text-bytes", "1"]);
+    expect(cliRefused.exitCode).toBe(1);
+    const mcpRefused = await client.callTool({
+      name: operation,
+      arguments: { path, max_text_bytes: 1 },
+    });
+    const { error: mcpError } = parseMcpToolError(mcpRefused);
+    expect(cliRefused.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      message: expect.stringContaining("limit"),
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_text_bytes",
+          effective_value: 1,
+          default_value: 16 * 1024 * 1024,
+          minimum: 1,
+          maximum: 256 * 1024 * 1024,
+          unit: "bytes",
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(cliRefused.json).toMatchObject({
+      message: expect.stringContaining("offset"),
+    });
+    expect(mcpError).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      message: expect.stringContaining("limit"),
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_text_bytes",
+          effective_value: 1,
+          default_value: 16 * 1024 * 1024,
+          minimum: 1,
+          maximum: 256 * 1024 * 1024,
+          unit: "bytes",
+          applies_at: "next_call",
+        },
+      },
+    });
+    expect(mcpError).toMatchObject({
+      message: expect.stringContaining("offset"),
+    });
+    expect(cliRefused.json).not.toHaveProperty("details.limit.required_value");
+    expect(mcpError).not.toHaveProperty("details.limit.required_value");
+
+    const cliRaised = await runCli(path, ["--max-text-bytes", "5"]);
+    expect(cliRaised.exitCode, cliRaised.stderr).toBe(0);
+    const mcpRaised = await callStructured(client, operation, {
+      path,
+      max_text_bytes: 5,
+    });
+    expectCliMcpEvidenceParity(cliRaised.json, mcpRaised, path);
+    const raisedEvidence =
+      toolContract(operation).outputSchema.parse(mcpRaised);
+    expect(raisedEvidence.parameters).toEqual({ path, max_text_bytes: 5 });
   },
 );

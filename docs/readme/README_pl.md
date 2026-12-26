@@ -157,6 +157,10 @@ nagraną aktywność programów i ruch sieciowy. Zobacz
 [obsługiwane formaty i wymagania](../reference/supported-targets.md) oraz
 [przewodniki](https://rea.tools/pl/guides/).
 
+Agent może też zajrzeć do programu w trakcie jego działania, na przykład
+odczytać jego pamięć, korzystając z narzędzia Frida albo, w systemie Linux, z
+GDB lub Rizin.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Do dekompilacji kodu natywnego wybierz dostawcę analizy, który obsługuje format

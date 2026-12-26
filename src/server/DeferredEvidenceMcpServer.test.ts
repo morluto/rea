@@ -1,3 +1,4 @@
+import { parseMcpToolError } from "../../tests/fixtures/mcpToolError.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import {
   Client,
@@ -106,6 +107,8 @@ const fixture = async (
   } = {},
 ) => {
   const calls = vi.fn<(n: number, context: ServerContext) => void>();
+  const validated = vi.fn<(n: number) => void>();
+  const canonicalInput = input.superRefine(({ n }) => validated(n));
   const closed = vi.fn();
   let loads = 0;
   const canonicalOutput = options.unionOutput
@@ -140,7 +143,7 @@ const fixture = async (
         target.registerTool(
           "fixture",
           {
-            inputSchema: input,
+            inputSchema: canonicalInput,
             outputSchema: canonicalOutput,
             _meta: familyMeta,
           },
@@ -209,6 +212,7 @@ const fixture = async (
     client,
     serverTransport,
     calls,
+    validated,
     closed,
     loads: () => loads,
   };
@@ -320,20 +324,25 @@ it("honors a selected tools/list page budget instead of the default", async () =
   );
 });
 
-it("refuses excess input before loading a deferred runtime, then admits a valid call", async () => {
-  const f = await fixture({ maximumInputElements: 2 });
+const checkDeferredInputLimit = async (
+  evidenceReferenceAlternative: boolean,
+) => {
+  const f = await fixture({
+    maximumInputElements: 3,
+    evidenceReferenceAlternative,
+  });
   const result = await f.client.callTool({
     name: "fixture",
-    arguments: { n: 3, other: [0] },
+    arguments: { n: 3, other: [0, 1] },
   });
-  expect(result.isError).toBe(true);
-  const text = result.content.find((part) => part.type === "text")?.text;
-  expect(JSON.parse(text ?? "null")).toMatchObject({
-    error: {
-      code: "resource_constraint",
-      details: { reported_limits: { max_input_elements: 2 } },
-    },
+  const { error } = parseMcpToolError(result);
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: { reported_limits: { max_input_elements: 3 } },
   });
+  expect(error.remediation.action.includes("retained-evidence")).toBe(
+    evidenceReferenceAlternative,
+  );
   expect(f.loads()).toBe(0);
   expect(f.calls).not.toHaveBeenCalled();
   await f.client.ping();
@@ -345,26 +354,28 @@ it("refuses excess input before loading a deferred runtime, then admits a valid 
   expect(admitted.structuredContent).toEqual({ n: 4 });
   expect(f.loads()).toBe(1);
   expect(f.calls).toHaveBeenCalledOnce();
+};
+
+it("refuses excess input before loading a deferred runtime, then admits a valid call", async () => {
+  await checkDeferredInputLimit(false);
+});
+
+it("keeps the connection's paging allowance when the runtime replaces delivery", async () => {
+  const { server } = await fixture({ maximumInputElements: 6 });
+  expect(server.delivery.canPageRetainedEvidence).toBe(false);
+  server.attachRuntime(
+    undefined,
+    new ToolResultDelivery(16_384),
+    catalog.identity,
+  );
+  expect(server.delivery.canPageRetainedEvidence).toBe(false);
+  expect(server.delivery.retainedEvidenceRecovery("fixture").next).toEqual({
+    operation: "export_evidence_bundle",
+  });
 });
 
 it("uses recorded Evidence-reference guidance without loading the deferred runtime", async () => {
-  const f = await fixture({
-    maximumInputElements: 2,
-    evidenceReferenceAlternative: true,
-  });
-  const result = await f.client.callTool({
-    name: "fixture",
-    arguments: { n: 3, other: [0] },
-  });
-  const text = result.content.find((part) => part.type === "text")?.text;
-  expect(JSON.parse(text ?? "null")).toMatchObject({
-    error: {
-      code: "resource_constraint",
-      remediation: { action: expect.stringContaining("retained-evidence") },
-    },
-  });
-  expect(f.loads()).toBe(0);
-  expect(f.calls).not.toHaveBeenCalled();
+  await checkDeferredInputLimit(true);
 });
 
 it("discovers without initialization, then shares one canonical runtime and preserves request metadata", async () => {
@@ -395,7 +406,12 @@ it("discovers without initialization, then shares one canonical runtime and pres
     expect((await a).structuredContent).toEqual({ n: 3 });
     expect((await b).structuredContent).toEqual({ n: 7 });
     expect(f.loads()).toBe(1);
-    expect(f.calls.mock.calls[0]?.[1].mcpReq._meta?.caller).toBe("retained");
+    expect(f.calls).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({
+        mcpReq: expect.objectContaining({ _meta: { caller: "retained" } }),
+      }),
+    );
     expect(await f.client.listTools()).toEqual(before);
     expect(changed).not.toHaveBeenCalled();
     const invalid = await f.client.callTool({
@@ -480,16 +496,27 @@ it("retrieves a prompt as the first operation", async () => {
   expect(f.loads()).toBe(1);
 });
 
-it("does not execute a tool cancelled while canonical loading is pending", async () => {
-  const startup = phaseGate();
-  const f = await fixture({ startup });
+const observeCancellation = (transport: InMemoryTransport) => {
   const cancelled = phaseArrival();
-  const previous = f.serverTransport.onmessage;
-  f.serverTransport.onmessage = (message, extra) => {
+  const previous = transport.onmessage;
+  transport.onmessage = (message, extra) => {
     previous?.(message, extra);
     if ("method" in message && message.method === "notifications/cancelled")
       cancelled.arrive();
   };
+  return {
+    reached: cancelled.reached,
+    restore() {
+      if (previous === undefined) delete transport.onmessage;
+      else transport.onmessage = previous;
+    },
+  };
+};
+
+it("does not execute a tool cancelled while canonical loading is pending", async () => {
+  const startup = phaseGate();
+  const f = await fixture({ startup });
+  const cancelled = observeCancellation(f.serverTransport);
   const controller = new AbortController();
   const pending = f.client.callTool(
     { name: "fixture", arguments: {} },
@@ -516,55 +543,73 @@ it("does not execute a tool cancelled while canonical loading is pending", async
     controller.abort();
     startup.release();
     await Promise.allSettled([pending, rejected, f.server.ensureRuntime()]);
-    if (previous === undefined) delete f.serverTransport.onmessage;
-    else f.serverTransport.onmessage = previous;
+    cancelled.restore();
   }
 });
 
-it("keeps an independent caller alive when its peer cancels during shared loading", async () => {
+it.each(["cold", "loaded"] as const)(
+  "keeps %s deferred requests tracked through execution",
+  async (stage) => {
+    const executing = phaseGate();
+    const f = await fixture({ execute: () => executing.hold() });
+    f.server.enableRequestTracking();
+    if (stage === "loaded") await f.server.ensureRuntime();
+    const pending = f.client.callTool({ name: "fixture", arguments: { n: 7 } });
+    try {
+      await executing.reached(pending, "deferred execution");
+      expect(await f.server.drainRequests(0)).toBe(false);
+    } finally {
+      executing.release();
+      await pending;
+    }
+    expect(f.validated.mock.calls).toEqual([[7]]);
+    expect(f.calls).toHaveBeenCalledTimes(1);
+    expect(await f.server.drainRequests(0)).toBe(true);
+  },
+);
+
+it("releases a cancelled request while its peer still waits for shared loading", async () => {
   const startup = phaseGate();
   const f = await fixture({ startup });
-  const secondRequest = phaseArrival();
-  const cancelled = phaseArrival();
-  let toolCalls = 0;
-  const previous = f.serverTransport.onmessage;
-  f.serverTransport.onmessage = (message, extra) => {
-    previous?.(message, extra);
-    if (
-      "method" in message &&
-      message.method === "tools/call" &&
-      ++toolCalls === 2
-    )
-      secondRequest.arrive();
-    if ("method" in message && message.method === "notifications/cancelled")
-      cancelled.arrive();
-  };
+  f.server.enableRequestTracking();
+  const observe = vi.spyOn(f.server, "runRequest");
+  const cancelled = observeCancellation(f.serverTransport);
   const controller = new AbortController();
   const a = f.client
-    .callTool({ name: "fixture", arguments: {} }, { signal: controller.signal })
+    .callTool(
+      { name: "fixture", arguments: { n: 7 } },
+      { signal: controller.signal },
+    )
     .catch(() => undefined);
   const pending: Promise<unknown>[] = [a];
   try {
     await startup.reached(a, "shared initialization");
     const b = f.client.callTool({ name: "fixture", arguments: { n: 8 } });
     pending.push(b);
-    await secondRequest.reached(b, "independent caller admission");
+    await waitFor(() => expect(observe).toHaveBeenCalledTimes(2));
     controller.abort();
     await cancelled.reached(
       f.server.ensureRuntime(),
       "peer cancellation notification",
     );
+    await waitFor(() =>
+      expect(observe.mock.settledResults[0]?.type).toBe("rejected"),
+    );
+    expect(await f.server.drainRequests(0)).toBe(false);
+    expect(f.validated).not.toHaveBeenCalled();
     startup.release();
     await a;
     expect((await b).structuredContent).toEqual({ n: 8 });
+    expect(f.validated.mock.calls).toEqual([[8]]);
+    expect(await f.server.drainRequests(0)).toBe(true);
     expect(f.calls).toHaveBeenCalledTimes(1);
     expect(f.loads()).toBe(1);
   } finally {
     controller.abort();
     startup.release();
     await Promise.allSettled([...pending, f.server.ensureRuntime()]);
-    if (previous === undefined) delete f.serverTransport.onmessage;
-    else f.serverTransport.onmessage = previous;
+    observe.mockRestore();
+    cancelled.restore();
   }
 });
 
@@ -591,23 +636,23 @@ it("joins late initialization during close and prevents target execution", async
 });
 
 it("cancels in-flight initialization when the server closes", async () => {
-  const startupSignals: AbortSignal[] = [];
+  const startup = phaseArrival<AbortSignal>();
   const server = new DeferredEvidenceMcpServer(
     catalog,
     new ToolResultDelivery(1024 * 1024),
     async (_target, signal) => {
-      startupSignals.push(signal);
+      startup.arrive(signal);
       await new Promise<void>((resolve) => {
         signal.addEventListener("abort", () => resolve(), { once: true });
       });
     },
   );
   const loading = server.ensureRuntime();
-  await waitFor(() => expect(startupSignals).toHaveLength(1));
+  const signal = await startup.reached(loading, "runtime initialization");
   await server.close();
   await loading;
-  expect(startupSignals[0]?.aborted).toBe(true);
-  expect(startupSignals[0]?.reason).toBe(OwnerCancellation.ownerClosed);
+  expect(signal.aborted).toBe(true);
+  expect(signal.reason).toBe(OwnerCancellation.ownerClosed);
 });
 
 it("retains failed cleanup for retry without loading a replacement runtime", async () => {
@@ -719,15 +764,12 @@ it("keeps one accepted settings snapshot through a deferred handler while the ne
 
 it("suggests advertised deferred tools for an unknown tool call without loading the runtime", async () => {
   const f = await fixture();
-  let message = "";
-  try {
-    await f.client.callTool({ name: "fixture-call", arguments: {} });
-    expect.unreachable("expected unknown tool call to fail");
-  } catch (error) {
-    expect(error).toMatchObject({ code: -32602 });
-    message = error instanceof Error ? error.message : String(error);
-  }
-  expect(message).toContain("Closest advertised tool: fixture.");
+  await expect(
+    f.client.callTool({ name: "fixture-call", arguments: {} }),
+  ).rejects.toMatchObject({
+    code: -32602,
+    message: expect.stringContaining("Closest advertised tool: fixture."),
+  });
   expect(f.loads()).toBe(0);
   expect(f.calls).not.toHaveBeenCalled();
 });

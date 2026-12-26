@@ -929,3 +929,231 @@ it("cancels historical graph file reads and rejects malformed JSON through the o
   }
   expect(resources.hasPending).toBe(false);
 });
+
+const ROOT_ENTRY = "module.exports = require('./lib/');\n";
+const LIBRARY = "module.exports = { value: 1 };\n";
+const EDITED = "module.exports = { value: 2 };\n";
+const BUNDLE = `(() => {
+  var modules = {
+    "./a.js": (module, exports, __webpack_require__) => {
+      module.exports = __webpack_require__("./b.js");
+    },
+    "./b.js": (module) => {
+      module.exports = 1;
+    },
+  };
+  var cache = {};
+  function __webpack_require__(id) {
+    var module = (cache[id] = { exports: {} });
+    modules[id](module, module.exports, __webpack_require__);
+    return module.exports;
+  }
+  __webpack_require__("./a.js");
+})();
+`.replaceAll("modules", "__webpack_modules__");
+const libraryMap = (content: string): string =>
+  JSON.stringify({
+    version: 3,
+    sources: ["webpack:///./lib/index.js"],
+    sourcesContent: [content],
+    names: [],
+    mappings: "AAAA",
+  });
+
+it.each<{
+  name: string;
+  previous: Record<string, string>;
+  current: Record<string, string>;
+  expected: Record<string, { status: string; paths: (string | undefined)[] }>;
+}>([
+  {
+    name: "a removed root file while a nested file is unchanged",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "lib/index.js": LIBRARY },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "lib/index.js": { status: "unchanged", paths: ["lib/index.js"] },
+    },
+  },
+  {
+    name: "a removed root file while two nested files are unchanged",
+    previous: {
+      "index.js": ROOT_ENTRY,
+      "esm/index.js": EDITED,
+      "lib/index.js": LIBRARY,
+    },
+    current: { "esm/index.js": EDITED, "lib/index.js": LIBRARY },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "esm/index.js": { status: "unchanged", paths: ["esm/index.js"] },
+      "lib/index.js": { status: "unchanged", paths: ["lib/index.js"] },
+    },
+  },
+  {
+    name: "a removed root file when the current tree has an outer directory",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "package/lib/index.js": LIBRARY },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "lib/index.js": {
+        status: "unchanged",
+        paths: ["package/lib/index.js"],
+      },
+    },
+  },
+  {
+    name: "a removed root file while a nested file is duplicated",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "copy/index.js": LIBRARY, "lib/index.js": LIBRARY },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "lib/index.js": {
+        status: "duplicated",
+        paths: ["copy/index.js", "lib/index.js"],
+      },
+    },
+  },
+  {
+    name: "a removed root file while a source map embeds the nested file",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "dist/main.js.map": libraryMap(LIBRARY) },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "lib/index.js": { status: "unchanged", paths: [undefined] },
+    },
+  },
+  {
+    name: "a removed root file while a nested bundle of two modules is unchanged",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": BUNDLE },
+    current: { "lib/index.js": BUNDLE },
+    expected: {
+      "index.js": { status: "unknown", paths: [] },
+      "lib/index.js": { status: "unchanged", paths: ["lib/index.js"] },
+    },
+  },
+  {
+    name: "a root file to a changed map source beside an unchanged nested file",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: {
+      "lib/index.js": LIBRARY,
+      "dist/main.js.map": libraryMap(EDITED),
+    },
+    expected: {
+      "index.js": { status: "modified", paths: [undefined] },
+      "lib/index.js": { status: "unchanged", paths: ["lib/index.js"] },
+    },
+  },
+  {
+    name: "a removed JSON source while a vendored file is unchanged",
+    previous: {
+      "main.js": LIBRARY,
+      "src/data.json": "[1]",
+      "vendor/src/data.json": "[2]",
+    },
+    current: { "main.js": LIBRARY, "vendor/src/data.json": "[2]" },
+    expected: {
+      "main.js": { status: "unchanged", paths: ["main.js"] },
+      "src/data.json": { status: "unknown", paths: [] },
+    },
+  },
+  {
+    name: "a removed root file while a nested bundle changed",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "lib/index.js": BUNDLE },
+    expected: {
+      "index.js": {
+        status: "split",
+        paths: ["lib/index.js", undefined, undefined],
+      },
+      "lib/index.js": {
+        status: "split",
+        paths: ["lib/index.js", undefined, undefined],
+      },
+    },
+  },
+  {
+    name: "a root file that moved and changed",
+    previous: { "index.js": ROOT_ENTRY, "lib/util.js": LIBRARY },
+    current: { "lib/index.js": EDITED, "lib/util.js": LIBRARY },
+    expected: {
+      "index.js": { status: "modified", paths: ["lib/index.js"] },
+      "lib/util.js": { status: "unchanged", paths: ["lib/util.js"] },
+    },
+  },
+  {
+    name: "a root file that moved and changed beside an unchanged nested file",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "lib/index.js": LIBRARY, "src/index.js": EDITED },
+    expected: {
+      "index.js": { status: "modified", paths: ["src/index.js"] },
+      "lib/index.js": { status: "unchanged", paths: ["lib/index.js"] },
+    },
+  },
+  {
+    name: "a root file overwritten with the nested file's bytes",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "index.js": LIBRARY, "lib/index.js": LIBRARY },
+    expected: {
+      "index.js": { status: "modified", paths: ["index.js"] },
+      "lib/index.js": {
+        status: "duplicated",
+        paths: ["index.js", "lib/index.js"],
+      },
+    },
+  },
+  {
+    name: "a nested file overwritten with the root file's bytes",
+    previous: { "index.js": ROOT_ENTRY, "lib/index.js": LIBRARY },
+    current: { "package/lib/index.js": ROOT_ENTRY },
+    expected: {
+      "index.js": { status: "unchanged", paths: ["package/lib/index.js"] },
+      "lib/index.js": { status: "modified", paths: ["package/lib/index.js"] },
+    },
+  },
+])("maps $name", async ({ previous, current, expected }) => {
+  const root = await createTestTempDirectory("rea-source-suffix-owner-");
+  for (const [tree, files] of Object.entries({ previous, current }))
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(join(root, tree, path, ".."), { recursive: true });
+      await writeFile(join(root, tree, path), content);
+    }
+  const { reference, comparison, application } = await compareTrees(
+    join(root, "previous"),
+    join(root, "current"),
+  );
+  for (const { status, limitations } of comparison.items)
+    if (status === "unknown")
+      expect(limitations).toContain(
+        "Every current location that ends with this source path holds the exact digest of a longer historical path, so no mapping was forced.",
+      );
+  const mapped = Object.fromEntries(
+    comparison.items.map((item) => [
+      item.source_path,
+      {
+        status: item.status,
+        paths: item.candidates
+          .filter(({ current_node_id: id }) =>
+            item.current_node_ids.includes(id),
+          )
+          .map(({ current_file_occurrence: file }) => file?.path)
+          .sort(),
+      },
+    ]),
+  );
+  expect(mapped).toEqual(expected);
+  for (const item of comparison.items)
+    expect(item.candidates).not.toHaveLength(0);
+
+  const reversed = compareSourceToBundle({
+    reference: { ...reference, entries: [...reference.entries].reverse() },
+    application: {
+      evidenceId: application.evidence.evidence_id,
+      rootArtifactSha256: application.rootArtifactSha256,
+      graph: {
+        ...application.graph,
+        nodes: [...application.graph.nodes].reverse(),
+      },
+    },
+  });
+  expect(reversed).toEqual(comparison);
+});

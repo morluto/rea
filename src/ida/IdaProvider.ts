@@ -15,7 +15,7 @@ import type {
   BinaryTarget,
 } from "../domain/binaryTargetTypes.js";
 import { err, ok } from "../domain/result.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type {
   AnalysisClient,
@@ -54,6 +54,7 @@ import {
   type IdaAdmission,
 } from "./IdaAdmission.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { refusedLaunchSettings } from "../providers/refusedLaunchSettings.js";
 import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
@@ -199,8 +200,10 @@ export class IdaProvider implements AnalysisProviderCandidate {
           this.#regexLimitation(),
         )
       : this.capabilities();
+    const refused = this.config.idaConfigurationFailure;
     const registrationDiagnostics = {
-      configured: this.config.idaMcpConfigPath !== undefined,
+      configured:
+        this.config.idaMcpConfigPath !== undefined || refused !== undefined,
       registration_path: this.config.idaMcpConfigPath ?? null,
       live_connection_probed: false,
     };
@@ -220,6 +223,19 @@ export class IdaProvider implements AnalysisProviderCandidate {
           : capability,
       ),
     });
+    if (refused !== undefined) {
+      const availability = refusedLaunchSettings(
+        refused,
+        "Unsetting leaves IDA unconfigured.",
+      );
+      return unavailable({
+        ...availability,
+        diagnostics: {
+          ...registrationDiagnostics,
+          ...availability.diagnostics,
+        },
+      });
+    }
     if (!config.ok) {
       const failure = projectAnalysisError(config.error);
       return unavailable({
@@ -377,7 +393,7 @@ export class IdaProvider implements AnalysisProviderCandidate {
     target: BinaryTarget,
     options?: AnalysisProfileResolutionOptions,
   ) {
-    if (options?.signal?.aborted === true)
+    if (isAborted(options?.signal))
       return err(cancelledBy("ida:profile", options.signal));
     const config = await this.#configuration(options);
     if (!config.ok) return config;
@@ -418,6 +434,8 @@ export class IdaProvider implements AnalysisProviderCandidate {
     );
   }
   async #configuration(options?: AnalysisProviderInspectionOptions) {
+    const refused = this.config.idaConfigurationFailure;
+    if (refused !== undefined) return err(refused);
     const scope = options?.scope;
     if (scope?.active === true) {
       const existing = this.#registrationByScope.get(scope);

@@ -1,11 +1,14 @@
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
+  NDS_BANNER_MAX_BYTES,
   NDS_DIRECTORY_DEPTH_LIMIT,
   NDS_HEADER_BYTES,
   NDS_MAX_FAT_BYTES,
   NDS_MAX_FNT_BYTES,
   NDS_MAX_OVERLAY_TABLE_BYTES,
   NDS_PATH_BYTES_LIMIT,
+  NDS_UNREADABLE_AREA_BYTES,
+  NDS_UNREADABLE_AREA_OFFSET,
   ndsTableReadRange,
   parseNdsHeader,
   parseNdsLayout,
@@ -72,6 +75,26 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
           metadata.arm7_overlay_table,
           NDS_MAX_OVERLAY_TABLE_BYTES,
         ),
+        banner:
+          metadata.banner_offset > 0 && metadata.banner_offset < fileSize
+            ? await read(
+                metadata.banner_offset,
+                Math.min(
+                  NDS_BANNER_MAX_BYTES,
+                  fileSize - metadata.banner_offset,
+                ),
+              )
+            : undefined,
+        unreadableArea:
+          fileSize > NDS_UNREADABLE_AREA_OFFSET
+            ? await read(
+                NDS_UNREADABLE_AREA_OFFSET,
+                Math.min(
+                  NDS_UNREADABLE_AREA_BYTES,
+                  fileSize - NDS_UNREADABLE_AREA_OFFSET,
+                ),
+              )
+            : undefined,
       };
       this.assertOpen(signal);
       layout = parseNdsLayout(

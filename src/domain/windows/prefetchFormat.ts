@@ -81,15 +81,21 @@ const readVersionTag = (reader: BinaryReader): PrefetchVersion | null => {
     : null;
 };
 
-export const hasPrefetchSignature = (prefix: Uint8Array): boolean => {
-  const reader = readerFor(prefix);
-  return readVersionTag(reader) !== null && hasScca(reader.bytes);
-};
-
 const hasScca = (bytes: Buffer): boolean =>
   bytes
     .subarray(SIGNATURE_OFFSET, SIGNATURE_OFFSET + SIGNATURE.length)
     .equals(SIGNATURE);
+
+const endsInsidePrefetchSignature = (
+  bytes: Buffer,
+  fileSize: number,
+): boolean =>
+  bytes.length === fileSize &&
+  bytes.length >= SIGNATURE_OFFSET &&
+  bytes.length < SIGNATURE_OFFSET + SIGNATURE.length &&
+  SIGNATURE.subarray(0, bytes.length - SIGNATURE_OFFSET).equals(
+    bytes.subarray(SIGNATURE_OFFSET),
+  );
 
 const MAM_VERSION_OFFSET = MAM_MAGIC.length;
 const MAM_ALGORITHM_MASK = 0x7f;
@@ -97,9 +103,10 @@ const MAM_VERSION = 4;
 const MAM_CHECKSUM_FLAG = 0x80;
 const MAM_CHECKSUM_BYTES = 4;
 const hasMamMagic = (bytes: Uint8Array): boolean =>
-  bytes.length > MAM_MAGIC.length &&
+  bytes.length >= MAM_MAGIC.length &&
   Buffer.from(bytes.subarray(0, MAM_MAGIC.length)).equals(MAM_MAGIC) &&
-  ((bytes[MAM_VERSION_OFFSET] ?? 0) & MAM_ALGORITHM_MASK) === MAM_VERSION;
+  (bytes.length < MAM_VERSION_OFFSET + 1 ||
+    ((bytes[MAM_VERSION_OFFSET] ?? 0) & MAM_ALGORITHM_MASK) === MAM_VERSION);
 
 const mamHeaderBytes = (bytes: Uint8Array): number =>
   MAM_HEADER_BYTES +
@@ -107,7 +114,20 @@ const mamHeaderBytes = (bytes: Uint8Array): number =>
     ? 0
     : MAM_CHECKSUM_BYTES);
 
-export const hasMamSignature = hasMamMagic;
+export const recognizesPrefetchCapture = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
+  if (hasMamMagic(prefix)) return true;
+  const reader = readerFor(prefix);
+  if (readVersionTag(reader) === null) return false;
+  const { bytes } = reader;
+  return (
+    hasScca(bytes) ||
+    (bytes.length > SIGNATURE_OFFSET &&
+      endsInsidePrefetchSignature(bytes, fileSize))
+  );
+};
 
 export const prefetchFileBytesSchema = z
   .number()
@@ -180,11 +200,25 @@ const decodePrefetchHeader = (
       field: "version",
       offset: 0,
     });
-  if (!hasScca(bytes))
+  if (!hasScca(bytes)) {
+    if (endsInsidePrefetchSignature(bytes, fileBytes))
+      throw truncatedInput(
+        FORMAT,
+        "The file ends inside the Prefetch signature.",
+        {
+          field: "signature",
+          offset: SIGNATURE_OFFSET,
+          extent: {
+            availableBytes: bytes.length - SIGNATURE_OFFSET,
+            requiredBytes: SIGNATURE.length,
+          },
+        },
+      );
     throw malformedInput(FORMAT, 'The Prefetch signature is not "SCCA".', {
       field: "signature",
       offset: SIGNATURE_OFFSET,
     });
+  }
   if (bytes.length < COMMON_HEADER_BYTES)
     throw truncatedInput(FORMAT, "The file ends inside the Prefetch header.", {
       field: "common_header",

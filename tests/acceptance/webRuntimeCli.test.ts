@@ -10,6 +10,7 @@ import { z } from "zod";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { webEventListenersSchema } from "../../src/domain/webEventListeners.js";
 import { startRuntimeBrowser } from "../fixtures/webRuntime.js";
+// distinct-adapter: CLI checks matching browser execution progress arming, canonical observation duration bounds, default native CDP composition and SIGINT cleanup. MCP boundary checks SDK schema advertisement, instrumentation effects, session-owned inline runtime evidence and provider progress for observe_web_execution.
 
 const entrypoint = fileURLToPath(
   new URL("../../scripts/rea.mjs", import.meta.url),

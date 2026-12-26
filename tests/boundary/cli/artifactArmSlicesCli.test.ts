@@ -12,7 +12,6 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 
 const envelope = z.object({ ok: z.literal(true), data: z.unknown() });
 
-/** Compare Evidence apart from adapter-owned request facts. */
 const sharedEvidence = (evidence: Evidence): Record<string, unknown> => {
   const shared: Record<string, unknown> = { ...evidence };
   delete shared.evidence_id;
@@ -21,7 +20,6 @@ const sharedEvidence = (evidence: Evidence): Record<string, unknown> => {
   return shared;
 };
 
-/** Normalize the fresh extraction destination chosen independently per adapter. */
 const extractionParityView = (evidence: Evidence) => {
   const normalized = artifactExtractionResultSchema.parse(
     evidence.normalized_result,

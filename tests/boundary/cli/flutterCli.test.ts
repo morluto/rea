@@ -6,6 +6,7 @@ import { aotFixtureImage } from "../../../src/flutter/FlutterBuild.fixture.js";
 import { flutterInputSchemas } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
 import { createFlutterApk } from "../../fixtures/flutterApk.js";
 import { serveCli } from "./cliServeHarness.js";
+// distinct-adapter: CLI checks in-process CLI schema advertisement, canonical local-path validation and apk_limits.abi_count refusal/recovery. MCP checks exact reported archive ABI selection, full Unicode selector grammar and inline evidence records.
 
 it.each(["identify-flutter-build", "inspect-dart-aot"])(
   "%s advertises a schema through the public CLI",

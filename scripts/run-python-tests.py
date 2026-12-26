@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -99,8 +100,25 @@ missing_families = [
 ]
 if missing_families:
     fail("missing_bridge_family", families=missing_families)
-if not list(root.joinpath("tests/support/analysis-efficiency").glob("test_*.py")):
+analysis_tests = sorted(
+    path
+    for path in (root / "tests/support/analysis-efficiency").glob("test_*.py")
+    if path.is_file()
+)
+if not analysis_tests:
     fail("missing_analysis_efficiency_tests")
+undiscoverable = [
+    path.name for path in analysis_tests if not re.fullmatch(r"\w+", path.stem)
+]
+if undiscoverable:
+    fail(
+        "undiscoverable_analysis_efficiency_tests",
+        files=undiscoverable,
+        reason=(
+            "unittest discovery skips these filenames. Rename them using "
+            "letters, digits and underscores, e.g. test_example_case.py."
+        ),
+    )
 modules = [
     ".".join(path.relative_to(root).with_suffix("").parts) for path in bridge_tests
 ]

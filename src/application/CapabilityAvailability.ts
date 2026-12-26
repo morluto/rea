@@ -38,7 +38,7 @@ export interface CapabilityAvailabilityFacts {
 
 export type ProcessPrerequisites = Pick<
   AvailabilityPolicy,
-  "ownedProcessAvailability"
+  "ownedProcessAvailability" | "processCapturePtyFailure"
 >;
 
 export interface CapabilityAvailabilityProbes {
@@ -50,6 +50,9 @@ export interface CapabilityAvailabilityProbes {
     signal: AbortSignal,
   ) => Promise<ProviderAvailability>;
   readonly adbAnalysisAvailability?: (
+    signal: AbortSignal,
+  ) => Promise<ProviderAvailability>;
+  readonly jvmAnalysisAvailability?: (
     signal: AbortSignal,
   ) => Promise<ProviderAvailability>;
   readonly apktoolAnalysisAvailability?: (

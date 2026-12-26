@@ -45,4 +45,27 @@ describe("hostExecutableMarking", () => {
       hostExecutableMarking("/scratch/whoami.exe", file(0o644), "darwin"),
     ).toBe(false);
   });
+
+  it("never marks a POSIX directory or symlink executable from its mode bits", () => {
+    const symlink = {
+      mode: 0o120777,
+      isFile: () => false,
+      isSymbolicLink: () => true,
+    };
+    for (const platform of ["linux", "darwin"] as const) {
+      expect(
+        hostExecutableMarking("/scratch/app", directory(0o755), platform),
+      ).toBe(false);
+      expect(
+        hostExecutableMarking(
+          "/scratch/app",
+          { ...directory(0o755), mode: 0o40755n },
+          platform,
+        ),
+      ).toBe(false);
+      expect(hostExecutableMarking("/scratch/link", symlink, platform)).toBe(
+        false,
+      );
+    }
+  });
 });

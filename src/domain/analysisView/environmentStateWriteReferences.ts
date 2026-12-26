@@ -8,6 +8,7 @@ import {
   type JsonObject,
   type StateEntity,
 } from "./environmentStateRules.js";
+import { normalizedFieldName } from "../environment/environmentStateWords.js";
 import type { FieldRule, WriteBody } from "./environmentStateWriteRules.js";
 
 type ReferenceRule = Extract<FieldRule, { rule: "reference" }>;
@@ -18,10 +19,7 @@ export type ReferencedEntity = (
 ) => readonly JsonObject[];
 
 const stemOf = (name: string): string =>
-  name
-    .replace(/(?:Id|ID|_id|_ID|Ids|_ids)$/u, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/gu, "");
+  normalizedFieldName(name.replace(/(?:Id|ID|_id|_ID|Ids|_ids)$/u, ""));
 
 const projects = (object: JsonObject, fields: JsonObject): boolean =>
   Object.entries(object).every(
@@ -61,6 +59,27 @@ export const referenceRule = (
     : undefined;
 };
 
+const projectedType = (
+  element: JsonObject,
+  held: readonly StateEntity[],
+): string | undefined => {
+  let match: StateEntity | undefined;
+  for (const entity of held) {
+    if (!projects(element, entity.fields)) continue;
+    if (match !== undefined) return undefined;
+    match = entity;
+  }
+  if (match === undefined) return undefined;
+  const type = match.type;
+  let seen = false;
+  for (const entity of held) {
+    if (entity.type !== type) continue;
+    if (seen) return undefined;
+    seen = true;
+  }
+  return type;
+};
+
 const listReferenceRule = (
   field: string,
   value: readonly JsonValue[],
@@ -72,15 +91,15 @@ const listReferenceRule = (
   const recorded = Object.keys(first);
   if (recorded.length === 0) return undefined;
   const stems = new Set([stemOf(field), stemOf(field).replace(/s$/u, "")]);
-  const members = Object.entries(body).filter(
-    ([member, sent]) =>
-      stems.has(stemOf(member)) &&
-      Array.isArray(sent) &&
-      sent.length === value.length,
-  );
+  const members = Object.entries(body).filter(([member, sent]) => {
+    if (!Array.isArray(sent) || sent.length !== value.length) return false;
+    if (stems.has(stemOf(member))) return true;
+    const plural = member.replace(/(?:IDs|_IDS)$/u, "Ids");
+    return plural !== member && stems.has(stemOf(plural));
+  });
   if (members.length !== 1) return undefined;
   const [member, sent] = members[0]! as [string, JsonValue[]];
-  const types = new Set<string>();
+  let type: string | undefined;
   let fieldSet: ReadonlySet<string> | undefined;
   for (const [index, element] of value.entries()) {
     if (!isObject(element)) return undefined;
@@ -93,16 +112,17 @@ const listReferenceRule = (
     }
     const id = scalarText(sent[index]);
     const held = id === undefined ? [] : named(id);
-    const match = held.filter((entity) => projects(element, entity.fields));
-    if (match.length !== 1) return undefined;
-    types.add(match[0]!.type);
+    const matched = projectedType(element, held);
+    if (matched === undefined || (type !== undefined && matched !== type))
+      return undefined;
+    type = matched;
   }
-  if (types.size !== 1) return undefined;
+  if (type === undefined) return undefined;
   return {
     field,
     rule: "reference",
     member,
-    type: [...types][0]!,
+    type,
     fields: recorded,
     many: true,
   };

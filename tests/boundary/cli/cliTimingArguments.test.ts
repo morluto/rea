@@ -112,3 +112,27 @@ it("takes the doctor words and timing global out of the doctor's arguments", () 
   });
   expect(classifyCliEntrypoint(["mcp", "add"], {})).toEqual({ kind: "cli" });
 });
+
+it("leaves tokens after a bare separator untouched for command validation", () => {
+  const input = [
+    "inspect-byte-entropy",
+    "--json",
+    "--timings",
+    "--",
+    "--help",
+    "--format=md",
+    "--no-timings",
+  ];
+  const actual = parseCliGlobalArguments(input);
+  expect(actual.arguments).toEqual(input);
+  expect(actual.command).toEqual([
+    "inspect-byte-entropy",
+    "--",
+    "--help",
+    "--format=md",
+    "--no-timings",
+  ]);
+  expect([...actual.flags]).toEqual(["--json", "--timings"]);
+  expect(actual.outputValues).toEqual([]);
+  expect(actual.timings).toBe(true);
+});

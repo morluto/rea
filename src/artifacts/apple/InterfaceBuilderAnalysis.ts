@@ -78,7 +78,7 @@ import {
 } from "../../domain/apple/plistNumbers.js";
 import {
   hasBinaryPlistSignature,
-  hasNibArchiveSignature,
+  hasNibArchiveMagicPrefix,
 } from "../../domain/apple/appleArchiveFormat.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -198,7 +198,7 @@ const decodeInterfaceBuilderBundle = async (
           remainingInputBytes,
         );
         aggregateInputBytes += bytes.length;
-        const isNibArchive = hasNibArchiveSignature(bytes);
+        const isNibArchive = hasNibArchiveMagicPrefix(bytes);
         let nib: ReturnType<typeof projectNibArchive> | null = null;
         let xmlText: string | undefined;
         let scalarPlan!: PlistDecodePreflight;

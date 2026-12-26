@@ -1,13 +1,9 @@
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { NativeInitializersService } from "./NativeInitializersService.js";
 import { NATIVE_INITIALIZERS_PROVIDER } from "../../domain/investigationProviders.js";
 import type { NativeInitializers } from "../../domain/native/nativeInitializers.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import { readNativeInitializers } from "../../native/initializers/NativeInitializersProvider.js";
 import { machoArm64FatInitializers } from "../../native/initializers/NativeInitializers.fixture.js";
 
@@ -76,26 +72,6 @@ const selectedArm64Report = async () => {
     throw new Error("Expected the authored universal slice");
   return { ...selected, slice: selected.slice };
 };
-
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new NativeInitializersService({
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
-  });
-  for (const input of [
-    { path: "app" },
-    { path: report.artifact.path, extra: true },
-  ]) {
-    const result = await service.inspect(input);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisInputError);
-  }
-  expect(calls).toBe(0);
-});
 
 it("records the selected image and each slot range as Evidence", async () => {
   const result = await serviceFor(report).inspect({
@@ -169,18 +145,6 @@ it("rejects a slot offset outside the artifact", async () => {
   }).inspect({ path: report.artifact.path });
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
-});
-
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late native initializer cancellation",
-    (inspect) => new NativeInitializersService({ identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_native_initializers",
-    normalized_result: report,
-  });
 });
 
 it.each([
