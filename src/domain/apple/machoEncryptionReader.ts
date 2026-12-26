@@ -303,6 +303,11 @@ const classifyCommand = (
       status: "malformed",
       reason: `load command ${command.index} ${command.kind} has cmdsize ${command.cmdsize}, expected ${expectedSize}`,
     };
+  if (command.kind === "LC_ENCRYPTION_INFO_64" && command.pad !== 0)
+    return {
+      status: "malformed",
+      reason: `load command ${command.index} ${command.kind} has nonzero reserved pad ${String(command.pad ?? 0)}`,
+    };
   if (cryptoff + cryptsize > sliceSize)
     return {
       status: "malformed",

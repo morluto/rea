@@ -24,6 +24,7 @@ const encryption = (
   },
   wide = true,
   size = wide ? 24 : 20,
+  pad = 0,
 ): Uint8Array => {
   const bytes = new Uint8Array(size);
   const view = new DataView(bytes.buffer);
@@ -34,6 +35,7 @@ const encryption = (
     view.setUint32(12, fields.cryptsize, true);
     view.setUint32(16, fields.cryptid, true);
   }
+  if (size >= 24) view.setUint32(20, pad, true);
   return bytes;
 };
 
@@ -833,6 +835,16 @@ describe("Mach-O encryption reader: defects are never absent", () => {
       reason: expect.stringMatching(
         /load command 0\b.*LC_ENCRYPTION_INFO_64.*appears.*32-bit/iu,
       ),
+    },
+    {
+      name: "a nonzero reserved pad",
+      image: () =>
+        machoImage({
+          commands: [
+            encryption({ cryptoff: 0, cryptsize: 0, cryptid: 0 }, true, 24, 1),
+          ],
+        }),
+      reason: "load command 0 LC_ENCRYPTION_INFO_64 has nonzero reserved pad 1",
     },
     {
       name: "an unexpected cmdsize",
