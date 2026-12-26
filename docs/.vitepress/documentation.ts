@@ -520,6 +520,11 @@ export const documentationSections = [
         "guides/artifacts/",
       ),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
+      guideAtRoute(
+        "Java Card CAP files",
+        "/java-card-cap",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Ren'Py archives", "/renpy-archives", "guides/artifacts/"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
