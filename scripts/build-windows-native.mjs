@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
@@ -119,7 +119,7 @@ if (!(await exists(join(headers, "node_api.h")))) {
   run("tar", ["xzf", archive, "-C", cache]);
   headers = join(cache, `node-v${nodeVersion}`, "include", "node");
 }
-const artifact = WINDOWS_NATIVE_ARTIFACT.artifact;
+const artifactPath = join(output, WINDOWS_NATIVE_ARTIFACT.artifact);
 const sources = [
   "addon.cc",
   "filesystem.cc",
@@ -182,7 +182,7 @@ try {
     "-luser32",
     "-lwindowscodecs",
     "-o",
-    join(output, artifact),
+    relative(root, artifactPath),
   ]);
 } finally {
   await rm(importDirectory, { recursive: true, force: true });
@@ -190,7 +190,7 @@ try {
 const packageJson = JSON.parse(
   await readFile(join(root, "package.json"), "utf8"),
 );
-const bytes = await readFile(join(output, artifact));
+const bytes = await readFile(artifactPath);
 const delayImports = validateWindowsNativeDelayImports(bytes);
 if (!delayImports.ok) throw delayImports.error;
 const created = createWindowsNativeManifest(packageJson.version, bytes);

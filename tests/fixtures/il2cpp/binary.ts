@@ -318,22 +318,30 @@ const writeGenericMethods = (
 
 export const createIl2cppDyldBindFixture = (
   raw: bigint,
-  slotOffset = POINTERS,
+  slotOffset: number | readonly number[] = POINTERS,
 ): Buffer => {
   const bytes = Buffer.from(createIl2cppBinaryFixture());
   const command = 104;
   const streamOffset = 0xf00;
-  const offsetBytes: number[] = [];
-  let remaining = slotOffset;
-  do {
-    const byte = remaining & 0x7f;
-    remaining >>>= 7;
-    offsetBytes.push(byte | (remaining === 0 ? 0 : 0x80));
-  } while (remaining !== 0);
+  const slots = typeof slotOffset === "number" ? [slotOffset] : slotOffset;
+  const offsetBytes = (slot: number) => {
+    const encoded: number[] = [];
+    let remaining = slot;
+    do {
+      const byte = remaining & 0x7f;
+      remaining >>>= 7;
+      encoded.push(byte | (remaining === 0 ? 0 : 0x80));
+    } while (remaining !== 0);
+    return encoded;
+  };
   const stream = Buffer.concat([
     Buffer.from([0x3e, 0x40]),
     Buffer.from("_FixtureMethod\0", "utf8"),
-    Buffer.from([0x51, 0x70, ...offsetBytes, 0x90, 0x00]),
+    Buffer.from([
+      0x51,
+      ...slots.flatMap((slot) => [0x70, ...offsetBytes(slot), 0x90]),
+      0x00,
+    ]),
   ]);
   bytes.writeUInt32LE(2, 16);
   bytes.writeUInt32LE(120, 20);
@@ -344,7 +352,7 @@ export const createIl2cppDyldBindFixture = (
   stream.copy(bytes, streamOffset);
   bytes.writeUInt32LE(7, 88);
   bytes.writeUInt32LE(7, 92);
-  bytes.writeBigUInt64LE(raw, slotOffset);
+  for (const slot of slots) bytes.writeBigUInt64LE(raw, slot);
   return bytes;
 };
 

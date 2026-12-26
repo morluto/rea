@@ -68,6 +68,16 @@ hand-written code never sets `LITBASE`. Processor extensions and
 calling-convention compatibility remain specific to the selected Ghidra
 language; family recognition alone does not establish them.
 
+Xtensa code, such as an ESP32's, repeats short stretches with a `loop`, `loopgtz`
+or `loopnez` instruction instead of a jump back. Ghidra 12.2 shows such a stretch
+without the repeat ([Ghidra issue 9027](https://github.com/NationalSecurityAgency/ghidra/issues/9027)).
+After a fresh import's analysis, REA connects the end of a loop to its start, so
+pseudocode, basic blocks and references show the repeat. A session limitation gives
+the counts. REA leaves a loop alone when its body does not decode in one piece, changes
+the loop's own registers, or ends in an instruction that Ghidra would leave another way.
+Assemblers write the second kind for bodies over 256 bytes. In existing-project mode REA
+changes nothing. A result for a function with such a loop names it.
+
 Retained process diagnostics can report termination by `SIGKILL`; the signal alone
 cannot establish an OOM kill. REA gives neutral recovery guidance and preserves the
 signal. Confirm resource causes from process output or host/container records;
@@ -81,16 +91,48 @@ exact file offset) use
 available. They preserve the active request's
 `failure_output`, target/profile identity and runtime/log coordinates, while
 omitting cumulative launcher stdout/stderr and launch-support output. Startup,
-process, protocol and other remote failures retain full session diagnostics.
+process, protocol and other remote failures retain bounded session diagnostics.
 The Ghidra client still owns its bounded cumulative output; this projection does
 not clear it or alter session readiness. Log paths refer to the owned ephemeral
 runtime and are removed by normal cleanup.
+
+To keep logs after cleanup, set `REA_GHIDRA_DIAGNOSTICS_DIR` to the absolute path
+of an existing directory before starting REA. Each Ghidra run creates a
+subdirectory. Failures, including rejected requests, report its path in
+`diagnostics_export_path`.
+
+After shutdown, `manifest.json` lists the status of each file. REA records
+`stdout.log` and `stderr.log` beyond the in-memory limit and marks those streams
+`complete`, `incomplete` or `error`. REA copies `ghidra.log` and `script.log` after
+the process stops. A `captured` log contains the available bytes. Whether Ghidra
+produced every message remains unknown. An absent source is `unavailable`.
+
+REA redacts transport credentials. Logs may include target paths and other
+diagnostic data. You own the exports and decide when to delete them. REA reports
+export failures and still cleans up the runtime. It publishes a new manifest
+without replacing an existing file. Use a directory on a filesystem that
+supports hard links. If publication fails, the logs can remain without a new
+manifest.
 
 Provider selection and profile identity follow
 [MCP contracts](../reference/mcp-contracts.md#identity-and-discovery). One deep
 provider stays bound to the target; runtime failure never selects another
 provider automatically. The contracts below describe Ghidra observations,
 not equivalence with another engine's pseudocode or analysis database.
+
+## Compiled bridge cache
+
+Ghidra compiles REA's Java bridge when a session starts. On Linux and macOS, REA
+keeps the compiled classes in `${XDG_CACHE_HOME:-~/.cache}/rea/ghidra-bridge`
+(`~/Library/Caches/rea/ghidra-bridge` on macOS) and copies them into later
+sessions, so only the first start compiles them. The cache holds no target data.
+
+REA compiles the bridge again when the bridge sources, a library in the Ghidra
+installation, the Ghidra release or the JDK changes. It keeps the eight most
+recently used builds. If the directory is missing, unwritable, or writable by
+other accounts, the session starts without the cache. You can delete the
+directory at any time; `rea uninstall --purge-data` also removes it. Windows
+sessions compile the bridge on every start.
 
 ## Request payload ceiling
 
@@ -107,23 +149,50 @@ request ceiling.
 
 ## Admitted inventory semantics
 
-| Concern          | Ghidra contract                                                                                                                                                                                                                                                                                 |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Program identity | One `analyzeHeadless` import produces exactly one Program; `list_documents` therefore returns exactly one name.                                                                                                                                                                                 |
-| Addresses        | Default memory uses lowercase `0x` hexadecimal. Non-default and external spaces use `<percent-encoded-space>:0x<hex>` and remain round-trippable. The handshake commits image base and default address-space name.                                                                              |
-| Symbols          | `list_names` includes address-bearing memory and external symbols, including dynamic symbols, while excluding variable and no-address namespace records. Each item reports primary, dynamic, external, symbol type, and source facts.                                                           |
-| Procedures       | Both non-external and external functions are listed. A local thunk remains distinct from its resolved target; exact and qualified name lookup fails on ambiguity rather than guessing.                                                                                                          |
-| Strings          | Only Ghidra-defined string `Data` is observed. Items report charset, byte length, and whether a required null terminator is missing. The API cannot distinguish a present terminator from fixed/Pascal layouts when no terminator is missing, so that state is named `present_or_not_required`. |
-| Memory           | Memory-block end addresses are exclusive. Read/write/execute, initialization, overlay, address space, and image base are direct Ghidra observations, after any memory-map preparation a lane documents, such as the [RISC-V load layout](ghidra-riscv.md#load-layout).                          |
-| Inventory        | Procedure, symbol, and string listings plus searches return the complete matching collection in one response; callers do not provide offsets or result-count limits.                                                                                                                            |
-| Search           | Literal and Java-regex searches return every match in the immutable provider-defined inventory; string search does not cover every text sequence in artifact bytes. Search waits for a reply or caller cancellation; there are no caller-supplied offsets or result-count limits.               |
-| Analysis state   | The bridge reports whether initial auto-analysis completed. If analysis timed out, the bridge answers readiness probes and refuses analysis requests. Replies have a separate `bridge.max_reply_bytes` limit (256 MiB by default).                                                              |
+| Concern          | Ghidra contract                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Program identity | One `analyzeHeadless` import produces exactly one Program; `list_documents` therefore returns exactly one name.                                                                                                                                                                                                                                                        |
+| Addresses        | Default memory uses lowercase `0x` hexadecimal. Non-default and external spaces use `<percent-encoded-space>:0x<hex>` and remain round-trippable. The handshake commits image base and default address-space name.                                                                                                                                                     |
+| Symbols          | `list_names` includes address-bearing memory and external symbols, including dynamic symbols, while excluding variable and no-address namespace records. Each item reports primary, dynamic, external, symbol type, and source facts.                                                                                                                                  |
+| Procedures       | Both non-external and external functions are listed. A local thunk remains distinct from its resolved target; exact and qualified name lookup fails on ambiguity rather than guessing.                                                                                                                                                                                 |
+| Strings          | Ghidra-defined string `Data` is observed, plus [Delphi string literals](#delphi-string-literals) in Borland programs. Items report charset, byte length, and whether a required null terminator is missing. The API cannot distinguish a present terminator from fixed/Pascal layouts when no terminator is missing, so that state is named `present_or_not_required`. |
+| Memory           | Memory-block end addresses are exclusive. Read/write/execute, initialization, overlay, address space, and image base are direct Ghidra observations, after any memory-map preparation a lane documents, such as the [RISC-V load layout](ghidra-riscv.md#load-layout).                                                                                                 |
+| Inventory        | Procedure, symbol, and string listings plus searches return the complete matching collection in one response; callers do not provide offsets or result-count limits.                                                                                                                                                                                                   |
+| Search           | Literal and Java-regex searches return every match in the immutable provider-defined inventory; string search does not cover every text sequence in artifact bytes. Search waits for a reply or caller cancellation; there are no caller-supplied offsets or result-count limits.                                                                                      |
+| Analysis state   | The bridge reports whether initial auto-analysis completed. If analysis timed out, the bridge answers readiness probes and refuses analysis requests. Replies have a separate `bridge.max_reply_bytes` limit (256 MiB by default).                                                                                                                                     |
 
-String-search completeness applies only to Ghidra-defined string `Data`. Packed
+String-search completeness applies only to this string inventory. Packed
 or undefined literals, including Rust strings, may be absent; an empty result
 does not prove text is absent. Both list and search Evidence carry this
 limitation. When an address is known, use `read_bytes` and `xrefs` to inspect
 bytes and references.
+
+### Delphi string literals
+
+Ghidra does not define short Delphi strings such as `"6"`, and it can cut a text
+at its first accented letter. REA reads these literals from the program bytes and
+adds them to `list_strings`, `search_strings`, `trace_feature` and the
+`referenced_strings` of `analyze_function`. It does not change the Ghidra
+database, so pseudocode can still show a name such as `DAT_0040eea0`.
+
+REA does this only for programs that Ghidra or the DOS header identifies as
+Borland or Delphi. A literal has a reference count of `-1`, a length, the text
+and an end marker exactly where the length says. The program must also use its
+address, either through a Ghidra reference or as a stored pointer. Resources are
+not searched.
+
+These rows have a `layout` in their `string` facts:
+
+- `delphi_ansi_literal`: one or more bytes for each character. Delphi 2009 and
+  later store the code page with the text. For older programs, REA uses the code
+  page from the version information, or `windows-1252` when there is none, and
+  reports `encoding_status: "inferred"`. If the text looks wrong, read the bytes
+  with `read_bytes` and decode them with another code page.
+  An encoding such as `code page 57002` means that REA cannot decode the code page
+  the literal declares, and characters outside ASCII are shown as the replacement character.
+- `delphi_unicode_literal`: UTF-16 text from Delphi 2009 and later.
+
+A literal replaces the Ghidra strings that start inside it.
 
 String searches and `trace_feature` retain each matched row's Ghidra-reported
 encoding, termination and byte length. These describe the database's defined
@@ -161,10 +230,19 @@ is `REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB`; explicit values are 1..2047 MiB to
 avoid overflow in Ghidra's signed integer byte conversion. Omission or runtime
 `null` preserves the installed provider's default. Changes apply before the
 next native decompile, and native option changes clear its old cached function
-state. A failed decompile preserves the original diagnostic and reports the
-effective payload allowance; payload recovery applies only when that diagnostic
+state. A failed decompile preserves the original diagnostic. REA reports the
+effective payload allowance and how to raise it only when that diagnostic
 identifies payload exhaustion. Raising these controls does not raise the MCP
 client's deadline or receive buffer.
+
+`Low-level Error: PTRSUB off of non structured pointer type` is a defect in
+Ghidra's decompiler that no REA setting changes. Ghidra 12.2 is known to fail
+this way when one variable is used as both a structure pointer and a function
+pointer ([ghidra#10375](https://github.com/NationalSecurityAgency/ghidra/issues/10375)).
+`analyze_function` still returns the function's assembly, callers, callees,
+references and basic blocks. In a session that allows annotations, changing the
+function's structure-pointer parameters to `void *` with the
+`annotate_native_function` `signature` field and decompiling again may avoid it.
 
 ## C text for signatures and type definitions
 
@@ -673,6 +751,39 @@ page. These blocks are never searched. Cancellation returns a typed error.
 See [Active request cancellation](#active-request-cancellation) for session
 behavior.
 Hopper byte search remains unavailable until its implementation is verified.
+
+## Byte signatures
+
+`derive_byte_signature`
+(`rea derive-byte-signature PATH 0x401000 --provider ghidra`) builds a pattern
+for the instructions at an address and compares it with all loaded, initialized,
+non-overlay memory. Use it to find the same code in another build, where
+addresses have shifted. See
+[Find a function in another build](../guides/native/native-investigation.md#find-a-function-in-another-build).
+
+The signature starts at the address and grows one instruction at a time, from
+`min_length` (default 16 bytes) until nothing else matches. It stops at
+`max_length` (default 64) or at the end of the function. If other places still
+match, `status` is `ambiguous`, `competing` lists up to 100 of them, and
+`limited_by` says which end was reached.
+
+Bits that encode an address stay open, because they change when code or data
+moves. `variable_bytes` gives the reason for each range:
+
+- `relocation`: the image has a relocation there.
+- `absolute_address`: the instruction contains the full address.
+- `pc_relative`: the instruction contains a distance to the target, as in most
+  calls and branches.
+- `address_part`: the instruction contains part of an address, such as an ARM64
+  `adrp` page or the offset added to it.
+
+Other numbers stay fixed. Ghidra reports which bits belong to an operand, so a
+register in the same operand can be open too. When only part of a byte is fixed,
+`mask` is set; pass it to `search_bytes` with `pattern`.
+
+An address built from two shifted halves, such as MIPS `lui` or ARM `movt`, can
+keep its upper half fixed. The signature is still correct for this image, but it
+may find nothing in a build that moved the data.
 
 ## Instruction search
 

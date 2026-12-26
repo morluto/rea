@@ -22,6 +22,16 @@ it.each([
   ["an overflowing numeric options slot", `spawn("git", [], 1e400)`],
   ["a negated numeric options slot", `spawn("git", [], -5)`],
   ["a BigInt args slot", `spawn("git", 0n)`],
+  ["a logical-not options slot", `spawn("tool", [], !0)`],
+  ["a bitwise-not options slot", `spawn("tool", [], ~5)`],
+  ["a unary-plus options slot", `spawn("tool", [], +5)`],
+  ["a NaN options slot for spawn", `spawn("tool", NaN)`],
+  ["an Infinity options slot for spawn", `spawn("tool", Infinity)`],
+  ["a NaN third-slot options for spawn", `spawn("tool", [], NaN)`],
+  ["a NaN options slot for execFile", `execFile("tool", NaN)`],
+  ["an Infinity options slot for execFile", `execFile("tool", Infinity)`],
+  ["a NaN options slot for fork", `fork("tool.js", NaN)`],
+  ["an Infinity options slot for fork", `fork("tool.js", Infinity)`],
 ] as const)("emits no child-process fact for %s", (_name, call) => {
   expect(spawnsFor(call)).toEqual([]);
 });
@@ -45,26 +55,6 @@ it.each([
   ["exec with a string second argument", `exec("tool", "inherit")`],
 ] as const)("keeps %s", (_name, call) => {
   expect(spawnsFor(call)).toHaveLength(1);
-});
-
-it.each([
-  ["a logical-not options slot", `spawn("tool", [], !0)`],
-  ["a bitwise-not options slot", `spawn("tool", [], ~5)`],
-  ["a unary-plus options slot", `spawn("tool", [], +5)`],
-] as const)("emits no child-process fact for %s", (_name, call) => {
-  expect(spawnsFor(call)).toEqual([]);
-});
-
-it.each([
-  ["a NaN options slot for spawn", `spawn("tool", NaN)`],
-  ["an Infinity options slot for spawn", `spawn("tool", Infinity)`],
-  ["a NaN third-slot options for spawn", `spawn("tool", [], NaN)`],
-  ["a NaN options slot for execFile", `execFile("tool", NaN)`],
-  ["an Infinity options slot for execFile", `execFile("tool", Infinity)`],
-  ["a NaN options slot for fork", `fork("tool.js", NaN)`],
-  ["an Infinity options slot for fork", `fork("tool.js", Infinity)`],
-] as const)("emits no child-process fact for %s", (_name, call) => {
-  expect(spawnsFor(call)).toEqual([]);
 });
 
 it.each([

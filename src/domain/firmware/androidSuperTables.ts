@@ -299,7 +299,7 @@ export const readSuperPartitions = (
     "partitions",
     (record, offset, index): SuperPartition => {
       const name = readNameBytes(record, offset).toString("latin1");
-      if (!/^[A-Za-z0-9_]+$/u.test(name))
+      if (!/^[A-Za-z0-9_-]+$/u.test(name))
         throw malformedSuper(
           "Invalid Android super partition name",
           "name",

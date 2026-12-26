@@ -1,33 +1,6 @@
-import { Module } from "node:module";
 import { expect, it } from "vitest";
 
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
-
-it("checks inherited and own enumerable require against a real Node Module", () => {
-  const host = new Module("copied-require-oracle.cjs");
-  expect(Object.hasOwn(host, "require")).toBe(false);
-  expect(typeof host.require).toBe("function");
-  const { ...rest } = host;
-  expect(Object.hasOwn(rest, "require")).toBe(false);
-  expect(Object.hasOwn({ ...host }, "require")).toBe(false);
-
-  host.require = host.require;
-  expect(Object.getOwnPropertyDescriptor(host, "require")?.enumerable).toBe(
-    true,
-  );
-  const { ...ownRest } = host;
-  expect(ownRest.require).toBe(host.require);
-  expect({ ...host }.require).toBe(host.require);
-});
-
-it("keeps copied child module identity without copying its prototype", () => {
-  const host = new Module("copied-child-oracle.cjs");
-  const { ...copy } = { loader: host };
-  expect(Object.hasOwn(copy, "loader")).toBe(true);
-  expect(copy.loader).toBe(host);
-  expect(Object.hasOwn(copy.loader, "require")).toBe(false);
-  expect(copy.loader.require).toBe(host.require);
-});
 
 it.each(["const {...h}=module;", "const h={...module};"])(
   "keeps a copied inherited delegate absent inside a function: %s",

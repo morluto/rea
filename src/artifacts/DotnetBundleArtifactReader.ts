@@ -1,3 +1,11 @@
+import {
+  artifactFileByteSource,
+  createExactArtifactRead,
+} from "./ArtifactFileRange.js";
+import {
+  PaddingByteCounts,
+  scanArtifactPadding,
+} from "./ArtifactPaddingScan.js";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import { Readable } from "node:stream";
@@ -94,34 +102,51 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const source = await this.#source.readSelectedPath(signal);
+    const bytes = artifactFileByteSource(
+      source.handle,
+      source.initial.size,
+      signal,
+    );
     const header =
       this.#admission?.headerOffset ??
-      (await findDotnetBundleHeader(
-        source.handle,
-        source.initial.size,
-        signal,
-      ));
+      (await findDotnetBundleHeader(bytes, signal));
     if (header === undefined)
       throw unsupportedArtifact(
         "dotnet-bundle",
         "Selected file has no .NET bundle header",
       );
-    const bundle = await readDotnetBundle(
-      source.handle,
-      source.initial.size,
-      header,
-      signal,
-      this.limits,
-    );
+    const bundle = await readDotnetBundle(bytes, header, signal, this.limits);
+    this.#assertOpen(signal);
+    const limitations: string[] = [];
+    if (bundle.interiorGaps.length > 0) {
+      const counts = new PaddingByteCounts();
+      await scanArtifactPadding({
+        ranges: bundle.interiorGaps.map(({ offset, size }) => ({
+          offset,
+          length: size,
+          counts,
+        })),
+        budget: bundle.headerOffset,
+        read: createExactArtifactRead(
+          this.format,
+          source.handle,
+          bundle.headerOffset,
+          () => this.#assertOpen(signal),
+        ),
+      });
+      if (counts.firstNonzero !== undefined)
+        limitations.push(
+          `${String(counts.nonzeroBytes)} nonzero byte(s) between .NET bundle members or before the manifest, the first at offset ${String(counts.firstNonzero)}, were not exposed as entries.`,
+        );
+    }
     await this.#source.readSelectedPath(signal);
     this.#assertOpen(signal);
     const trailingBytes = source.initial.size - bundle.manifestEnd;
-    this.#coverageLimitations =
-      trailingBytes === 0
-        ? []
-        : [
-            `${String(trailingBytes)} byte(s) follow the .NET bundle manifest at offset ${String(bundle.manifestEnd)} and were not examined.`,
-          ];
+    if (trailingBytes > 0)
+      limitations.push(
+        `${String(trailingBytes)} byte(s) follow the .NET bundle manifest at offset ${String(bundle.manifestEnd)} and were not examined.`,
+      );
+    this.#coverageLimitations = limitations;
     this.#indexEntries(bundle);
     this.#admission = undefined;
   }

@@ -35,7 +35,11 @@ import {
   IDA_CALLEE_DISCOVERY,
   unavailableCallGraph,
 } from "./IdaCallGraph.js";
-import { IdaToolRejection, type IdaMcpConnection } from "./IdaMcpConnection.js";
+import {
+  IdaOutputTruncationError,
+  IdaToolRejection,
+  type IdaMcpConnection,
+} from "./IdaMcpConnection.js";
 import type { IdaOperation } from "./IdaProviderCapabilities.js";
 import {
   IDA_LIMITATIONS,
@@ -125,6 +129,7 @@ export class IdaOperationRunner {
       readonly signal?: AbortSignal | undefined;
       readonly regexMatchingDeadline?: RegexMatchingDeadline | undefined;
       readonly regexWorkerHeapRequest?: RegexWorkerHeapRequest | undefined;
+      readonly stringPageTimeoutMs?: number | undefined;
       readonly selectorOrigin?: "provider" | undefined;
       readonly x86Only?: boolean;
       readonly callGraphAvailable?: boolean;
@@ -140,6 +145,7 @@ export class IdaOperationRunner {
   async call(
     tool: string,
     args: Readonly<Record<string, JsonValue>>,
+    timeoutMs?: number,
   ): Promise<JsonValue> {
     if (isAborted(this.options.signal))
       throw cancelledBy(tool, this.options.signal);
@@ -152,6 +158,7 @@ export class IdaOperationRunner {
             arguments: scoped,
             result: await this.connection.call(tool, scoped, {
               signal: this.options.signal,
+              ...(timeoutMs === undefined ? {} : { timeoutMs }),
             }),
           }
         : await this.options.invoke(tool, scoped);
@@ -341,19 +348,40 @@ export class IdaOperationRunner {
     if (this.protocol === "native")
       this.limitations.push(IDA_NATIVE_STRING_LIMITATION);
     const result: { address: string; value: string }[] = [];
-    const limit = this.isHexRaysBridge ? 1000 : 100;
+    const pattern =
+      candidatePattern ?? (this.protocol === "native" ? "[\\s\\S]*" : "(?s).*");
+    const pageTimeoutMs = this.options.stringPageTimeoutMs;
+    let limit = this.isHexRaysBridge ? 1000 : 100;
     let offset: number | null = 0;
     while (offset !== null) {
       const current: number = offset;
-      const page = idaStringsPageSchema.parse(
-        await this.call("find_regex", {
-          pattern:
-            candidatePattern ??
-            (this.protocol === "native" ? "[\\s\\S]*" : "(?s).*"),
-          offset,
-          limit,
-        }),
-      );
+      const pageDeadline =
+        pageTimeoutMs === undefined
+          ? undefined
+          : performance.now() + pageTimeoutMs;
+      let retryTimeoutMs: number | undefined;
+      let raw: JsonValue;
+      for (;;) {
+        try {
+          raw = await this.call(
+            "find_regex",
+            { pattern, offset: current, limit },
+            retryTimeoutMs,
+          );
+          break;
+        } catch (cause: unknown) {
+          if (
+            !(cause instanceof IdaOutputTruncationError) ||
+            pageDeadline === undefined ||
+            limit === 1
+          )
+            throw cause;
+          retryTimeoutMs = Math.ceil(pageDeadline - performance.now());
+          if (retryTimeoutMs <= 0) throw cause;
+          limit = Math.floor(limit / 2);
+        }
+      }
+      const page = idaStringsPageSchema.parse(raw);
       if (page.error !== undefined && page.error !== null)
         throw new AnalysisProtocolError(
           `${this.protocol === "native" ? "Native IDA" : "IDA"} string search failed: ${page.error}`,

@@ -57,31 +57,27 @@ it.each([
   },
 );
 
+const closeFailure = { reason: "close failed", resources: ["descriptor"] };
+
 it("requires an integrity failure to name its check, including when rebuilt", () => {
   // @ts-expect-error An integrity failure names the check that failed.
   void new ArtifactReaderFailure("integrity", "unnamed integrity failure");
   const primary = new ArtifactReaderFailure("integrity", "carrier changed", {
     integrityCheck: "container-identity",
   });
-  const rebuilt = new ArtifactReaderFailure(primary.reason, primary.message, {
-    cause: primary,
-    ...primary.primaryFacts(),
-  });
+  const rebuilt = ArtifactReaderFailure.withCleanup(primary, closeFailure);
   expect(rebuilt.integrityCheck).toBe("container-identity");
   const reason: ArtifactReaderFailure["reason"] = primary.reason;
   // @ts-expect-error A rebuild with a non-literal reason carries the check.
   void new ArtifactReaderFailure(reason, "rebuilt without its check");
 });
 
-it("keeps a file-size refusal's observed size through a rebuild", () => {
+it("keeps a file-size refusal's observed size through cleanup", () => {
   const primary = new ArtifactReaderFailure("limit", "too large", {
     boundary: "file-size",
-    observedBytes: 4097n,
+    observedBytes: 9_007_199_254_740_993n,
   });
-  const rebuilt = new ArtifactReaderFailure(primary.reason, primary.message, {
-    cause: primary,
-    ...primary.primaryFacts(),
-  });
-  expect(rebuilt.observedBytes).toBe(4097n);
+  const rebuilt = ArtifactReaderFailure.withCleanup(primary, closeFailure);
+  expect(rebuilt.observedBytes).toBe(9_007_199_254_740_993n);
   expect(rebuilt.boundary).toBe("file-size");
 });

@@ -27,8 +27,9 @@ import type { NativeInitializerResolution } from "../../domain/native/nativeInit
 import {
   elfAbsoluteRelocationType,
   elfCopyRelocationType,
+  elfPlatformAbsoluteRelocationType,
   elfRelativeRelocationType,
-  elfRelocationWidthLookup,
+  elfSectionRelocationExtent,
 } from "../../domain/native/elfPointerRelocations.js";
 import type { NativeSection } from "../../domain/native/nativeSectionDirectory.js";
 import type { InitializerNotes } from "./initializerNotes.js";
@@ -353,6 +354,10 @@ export const relocationFromEntry = (
 ): SlotRelocation => {
   const relative = elfRelativeRelocationType(facts.machine, facts.bits);
   const absolute = elfAbsoluteRelocationType(facts.machine, facts.bits);
+  const platformAbsolute = elfPlatformAbsoluteRelocationType(
+    facts.machine,
+    facts.bits,
+  );
   if (entry.type === relative && entry.symbolIndex === 0) {
     const addend = addendOf(entry, inplace);
     if (addend === null) return unresolved();
@@ -375,7 +380,7 @@ export const relocationFromEntry = (
     };
   if (
     (symbol.section.kind !== "section" && symbol.section.kind !== "absolute") ||
-    entry.type !== absolute ||
+    (entry.type !== absolute && entry.type !== platformAbsolute) ||
     symbol.type === STT_TLS ||
     symbol.type === STT_GNU_IFUNC
   )
@@ -449,16 +454,64 @@ const firstOverlap = (
   return low;
 };
 
-const copySize = (
-  symbols: readonly ElfInitializerSymbol[] | undefined,
-  symbolIndex: number,
-): bigint | undefined =>
-  symbolIndex === 0 ? undefined : symbols?.[symbolIndex]?.size;
+const SECTION_RELOCATION_OVERRUN =
+  "A section relocation extends beyond its target mapping; affected slots are unresolved.";
+
+const sectionWriteSpan = (
+  input: SectionRelocInput,
+  skip: (section: NativeSection) => void,
+) => {
+  const extentOf = elfSectionRelocationExtent(input.machine, input.bits);
+  const copy = elfCopyRelocationType(input.machine, input.bits);
+  let copyAllowance = input.bytes.length;
+  return (
+    section: NativeSection,
+    target: NativeSection | undefined,
+    symbols: readonly ElfInitializerSymbol[] | undefined,
+    entry: NonNullable<ReturnType<typeof readElfRelocationEntryAt>>,
+  ): number | undefined => {
+    if (!input.relocatable && entry.type === copy) {
+      const size =
+        entry.symbolIndex === 0
+          ? undefined
+          : symbols?.[entry.symbolIndex]?.size;
+      if (size !== undefined && size <= BigInt(copyAllowance)) {
+        copyAllowance -= Number(size);
+        return Number(size);
+      }
+      input.notes.add(
+        size === undefined
+          ? "A section COPY relocation's write size is not established; slots without a relocation are unresolved."
+          : "Section COPY relocation sizes exceed the file byte count allowance; slots without a relocation are unresolved.",
+      );
+      skip(section);
+      return undefined;
+    }
+    const extent = extentOf(entry);
+    if (typeof extent !== "object") return extent;
+    const { padding } = extent;
+    if (padding === undefined || padding < 0n) {
+      skip(section);
+      input.notes.add(
+        "A RISC-V alignment relocation lacks a nonnegative padding length.",
+      );
+    } else if (
+      padding > 0n &&
+      (padding > BigInt(input.bytes.length) ||
+        recordTarget(input, target, entry.offset, Number(padding)) === null)
+    ) {
+      skip(section);
+      input.notes.add(SECTION_RELOCATION_OVERRUN);
+    }
+    return 0;
+  };
+};
 
 export interface SectionRelocationScan {
   readonly found: ReadonlyMap<string, SlotRelocation>;
   readonly clobbered: ReadonlySet<string>;
   readonly complete: boolean;
+  readonly platformAbsoluteApplied: boolean;
 }
 
 const SHF_ALLOC = 2n;
@@ -478,7 +531,13 @@ export const sectionRelocations = async (
 ): Promise<SectionRelocationScan> => {
   const found = new Map<string, SlotRelocation>();
   const clobbered = new Set<string>();
-  if (input.wanted.length === 0) return { found, clobbered, complete: true };
+  if (input.wanted.length === 0)
+    return {
+      found,
+      clobbered,
+      complete: true,
+      platformAbsoluteApplied: false,
+    };
   const bySection = new Map<number | null, Map<bigint, ElfInitializerSlot>>();
   for (const slot of input.wanted) {
     const key = input.relocatable ? slot.sectionIndex : null;
@@ -516,28 +575,13 @@ export const sectionRelocations = async (
     return false;
   };
   let budget = SECTION_RELOCATION_RECORD_SCAN;
-  const relative = elfRelativeRelocationType(input.machine, input.bits);
-  const copy = elfCopyRelocationType(input.machine, input.bits);
-  const relocationWidths = elfRelocationWidthLookup(input.machine, input.bits);
-  let copyAllowance = input.bytes.length;
-  const copySpan = (
-    section: NativeSection,
-    symbols: readonly ElfInitializerSymbol[] | undefined,
-    symbolIndex: number,
-  ): number | null => {
-    const size = copySize(symbols, symbolIndex);
-    if (size !== undefined && size <= BigInt(copyAllowance)) {
-      copyAllowance -= Number(size);
-      return Number(size);
-    }
-    input.notes.add(
-      size === undefined
-        ? "A section COPY relocation's write size is not established; slots without a relocation are unresolved."
-        : "Section COPY relocation sizes exceed the file byte count allowance; slots without a relocation are unresolved.",
-    );
-    skip(section);
-    return null;
-  };
+  const writeSpan = sectionWriteSpan(input, skip);
+  const platformAbsolute = elfPlatformAbsoluteRelocationType(
+    input.machine,
+    input.bits,
+  );
+  const platformAbsoluteKeys = new Set<string>();
+  const undecoded = new Set<string>();
   for (const [position, section] of input.sections.entries()) {
     const encoding = applicable(input, section);
     if (encoding === null) continue;
@@ -606,17 +650,7 @@ export const sectionRelocations = async (
         skip(section);
         break;
       }
-      const copied =
-        !input.relocatable && parsed.type === copy
-          ? copySpan(section, symbols, parsed.symbolIndex)
-          : null;
-      const extent =
-        copied ??
-        (parsed.type === relative
-          ? word
-          : parsed.type === 0
-            ? 0
-            : relocationWidths?.get(parsed.type));
+      const extent = writeSpan(section, target, symbols, parsed);
       const span = extent ?? word;
       if (span === 0) continue;
       const spanBigInt = span === word ? wordBigInt : BigInt(span);
@@ -640,9 +674,7 @@ export const sectionRelocations = async (
       const fullWrite = writtenFileOffset !== null;
       if (!fullWrite) {
         complete = false;
-        input.notes.add(
-          "A section relocation extends beyond its target mapping; affected slots are unresolved.",
-        );
+        input.notes.add(SECTION_RELOCATION_OVERRUN);
       }
       if (
         minWantedVa === undefined ||
@@ -666,15 +698,24 @@ export const sectionRelocations = async (
           span === word &&
           !found.has(key)
         ) {
+          if (extent === undefined) undecoded.add(key);
           const inplace =
             encoding === "rel"
               ? readInitializerWord(reader, writtenFileOffset, input.bits)
               : null;
-          found.set(key, relocationFromEntry(input, parsed, symbols, inplace));
+          const applied = relocationFromEntry(input, parsed, symbols, inplace);
+          found.set(key, applied);
+          if (
+            parsed.type === platformAbsolute &&
+            applied.method === "symbol_addend"
+          )
+            platformAbsoluteKeys.add(key);
           continue;
         }
         found.delete(key);
+        platformAbsoluteKeys.delete(key);
         clobbered.add(key);
+        undecoded.delete(key);
       }
     }
     if (stopped) {
@@ -683,9 +724,18 @@ export const sectionRelocations = async (
       break;
     }
   }
+  if (undecoded.size > 0)
+    input.notes.add(
+      `${String(undecoded.size)} initializer slot(s) have section relocations of a kind this reader does not decode.`,
+    );
   if (clobbered.size > 0)
     input.notes.add(
       `${String(clobbered.size)} initializer slot(s) are partly overwritten or relocated more than once by section relocations and are listed as unresolved.`,
     );
-  return { found, clobbered, complete };
+  return {
+    found,
+    clobbered,
+    complete,
+    platformAbsoluteApplied: platformAbsoluteKeys.size > 0,
+  };
 };

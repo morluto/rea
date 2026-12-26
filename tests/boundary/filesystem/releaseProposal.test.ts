@@ -8,7 +8,7 @@ import {
 } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -1421,17 +1421,8 @@ const releasePatchFixture = async (outsideProject = false) => {
     await symlink(directory, join(dependencies, "release-please"), "junction");
   await writeFile(join(project, "package.json"), '{"type":"module"}');
   await writeFile(patchPath, patch);
-  await copyScriptsWithImports(
-    ["scripts/lib/release-proposal.mjs"],
-    project,
-    source,
-  );
-  for (const dependency of ["markdown-it", "semver", "zod"])
-    await symlink(
-      dirname(require.resolve(`${dependency}/package.json`)),
-      join(dependencies, dependency),
-      "junction",
-    );
+  await mkdir(join(project, "src"));
+  await copyScriptsWithImports(["scripts/prepare.mjs"], project, source);
   for (const member of ["package.json", ...members]) {
     await mkdir(dirname(join(directory, member)), { recursive: true });
     await copyFile(join(upstreamDirectory, member), join(directory, member));
@@ -1446,15 +1437,11 @@ const releasePatchFixture = async (outsideProject = false) => {
     execute("git", args, { cwd: directory, env: environment });
   await git("apply", "--reverse", patchPath);
   const apply = () =>
-    execute(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `import { applyReleasePleasePatch } from ${JSON.stringify(pathToFileURL(join(project, "scripts/lib/release-proposal.mjs")).href)}; await applyReleasePleasePatch();`,
-      ],
-      { cwd: project, env: environment, timeout: 10_000 },
-    );
+    execute(process.execPath, ["scripts/prepare.mjs"], {
+      cwd: project,
+      env: { ...environment, HUSKY: "0" },
+      timeout: 10_000,
+    });
   const contents = () =>
     Promise.all(
       members.map((member) => readFile(join(directory, member), "utf8")),
@@ -1466,7 +1453,7 @@ it.each([
   { location: "inside the checkout", outsideProject: false },
   { location: "outside the checkout", outsideProject: true },
 ])(
-  "applies the private dependency patch $location and is idempotent",
+  "prepares the dependency $location twice without release history packages",
   async ({ outsideProject }) => {
     const fixture = await releasePatchFixture(outsideProject);
     const original = await fixture.contents();

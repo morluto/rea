@@ -7,6 +7,8 @@ import { Worker } from "node:worker_threads";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -23,14 +25,12 @@ const withReader = async <T>(
   bytes: Buffer,
   use: (reader: UnityFsArtifactReader) => Promise<T>,
 ): Promise<T> => {
-  const reader = new UnityFsArtifactReader(
-    await createTestTempFile("rea-unityfs-", "content.bundle", bytes),
+  const reader = closedAfterTest(
+    new UnityFsArtifactReader(
+      await createTestTempFile("rea-unityfs-", "content.bundle", bytes),
+    ),
   );
-  try {
-    return await use(reader);
-  } finally {
-    await reader.close();
-  }
+  return await use(reader);
 };
 
 const members: readonly UnityFsMember[] = [
@@ -446,5 +446,58 @@ describe("UnityFsArtifactReader member streams", () => {
       terminateSpy.mockRestore();
       onSpy.mockRestore();
     }
+  });
+});
+
+it.each([0, 2])(
+  "keeps invalid node paths in decoded table coordinates with codec %i",
+  async (blocksInfoCompression) => {
+    const path = "asset-name";
+    const bytes = buildUnityFs([{ path, data: "x" }], {
+      blocksInfoCompression,
+    });
+    const storedPath = bytes.indexOf(path);
+    expect(storedPath).toBeGreaterThan(54);
+    bytes[storedPath] = 0xff;
+
+    await withReader(bytes, async (reader) => {
+      const failed = collectEntries(reader);
+      await expect(failed).rejects.not.toHaveProperty("parseFailure.offset");
+      await expect(failed).rejects.toMatchObject({
+        reason: "malformed",
+        parseFailure: {
+          kind: "malformed",
+          format: "unityfs",
+          field: "node-path",
+          detail: expect.stringContaining("decoded table offset 54"),
+        },
+      });
+    });
+  },
+);
+
+it("reports the actual and declared bundle lengths without rounding unsafe widths", async () => {
+  const complete = buildUnityFs(members);
+  const short = complete.subarray(0, -3);
+  await withReader(short, async (reader) => {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "unityfs",
+        field: "bundle",
+        offset: 0,
+        extent: {
+          availableBytes: short.length,
+          requiredBytes: complete.length,
+        },
+      },
+    });
+  });
+  complete.writeBigUInt64BE((1n << 53n) + 1n, 32);
+  await withReader(complete, async (reader) => {
+    const failed = collectEntries(reader);
+    await expect(failed).rejects.toMatchObject({ reason: "truncated" });
+    await expect(failed).rejects.not.toHaveProperty("parseFailure.extent");
   });
 });

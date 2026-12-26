@@ -39,6 +39,32 @@ const occurrenceFacts = (inventory: ArtifactInventoryResult) =>
       left.logical_path.localeCompare(right.logical_path),
     );
 
+cliTest.for([
+  {
+    label: "a truncated cartridge",
+    marker: Buffer.from([0x4e, 0x45, 0x53, 0x1a, 255]),
+  },
+  { label: "a Godot pack", marker: Buffer.from("GDPC") },
+  { label: "a UnityFS bundle", marker: Buffer.from("UnityFS") },
+])(
+  "keeps an ISO descriptor when its system area resembles $label",
+  async ({ marker }, { cli }) => {
+    const root = await createTestTempDirectory("rea-iso9660-claims-");
+    const path = join(root, "image.bin");
+    const { bytes } = buildIso9660Image();
+    bytes.set(marker);
+    await writeFile(path, bytes);
+    const { graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+    );
+    expect(graph.manifest.root_format).toBe("iso9660");
+    expect(graph.coverage.status).toBe("unknown");
+    expect(graph.limitations).toContain(
+      `${String(marker.length)} nonzero byte(s) in the ISO 9660 system area, the first at offset 0, were not interpreted.`,
+    );
+  },
+);
+
 cliTest(
   "compares Joliet ISO 9660 facts across CLI and MCP and extracts through CLI",
   async ({ cli }) => {
@@ -67,6 +93,7 @@ cliTest(
         },
       ],
     });
+    bytes.write("NSO0", 0, "ascii");
     await writeFile(source, bytes);
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
@@ -119,7 +146,27 @@ cliTest(
     expect(opened.structuredContent).toMatchObject({
       result: { kind: "archive", format: "iso9660" },
     });
-    const reply = await call("inspect_artifact", {});
+    const expandedBytes = readme.length + setup.length;
+    const { error } = parseMcpToolError(
+      await call("inspect_artifact", {
+        artifact_limits: { expanded_bytes: 1 },
+      }),
+    );
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        boundary: "capacity",
+        reader_limit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective_value: 1,
+          required_value: expandedBytes,
+          can_increase: true,
+        },
+      },
+    });
+    const reply = await call("inspect_artifact", {
+      artifact_limits: { expanded_bytes: expandedBytes },
+    });
     const inspection = evidenceResult(reply, artifactInspectionResultSchema);
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
     expect(inventory.manifest.root_format).toBe(graph.manifest.root_format);

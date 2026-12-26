@@ -108,7 +108,7 @@ const dependencyInstallProblems = (
     });
 };
 
-const main = async () => {
+export const checkDependencyInstall = async () => {
   const root = process.cwd();
   try {
     const [manifest, rootLock] = await Promise.all([
@@ -154,4 +154,4 @@ const main = async () => {
   }
 };
 
-if (import.meta.main) await main();
+if (import.meta.main) await checkDependencyInstall();

@@ -23,6 +23,7 @@ import {
 } from "./webBundleScriptAnalysis.js";
 import { appendAll } from "./appendAll.js";
 import { compositeKey } from "./unicodeCodePointOrder.js";
+import { sourceMapExclusionLimitation } from "./webSourceMapCoverage.js";
 
 export const buildCapturedWebBundleAnalysis = (
   inspection: WebPageInspection,
@@ -494,22 +495,43 @@ const buildUnknowns = (input: UnknownsInput): WebBundleAnalysis["unknowns"] => [
         },
       ]),
   ...captureOmissionUnknowns("source_maps", input.omittedSourceMaps),
-  ...(input.sourceMaps.status === "not_requested" ||
-  input.sourceMaps.status === "included"
-    ? []
-    : [
-        {
-          dimension: "source_maps" as const,
-          reason:
-            input.sourceMaps.limitation ??
-            "One or more requested source maps were unavailable or incomplete",
-          affected_script_keys: input.sourceMaps.items
-            .filter(({ status }) => status !== "included")
-            .map(({ script_key }) => script_key)
-            .sort(),
-        },
-      ]),
+  ...sourceMapUnknowns(input.sourceMaps),
 ];
+
+const sourceMapUnknowns = (
+  sourceMaps: WebBundleAnalysis["observations"]["source_maps"],
+): WebBundleAnalysis["unknowns"] => {
+  const excluded = (sourceMaps.excluded ?? []).filter(
+    ({ count }) => count !== 0,
+  );
+  const unretainedKeys = sourceMaps.items
+    .filter(({ status }) => status !== "included")
+    .map(({ script_key }) => script_key)
+    .sort();
+  const fetchIncomplete =
+    excluded.length === 0
+      ? sourceMaps.status === "partial" || sourceMaps.status === "unavailable"
+      : unretainedKeys.length > 0 ||
+        sourceMaps.processed < sourceMaps.requested;
+  return [
+    ...excluded.map((exclusion) => ({
+      dimension: "source_maps" as const,
+      reason: sourceMapExclusionLimitation(exclusion),
+      affected_script_keys: [],
+    })),
+    ...(fetchIncomplete
+      ? [
+          {
+            dimension: "source_maps" as const,
+            reason:
+              (excluded.length === 0 ? sourceMaps.limitation : undefined) ??
+              "One or more requested source maps were unavailable or incomplete",
+            affected_script_keys: unretainedKeys,
+          },
+        ]
+      : []),
+  ];
+};
 
 interface CaptureBudgetOmission {
   readonly count: number | null;

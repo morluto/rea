@@ -1,13 +1,21 @@
 import { open, readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { inspectSqliteDatabaseInputSchema } from "../domain/sqlite/sqliteDatabase.js";
-import { foreignHeaderPrefix, SQLITE_HEADER } from "../domain/sqliteFormat.js";
+import {
+  foreignHeaderPrefix,
+  SQLITE_DATABASE_HEADER_BYTES,
+  SQLITE_HEADER,
+} from "../domain/sqliteFormat.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { withOwnedFileHandle } from "../filesystem/OwnedRegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { inspectSqliteDatabaseSnapshot } from "./SqliteDatabaseInspection.js";
 import {
+  SQLITE_CORRUPT,
   SQLITE_DATABASE_LIMITS,
+  SQLITE_NOMEM,
+  SQLITE_NOTADB,
+  SQLITE_TOOBIG,
   SqliteColumnEvaluationFailure,
   SqliteColumnLimitFailure,
   SqliteInspectionFailure,
@@ -15,10 +23,6 @@ import {
   sqlitePrimaryResultCode,
 } from "./SqliteDatabaseLimits.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-
-const SQLITE_CORRUPT = 11;
-const SQLITE_NOTADB = 26;
-const SQLITE_DATABASE_HEADER_BYTES = 100;
 
 type RejectedHeader =
   | { readonly reason: "unrecognized" | "malformed" }
@@ -102,9 +106,9 @@ const main = async (): Promise<void> => {
                   rejectedHeader?.reason ??
                   (cause instanceof SqliteInspectionFailure
                     ? cause.reason
-                    : code === 7
-                      ? "memory"
-                      : code === 18
+                    : code === SQLITE_NOMEM
+                      ? "sqlite-nomem"
+                      : code === SQLITE_TOOBIG
                         ? "output-limit"
                         : "malformed"),
                 message,

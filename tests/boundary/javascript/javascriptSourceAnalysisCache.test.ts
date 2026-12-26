@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { ArtifactResourceScope } from "../../../src/resources/index.js";
 import {
   javaScriptTransferRetentionBytes,
@@ -164,68 +166,66 @@ describe("JavaScriptSourceAnalysisCache", () => {
   });
 
   it("refunds parent result-budget reservations when trimmed or discarded via settleGraphRetention", async () => {
-    const worker = new JavaScriptAnalysisWorker(
-      { heapMb: 256, timeoutMs: 30_000 },
-      undefined,
-      3,
+    const worker = closedAfterTest(
+      new JavaScriptAnalysisWorker(
+        { heapMb: 256, timeoutMs: 30_000 },
+        undefined,
+        3,
+      ),
     );
-    try {
-      const code = [
-        "export function f(a, b) {",
-        "  const c = a + b;",
-        "  return { value: c };",
-        "}",
-      ].join("\n");
-      const file1 = cacheSourceFile("src/trim1.mjs", code, "6".repeat(64));
-      const file2 = cacheSourceFile("src/trim2.mjs", code, "7".repeat(64));
-      const file3 = cacheSourceFile("src/trim3.mjs", code, "8".repeat(64));
-      const liveRes = await worker.analyze(file1, {
-        nodes: 20_000,
-        unknowns: 20_000,
-      });
-      expect(liveRes.ok).toBe(true);
-      if (!liveRes.ok || liveRes.value.projection === null)
-        throw new Error("Expected full live projection");
-      const metrics = worker.lastTransferMetrics!;
-      expect(metrics.graphBytes).toBeGreaterThan(0);
+    const code = [
+      "export function f(a, b) {",
+      "  const c = a + b;",
+      "  return { value: c };",
+      "}",
+    ].join("\n");
+    const file1 = cacheSourceFile("src/trim1.mjs", code, "6".repeat(64));
+    const file2 = cacheSourceFile("src/trim2.mjs", code, "7".repeat(64));
+    const file3 = cacheSourceFile("src/trim3.mjs", code, "8".repeat(64));
+    const liveRes = await worker.analyze(file1, {
+      nodes: 20_000,
+      unknowns: 20_000,
+    });
+    expect(liveRes.ok).toBe(true);
+    if (!liveRes.ok || liveRes.value.projection === null)
+      throw new Error("Expected full live projection");
+    const metrics = worker.lastTransferMetrics!;
+    expect(metrics.graphBytes).toBeGreaterThan(0);
 
-      worker.settleGraphRetention(null);
-      const smallMeta = {
-        path: "/tmp/cached-trim.json",
-        sha256: "a".repeat(64),
-        bytes: 4096,
-        staticBytes: metrics.staticBytes,
-        moduleBytes: metrics.moduleBytes,
-        moduleRecords: metrics.moduleRecords,
-        graphBytes: 1_000_000,
-        graphRecords: 500,
-      };
-      const cachedLarge = await worker.admitCachedSource(
-        file2,
-        "analysis",
-        smallMeta,
-        async () => liveRes.value,
-      );
-      expect(cachedLarge?.ok).toBe(true);
-      worker.settleGraphRetention({
-        roots: [],
-        nodesTruncated: true,
-        evidenceContexts: [],
-        nodes: [],
-        relations: [],
-        unknowns: [],
-        fingerprints: [],
-      });
+    worker.settleGraphRetention(null);
+    const smallMeta = {
+      path: "/tmp/cached-trim.json",
+      sha256: "a".repeat(64),
+      bytes: 4096,
+      staticBytes: metrics.staticBytes,
+      moduleBytes: metrics.moduleBytes,
+      moduleRecords: metrics.moduleRecords,
+      graphBytes: 1_000_000,
+      graphRecords: 500,
+    };
+    const cachedLarge = await worker.admitCachedSource(
+      file2,
+      "analysis",
+      smallMeta,
+      async () => liveRes.value,
+    );
+    expect(cachedLarge?.ok).toBe(true);
+    worker.settleGraphRetention({
+      roots: [],
+      nodesTruncated: true,
+      evidenceContexts: [],
+      nodes: [],
+      relations: [],
+      unknowns: [],
+      fingerprints: [],
+    });
 
-      const thirdAdmitted = await worker.admitCachedSource(
-        file3,
-        "analysis",
-        smallMeta,
-        async () => liveRes.value,
-      );
-      expect(thirdAdmitted?.ok).toBe(true);
-    } finally {
-      await worker.close();
-    }
+    const thirdAdmitted = await worker.admitCachedSource(
+      file3,
+      "analysis",
+      smallMeta,
+      async () => liveRes.value,
+    );
+    expect(thirdAdmitted?.ok).toBe(true);
   });
 });

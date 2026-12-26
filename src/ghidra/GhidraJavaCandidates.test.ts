@@ -94,6 +94,42 @@ const candidateHost = (
 });
 
 describe("discoverCompatibleGhidraJavaCandidates", () => {
+  it("does not look for another JDK when the selected Java timed out", async () => {
+    const installation = await failedJavaInstallation(
+      "linux",
+      "arm64",
+      "/opt/jdk/bin/java",
+    );
+    const home = "/usr/lib/jvm/jdk-25";
+    const probed: string[] = [];
+    const discover = (inspected: GhidraInstallationInspection) =>
+      discoverCompatibleGhidraJavaCandidates(
+        inspected,
+        { environment: {}, resourceOwner: inspectionResources.owner },
+        candidateHost(
+          {
+            [`${home}/bin/java`]: jdkObservation(home, 25, { osName: "Linux" }),
+          },
+          { "/usr/lib/jvm": ["jdk-25"] },
+          probed,
+        ),
+      );
+    expect(await discover(installation)).toHaveLength(1);
+    expect(probed).toEqual([`${home}/bin/java`]);
+    expect(
+      await discover({
+        ...installation,
+        javaProbeFailure: {
+          _tag: "GhidraJavaProbeFailure",
+          code: "runtime_unavailable",
+          detail: "Java command timed out",
+          timeoutMs: 15_000,
+        },
+      }),
+    ).toEqual([]);
+    expect(probed).toHaveLength(1);
+  });
+
   it("lists only macOS JDKs that installation admission would accept", async () => {
     const configured = "/Users/u/old/bin/java";
     const installation = await failedJavaInstallation(

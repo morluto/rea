@@ -7,7 +7,7 @@ import {
   evidenceBundleOption,
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 
 export const registerStaticObservedEndpointsCommand = (
   cli: CliInstance,
@@ -26,13 +26,14 @@ export const registerStaticObservedEndpointsCommand = (
       viewDelivery: { invalidJson: "view must be valid JSON" },
       cliOptions: { evidenceBundle: evidenceBundleOption },
     },
-    async (document, { signal, operation, delivery, cliOptions, frame }) => {
+    async (document, context) => {
+      const { signal, operation, delivery } = context;
       if (delivery === undefined)
         throw new Error(`${operation} declares evidenceDelivery`);
       let sources: readonly Evidence[] = [];
-      const result = await runEvidenceInputCommand(
+      const outcome = await runEvidenceInputCommand(
         document,
-        { operation, signal, frame, cliOptions },
+        context,
         async (lookup) => {
           const { compareStaticAndObservedEndpointsEvidence } =
             await import("../application/javascript/StaticObservedEndpointComparisonService.js");
@@ -46,7 +47,7 @@ export const registerStaticObservedEndpointsCommand = (
           return { ok: true, value: compared.value.evidence };
         },
       );
-      return publishCliAnalysisEvidence(result, {
+      return publishCliEvidenceOutcome(outcome, {
         operation,
         signal,
         ...delivery,

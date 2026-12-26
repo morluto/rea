@@ -7,13 +7,20 @@ import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { apiContractSchema } from "../../../src/domain/apiContract/apiContract.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+
+const sharedMcp = lazyLocalToolsMcp({
+  REA_MCP_TOOL_FAMILIES: "application,session",
+});
 
 type McpCall = Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"];
 const fixture = new URL(
@@ -219,9 +226,7 @@ cliTest(
       "00441c05add60f28da55eb4563d3fb6bbda364ba8eb7b381e2e2c98613005c82",
     );
     await writeFile(path, bytes);
-    const { client, call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { client, call } = await sharedMcp();
     const schemas = await advertisedMcpToolSchemas(
       client,
       "inspect_api_contract",
@@ -289,6 +294,108 @@ cliTest(
 );
 
 cliTest(
+  "honors the API retained-facts allowance through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-public-api-fact-budget-");
+    const { client, call } = await sharedMcp();
+    const schemas = await advertisedMcpToolSchemas(
+      client,
+      "inspect_api_contract",
+    );
+    const raised = 33_554_433;
+    const fixtures = [
+      {
+        name: "openapi.json",
+        format: "openapi-json",
+        text: JSON.stringify({
+          openapi: "3.0.3",
+          info: { title: "Notes", version: "1" },
+          paths: { "/notes": { get: {} } },
+        }),
+      },
+      {
+        name: "schema.graphql",
+        format: "graphql-sdl",
+        text: "type Query { ping: String }",
+      },
+    ];
+
+    for (const { name, format, text } of fixtures) {
+      const path = join(root, name);
+      await writeFile(path, text);
+      const input = { path, format, detail: "complete" } as const;
+      const arguments_ = [
+        "inspect-api-contract",
+        path,
+        "--contract-format",
+        format,
+        "--detail",
+        "complete",
+        "--json",
+      ];
+      expect(
+        schemas.ajv.validate(schemas.inputSchema, {
+          ...input,
+          max_fact_bytes: raised,
+        }),
+      ).toBe(true);
+      expect(
+        schemas.ajv.validate(schemas.inputSchema, {
+          ...input,
+          max_fact_bytes: 134_217_729,
+        }),
+      ).toBe(false);
+      const refused = await cli.run({
+        arguments: [...arguments_, "--max-fact-bytes", "1"],
+      });
+      expect(refused.exitCode, refused.stderr).toBe(1);
+      const mcpFailure = parseMcpToolError(
+        await call("inspect_api_contract", { ...input, max_fact_bytes: 1 }),
+      ).error;
+      for (const failure of [refused.json, mcpFailure]) {
+        expect(failure).toMatchObject({
+          code: "resource_constraint",
+          details: {
+            limit: {
+              parameter: "max_fact_bytes",
+              effective_value: 1,
+              default_value: 33_554_432,
+              maximum: 134_217_728,
+              applies_at: "next_call",
+            },
+          },
+        });
+        expect(failure).not.toHaveProperty("details.limit.required_value");
+      }
+      expect(refused.json).toHaveProperty(
+        "details.limit.cli_flag",
+        "--max-fact-bytes",
+      );
+      const omitted = await call("inspect_api_contract", input);
+      expect(omitted.isError).not.toBe(true);
+      const original = parseEvidence(omitted.structuredContent);
+      expect(original.parameters).not.toHaveProperty("max_fact_bytes");
+      const retried = await cli.run({
+        arguments: [...arguments_, "--max-fact-bytes", String(raised)],
+      });
+      expect(retried.exitCode, retried.stderr).toBe(0);
+      const mcpRetried = await call("inspect_api_contract", {
+        ...input,
+        max_fact_bytes: raised,
+      });
+      expect(mcpRetried.isError).not.toBe(true);
+      for (const evidence of [
+        parseEvidence(retried.json),
+        parseEvidence(mcpRetried.structuredContent),
+      ]) {
+        expect(evidence.parameters).toHaveProperty("max_fact_bytes", raised);
+        expect(evidence.normalized_result).toEqual(original.normalized_result);
+      }
+    }
+  },
+);
+
+cliTest(
   "lists operations from same-document Path Items through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-path-item-reference-");
@@ -322,9 +429,7 @@ cliTest(
         },
       }),
     );
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await sharedMcp();
     const complete = await call("inspect_api_contract", {
       path,
       detail: "complete",
@@ -431,9 +536,7 @@ cliTest(
     value.servers = [{ url: reference }];
     const bytes = JSON.stringify(value);
     await writeFile(path, bytes);
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: "application,session",
-    });
+    const { call } = await sharedMcp();
     const complete = await call("inspect_api_contract", {
       path,
       detail: "complete",
@@ -559,6 +662,41 @@ cliTest(
   },
 );
 
+cliTest(
+  "projects API contract format recovery through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-api-contract-format-");
+    const path = join(root, "contract.yaml");
+    await writeFile(
+      path,
+      "openapi: 3.1.0\ninfo: { title: Notes, version: '1' }\n",
+    );
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "application",
+    });
+    const error = parseMcpToolError(
+      await call("inspect_api_contract", { path }),
+    );
+    const recovery = {
+      code: "invalid_request",
+      details: { related_parameters: ["format"] },
+      remediation: { action: expect.stringContaining("openapi-yaml") },
+    };
+    expect(error.error).toMatchObject(recovery);
+    const run = await cli.run({
+      arguments: ["inspect-api-contract", path, "--json"],
+    });
+    expect(run.exitCode).toBe(1);
+    expect(run.json).toMatchObject({
+      ...recovery,
+      details: {
+        ...recovery.details,
+        related_cli_flags: { format: "--contract-format" },
+      },
+    });
+  },
+);
+
 it("reports only the invalid field when format is omitted through MCP", async () => {
   const { call } = await connectLocalToolsMcp({
     REA_MCP_TOOL_FAMILIES: "application",
@@ -592,9 +730,7 @@ it("pages an oversized retained OpenAPI row without losing its identity", async 
       },
     }),
   );
-  const { call } = await connectLocalToolsMcp({
-    REA_MCP_TOOL_FAMILIES: "application,session",
-  });
+  const { call } = await sharedMcp();
   const summary = asView(
     await call("inspect_api_contract", { path, detail: "summary" }),
   );

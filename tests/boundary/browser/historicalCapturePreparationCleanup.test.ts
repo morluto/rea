@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import * as inspection from "../../../src/process/DarwinProcessRunTokenReader.js";
 import * as ownership from "../../../src/process/ProcessOwnershipObservation.js";
 import { HistoricalCaptureDecoder } from "../../../src/browser/history/HistoricalCaptureDecoder.js";
@@ -154,35 +156,31 @@ it("cancels after snapshot acquisition without launching or adopting the opaque 
     {},
     createRuntime,
   );
-  const service = new WebNetworkCaptureService(decoder);
-  try {
-    const result = await service.inspect(
-      inspectWebNetworkCaptureInputSchema.parse({
-        capture_path: file.path,
-        format: "har",
-        sensitive_values: ["explicit-private-declaration"],
-      }),
-      { signal: controller.signal },
-    );
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(primaryAnalysisError(result.error).cause).toBe(reason);
-    expect(result.error.partialObservation).toMatchObject({
-      kind: "file-snapshot-hash",
-      path: file.path,
-      bytes: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    });
-    if (privatePath === undefined)
-      throw new Error("Expected the private runtime");
-    await expect(access(privatePath)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(access(launched)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(result.error.cleanupIncomplete).toBe(false);
-    await service.close();
-    expect(createRuntime).toHaveBeenCalledTimes(1);
-    expect(file.closes()).toBe(1);
-    await file.handle.stat();
-  } finally {
-    await service.close();
-  }
+  const service = closedAfterTest(new WebNetworkCaptureService(decoder));
+  const result = await service.inspect(
+    inspectWebNetworkCaptureInputSchema.parse({
+      capture_path: file.path,
+      format: "har",
+      sensitive_values: ["explicit-private-declaration"],
+    }),
+    { signal: controller.signal },
+  );
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(primaryAnalysisError(result.error).cause).toBe(reason);
+  expect(result.error.partialObservation).toMatchObject({
+    kind: "file-snapshot-hash",
+    path: file.path,
+    bytes: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  });
+  if (privatePath === undefined)
+    throw new Error("Expected the private runtime");
+  await expect(access(privatePath)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(access(launched)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(result.error.cleanupIncomplete).toBe(false);
+  await service.close();
+  expect(createRuntime).toHaveBeenCalledTimes(1);
+  expect(file.closes()).toBe(1);
+  await file.handle.stat();
 });

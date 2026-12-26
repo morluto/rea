@@ -1,5 +1,5 @@
 import { jsonPointerTokens } from "../jsonPointer.js";
-import { identifierWords } from "./environmentStateWords.js";
+import { identifierWords } from "../environment/environmentStateWords.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import type { StateGateContext, StatePlan } from "./environmentStateGate.js";

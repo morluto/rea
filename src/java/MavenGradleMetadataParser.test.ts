@@ -4,21 +4,26 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { SaxesParser } from "saxes";
 import { DOMParser } from "@xmldom/xmldom";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { mavenGradleMetadataSchema } from "../domain/java/mavenGradleMetadata.js";
 import {
+  gradleArtifactSelectorFixtures,
   gradleModuleFixture,
   mavenPomFixture,
+  mavenPropertyValuesFixture,
+  qualifiedMavenPropertiesFixture,
 } from "./MavenGradleMetadata.fixture.js";
 import { MavenGradleMetadataProvider } from "./MavenGradleMetadataProvider.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
 import { parseMavenGradleMetadata } from "./MavenGradleMetadataParser.js";
 
-const parse = (source: string, path = "/artifacts/pom.xml") => {
-  const bytes = Buffer.from(source, "utf8");
+const parse = (source: string | Buffer, path = "/artifacts/pom.xml") => {
+  const bytes = Buffer.from(source);
   const report = parseMavenGradleMetadata(bytes, {
     path,
     sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -646,6 +651,153 @@ it("records unread profiles without activating them", () => {
   expect(report.limitations.join(" ")).toMatch(/profiles are present/u);
 });
 
+const versionProperty = (reference: string, owner: string) => ({
+  kind: "property",
+  reference,
+  field: "version",
+  owner,
+  index: owner === "project" ? null : 0,
+});
+
+it("preserves Unicode spacing in POM property values and removes credentials", () => {
+  const report = parse(mavenPropertyValuesFixture);
+  expect(
+    report.properties.map(({ name, value, value_credentials_redacted }) => [
+      name,
+      value,
+      value_credentials_redacted,
+    ]),
+  ).toEqual([
+    ["revision", "\u00a01.2.3\u00a0", false],
+    ["dependency.version", "\ufeff2.0\ufeff", false],
+    ["marker", "\u00a0\ufeff", false],
+    ["plain", "ordinary value", false],
+    ["blank", null, false],
+    ["mirror", "\u00a0https://example.invalid/repository\ufeff", true],
+  ]);
+  expect(report.unresolved).toEqual([
+    versionProperty("${revision}", "project"),
+    versionProperty("${dependency.version}", "dependency"),
+  ]);
+  expect(JSON.stringify(report)).not.toContain("fixture-password");
+});
+
+it("ignores foreign POM declarations and keeps qualified property names", () => {
+  const report = parse(
+    qualifiedMavenPropertiesFixture
+      .replace("<groupId>", "<a:groupId>foreign</a:groupId><groupId>")
+      .replace(
+        "<dependencies>",
+        "<dependencies><a:dependency><artifactId>foreign</artifactId></a:dependency>",
+      ),
+  );
+  expect(report.coordinates.group_id).toBe("example");
+  expect(report.dependencies).toHaveLength(1);
+  expect(report.properties.map(({ name, value }) => [name, value])).toEqual([
+    ["revision", "0"],
+    ["a:revision", "11"],
+    ["b:revision", "22"],
+  ]);
+  expect(report.unresolved).toEqual([
+    versionProperty("${a:revision}", "project"),
+    versionProperty("${b:revision}", "dependency"),
+  ]);
+});
+
+it("reports a missing child artifact apart from inherited parent coordinates", () => {
+  const report = parse(
+    "<project><modelVersion>4.0.0</modelVersion><parent><groupId>example</groupId><artifactId>parent</artifactId><version>1</version></parent></project>",
+  );
+  expect(report.coordinates).toEqual({
+    group_id: null,
+    artifact_id: null,
+    version: null,
+    packaging: null,
+  });
+  expect(
+    report.unresolved.map(({ kind, reference }) => [kind, reference]),
+  ).toEqual([
+    ["parent-coordinate", "parent.group_id"],
+    ["missing-coordinate", "project.artifact_id"],
+    ["parent-coordinate", "parent.version"],
+  ]);
+});
+
+it("does not treat an import scope outside dependencyManagement as a BOM", () => {
+  const report = parse(
+    "<project><artifactId>demo</artifactId><dependencies><dependency><groupId>g</groupId><artifactId>a</artifactId><version>1</version><type>pom</type><scope>import</scope></dependency></dependencies></project>",
+  );
+  expect(report.dependencies).toMatchObject([
+    { type: "pom", scope: "import", bom_import: false },
+  ]);
+});
+
+it("reports the artifact a Gradle dependency selects as its POM does", () => {
+  const rows = (source: string) =>
+    parse(source).dependencies.map(({ artifact_id, classifier, type }) => [
+      artifact_id,
+      classifier,
+      type,
+    ]);
+  const module = rows(gradleArtifactSelectorFixtures.module);
+  expect(module).toEqual([
+    ["netty-transport-native-epoll", "linux-x86_64", "jar"],
+    ["netty-transport-native-epoll", "linux-aarch_64", "jar"],
+    ["ext-only", null, "aar"],
+    ["plain", null, null],
+    ["natives", "natives-linux", "zip"],
+  ]);
+  const pom = rows(gradleArtifactSelectorFixtures.pom);
+  expect(pom).toHaveLength(module.length);
+  expect(pom).toEqual(
+    expect.arrayContaining(
+      module.map(([name, classifier, type]) => [
+        name,
+        classifier,
+        type === "jar" ? null : type,
+      ]),
+    ),
+  );
+});
+
+const encodedPom = (encoding: string, bytes: BufferEncoding) =>
+  Buffer.from(
+    `<?xml version="1.0" encoding="${encoding}"?><project><artifactId>demo</artifactId><properties><greeting>caf\u00e9 \u00c5</greeting></properties></project>`,
+    bytes,
+  );
+
+it.each([
+  ["ISO-8859-1", encodedPom("ISO-8859-1", "latin1")],
+  [
+    "BOM-marked UTF-16",
+    Buffer.concat([Buffer.of(0xff, 0xfe), encodedPom("UTF-16", "utf16le")]),
+  ],
+])("reads a POM in %s", (_encoding, bytes) => {
+  expect(parse(bytes).properties).toMatchObject([
+    { name: "greeting", value: "caf\u00e9 \u00c5" },
+  ]);
+});
+
+it("refuses a POM in an XML encoding this reader does not decode", () => {
+  expect(() => parse(encodedPom("windows-1252", "latin1"))).toThrow(
+    expect.objectContaining({
+      kind: "unsupported",
+      message: expect.stringContaining(
+        "Unsupported XML encoding declaration: windows-1252.",
+      ),
+    }),
+  );
+});
+
+it.each([
+  '<version>1<x:ignored xmlns:x="urn:example"/>2</version>',
+  "<properties><revision>1<ignored/>2</revision></properties>",
+])("refuses markup inside a POM value: %s", (field) => {
+  expect(() =>
+    parse(`<project><artifactId>demo</artifactId>${field}</project>`),
+  ).toThrow(/must contain text without nested elements/u);
+});
+
 it("refuses malformed XML as invalid format", () => {
   expectFailure("<project><artifactId>demo</project>", "malformed");
 });
@@ -934,31 +1086,27 @@ it("does not present a partial repeated-name count as the full required budget",
       })),
     }),
   );
-  const provider = new MavenGradleMetadataProvider();
-  try {
-    for (const maximum of [7, 8]) {
-      const result = await provider.inspect({
-        path,
-        max_file_bytes: 4096,
-        report_limits: { repeated_variant_name_chars: maximum },
-      });
-      if (result.ok) throw new Error("Expected a partial count refusal");
-      const projected = projectAnalysisError(result.error);
-      expect(projected.details?.limit).toMatchObject({
-        parameter: "report_limits.repeated_variant_name_chars",
-        effective_value: maximum,
-      });
-      expect(projected.details?.limit).not.toHaveProperty("required_value");
-    }
-    const admitted = await provider.inspect({
+  const provider = closedAfterTest(new MavenGradleMetadataProvider());
+  for (const maximum of [7, 8]) {
+    const result = await provider.inspect({
       path,
       max_file_bytes: 4096,
-      report_limits: { repeated_variant_name_chars: 16 },
+      report_limits: { repeated_variant_name_chars: maximum },
     });
-    if (!admitted.ok) throw admitted.error;
-  } finally {
-    await provider.close();
+    if (result.ok) throw new Error("Expected a partial count refusal");
+    const projected = projectAnalysisError(result.error);
+    expect(projected.details?.limit).toMatchObject({
+      parameter: "report_limits.repeated_variant_name_chars",
+      effective_value: maximum,
+    });
+    expect(projected.details?.limit).not.toHaveProperty("required_value");
   }
+  const admitted = await provider.inspect({
+    path,
+    max_file_bytes: 4096,
+    report_limits: { repeated_variant_name_chars: 16 },
+  });
+  if (!admitted.ok) throw admitted.error;
 });
 
 const repeatedVariantModule = () =>
@@ -1022,39 +1170,41 @@ it.each([
     const root = await createTestTempDirectory("rea-gradle-report-");
     const path = join(root, "demo.module");
     await writeFile(path, source);
-    const provider = new MavenGradleMetadataProvider();
-    try {
-      const result = await provider.inspect({
-        path,
-        max_file_bytes: 1024 * 1024,
-      });
-      if (result.ok) throw new Error(`Expected a report limit for ${boundary}`);
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "resource_constraint",
-        retryable: false,
-        details: {
-          reported_limits: { boundary, maximum, required },
-          limit: {
-            control_kind: "parameter",
-            parameter: `report_limits.${boundary}`,
-            effective_value: maximum,
-            default_value: maximum,
-            applies_at: "next_call",
-          },
+    const provider = closedAfterTest(new MavenGradleMetadataProvider());
+    const result = await provider.inspect({
+      path,
+      max_file_bytes: 1024 * 1024,
+    });
+    if (result.ok) throw new Error(`Expected a report limit for ${boundary}`);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { boundary, maximum, required },
+        partial_observation: {
+          kind: "file-snapshot-hash",
+          path,
+          bytes: Buffer.byteLength(source),
+          sha256: createHash("sha256").update(source).digest("hex"),
         },
-        remediation: {
-          action: expect.stringContaining(`report_limits.${boundary}`),
+        limit: {
+          control_kind: "parameter",
+          parameter: `report_limits.${boundary}`,
+          effective_value: maximum,
+          default_value: maximum,
+          applies_at: "next_call",
         },
-      });
-      const raised = await provider.inspect({
-        path,
-        max_file_bytes: 1024 * 1024,
-        report_limits: { [boundary]: required },
-      });
-      if (!raised.ok) throw raised.error;
-    } finally {
-      await provider.close();
-    }
+      },
+      remediation: {
+        action: expect.stringContaining(`report_limits.${boundary}`),
+      },
+    });
+    const raised = await provider.inspect({
+      path,
+      max_file_bytes: 1024 * 1024,
+      report_limits: { [boundary]: required },
+    });
+    if (!raised.ok) throw raised.error;
   },
 );
 
@@ -1154,10 +1304,132 @@ it.for([
   },
 );
 
+it("keeps the capabilities that Gradle variants offer and dependencies request", () => {
+  const component = { group: "example", module: "lib" };
+  const capability = (name: string) => ({ group: "example", name });
+  const report = parse(
+    gradleModule(
+      [
+        {
+          name: "runtimeElements",
+          dependencies: [
+            component,
+            {
+              ...component,
+              requestedCapabilities: [capability("lib-test-fixtures")],
+            },
+            { ...component, requestedCapabilities: [] },
+          ],
+          dependencyConstraints: [
+            { ...component, requestedCapabilities: [capability("ignored")] },
+          ],
+        },
+        {
+          name: "testFixturesRuntimeElements",
+          capabilities: [
+            { ...capability("m-test-fixtures"), version: "1" },
+            { ...capability("unversioned"), version: null },
+          ],
+          "available-at": {
+            url: "../../m-jvm/1/m-jvm-1.module",
+            group: "example",
+            module: "m-jvm",
+            version: "1",
+          },
+        },
+      ]
+        .map((variant) => JSON.stringify(variant))
+        .join(","),
+    ),
+  );
+  expect(report.dependencies).toHaveLength(3);
+  expect(report.dependencies[0]).not.toHaveProperty("requested_capabilities");
+  expect(report.dependencies[1]).toMatchObject({
+    requested_capabilities: [
+      { group: "example", name: "lib-test-fixtures", version: null },
+    ],
+  });
+  expect(report.dependencies[2]).toMatchObject({ requested_capabilities: [] });
+  expect(report.dependency_management).toHaveLength(1);
+  expect(report.dependency_management[0]).not.toHaveProperty(
+    "requested_capabilities",
+  );
+  const [runtime, fixtures] = report.gradle?.variants ?? [];
+  expect(runtime).not.toHaveProperty("capabilities");
+  expect(fixtures?.capabilities).toEqual([
+    { group: "example", name: "m-test-fixtures", version: "1" },
+    { group: "example", name: "unversioned", version: null },
+  ]);
+});
+
+it.each([
+  ["an object", { group: "example", name: "fixtures" }],
+  ["a non-object entry", ["example:fixtures"]],
+  ["a numeric group", [{ group: 1, name: "fixtures" }]],
+  ["a null name", [{ group: "example", name: null }]],
+  ["a numeric version", [{ group: "example", name: "fixtures", version: 1 }]],
+])("refuses Gradle capabilities written as %s", (_shape, capabilities) => {
+  expectFailure(
+    gradleModule(JSON.stringify({ name: "v", capabilities })),
+    "malformed",
+  );
+  expectFailure(
+    gradleModule(
+      JSON.stringify({
+        name: "v",
+        dependencies: [
+          { group: "a", module: "b", requestedCapabilities: capabilities },
+        ],
+      }),
+    ),
+    "malformed",
+  );
+});
+
+it("counts offered and requested capabilities against one report allowance", async () => {
+  const capability = { group: "example", name: "fixtures" };
+  const path = join(
+    await createTestTempDirectory("rea-gradle-capabilities-"),
+    "demo.module",
+  );
+  await writeFile(
+    path,
+    gradleModule(
+      JSON.stringify({
+        name: "v",
+        capabilities: [capability, capability],
+        dependencies: [
+          { group: "a", module: "b", requestedCapabilities: [capability] },
+        ],
+        dependencyConstraints: [
+          { group: "a", module: "b", requestedCapabilities: [capability] },
+        ],
+      }),
+    ),
+  );
+  const provider = closedAfterTest(new MavenGradleMetadataProvider());
+  const inspect = (capabilities: number) =>
+    provider.inspect({
+      path,
+      max_file_bytes: 4096,
+      report_limits: { capabilities },
+    });
+  const refused = await inspect(2);
+  if (refused.ok) throw new Error("Expected a capability count refusal");
+  expect(projectAnalysisError(refused.error).details?.limit).toMatchObject({
+    parameter: "report_limits.capabilities",
+    effective_value: 2,
+    default_value: 65_536,
+    required_value: 3,
+  });
+  const admitted = await inspect(3);
+  if (!admitted.ok) throw admitted.error;
+});
+
 it("reads Gradle version rejects and dependency exclusions", () => {
   const report = parse(
     gradleModule(
-      `{"name":"v","dependencies":[{"group":"a","module":"b","version":{"requires":"1","rejects":["2"]},"excludes":[{"group":"x","module":"y"}]}]}`,
+      `{"name":"v","dependencies":[{"group":"a","module":"b","version":{"requires":"1","rejects":["2"]},"excludes":[{"group":"x","module":"y"}]},{"group":"a","module":"c","version":{"rejects":["2","1"]}}],"dependencyConstraints":[{"group":"a","module":"d","version":{"rejects":["3"]}}]}`,
     ),
   );
   expect(report.dependencies).toEqual([
@@ -1165,6 +1437,16 @@ it("reads Gradle version rejects and dependency exclusions", () => {
       exclusions: [{ group_id: "x", artifact_id: "y" }],
       gradle_version: expect.objectContaining({ rejects: ["2"] }),
     }),
+    expect.objectContaining({
+      version: null,
+      gradle_version: expect.objectContaining({
+        requires: null,
+        rejects: ["2", "1"],
+      }),
+    }),
+  ]);
+  expect(report.dependency_management).toMatchObject([
+    { version: null, gradle_version: { rejects: ["3"] } },
   ]);
 });
 
@@ -1283,17 +1565,13 @@ it("reports XML element depth from the provider instead of an I/O failure", asyn
     path,
     `<project>${"<a>".repeat(nested)}x${"</a>".repeat(nested)}</project>`,
   );
-  const provider = new MavenGradleMetadataProvider();
-  try {
-    const result = await provider.inspect({
-      path,
-      max_file_bytes: 1024 * 1024,
-    });
-    if (result.ok) throw new Error("expected the XML depth ceiling");
-    expectXmlElementDepthRefusal(result.error);
-  } finally {
-    await provider.close();
-  }
+  const provider = closedAfterTest(new MavenGradleMetadataProvider());
+  const result = await provider.inspect({
+    path,
+    max_file_bytes: 1024 * 1024,
+  });
+  if (result.ok) throw new Error("expected the XML depth ceiling");
+  expectXmlElementDepthRefusal(result.error);
 });
 
 it("distinguishes omitted Gradle coordinates from malformed declarations", () => {

@@ -214,6 +214,30 @@ it("derives Tracker version-1 MAC and timestamp facts", async () => {
   expect(report.coverage.status).toBe("complete");
 });
 
+it("does not present a random UUID node as a MAC address", async () => {
+  const uuid = (firstNodeByte: number) =>
+    uuidV1Bytes(
+      TRACKER_UUID_TIMESTAMP,
+      1,
+      Buffer.from([firstNodeByte, 0x22, 0x33, 0x44, 0x55, 0x66]),
+    );
+  const report = await parse(
+    windowsShortcutBytes({
+      extraData: [{ kind: "tracker", droid: [uuid(0x9a), uuid(0x9b)] }],
+    }),
+  );
+  const tracker = report.extra_data.blocks.find(
+    (block) => block.decoded.kind === "tracker",
+  );
+  if (tracker?.decoded.kind !== "tracker")
+    throw new Error("Expected a TrackerDataBlock");
+  const [unicast, random] = tracker.decoded.droid_uuid_v1;
+  expect(unicast?.mac).toBe("9a:22:33:44:55:66");
+  expect(random).toEqual({ ...unicast, mac: null });
+  expect(tracker.decoded.droid[1]).toMatch(/9b2233445566/iu);
+  expect(windowsShortcutSchema.safeParse(report).success).toBe(true);
+});
+
 it("does not derive Tracker facts from non-RFC 4122 variant GUIDs", async () => {
   const ncsVariant = uuidV1Bytes(TRACKER_UUID_TIMESTAMP, 2, TRACKER_MAC);
   ncsVariant[8] = 0x00;
