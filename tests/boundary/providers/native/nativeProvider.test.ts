@@ -562,9 +562,7 @@ describe("native owned cancellation boundary", () => {
           {},
           { signal: controller.signal },
         );
-        await expect
-          .poll(() => readFile(ready, "utf8").catch(() => null))
-          .toBe("ready");
+        await expect.poll(() => readFile(ready, "utf8")).toBe("ready");
         controller.abort(cancellationReason);
 
         const error = expectResultError(await pending);
@@ -649,7 +647,7 @@ describe("native cancellation cleanup provenance", () => {
           .poll(() =>
             Promise.all(
               owners.map(({ runId }) =>
-                readFile(join(directory, runId), "utf8").catch(() => null),
+                readFile(join(directory, runId), "utf8"),
               ),
             ),
           )
@@ -746,9 +744,7 @@ describe("native returned cleanup ownership", () => {
           {},
           { signal: controller.signal },
         );
-        await expect
-          .poll(() => readFile(ready, "utf8").catch(() => null))
-          .toBe("ready");
+        await expect.poll(() => readFile(ready, "utf8")).toBe("ready");
         controller.abort(cancellationReason);
         const original = expectResultError(await pending);
         expect(original.cause).toBe(cancellationReason);
