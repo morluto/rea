@@ -389,6 +389,8 @@
 - Keep ESP32-family image segments readable and report unknown coverage when the extended header has nonzero reserved bytes. [#25367](https://github.com/morluto/rea/pull/25367). Thanks @XiaoBinGan.
 - Report the first nonzero padding byte before an ESP image checksum and mark inventory coverage unknown. [#23549](https://github.com/morluto/rea/issues/23549).
 
+- Report an empty ESP-IDF NVS v2 blob as complete when its index declares zero bytes and zero chunks. A missing declared chunk still makes coverage partial. [#24637](https://github.com/morluto/rea/pull/24637). Thanks @samyyy2311.
+
 - Report data left in uninitialized ESP-IDF NVS pages and in slots marked empty as partial coverage with its first offset, instead of complete. [#24017](https://github.com/morluto/rea/pull/24017). Thanks @Plastic-time.
 
 - Report partial coverage when an ESP-IDF NVS page has non-erased reserved header bytes. Keep the other pages readable and report the first unexpected byte. [#25363](https://github.com/morluto/rea/pull/25363). Thanks @XiaoBinGan.

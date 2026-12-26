@@ -464,6 +464,14 @@ describe("parseEspNvsPartition", () => {
     return res.value;
   };
 
+  const blobIndex = (totalSize: number, chunkCount: number) => {
+    const data = Buffer.alloc(8, 0xff);
+    data.writeUInt32LE(totalSize, 0);
+    data[4] = chunkCount;
+    data[5] = 0;
+    return data;
+  };
+
   const writeRawSlot = (
     page: Buffer,
     slotIdx: number,
@@ -845,28 +853,20 @@ describe("parseEspNvsPartition", () => {
       payload: latin1Chunk,
     });
 
-    const utf8Idx = Buffer.alloc(8, 0xff);
-    utf8Idx.writeUInt32LE(utf8Chunk.length, 0);
-    utf8Idx[4] = 1;
-    utf8Idx[5] = 0;
     writeKeyBytesSlot(7, {
       typeCode: 0x48,
       span: 1,
       chunkIndex: 0xff,
       keyBytes: utf8Key,
-      data8: utf8Idx,
+      data8: blobIndex(utf8Chunk.length, 1),
     });
 
-    const latin1Idx = Buffer.alloc(8, 0xff);
-    latin1Idx.writeUInt32LE(latin1Chunk.length, 0);
-    latin1Idx[4] = 1;
-    latin1Idx[5] = 0;
     writeKeyBytesSlot(8, {
       typeCode: 0x48,
       span: 1,
       chunkIndex: 0xff,
       keyBytes: latin1Key,
-      data8: latin1Idx,
+      data8: blobIndex(latin1Chunk.length, 1),
     });
 
     const report = await parse(page);
@@ -941,23 +941,40 @@ describe("parseEspNvsPartition", () => {
     );
   });
 
-  it("marks coverage partial when v2 blob chunks are missing or bitmap slots are illegal", async () => {
-    const missingBlobPage = initActivePage(1);
-    writeNamespaceSlot(missingBlobPage, 0, "cfg", 1);
-    const idxData = Buffer.alloc(8, 0xff);
-    idxData.writeUInt32LE(16, 0);
-    idxData[4] = 1;
-    idxData[5] = 0;
-    writeRawSlot(missingBlobPage, 1, {
-      nsId: 1,
-      typeCode: 0x48,
-      key: "cert",
-      data: idxData,
-    });
-    const missingBlobReport = await parse(missingBlobPage);
-    expect(missingBlobReport.entries[0]?.completeness).toBe("missing_chunks");
-    expect(missingBlobReport.coverage.status).toBe("partial");
+  it.each([
+    [0, 0, "complete", "complete"],
+    [0, 1, "missing_chunks", "partial"],
+    [16, 0, "missing_chunks", "partial"],
+    [16, 1, "missing_chunks", "partial"],
+  ] as const)(
+    "classifies a v2 blob with no data and an index declaring %i bytes in %i chunks",
+    async (totalSize, chunkCount, expectedCompleteness, expectedCoverage) => {
+      const page = initActivePage(1);
+      writeNamespaceSlot(page, 0, "cfg", 1);
+      writeRawSlot(page, 1, {
+        nsId: 1,
+        typeCode: 0x48,
+        key: "empty_blob",
+        data: blobIndex(totalSize, chunkCount),
+      });
+      const report = await parse(page);
+      expect(report.entries).toMatchObject([
+        {
+          namespace: "cfg",
+          key: "empty_blob",
+          data_type: "blob_v2",
+          blob_size: 0,
+          blob_preview_hex: "",
+          blob_sha256: createHash("sha256").digest("hex"),
+          crc_valid: true,
+          completeness: expectedCompleteness,
+        },
+      ]);
+      expect(report.coverage.status).toBe(expectedCoverage);
+    },
+  );
 
+  it("marks coverage partial when a bitmap slot is illegal", async () => {
     const illegalSlotPage = initActivePage(1);
     writeNamespaceSlot(illegalSlotPage, 0, "cfg", 1);
     writeU32Slot({
@@ -1249,11 +1266,12 @@ describe("parseEspNvsPartition", () => {
     writeChunk(older, 1);
     const newer = initActivePage(6);
     writeChunk(newer, 0);
-    const idx = Buffer.alloc(8, 0xff);
-    idx.writeUInt32LE(chunk.length, 0);
-    idx[4] = 1;
-    idx[5] = 0;
-    writeRawSlot(newer, 2, { nsId: 1, typeCode: 0x48, key: "cert", data: idx });
+    writeRawSlot(newer, 2, {
+      nsId: 1,
+      typeCode: 0x48,
+      key: "cert",
+      data: blobIndex(chunk.length, 1),
+    });
     const report = await parse(Buffer.concat([older, newer]));
     expect(
       report.entries.map((entry) => [
@@ -1294,11 +1312,12 @@ describe("parseEspNvsPartition", () => {
       payload: chunk,
     });
     newer[64 + 32] = newer[64 + 32]! ^ 0xff;
-    const idx = Buffer.alloc(8, 0xff);
-    idx.writeUInt32LE(chunk.length, 0);
-    idx[4] = 1;
-    idx[5] = 0;
-    writeRawSlot(newer, 2, { nsId: 1, typeCode: 0x48, key: "cert", data: idx });
+    writeRawSlot(newer, 2, {
+      nsId: 1,
+      typeCode: 0x48,
+      key: "cert",
+      data: blobIndex(chunk.length, 1),
+    });
     const report = await parse(Buffer.concat([older, newer]));
     expect(
       report.entries.map((entry) => [

@@ -16,7 +16,7 @@ interface ReassembledBlobSummary {
   readonly joinedLength: number;
   readonly previewHex: string;
   readonly sha256: string;
-  readonly allPresent: boolean;
+  readonly matchedCount: number;
   readonly chunksCrcValid: boolean;
 }
 
@@ -51,6 +51,58 @@ const seriesFor = <T>(
     byKey.set(item.keyId, series);
   }
   return series;
+};
+
+const summarizeChunks = (
+  idx: RawBlobIndex,
+  seriesChunks: readonly RawBlobChunk[] | undefined,
+  claimedChunks: Set<RawBlobChunk>,
+): ReassembledBlobSummary => {
+  if (seriesChunks === undefined || idx.chunkCount === 0) {
+    return {
+      joinedLength: 0,
+      previewHex: "",
+      sha256: EMPTY_SHA256,
+      matchedCount: 0,
+      chunksCrcValid: true,
+    };
+  }
+  const endChunk = idx.chunkStart + idx.chunkCount;
+  const preview = Buffer.allocUnsafe(MAX_BLOB_PREVIEW_BYTES);
+  // not-an-allowance: bounded 128-byte preview fill cursor
+  let previewFilled = 0;
+  // not-an-allowance: total reassembled payload byte accumulator
+  let joinedLength = 0;
+  // not-an-allowance: matched chunk counter in [chunkStart, endChunk)
+  let matchedCount = 0;
+  let chunksCrcValid = true;
+  const hash = createHash("sha256");
+
+  for (const ch of seriesChunks) {
+    if (ch.chunkIndex < idx.chunkStart) continue;
+    if (ch.chunkIndex >= endChunk) break;
+    claimedChunks.add(ch);
+    matchedCount += 1;
+    if (!ch.crcValid) chunksCrcValid = false;
+    joinedLength += ch.payload.length;
+    hash.update(ch.payload);
+    if (previewFilled < MAX_BLOB_PREVIEW_BYTES && ch.payload.length > 0) {
+      const copyBytes = Math.min(
+        MAX_BLOB_PREVIEW_BYTES - previewFilled,
+        ch.payload.length,
+      );
+      ch.payload.copy(preview, previewFilled, 0, copyBytes);
+      previewFilled += copyBytes;
+    }
+  }
+
+  return {
+    joinedLength,
+    previewHex: preview.subarray(0, previewFilled).toString("hex"),
+    sha256: matchedCount === 0 ? EMPTY_SHA256 : hash.digest("hex"),
+    matchedCount,
+    chunksCrcValid,
+  };
 };
 
 export const reassembleNvsV2Blobs = async (
@@ -108,59 +160,15 @@ export const reassembleNvsV2Blobs = async (
     let summary = cacheByRange.get(rangeKey);
     if (summary === undefined) {
       const seriesChunks = sortedByNsKey.get(idx.namespace_id)?.get(idx.keyId);
-      if (seriesChunks === undefined || idx.chunkCount === 0) {
-        summary = {
-          joinedLength: 0,
-          previewHex: "",
-          sha256: EMPTY_SHA256,
-          allPresent: false,
-          chunksCrcValid: true,
-        };
-      } else {
-        const endChunk = idx.chunkStart + idx.chunkCount;
-        const preview = Buffer.allocUnsafe(MAX_BLOB_PREVIEW_BYTES);
-        // not-an-allowance: bounded 128-byte preview fill cursor
-        let previewFilled = 0;
-        // not-an-allowance: total reassembled payload byte accumulator
-        let joinedLength = 0;
-        // not-an-allowance: matched chunk counter in [chunkStart, endChunk)
-        let matchedCount = 0;
-        let chunksCrcValid = true;
-        const hash = createHash("sha256");
-
-        for (const ch of seriesChunks) {
-          if (ch.chunkIndex < idx.chunkStart) continue;
-          if (ch.chunkIndex >= endChunk) break;
-          claimedChunks.add(ch);
-          matchedCount += 1;
-          if (!ch.crcValid) chunksCrcValid = false;
-          joinedLength += ch.payload.length;
-          hash.update(ch.payload);
-          if (previewFilled < MAX_BLOB_PREVIEW_BYTES && ch.payload.length > 0) {
-            const copyBytes = Math.min(
-              MAX_BLOB_PREVIEW_BYTES - previewFilled,
-              ch.payload.length,
-            );
-            ch.payload.copy(preview, previewFilled, 0, copyBytes);
-            previewFilled += copyBytes;
-          }
-        }
-
-        summary = {
-          joinedLength,
-          previewHex: preview.subarray(0, previewFilled).toString("hex"),
-          sha256: matchedCount === 0 ? EMPTY_SHA256 : hash.digest("hex"),
-          allPresent: matchedCount === idx.chunkCount,
-          chunksCrcValid,
-        };
-      }
+      summary = summarizeChunks(idx, seriesChunks, claimedChunks);
       admitDecodedBytes?.(256 + summary.previewHex.length * 2);
       cacheByRange.set(rangeKey, summary);
     }
 
     const allCrcValid = idx.headerCrcValid && summary.chunksCrcValid;
     const complete =
-      summary.allPresent && summary.joinedLength === idx.totalSize;
+      summary.matchedCount === idx.chunkCount &&
+      summary.joinedLength === idx.totalSize;
     admitDecodedBytes?.(
       512 + idx.key.length * 2 + summary.previewHex.length * 2,
     );
