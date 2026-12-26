@@ -17,7 +17,6 @@ import type {
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import {
   fridaDeviceSelection,
-  fridaRemoteConnection,
   instrumentWithFrida,
 } from "../application/frida/fridaContractRequests.js";
 import { contractNamed } from "./contractCliDescription.js";
@@ -97,10 +96,13 @@ export const registerFridaCommands = (
     listDevices,
     {
       description: "List local Frida devices and an optional remote endpoint",
+      fields: {
+        device_id: { description: "Listed Frida device to query for details" },
+      },
       flatten: { remote: remoteMembers },
     },
     discover(listDevices, (input) =>
-      service.listDevices(fridaRemoteConnection(input.remote)),
+      service.listDevices(fridaDeviceSelection(input)),
     ),
   );
   registerContractCommand(

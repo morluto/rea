@@ -6,6 +6,22 @@ For remote devices, pass a host with an optional port (`host[:port]`; bracket IP
 
 MCP exposes `list_frida_devices`, `list_frida_processes`, `start_frida_session`, `load_frida_script`, `resume_frida_session`, `unload_frida_script`, `frida_session_status`, and `close_frida_session`. A spawned process starts paused so scripts can load first. Closing unloads session scripts and detaches. If cleanup fails, the session remains available for cleanup retry but refuses new script loads and resume requests. If a spawn remains paused, REA resumes it only after script cleanup or session detach confirms the instrumentation is released; if both cleanup paths fail, the target stays paused and the cleanup error is retained. REA never kills the target. MCP sessions end with the server process. A script file `path` over MCP must be absolute, because the server's working directory is not the caller's. The one-shot CLI command `instrument-with-frida` accepts one inline script or script file (`--script-file` resolves a relative path against the CLI's working directory), observes messages for a bounded duration, and returns Evidence with the source hash and captured messages.
 
+`list_frida_devices` returns `binding_version`, the installed Node `frida`
+package version, or `null` when it cannot be read. Each device has
+`system_parameters` with one of these states:
+
+- `observed`: the device reported its OS, `platform`, `arch` and `access`
+  (`full` or `jailed`). A missing OS version is `null`.
+- `unavailable`: the query failed. `reason` says why, and the other devices are
+  still listed.
+- `not_queried`: REA did not contact the device.
+
+REA queries this computer and the one device you select with `device_id` or
+`remote`. Querying connects to the device, and connecting to a debug stub can
+pause its target, so REA leaves the others alone. The query attaches to no
+process and loads no script. REA does not return the device's own name, serial
+identifiers or network interfaces.
+
 Use `list_frida_processes` with an optional positive integer `limit` and a
 zero-based `offset`. The CLI accepts `--limit` and `--offset`. REA enumerates
 the device, then sorts paged results by numeric PID and returns the requested

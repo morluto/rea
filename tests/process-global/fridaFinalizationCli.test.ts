@@ -16,7 +16,8 @@ it.each([
     const initialListeners = new Set(process.listeners(interrupt));
     const originalExitCode = process.exitCode;
     const provider = new FridaInstrumentationManager();
-    provider.listDevices = async () => ok({ devices: [], cleanupError: null });
+    provider.listDevices = async () =>
+      ok({ bindingVersion: null, devices: [], cleanupError: null });
     provider.listProcesses = async () =>
       ok({
         deviceId: "local",

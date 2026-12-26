@@ -44,7 +44,7 @@ export interface FridaScriptInput {
   readonly path?: string | undefined;
 }
 
-export const fridaRemoteConnection = (
+const fridaRemoteConnection = (
   input: FridaRemoteInput | undefined,
 ): FridaRemoteConnection | undefined =>
   input === undefined
