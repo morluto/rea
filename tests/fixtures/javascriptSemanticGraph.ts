@@ -5,21 +5,28 @@ import { analyzeJavaScriptSemantics } from "../../src/domain/javascript/javascri
 
 const SHA256 = "a".repeat(64);
 
+export const semanticFile = (
+  path: string,
+  value: string,
+  sha256 = SHA256,
+  container = SHA256,
+): JavaScriptArtifactFile => ({
+  path,
+  container_sha256: container,
+  sha256,
+  bytes: Buffer.byteLength(value),
+  inventory_artifact_id: `art_${sha256}`,
+  kind: "javascript",
+  unpacked: false,
+  text: { included: true, value },
+});
+
 export const graphForJavaScript = (
   source: string,
   ir: JavaScriptSemanticIr = analyzeJavaScriptSemantics(source),
   limits: Parameters<typeof createJavaScriptSemanticGraphProjection>[0] = {},
 ) => {
-  const file: JavaScriptArtifactFile = {
-    path: "app.js",
-    container_sha256: SHA256,
-    sha256: SHA256,
-    bytes: Buffer.byteLength(source),
-    inventory_artifact_id: `art_${SHA256}`,
-    kind: "javascript",
-    unpacked: false,
-    text: { included: true, value: source },
-  };
+  const file = semanticFile("app.js", source);
   const projection = createJavaScriptSemanticGraphProjection(limits);
   projection.projectFile(file, ir);
   return projection.finish(SHA256, {

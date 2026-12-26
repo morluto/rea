@@ -2,7 +2,7 @@ import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { expect, it } from "vitest";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSemanticAnalysis.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import { semanticFile } from "../../../tests/fixtures/javascriptSemanticGraph.js";
 import {
   createJavaScriptSemanticGraphProjection,
   projectJavaScriptSemanticFileSteps,
@@ -12,16 +12,7 @@ const source = `${Array.from({ length: 40 }, (_, i) => `function library${String
   const e=require("electron");
   function register(channel,callback){e.ipcMain.addListener(channel,event=>allowed(event)&&callback(event))}
   register("test:copy",event=>event.sender.copy());`;
-const file: JavaScriptArtifactFile = {
-  path: "main.js",
-  sha256: "a".repeat(64),
-  container_sha256: "b".repeat(64),
-  bytes: source.length,
-  inventory_artifact_id: `art_${"a".repeat(64)}`,
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: source },
-};
+const file = semanticFile("main.js", source, "a".repeat(64), "b".repeat(64));
 const facts = analyzeJavaScriptStaticSource(source);
 const ir = analyzeJavaScriptSemantics(source);
 it("retains Electron boundary evidence until the node budget cuts the path", () => {
@@ -51,6 +42,9 @@ it("retains Electron boundary evidence until the node budget cuts the path", () 
       ({ label }) => label === "ipc-event.sender.copy",
     );
     if (budget === 3) {
+      expect(
+        graph.nodes.filter((node) => node.properties.entry === "test:copy"),
+      ).toHaveLength(2);
       expect(terminal).toBeUndefined();
       continue;
     }
@@ -62,13 +56,10 @@ it("retains Electron boundary evidence until the node budget cuts the path", () 
         resolution: "candidate",
       }),
     );
-    expect(graph.nodes).toContainEqual(
-      expect.objectContaining({
-        properties: expect.objectContaining({
-          entry: "test:copy",
-          conditions: [expect.anything()],
-        }),
-      }),
-    );
+    expect(terminal.properties).toMatchObject({
+      entry: "test:copy",
+      loader_authority: "candidate",
+      conditions: [expect.objectContaining({ expression: "allowed(event)" })],
+    });
   }
 });
