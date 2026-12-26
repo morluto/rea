@@ -630,7 +630,7 @@ describe("Mach-O unwind refusals", () => {
     expect(failure).toBeInstanceOf(BinaryResourceFailure);
     expect(failure).toMatchObject({
       failure: {
-        limit: { name: "max_structure_bytes", maximum: 256, required: 512 },
+        limit: { name: "max_structure_bytes", maximum: 256, required: 512n },
       },
     });
     const fits = await parse(arm64UnwindImage(), { max_structure_bytes: 256 });
