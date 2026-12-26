@@ -28,6 +28,7 @@ import type {
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { waitForExit } from "../../support/process/processFixture.js";
@@ -374,10 +375,19 @@ describe.skipIf(process.platform === "win32")(
       const caller = new AbortController();
       harness.launcher.mode = "silent";
       expect((await harness.open()).isError).not.toBe(true);
-      const cancelled = observeOutcome(harness.query(1, caller.signal));
-      await harness.launcher.started;
-      caller.abort();
-      expect(await cancelled).toMatchObject({ ok: false });
+      const query = harness.query(1, caller.signal);
+      let outcome;
+      try {
+        await awaitAcknowledgement(
+          harness.launcher.started,
+          query,
+          "Ghidra startup",
+        );
+      } finally {
+        caller.abort();
+        outcome = await observeOutcome(query);
+      }
+      expect(outcome).toMatchObject({ ok: false });
 
       harness.launcher.mode = "success";
       expect((await harness.open()).isError).not.toBe(true);
