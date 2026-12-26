@@ -100,6 +100,7 @@ import {
 import { persistentDebuggerHostSupported } from "../process/PersistentDebuggerHost.js";
 import { pcapCaptureHostSupported } from "../domain/pcap/pcapAnalysis.js";
 import { createPeLoadConfigService } from "./binaryDiagnostics/peLoadConfig.js";
+import { createMfcClassesService } from "./binaryDiagnostics/mfcClasses.js";
 import { createPeUnwindRangesService } from "./binaryDiagnostics/peUnwindRanges.js";
 import { createMachoFunctionStartsService } from "./binaryDiagnostics/machoFunctionStarts.js";
 import { createPeOverlayService } from "./binaryDiagnostics/peOverlay.js";
@@ -127,6 +128,7 @@ import { createNativeInitializersService } from "./binaryDiagnostics/nativeIniti
 import { createElfUnwindRangesService } from "./binaryDiagnostics/elfUnwindRanges.js";
 import { createAppleIpsService } from "./binaryDiagnostics/appleIps.js";
 import { createProvisioningProfileService } from "./binaryDiagnostics/provisioningProfile.js";
+import { createPrivacyManifestService } from "./binaryDiagnostics/privacyManifest.js";
 import { createKernelModuleService } from "./binaryDiagnostics/kernelModule.js";
 import { createElfDependenciesService } from "./binaryDiagnostics/elfDependencies.js";
 import { createKernelBuildConfigService } from "./binaryDiagnostics/kernelBuildConfig.js";
@@ -461,11 +463,13 @@ const modules = {
   elfUnwindRanges: service(() => createElfUnwindRangesService()),
   appleIps: service(() => createAppleIpsService()),
   provisioningProfile: service(() => createProvisioningProfileService()),
+  privacyManifest: service(() => createPrivacyManifestService()),
   kernelModule: service(() => createKernelModuleService()),
   elfDependencies: service(() => createElfDependenciesService()),
   kernelBuildConfig: service(() => createKernelBuildConfigService()),
   peLoadConfig: service(() => createPeLoadConfigService()),
   peOverlay: service(() => createPeOverlayService()),
+  mfcClasses: service(() => createMfcClassesService()),
   peUnwindRanges: service(() => createPeUnwindRangesService()),
   machoFunctionStarts: service(() => createMachoFunctionStartsService()),
   binaryHardening: service(() => createBinaryHardeningService()),
