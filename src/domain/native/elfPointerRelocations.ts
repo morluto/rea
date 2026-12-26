@@ -282,6 +282,8 @@ function* androidPackedRelocations(
       return malformed("Nonzero bytes follow the Android APS2 records");
   }
 }
+const EM_RISCV = 243;
+
 const RELOCATION_KINDS = [
   {
     machine: 183,
@@ -424,7 +426,7 @@ const RELOCATION_KINDS = [
     ]),
   },
   ...([32, 64] as const).map((bits) => ({
-    machine: 243,
+    machine: EM_RISCV,
     bits,
     absolute: bits === 64 ? 2 : 1,
     relative: 3,
@@ -467,7 +469,6 @@ const RELOCATION_KINDS = [
       [38, 2],
       [39, 4],
       [40, 8],
-      [43, 0],
       [44, 2],
       [45, 2],
       [51, 0],
@@ -527,18 +528,17 @@ export const elfCopyRelocationType = (
   bits: 32 | 64,
 ): number | undefined => relocationKinds(machine, bits)?.copy;
 
-export const elfRelocationWidthLookup = (
-  machine: number,
-  bits: 32 | 64,
-): ReadonlyMap<number, number> | undefined =>
-  relocationKinds(machine, bits)?.widths;
+const R_RISCV_ALIGN = 43;
 
-export const elfRelocationWidth = (
-  machine: number,
-  type: number,
-  bits: 32 | 64,
-): number | undefined =>
-  type === 0 ? 0 : relocationKinds(machine, bits)?.widths.get(type);
+export const elfSectionRelocationExtent = (machine: number, bits: 32 | 64) => {
+  const kinds = relocationKinds(machine, bits);
+  return (entry: { readonly type: number; readonly addend?: bigint }) => {
+    if (machine === EM_RISCV && entry.type === R_RISCV_ALIGN)
+      return { padding: entry.addend };
+    if (entry.type === kinds?.relative) return bits / 8;
+    return entry.type === 0 ? 0 : kinds?.widths.get(entry.type);
+  };
+};
 
 type DynamicTags = {
   readonly values: ReadonlyMap<bigint, bigint>;
