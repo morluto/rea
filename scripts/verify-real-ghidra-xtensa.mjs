@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -14,6 +14,7 @@ import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
 import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import {
   assertXtensaCFixturePseudocode,
@@ -58,6 +59,7 @@ import {
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
+import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import {
   completeVerifierCommandCleanup,
@@ -130,6 +132,28 @@ transport.stderr?.on("data", (chunk) => {
   stderr = (stderr + chunk.toString()).slice(-65536);
 });
 const hex = (value) => `0x${value.toString(16)}`;
+const XTENSA_CONVERSIONS = [
+  ["rea_xtensa_trunc", "trunc.s", /\(int\)\(param_1 \* 1\.0\)/u],
+  ["rea_xtensa_trunc_eighths", "trunc.s", /\(int\)\(param_1 \* 8\.0\)/u],
+  ["rea_xtensa_round", "round.s", /\(int\)ROUND\(param_1 \* 1\.0\)/u],
+  ["rea_xtensa_floor", "floor.s", /\(int\)FLOOR\(param_1 \* 1\.0\)/u],
+  ["rea_xtensa_ceil", "ceil.s", /\(int\)CEIL\(param_1 \* 1\.0\)/u],
+  [
+    "rea_xtensa_utrunc",
+    "utrunc.s",
+    /return \(.*longlong\)\(param_1 \* 1\.0\)/u,
+  ],
+  [
+    "rea_xtensa_utrunc_largest_scale",
+    "utrunc.s",
+    /longlong\)\(param_1 \* 32768\.0\)/u,
+  ],
+  [
+    "rea_xtensa_sign_bits",
+    "nsa",
+    /LZCOUNT\(param_1 \^ \(int\)param_1 >> 0x1f\) \+ -1/u,
+  ],
+];
 
 const reports = [];
 let failure;
@@ -414,47 +438,23 @@ try {
     JSON.stringify(last),
   );
   await call("close_binary");
-  for (const [writeConvert, language] of [
-    [writeXtensaConvertFixture, XTENSA_LANGUAGE],
-    [writeXtensaConvertBigEndianFixture, "Xtensa:BE:32:default"],
-  ]) {
-    const convert = await writeConvert(workspace);
-    await open(convert.path, convert.sha256);
+  const assertConversions = async (language, session, evidenceFrom) => {
     assert.equal(
-      (await call("inspect_native_load_image")).observations.language_id,
+      (await evidenceFrom("inspect_native_load_image")).normalized_result
+        .observations.language_id,
       language,
     );
-    for (const [name, mnemonic, expected] of [
-      ["rea_xtensa_trunc", "trunc.s", /\(int\)\(param_1 \* 1\.0\)/u],
-      ["rea_xtensa_trunc_eighths", "trunc.s", /\(int\)\(param_1 \* 8\.0\)/u],
-      ["rea_xtensa_round", "round.s", /\(int\)ROUND\(param_1 \* 1\.0\)/u],
-      ["rea_xtensa_floor", "floor.s", /\(int\)FLOOR\(param_1 \* 1\.0\)/u],
-      ["rea_xtensa_ceil", "ceil.s", /\(int\)CEIL\(param_1 \* 1\.0\)/u],
-      [
-        "rea_xtensa_utrunc",
-        "utrunc.s",
-        /return \(.*longlong\)\(param_1 \* 1\.0\)/u,
-      ],
-      [
-        "rea_xtensa_utrunc_largest_scale",
-        "utrunc.s",
-        /longlong\)\(param_1 \* 32768\.0\)/u,
-      ],
-      [
-        "rea_xtensa_sign_bits",
-        "nsa",
-        /LZCOUNT\(param_1 \^ \(int\)param_1 >> 0x1f\) \+ -1/u,
-      ],
-    ]) {
-      const converted = await evidenceOf("analyze_function", {
+    for (const [name, mnemonic, expected] of XTENSA_CONVERSIONS) {
+      const converted = await evidenceFrom("analyze_function", {
         procedure: hex(XTENSA_CONVERT_FIXTURE_SYMBOLS[name].address),
         detail: "complete",
       });
       const { pseudocode } = functionDossierSchema.parse(
         converted.normalized_result,
       );
-      assert.match(pseudocode, expected);
-      assert.doesNotMatch(pseudocode, /e-45|NAN\(/u);
+      const shown = `${language} ${session} ${name}: ${pseudocode}`;
+      assert.match(pseudocode, expected, shown);
+      assert.doesNotMatch(pseudocode, /e-45|NAN\(/u, shown);
       const [note, ...others] = converted.limitations.filter((item) =>
         item.includes("own rule for"),
       );
@@ -463,8 +463,97 @@ try {
       assert.equal(note.includes("NaN"), mnemonic !== "nsa");
       assert.equal(note.includes("even number"), mnemonic === "round.s");
     }
-    await call("close_binary");
+  };
+  const importWithoutRea = async (path, project) => {
+    const directory = join(workspace, project);
+    await mkdir(directory);
+    await owned.exec(
+      installation.analyzeHeadlessPath,
+      [directory, project, "-import", path],
+      {
+        env: { ...env, ...(await ghidraFixtureHome(join(directory, "home"))) },
+        timeout: 240000,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+    );
+    return join(directory, `${project}.gpr`);
+  };
+  const withExistingProject = async (path, project, check) => {
+    const projectTransport = new StdioClientTransport({
+      command: process.execPath,
+      args: [entrypoint, "mcp"],
+      env: {
+        ...env,
+        REA_GHIDRA_PROJECT_PATH: project,
+        REA_GHIDRA_PROGRAM_NAME: basename(path),
+      },
+      stderr: "ignore",
+    });
+    const projectClient = new Client({
+      name: "rea-real-xtensa-project-proof",
+      version: "1",
+    });
+    const request = async (name, args = {}) =>
+      projectClient.callTool(
+        { name, arguments: args },
+        { timeout: 240000, signal: commandInterruption.signal },
+      );
+    await withVerifierCleanup(async () => {
+      await untilInterrupted(
+        projectClient.connect(projectTransport, {
+          signal: commandInterruption.signal,
+        }),
+      );
+      requireMcpLifecycleResult(
+        await request("open_binary", { path, provider_id: "ghidra" }),
+        "open_binary",
+      );
+      await check(async (name, args) =>
+        parseEvidence(requireMcpOutput(await request(name, args), name)),
+      );
+      requireMcpLifecycleResult(await request("close_binary"), "close_binary");
+    }, [() => projectClient.close(), () => projectTransport.close()]);
+  };
+  const conversionSessions = [];
+  for (const [writeConvert, language] of [
+    [writeXtensaConvertFixture, XTENSA_LANGUAGE],
+    [writeXtensaConvertBigEndianFixture, "Xtensa:BE:32:default"],
+  ]) {
+    const convert = await writeConvert(workspace);
+    for (const session of ["first-analysis", "restored-checkpoint"]) {
+      await open(convert.path, convert.sha256);
+      const limitations = await deliveredLimitations(
+        await evidenceOf("list_procedures"),
+      );
+      assert.equal(
+        limitations.some((item) => item.startsWith("Restored owned Program ")),
+        session === "restored-checkpoint",
+        JSON.stringify(limitations),
+      );
+      await assertConversions(language, session, evidenceOf);
+      await call("close_binary");
+      conversionSessions.push({ language, session });
+    }
+    await withExistingProject(
+      convert.path,
+      await importWithoutRea(
+        convert.path,
+        `convert-project-${conversionSessions.length}`,
+      ),
+      (evidenceFrom) =>
+        assertConversions(language, "existing-project", evidenceFrom),
+    );
+    conversionSessions.push({ language, session: "existing-project" });
   }
+  reports.push({
+    fixture: "annotated-conversion-bytes",
+    sessions: conversionSessions,
+    checks: [
+      "corrected conversions in pseudocode and their notes after a first analysis",
+      "the same pseudocode and notes after a Program checkpoint is restored",
+      "the same pseudocode and notes in a project that Ghidra analyzed without REA",
+    ],
+  });
   await open(fixture.path, fixture.sha256);
 
   const refusals = [];
