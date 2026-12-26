@@ -137,7 +137,7 @@ it.each([
       expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(
         sample.source,
       );
-      expect(await readdir(dirname(configPath))).toEqual([
+      expect((await readdir(dirname(configPath))).sort()).toEqual([
         basename(configPath),
         `${basename(configPath)}.rea.backup`,
       ]);
