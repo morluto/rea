@@ -9,8 +9,8 @@ import {
   iterateXmlChildElements,
   parseXmlDocument,
   xmlFirstChildNamed,
-  xmlFirstChildTrimmedText,
   xmlTrimmedAttribute,
+  type XmlParseFailure,
 } from "../xmlDocument.js";
 
 export const APPX_MANIFEST_FORMAT = "appx-manifest";
@@ -134,10 +134,12 @@ const parseProperties = (
   if (!el) {
     return { displayName: null, publisherDisplayName: null, logo: null };
   }
+  const text = (name: string): string | null =>
+    xmlFirstChildNamed(el, name, schemaNamespace)?.textContent?.trim() || null;
   return {
-    displayName: xmlFirstChildTrimmedText(el, "DisplayName"),
-    publisherDisplayName: xmlFirstChildTrimmedText(el, "PublisherDisplayName"),
-    logo: xmlFirstChildTrimmedText(el, "Logo"),
+    displayName: text("DisplayName"),
+    publisherDisplayName: text("PublisherDisplayName"),
+    logo: text("Logo"),
   };
 };
 
@@ -282,19 +284,12 @@ const parseCapabilities = (
 
 export const parseAppxManifest = (
   source: string,
-): Result<AppxManifest, ParseFailureError> => {
+): Result<AppxManifest, ParseFailureError | XmlParseFailure> => {
   const parsed = parseXmlDocument(source, {
     doctype: "reject",
     lineEndings: "normalize",
   });
-  if (!parsed.ok) {
-    return err(
-      malformedInput(
-        APPX_MANIFEST_FORMAT,
-        `AppxManifest.xml is not valid XML: ${parsed.error.message}`,
-      ),
-    );
-  }
+  if (!parsed.ok) return parsed;
 
   const root = parsed.value.documentElement;
   if (!root || root.localName !== "Package") {
