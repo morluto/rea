@@ -11,6 +11,7 @@ import type {
 import { signatureIdentity } from "./managedMemberSignatureIdentity.js";
 import { isManagedMemberReferenceInstruction } from "./managedMemberInstructionFacts.js";
 import type { ManagedComparisonScope } from "./managedMemberComparisonCoverage.js";
+import type { ManagedFieldLayout } from "./managedFieldLayout.js";
 
 type Method = ManagedMemberInspection["methods"][number];
 type Field = ManagedMemberInspection["fields"][number];
@@ -51,6 +52,8 @@ interface ComparisonItemContext {
   readonly sameArtifact: boolean;
   readonly leftAssembly: ManagedMemberInspection["assembly"];
   readonly rightAssembly: ManagedMemberInspection["assembly"];
+  readonly leftFieldLayout: (field: Field) => ManagedFieldLayout;
+  readonly rightFieldLayout: (field: Field) => ManagedFieldLayout;
   readonly leftCallEdgesByCaller: CallEdgesByCaller;
   readonly rightCallEdgesByCaller: CallEdgesByCaller;
   readonly leftFieldAccessesByCaller: FieldAccessesByCaller;
@@ -402,7 +405,7 @@ function* oneSidedItems<
 >(
   matches: UnpairedSources<Member>,
   inventory: "method" | "field",
-  identify: (member: Member) => Identity,
+  identify: (member: Member, side: "left" | "right") => Identity,
   columns: () => Columns,
   context: ComparisonItemContext,
 ) {
@@ -428,13 +431,13 @@ function* oneSidedItems<
         side === "left"
           ? ({
               status: limitations.length === 0 ? "removed" : "unknown",
-              left: identify(item),
+              left: identify(item, side),
               right: null,
             } as const)
           : ({
               status: limitations.length === 0 ? "added" : "unknown",
               left: null,
-              right: identify(item),
+              right: identify(item, side),
             } as const);
       yield {
         item_id: itemId,
@@ -800,10 +803,30 @@ export const buildFieldItems = (
       pair.left.item,
       pair.right.item,
     );
+    const leftLayout = context.leftFieldLayout(pair.left.item);
+    const rightLayout = context.rightFieldLayout(pair.right.item);
+    const sameField =
+      context.sameArtifact && pair.left.item.token === pair.right.item.token;
+    if (
+      !sameField &&
+      (leftLayout.state === "unknown" || rightLayout.state === "unknown")
+    )
+      signatureLimitations.push(
+        limitation(
+          "layout-declarations-unavailable",
+          "Declared layout is unexamined, partial, ambiguous, or missing an explicit field offset; declared field layout equivalence is not established.",
+        ),
+      );
+    const layoutChanged =
+      leftLayout.state === "known" &&
+      rightLayout.state === "known" &&
+      serializeCanonicalValue(leftLayout) !==
+        serializeCanonicalValue(rightLayout);
     const changed =
       signatureIdentity(pair.left.item.signature) !==
         signatureIdentity(pair.right.item.signature) ||
-      pair.left.item.flags !== pair.right.item.flags;
+      pair.left.item.flags !== pair.right.item.flags ||
+      layoutChanged;
     items.push({
       item_id: `mmc_field_${digestCanonicalValue(
         {
@@ -813,8 +836,8 @@ export const buildFieldItems = (
         "Managed comparison",
       )}`,
       status: pairedMemberStatus(changed, signatureLimitations),
-      left: memberIdentity(pair.left.item),
-      right: memberIdentity(pair.right.item),
+      left: { ...memberIdentity(pair.left.item), layout: leftLayout },
+      right: { ...memberIdentity(pair.right.item), layout: rightLayout },
       match: matchedComparison(pair),
       evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
       limitations: signatureLimitations,
@@ -825,7 +848,13 @@ export const buildFieldItems = (
   for (const item of oneSidedItems(
     matches,
     "field",
-    memberIdentity,
+    (field, side) => ({
+      ...memberIdentity(field),
+      layout:
+        side === "left"
+          ? context.leftFieldLayout(field)
+          : context.rightFieldLayout(field),
+    }),
     () => ({}),
     context,
   ))
