@@ -326,7 +326,7 @@ const devinProjectConfigurationPaths = (
 };
 
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "name" | "format"> & {
+  client: Pick<SetupClient, "name" | "format" | "openCodeUserOverridePaths"> & {
     readonly markerPath?: string;
   },
   projectDirectory: string,
@@ -373,13 +373,29 @@ export const clientProjectConfigurationPaths = (
       client.markerPath,
     );
   if (client.format === "mimo_code" && purpose === "uninstall") return ok([]);
-  if (client.format === "mimo_code")
-    return gitProjectConfigurationPaths(projectDirectory, paths, "MiMo Code", [
-      "mimocode.json",
-      "mimocode.jsonc",
-      ".mimocode/mimocode.json",
-      ".mimocode/mimocode.jsonc",
+  if (client.format === "mimo_code") {
+    const ancestors = gitAncestorDirectories(
+      projectDirectory,
+      paths,
+      "MiMo Code",
+    );
+    if (!ancestors.ok) return ancestors;
+    return ok([
+      ...ancestors.value.flatMap((directory) =>
+        MIMO_CODE_CONFIGURATION_FILES.map((name) =>
+          paths.join(directory, name),
+        ),
+      ),
+      ...ancestors.value
+        .toReversed()
+        .flatMap((directory) =>
+          MIMO_CODE_CONFIGURATION_FILES.map((name) =>
+            paths.join(directory, ".mimocode", name),
+          ),
+        ),
+      ...(client.openCodeUserOverridePaths ?? []),
     ]);
+  }
   if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;
@@ -547,6 +563,35 @@ export const existingOpenCodeConfigPath = (
   );
 };
 
+const MIMO_CODE_CONFIGURATION_FILES = ["mimocode.json", "mimocode.jsonc"];
+
+export const mimoCodeImportsClaudeMcp = (
+  env: ClientPathContext["env"],
+): boolean =>
+  ![
+    env.MIMOCODE_DISABLE_CLAUDE_CODE_MCP,
+    env.MIMOCODE_DISABLE_CLAUDE_CODE,
+  ].some((value) => ["true", "1"].includes(value?.toLowerCase() ?? ""));
+
+export const mimoCodeUserOverridePaths = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): readonly string[] => [
+  ...MIMO_CODE_CONFIGURATION_FILES.map((name) =>
+    joinClientPath(home, platform, ".mimocode", name),
+  ),
+  ...(env.MIMOCODE_CONFIG_DIR === undefined || env.MIMOCODE_CONFIG_DIR === ""
+    ? []
+    : MIMO_CODE_CONFIGURATION_FILES.map((name) =>
+        resolveForPlatformIfQualified(
+          env.MIMOCODE_CONFIG_DIR ?? "",
+          platform,
+          name,
+        ),
+      )),
+];
+
 const mimoCodeConfigDirectory = (
   context: ClientPathContext,
 ): ClientPathResult => {
@@ -574,21 +619,16 @@ export const mimoCodeConfigurationPaths = (
 ): readonly string[] => {
   const directory = mimoCodeConfigDirectory(context);
   if (!directory.ok) return [];
-  const global = ["config.json", "mimocode.json", "mimocode.jsonc"].map(
-    (name) => joinClientPath(directory.value, context.platform, name),
+  const global = ["config.json", ...MIMO_CODE_CONFIGURATION_FILES].map((name) =>
+    joinClientPath(directory.value, context.platform, name),
   );
   const explicit = context.env.MIMOCODE_CONFIG;
-  const configDir = context.env.MIMOCODE_CONFIG_DIR;
   return [
     ...global,
     ...(explicit === undefined || explicit === ""
       ? []
       : [resolveForPlatformIfQualified(explicit, context.platform)]),
-    ...(configDir === undefined || configDir === ""
-      ? []
-      : ["mimocode.json", "mimocode.jsonc"].map((name) =>
-          resolveForPlatformIfQualified(configDir, context.platform, name),
-        )),
+    ...mimoCodeUserOverridePaths(context),
   ];
 };
 
@@ -599,17 +639,20 @@ export const mimoCodeLocation = (
   if (!directory.ok) return directory;
   const explicit = context.env.MIMOCODE_CONFIG;
   const configDir = context.env.MIMOCODE_CONFIG_DIR;
-  const candidates =
-    configDir !== undefined && configDir !== ""
-      ? ["mimocode.json", "mimocode.jsonc"].map((name) =>
-          resolveForPlatformIfQualified(configDir, context.platform, name),
-        )
-      : explicit !== undefined && explicit !== ""
-        ? [resolveForPlatformIfQualified(explicit, context.platform)]
-        : ["config.json", "mimocode.json", "mimocode.jsonc"].map((name) =>
-            joinClientPath(directory.value, context.platform, name),
-          );
-  const existing = [...candidates].reverse().find((path) => {
+  const overridden = configDir !== undefined && configDir !== "";
+  const selected = overridden
+    ? MIMO_CODE_CONFIGURATION_FILES.map((name) =>
+        resolveForPlatformIfQualified(configDir, context.platform, name),
+      )
+    : explicit !== undefined && explicit !== ""
+      ? [resolveForPlatformIfQualified(explicit, context.platform)]
+      : ["config.json", ...MIMO_CODE_CONFIGURATION_FILES].map((name) =>
+          joinClientPath(directory.value, context.platform, name),
+        );
+  const candidates = overridden
+    ? selected
+    : [...selected, ...mimoCodeUserOverridePaths(context)];
+  const existing = candidates.toReversed().find((path) => {
     try {
       lstatSync(path);
       return true;
@@ -618,7 +661,7 @@ export const mimoCodeLocation = (
     }
   });
   return ok({
-    configPath: existing ?? candidates.at(-1) ?? directory.value,
+    configPath: existing ?? selected.at(-1) ?? directory.value,
     markerPath: directory.value,
   });
 };

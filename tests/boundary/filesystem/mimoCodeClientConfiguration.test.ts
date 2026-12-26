@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { effectiveClientServer } from "../../../src/application/ClientConfigurationDocument.js";
 import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { resolveMcpRegistrationClients } from "../../../src/application/McpRegistrationCatalog.js";
@@ -59,6 +60,8 @@ it("selects mimocode.jsonc under the XDG config home and honors MIMOCODE_HOME", 
       join(root, "config.json"),
       join(root, "mimocode.json"),
       join(root, "mimocode.jsonc"),
+      join(home, ".mimocode", "mimocode.json"),
+      join(home, ".mimocode", "mimocode.jsonc"),
     ],
   });
   const mimoHome = join(home, "mimo-home");
@@ -640,3 +643,119 @@ it("validates the winning project import instead of the shadowed home import", a
   expect(effective.value.configPath).toBe(projectImport);
   expect(effective.value.scope).toBe("project");
 });
+
+it.each([
+  [{ MIMOCODE_MIMO_ONLY: "1" }, true],
+  [{ MIMOCODE_DISABLE_CLAUDE_CODE_MCP: "false" }, true],
+  [{ MIMOCODE_DISABLE_CLAUDE_CODE: "0" }, true],
+  [{ MIMOCODE_DISABLE_CLAUDE_CODE_MCP: "TRUE" }, false],
+  [{ MIMOCODE_DISABLE_CLAUDE_CODE: "1" }, false],
+])("follows MiMo Code's import flags for %j", async (environment, imports) => {
+  const home = await createTestTempDirectory("rea-mimo-import-flags-");
+  const row = await mimoRow(home, environment);
+  expect(row?.claudeImportPaths).toEqual(
+    imports ? [join(home, ".claude.json")] : undefined,
+  );
+});
+
+it("orders project, home and override files the way MiMo Code loads them", async () => {
+  const home = await createTestTempDirectory("rea-mimo-load-order-");
+  const outer = join(home, "outer");
+  const inner = join(outer, "inner");
+  const override = join(home, "override");
+  const files = [
+    join(inner, "mimocode.json"),
+    join(inner, ".mimocode", "mimocode.json"),
+    join(outer, ".mimocode", "mimocode.json"),
+    join(home, ".mimocode", "mimocode.json"),
+    join(override, "mimocode.json"),
+  ];
+  await mkdir(inner, { recursive: true });
+  await writeFile(join(outer, ".git"), "gitdir: elsewhere\n");
+  for (const path of files) {
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(
+      path,
+      JSON.stringify({
+        mcp: { rea: { type: "local", command, enabled: true } },
+      }),
+    );
+    const row = await mimoRow(home, { MIMOCODE_CONFIG_DIR: override });
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    const effective = await readEffectiveClientRegistrationConfiguration(
+      row,
+      undefined,
+      platform,
+      { projectDirectory: inner },
+    );
+    if (!effective.ok) throw new Error(effective.error.detail);
+    expect(effective.value.configPath).toBe(path);
+  }
+});
+
+it("setup repairs a disabled row in the home .mimocode file", async () => {
+  const home = await createTestTempDirectory("rea-mimo-home-directory-");
+  const path = join(home, ".mimocode", "mimocode.json");
+  await mkdir(join(home, ".mimocode"), { recursive: true });
+  await writeFile(
+    path,
+    JSON.stringify({
+      mcp: { rea: { type: "local", command, enabled: false } },
+    }),
+  );
+  const row = await mimoRow(home);
+  if (row === undefined) throw new Error("MiMo Code row is missing");
+  expect(row.configPath).toBe(path);
+  await configureClientConfiguration(row, {}, command);
+  const removed = await uninstallMimo(home);
+  expect(removed?.status).toBe("removed");
+  expect(await readFile(path, "utf8")).not.toContain('"rea"');
+});
+
+it("keeps the home import user-scoped when doctor runs from the home directory", async () => {
+  const home = await createTestTempDirectory("rea-mimo-home-cwd-");
+  const path = join(home, ".claude.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      mcpServers: { rea: { command: command[0], args: command.slice(1) } },
+    }),
+  );
+  const row = await mimoRow(home);
+  if (row === undefined) throw new Error("MiMo Code row is missing");
+  const effective = await readEffectiveClientRegistrationConfiguration(
+    row,
+    undefined,
+    platform,
+    { projectDirectory: home },
+  );
+  if (!effective.ok) throw new Error(effective.error.detail);
+  expect(effective.value).toMatchObject({ configPath: path, scope: "user" });
+  expect(effective.value).not.toHaveProperty("activationScope");
+});
+
+it.each([true, "false"])(
+  "ignores the disabled key %j that MiMo Code strips",
+  async (disabled) => {
+    const home = await createTestTempDirectory("rea-mimo-stripped-key-");
+    const root = join(home, ".config", "mimocode");
+    await mkdir(root, { recursive: true });
+    await writeFile(
+      join(root, "mimocode.jsonc"),
+      JSON.stringify({ mcp: { rea: { type: "local", command, disabled } } }),
+    );
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    const effective = await readEffectiveClientRegistrationConfiguration(
+      row,
+      undefined,
+      platform,
+    );
+    if (!effective.ok) throw new Error(effective.error.detail);
+    const document = effective.value.document;
+    if (document === undefined) throw new Error("MiMo Code entry is missing");
+    expect(effectiveClientServer(document, "rea")).not.toHaveProperty(
+      "disabled",
+    );
+  },
+);

@@ -1299,23 +1299,21 @@ const readEffectiveUserConfiguration = async (
     declarations.length === 0 &&
     (client.claudeImportPaths?.length ?? 0) > 0
   ) {
+    const importScope = (path: string): ClientRegistrationScope =>
+      client.claudeImportPaths?.includes(path) === true ? "user" : "project";
     const imported = await readMimoCodeClaudeImport([
       ...(client.claudeImportPaths ?? []),
-      ...(mimoProjectImportPath === undefined
-        ? []
-        : [mimoProjectImportPath]),
+      ...(mimoProjectImportPath === undefined ? [] : [mimoProjectImportPath]),
     ]);
     if (!imported.ok)
       return err({
         kind: "unreadable",
-        scope:
-          imported.error.path === mimoProjectImportPath ? "project" : "user",
+        scope: importScope(imported.error.path),
         ...imported.error,
       });
     if (imported.value !== undefined) {
       const document = mimoCodeClaudeImportDocument(imported.value);
-      const scope =
-        imported.value.path === mimoProjectImportPath ? "project" : "user";
+      const scope = importScope(imported.value.path);
       const failure = configurationEnvironmentFailure(client, platform, {
         path: imported.value.path,
         document,

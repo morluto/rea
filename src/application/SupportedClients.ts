@@ -69,7 +69,9 @@ import {
   kiloLayeredLocation,
   kiloCandidatePaths,
   mimoCodeConfigurationPaths,
+  mimoCodeImportsClaudeMcp,
   mimoCodeLocation,
+  mimoCodeUserOverridePaths,
   kiloDiscoveryPaths,
   vibeLocation,
   MASTRA_CODE_CONFIGURATION_PATH,
@@ -1562,7 +1564,9 @@ export const supportedClients = (
       const userOverridePaths =
         definition.format === "opencode"
           ? openCodeUserOverridePaths(context)
-          : [];
+          : definition.format === "mimo_code"
+            ? mimoCodeUserOverridePaths(context)
+            : [];
       return {
         name: definition.name,
         registrationProfile: definition.registrationProfile,
@@ -1574,10 +1578,7 @@ export const supportedClients = (
         ...(definition.name === "claude_code"
           ? { claudeCodeManaged: claudeCodeManagedPaths(context) }
           : {}),
-        ...(definition.name === "mimo_code" &&
-        env.MIMOCODE_DISABLE_CLAUDE_CODE_MCP === undefined &&
-        env.MIMOCODE_DISABLE_CLAUDE_CODE === undefined &&
-        env.MIMOCODE_MIMO_ONLY === undefined
+        ...(definition.name === "mimo_code" && mimoCodeImportsClaudeMcp(env)
           ? {
               claudeImportPaths: [
                 joinClientPath(home, platform, ".claude.json"),

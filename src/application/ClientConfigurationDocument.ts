@@ -545,7 +545,7 @@ export const effectiveClientServer = (
         ? typeof entry.enabled === "boolean"
           ? !entry.enabled
           : entry.enabled
-        : entry.disabled
+        : undefined
       : openCodeDisabled(
           entry,
           parsed.dialect === "opencode_v2" && native

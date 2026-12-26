@@ -1203,9 +1203,9 @@ mimo-code` write `mcp.rea` into the last existing global file MiMo Code loads:
 `mimocode.jsonc` when none exists. The config directory is
 `$MIMOCODE_HOME/config` when `MIMOCODE_HOME` is set (it must be absolute),
 otherwise `$XDG_CONFIG_HOME/mimocode`, or `~/.config/mimocode` when
-`XDG_CONFIG_HOME` is unset. The `MIMOCODE_CONFIG` file and the
-`MIMOCODE_CONFIG_DIR` files load after the global files, so when either is set
-setup writes the last existing file in that override instead, repairing a
+`XDG_CONFIG_HOME` is unset. MiMo Code loads the `MIMOCODE_CONFIG` file after
+the global files, and `~/.mimocode/` and then `MIMOCODE_CONFIG_DIR` after every
+project file. Setup writes the last existing file among them, so it repairs a
 stale or disabled entry there rather than reporting the global file as
 current. The entry is
 `{ "type": "local", "command": [exe, ...args], "enabled": true }`, plus
@@ -1222,8 +1222,9 @@ Setup does not shadow an imported registration REA does not own, carries an
 owned import's environment and timeout into the native entry, and stops when
 the import file cannot be read instead of treating it as absent. Uninstall
 reports when removing the native entry would expose an imported one instead of
-changing either file. Setting `MIMOCODE_DISABLE_CLAUDE_CODE_MCP` turns the
-import off in MiMo Code and in REA's reporting.
+changing either file. Setting `MIMOCODE_DISABLE_CLAUDE_CODE_MCP` or
+`MIMOCODE_DISABLE_CLAUDE_CODE` to `true` or `1` turns the import off in MiMo
+Code and in REA's reporting. `MIMOCODE_MIMO_ONLY` leaves it on.
 
 ## Mistral Vibe CLI
 
