@@ -42,38 +42,6 @@ import { MCP_DOCTOR_ALIAS, MCP_DOCTOR_OPTIONS } from "./mcpDoctorOptions.js";
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 const ROOT_FLAGS = new Set(["--mcp", "--update", "--version"]);
 
-export const completionHelpNote = (
-  global: CliGlobalArguments,
-): string | undefined => {
-  const words =
-    global.command[0] === "rea" ? global.command.slice(1) : global.command;
-  if (words[0] !== "completions") return undefined;
-  const rest = words.slice(1);
-  if (
-    rest.length > 1 ||
-    (rest.length === 1 &&
-      !CLI_COMPLETION_SHELLS.includes(
-        rest[0] as (typeof CLI_COMPLETION_SHELLS)[number],
-      ))
-  )
-    return undefined;
-  const { flags } = global;
-  if (
-    [
-      "--schema",
-      "--llms",
-      "--llms-full",
-      "--mcp",
-      "--update",
-      "--version",
-    ].some((flag) => flags.has(flag))
-  )
-    return undefined;
-  if (rest.length > 0 && !flags.has("--help") && !flags.has("-h"))
-    return undefined;
-  return "Zsh: initialize completion with `autoload -Uz compinit; compinit` before evaluating the zsh hook. If your shell already runs compinit, place the hook after it.\n";
-};
-
 const completionFormats = (cli: CliInstance, global: CliGlobalArguments) => {
   const { command, flags } = global;
   if (isMcpRegistrationCommand(global)) return mcpAddOutputFormats(flags);
