@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { lookupDotnetDepsDll, parseDotnetDepsJson } from "./depsManifest.js";
+import { parseDotnetDepsJson } from "./depsManifest.js";
 
 const SAMPLE_DEPS_JSON = JSON.stringify({
   runtimeTarget: {
@@ -33,7 +33,7 @@ const SAMPLE_DEPS_JSON = JSON.stringify({
 });
 
 describe("depsManifest", () => {
-  it("parses .deps.json targets and looks up a deployed DLL's NuGet package and asset path", () => {
+  it("retains each runtime DLL with its package and asset path", () => {
     const parsed = parseDotnetDepsJson(SAMPLE_DEPS_JSON);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -43,12 +43,14 @@ describe("depsManifest", () => {
     );
     expect(parsed.value.manifest.targets).toEqual([".NETCoreApp,Version=v6.0"]);
 
-    expect(
-      lookupDotnetDepsDll(
-        parsed.value.manifest,
-        "Microsoft.ApplicationInsights.dll",
-      ),
-    ).toEqual([
+    expect(parsed.value.manifest.assets).toEqual([
+      {
+        target: ".NETCoreApp,Version=v6.0",
+        library: "MSBuild/17.3.4",
+        asset_path: "MSBuild.dll",
+        file_name: "MSBuild.dll",
+        asset_kind: "runtime",
+      },
       {
         target: ".NETCoreApp,Version=v6.0",
         library: "Microsoft.ApplicationInsights/2.20.0",
@@ -104,21 +106,30 @@ describe("depsManifest", () => {
     const parsed = parseDotnetDepsJson(portable);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(lookupDotnetDepsDll(parsed.value.manifest, "e_sqlite3.dll")).toEqual(
-      [
-        {
-          target: ".NETCoreApp,Version=v8.0",
-          library: "SQLitePCLRaw.lib.e_sqlite3/2.1.8",
-          asset_path: "runtimes/win-x64/native/e_sqlite3.dll",
-          file_name: "e_sqlite3.dll",
-          asset_kind: "native",
-        },
-      ],
-    );
-    expect(
-      lookupDotnetDepsDll(parsed.value.manifest, "Strings.resources.dll")[0]
-        ?.asset_kind,
-    ).toBe("resource");
+    const library = {
+      target: ".NETCoreApp,Version=v8.0",
+      library: "SQLitePCLRaw.lib.e_sqlite3/2.1.8",
+    };
+    expect(parsed.value.manifest.assets).toEqual([
+      {
+        ...library,
+        asset_path: "runtimes/win-x64/native/e_sqlite3.dll",
+        file_name: "e_sqlite3.dll",
+        asset_kind: "native",
+      },
+      {
+        ...library,
+        asset_path: "runtimes/linux-x64/lib/net8.0/Helper.dll",
+        file_name: "Helper.dll",
+        asset_kind: "runtime",
+      },
+      {
+        ...library,
+        asset_path: "runtimes/fr/resources/Strings.resources.dll",
+        file_name: "Strings.resources.dll",
+        asset_kind: "resource",
+      },
+    ]);
   });
 
   it("charges malformed entry diagnostics against maxRetainedBytes", () => {

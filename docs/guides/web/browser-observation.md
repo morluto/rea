@@ -304,6 +304,11 @@ through public CLI/MCP comparisons at desktop/mobile sizes and device scale 2.
 
 ### Decoder admission
 
+`compare_web_screenshots` compares static PNGs. An animated PNG (APNG)
+can have a default image that never appears in the animation. The comparison
+returns an unsupported-target error for APNG. Export the frame you want
+to compare as a static PNG.
+
 `compare_web_screenshots` admits both PNGs against a 256 MiB estimated
 working-memory budget before inflating either image. This is a processing
 buffer budget for this operation, not a PNG dimension limit, CDP transport

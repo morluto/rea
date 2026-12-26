@@ -50,6 +50,16 @@ const keySegments = (text: string): OutputFilterSegment[] =>
     .filter((key) => key !== "")
     .map((key) => ({ key }));
 
+const decimalBound = (value: string): number | undefined => {
+  const token = value.trim();
+  if (!/^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/u.test(token)) return undefined;
+  const parsed = Number(token);
+  const point = token.indexOf(".");
+  if (point < 0 || !Number.isInteger(parsed)) return parsed;
+  const whole = token.slice(0, point);
+  return whole === "" || whole === "-" ? 0 : Number(whole);
+};
+
 const parsePath = (
   text: string,
 ): Result<OutputFilterSegment[], OutputFilterError> => {
@@ -67,10 +77,6 @@ const parsePath = (
     const bounds = remaining.slice(open + 1, close).split(",");
     if (bounds.length > 2) return err({ kind: "extra_slice_bounds" });
     const [rawStart = "", rawEnd] = bounds;
-    const decimalBound = (value: string): number | undefined =>
-      /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/u.test(value.trim())
-        ? Number(value.trim())
-        : undefined;
     const start = rawStart.trim() === "" ? 0 : decimalBound(rawStart);
     const end =
       rawEnd === undefined || rawEnd.trim() === ""

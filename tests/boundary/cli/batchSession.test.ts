@@ -130,6 +130,32 @@ cliTest(
   },
 );
 
+cliTest.for([
+  ["default output", []],
+  ["--jsonl", ["--jsonl"]],
+  ["--format jsonl", ["--format", "jsonl"]],
+] as const)(
+  "writes one JSONL error for invalid batch arguments with %s",
+  async ([_name, flags], { cli }) => {
+    const failure = await cli.run({
+      arguments: ["batch", "-", "--timeout-ms", "0", ...flags],
+      input: "not JSON",
+    });
+    expect(failure.exitCode).toBe(1);
+    expect(lines(failure.stdout)).toMatchObject([
+      {
+        $rea: "jsonl/v1",
+        type: "error",
+        ok: false,
+        result: {
+          code: "VALIDATION_ERROR",
+          fieldErrors: [{ path: "timeoutMs" }],
+        },
+      },
+    ]);
+  },
+);
+
 cliTest(
   "rejects incompatible global output controls before reading stdin",
   async ({ cli }) => {
@@ -431,7 +457,7 @@ cliTest.for([
   },
 );
 
-cliTest.for(["../escape", "CON", "x.", "A/a"])(
+cliTest.for(["../escape", "CON", "COM0", "lpt0.review", "x.", "A/a"])(
   "rejects nonportable output ID %s",
   async (id, { cli }) => {
     const root = await createTestTempDirectory("rea-batch-id-");
