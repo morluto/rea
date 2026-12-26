@@ -112,6 +112,7 @@ const storageType = (name: string | null): ElementType | undefined => {
 };
 
 const REBUILD_TENSOR_V3 = "torch._utils._rebuild_tensor_v3";
+const REBUILD_FROM_TYPE_V2 = "torch._tensor._rebuild_from_type_v2";
 const TENSOR_REBUILDERS = new Set([
   REBUILD_TENSOR_V3,
   "torch._utils._rebuild_tensor_v2",
@@ -129,7 +130,7 @@ const UNREAD_REBUILDERS = new Set([
   "torch._utils._rebuild_wrapper_subclass",
   "torch._utils._rebuild_device_tensor_from_cpu_tensor",
   "torch._utils._rebuild_device_tensor_from_numpy",
-  "torch._tensor._rebuild_from_type_v2",
+  REBUILD_FROM_TYPE_V2,
 ]);
 const REBUILD_ARGUMENTS = new Set([
   "torch.Tensor",
@@ -337,6 +338,19 @@ interface TensorCall {
 
 type TensorReading = TensorCall | "uninterpretable" | undefined;
 
+const plainTensorRebuilder = (
+  args: PickleNode[] | undefined,
+): string | undefined => {
+  const [rebuilder, type] = args ?? [];
+  const name = rebuilder === undefined ? null : calleeName(rebuilder);
+  return type !== undefined &&
+    calleeName(type) === "torch.Tensor" &&
+    name !== null &&
+    TENSOR_REBUILDERS.has(name)
+    ? name
+    : undefined;
+};
+
 const readTensor = (
   node: PickleNode,
   memo: Map<PickleNode, TensorReading>,
@@ -366,12 +380,19 @@ const readTensor = (
       current = data;
       continue;
     }
-    if (name === null || !TENSOR_REBUILDERS.has(name)) {
+    const typed =
+      name === REBUILD_FROM_TYPE_V2 ? plainTensorRebuilder(args) : undefined;
+    const rebuilder = typed ?? name;
+    if (rebuilder === null || !TENSOR_REBUILDERS.has(rebuilder)) {
       reading = wrappers.length === 0 ? undefined : "uninterpretable";
       memo.set(current, undefined);
       break;
     }
-    reading = rebuildCall(current, args, name);
+    reading = rebuildCall(
+      current,
+      typed === undefined ? args : tupleItems(args?.[2]),
+      rebuilder,
+    );
     memo.set(current, reading);
     break;
   }

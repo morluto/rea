@@ -1046,6 +1046,69 @@ it("reports tensors PyTorch rebuilds with functions REA does not read, keeping t
   ).toEqual([]);
 });
 
+const fromTypeV2StateDict = (type: Buffer, rebuilder: string) =>
+  pytorchZipFixture({
+    dataPickle: pickle(
+      op.proto(2),
+      op.global("collections", "OrderedDict"),
+      op.emptyTuple,
+      op.reduce,
+      op.mark,
+      ...SAMPLE_TENSORS.flatMap((tensor) => [
+        op.unicode(tensor.name),
+        op.global("torch._tensor", "_rebuild_from_type_v2"),
+        op.mark,
+        op.global("torch._utils", rebuilder),
+        type,
+        tensorRebuild(tensor, { rebuild: Buffer.alloc(0) }).subarray(0, -1),
+        op.emptyDict,
+        op.unicode("_has_been_cloned"),
+        op.newTrue,
+        op.setitem,
+        op.tuple,
+        op.reduce,
+      ]),
+      op.setitems,
+      op.stop,
+    ),
+  });
+
+it("reads plain tensors torch.save writes with Python attributes through _rebuild_from_type_v2", async () => {
+  const report = await inspected(
+    fromTypeV2StateDict(op.global("torch", "Tensor"), "_rebuild_tensor_v2"),
+  );
+  expect(report.tensors).toMatchObject(SAMPLE_ROWS);
+  expect(report).toMatchObject({
+    totals: { parameter_count: "9", tensor_bytes: 30 },
+    coverage: { storage_sizes: "complete", tensor_ranges: "complete" },
+  });
+  expect(
+    report.limitations.filter((text) => text.includes("_rebuild_from_type_v2")),
+  ).toEqual([]);
+});
+
+it.each([
+  ["a tensor subclass", op.global("__main__", "Masked"), "_rebuild_tensor_v2"],
+  [
+    "an unread inner rebuilder",
+    op.global("torch", "Tensor"),
+    "_rebuild_qtensor",
+  ],
+] as const)(
+  "keeps _rebuild_from_type_v2 unread for %s",
+  async (_label, type, rebuilder) => {
+    const report = await inspected(fromTypeV2StateDict(type, rebuilder));
+    expect(report.tensors).toEqual([]);
+    expect(report.coverage).toMatchObject({
+      storage_sizes: "partial",
+      tensor_ranges: "partial",
+    });
+    expect(report.limitations).toContain(
+      "PyTorch rebuilds 2 tensor(s) with torch._tensor._rebuild_from_type_v2; REA does not read these tensors, so they have no tensor rows. Tensors stored inside them have their own rows.",
+    );
+  },
+);
+
 it("reports a non-allow-listed GLOBAL with its offset as an observation of what loading would call", async () => {
   const bytes = pickle(
     op.proto(2),

@@ -574,7 +574,10 @@ intent.
 
 Tensor rows come from `_rebuild_tensor_v2`, `_rebuild_tensor_v3` and
 `_rebuild_tensor` calls whose arguments state a storage persistent ID, offset,
-shape and stride, including those wrapped by `_rebuild_parameter`. `type` is the
+shape and stride, including those wrapped by `_rebuild_parameter` and those
+`_rebuild_from_type_v2` rebuilds as a plain `torch.Tensor`, which is how
+`torch.save` writes a tensor with Python attributes, such as an `nn.Buffer`
+in a saved module. `type` is the
 storage dtype (for example `float32`, `bfloat16`) or, for an unknown storage
 class, its name with unknown byte lengths. `torch.save` writes dtypes without a
 typed storage class, such as `float8_e4m3fn`, `uint16` and `complex32`, through
@@ -594,7 +597,8 @@ tensor also appears in a key. A rebuild call whose
 arguments cannot be read has no row; `coverage.storage_sizes` and
 `coverage.tensor_ranges` are then `partial`. The other PyTorch rebuild
 functions above, for quantized, sparse, nested, meta, subclass and device
-tensors, are not read either: a limitation names them and counts their calls,
+tensors, are not read either, nor is a `_rebuild_from_type_v2` call for
+another type or rebuild function: a limitation names them and counts their calls,
 and both coverage fields are `partial`. Tensors stored inside them, such as a
 sparse tensor's indices and values, keep their own rows. A protocol 0 integer longer than
 an exact 64-byte long is reported as unknown rather than converted. `pytorch.storages` lists every
