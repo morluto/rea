@@ -1,6 +1,8 @@
 import type { ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 import { createVerifierHttpServer } from "../../../scripts/lib/verifier-http-server.mjs";
 import { createIdaMcpConnection } from "../../../src/ida/IdaMcpConnection.js";
@@ -259,32 +261,26 @@ it.each(
 it.each(["json", "sse"] as const)(
   "retains a completed JEB observation after a malformed %s catalog refresh and reconnects",
   async (format) => {
-    const fixture = await startFixture(format);
-    const connection = createStreamableHttpJebMcpConnection(
-      new URL(fixture.endpoint),
-      {
+    const fixture = closedAfterTest(await startFixture(format));
+    const connection = closedAfterTest(
+      createStreamableHttpJebMcpConnection(new URL(fixture.endpoint), {
         discoveryTimeoutMs: 1_000,
         requestTimeoutMs: 1_000,
-      },
+      }),
     );
-    try {
-      const observed = await connection.call("get_client_information", {});
-      fixture.setFault("invalid", "tools/list");
-      await expect(connection.listTools()).rejects.toMatchObject({
-        _tag: "AnalysisProtocolError",
-      });
-      expect(observed).toEqual({ ...payload, text: "café" });
-      fixture.setFault("valid", "tools/list");
-      expect(await connection.listTools()).toEqual(["get_client_information"]);
-      expect(
-        fixture.methods.filter((name) => name === "initialize"),
-      ).toHaveLength(2);
-      expect(await connection.call("get_client_information", {})).toEqual(
-        observed,
-      );
-    } finally {
-      await connection.close();
-      await fixture.close();
-    }
+    const observed = await connection.call("get_client_information", {});
+    fixture.setFault("invalid", "tools/list");
+    await expect(connection.listTools()).rejects.toMatchObject({
+      _tag: "AnalysisProtocolError",
+    });
+    expect(observed).toEqual({ ...payload, text: "café" });
+    fixture.setFault("valid", "tools/list");
+    expect(await connection.listTools()).toEqual(["get_client_information"]);
+    expect(
+      fixture.methods.filter((name) => name === "initialize"),
+    ).toHaveLength(2);
+    expect(await connection.call("get_client_information", {})).toEqual(
+      observed,
+    );
   },
 );

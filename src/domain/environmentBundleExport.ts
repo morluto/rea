@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { environmentCoverageSchema } from "./analysisView/environmentCoverageView.js";
 import { TEMPLATE_RULES } from "./analysisView/environmentManifestRules.js";
+import { webNetworkProjectionBytesSchema } from "./analysisView/webNetworkProjectionBudget.js";
 import { prefixedDigestSchema } from "./digests.js";
 import { retainedEvidenceReferenceSchema } from "./evidenceReference.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
@@ -48,6 +49,7 @@ export const exportEnvironmentBundleInputSchema = z.strictObject({
     .describe(
       "Absolute path of a packed rea-agents tarball the bundle installs instead of the registry package of this version.",
     ),
+  max_projection_bytes: webNetworkProjectionBytesSchema,
   dry_run: z
     .boolean()
     .default(false)

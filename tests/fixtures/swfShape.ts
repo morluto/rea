@@ -229,13 +229,21 @@ export const layeredShape = (
 
 export const morphGradient = (
   kind: number,
-  { count = 2, first = 0, last = 192, endFirst = 64, endLast = 255 } = {},
+  {
+    count = 2,
+    first = 0,
+    last = 192,
+    endFirst = 64,
+    endLast = 255,
+    spread = 0,
+    interpolation = 0,
+  } = {},
 ) =>
   Buffer.concat([
     Buffer.of(kind, 0),
     pack("00" + bits(6, 5) + bits(12, 6) + bits(-8, 6)),
     Buffer.of(
-      count,
+      (spread << 6) | (interpolation << 4) | count,
       first,
       255,
       0,

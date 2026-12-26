@@ -25,6 +25,7 @@ import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import {
   compareUtf16Strings,
   containsSurrogateCodeUnit,
+  sortRowsSteps,
 } from "./canonicalOrdering.js";
 
 import {
@@ -124,44 +125,6 @@ const completeBundleSteps = <Value>(steps: Generator<void, Value>): Value => {
   }
 };
 
-function* sortBundleRows<Row>(
-  rows: Row[],
-  compare: (left: Row, right: Row) => number,
-  checkpoint: BundleCheckpoint | undefined,
-): Generator<void, Row[]> {
-  if (checkpoint === undefined || rows.length <= BUNDLE_BATCH_SIZE)
-    return rows.sort(compare);
-
-  for (let offset = 0; offset < rows.length; offset += BUNDLE_BATCH_SIZE) {
-    const run = rows.slice(offset, offset + BUNDLE_BATCH_SIZE).sort(compare);
-    for (let index = 0; index < run.length; index++)
-      rows[offset + index] = run[index]!;
-    yield;
-  }
-
-  let sorted = rows;
-  let merged = new Array<Row>(rows.length);
-  for (let width = BUNDLE_BATCH_SIZE; width < rows.length; width *= 2) {
-    for (let offset = 0; offset < rows.length; offset += width * 2) {
-      const middle = Math.min(offset + width, rows.length);
-      const end = Math.min(offset + width * 2, rows.length);
-      let left = offset;
-      let right = middle;
-      for (let index = offset; index < end; index++) {
-        if (checkpoint()) yield;
-        if (
-          right === end ||
-          (left < middle && compare(sorted[left]!, sorted[right]!) <= 0)
-        )
-          merged[index] = sorted[left++]!;
-        else merged[index] = sorted[right++]!;
-      }
-    }
-    [sorted, merged] = [merged, sorted];
-  }
-  return sorted;
-}
-
 function* sortedManifest<Value>(
   values: ReadonlyMap<string, Value>,
   checkpoint: BundleCheckpoint | undefined,
@@ -174,7 +137,7 @@ function* sortedManifest<Value>(
       compareKeys = compareUnicodeCodePoints;
     entries.push(entry);
   }
-  const ordered = yield* sortBundleRows(
+  const ordered = yield* sortRowsSteps(
     entries,
     ([left], [right]) => compareKeys(left, right),
     checkpoint,
@@ -260,12 +223,35 @@ function* assembleEvidenceBundle(
       break;
     }
   }
-  const sortedRecords = yield* sortBundleRows(
+  const sortedRecords = yield* sortRowsSteps(
     records,
     (left, right) => compareIds(left.evidence_id, right.evidence_id),
     checkpoint,
   );
   const artifacts = new Map<string, EvidenceBundle["artifacts"][number]>();
+  const latestByDigest = new Map<string, EvidenceBundle["artifacts"][number]>();
+  const addArtifact = (record: Evidence): void => {
+    const file = evidenceFileTarget(record);
+    if (file === undefined) return;
+    const { sha256, format, architecture } = file;
+    const previous = latestByDigest.get(sha256);
+    if (
+      previous !== undefined &&
+      previous.format === format &&
+      previous.architecture === architecture
+    )
+      return;
+    const declaration = { digest: { sha256 }, format, architecture };
+    const known =
+      previous !== undefined &&
+      typeof format === "string" &&
+      (architecture === null || typeof architecture === "string")
+        ? artifacts.get(JSON.stringify(declaration))
+        : undefined;
+    const artifact = known ?? artifactManifestSchema.parse(declaration);
+    latestByDigest.set(sha256, artifact);
+    if (known === undefined) artifacts.set(JSON.stringify(artifact), artifact);
+  };
   const providers = new Map<string, EvidenceBundle["providers"][number]>();
   const environments = new Map<
     string,
@@ -275,15 +261,7 @@ function* assembleEvidenceBundle(
   const captures: EvidenceBundle["captures"] = [];
   for (const record of sortedRecords) {
     if (checkpoint?.()) yield;
-    const file = evidenceFileTarget(record);
-    if (file !== undefined) {
-      const artifact = artifactManifestSchema.parse({
-        digest: { sha256: file.sha256 },
-        format: file.format,
-        architecture: file.architecture,
-      });
-      artifacts.set(JSON.stringify(artifact), artifact);
-    }
+    addArtifact(record);
     providers.set(JSON.stringify(record.provider), record.provider);
     if (record.environment !== null)
       environments.set(JSON.stringify(record.environment), record.environment);
@@ -306,7 +284,7 @@ function* assembleEvidenceBundle(
     environments: yield* sortedManifest(environments, checkpoint),
     scenarios,
     captures,
-    unknowns: yield* sortBundleRows(
+    unknowns: yield* sortRowsSteps(
       unknowns,
       compareUnknownRevisions,
       checkpoint,
@@ -655,7 +633,7 @@ function* validateUnknownGraphSteps(
   const unknownById = new Map<string, ResidualUnknown>();
   for (const [id, unordered] of histories) {
     if (checkpoint?.()) yield;
-    const history = yield* sortBundleRows(
+    const history = yield* sortRowsSteps(
       unordered,
       (left, right) => left.revision - right.revision,
       checkpoint,

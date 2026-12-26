@@ -1031,11 +1031,16 @@ export const decodeBaml = (
       }
       case RECORD.Text:
       case RECORD.LiteralContent:
-        addContent(cursor.string());
+      case RECORD.TextWithConverter: {
+        const text = cursor.string();
+        if (type === RECORD.TextWithConverter) cursor.i16();
+        if (type === RECORD.LiteralContent) {
+          cursor.i32();
+          cursor.i32();
+        }
+        addContent(text);
         break;
-      case RECORD.TextWithConverter:
-        addContent(cursor.string());
-        break;
+      }
       case RECORD.TextWithId:
         addContent(stringValue(cursor.i16()));
         break;

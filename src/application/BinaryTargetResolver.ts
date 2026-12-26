@@ -97,6 +97,11 @@ import {
   hasDiskImageSignature,
   rawDiskImageHeaderTruncation,
 } from "../domain/apple/diskImageFormat.js";
+import {
+  ARTIFACT_LEADING_BYTES,
+  ArtifactDocumentProbe,
+  type ArtifactDocumentFormat,
+} from "../domain/artifactDocument.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import {
   isTruncatedQualcommMbnSelection,
@@ -138,9 +143,8 @@ import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
-const UNRECOGNIZED_LEADING_BYTES = 16;
 const UNRECOGNIZED_FORMAT_REMEDIATION =
-  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
+  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. If it could be a device update, extract_firmware looks for firmware layers anywhere in it, such as a compressed file system, and returns the programs inside. It needs Linux and Unblob. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
 
 export interface BinaryTargetResolverOptions {
   readonly cwd?: string;
@@ -698,7 +702,7 @@ const readOpenedBinaryTarget = async (
           fileBytes: metadata.size,
           leadingBytes: await readLeadingBytes(
             handle,
-            Math.min(metadata.size, UNRECOGNIZED_LEADING_BYTES),
+            Math.min(metadata.size, ARTIFACT_LEADING_BYTES),
             path,
             signal,
           ),
@@ -1220,6 +1224,7 @@ const detectArtifactFormat = async (
   let suffix: Uint8Array | undefined;
   let espFlashLayout: boolean | undefined;
   let iso9660Descriptor: Uint8Array | undefined;
+  let documentFormat: ArtifactDocumentFormat | null | undefined;
   let kubernetesAuditEvent: boolean | undefined;
   const recognitionInput = () => ({
     prefix: recognitionPrefix,
@@ -1227,6 +1232,7 @@ const detectArtifactFormat = async (
     suffix,
     espFlashLayout,
     iso9660Descriptor,
+    documentFormat,
     kubernetesAuditEvent,
   });
   let recognition = recognizeArtifactFormat(recognitionInput());
@@ -1276,8 +1282,15 @@ const detectArtifactFormat = async (
         });
         continue;
       }
-    } else if (recognition.format === "kubernetes-audit-log") {
-      const probe = new KubernetesAuditEventProbe();
+    } else if (
+      recognition.format === "kubernetes-audit-log" ||
+      recognition.format === "openapi-json" ||
+      recognition.format === "maven-pom"
+    ) {
+      const probe =
+        recognition.format === "kubernetes-audit-log"
+          ? new KubernetesAuditEventProbe()
+          : new ArtifactDocumentProbe(initial.size);
       probe.write(recognitionPrefix);
       let offset = recognitionPrefix.length;
       while (offset < Math.min(initial.size, probe.limit)) {
@@ -1293,7 +1306,9 @@ const detectArtifactFormat = async (
         symlinks: "reject",
         ...(signal === undefined ? {} : { signal }),
       });
-      kubernetesAuditEvent = probe.finish(initial.size) ?? false;
+      if (probe instanceof KubernetesAuditEventProbe)
+        kubernetesAuditEvent = probe.finish(initial.size) ?? false;
+      else documentFormat = probe.finish(initial.size);
     } else {
       const located = await locateEspFlashLayout(
         initial.size,

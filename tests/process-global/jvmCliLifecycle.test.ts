@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../support/cli/serveInProcessCli.js";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -154,22 +155,13 @@ const exportWithCli = async (
       close,
     },
   );
-  let stdout = "";
-  await cli.serve(
-    [
-      "decompile-jvm-artifact",
-      "/targets/probe.jar",
-      "/analysis/probe",
-      ...flags,
-      "--json",
-    ],
-    {
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => undefined,
-    },
-  );
+  const { stdout } = await serveInProcessCli(cli, [
+    "decompile-jvm-artifact",
+    "/targets/probe.jar",
+    "/analysis/probe",
+    ...flags,
+    "--json",
+  ]);
   expect(execute).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledTimes(1);
   return JSON.parse(stdout) as unknown;
@@ -289,13 +281,10 @@ it("retains the completed JVM observation when interrupted during final close", 
   };
   const cli = createCommandCli();
   registerJvmCommands(cli, silentLogger, {}, provider);
-  let stdout = "";
-  await cli.serve(["inspect-jvm-decompiler", "--json"], {
-    stdout: (text) => {
-      stdout += text;
-    },
-    exit: () => undefined,
-  });
+  const { stdout } = await serveInProcessCli(cli, [
+    "inspect-jvm-decompiler",
+    "--json",
+  ]);
   expect(closed).toBe(true);
   expect(host.exitCode).toBe(130);
   expect(host.listeners.size).toBe(0);

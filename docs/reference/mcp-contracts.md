@@ -2667,7 +2667,7 @@ contradictions.
 
 Occurrences use normalized logical paths for identity and lookup. Optional
 `source_path` retains the original path within the owning reader when
-normalization changes its spelling, including Unicode NFC, a leading `./`,
+normalization changes its spelling, including Unicode NFC, empty or `.` folder segments,
 Windows folder separators in a ZIP or a trailing slash. For example, a JAR directory named `app/Main.class/` cannot
 supply the stored file `app/Main.class`. Use `source_path` as source evidence
 and the logical path for extraction. New ASAR file occurrences explicitly record the boolean
@@ -3014,7 +3014,8 @@ suggests it. For example, with only `session` selected, asking for
 If no single focused pack fits, REA gives a setup command with the current
 families and just the missing ones. For example, if you selected
 `managed,session` and need `inspect_analysis_view`, the command uses
-`--tool-families managed,session,application`.
+`--tool-families managed,session,views`. If you also need another application
+tool, the command includes `application` once, which covers both.
 
 A rejected list of names loads nothing. Retry with only in-scope names, or search with `query` to find an
 alternative.
@@ -3039,11 +3040,18 @@ catalog payloads with each request (see
 and the
 [Claude Code measurements](../getting-started/client-configuration.md#claude-code))
 can spend more context on tool definitions than on the investigation. Setting
-the server's `REA_MCP_TOOL_FAMILIES` environment variable to a comma-separated
-subset of the catalog's tool-family ids (the `tools.families` entries in the
-product catalog) restricts the registration to those families. A selection
-outside the published family ids fails server startup with the complete id
-list; the setting is read at startup, so restart the server to apply changes.
+the server's `REA_MCP_TOOL_FAMILIES` environment variable restricts which
+tools appear. Supply a nonempty comma-separated list of tool family IDs
+(the `tools.families` entries in the product catalog) or the `views`
+selector. Unknown IDs stop startup and the error lists valid choices.
+Restart the server to apply changes.
+
+`views` selects just `inspect_analysis_view` from the `application` family.
+It keeps the same schema, family metadata and access to supported views.
+For example, `managed,session,views` lets an agent inspect a .NET assembly,
+keep the result and page through it without including unrelated application
+tools. The `application` family already includes this tool. Adding `views`
+to it has no effect. Include `session` for session status and Doctor checks.
 
 When a selection excludes families, the `initialize` instructions name the
 selected families and link to [workflow scopes](#choosing-families-for-common-workflows).
@@ -3110,12 +3118,21 @@ The catalog profile is independent of this selection.
 | `dotnet`   | `managed,session`                             |
 | `firmware` | `firmware,uefi,direct,session`                |
 | `evidence` | `application,session`                         |
+| `files`    | `artifact,session`                            |
+| `native`   | `native,session`                              |
 | `all`      | Every family in the installed version         |
 
 The `web` pack focuses on browser and Electron work. For JavaScript semantics
 or Playwright trace inspection include `application` in a custom list.
 The `evidence` pack pairs `import_evidence_bundle` with `inspect_analysis_view`
 so the agent can page through supported results from a saved bundle.
+The `files` pack includes `inspect_artifact`, `extract_artifact` and
+package readers such as `inspect_python_wheel`. To also page through
+results with `inspect_analysis_view`, use
+`--tool-families artifact,session,views`.
+The `native` pack covers program file details such as Windows resources,
+Mach-O headers and ELF dependencies. For archives and program files in
+one session, use `--tool-families native,artifact,session`.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the
@@ -3130,9 +3147,9 @@ touches a binary. The `tools.families` entries in the product catalog list
 each family's current inventory; the groupings below describe what a scope
 covers, not a frozen tool count.
 
-Include `application` when a workflow pages retained summaries through
-`inspect_analysis_view` or changes analysis settings. `session` owns Evidence
-bundle import/export; it does not include those view and settings tools.
+Use `views` for paging retained summaries through `inspect_analysis_view`.
+Choose `application` if you also need to change analysis settings. `session`
+owns Evidence bundle import and export.
 
 | Workflow                                          | Scope                                                     | Coverage                                                                                                                                                     |
 | ------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |

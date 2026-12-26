@@ -54,6 +54,21 @@ it("reports identifier and header lengths without reading content", () => {
   });
 });
 
+it("keeps non-minimal lengths readable in BER and separates high tag octets", () => {
+  expect(read([0xbf, 0x81, 0x00, 0x00])).toMatchObject({
+    lengthForm: "definite",
+    nonMinimalLength: false,
+  });
+  expect(read([0xbf, 0x81, 0x00, 0x81, 0x00])).toMatchObject({
+    lengthForm: "definite",
+    nonMinimalLength: true,
+  });
+  expect(read([0x30, 0x80, 0, 0])).toMatchObject({
+    lengthForm: "indefinite",
+    nonMinimalLength: false,
+  });
+});
+
 it("rejects malformed and unbounded high tag numbers", () => {
   const malformed = [
     [0x1f, 0x01, 0x00],

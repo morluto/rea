@@ -31,12 +31,12 @@ it("keeps cancellation visible when every PATH entry exceeds the host limit", as
 });
 
 it("searches a Windows PATH with Windows entries and image extensions", async () => {
-  const stat = vi.fn(async (path: string) => {
+  const stat = async (path: string) => {
     if (path !== "C:\\tools\\tool.EXE")
       throw Object.assign(new Error(path), { code: "ENOENT" });
     return { isFile: () => true } as Stats;
-  });
-  const access = vi.fn(async () => {});
+  };
+  const access = async () => {};
   expect(
     await lookupExecutable(
       "tool",
@@ -53,7 +53,7 @@ it("searches a Windows PATH with Windows entries and image extensions", async ()
 
 it("uses the selected Windows image extensions and quoted PATH entries", async () => {
   const stat = vi.fn(async () => ({ isFile: () => true }) as Stats);
-  const access = vi.fn(async () => {});
+  const access = async () => {};
   const found = await lookupExecutable(
     "tool",
     () => "C:\\work",

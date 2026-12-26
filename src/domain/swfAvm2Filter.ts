@@ -2,6 +2,7 @@ import type { AbcPools } from "./swfAbc.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { block, type Avm2Branches } from "./swfAvm2Branches.js";
 import { storesLocal, type Avm2Locals } from "./swfAvm2Locals.js";
+import { attributeLabel } from "./swfAvm2Values.js";
 import { ScriptStop } from "./swfScriptExpressions.js";
 
 const predicateOperand = (op: number) =>
@@ -92,13 +93,12 @@ export class Avm2FilterScope {
   }
 
   #branch(op: number, input: AbcCursor) {
-    const branch = new AbcCursor(input.reader);
-    branch.offset = input.offset;
-    const delta = branch.signed24();
-    if (branch.offset + delta !== this.end - 1) return this.#decline();
+    const probe = new AbcCursor(input.reader);
+    probe.offset = input.offset;
+    if (probe.branchTarget() !== this.end - 1) return this.#decline();
     if (op !== 0x10) return false;
     if (this.locals.stackDepth) return this.#decline();
-    input.offset = branch.offset;
+    input.offset = probe.offset;
     this.#skipWrite = true;
     return true;
   }
@@ -106,15 +106,20 @@ export class Avm2FilterScope {
   #lookup(pools: AbcPools, id: number) {
     const { source } = this.locals;
     const attribute = pools.attributeNames?.get(id);
-    const key = attribute ?? pools.lookupKeys?.get(id);
+    if (attribute !== undefined)
+      return source.push(
+        `AVM2.getlex(${attributeLabel(source, id, attribute)})`,
+      );
+    const key = pools.lookupKeys?.get(id);
     if (typeof key !== "string") return this.#decline();
-    const name = `${id}, ${source.string(key).text}`;
-    const label = attribute === undefined ? name : `AVM2.attribute(${name})`;
-    source.push(`AVM2.getlex(${label})`);
+    source.push(`AVM2.getlex(${id}, ${source.string(key).text})`);
   }
 
   #write(pools: AbcPools, id: number, offset: number) {
-    if (!pools.lateMultinames?.has(id) || offset !== this.end - 1)
+    if (
+      pools.lateMultinames?.get(id) !== "multinameL" ||
+      offset !== this.end - 1
+    )
       return this.#decline();
     const { source } = this.locals;
     const value = source.pop();

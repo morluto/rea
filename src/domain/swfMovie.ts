@@ -25,6 +25,7 @@ import {
   readSwfImage,
   type SwfImage,
   type SwfImageRecord,
+  type SwfJpegTables,
 } from "./swfImage.js";
 import { readClipActions } from "./swfClipActions.js";
 import {
@@ -59,6 +60,14 @@ const DEFINE_SPRITE = 39;
 const FILE_ATTRIBUTES = 69;
 const SYMBOL_CLASS = 76;
 const DEFINE_BINARY_DATA = 87;
+
+const streamHeaderLimitations = {
+  length: "An SWF sound stream header has an invalid length and was skipped.",
+  "reserved-bits":
+    "An SWF sound stream header has nonzero reserved bits and was skipped.",
+  "mp3-rate":
+    "An SWF SoundStreamHead2 header selects the invalid 5.5 kHz rate for MP3 and was skipped.",
+};
 
 interface SwfScript {
   readonly metadata: SwfScriptMetadata;
@@ -208,7 +217,7 @@ class SwfTags {
   readonly scripts: SwfScript[] = [];
   readonly sounds = new Map<number, SwfSound>();
   readonly images: (SwfImageRecord | SwfLosslessRecord)[] = [];
-  jpegTables: Buffer | null | undefined;
+  jpegTables: SwfJpegTables = "missing";
   readonly shapes: SwfShapeRecord[] = [];
   readonly morphs: SwfShapeRecord[] = [];
   readonly soundStreams: SwfSoundStream[] = [];
@@ -292,9 +301,9 @@ class SwfTags {
         break;
       case 8:
         this.jpegTables =
-          this.jpegTables === undefined
-            ? readJpegTables(bytes, this.version)
-            : null;
+          this.jpegTables === "missing"
+            ? (readJpegTables(bytes, this.version) ?? "malformed")
+            : "malformed";
         break;
       case 6:
       case 20:
@@ -547,11 +556,7 @@ const readTags = (
           tags.soundStreams.push(stream);
         } else {
           stream = undefined;
-          tags.streamLimitations.add(
-            header.error === "reserved-bits"
-              ? "An SWF sound stream header has nonzero reserved bits and was skipped."
-              : "An SWF sound stream header has an invalid length and was skipped.",
-          );
+          tags.streamLimitations.add(streamHeaderLimitations[header.error]);
         }
       } else if (code === SOUND_STREAM_BLOCK) {
         const block = stream?.addBlock(
