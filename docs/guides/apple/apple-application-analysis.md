@@ -1,11 +1,11 @@
 # Apple Application Inventory Projection
 
-REA can project one or more authenticated `inventory_artifact` Evidence records
-for the same IPA, macOS `.app` directory, ZIP, or DMG into an Apple application
-inventory. The projection is execution-free: it reports exact paths, content
+REA can project one or more authenticated inventory records from
+`inspect_artifact` for the same IPA, macOS `.app` directory, ZIP, or DMG into
+an Apple application inventory. The projection reports exact paths, content
 hashes, detected formats, bundle anatomy, runtime-family hints, and path-based
-bridge hypotheses. It does not parse plist or CMS semantics or claim observed
-runtime calls.
+bridge hypotheses without running the application. It does not parse plist or
+CMS semantics or claim observed runtime calls.
 
 Framework hints match complete path segments such as `React.framework`,
 `ReactNative.framework`, `hermes.framework`, `Flutter.framework`, and
@@ -17,15 +17,37 @@ and dylib paths do not establish Swift or Objective-C; this projection does not
 decode language metadata. A bridge basis is inferred from the native path and
 repeated for each paired script, rather than proving a particular binding.
 
+For example, use the CLI and `jq` to place the complete inspection Evidence
+object in the `inventory_evidence` array:
+
 ```sh
-rea project-apple-application-graph '{"inventory_evidence":[<inventory_artifact Evidence>]}'
+rea inspect-artifact Example.ipa --detail complete --json > inspection.json
+jq -s '{inventory_evidence: .}' inspection.json > projection-input.json
+rea project-apple-application-graph projection-input.json --json
 ```
+
+If you saved the inventory with `--detail summary`, use the parent Evidence
+ID in the CLI reply. The bundle holds the complete inventory. Using the
+summary's own `summary.evidence_id` instead gives `invalid_request`.
+The projection can run after the IPA has moved:
+
+```sh
+rea inspect-artifact Example.ipa --detail summary --evidence_output inventory.json --json > summary.json
+jq '{inventory_evidence: [{kind: "retained-evidence", evidence_id: .summary.normalized_result.parent_evidence_id}]}' summary.json > projection-input.json
+rea project-apple-application-graph projection-input.json --evidence-bundle inventory.json --json
+```
+
+For MCP, call `inspect_artifact` with the package's absolute `path` and
+`detail: "summary"`. On the same connection, replace `ev_...` below with the
+summary's `normalized_result.parent_evidence_id`:
 
 ```json
 {
   "name": "project_apple_application_graph",
   "arguments": {
-    "inventory_evidence": ["<inventory_artifact Evidence>"]
+    "inventory_evidence": [
+      { "kind": "retained-evidence", "evidence_id": "ev_..." }
+    ]
   }
 }
 ```
@@ -54,20 +76,17 @@ in the component lists. Their JavaScript and native candidates are grouped with
 other unrooted components, preserving the inventory projection's path pairing
 semantics without attributing them to an application bundle.
 
-Coverage is `complete-within-inventory` when the supplied pages reconstruct the
-complete authenticated inventory, and `partial` otherwise. A partial result
-states that absence is unknown. Component arrays remain complete when candidate
-hypotheses are omitted; component arrays still include every component from
-the supplied inventory pages, and overall coverage is `partial` in that case.
+Check `inventory_complete` and `coverage.status` separately. A complete
+authenticated inventory can still produce `partial` coverage when some
+candidate hypotheses or component contents are unavailable. Component
+arrays still list the components identified in the supplied pages. A
+partial result leaves component absence unknown.
 
-Inventoried files whose bytes were not read, such as encrypted archive members,
-are listed in `unavailable_components` with their original path, format,
-encryption flag, limitations, and null content identity. The same application-root
-and AppleDouble attribution rules apply. These files make overall coverage
-`partial`; component absence is unknown even when `inventory_complete` is true.
-Directories have no file bytes and symlinks remain in `symlinks`, so neither is
-an unavailable file component. The additive field participates in `projection_id`,
-including when empty, so Apple projection identifiers change.
+`unavailable_components` lists unread files, such as encrypted archive
+members. It preserves their path, format, encryption flag and limitations,
+with a null content identity. Application-root and AppleDouble attribution
+still apply. Directory identities remain in the inventory, and links appear
+in `symlinks`.
 
 ## Application roots
 
@@ -91,6 +110,26 @@ reports `<image>.dmg/<Volume>/<Name>.app`; DMG child inventory needs the native
 macOS mounting adapter. When a DMG has only its root identity, the projection is
 `partial` and says that bundle absence is unknown. Other inventory formats, such
 as APK or ASAR, are rejected as input errors.
+
+A raw disk image can fail before child inventory starts. If
+`rea inspect-artifact ./capture.dmg --json` reports `target_unavailable`
+with `details.constraint` set to `file_format_rejected`, check
+`details.reason`. The byte counts describe the incomplete field. Check
+where the capture ends to identify which structure was cut short.
+
+- A 520-byte capture ending with `EFI PART` at offset 512 has only 8 of
+  the minimum 92 bytes of the GPT header.
+- A 513-byte capture starting with `ER` and ending with `P` at offset 512
+  has only the first byte of the Apple partition map signature `PM`.
+  The two bytes required in this case cover the signature alone.
+- A 1026-byte capture ending with `H+` at offset 1024 reports a truncated
+  HFS+ volume header with 2 bytes available. An HFSX capture ending with
+  `HX` and a zero byte at the same offset reports 3 available. Both need
+  4 bytes to read the signature and version. The diagnostic names HFS+
+  in both cases.
+
+Recover the complete image before retrying. Changing the mounting adapter
+cannot supply the missing bytes.
 
 An inventoried directory whose name ends in `.app` is its own root even when its
 inventory is partial or lacks `Contents/`. For directory, ZIP, and DMG

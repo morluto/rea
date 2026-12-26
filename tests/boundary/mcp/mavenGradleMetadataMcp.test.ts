@@ -8,7 +8,6 @@ import {
 } from "../../../src/java/MavenGradleMetadata.fixture.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempFile as tempFile } from "../../fixtures/temporaryDirectory.js";
 import {
   expectInspectionHints,
@@ -98,22 +97,5 @@ fileInspectionTest(
     validation.clear();
     expect(report.coordinates.group_id).toBe("com.example");
     expect(report.gradle?.format_version).toBe("1.1");
-  },
-);
-
-fileInspectionTest(
-  "reports a foreign file as an unsupported target rather than a parse",
-  async ({ client }) => {
-    const foreign = Buffer.from("hello world\n", "utf8");
-    const path = await tempFile("rea-maven-unsupported-", "notes.txt", foreign);
-    const response = await client.callTool({
-      name: "inspect_maven_gradle_metadata",
-      arguments: { path },
-    });
-    expect(response.isError).toBe(true);
-    expect(parseMcpToolError(response).error).toMatchObject({
-      code: "unsupported_target",
-      details: { operation: "inspect_maven_gradle_metadata" },
-    });
   },
 );

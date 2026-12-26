@@ -1,9 +1,9 @@
 import {
-  asarExtentRefusal,
   malformedArtifact,
-  parseAsarHeaderExtents,
   parseAsarHeaderJson,
+  parseAsarHeaderPrefix,
   ArtifactReaderFailure,
+  type AsarHeaderExtents,
 } from "../resources/index.js";
 import {
   readAsarListing,
@@ -29,7 +29,7 @@ const isJsonWhitespace = (value: number): boolean =>
 
 export const looksLikeAsar = (bytes: Buffer): boolean => {
   if (bytes.length < JSON_START) return false;
-  const extents = parseAsarHeaderExtents(
+  const extents = parseAsarHeaderPrefix(
     bytes.subarray(0, JSON_START),
     bytes.length,
   );
@@ -43,10 +43,9 @@ export const looksLikeAsar = (bytes: Buffer): boolean => {
   return false;
 };
 
-const parseHeader = (bytes: Buffer, jsonBytes: number): unknown => {
-  const end = Math.min(JSON_START + jsonBytes, bytes.length);
+const parseHeader = (bytes: Buffer, extents: AsarHeaderExtents): unknown => {
   try {
-    return parseAsarHeaderJson(bytes.subarray(JSON_START, end));
+    return parseAsarHeaderJson(bytes.subarray(JSON_START), extents).header;
   } catch (cause: unknown) {
     if (cause instanceof ArtifactReaderFailure) throw cause;
     throw malformedArtifact("asar", "ASAR JSON header is not valid JSON", {
@@ -96,11 +95,11 @@ export const canonicalizeAsarBytes = async (
   budget: NormalizerBudget,
   signal?: AbortSignal,
 ): Promise<NormalizedArtifactFacts> => {
-  const extents = parseAsarHeaderExtents(
+  const extents = parseAsarHeaderPrefix(
     bytes.subarray(0, JSON_START),
     bytes.length,
   );
-  if (!extents.ok) throw asarExtentRefusal(extents.error);
+  if (!extents.ok) throw extents.error;
   if (extents.value.headerBytes > DEFAULT_ASAR_MAX_HEADER_BYTES)
     return classifyAsarInventory([], budget, {
       reachable: new Set(),
@@ -109,7 +108,7 @@ export const canonicalizeAsarBytes = async (
         `ASAR header is ${String(extents.value.headerBytes)} bytes, beyond this pass's fixed ${String(DEFAULT_ASAR_MAX_HEADER_BYTES)}-byte header budget; the pass does not parse a larger header, so the header structure is unverified.`,
       ],
     });
-  const header = parseHeader(bytes, extents.value.jsonBytes);
+  const header = parseHeader(bytes, extents.value);
   let entries: readonly AsarListedEntry[];
   try {
     entries = await readAsarListing(

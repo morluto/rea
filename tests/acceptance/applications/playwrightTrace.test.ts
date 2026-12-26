@@ -9,6 +9,7 @@ import {
 } from "../../fixtures/playwrightTrace.js";
 import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { playwrightTraceSchema } from "../../../src/domain/playwrightTrace/playwrightTrace.js";
@@ -380,6 +381,13 @@ cliTest(
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,
     };
+    const traceStreams = report.streams
+      .filter((row) => row.role === "trace")
+      .map((row) => row.stream_id);
+    const traceConsole = report.events.filter(
+      (row) => row.kind === "console" && traceStreams.includes(row.stream_id),
+    );
+    expect(traceConsole.length).toBeGreaterThan(0);
     const controls = [
       {
         filter: { kinds: ["network"] },
@@ -396,10 +404,18 @@ cliTest(
       {
         filter: {
           kinds: ["network"],
-          stream_ids: report.streams
-            .filter((row) => row.role === "trace")
-            .map((row) => row.stream_id),
+          stream_ids: traceStreams,
         },
+        matches: [],
+        offset: 0,
+      },
+      {
+        filter: { kinds: ["console"], stream_ids: traceStreams },
+        matches: traceConsole,
+        offset: 0,
+      },
+      {
+        filter: { kinds: [], stream_ids: traceStreams },
         matches: [],
         offset: 0,
       },
@@ -749,3 +765,59 @@ cliTest("continues filtered trace pages at the view byte budget", async () => {
     "d",
   ]);
 });
+
+cliTest.for([
+  {
+    label: "a text file",
+    bytes: "plain notes, not a trace archive\n",
+    expected: {
+      failure_kind: "unrecognized",
+      reason: "Selected file is not a ZIP archive (Playwright trace).",
+    },
+  },
+  {
+    label: "an empty file",
+    bytes: "",
+    expected: {
+      failure_kind: "unrecognized",
+      reason: "Selected file is not a ZIP archive (Playwright trace).",
+    },
+  },
+  {
+    label: "a cut ZIP signature",
+    bytes: "PK",
+    expected: {
+      failure_kind: "truncated",
+      reason: "Playwright trace ends inside its four-byte ZIP signature.",
+      offset: 0,
+      field: "header",
+      available_bytes: 2,
+      required_bytes: 4,
+    },
+  },
+])(
+  "refuses $label before reading it as a trace archive through CLI and MCP",
+  async ({ bytes, expected }, { cli }) => {
+    const root = await createTestTempDirectory("rea-playwright-non-zip-");
+    const path = join(root, "trace.zip");
+    await writeFile(path, bytes);
+    const refusal = {
+      code: "unsupported_target",
+      category: "unsupported_target",
+      details: {
+        operation: "inspect_playwright_trace",
+        format: "playwright-trace",
+        ...expected,
+      },
+    };
+    const result = await cli.run({
+      arguments: ["inspect-playwright-trace", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.json).toMatchObject(refusal);
+    const { call } = await traceMcp();
+    expect(
+      parseMcpToolError(await call("inspect_playwright_trace", { path })).error,
+    ).toMatchObject(refusal);
+  },
+);

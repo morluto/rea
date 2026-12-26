@@ -9,6 +9,7 @@ import { posix, win32 } from "node:path";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
   createEvidence,
+  type Evidence,
   type EvidenceProvider,
 } from "../../domain/evidence.js";
 import {
@@ -70,6 +71,10 @@ export const wrongWorkflowIssueFacts = (
   },
 });
 
+export const matchesProcessCaptureWorkflow = (record: Evidence): boolean =>
+  record.operation === PROCESS_CAPTURE_EVIDENCE.operation &&
+  record.predicate_type === PROCESS_CAPTURE_EVIDENCE.predicate;
+
 export const parseProcessCaptureEvidence = (
   input: unknown,
 ): Result<ParsedProcessCaptureEvidence, ProcessCaptureEvidenceFailure> => {
@@ -77,10 +82,7 @@ export const parseProcessCaptureEvidence = (
   if (!parsedEvidence.ok)
     return err({ kind: "invalid-evidence", cause: parsedEvidence.error });
   const record = parsedEvidence.value;
-  if (
-    record.operation !== PROCESS_CAPTURE_EVIDENCE.operation ||
-    record.predicate_type !== PROCESS_CAPTURE_EVIDENCE.predicate
-  )
+  if (!matchesProcessCaptureWorkflow(record))
     return err({
       kind: "wrong-workflow",
       expected: PROCESS_CAPTURE_EVIDENCE,

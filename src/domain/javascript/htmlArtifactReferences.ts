@@ -1,9 +1,14 @@
 import {
+  Parser,
   defaultTreeAdapter,
   parse,
+  type DefaultTreeAdapterMap,
   type DefaultTreeAdapterTypes,
 } from "parse5";
 
+import { htmlUrlText } from "../artifactPathSyntax.js";
+import { removeTransportCredentials } from "../browserObservation.js";
+import { stripRecordedTransportUrlUserInfo } from "../recordedTransportUrl.js";
 import type {
   JavaScriptSourcePoint,
   JavaScriptSourceRange,
@@ -64,6 +69,10 @@ const javaScriptType = (
   return asciiLowercase(typeString) === "module" ? "module" : null;
 };
 
+const withoutUserinfo = (url: string): string =>
+  stripRecordedTransportUrlUserInfo(url) ??
+  removeTransportCredentials(htmlUrlText(url));
+
 const asciiLowercase = (value: string): string =>
   value.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
 
@@ -109,15 +118,50 @@ const baseHrefForScript = (
   return bases[low]?.href ?? null;
 };
 
-export const htmlArtifactReferences = (
-  text: string,
-): {
+interface HtmlArtifactReferences {
   readonly scripts: readonly HtmlScriptReference[];
   readonly inlineScripts: readonly HtmlInlineScript[];
   readonly inlineScriptCount: number;
-} => {
-  const pending: DefaultTreeAdapterTypes.Node[] = [
+}
+
+export const htmlArtifactReferences = (
+  text: string,
+): HtmlArtifactReferences => {
+  const steps = collectHtmlArtifactReferences(
     parse(text, { sourceCodeLocationInfo: true }),
+  );
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+};
+
+const HTML_PARSE_CHUNK_SIZE = 16 * 1024;
+const HTML_TRAVERSAL_BATCH_SIZE = 256;
+
+export function* htmlArtifactReferenceSteps(
+  text: string,
+): Generator<void, HtmlArtifactReferences> {
+  const parser = new Parser<DefaultTreeAdapterMap>({
+    sourceCodeLocationInfo: true,
+  });
+  for (let offset = 0; offset < text.length; offset += HTML_PARSE_CHUNK_SIZE) {
+    parser.tokenizer.write(
+      text.slice(offset, offset + HTML_PARSE_CHUNK_SIZE),
+      false,
+    );
+    yield;
+  }
+  parser.tokenizer.write("", true);
+  yield;
+  return yield* collectHtmlArtifactReferences(parser.document);
+}
+
+function* collectHtmlArtifactReferences(
+  document: DefaultTreeAdapterTypes.Document,
+): Generator<void, HtmlArtifactReferences> {
+  const pending: Iterator<DefaultTreeAdapterTypes.Node>[] = [
+    [document].values(),
   ];
   const scripts: (Omit<HtmlScriptReference, "baseHref"> & {
     readonly startOffset: number;
@@ -125,9 +169,18 @@ export const htmlArtifactReferences = (
   const inlineScripts: HtmlInlineScript[] = [];
   let inlineScriptCount = 0;
   const bases: LocatedBaseHref[] = [];
+  let remainingBatch = HTML_TRAVERSAL_BATCH_SIZE;
   while (pending.length > 0) {
-    const node = pending.pop();
-    if (node === undefined) continue;
+    if (--remainingBatch === 0) {
+      yield;
+      remainingBatch = HTML_TRAVERSAL_BATCH_SIZE;
+    }
+    const next = pending.at(-1)!.next();
+    if (next.done) {
+      pending.pop();
+      continue;
+    }
+    const node = next.value;
     if (
       defaultTreeAdapter.isElementNode(node) &&
       (node.namespaceURI === "http://www.w3.org/1999/xhtml" ||
@@ -145,14 +198,14 @@ export const htmlArtifactReferences = (
           startOffset !== undefined &&
           (earliest === undefined || startOffset < earliest.startOffset)
         )
-          bases.push({ href: href.value, startOffset });
+          bases.push({ href: withoutUserinfo(href.value), startOffset });
       }
       if (node.tagName === "script") {
         const { scriptType, source: src } = scriptAttributes(node);
         const location = node.sourceCodeLocation?.startTag;
         if (src !== undefined && src.value !== "" && location !== undefined) {
           scripts.push({
-            scriptPath: src.value,
+            scriptPath: withoutUserinfo(src.value),
             scriptType,
             location: {
               start: sourcePoint(location.startLine, location.startCol),
@@ -169,19 +222,26 @@ export const htmlArtifactReferences = (
         }
       }
     }
-    if ("childNodes" in node) {
-      for (const child of node.childNodes.toReversed()) pending.push(child);
-    }
+    if ("childNodes" in node && node.childNodes.length > 0)
+      pending.push(node.childNodes.values());
   }
-  return {
-    scripts: scripts.map(({ startOffset, ...script }) => ({
+  const resolvedScripts: HtmlScriptReference[] = [];
+  for (const { startOffset, ...script } of scripts) {
+    if (--remainingBatch === 0) {
+      yield;
+      remainingBatch = HTML_TRAVERSAL_BATCH_SIZE;
+    }
+    resolvedScripts.push({
       ...script,
       baseHref: baseHrefForScript(bases, startOffset),
-    })),
+    });
+  }
+  return {
+    scripts: resolvedScripts,
     inlineScripts,
     inlineScriptCount,
   };
-};
+}
 
 const inlineScriptBody = (
   node: DefaultTreeAdapterTypes.Element,

@@ -108,7 +108,66 @@ it("parses metadata, tables, remote regions, and embedded configuration", async 
   });
 });
 
-it("rejects a truncated length and a mismatched closing marker as malformed", async () => {
+it("reports a section cut inside a later fixed field as truncated", async () => {
+  const metadataBytes = Buffer.from(
+    JSON.stringify(defaultDenoMetadata()),
+    "utf8",
+  );
+  const section = buildDenoSection({ metadataBytes, specifiers: [] });
+  const cut = 8 + 8 + metadataBytes.length + 8 + 4;
+  await expect(
+    parseDenoSectionBytes(section.subarray(0, cut + 2)),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      offset: cut,
+      extent: { availableBytes: 2, requiredBytes: 4 },
+    },
+  });
+});
+
+it.each([1, 3, 7])(
+  "reports a section cut inside its opening marker at %s bytes as truncated",
+  async (availableBytes) => {
+    const marker = DENO_FIXTURE_SECTION_MAGIC.subarray(0, availableBytes);
+    await expect(parseDenoSectionBytes(marker)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        offset: 0,
+        extent: {
+          availableBytes,
+          requiredBytes: DENO_FIXTURE_SECTION_MAGIC.length,
+        },
+      },
+    });
+  },
+);
+
+it.each([1, 3, 7])(
+  "reports a section cut inside its closing marker at %s bytes as truncated",
+  async (availableBytes) => {
+    const section = buildDenoSection();
+    const end =
+      section.length - (DENO_FIXTURE_SECTION_MAGIC.length - availableBytes);
+    await expect(
+      parseDenoSectionBytes(section.subarray(0, end)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        offset: end - availableBytes,
+        extent: {
+          availableBytes,
+          requiredBytes: DENO_FIXTURE_SECTION_MAGIC.length,
+        },
+      },
+    });
+  },
+);
+
+it("rejects an overlong payload declaration and a mismatched closing marker as malformed", async () => {
   await expect(
     parseDenoSectionBytes(buildDenoSection({ metadataLength: 1_000_000 })),
   ).rejects.toMatchObject({

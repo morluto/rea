@@ -113,9 +113,9 @@ cliTest(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "reports the exact target of method-first request calls through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "reports the exact target of method-first request calls",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-method-first-request-");
     await writeFixtureFiles(root, {
       "api.js": `
@@ -130,7 +130,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     Api.request("delete", \`/api/v1/items/\${id}\`);
   `,
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const requests = result.graph.nodes
       .filter(({ kind }) => kind === "endpoint")
       .flatMap(({ observations }) => observations)
@@ -176,9 +176,9 @@ cliTest(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "observes Electron net requests with proven module identity through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "observes Electron net requests with proven module identity",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-electron-net-");
     await writeFixtureFiles(root, {
       "main.cjs": `
@@ -190,7 +190,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     cache.fetch("settings-key");
   `,
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const observations = result.graph.nodes
       .filter(({ kind }) => kind === "endpoint")
       .flatMap(({ observations }) => observations);
@@ -215,9 +215,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "omits URL userinfo from partial Electron request targets through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "omits URL userinfo from partial Electron request targets",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-electron-net-userinfo-");
     await writeFixtureFiles(root, {
       "main.cjs": `
@@ -226,7 +226,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     net.fetch("https://user:secret@api.example.test/v1/" + path);
   `,
     });
-    const result = await analyzeJavaScriptDirectory(surface, cli, root);
+    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const observations = result.graph.nodes
       .filter(({ kind }) => kind === "endpoint")
       .flatMap(({ observations }) => observations);

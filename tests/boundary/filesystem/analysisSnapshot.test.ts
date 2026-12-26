@@ -12,6 +12,7 @@ import {
   ANALYSIS_SNAPSHOT_TARGET as TARGET,
 } from "../../../src/domain/analysisSnapshot.fixture.js";
 import { join } from "node:path";
+import { getHeapStatistics } from "node:v8";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import canonicalize from "canonicalize";
@@ -36,14 +37,19 @@ import {
 } from "../../../src/domain/analysisSnapshot.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
-import { readJsonObjectFile } from "../../../src/application/JsonInputFile.js";
+import {
+  JsonInputCancellationFailure,
+  nativeJsonParseRequiredBytes,
+  readJsonObjectFile,
+} from "../../../src/application/JsonInputFile.js";
 import { RegularFileChangedError } from "../../../src/filesystem/RegularFile.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularFile.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 
-const snapshotFixture = (): AnalysisSnapshot => {
+const snapshotFixture = (text = "unicode"): AnalysisSnapshot => {
+  const payload = { name: "main", "😀": { "\uE000": text } };
   const target = snapshotTarget(TARGET);
   const binding = snapshotBinding(PROFILE);
   const entry = createAnalysisSnapshotEntry({
@@ -52,29 +58,25 @@ const snapshotFixture = (): AnalysisSnapshot => {
     operation: "address_name",
     parameters: { address: "0x1000" },
     execution: snapshotExecution(
-      createAnalysisExecution(
-        { name: "main", "😀": { "\uE000": "unicode" } },
-        PROVIDER,
-        {
-          analysisProfile: PROFILE,
-          rawResult: { name: "main", "😀": { "\uE000": "unicode" } },
-          subject: {
-            path: TARGET.path,
-            sha256: TARGET.sha256,
-            format: TARGET.format,
-            ...(TARGET.architecture === undefined
-              ? {}
-              : { architecture: TARGET.architecture }),
-          },
+      createAnalysisExecution(payload, PROVIDER, {
+        analysisProfile: PROFILE,
+        rawResult: payload,
+        subject: {
+          path: TARGET.path,
+          sha256: TARGET.sha256,
+          format: TARGET.format,
+          ...(TARGET.architecture === undefined
+            ? {}
+            : { architecture: TARGET.architecture }),
         },
-      ),
+      }),
     ),
   });
   const evidence = createEvidence(TARGET, PROVIDER, {
     operation: "address_name",
     parameters: { address: "0x1000" },
-    result: { name: "main", "😀": { "\uE000": "unicode" } },
-    rawResult: { name: "main", "😀": { "\uE000": "unicode" } },
+    result: payload,
+    rawResult: payload,
     analysisProfile: PROFILE,
   });
   const snapshot: AnalysisSnapshot = {
@@ -86,6 +88,8 @@ const snapshotFixture = (): AnalysisSnapshot => {
   };
   return snapshot;
 };
+
+vi.mock("node:v8", { spy: true });
 
 describe("analysis snapshots: persistence", () => {
   it("reports retained snapshot staging without an active provider and clears it after retry", async () => {
@@ -130,6 +134,21 @@ describe("analysis snapshots: persistence", () => {
     close.mockRestore();
     expect(await session.close()).toEqual({ ok: true, value: null });
     expect(await session.status()).toMatchObject({ cleanup_pending: false });
+  });
+
+  it("writes multi-part snapshots with exact canonical bytes and receipt length", async () => {
+    const directory = await createTestTempDirectory(
+      "rea-snapshot-streamed-write-",
+    );
+    const path = join(directory, "analysis.json");
+    const snapshot = snapshotFixture("x".repeat(8191) + "😀é\n".repeat(16_384));
+    const expected = Buffer.from(`${canonicalize(snapshot)}\n`, "utf8");
+    const written = await withArtifactResourceScope((resources) =>
+      writeAnalysisSnapshot(snapshot, path, false, resources),
+    );
+    if (!written.ok) throw written.error;
+    expect(written.value).toEqual({ path, bytes: expected.length });
+    expect((await readFile(path)).equals(expected)).toBe(true);
   });
 
   it("writes canonical private v2 JSON and rejects changed query identity", async () => {
@@ -365,6 +384,101 @@ describe("analysis snapshot file ownership", () => {
     ).rejects.toBeInstanceOf(RegularFileChangedError);
     expect((await readFile(path, "utf8")).trim()).toBe('{"value":2}');
   });
+
+  it.each(["changed bytes", "cancellation"] as const)(
+    "rejects %s during the combined scan's verification read",
+    async (failure) => {
+      const directory = await createTestTempDirectory(
+        "rea-snapshot-combined-verification-",
+      );
+      const path = join(directory, "input.json");
+      const document = '{"entries":[1],"target":2}';
+      const padding = 9 * 1024 * 1024;
+      const heap = vi.mocked(getHeapStatistics);
+      heap.mockReturnValue({
+        ...heap(),
+        total_available_size: nativeJsonParseRequiredBytes(
+          document.length + padding,
+          true,
+        ),
+      });
+      onTestFinished(() => {
+        heap.mockReset();
+      });
+      await writeFile(path, document + " ".repeat(padding));
+      const probe = await open(path, "r");
+      const prototype = Object.getPrototypeOf(probe) as {
+        read(
+          this: FileHandle,
+          ...args: [Buffer, number, number, number | null]
+        ): Promise<{ readonly bytesRead: number; readonly buffer: Buffer }>;
+      };
+      const identity = await probe.stat();
+      await probe.close();
+      const controller = new AbortController();
+      const reason = { caller: "cancel verification" };
+      const seen: unknown[] = [];
+      let firstReads = 0;
+      let beforeVerification: readonly unknown[] | undefined;
+      let verificationHandle: FileHandle | undefined;
+      const originalRead = prototype.read;
+      const reading = vi
+        .spyOn(prototype, "read")
+        .mockImplementation(async function (this: FileHandle, ...args) {
+          const result = await originalRead.call(this, ...args);
+          if (args[3] === 0) {
+            const current = await this.stat();
+            if (current.dev === identity.dev && current.ino === identity.ino) {
+              firstReads += 1;
+              if (firstReads === 2) {
+                beforeVerification = [...seen];
+                verificationHandle = this;
+                if (failure === "changed bytes")
+                  result.buffer[document.indexOf("1")] = "3".charCodeAt(0);
+                else controller.abort(reason);
+              }
+            }
+          }
+          return result;
+        });
+      const member = (mode: "value" | "array") => ({
+        mode,
+        begin() {},
+        accept(value: unknown) {
+          seen.push(value);
+        },
+        reject(cause: unknown) {
+          throw cause;
+        },
+      });
+      try {
+        const read = readJsonObjectFile(
+          path,
+          "test-input",
+          [
+            new Map([["entries", member("array")]]),
+            new Map([["target", member("value")]]),
+          ],
+          controller.signal,
+          undefined,
+          { combineScans: true },
+        );
+        if (failure === "changed bytes")
+          await expect(read).rejects.toBeInstanceOf(RegularFileChangedError);
+        else {
+          await expect(read).rejects.toBeInstanceOf(
+            JsonInputCancellationFailure,
+          );
+          expect(controller.signal.reason).toBe(reason);
+        }
+        expect(beforeVerification).toEqual([1, 2]);
+        expect(seen).toEqual([1, 2]);
+        expect(verificationHandle?.fd).toBe(-1);
+      } finally {
+        reading.mockRestore();
+      }
+    },
+  );
 
   it("rejects different bytes across scans with unchanged descriptor metadata", async () => {
     const directory = await createTestTempDirectory("rea-snapshot-scan-bytes-");

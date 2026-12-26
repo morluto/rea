@@ -18,6 +18,7 @@ import * as coreAnalysisModule from "./cli/coreAnalysisCommands.js";
 import * as reverseEngineeringModule from "./cli/reverseEngineeringCommands.js";
 import * as cutterModule from "./cli/cutterCommands.js";
 import * as userConfigModule from "./cli/userConfigCommands.js";
+import * as batchModule from "./cli/batchCommands.js";
 import * as utilityModule from "./cli/utilityCommands.js";
 import * as binaryDiagnosticsModule from "./cli/binaryDiagnosticsCommands.js";
 import * as canonicalizeModule from "./cli/canonicalizeCommands.js";
@@ -46,11 +47,13 @@ import * as ociImageLayoutModule from "./cli/ociImageLayoutCommands.js";
 import * as yaraModule from "./cli/yaraCommands.js";
 import * as erlangModule from "./cli/erlangCommands.js";
 import * as v8CodeCacheModule from "./cli/v8CodeCacheCommands.js";
+import * as jvmDebugMetadataModule from "./cli/jvmDebugMetadataCommands.js";
 import * as mavenGradleMetadataModule from "./cli/mavenGradleMetadataCommands.js";
 import * as sqliteModule from "./cli/sqliteCommands.js";
 import * as artifactModule from "./cli/artifactCommands.js";
 import * as artifactComparisonModule from "./cli/artifactComparisonCommand.js";
-import * as managedModule from "./cli/managedCommands.js";
+import * as managedInspectionModule from "./cli/managedInspectionCommands.js";
+import * as managedWorkflowModule from "./cli/managedCommands.js";
 import * as firmwareModule from "./cli/firmwareCommands.js";
 import * as uefiModule from "./cli/uefiCommands.js";
 import * as androidModule from "./cli/androidCommands.js";
@@ -58,6 +61,7 @@ import * as pcapModule from "./cli/pcapCommands.js";
 import * as flutterModule from "./cli/flutterCommands.js";
 import * as fridaModule from "./cli/fridaCommands.js";
 import * as apktoolModule from "./cli/apktoolCommands.js";
+import * as jvmModule from "./cli/jvmCommands.js";
 import * as jebModule from "./cli/jebCommands.js";
 import * as adbModule from "./cli/adbCommands.js";
 import * as browserModule from "./cli/browserCommands.js";
@@ -91,6 +95,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   coreAnalysis: coreAnalysisModule,
   reverseEngineering: reverseEngineeringModule,
   cutter: cutterModule,
+  batch: batchModule,
   utility: utilityModule,
   userConfig: userConfigModule,
   binaryDiagnostics: binaryDiagnosticsModule,
@@ -121,11 +126,13 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   erlang: erlangModule,
   v8CodeCache: v8CodeCacheModule,
   mavenGradleMetadata: mavenGradleMetadataModule,
+  jvmDebugMetadata: jvmDebugMetadataModule,
   sqlite: sqliteModule,
   artifact: artifactModule,
   artifactComparison: artifactComparisonModule,
   appleBundleArtifact: artifactModule,
-  managed: managedModule,
+  managed: managedInspectionModule,
+  managedWorkflow: managedWorkflowModule,
   firmware: firmwareModule,
   uefi: uefiModule,
   android: androidModule,
@@ -133,6 +140,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   flutter: flutterModule,
   frida: fridaModule,
   apktool: apktoolModule,
+  jvm: jvmModule,
   jeb: jebModule,
   adb: adbModule,
   browser: browserModule,

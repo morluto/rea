@@ -25,6 +25,7 @@ import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import {
   AnalysisCapabilityUnavailableError,
   cancelledBy,
+  isAborted,
   unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -120,7 +121,7 @@ class ManagedStaticClient implements AnalysisClient {
           ? {}
           : { maxBytes: input.data.max_snapshot_bytes }),
       };
-      if (options?.signal?.aborted === true)
+      if (isAborted(options?.signal))
         return err(cancelledBy(operation, options.signal));
       const snapshot = this.#snapshotBytes;
       const observed =
@@ -163,7 +164,7 @@ class ManagedStaticClient implements AnalysisClient {
       if (isCleanupFailure(cause))
         return err(this.#cleanupError(operation, cause));
       if (cause instanceof AnalysisError) return err(cause);
-      if (options?.signal?.aborted === true)
+      if (isAborted(options?.signal))
         return err(cancelledBy(operation, options.signal));
       const targetFailure = managedInspectionTargetFailure(
         operation,

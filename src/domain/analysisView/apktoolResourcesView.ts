@@ -4,6 +4,7 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import {
+  apktoolResourceIdTableSchema,
   apktoolResultSchemas,
   stringTableSchema,
   type ApktoolDecodeResult,
@@ -47,8 +48,17 @@ export const apktoolStringTableSummarySchema = stringTableSchema
   .omit({ strings: true })
   .extend({ returned_count: z.int().nonnegative() });
 
+export const apktoolResourceIdsSummarySchema = apktoolResourceIdTableSchema
+  .omit({ entries: true })
+  .extend({ returned_count: z.int().nonnegative() });
+
 export const apktoolResourcesSummarySchema = decodeSchema
-  .omit({ manifest: true, strings: true, string_tables: true })
+  .omit({
+    manifest: true,
+    strings: true,
+    string_tables: true,
+    resource_ids: true,
+  })
   .extend({
     manifest: z
       .strictObject({ code_units: z.int().nonnegative() })
@@ -60,6 +70,7 @@ export const apktoolResourcesSummarySchema = decodeSchema
       returned_count: z.int().nonnegative(),
     }),
     string_tables: z.array(apktoolStringTableSummarySchema).optional(),
+    resource_ids: apktoolResourceIdsSummarySchema.optional(),
   });
 
 export const apktoolStringRowSchema = z.strictObject({
@@ -92,14 +103,25 @@ const cachedStringRows = cachedImmutableJsonIndex(buildStringRows);
 const stringsUnread = (parent: AnalysisViewParent) =>
   isRecord(parent.parameters) && parent.parameters.include_strings === false;
 
+const summarizeResourceIds = ({
+  entries,
+  ...table
+}: NonNullable<ApktoolDecodeResult["resource_ids"]>) => ({
+  ...table,
+  returned_count: entries.length,
+});
+
 const summarize = (
   report: ApktoolDecodeResult,
 ): z.output<typeof apktoolResourcesSummarySchema> => {
-  const { manifest, strings, string_tables, ...facts } = report;
+  const { manifest, strings, string_tables, resource_ids, ...facts } = report;
   return {
     ...facts,
     manifest: manifest === null ? null : { code_units: manifest.length },
     primary_strings: { returned_count: strings.length },
+    ...(resource_ids === undefined
+      ? {}
+      : { resource_ids: summarizeResourceIds(resource_ids) }),
     ...(string_tables === undefined
       ? {}
       : {
@@ -205,6 +227,28 @@ export const projectApktoolResourcesView = (
       item: page.value.item,
       coverage: page.value.coverage,
     });
+  }
+  if (view.facet === "resource_ids") {
+    const table = report.resource_ids;
+    if (table === undefined)
+      return invalidAnalysisView(
+        "This decode did not read resource IDs. Decode with include_resource_ids true to page them.",
+        "facet",
+      );
+    const context = {
+      ...shared,
+      kind: "android-resources" as const,
+      facet: "resource_ids" as const,
+      view,
+      table: summarizeResourceIds(table),
+    };
+    const selected = selectByteBoundedViewRowsWithSingleRowFallback(
+      table.entries,
+      view,
+      { matches: undefined, project: (row) => row },
+      byteBoundedItemsPageOwner(parent.evidenceId, "resource_ids", context),
+    );
+    return ok(byteBoundedItemsPage(context, selected));
   }
   return stringsPage(parent, report, view, shared);
 };

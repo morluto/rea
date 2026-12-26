@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { z } from "zod";
 
@@ -10,7 +11,11 @@ export const workflowFixtureEnvironment = (
 ): NodeJS.ProcessEnv => ({
   ...Object.fromEntries(
     Object.entries(process.env).filter(
-      ([name]) => !name.startsWith("GITHUB_") && !name.startsWith("CI_"),
+      ([name]) =>
+        !name.startsWith("GITHUB_") &&
+        !name.startsWith("CI_") &&
+        name !== "NO_COLOR" &&
+        name !== "FORCE_COLOR",
     ),
   ),
   ...overrides,
@@ -52,3 +57,30 @@ export const scopeFlags = async () =>
         new URL("../../scripts/ci/scopes.mjs", import.meta.url).href
       ),
     ).CI_FLAGS;
+
+export const gateOutputs = async (
+  selected: readonly string[] = [],
+): Promise<Record<string, string>> => ({
+  ...Object.fromEntries(
+    (await scopeFlags()).map((flag) => [flag, String(selected.includes(flag))]),
+  ),
+  tier: "fast",
+  test_mode: "full",
+});
+
+export const runRequiredGate = (
+  jobs: Readonly<Record<string, unknown>>,
+  { event, cwd }: { readonly event?: string; readonly cwd?: string } = {},
+) =>
+  executeWorkflowFixture(
+    process.execPath,
+    [fileURLToPath(new URL("../../scripts/ci/required.mjs", import.meta.url))],
+    {
+      cwd,
+      env: workflowFixtureEnvironment({
+        ...(event === undefined ? {} : { GITHUB_EVENT_NAME: event }),
+        CI_JOBS: JSON.stringify(jobs),
+        CI_QUALIFICATION_DIRECTORY: "",
+      }),
+    },
+  );

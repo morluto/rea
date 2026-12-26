@@ -1,8 +1,13 @@
+import { createHash } from "node:crypto";
+
 import type { Image4Metadata } from "../formatMetadata/firmwareMetadata.js";
 import {
   ASN1_MAX_TAG_NUMBER_OCTETS,
   Asn1BerFailure,
   Asn1BerReader,
+  hasNonMinimalAsn1Length,
+  hasRedundantAsn1IntegerSign,
+  isCanonicalDerBoolean,
   readAsn1BerHeader,
   type Asn1BerHeader,
   type Asn1BerNode,
@@ -112,19 +117,12 @@ const UNIVERSAL_SEQUENCE = 16;
 const UNIVERSAL_IA5_STRING = 22;
 export const IMAGE4_PREFIX_BYTES = 16;
 
-export const image4PrefixMagic = (
-  prefix: Uint8Array,
-): Image4Magic | undefined => {
+const image4MagicOffset = (prefix: Uint8Array): number | undefined => {
+  if (prefix[0] !== 0x30) return undefined;
   let outer: Asn1BerHeader;
   let inner: Asn1BerHeader;
   try {
     outer = readAsn1BerHeader(prefix, 0, prefix.length);
-    if (
-      outer.tagClass !== "universal" ||
-      outer.tagNumber !== UNIVERSAL_SEQUENCE ||
-      !outer.constructed
-    )
-      return undefined;
     inner = readAsn1BerHeader(prefix, outer.headerLength, prefix.length);
   } catch (cause: unknown) {
     if (cause instanceof Asn1BerFailure) return undefined;
@@ -137,15 +135,33 @@ export const image4PrefixMagic = (
     inner.length !== 4
   )
     return undefined;
-  const at = outer.headerLength + inner.headerLength;
-  if (at + 4 > prefix.length) return undefined;
-  const magic = String.fromCharCode(
-    prefix[at] ?? 0,
-    prefix[at + 1] ?? 0,
-    prefix[at + 2] ?? 0,
-    prefix[at + 3] ?? 0,
-  );
+  if (outer.length !== null && outer.length < inner.headerLength + inner.length)
+    return undefined;
+  return outer.headerLength + inner.headerLength;
+};
+
+export const image4PrefixMagic = (
+  prefix: Uint8Array,
+): Image4Magic | undefined => {
+  const offset = image4MagicOffset(prefix);
+  if (offset === undefined || offset + 4 > prefix.length) return undefined;
+  const magic = String.fromCharCode(...prefix.subarray(offset, offset + 4));
   return MAGICS.has(magic) ? (magic as Image4Magic) : undefined;
+};
+
+export const image4TruncatedMagicPrefix = (
+  prefix: Uint8Array,
+  fileSize = prefix.length,
+): { readonly offset: number; readonly availableBytes: number } | undefined => {
+  if (prefix.length !== fileSize) return undefined;
+  const offset = image4MagicOffset(prefix);
+  if (offset === undefined) return undefined;
+  const availableBytes = prefix.length - offset;
+  if (availableBytes < 1 || availableBytes >= 4) return undefined;
+  const observed = String.fromCharCode(...prefix.subarray(offset));
+  for (const magic of MAGICS)
+    if (magic.startsWith(observed)) return { offset, availableBytes };
+  return undefined;
 };
 
 /** @see image4PrefixMagic */
@@ -235,12 +251,20 @@ const readExact = async (
   source: Image4ByteSource,
   offset: number,
   length: number,
+  field = "value",
 ): Promise<Buffer> => {
   if (!isSafeByteRange(offset, length) || offset + length > source.length)
     throw truncatedInput(
       FORMAT,
       `Image4 value at offset ${offset} extends past the ${source.length}-byte file.`,
-      { offset },
+      {
+        offset,
+        field,
+        extent: {
+          availableBytes: Math.max(0, source.length - offset),
+          requiredBytes: length,
+        },
+      },
     );
   if (length === 0) return Buffer.alloc(0);
   const chunk = await source.read(offset, length);
@@ -248,7 +272,11 @@ const readExact = async (
     throw truncatedInput(
       FORMAT,
       `Image4 read at offset ${offset} returned ${chunk.length} of ${length} bytes.`,
-      { offset },
+      {
+        offset,
+        field,
+        extent: { availableBytes: chunk.length, requiredBytes: length },
+      },
     );
   return Buffer.from(chunk);
 };
@@ -259,23 +287,24 @@ const countNodes = (node: Asn1BerNode): number => {
   return count;
 };
 
-const minimalWidth = (length: number): number =>
-  length < 0x100 ? 1 : length < 0x10000 ? 2 : length < 0x1000000 ? 3 : 4;
-
-const nonMinimalLengthOctets = (
-  lengthOctets: number,
-  contentLength: number,
-): boolean =>
-  contentLength < 0x80
-    ? lengthOctets !== 1
-    : lengthOctets - 1 !== minimalWidth(contentLength);
-
 const MAX_HEADER_BYTES = 1 + ASN1_MAX_TAG_NUMBER_OCTETS + 1 + 4;
 
-const berFailure = (cause: Asn1BerFailure, offset: number): never => {
-  if (cause.truncated)
-    throw truncatedInput(FORMAT, cause.message, { offset, cause });
-  throw malformedInput(FORMAT, cause.message, { offset, cause });
+const berFailure = (
+  cause: Asn1BerFailure,
+  base: number,
+  location: { readonly offset?: number } = {},
+): never => {
+  const failure = cause.failure;
+  if (failure.kind === "truncated") {
+    const { offset, field, extent } = failure;
+    throw truncatedInput(FORMAT, failure.detail, {
+      ...(offset === undefined ? location : { offset: base + offset }),
+      ...(field === undefined ? {} : { field }),
+      ...(extent === undefined ? {} : { extent }),
+      cause,
+    });
+  }
+  throw malformedInput(FORMAT, failure.detail, { ...location, cause });
 };
 
 const readHeader = async (
@@ -283,23 +312,31 @@ const readHeader = async (
   offset: number,
   limit: number,
 ): Promise<TlvHeader> => {
-  if (offset >= limit || offset + 2 > limit)
+  if (offset >= limit)
     throw truncatedInput(
       FORMAT,
       `Image4 value at offset ${offset} is truncated.`,
-      { offset },
+      {
+        offset,
+        field: "header",
+        extent: {
+          availableBytes: Math.max(0, limit - offset),
+          requiredBytes: 2,
+        },
+      },
     );
   const peek = await readExact(
     source,
     offset,
     Math.min(MAX_HEADER_BYTES, limit - offset),
+    "header",
   );
   let header: Asn1BerHeader;
   try {
     header = readAsn1BerHeader(peek, 0, peek.length);
   } catch (cause: unknown) {
     if (!(cause instanceof Asn1BerFailure)) throw cause;
-    return berFailure(cause, offset);
+    return berFailure(cause, offset, { offset });
   }
   const contentStart = offset + header.headerLength;
   const length = header.length;
@@ -309,7 +346,14 @@ const readHeader = async (
     throw truncatedInput(
       FORMAT,
       `Image4 value at offset ${offset} extends past its parent.`,
-      { offset },
+      {
+        offset,
+        field: "value",
+        extent: {
+          availableBytes: Math.max(0, limit - offset),
+          requiredBytes: contentEnd - offset,
+        },
+      },
     );
   return {
     ...header,
@@ -318,12 +362,7 @@ const readHeader = async (
     contentStart,
     contentEnd,
     end: contentEnd,
-    nonMinimal:
-      !indefinite &&
-      nonMinimalLengthOctets(
-        header.headerLength - header.identifierLength,
-        length,
-      ),
+    nonMinimal: hasNonMinimalAsn1Length(header),
   };
 };
 
@@ -331,6 +370,7 @@ const parseDer = (
   bytes: Buffer,
   maxNodes: number,
   maxDepth: number,
+  base: number,
 ): Asn1BerNode => {
   try {
     return new Asn1BerReader(bytes, maxNodes, maxDepth).read();
@@ -338,54 +378,30 @@ const parseDer = (
     if (!(cause instanceof Asn1BerFailure)) throw cause;
     if (cause.constraint?.resource === "depth") depthLimit();
     if (cause.constraint?.resource === "nodes") elementLimit();
-    if (cause.truncated) throw truncatedInput(FORMAT, cause.message, { cause });
-    throw malformedInput(FORMAT, cause.message, { cause });
+    return berFailure(cause, base);
   }
-};
-
-const identifierOctets = (node: Asn1BerNode): number => {
-  if ((node.tag & 0x1f) !== 0x1f) return 1;
-  let octets = 1;
-  for (let rest = node.tagNumber; rest > 0; rest = Math.floor(rest / 128))
-    octets += 1;
-  return octets;
-};
-
-const nonMinimalLength = (node: Asn1BerNode): boolean =>
-  node.lengthForm === "definite" &&
-  nonMinimalLengthOctets(
-    node.contentStart - node.start - identifierOctets(node),
-    node.contentEnd - node.contentStart,
-  );
-
-const isNonMinimalInteger = (bytes: Uint8Array): boolean => {
-  if (bytes.length <= 1) return false;
-  const first = bytes[0] ?? 0;
-  const second = bytes[1] ?? 0;
-  return (
-    (first === 0x00 && (second & 0x80) === 0) ||
-    (first === 0xff && (second & 0x80) !== 0)
-  );
 };
 
 const noteStructure = (node: Asn1BerNode, notes: Notes, base: number): void => {
   const offset = base + node.start;
   if (node.lengthForm === "indefinite")
     notes.add(`Image4 value at offset ${offset} uses indefinite length.`);
-  else if (nonMinimalLength(node))
+  else if (node.nonMinimalLength)
     notes.add(`Image4 value at offset ${offset} uses a non-minimal length.`);
   noteConstructedString(node, notes, offset);
   const universal = node.tagClass === "universal";
-  if (universal && node.tagNumber === UNIVERSAL.boolean && !node.constructed) {
-    const byte = node.content[0];
-    if (node.content.length !== 1 || (byte !== 0x00 && byte !== 0xff))
-      notes.add(`Image4 boolean at offset ${offset} is not canonical.`);
-  }
+  if (
+    universal &&
+    node.tagNumber === UNIVERSAL.boolean &&
+    !node.constructed &&
+    !isCanonicalDerBoolean(node.content)
+  )
+    notes.add(`Image4 boolean at offset ${offset} is not canonical.`);
   if (
     universal &&
     node.tagNumber === UNIVERSAL.integer &&
     !node.constructed &&
-    isNonMinimalInteger(node.content)
+    hasRedundantAsn1IntegerSign(node.content)
   )
     notes.add(`Image4 integer at offset ${offset} is not minimally encoded.`);
   for (const child of node.children) noteStructure(child, notes, base);
@@ -407,7 +423,7 @@ class Walk {
 
   adopt(bytes: Buffer, base: number, depth: number): DerValue {
     const remaining = this.#elements.remaining;
-    const node = parseDer(bytes, remaining, IMAGE4_MAX_DEPTH - depth);
+    const node = parseDer(bytes, remaining, IMAGE4_MAX_DEPTH - depth, base);
     this.charge(countNodes(node));
     noteStructure(node, this.notes, base);
     return { kind: "node", node, base, end: base + node.end };
@@ -1055,7 +1071,7 @@ const sniffPayload = async (
 }> => {
   if (length <= 0) return { magic: null, uncompressed: null };
   const wanted = Math.min(COMPLZSS_UNCOMPRESSED_SIZE_BYTES, length);
-  const bytes = await readExact(source, offset, wanted);
+  const bytes = await readExact(source, offset, wanted, "payload");
   const lzfse = lzfseBlockMagic(bytes);
   if (lzfse !== undefined) return { magic: lzfse, uncompressed: null };
   if (startsWith(bytes, "bvx")) {
@@ -1474,6 +1490,7 @@ const wrappedSequence = async (
 
 interface Img4Slots {
   readonly payloadKids: readonly DerValue[] | undefined;
+  readonly payloadRange: ByteRange | undefined;
   readonly manifest:
     | { readonly facts: Image4ManifestFacts; readonly range: ByteRange }
     | undefined;
@@ -1534,13 +1551,16 @@ const img4Slots = async (
 ): Promise<Img4Slots> => {
   const { slots, extras } = assignSlots(kids.slice(1), IMG4_LAYOUT);
   let payloadKids: readonly DerValue[] | undefined;
+  let payloadRange: ByteRange | undefined;
   const payloadSlot = slots.get("payload");
   if (payloadSlot !== undefined) {
     const inner = isSequence(payloadSlot)
       ? await walk.childrenOf(payloadSlot, 1)
       : [];
-    if (ia5Text(inner[0], notes) === "IM4P") payloadKids = inner;
-    else unknownTag(payloadSlot, notes);
+    if (ia5Text(inner[0], notes) === "IM4P") {
+      payloadKids = inner;
+      if (!isIndefinite(payloadSlot)) payloadRange = encodedRange(payloadSlot);
+    } else unknownTag(payloadSlot, notes);
   }
   let manifest: Img4Slots["manifest"];
   const manifestSlot = slots.get("manifest");
@@ -1570,13 +1590,101 @@ const img4Slots = async (
     else unknownTag(restoreSlot, notes);
   }
   for (const extra of extras) unknownTag(extra, notes);
-  return { payloadKids, manifest, restore };
+  return { payloadKids, payloadRange, manifest, restore };
 };
+
+const isIndefinite = (value: DerValue): boolean =>
+  value.kind === "span"
+    ? value.header.indefinite
+    : value.kind === "node" && value.node.lengthForm === "indefinite";
 
 const isContextWrapper = (value: DerValue): boolean =>
   value.kind !== "stopped" &&
   tagClassOf(value) === "context" &&
   isConstructed(value);
+
+const PAYLOAD_DIGEST_CHUNK_BYTES = 64 * 1024;
+
+const dgstAlgorithm = (
+  hexLength: number,
+): { readonly name: "sha1" | "sha384"; readonly label: string } | undefined =>
+  hexLength === 40
+    ? { name: "sha1", label: "SHA-1" }
+    : hexLength === 96
+      ? { name: "sha384", label: "SHA-384" }
+      : undefined;
+
+const im4pDigestHex = async (
+  source: Image4ByteSource,
+  range: ByteRange,
+  algorithm: "sha1" | "sha384",
+): Promise<string> => {
+  const hash = createHash(algorithm);
+  for (
+    let offset = range.offset;
+    offset < range.offset + range.length;
+    offset += PAYLOAD_DIGEST_CHUNK_BYTES
+  )
+    hash.update(
+      await readExact(
+        source,
+        offset,
+        Math.min(
+          PAYLOAD_DIGEST_CHUNK_BYTES,
+          range.offset + range.length - offset,
+        ),
+        "payload",
+      ),
+    );
+  return hash.digest("hex");
+};
+
+const checkManifestDigest = async (
+  source: Image4ByteSource,
+  payload: Image4PayloadFacts | null,
+  payloadRange: ByteRange | undefined,
+  manifest: Image4ManifestFacts | null,
+  notes: Notes,
+): Promise<void> => {
+  if (payload === null || manifest === null) return;
+  const computed = new Map<string, string>();
+  for (const object of manifest.objects) {
+    if (object.name !== payload.type) continue;
+    for (const property of object.properties) {
+      if (property.name !== "DGST") continue;
+      if (property.value.type !== "octet") {
+        notes.add(
+          property.value.type === "omitted"
+            ? "Image4 manifest DGST value was omitted; it was not compared to the payload."
+            : "Image4 manifest DGST is not an octet string; it was not compared to the payload.",
+        );
+        continue;
+      }
+      const algorithm = dgstAlgorithm(property.value.hex.length);
+      if (algorithm === undefined) {
+        notes.add(
+          `Image4 manifest DGST is ${property.value.hex.length / 2} bytes; no known Image4 digest algorithm has that length, so it was not compared to the payload.`,
+        );
+        continue;
+      }
+      if (payloadRange === undefined) {
+        notes.add(
+          "Image4 manifest DGST was not compared because the IM4P element was not bounded.",
+        );
+        continue;
+      }
+      let digest = computed.get(algorithm.name);
+      if (digest === undefined) {
+        digest = await im4pDigestHex(source, payloadRange, algorithm.name);
+        computed.set(algorithm.name, digest);
+      }
+      if (digest !== property.value.hex)
+        notes.add(
+          `Image4 manifest DGST does not match the ${algorithm.label} digest of the encoded IM4P element.`,
+        );
+    }
+  }
+};
 
 export const inspectImage4 = async (
   source: Image4ByteSource,
@@ -1590,13 +1698,22 @@ export const inspectImage4 = async (
     source,
     0,
     Math.min(source.length, IMAGE4_PREFIX_BYTES),
+    "header",
   );
   const magic = image4PrefixMagic(prefix);
-  if (magic === undefined)
+  if (magic === undefined) {
+    const cut = image4TruncatedMagicPrefix(prefix, source.length);
+    if (cut !== undefined)
+      throw truncatedInput(FORMAT, "Image4 magic is incomplete.", {
+        offset: cut.offset,
+        field: "magic",
+        extent: { availableBytes: cut.availableBytes, requiredBytes: 4 },
+      });
     return {
       kind: "unrecognized",
       detail: "Image4 magic is not IM4P, IMG4, or IM4M.",
     };
+  }
   const notes = new Notes();
   const counter = new PropertyCounter();
   const walk = new Walk(source, notes);
@@ -1660,6 +1777,13 @@ export const inspectImage4 = async (
       payload = built.payload;
       if (built.entry !== null) entries.unshift(built.entry);
     }
+    await checkManifestDigest(
+      source,
+      payload,
+      slots.payloadRange,
+      manifest,
+      notes,
+    );
   }
   return {
     kind: "image4",

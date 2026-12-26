@@ -9,6 +9,8 @@ import { analysisErrorWithCleanupFailure } from "../../../src/domain/analysisErr
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { freezeJsonSnapshot } from "../../../src/domain/immutableJson.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
+import { cliFailureOutcome, CliInputFailure } from "../../../src/cliLogging.js";
+import { sessionStatusOutcome } from "../../../src/cli/directAnalysisFailure.js";
 import { createCli } from "../../../src/cli.js";
 import { cliCommand, cliCommands } from "../../../src/cli/commandRegistry.js";
 import { ArtifactOperationError } from "../../../src/domain/artifactOperationError.js";
@@ -36,6 +38,36 @@ const binding = {
   fields: { path: "archive" },
   flags: {},
 };
+
+it("maps input fields once and keeps CLI source coordinates in their own envelope", () => {
+  const outcome = cliFailureOutcome(
+    new CliInputFailure(
+      new AnalysisInputError("inspect_keyed_archive", undefined, [
+        { path: ["path"], reason: "invalid_format" },
+      ]),
+      { path: "input.json", reason: "invalid-json" },
+    ),
+  );
+  const seen: unknown[] = [];
+  const mapped = outcome.projectFailure((failure) => {
+    seen.push(failure);
+    return projectCliInputFields(failure, binding);
+  });
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).not.toHaveProperty("input_path");
+  const source = { input_path: "input.json", input_reason: "invalid-json" };
+  const issues = [{ path: ["archive"], reason: "invalid_format" }];
+  expect(mapped.value).toMatchObject({
+    error: "Application workflow failed",
+    ...source,
+    details: { issues },
+  });
+  expect(mapped.value).not.toHaveProperty("details.input_path");
+  expect(mapped.failurePayload).toMatchObject({
+    details: { ...source, issues },
+  });
+  expect(mapped.projectFailure((failure) => failure)).toBe(mapped);
+});
 
 it("projects bound input fields without changing canonical facts or nested paths", () => {
   const original = freezeJsonSnapshot(
@@ -279,17 +311,20 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
     },
   });
 
-  const compareFailure = projectAnalysisError(
-    new AnalysisInputError("compare_bundles", {
+  const compareFailure = sessionStatusOutcome({
+    ok: false,
+    error: new AnalysisInputError("compare_bundles", {
       related: { parameters: ["record_pairs"] },
     }),
+  });
+  const mapped = compareFailure.projectFailure((failure) =>
+    projectCliCommandOutput(failure, {
+      operations: compareEntry.operations,
+      commands: entries,
+    }),
   );
-  expect(
-    projectCliCommandOutput(
-      { error: compareFailure },
-      { operations: compareEntry.operations, commands: entries },
-    ),
-  ).toMatchObject({
+  expect(mapped.value).toEqual({ error: mapped.failurePayload });
+  expect(mapped.value).toMatchObject({
     error: {
       details: { related_cli_flags: { record_pairs: "--record-pairs" } },
     },

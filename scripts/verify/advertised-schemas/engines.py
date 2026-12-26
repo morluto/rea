@@ -83,8 +83,6 @@ def main():
         )
     else:
         version = distribution_version("jsonschema-rs")
-        # The Rust `jsonschema` crate compiles each `pattern` with the selected
-        # engine after translating ECMA-262 syntax, as Rust clients do.
         for engine, options in (
             ("rust regex", jsonschema_rs.RegexOptions),
             ("rust fancy-regex", jsonschema_rs.FancyRegexOptions),

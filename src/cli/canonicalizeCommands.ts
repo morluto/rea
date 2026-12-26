@@ -1,5 +1,6 @@
 import type { Logger } from "pino";
 
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { createCanonicalizeService } from "../composition/canonicalize.js";
 import { CANONICALIZE_TOOL_CONTRACTS } from "../contracts/canonicalize/canonicalizeToolContracts.js";
@@ -9,7 +10,6 @@ import {
   callerTargetPath,
   registerContractCommand,
 } from "./contractCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import type { CliInstance } from "./types.js";
 
 export const registerCanonicalizeCommands = (
@@ -58,7 +58,7 @@ export const registerCanonicalizeCommands = (
         "rea-canonicalize",
         context.operation,
         context.signal,
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromResult);
     },
   );
 };

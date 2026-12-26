@@ -105,21 +105,41 @@ export const isPositionalKey = (
   key: string,
 ) => keys.has(tagKey(tag, key));
 
-export const numberedInOrder = (
-  members: readonly JsonValue[],
-  tag: string,
-  key: string,
-): boolean => {
-  const numbers = (attributesByTag(members).get(tag) ?? []).map((attributes) =>
-    Number(
-      /(?<n>\d+)\D*$/u.exec(attributes[key] ?? "")?.groups?.n ?? Number.NaN,
-    ),
-  );
+const trailingNumber = (value: string | undefined): number =>
+  Number(/(?<n>\d+)\D*$/u.exec(value ?? "")?.groups?.n ?? Number.NaN);
+
+const numbersInOrder = (numbers: readonly number[]): boolean => {
   const [first, second] = numbers;
   if (first === undefined || second === undefined) return false;
   const step = second - first;
   return (
     Math.abs(step) === 1 &&
     numbers.every((number, index) => number === first + step * index)
+  );
+};
+
+export const numberedInOrder = (
+  members: readonly JsonValue[],
+  tag: string,
+  key: string,
+): boolean =>
+  numbersInOrder(
+    (attributesByTag(members).get(tag) ?? []).map((attributes) =>
+      trailingNumber(attributes[key]),
+    ),
+  );
+
+export const numberedAttributes = (
+  members: readonly JsonValue[],
+  tag: string,
+): ReadonlySet<string> => {
+  const attributes = attributesByTag(members).get(tag) ?? [];
+  const keys = Object.keys(attributes[0] ?? {});
+  return new Set(
+    keys.filter(
+      (key) =>
+        attributes.every((member) => Object.hasOwn(member, key)) &&
+        numbersInOrder(attributes.map((member) => trailingNumber(member[key]))),
+    ),
   );
 };

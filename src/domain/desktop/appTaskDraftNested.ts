@@ -98,33 +98,86 @@ const selectable = (key: string, value: JsonValue | undefined) =>
   !isPlaceholder(value) &&
   !isVolatileValue(value, isBookkeepingName(key));
 
-const recordKey = (
-  record: Element,
+interface ValueCount {
+  local: number;
+  total: number;
+}
+
+interface Column {
+  readonly counts: Map<string, ValueCount>;
+  group: number;
+}
+
+interface ColumnIndex {
+  readonly columns: ReadonlyMap<string, Column>;
+  readonly rows: number;
+}
+
+const indexedColumns = (
   records: readonly Element[],
   cousins: readonly Element[],
-  chars: number,
-) => {
-  const values = Object.entries(record.attributes).flatMap(([key, value]) =>
-    selectable(key, value) && typeof value === "string" && value.length <= chars
-      ? [{ key, value }]
-      : [],
-  );
-  const repeated = (key: string, value: string) =>
-    cousins.some((cousin) => cousin.attributes[key] === value);
+): ColumnIndex => {
+  const columns = new Map<string, Column>();
+  let nextGroup = 1;
+  const addRow = (row: Element, local: boolean) => {
+    const groupsByPrefix = new Map<number, Map<JsonValue, number>>();
+    for (const key of Object.keys(row.attributes)) {
+      let column = columns.get(key);
+      if (column === undefined) {
+        if (!local) continue;
+        column = { counts: new Map(), group: 0 };
+        columns.set(key, column);
+      }
+      const value = row.attributes[key];
+      if (value === undefined) continue;
+      let groups = groupsByPrefix.get(column.group);
+      if (groups === undefined) {
+        groups = new Map();
+        groupsByPrefix.set(column.group, groups);
+      }
+      let group = groups.get(value);
+      if (group === undefined) {
+        group = nextGroup++;
+        groups.set(value, group);
+      }
+      column.group = group;
+      if (typeof value !== "string") continue;
+      let count = column.counts.get(value);
+      if (count === undefined) {
+        if (!local) continue;
+        count = { local: 0, total: 0 };
+        column.counts.set(value, count);
+      }
+      if (local) count.local++;
+      count.total++;
+    }
+  };
+  for (const record of records) addRow(record, true);
+  for (const cousin of cousins) addRow(cousin, false);
+  return { columns, rows: records.length + cousins.length };
+};
+
+const recordKey = (record: Element, index: ColumnIndex, chars: number) => {
+  const values = Object.entries(record.attributes).flatMap(([key, value]) => {
+    if (
+      typeof value !== "string" ||
+      !selectable(key, value) ||
+      value.length > chars
+    )
+      return [];
+    const count = index.columns.get(key)?.counts.get(value);
+    if (count?.local !== 1) return [];
+    if (isIdentifyingAttribute(key) && count.total !== 1) return [];
+    return [{ key, value }];
+  });
   const [best] = [
     ...values.filter(
-      ({ key, value }) =>
-        isIdentifyingAttribute(key) &&
-        !isGeneratedId(value) &&
-        !repeated(key, value),
+      ({ key, value }) => isIdentifyingAttribute(key) && !isGeneratedId(value),
     ),
     ...rankAttributes(
       values.filter(({ key }) => !isIdentifyingAttribute(key)),
     ).filter(({ tier }) => tier < 3),
-  ].filter(
-    ({ key, value }) =>
-      records.filter((other) => other.attributes[key] === value).length === 1,
-  );
+  ];
   return best === undefined
     ? undefined
     : {
@@ -135,14 +188,11 @@ const recordKey = (
       };
 };
 
-const checkedKeys = (
-  record: Element,
-  likes: readonly Element[],
-  skip: string,
-) => {
+const checkedKeys = (record: Element, skip: string, index: ColumnIndex) => {
   const keys: string[] = [];
+  const seen = new Set<number>();
   for (const [key, value] of Object.entries(record.attributes)) {
-    const all = likes.map((like) => like.attributes[key]);
+    const column = index.columns.get(key);
     if (
       key === skip ||
       typeof value !== "string" ||
@@ -151,14 +201,12 @@ const checkedKeys = (
       isStamp(value) ||
       isVolatileValue(value, isBookkeepingName(key)) ||
       isViewStateName(key) ||
-      new Set(all).size < 2 ||
-      keys.some((earlier) =>
-        likes.every(
-          (like) => like.attributes[earlier] === like.attributes[key],
-        ),
-      )
+      column === undefined ||
+      column.counts.get(value)?.total === index.rows ||
+      seen.has(column.group)
     )
       continue;
+    seen.add(column.group);
     keys.push(key);
   }
   return keys;
@@ -182,16 +230,13 @@ export const nestedRecordChecks = (
     recordListsOf(element)
       .flatMap(({ steps, records }) => {
         const cousins = cousinsOf(likes, steps, records[0]?.name ?? "");
+        const index = indexedColumns(records, cousins);
         return records.flatMap((record) => {
-          const key = recordKey(record, records, cousins, context.chars);
+          const key = recordKey(record, index, context.chars);
           if (key === undefined) return [];
           const at = [pointer, ...steps, "children", key.segment].join("/");
           const selected: { field: string; value: string }[] = [];
-          for (const name of checkedKeys(
-            record,
-            [...records, ...cousins],
-            key.key,
-          )) {
+          for (const name of checkedKeys(record, key.key, index)) {
             const value = record.attributes[name];
             if (typeof value !== "string") continue;
             const field = `${at}/attributes/${escapeJsonPointerToken(name)}`;

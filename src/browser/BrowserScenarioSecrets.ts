@@ -1,4 +1,5 @@
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { mapRecordedUrlQueryValues } from "../domain/recordedTransportUrl.js";
 import {
   scenarioSerializationAllowance,
   scenarioQueryLength,
@@ -6,6 +7,7 @@ import {
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { redactSensitiveFailure } from "../domain/explicitSensitiveFailure.js";
 import {
+  browserQueryValueSpelling,
   explicitTextSpellings,
   lowercasePercentEscapes,
 } from "../domain/explicitSensitiveValues.js";
@@ -44,6 +46,7 @@ export type ScenarioRedactionScope = "current" | "response";
 interface ResponseRedactionFacts {
   readonly text: readonly SecretReplacement[];
   readonly url: readonly SecretReplacement[];
+  readonly queryValues: readonly SecretReplacement[];
   readonly needles: readonly SecretNeedle[];
   readonly costPerCharacter: number;
 }
@@ -111,15 +114,18 @@ const secretPatterns = (
   });
 };
 
-const spellingUnits = (secret: string): number =>
-  [
-    ...new Set(
-      [
+const spellingUnits = (secret: string): number => {
+  const query = browserQueryValueSpelling(secret);
+  return [
+    ...new Set([
+      ...[
         ...secretPatterns(secret, "text"),
         ...secretPatterns(secret, "url"),
       ].flatMap(({ text, searchText }) => [text, searchText]),
-    ),
+      ...(query === undefined ? [] : [query, lowercasePercentEscapes(query)]),
+    ]),
   ].reduce((units, spelling) => units + spelling.length, 0);
+};
 
 const URI_KEPT = /[\w.!~*'()-]/u;
 const FORM_KEPT = /[\w .*-]/u;
@@ -175,6 +181,39 @@ const secretReplacements = (
         right.text.length - left.text.length ||
         (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
     );
+
+const queryValueReplacements = (
+  values: ReadonlyMap<string, string>,
+  markerPatterns: readonly SecretPattern[],
+): readonly SecretReplacement[] =>
+  [...values].flatMap(([id, secret]) => {
+    const text = browserQueryValueSpelling(secret);
+    return text === undefined
+      ? []
+      : [
+          {
+            id,
+            marker: redactionMarker(id, markerPatterns),
+            text,
+            searchText: lowercasePercentEscapes(text),
+            percentInsensitive: true,
+          },
+        ];
+  });
+
+const replaceQueryValues = (
+  url: string,
+  replacements: readonly SecretReplacement[],
+): string => {
+  if (replacements.length === 0) return url;
+  const markers = new Map<string, string>();
+  for (const { searchText, marker } of replacements)
+    if (!markers.has(searchText)) markers.set(searchText, marker);
+  return mapRecordedUrlQueryValues(
+    url,
+    (raw) => markers.get(lowercasePercentEscapes(raw)) ?? raw,
+  );
+};
 
 const normalizePercentEscapesBytes = (value: Buffer): Buffer => {
   if (value.indexOf(37) < 0) return value;
@@ -306,6 +345,7 @@ export class BrowserScenarioSecrets {
   private urlPatterns: readonly SecretPattern[] = [];
   private textPatterns: readonly SecretPattern[] = [];
   private urlReplacements: readonly SecretReplacement[] = [];
+  private queryValueReplacements: readonly SecretReplacement[] = [];
   private textReplacements: readonly SecretReplacement[] = [];
   private textNeedles: readonly SecretNeedle[] = [];
   private redactionCostPerCharacter = 8;
@@ -336,6 +376,10 @@ export class BrowserScenarioSecrets {
     this.urlPatterns = declaredPatterns(values, "url");
     this.textPatterns = declaredPatterns(values, "text");
     this.urlReplacements = secretReplacements(values, "url", this.urlPatterns);
+    this.queryValueReplacements = queryValueReplacements(
+      values,
+      this.urlPatterns,
+    );
     this.textReplacements = secretReplacements(
       values,
       "text",
@@ -349,6 +393,7 @@ export class BrowserScenarioSecrets {
     this.redactionCostPerCharacter = this.costOf(
       this.textReplacements,
       this.urlReplacements,
+      this.queryValueReplacements,
     );
     this.responseFacts = undefined;
   }
@@ -356,9 +401,10 @@ export class BrowserScenarioSecrets {
   private costOf(
     text: readonly SecretReplacement[],
     url: readonly SecretReplacement[],
+    queryValues: readonly SecretReplacement[],
   ): number {
     let cost = 8;
-    for (const replacements of [text, url] as const)
+    for (const replacements of [text, url, queryValues] as const)
       for (const replacement of replacements)
         cost = Math.max(
           cost,
@@ -375,12 +421,14 @@ export class BrowserScenarioSecrets {
       this.declaredIds.has(id) ||
       this.responseValues.has(this.values.get(id) ?? "");
     const text = this.textReplacements.filter(eligible),
-      url = this.urlReplacements.filter(eligible);
+      url = this.urlReplacements.filter(eligible),
+      queryValues = this.queryValueReplacements.filter(eligible);
     return (this.responseFacts = {
       text,
       url,
+      queryValues,
       needles: this.textNeedles.filter(eligible),
-      costPerCharacter: this.costOf(text, url),
+      costPerCharacter: this.costOf(text, url, queryValues),
     });
   }
 
@@ -789,7 +837,14 @@ export class BrowserScenarioSecrets {
         : this.urlReplacements;
     const patterns = scope === "response" ? replacements : this.urlPatterns;
     if (patterns.length === 0) return sanitizeBrowserUrl(value);
-    const { output, replaced } = replaceSecretLiterals(value, replacements);
+    const queryValues =
+      scope === "response"
+        ? this.responseRedactions().queryValues
+        : this.queryValueReplacements;
+    const { output, replaced } = replaceSecretLiterals(
+      replaceQueryValues(value, queryValues),
+      replacements,
+    );
     if (
       replaced &&
       containsSecretPattern(output, lowercasePercentEscapes(output), patterns)

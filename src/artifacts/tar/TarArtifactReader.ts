@@ -13,10 +13,10 @@ import type { ArtifactFormatMetadata } from "../../domain/artifactFormatMetadata
 import { hasGzipMagic } from "../../domain/tarFormat.js";
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
 import {
+  chargeArtifactExpansion,
   ArtifactFileSource,
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  artifactReaderLimitFailure,
   assertArtifactReadActive,
   assertProducedEntry,
   copyArtifactEntry,
@@ -177,16 +177,13 @@ export class TarArtifactReader implements ArtifactReader {
   }
 
   #charge = (bytes: number): void => {
-    const budget = this.#inflation;
-    budget.charge(bytes, () =>
-      artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        budget.maximum,
-        "bytes",
-        undefined,
-        "memory",
-      ),
+    const refusal = chargeArtifactExpansion(
+      this.#inflation,
+      bytes,
+      "memory",
+      "lower-bound",
     );
+    if (refusal !== undefined) throw refusal;
   };
 
   async #prepare(signal?: AbortSignal): Promise<void> {
@@ -259,7 +256,10 @@ export class TarArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
     this.#assertOpen(signal);
     const complete =
-      walk.endState === "end-marker" && walk.trailingNonZeroBytes === 0;
+      walk.endState === "end-marker" &&
+      walk.firstNonzeroPadding === undefined &&
+      walk.trailingNonZeroBytes === 0 &&
+      walk.unreportedDumpLists === 0;
     this.#prepared = {
       entries,
       omissions: walk.omissions,

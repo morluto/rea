@@ -1,4 +1,3 @@
-/* Freestanding, source-owned static-analysis fixture. Never executed by REA. */
 volatile unsigned int rea_mips_global = 7;
 const char rea_mips_marker[] = "rea-mips-source-owned-fixture";
 

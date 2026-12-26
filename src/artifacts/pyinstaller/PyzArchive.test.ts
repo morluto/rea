@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import { readPyzArchive } from "./PyzArchive.js";
 import { observePyInstallerCookie, readCArchiveToc } from "./CArchiveLayout.js";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
@@ -90,17 +92,13 @@ it.each([
       "image.pyz",
       header,
     );
-    const handle = await open(path, "r+");
-    try {
-      const size = 12 + 16 * 1024 * 1024 + 1;
-      await handle.truncate(size);
-      expect(await readPyzArchive(handle, 0, size)).toMatchObject({
-        ok: false,
-        error: { reason, message: expect.stringMatching(message) },
-      });
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r+"));
+    const size = 12 + 16 * 1024 * 1024 + 1;
+    await handle.truncate(size);
+    expect(await readPyzArchive(handle, 0, size)).toMatchObject({
+      ok: false,
+      error: { reason, message: expect.stringMatching(message) },
+    });
   },
 );
 
@@ -207,6 +205,42 @@ it.each([0, 0xffffffff])(
   },
 );
 
+it.each([4, 8, 11])(
+  "reports a PYZ header cut to %i bytes after its magic as truncated",
+  async (size) => {
+    const header = Buffer.alloc(size);
+    header.write("PYZ\0", 0, "latin1");
+    PYTHON_39_MAGIC.copy(header, 4, 0, Math.max(0, Math.min(4, size - 4)));
+    expect(await readImage(header)).toMatchObject({
+      ok: false,
+      error: {
+        reason: "truncated",
+        message: `PYZ header needs 12 bytes; the archive has ${String(size)} bytes`,
+      },
+    });
+  },
+);
+
+it.each([0, 3])(
+  "keeps a %i-byte PYZ signature too short to be present malformed",
+  async (size) => {
+    expect(await readImage(Buffer.alloc(size))).toMatchObject({
+      ok: false,
+      error: {
+        reason: "malformed",
+        message: "PYZ archive magic does not match",
+      },
+    });
+  },
+);
+
+it("keeps a short foreign PYZ magic malformed", async () => {
+  expect(await readImage(Buffer.from("BAD\0", "latin1"))).toMatchObject({
+    ok: false,
+    error: { reason: "malformed", message: "PYZ archive magic does not match" },
+  });
+});
+
 it.each([
   ["PYZ\0", "truncated", /table.*truncated/iu],
   ["BAD\0", "malformed", /magic does not match/iu],
@@ -280,23 +314,19 @@ it("reports read-coverage integrity instead of truncation when a CArchive shrink
     "app",
     bytes,
   );
-  const handle = await open(path, "r+");
-  try {
-    const observed = await observePyInstallerCookie(handle, bytes.length);
-    expect(observed).toMatchObject({ ok: true, value: { state: "located" } });
-    if (!observed.ok || observed.value.state !== "located")
-      throw new Error("Expected a located CArchive cookie");
-    const { cookie } = observed.value;
-    await handle.truncate(cookie.archiveStart + cookie.tocOffset + 4);
-    await expect(
-      readCArchiveToc(handle, cookie, undefined, bytes.length),
-    ).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "read-coverage",
-    });
-  } finally {
-    await handle.close();
-  }
+  const handle = closedAfterTest(await open(path, "r+"));
+  const observed = await observePyInstallerCookie(handle, bytes.length);
+  expect(observed).toMatchObject({ ok: true, value: { state: "located" } });
+  if (!observed.ok || observed.value.state !== "located")
+    throw new Error("Expected a located CArchive cookie");
+  const { cookie } = observed.value;
+  await handle.truncate(cookie.archiveStart + cookie.tocOffset + 4);
+  await expect(
+    readCArchiveToc(handle, cookie, undefined, bytes.length),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
 });
 
 it.each([
@@ -314,17 +344,13 @@ it.each([
       "image.pyz",
       image,
     );
-    const handle = await open(path, "r+");
-    try {
-      await handle.truncate(shrunkBytes);
-      await expect(
-        readPyzArchive(handle, 0, image.length, undefined, image.length),
-      ).rejects.toMatchObject({
-        reason: "integrity",
-        integrityCheck: "read-coverage",
-      });
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r+"));
+    await handle.truncate(shrunkBytes);
+    await expect(
+      readPyzArchive(handle, 0, image.length, undefined, image.length),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
   },
 );

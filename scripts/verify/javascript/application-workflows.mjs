@@ -9,6 +9,7 @@ import {
   compareJavaScriptExportShapesEvidence,
   traceApplicationFeatureEvidence,
 } from "../../../dist/application/javascript/JavaScriptApplicationWorkflowService.js";
+import { isJavaScriptModuleUnit } from "../../../dist/domain/javascript/javascriptModuleUnits.js";
 import {
   completeVerifierRun,
   createVerifierRun,
@@ -59,7 +60,7 @@ const comparisonResult = comparison.value.result;
 const seedValue =
   options["seed-value"] ??
   left.normalized_result.graph.nodes.find(
-    ({ kind }) => kind === "javascript-module",
+    (node) => node.kind === "javascript-module" && isJavaScriptModuleUnit(node),
   )?.observations[0]?.label;
 const trace =
   seedValue === undefined

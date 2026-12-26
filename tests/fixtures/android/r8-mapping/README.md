@@ -32,8 +32,8 @@ Set these paths explicitly; `MAPPING_R8_JAR` is an already acquired and verified
 compiler. `MAPPING_RUN` must be a fresh caller-selected output directory.
 
 ```bash
-MAPPING_JDK=/home/yann/.cache/rea/ghidra-optimization-20261017/installed/jdk-21.0.12.1+1
-ANDROID_PLATFORM_JAR=/home/yann/.cache/rea-4537-android-sdk/platforms/android-36/android.jar
+MAPPING_JDK=/absolute/path/to/jdk-21
+ANDROID_PLATFORM_JAR=/absolute/path/to/android-sdk/platforms/android-36/android.jar
 MAPPING_FIXTURE=/absolute/worktree/tests/fixtures/android/r8-mapping
 MAPPING_R8_JAR=/absolute/cache/r8-8.0.40.jar
 MAPPING_RUN=/absolute/fresh-output-directory
@@ -66,14 +66,15 @@ an explicitly labelled DEX-only `fixture.apk`; do not imply manifest coverage.
 ## Independent raw DEX oracle and REA checks
 
 `PrintDexInventory.java` reads one extracted DEX through dexlib2 without the REA
-mapping parser, bridge, provider or JADX aliases. The dependency classes are
-located in the existing checksum-pinned JADX MCP 0.8.0 JAR; its compilation and
-execution passed against the generated fixture. Its 16 MiB bound is for this small fixture only.
-It is independent of REA's name-resolution logic, not an independent dependency
-distribution or proof that a mapping belongs to a build.
+mapping parser, bridge, provider or JADX aliases. The oracle uses dexlib2 from
+the JADX MCP JAR. Use the [currently pinned release](../../../../src/android/JadxRelease.ts)
+for a new run. The [October 27 verification](../../../../docs/verification/android-r8-mapping-2026-10-27.md#pinned-artifacts)
+used JADX MCP 0.7.1. The oracle's 16 MiB input bound applies to this fixture.
+The oracle checks name resolution independently of REA. Build association
+remains a caller claim.
 
 ```bash
-MAPPING_JADX_JAR=/home/yann/yann/rea/_reference/apk-integration/jadx-headless-mcp-0.8.0-all.jar
+MAPPING_JADX_JAR=/absolute/path/to/jadx-headless-mcp.jar
 unzip -p "$MAPPING_RUN/dex.zip" classes.dex > "$MAPPING_RUN/classes.dex"
 "$MAPPING_JDK/bin/javac" -J-Xmx256m -encoding UTF-8 \
   -classpath "$MAPPING_JADX_JAR" -d "$MAPPING_RUN/oracle" \

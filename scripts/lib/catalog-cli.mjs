@@ -13,9 +13,7 @@ export const createCliInventory = (entries) => {
   if (entries.length === 0)
     throw new Error("REA exposed no primary CLI commands");
   return {
-    primary: entries
-      .map(({ name }) => name)
-      .sort((left, right) => left.localeCompare(right)),
+    primary: entries.map(({ name }) => name).sort(),
     aliases:
       /** @type {readonly { readonly name: string; readonly target: string }[]} */ ([]),
   };

@@ -1,12 +1,5 @@
 import { z } from "zod";
 import {
-  AR_HEADER_BYTES,
-  AR_MAGIC,
-  readArHeader,
-  arInlineName,
-} from "../arFormat.js";
-
-import {
   parameterBudgetLimitFor,
   parameterBudgetSchema,
   type ParameterBudget,
@@ -153,29 +146,6 @@ export const DEB_CONTROL_RELATIONSHIP_NAMES: Readonly<
   replaces: "Replaces",
   provides: "Provides",
   enhances: "Enhances",
-};
-
-export const DEB_AR_MAGIC = AR_MAGIC;
-export const DEB_AR_HEADER_BYTES = AR_HEADER_BYTES;
-
-export const hasDebPackageHeader = (prefix: Uint8Array): boolean => {
-  const end = AR_MAGIC.length + AR_HEADER_BYTES;
-  if (prefix.length < end || !AR_MAGIC.every((byte, i) => prefix[i] === byte))
-    return false;
-  const parsed = readArHeader(prefix.subarray(AR_MAGIC.length, end));
-  if (!parsed.ok) return false;
-  const { name, size } = parsed.value;
-  if (name.kind === "short") return name.value === "debian-binary";
-  if (
-    name.kind !== "bsd-inline" ||
-    name.length > size ||
-    name.length > prefix.length - end
-  )
-    return false;
-  const value = arInlineName(
-    Buffer.from(prefix.subarray(end, end + name.length)),
-  );
-  return value !== null && value.equals(Buffer.from("debian-binary"));
 };
 
 export const debArMemberRole = (name: string): DebArMemberRole => {
@@ -352,10 +322,12 @@ export const parseDebianDependency = (
     const tokens = text.split(/\s+/u);
     const negated = text.startsWith("!");
     if (tokens.some((token) => token.startsWith("!") !== negated)) return null;
-    arch_restriction = {
-      negated,
-      architectures: negated ? tokens.map((token) => token.slice(1)) : tokens,
-    };
+    const architectures = negated
+      ? tokens.map((token) => token.slice(1))
+      : tokens;
+    if (architectures.some((arch) => arch.length === 0 || arch.startsWith("!")))
+      return null;
+    arch_restriction = { negated, architectures };
     rest = rest.slice(close + 1).trim();
   }
   if (rest.length > 0) return null;
@@ -513,6 +485,11 @@ const md5CrossCheckSchema = z
     present: uint,
     missing_from_inventory: uint,
     missing_from_md5sums: uint,
+    conffiles_missing_from_md5sums: z.exactOptional(
+      uint.describe(
+        "How many of missing_from_md5sums the package declares as conffiles. Debian packaging tools leave conffiles out of md5sums, so these are expected. Absent when conffiles is not readable text.",
+      ),
+    ),
   })
   .nullable();
 

@@ -2,7 +2,10 @@ import { requireOutputSchema } from "./toolOutputSchemaPrimitives.js";
 import { analysisDetailSchema } from "./analysisDetail.js";
 import { z } from "zod";
 
-import { enhancedInputSchemas } from "./enhancedInputs.js";
+import {
+  enhancedInputSchemas,
+  OBJC_CLASS_PATTERN_GUIDANCE,
+} from "./enhancedInputs.js";
 import { enhancedOutputSchemas } from "./toolOutputSchemaGroups.js";
 import { examplesFor } from "./toolContractHelpers.js";
 import type { ToolContract } from "./toolContractTypes.js";
@@ -56,7 +59,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "get_objc_classes",
     evidenceEffects,
-    "Find Objective-C class labels, optionally by literal substring. Labels remain separate unless exact selected-image pointer-fixup Evidence establishes the same imported class binding, including library, ordinal, weak status and addend. Missing binding proof remains unknown, partial or unsupported.",
+    `Find Objective-C class labels and classes decoded from the selected Mach-O image's own class list, including Swift @objc classes without labels. ${OBJC_CLASS_PATTERN_GUIDANCE} Decoded classes join classes only when the provider proves it preserves the image's declared addresses. Otherwise file_declared_classes reports file addresses that cannot be used as program addresses. Partial or unknown class_list_coverage cannot establish absence. Raise max_input_bytes for a larger class-list read budget. Labels stay separate unless exact pointer-fixup Evidence from the selected image proves the same imported class binding, including library, ordinal, weak status and addend. Missing binding proof remains unknown, partial or unsupported.`,
     enhancedInputSchemas.get_objc_classes,
   ),
   enhanced(
@@ -68,7 +71,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "batch_decompile",
     providerUiNetworkEvidenceEffects,
-    "Decompile an explicit list of procedure symbols/addresses in input order, with one provider read active per batch. Returns per-item pseudocode, unavailable or error outcomes and aggregate counts; input selectors and observed canonical procedure identities remain separate. Null pseudocode is unavailable, without an inferred capability or retry reason; failed counts include unavailable items. Select detail summary to retain the batch for inspect_analysis_view item/body pages; omitted detail is complete within the agent result budget, else the retained summary. Per-function limits do not bound the whole batch.",
+    "Decompile an explicit list of procedure symbols/addresses in input order, with one provider read active per batch. Returns per-item pseudocode, unavailable or error outcomes and aggregate counts; input selectors and observed canonical procedure identities remain separate. Null pseudocode is unavailable, without an inferred capability or retry reason; failed counts include unavailable items. Omitted detail returns complete Evidence inline when it fits the agent result budget. A retaining MCP session that offers inspect_analysis_view returns the retained summary when the batch is over budget; if the summary is withheld, follow details.reported_limits.agent_budget.next to page the complete record. Other MCP sessions return complete Evidence within the transport limit, and detail complete requests full inline Evidence. Select detail summary to retain the batch and return its summary for inspect_analysis_view item/body pages. Per-function limits do not bound the whole batch.",
     enhancedInputSchemas.batch_decompile.extend({
       detail: analysisDetailSchema,
     }),
@@ -89,7 +92,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "get_call_graph",
     providerEffects(evidenceEffects, providerRemoteEffects),
-    "Traverse the provider-observed caller or callee graph from one symbol/address, returning canonical-address nodes with per-node outcomes. Use trace_call_path for a shortest path to a goal, or build_call_path to compose existing function dossiers without provider reads. Indirect calls may be unresolved; this is not a whole-program CFG. detail summary retains the complete graph for native-observation pages and native-context caveats.",
+    "Traverse the provider-observed caller or callee graph from one symbol/address, returning canonical-address nodes with per-node outcomes. Use trace_call_path for a shortest path to a goal, or build_call_path to compose existing function dossiers without provider reads. Indirect calls may be unresolved; this is not a whole-program CFG. detail summary retains the complete graph for native-observation pages and native-context caveats. Omitted detail follows the agent result budget when the retaining session offers inspect_analysis_view: the complete graph is returned inline when it fits, otherwise a retained summary; if the summary is withheld, follow details.reported_limits.agent_budget.next. detail complete requests full inline delivery, and other sessions return complete Evidence within the transport limit.",
     enhancedInputSchemas.get_call_graph.extend({
       detail: analysisDetailSchema,
     }),
@@ -119,7 +122,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
       toolEffects({ mutatesSession: true, idempotent: false }),
       providerRemoteEffects,
     ),
-    "Search procedure/string inventories for the complete literal query, then query xrefs at matched start addresses. Interior-byte references are not searched; empty results or truncated: false never establish no references. Containment refusals preserve an unavailable owner, and reference kinds remain unknown. For typed incoming procedure references use procedure_references, comparing target addresses for exact-entry matches. Select detail summary to retain matches/references/unknowns for inspect_analysis_view kind native-feature-trace; omitted detail is complete within the agent result budget, else the retained summary.",
+    "Search procedure/string inventories for the complete literal query, then query xrefs at matched start addresses. Mach-O code that uses the text through an Objective-C string literal is included and marked via. With Ghidra, code that points into a matched string is included, with via.byte_offset, when the text from that byte on still contains the query. Empty results or truncated: false never establish no references. Containment refusals preserve an unavailable owner, and reference kinds remain unknown. For typed incoming procedure references use procedure_references, comparing target addresses for exact-entry matches. Omitted detail returns complete Evidence inline when it fits the agent result budget. In an MCP session that retains Evidence and offers inspect_analysis_view, a larger result returns a retained summary; if that summary is withheld, follow details.reported_limits.agent_budget.next to page the complete record. Other sessions return complete Evidence within the transport limit. detail complete requests full inline Evidence within that limit. Select detail summary to retain matches/references/unknowns for inspect_analysis_view kind native-feature-trace.",
     enhancedInputSchemas.trace_feature.extend({
       detail: analysisDetailSchema,
     }),
@@ -130,7 +133,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
       toolEffects({ mutatesSession: true, idempotent: false }),
       providerRemoteEffects,
     ),
-    "Resolve start and optional goal symbols or addresses, then trace direct callers or callees. Returns observed edges and a shortest path within the provider-observed graph. search_scope distinguishes the observed-graph result from whether discovery is established; a missing goal is unknown when relationship reads or discovery are incomplete. Unresolved indirect calls remain unknown.",
+    "Resolve start and optional goal symbols or addresses, then trace provider-reported callers or callees. Returns observed edges and a shortest path within the provider-observed graph. search_scope distinguishes the observed-graph result from whether discovery is established; a missing goal is unknown when relationship reads or discovery are incomplete. Unresolved indirect calls remain unknown.",
     enhancedInputSchemas.trace_call_path,
   ),
   enhanced(

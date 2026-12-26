@@ -4,7 +4,6 @@ import {
   countDebianRelationshipItems,
   debArMemberRole,
   debArchiveCompressionFromName,
-  inspectDebPackageInputSchema,
   MAX_DEB_RELATIONSHIP_ALTERNATIVES,
   parseDebianDependency,
   parseDebianRelationshipField,
@@ -105,21 +104,6 @@ it("classifies ar member roles and compression from stored names", () => {
   expect(debArchiveCompressionFromName("data.tar.xz")).toBe("xz");
 });
 
-it("requires an absolute path and rejects extra inspection arguments", () => {
-  expect(
-    inspectDebPackageInputSchema.safeParse({ path: "hello.deb" }).success,
-  ).toBe(false);
-  expect(
-    inspectDebPackageInputSchema.safeParse({
-      path: "/artifacts/hello.deb",
-      extra: true,
-    }).success,
-  ).toBe(false);
-  expect(
-    inspectDebPackageInputSchema.parse({ path: "/artifacts/hello.deb" }).path,
-  ).toBe("/artifacts/hello.deb");
-});
-
 it("reads hyphenated architecture qualifiers", () => {
   expect(parseDebianDependency("libfoo:kfreebsd-amd64")).toMatchObject({
     name: "libfoo",
@@ -200,4 +184,25 @@ it("counts nested architecture and build profile list items under the relationsh
         .join(" ")}]`,
     ),
   ).toBeNull();
+});
+
+it("rejects empty or double-negated architecture restriction tokens", () => {
+  expect(parseDebianDependency("foo [!]")).toBeNull();
+  expect(parseDebianDependency("foo [!amd64 !]")).toBeNull();
+  expect(parseDebianDependency("foo [!!amd64]")).toBeNull();
+  expect(parseDebianRelationshipField("foo [!], bar (>= 1.0)")).toEqual({
+    groups: [
+      [
+        {
+          name: "bar",
+          arch_qualifier: null,
+          operator: ">=",
+          version: "1.0",
+          arch_restriction: null,
+        },
+      ],
+    ],
+    unreadCount: 1,
+    firstUnread: "foo [!]",
+  });
 });

@@ -352,7 +352,10 @@ cliTest("reports unsigned attributes through CLI and MCP", async ({ cli }) => {
   expect(response.isError, JSON.stringify(response)).not.toBe(true);
   for (const value of [result.json, response.structuredContent]) {
     const report = contract.outputSchema.parse(value).normalized_result;
-    expect(report.coverage.status).toBe("partial");
+    expect(report).toMatchObject({
+      format: "pe32-plus",
+      coverage: { status: "partial" },
+    });
     expect(
       report.entries[0]?.pkcs7?.signers[0]?.unsigned_attribute_oids,
     ).toEqual(["1.3.6.1.4.1.311.3.3.1"]);

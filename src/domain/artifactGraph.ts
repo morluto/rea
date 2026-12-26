@@ -5,6 +5,7 @@ import {
   artifactIntegrityClaimSchema,
   artifactSha256PairSchema,
   artifactMd5PairSchema,
+  artifactSha1PairSchema,
   signedAfterPackingExplanationSchema,
 } from "./artifactIntegrity.js";
 import { artifactFormatMetadataSchema } from "./artifactFormatMetadata.js";
@@ -12,7 +13,10 @@ import { z } from "zod";
 import { artifactReaderLimitsSchema } from "./artifactReaderLimits.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { inesInventorySchema } from "./inesContainer.js";
-import { ZIP_APPLICATION_PACKAGE_FORMATS } from "./zipPackageFormat.js";
+import {
+  ZIP_APPLICATION_PACKAGE_FORMATS,
+  ZIP_JVM_ARCHIVE_FORMATS,
+} from "./zipPackageFormat.js";
 import { directoryRootDigestSchema } from "./directoryTreeDigest.js";
 
 export const artifactTraversalOmissionKindSchema = z.enum([
@@ -73,6 +77,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "anvil-region",
   "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
@@ -80,6 +85,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "godot-pck",
   "unityfs",
   "wxapkg",
+  "jimage",
   "tar",
   "ar",
   "dotnet-resources",
@@ -102,6 +108,8 @@ export const ARTIFACT_FORMAT_IDS = [
   "android-super-image",
   "ubi-image",
   "romfs",
+  "ext4",
+  "erofs",
   "iso9660",
   "uefi",
   "javascript-bundle",
@@ -117,6 +125,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "hopper",
   "analysis-database",
   ...ZIP_APPLICATION_PACKAGE_FORMATS,
+  ...ZIP_JVM_ARCHIVE_FORMATS,
   "plist",
   "entitlements",
   "directory",
@@ -132,6 +141,7 @@ export const ARTIFACT_FORMAT_IDS = [
   "bflt",
   "esp-flash-image",
   "fit",
+  "windows-prefetch",
   "swf",
   "mcuboot",
   "qualcomm-mbn",
@@ -144,9 +154,15 @@ export const ARTIFACT_FORMAT_IDS = [
   "auditd-log",
   "kubernetes-audit-log",
   "evtx",
+  "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "delphi-map",
+  "maven-pom",
+  "openapi-json",
+  "jvm-class",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -165,6 +181,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "anvil-region",
   "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
@@ -173,6 +190,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "godot-pck",
   "unityfs",
   "wxapkg",
+  "jimage",
   "tar",
   "ar",
   "dotnet-resources",
@@ -195,6 +213,8 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "android-super-image",
   "ubi-image",
   "romfs",
+  "ext4",
+  "erofs",
   "iso9660",
   "uefi",
   "intel-hex",
@@ -205,6 +225,7 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "amiga-hunk",
   "bflt",
   "fit",
+  "windows-prefetch",
   "swf",
   "mcuboot",
   "qualcomm-mbn",
@@ -223,9 +244,15 @@ const artifactContentFormatSchema = artifactFormatSchema.extract([
   "dos-mz",
   "plist",
   "evtx",
+  "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "delphi-map",
+  "maven-pom",
+  "openapi-json",
+  "jvm-class",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -312,6 +339,7 @@ export const integrityContradictionSchema = z.union([
     signing_explanation: signedAfterPackingExplanationSchema.exactOptional(),
   }),
   integrityContradictionBaseSchema.extend(artifactMd5PairSchema.shape),
+  integrityContradictionBaseSchema.extend(artifactSha1PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactDfuCrc32PairSchema.shape),
   integrityContradictionBaseSchema.extend(artifactCrc32PairSchema.shape),
 ]);

@@ -32,10 +32,5 @@ Omit `--check` to regenerate intentionally, then format the JSON with the
 repository formatter and review the changed bytes and facts. `--check` compares
 JSON values, including the exact encoded file bytes, rather than JSON whitespace.
 
-Current production is correct for this sample. On main `da91bbd4e`, temporarily
-changing `F8_E8M0: 8` to `F8_E8M0: 16` in `ModelTensorTypes.ts` left all **161 tests
-in the four existing model boundary/CLI suites passing**. This new public CLI
-regression rejects the mutated behavior: the valid producer tensor is reported
-as having a mismatched byte length. The mutation was restored byte-for-byte
-before final checks. This qualifies a missing regression guard, not a production
-bug fix, model inference, tensor values, GPU execution or every future dtype.
+The public regression checks the byte length of the producer tensor with
+the `F8_E8M0` type.

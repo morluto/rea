@@ -129,9 +129,7 @@ it("starts analyzer cancellation before waiting for its active provider operatio
   const provider = new CdpBrowserProvider();
   const pending = provider.analyzeBundle(
     analyzeWebBundleInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       include_script_sources: true,
       fetch_source_maps: false,
       observation_ms: 0,

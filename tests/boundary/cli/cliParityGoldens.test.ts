@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect } from "vitest";
 
@@ -265,6 +266,10 @@ const CASES: readonly ParityCase[] = [
     arguments: (w) => entropy(w, "--", "--block-size"),
   },
   {
+    name: "error-separator-before-help",
+    arguments: fixed("inspect-byte-entropy", "--json", "--", "--help"),
+  },
+  {
     name: "error-format-invalid",
     arguments: (w) => entropy(w, "--format", "bogus"),
   },
@@ -366,6 +371,32 @@ const CASES: readonly ParityCase[] = [
   },
 ];
 
+const SAME_OUTPUT: Readonly<Record<string, string>> = {
+  "complete-bash-aliased-option-value": "complete-bash-after-separator",
+  "complete-bash-boolean-before-subcommand": "complete-bash-after-separator",
+  "discovery-help-over-schema": "help-contract-command",
+  "discovery-llms-full-over-llms": "llms-full-command",
+  "discovery-llms-over-help": "llms-command",
+  "discovery-llms-over-version": "llms-command",
+  "discovery-version-over-schema": "version",
+  "help-after-unknown-command": "help-root",
+  "help-completions-bare": "help-completions",
+  "help-mcp-without-subcommand": "help-mcp",
+  "help-root-bare": "help-root",
+  "help-root-short": "help-root",
+  "help-root-with-format": "help-root",
+  "output-json-equals": "output-json",
+  "output-json-switch": "output-json",
+  "terminal-error-invalid-completion-shell": "error-invalid-completion-shell",
+  "terminal-help-command": "help-contract-command",
+  "terminal-help-root-bare": "help-root",
+  "terminal-output-full-output": "output-full-output",
+  "version-after-command": "version",
+};
+const goldenName = ({ name }: ParityCase): string => SAME_OUTPUT[name] ?? name;
+const recordedOutput = (golden: string): string =>
+  golden.slice(golden.indexOf("\n") + 1);
+
 const ROOT_HELP_ROWS: ReadonlySet<string> = new Set([
   "address-to-file-offset",
   "build-reconstruction-obligation-ledger",
@@ -463,7 +494,7 @@ describe("CLI parity goldens", () => {
     await workspace.write("sample.bin", SAMPLE);
     await workspace.write(
       `${UPDATE_CACHE}/incur/updates/${PRODUCT_IDENTITY.packageName}.json`,
-      `${JSON.stringify({ checkedAt: Date.now(), latest: NEWER_VERSION })}\n`,
+      `${JSON.stringify({ registryKey: createHash("sha256").update("http://127.0.0.1:9/").digest("hex"), checkedAt: Date.now(), latest: NEWER_VERSION })}\n`,
     );
   });
   afterAll(async () => {
@@ -474,8 +505,13 @@ describe("CLI parity goldens", () => {
     const files = (await readdir(GOLDEN_DIRECTORY)).filter((file) =>
       file.endsWith(".txt"),
     );
-    const expected = [...CASES, ...TERMINAL_CASES]
-      .map(({ name }) => `${name}.txt`)
+    const cases = [...CASES, ...TERMINAL_CASES];
+    const names = cases.map(({ name }) => name);
+    const owners = names.filter((name) => !Object.hasOwn(SAME_OUTPUT, name));
+    expect(names).toEqual(expect.arrayContaining(Object.keys(SAME_OUTPUT)));
+    expect(owners).toEqual(expect.arrayContaining(Object.values(SAME_OUTPUT)));
+    const expected = [...new Set(cases.map(goldenName))]
+      .map((name) => `${name}.txt`)
       .sort();
     if (RECORD)
       expect(files.filter((file) => !expected.includes(file))).toEqual([]);
@@ -496,7 +532,14 @@ describe("CLI parity goldens", () => {
       ...(testCase.terminal === true ? { terminal: true } : {}),
     });
     const actual = render(testCase, workspace, result);
-    const golden = new URL(`${testCase.name}.txt`, GOLDEN_DIRECTORY);
+    const golden = new URL(`${goldenName(testCase)}.txt`, GOLDEN_DIRECTORY);
+    if (goldenName(testCase) !== testCase.name) {
+      if (!RECORD)
+        expect(recordedOutput(actual)).toBe(
+          recordedOutput(await readFile(golden, "utf8")),
+        );
+      return;
+    }
     if (RECORD) {
       await mkdir(GOLDEN_DIRECTORY, { recursive: true });
       await writeFile(golden, actual, "utf8");

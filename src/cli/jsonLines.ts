@@ -53,10 +53,16 @@ export interface JsonLinesPlan extends Collection {
   readonly filter: string | undefined;
 }
 
-const atPath = (value: unknown, path: readonly string[]): unknown => {
+const atPath = (
+  value: unknown,
+  path: readonly string[],
+  scope: "boundary" | "selection" = "boundary",
+): unknown => {
   for (const key of path) {
-    if (!isRecord(value) || !Object.hasOwn(value, key)) return undefined;
-    value = value[key];
+    if (!isRecord(value) && !(scope === "selection" && Array.isArray(value)))
+      return undefined;
+    if (!Object.hasOwn(value, key)) return undefined;
+    value = Reflect.get(value, key);
   }
   return value;
 };
@@ -223,16 +229,17 @@ const selectCollection = (
   const [collection] = found;
   if (collection === undefined) {
     const [selection] = selections;
+    const path =
+      selections.length === 1 && selection !== undefined
+        ? [...prefix, ...selection]
+        : undefined;
     const observed =
       rejected.length > 0
         ? rejected
         : [
-            selections.length === 1 && selection !== undefined
-              ? observe(
-                  [...prefix, ...selection],
-                  atPath(atPath(source, prefix), selection),
-                )
-              : observe(prefix, atPath(selected, prefix)),
+            path === undefined
+              ? observe(prefix, atPath(selected, prefix))
+              : observe(path, atPath(source, path, "selection")),
           ];
     return refuse(
       "is not a JSON Lines record collection",

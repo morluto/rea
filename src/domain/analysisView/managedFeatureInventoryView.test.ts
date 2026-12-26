@@ -47,16 +47,17 @@ const enumNamed = (
   argument_sites,
 });
 
+const argument = (type: string, value: string) => ({
+  enum: type,
+  defined_here: false,
+  value,
+  member: null,
+  callee: "Loc.Get",
+  parameter: 0,
+  ...site,
+});
+
 it("summarizes kind-named enums first and groups enum arguments by enum", () => {
-  const argument = (type: string, value: string) => ({
-    enum: type,
-    defined_here: false,
-    value,
-    member: null,
-    callee: "Loc.Get",
-    parameter: 0,
-    ...site,
-  });
   const report: ManagedFeatureInventory = {
     artifact: { path: "/artifacts/App.exe", sha256: SHA, bytes: 4096 },
     enums: [
@@ -89,5 +90,51 @@ it("summarizes kind-named enums first and groups enum arguments by enum", () => 
       enum_argument_count: 4,
       guid_literal_count: 1,
     },
+  });
+});
+
+it("counts distinct values for ranked groups and preserves the first tied groups", () => {
+  const argumentsAtTiedSites = Array.from({ length: 35 }, (_, index) =>
+    argument(`External.Kind${String(index)}`, "0"),
+  );
+  const late = argument("App.LateKind", "1");
+  const report: ManagedFeatureInventory = {
+    artifact: { path: "/artifacts/App.exe", sha256: SHA, bytes: 4096 },
+    enums: [],
+    enum_arguments: [
+      ...argumentsAtTiedSites,
+      late,
+      { ...late, value: "2", defined_here: true },
+      { ...late, value: "2" },
+    ],
+    guid_literals: [],
+    coverage: { status: "complete", methods: 1, undecoded_methods: 0 },
+    limitations: [],
+  };
+  const parent = parentFor(report);
+  const result = projectAnalysisView(parent, { kind: "summary" });
+  if (!result.ok) throw result.error;
+  expect(result.value).toMatchObject({
+    summary: {
+      enum_argument_groups: [
+        {
+          enum: "App.LateKind",
+          defined_here: false,
+          sites: 3,
+          distinct_values: 2,
+        },
+        ...argumentsAtTiedSites.slice(0, 31).map((row) => ({
+          enum: row.enum,
+          defined_here: false,
+          sites: 1,
+          distinct_values: 1,
+        })),
+      ],
+      enum_argument_group_count: 36,
+      enum_argument_count: 38,
+    },
+    limitations: expect.arrayContaining([
+      `The summary lists 32 of 36 enum argument groups; inspect parent Evidence ${parent.evidenceId} for the rest.`,
+    ]),
   });
 });

@@ -4,6 +4,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// distinct-adapter: CLI checks process working directory, positional inputs and pair flags. MCP checks import paths, server scope and retained sources.
+
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { expect, onTestFinished } from "vitest";
@@ -147,6 +149,50 @@ cliTest(
     });
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected shared MCP session");
+    const compact = await call("compare_bundles", {
+      left_bundle_path: leftPath,
+      right_bundle_path: changedPath,
+      detail: "summary",
+    });
+    expect(compact.isError, JSON.stringify(compact)).not.toBe(true);
+    const summary = parseEvidence(compact.structuredContent);
+    expect(summary.normalized_result).toMatchObject({
+      kind: "summary",
+      summary: {
+        status: "unknown",
+        counts: { unresolved: 2 },
+        retained_changes: 2,
+      },
+    });
+    const parentId = (
+      summary.normalized_result as { parent_evidence_id: string }
+    ).parent_evidence_id;
+    expect(summary.evidence_links).toContain(parentId);
+    const selected = await call("inspect_analysis_view", {
+      source: { kind: "retained-evidence", evidence_id: parentId },
+      view: { kind: "bundle-comparison", offset: 0, limit: 1 },
+    });
+    expect(selected.isError, JSON.stringify(selected)).not.toBe(true);
+    const comparison = bundleComparisonResultSchema.parse(differentResult.json);
+    expect(
+      parseEvidence(selected.structuredContent).normalized_result,
+    ).toMatchObject({
+      status: comparison.status,
+      parent_evidence_id: parentId,
+      items: comparison.changes.slice(0, 1),
+      coverage: { total: 2, examined: 1, next_offset: 1 },
+    });
+    const complete = await call("inspect_analysis_view", {
+      source: { kind: "retained-evidence", evidence_id: parentId },
+      view: { kind: "evidence-json", offset: 0, limit: 16384 },
+    });
+    expect(complete.isError, JSON.stringify(complete)).not.toBe(true);
+    const full = parseEvidence(complete.structuredContent)
+      .normalized_result as { text: string };
+    expect(parseEvidence(JSON.parse(full.text))).toMatchObject({
+      evidence_id: parentId,
+      normalized_result: comparison,
+    });
     const mcpDisplay = await call("compare_bundles", {
       left_bundle_path: leftPath,
       right_bundle_path: displayPath,
@@ -423,9 +469,13 @@ cliTest(
       environment: { HOME: root, REA_LOG_LEVEL: "silent" },
     });
     expect(relativeCli.exitCode).toBe(0);
-    expect(bundleComparisonResultSchema.parse(relativeCli.json)).toMatchObject({
+    const compared = bundleComparisonResultSchema.parse(relativeCli.json);
+    expect(compared).toMatchObject({
       status: "unchanged",
       changes: [],
     });
+    expect(parseEvidence(absolute.structuredContent).normalized_result).toEqual(
+      compared,
+    );
   },
 );

@@ -1,4 +1,4 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
@@ -31,12 +31,38 @@ import {
   THIRD_BOOK,
 } from "../../fixtures/environmentStateWrites.js";
 import { advertisedToolPresentation } from "../../../src/contracts/mcpSchemaPresentation.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
 import {
   canonicalInputSchema,
   canonicalOutputSchema,
+  lazyCanonicalToolDefinition,
 } from "../../fixtures/canonicalOutputSchema.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+
+it("rejects unknown tool names at discovery and reuses each requested definition", () => {
+  expect(() =>
+    lazyCanonicalToolDefinition({ name: "unknown_fixture_tool" }),
+  ).toThrow("No tool contract named unknown_fixture_tool");
+  for (const name of ["binary_session", "discover_tools"]) {
+    let reads = 0;
+    const read = lazyCanonicalToolDefinition({
+      name,
+      get description() {
+        reads += 1;
+        return "advertised";
+      },
+    });
+    expect(reads).toBe(0);
+    const definition = read();
+    expect(definition).toEqual({
+      name,
+      description: "advertised",
+      outputSchema: canonicalOutputSchema(name),
+    });
+    expect(read()).toBe(definition);
+    expect(reads).toBe(1);
+  }
+});
 
 interface ToolSchemas {
   readonly name: string;
@@ -84,15 +110,11 @@ function expectStrictInputSchemaParity(
 }
 
 async function listAdvertisedTools(server: McpServer) {
-  const client = new Client(
-    { name: "schema-validation", version: "0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "schema-validation",
+    version: "0",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     return (await client.listTools()).tools;
   } finally {
     await Promise.allSettled([client.close(), server.close()]);

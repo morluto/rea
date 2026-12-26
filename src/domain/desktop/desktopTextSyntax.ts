@@ -73,7 +73,11 @@ export function* strictLfRows(
   }
 }
 
-export const textViewLines = (view: unknown): readonly string[] =>
-  isRecord(view) && Array.isArray(view.lines)
-    ? view.lines.filter((line): line is string => typeof line === "string")
-    : [];
+export const textViewLines = (view: unknown): readonly string[] => {
+  if (!isRecord(view) || !Array.isArray(view.lines)) return [];
+  const lines = view.lines;
+  for (let index = 0; index < lines.length; index++)
+    if (typeof lines[index] !== "string")
+      return lines.filter((line): line is string => typeof line === "string");
+  return lines;
+};

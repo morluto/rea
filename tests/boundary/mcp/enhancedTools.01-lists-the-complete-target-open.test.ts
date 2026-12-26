@@ -1,4 +1,8 @@
-import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import {
+  callStructured,
+  connectFixtureClient,
+} from "../../support/mcp/mcpFixture.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { PROCEDURES, inventory, jsonResult } from "./enhancedToolsHarness.js";
@@ -325,6 +329,7 @@ describe("enhanced MCP tools", () => {
       total: 2,
       succeeded: 2,
       failed: 0,
+      remaining: 0,
     });
     const expectedUnreportedCalleeCoverage = () => ({
       status: "unknown",
@@ -452,6 +457,37 @@ describe("enhanced MCP tools", () => {
     expect(JSON.stringify(results[14])).not.toContain("pseudo:");
   });
 });
+
+it.each([
+  ["trace_feature", { query: "hello" }, { case_sensitive: false }],
+  ["get_call_graph", { address: "0x1" }, { direction: "forward" }],
+  [
+    "trace_call_path",
+    { start: "0x1", goal: "0x2", max_depth: 2 },
+    { direction: "forward" },
+  ],
+  ["get_objc_classes", {}, { pattern: "" }],
+] as const)(
+  "distinguishes omitted and explicit defaults in %s Evidence",
+  async (name, selected, defaults) => {
+    const client = await connect();
+    const delivery =
+      name === "trace_feature" || name === "get_call_graph"
+        ? { detail: "complete" }
+        : {};
+    const read = async (parameters: Record<string, unknown>) =>
+      parseEvidence(
+        await callStructured(client, name, { ...parameters, ...delivery }),
+      );
+    const explicit = { ...selected, ...defaults };
+    const omitted = await read(selected);
+    const specified = await read(explicit);
+    expect(omitted.parameters).toEqual(selected);
+    expect(specified.parameters).toEqual(explicit);
+    expect(omitted.normalized_result).toEqual(specified.normalized_result);
+    expect(omitted.evidence_id).not.toBe(specified.evidence_id);
+  },
+);
 
 it("retains unlocated provider symbols through the advertised native dispatch MCP contract", async () => {
   const ordinary = fixturePort();

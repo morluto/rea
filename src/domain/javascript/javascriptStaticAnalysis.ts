@@ -11,6 +11,7 @@ import {
   type JavaScriptSemanticPrecisionInput,
 } from "./javascriptSemanticPrecision.js";
 import { createXhrOpenRequestQuery } from "./javascriptNetworkRequests.js";
+import { createWorkletModuleLoadQuery } from "./javascriptWorkletModuleLoads.js";
 import { uniqueSortedBy } from "../canonicalOrdering.js";
 import * as t from "@babel/types";
 import { JavaScriptRouteScan } from "./javascriptRouteScan.js";
@@ -99,11 +100,19 @@ import {
   type JavaScriptStaticCoverage,
 } from "./javascriptStaticCoverage.js";
 
-export const memberMutationRefusedJavaScriptStaticAnalysis = (
+export function* memberMutationRefusedJavaScriptStaticAnalysisSteps(
   source: string,
   file: ParsedJavaScriptSource,
   refusal: AnalysisResourceConstraintError,
-): JavaScriptStaticAnalysis => {
+  lexicalIndex?: JavaScriptReceiverIndex,
+): Generator<void, JavaScriptStaticAnalysis> {
+  const routes =
+    lexicalIndex === undefined
+      ? undefined
+      : yield* JavaScriptRouteScan.collectExpoContextFactsSteps(
+          file.program,
+          lexicalIndex,
+        );
   const parserErrors = recoveredJavaScriptSyntaxErrorCount(file.errors);
   const wrapperRedeclarations = commonJsWrapperRedeclarationCount(file.errors);
   const loaderCondition = javaScriptSourceLoaderCondition(file.program);
@@ -141,6 +150,7 @@ export const memberMutationRefusedJavaScriptStaticAnalysis = (
     analysis_coverage: coverage,
     parse_error_count: parserErrors,
     source_map_urls: accumulator.sourceMaps,
+    ...(routes === undefined ? {} : { routes }),
     vendors: detectVendors(source),
     ...(loaderCondition === undefined ? {} : { loaderCondition }),
     limitations: [
@@ -154,7 +164,7 @@ export const memberMutationRefusedJavaScriptStaticAnalysis = (
       "JavaScript syntax was parsed as data and was never evaluated.",
     ],
   };
-};
+}
 
 export function* analyzeParsedJavaScriptStaticSourceSteps(
   source: string,
@@ -183,6 +193,7 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
   const nodeBuiltinExport = createNodeBuiltinExportQuery(index);
   const findings: JavaScriptFindingContext = {
     xhrOpenRequest: createXhrOpenRequestQuery(index),
+    workletModuleLoad: createWorkletModuleLoadQuery(index),
     pathIntrinsics: createStaticPathIntrinsicQuery(index, nodeBuiltinExport),
     nodeBuiltinExport,
     browserWindowReceiver: (node, site, suffix) =>

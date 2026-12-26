@@ -1,6 +1,7 @@
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
 import {
   assertArtifactReadActive,
+  readAdmittedRange,
   yieldArtifactRead,
 } from "../../resources/index.js";
 import {
@@ -29,9 +30,11 @@ import {
   readElfSymbolFieldsAt,
 } from "../../domain/elfSymbol.js";
 import {
+  elfHashEntryLayout,
   readElfGnuHashSymbolCountSteps,
   readElfHashSymbolCount,
   type ElfHashCountFailure,
+  type ElfHashEntryLayout,
   type ElfHashWordReader,
 } from "../../domain/elfHashSymbolCount.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -87,7 +90,7 @@ import {
   type NativeSection,
 } from "../../domain/native/nativeSectionDirectory.js";
 import {
-  readByteSourceSlice,
+  byteSourcePrefixRange,
   type ByteSource,
 } from "../../domain/byteSource.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
@@ -263,7 +266,10 @@ export const readElfHardeningFromHandle = async (
   while (!next.done) {
     assertArtifactReadActive(signal);
     const { offset, length } = next.value;
-    next = steps.next(await readByteSourceSlice(source, offset, length));
+    const bytes =
+      byteSourcePrefixRange(source, offset, length) ??
+      (await readAdmittedRange("ELF hardening", source, offset, length));
+    next = steps.next(bytes);
   }
   return next.value;
 };
@@ -330,6 +336,7 @@ function* elfHardeningSteps(
       little,
       mapVa,
       bits,
+      machine,
       maxTableEntries,
       signal,
     );
@@ -610,7 +617,8 @@ const isStackProtectorSymbol = (name: string): boolean =>
 const isFortifySymbol = (name: string): boolean =>
   name === "__fortify_fail" ||
   name === "__chk_fail" ||
-  (name.startsWith("__") && name.endsWith("_chk"));
+  (name.startsWith("__") &&
+    (name.endsWith("_chk") || name.endsWith("_chkieee128")));
 
 function* readSymbols(
   fileSize: number,
@@ -619,6 +627,7 @@ function* readSymbols(
   little: boolean,
   mapVa: MapVa,
   bits: 32 | 64,
+  machine: number,
   maxTableEntries: number,
   signal?: AbortSignal,
 ): Generator<HardeningStep, SymbolScan, HardeningStepResult> {
@@ -650,6 +659,7 @@ function* readSymbols(
       dynamic,
       bits,
       little,
+      machine,
       mapVa,
       maxTableEntries,
       signal,
@@ -836,18 +846,23 @@ const admitHashCount = (
 function* readHashCount(
   fileSize: number,
   va: bigint,
-  little: boolean,
+  entry: ElfHashEntryLayout,
   mapVa: MapVa,
   maxTableEntries: number,
 ): Generator<HardeningStep, number | null, HardeningStepResult> {
   const mapping = mapVa(va, 4n);
+  const headerBytes = 2 * entry.bytes;
   const headerLen = Math.min(
-    8,
+    headerBytes,
     Math.max(0, fileSize - mapping.offset),
-    Number(mapping.available < 8n ? mapping.available : 8n),
+    Number(
+      mapping.available < BigInt(headerBytes)
+        ? mapping.available
+        : BigInt(headerBytes),
+    ),
   );
   const headerBuf = yield* readSlice(mapping.offset, headerLen);
-  const headerReader = new BinaryReader(headerBuf, little, "elf");
+  const headerReader = new BinaryReader(headerBuf, entry.little, "elf");
   const readWord: ElfHashWordReader = (relative) => {
     const end = BigInt(relative + 4);
     if (end > mapping.backed) return err("is not file-backed in its PT_LOAD");
@@ -858,7 +873,7 @@ function* readHashCount(
     return ok(0);
   };
   return admitHashCount(
-    readElfHashSymbolCount(readWord, maxTableEntries),
+    readElfHashSymbolCount(readWord, maxTableEntries, entry),
     maxTableEntries,
   );
 }
@@ -937,6 +952,7 @@ function* symbolCount(
   dynamic: DynamicTable,
   bits: 32 | 64,
   little: boolean,
+  machine: number,
   mapVa: MapVa,
   maxTableEntries: number,
   signal?: AbortSignal,
@@ -949,7 +965,7 @@ function* symbolCount(
       : yield* readHashCount(
           fileSize,
           hash.value,
-          little,
+          elfHashEntryLayout({ machine, bits, little }),
           mapVa,
           maxTableEntries,
         );

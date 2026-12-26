@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import type { z } from "zod";
 import type { functionBodySchema } from "../native/functionBody.js";
 import type { nativeByteReadSchema } from "./nativeByteRead.js";
-import { addressCoordinate } from "./addressCoordinate.js";
+import {
+  addressCoordinate,
+  type NativeAddressCoordinate,
+} from "./addressCoordinate.js";
 import { invariantViolation } from "../internalInvariant.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
 
@@ -82,6 +85,7 @@ export class FunctionByteCoverage {
   #prepared = false;
   constructor(readonly checkpoint: NativeMatchingCheckpoint) {}
   async add(
+    coordinate: NativeAddressCoordinate,
     read: z.output<typeof nativeByteReadSchema>,
     evidenceId: string,
   ): Promise<void> {
@@ -90,7 +94,6 @@ export class FunctionByteCoverage {
         "Cannot append byte observations after fingerprinting",
       );
     if (read.returned_bytes === 0) return;
-    const coordinate = addressCoordinate(read.address)!;
     let group = this.#pieces.get(coordinate.space);
     if (group === undefined) this.#pieces.set(coordinate.space, (group = []));
     await this.checkpoint(192 + read.bytes_hex.length * 2);

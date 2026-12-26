@@ -46,12 +46,16 @@ import { artifactInspectionResultSchema } from "../../../src/domain/artifactInsp
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { z } from "zod";
 import { ghidraFunctionDossier } from "../../../src/domain/ghidraValues.fixture.js";
-import { evidenceBundleSummarySchema } from "../../../src/domain/evidenceRecordSummary.js";
+import {
+  evidenceBundleSummarySchema,
+  evidenceLinkInspectionSchema,
+} from "../../../src/domain/evidenceRecordSummary.js";
 import {
   createEvidenceBundle,
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
+// distinct-adapter: CLI checks source agreement before treating HAR responses as empty, saved scalar pseudocode without engine, batch/body pages from a saved bundle, portable parent authentication, native relationship coverage, typed module references and query-name projection. MCP boundary checks retained layout symbol bytes across ordinary and oversized pages, model artifact metadata rows across byte-bounded pages and IL2CPP native type references with stable row identity.
 
 const inspectViewFile = async (
   cli: TestCli,
@@ -785,6 +789,13 @@ cliTest(
 cliTest(
   "discovers native records from a complete portable bundle using the shared workflow",
   async ({ cli }) => {
+    const help = await cli.run({
+      arguments: ["inspect-evidence-bundle", "--help"],
+    });
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout.replace(/\s+/gu, " ")).toContain(
+      "procedure_address matches only analyze_function and annotate_native_function. Copy native_dossier.procedure_address exactly.",
+    );
     const root = await createTestTempDirectory("rea-evidence-discovery-cli-");
     const parent = createEvidence(
       { path: "/fixtures/native.exe", format: "pe", sha256: "a".repeat(64) },
@@ -810,7 +821,7 @@ cliTest(
       ],
     });
     expect(result.exitCode).toBe(0);
-    const expected = inspectEvidenceBundle(bundle, options);
+    const expected = await inspectEvidenceBundle(bundle, options);
     if (!expected.ok) throw expected.error;
     expect(result.json).toEqual(expected.value);
     const summary = evidenceBundleSummarySchema.parse(result.json);
@@ -893,7 +904,7 @@ cliTest(
       ],
     });
     expect(result.exitCode).toBe(0);
-    const expected = inspectEvidenceBundle(bundle, options);
+    const expected = await inspectEvidenceBundle(bundle, options);
     if (!expected.ok) throw expected.error;
     expect(result.json).toEqual(expected.value);
     expect(result.json).toMatchObject({
@@ -965,11 +976,20 @@ cliTest(
         status: "retained",
       }))
       .sort((left, right) => (left.evidence_id < right.evidence_id ? -1 : 1));
-    expect(await query(targetFilter)).toMatchObject({
+    const direct = evidenceLinkInspectionSchema.parse(
+      await query(targetFilter),
+    );
+    expect(direct).toMatchObject({
       ...targetFilter,
       link_status: "all",
       links: { total: 2, retained: 2, missing: 0 },
       rows,
+    });
+    expect(await query({ ...targetFilter, compact: true })).toStrictEqual({
+      ...direct,
+      kind: "evidence-link-inspection-compact",
+      groups: [{ ...targetFilter, status: "retained" }],
+      rows: rows.map(({ evidence_id }) => ({ evidence_id, group: 0 })),
     });
     expect(await query({ ...targetFilter, limit: 1 })).toMatchObject({
       matching_links: 2,

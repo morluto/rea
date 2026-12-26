@@ -1,5 +1,6 @@
 import { crc32 } from "node:zlib";
-import { hasEvtxHeader } from "./evtxArchiveFormat.js";
+import { EVTX_FILE_HEADER_BYTES, hasEvtxHeader } from "./evtxArchiveFormat.js";
+import { readEvtxEventXml } from "./eventXml.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { ok, type Result } from "../result.js";
@@ -15,8 +16,7 @@ const CHUNK_MAGIC = "ElfChnk\u0000";
 
 const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
 const RECORD_ENDPOINTS = ["first", "last"] as const;
-const FILE_HEADER_BYTES = 128;
-const NO_HEADER_CHECKSUM = 0x4;
+const NO_CHECKSUM = 0x4;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
 const RECORD_MIN_BYTES = RECORD_HEADER_BYTES + 4;
@@ -33,29 +33,24 @@ interface DecodeState {
   readonly maxRecords: number;
   records: number;
   maxRecordId: bigint | null;
+  withoutXml: number;
+  nodeLimitRefused: number;
   diagnosticsSuppressed: boolean;
 }
 
 const digest = (prefix: string, ...parts: (string | number)[]) =>
   `${prefix}_${sha256Hex(parts.join("\u0000"))}`;
 
-const readers = new WeakMap<Buffer, BinaryReader>();
+const reader = (bytes: Buffer): BinaryReader =>
+  new BinaryReader(bytes, true, "evtx");
 
-const reader = (bytes: Buffer): BinaryReader => {
-  const cached = readers.get(bytes);
-  if (cached !== undefined) return cached;
-  const created = new BinaryReader(bytes, true, "evtx");
-  readers.set(bytes, created);
-  return created;
-};
+const timestampMilliseconds = (ticks: bigint): number | null =>
+  ticks === 0n ? null : Number(ticks / 10_000n) - WINDOWS_EPOCH_OFFSET_MS;
 
-const readRecordId = (reading: BinaryReader, offset: number): string =>
-  reading.word(offset, 64).toString();
-
-const timestamp = (bytes: Buffer, offset: number) => {
-  const ticks = reader(bytes).word(offset, 64);
-  if (ticks === 0n) return { milliseconds: null, iso: null };
-  const milliseconds = Number(ticks / 10_000n) - WINDOWS_EPOCH_OFFSET_MS;
+const timestamp = (reading: BinaryReader, offset: number) => {
+  const ticks = reading.word(offset, 64);
+  const milliseconds = timestampMilliseconds(ticks);
+  if (milliseconds === null) return { milliseconds, iso: null };
   const fraction = (ticks % 10_000_000n).toString().padStart(7, "0");
   return {
     milliseconds,
@@ -69,7 +64,6 @@ const chunkHeaderChecksum = (
   chunk: Buffer,
   reading: BinaryReader,
 ): EvtxArchive["chunks"][number]["checksum"] => {
-  if ((reading.u32(0x78) & NO_HEADER_CHECKSUM) !== 0) return "not-checked";
   const prefixCrc = crc32(chunk.subarray(0, 0x78));
   const checksum = crc32(chunk.subarray(0x80, CHUNK_HEADER_BYTES), prefixCrc);
   return checksum === reading.u32(0x7c) ? "matched" : "mismatched";
@@ -96,9 +90,8 @@ const readChunk = (
   state: DecodeState,
 ): EvtxArchive["chunks"][number] => {
   let cursor = CHUNK_HEADER_BYTES;
-  let first: string | null = null;
-  let last: string | null = null;
-  let firstTs: number | null = null;
+  let firstRecordId: bigint | null = null;
+  let lastRecordId: bigint | null = null;
   let events = 0;
   let truncation: string | null = null;
   const startOrdinal = state.records;
@@ -116,6 +109,14 @@ const readChunk = (
       `Invalid free-space offset ${freeSpaceOffset}; the record region is unknown.`,
     );
   const recordLimit = validOffset ? freeSpaceOffset : CHUNK_HEADER_BYTES;
+  const checksumsEnabled = (reading.u32(0x78) & NO_CHECKSUM) === 0;
+  let recordDataChecksum: EvtxArchive["chunks"][number]["checksum"] =
+    "not-checked";
+  if (checksumsEnabled && validOffset) {
+    const computed = crc32(chunk.subarray(CHUNK_HEADER_BYTES, recordLimit));
+    recordDataChecksum =
+      computed === reading.u32(0x34) ? "matched" : "mismatched";
+  }
   const lastRecordOffset = reading.u32(0x2c);
   const empty =
     lastRecordOffset === 0 &&
@@ -153,15 +154,25 @@ const readChunk = (
       break;
     }
     const recordOrdinal = startOrdinal + events;
-    const recordIdValue = reading.word(cursor + 8, 64);
-    const recordId = recordIdValue.toString();
-    if (state.maxRecordId === null || recordIdValue > state.maxRecordId)
-      state.maxRecordId = recordIdValue;
+    const recordId = reading.word(cursor + 8, 64);
+    if (state.maxRecordId === null || recordId > state.maxRecordId)
+      state.maxRecordId = recordId;
     if (
       recordOrdinal >= state.offset &&
       state.events.length < state.maxRecords
     ) {
-      const written = timestamp(chunk, cursor + 16);
+      const written = timestamp(reading, cursor + 16);
+      const xmlStart = cursor + RECORD_HEADER_BYTES;
+      const xmlEnd = cursor + size - 4;
+      const xml =
+        xmlEnd <= xmlStart
+          ? { ok: false as const, problem: "empty" as const }
+          : readEvtxEventXml(chunk.subarray(xmlStart, xmlEnd));
+      if (!xml.ok) state.withoutXml += 1;
+      const fields = xml.ok ? xml.value : EMPTY_XML;
+      const problem = xml.ok ? null : xml.problem;
+      if (problem !== null && typeof problem === "object")
+        state.nodeLimitRefused += 1;
       state.events.push({
         event_id: digest(
           "evtx_event",
@@ -172,17 +183,41 @@ const readChunk = (
         ordinal: recordOrdinal,
         chunk_number: chunkNumber,
         chunk_offset: cursor,
-        event_record_id: recordId,
+        event_record_id: recordId.toString(),
         header_timestamp_ms: written.milliseconds,
         header_timestamp: written.iso,
         record_bytes: size,
+        channel: fields.channel,
+        provider_name: fields.provider_name,
+        provider_guid: fields.provider_guid,
+        xml_event_id: fields.event_id,
+        version: fields.version,
+        level: fields.level,
+        task: fields.task,
+        opcode: fields.opcode,
+        keywords: fields.keywords,
+        event_timestamp: fields.timestamp,
+        computer: fields.computer,
+        xml_record_id: fields.record_id,
+        activity_id: fields.activity_id,
+        related_activity_id: fields.related_activity_id,
+        process_id: fields.process_id,
+        thread_id: fields.thread_id,
+        user_id: fields.user_id,
+        user_data_element: fields.user_data_element,
+        data: [...fields.data],
+        xml_problem:
+          problem !== null && typeof problem === "object"
+            ? problem.kind
+            : problem,
+        xml_node_limit:
+          problem !== null && typeof problem === "object"
+            ? { maximum: problem.maximum, required: problem.required }
+            : null,
       });
     }
-    if (events === 0) {
-      first = recordId;
-      firstTs = timestamp(chunk, cursor + 16).milliseconds;
-    }
-    last = recordId;
+    if (events === 0) firstRecordId = recordId;
+    lastRecordId = recordId;
     lastCursor = cursor;
     events += 1;
     cursor += size;
@@ -210,12 +245,12 @@ const readChunk = (
     );
   state.records += events;
   const stated = {
-    first: readRecordId(reading, 0x18),
-    last: readRecordId(reading, 0x20),
+    first: reading.word(0x18, 64),
+    last: reading.word(0x20, 64),
   };
   const observed = {
-    first,
-    last: truncation === null && !unexamined ? last : null,
+    first: firstRecordId,
+    last: truncation === null && !unexamined ? lastRecordId : null,
   };
   for (const endpoint of RECORD_ENDPOINTS) {
     const seen = observed[endpoint];
@@ -227,7 +262,7 @@ const readChunk = (
         `${endpoint}-record-id-mismatch`,
         `Chunk at position ${chunkNumber} states its ${endpoint} record identifier is ${stated[endpoint]}, but the ${endpoint} record reads ${seen}.`,
       );
-    else if (validOffset && empty && stated[endpoint] !== "0")
+    else if (validOffset && empty && stated[endpoint] !== 0n)
       diagnose(
         state,
         chunkNumber,
@@ -236,37 +271,75 @@ const readChunk = (
         `Chunk at position ${chunkNumber} states its ${endpoint} record identifier is ${stated[endpoint]}, but the chunk contains no records.`,
       );
   }
-  const lastTs =
-    truncation === null && !unexamined && events > 0
-      ? timestamp(chunk, lastCursor + 16).milliseconds
-      : null;
   return {
     chunk_number: chunkNumber,
     ordinal,
     bytes: chunk.length,
-    first_event_record_id: first,
-    last_event_record_id: truncation === null && !unexamined ? last : null,
-    first_timestamp_ms: firstTs,
-    last_timestamp_ms: lastTs,
+    first_event_record_id: observed.first?.toString() ?? null,
+    last_event_record_id: observed.last?.toString() ?? null,
+    first_timestamp_ms:
+      observed.first === null
+        ? null
+        : timestampMilliseconds(reading.word(CHUNK_HEADER_BYTES + 16, 64)),
+    last_timestamp_ms:
+      observed.last === null
+        ? null
+        : timestampMilliseconds(reading.word(lastCursor + 16, 64)),
     events,
-    checksum: chunkHeaderChecksum(chunk, reading),
+    checksum: checksumsEnabled
+      ? chunkHeaderChecksum(chunk, reading)
+      : "not-checked",
+    record_data_checksum: recordDataChecksum,
   };
 };
 
-const coverage = (complete: boolean): EvtxArchive["source_coverage"] => ({
+const EMPTY_XML = {
+  channel: null,
+  provider_name: null,
+  provider_guid: null,
+  event_id: null,
+  version: null,
+  level: null,
+  task: null,
+  opcode: null,
+  keywords: null,
+  timestamp: null,
+  computer: null,
+  record_id: null,
+  activity_id: null,
+  related_activity_id: null,
+  process_id: null,
+  thread_id: null,
+  user_id: null,
+  user_data_element: null,
+  data: [],
+} as const;
+
+const coverage = (
+  complete: boolean,
+  withoutXml: number,
+  nodeLimitRefused: number,
+  hasPayloadValues: boolean,
+): EvtxArchive["source_coverage"] => ({
   scope: "record-headers",
   status: complete ? "complete-within-scope" : "partial",
-  event_xml: "not-decoded",
-  typed_payload_values: "not-decoded",
+  event_xml: withoutXml === 0 ? "decoded" : "partial",
+  typed_payload_values: hasPayloadValues ? "decoded" : "not-decoded",
   templates: "not-resolved",
   record_checksums: "not-verified",
   network: "not-contacted",
+  xml_projection_limit:
+    nodeLimitRefused === 0
+      ? "not-reached"
+      : nodeLimitRefused === withoutXml
+        ? "refused-every-undecoded-record"
+        : "refused-some-records",
 });
 
 const LIMITATIONS = [
-  "Record headers and chunk structure are inventoried; embedded event XML is not decoded in this step.",
-  "Channel, provider, event ID, level and EventData values live in the XML and are therefore absent here.",
-  "File and chunk header checksums are evaluated when enabled; per-record integrity and template resolution are not verified.",
+  "Record headers and embedded event XML are read; event templates are not resolved.",
+  "UserData contents and binary event payloads are not decoded.",
+  "File header, chunk header, and chunk record-data checksums are evaluated when enabled and the covered bytes are available. Integrity is not verified for individual records.",
 ];
 
 const recordPage = (state: DecodeState): EvtxArchive["page"] => {
@@ -299,6 +372,8 @@ export const parseEvtxArchive = (
     maxRecords: options.maxRecords,
     records: 0,
     maxRecordId: null,
+    withoutXml: 0,
+    nodeLimitRefused: 0,
     diagnosticsSuppressed: false,
   };
   let limitations: readonly string[] = LIMITATIONS;
@@ -326,12 +401,20 @@ export const parseEvtxArchive = (
       summary: {
         chunks: chunks.length,
         events: state.records,
+        events_without_xml: state.withoutXml,
         diagnostics: state.diagnostics.length,
       },
-      source_coverage: coverage(complete),
+      source_coverage: coverage(
+        complete,
+        state.withoutXml,
+        state.nodeLimitRefused,
+        state.events.some((event) =>
+          event.data?.some((entry) => entry.value !== null),
+        ),
+      ),
       limitations: [...limitations],
     });
-  if (!hasEvtxHeader(bytes)) {
+  if (!hasEvtxHeader(bytes, artifact.bytes)) {
     diagnose(
       state,
       null,
@@ -341,12 +424,12 @@ export const parseEvtxArchive = (
     );
     return finish();
   }
-  if (bytes.length < FILE_HEADER_BYTES) {
+  if (bytes.length < EVTX_FILE_HEADER_BYTES) {
     diagnose(
       state,
       null,
       null,
-      "invalid-header",
+      "truncated-header",
       "The EVTX file header is truncated before its 128-byte extent.",
     );
     return finish();
@@ -354,7 +437,7 @@ export const parseEvtxArchive = (
   const header = reader(bytes);
   const headerBlockBytes = header.u16(0x28);
   const declaredChunkCount = header.u32(0x2a);
-  if (headerBlockBytes < FILE_HEADER_BYTES)
+  if (headerBlockBytes < EVTX_FILE_HEADER_BYTES)
     diagnose(
       state,
       null,
@@ -364,7 +447,7 @@ export const parseEvtxArchive = (
     );
   const flags = header.u32(0x78);
   if (
-    (flags & NO_HEADER_CHECKSUM) === 0 &&
+    (flags & NO_CHECKSUM) === 0 &&
     crc32(bytes.subarray(0, 0x78)) !== header.u32(0x7c)
   )
     diagnose(
@@ -388,7 +471,7 @@ export const parseEvtxArchive = (
       "The file header marks the log full; if it wrapped, earlier records may have been overwritten and file order may not be oldest first.",
     ];
   const chunkCount =
-    headerBlockBytes < FILE_HEADER_BYTES
+    headerBlockBytes < EVTX_FILE_HEADER_BYTES
       ? 0
       : Math.max(
           0,
@@ -420,7 +503,7 @@ export const parseEvtxArchive = (
       "chunk-number-mismatch",
       `The file header states first and last chunk numbers ${firstChunkNumber} and ${lastChunkNumber}, which do not span the declared ${declaredChunkCount} chunk(s).`,
     );
-  if (headerBlockBytes < FILE_HEADER_BYTES) return finish();
+  if (headerBlockBytes < EVTX_FILE_HEADER_BYTES) return finish();
   const headerDiagnostics = state.diagnostics.length;
   if (declaredChunkCount !== usedSlotCount)
     diagnose(
@@ -468,6 +551,14 @@ export const parseEvtxArchive = (
         null,
         "chunk-checksum-mismatch",
         `Chunk at position ${index} stores a header checksum that does not match its bytes.`,
+      );
+    if (inventory.record_data_checksum === "mismatched")
+      diagnose(
+        state,
+        index,
+        null,
+        "record-data-checksum-mismatch",
+        `Chunk at position ${index} stores an event-record data checksum that does not match its declared record region.`,
       );
     chunks.push(inventory);
   }

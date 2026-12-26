@@ -336,8 +336,6 @@ const cases = [
   },
 ] as const;
 
-// Both adapters use the same loader analysis. Exercise every syntax case
-// through stdio MCP and repeat each result shape through the CLI.
 cliTest.for([
   ...cases
     .filter((test) => "cliParity" in test)

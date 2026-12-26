@@ -1,3 +1,9 @@
+import {
+  isAborted,
+  AnalysisCancelledError,
+  cancelledBy,
+  carriedReason,
+} from "../domain/analysisErrorCore.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -20,11 +26,6 @@ import {
   type EvidenceFileErrorOptions,
   type HardlinkPublicationRecovery,
 } from "../domain/evidenceErrors.js";
-import {
-  AnalysisCancelledError,
-  cancelledBy,
-  carriedReason,
-} from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
@@ -90,17 +91,25 @@ export function writeTextParts(
   recovery?: EvidencePublicationRecovery,
 ): Promise<TextWriteResult> {
   return resources
-    .run(() =>
-      writeTextPartsOwned(
-        parts,
-        path,
-        overwrite,
-        resources,
-        cancellation,
-        recovery,
-      ),
+    .run(
+      () =>
+        writeTextPartsOwned(
+          parts,
+          path,
+          overwrite,
+          resources,
+          cancellation,
+          recovery,
+        ),
+      cancellation?.signal,
     )
     .catch((cause: unknown) => {
+      if (
+        isAborted(cancellation?.signal) &&
+        cause instanceof ArtifactReaderFailure &&
+        cause.reason === "cancelled"
+      )
+        return err(cancelledBy(cancellation.operation, cancellation.signal));
       const cleanup =
         cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined
           ? cause.cleanup
@@ -218,7 +227,7 @@ const writeTextPartsOwned = async (
       );
     }
     if (
-      cancellation?.signal.aborted === true &&
+      isAborted(cancellation?.signal) &&
       cause instanceof AnalysisCancelledError &&
       cause.operation === cancellation.operation
     )
@@ -576,8 +585,9 @@ const writeStagedParts = async (
       if (part.done) exhausted = true;
       assertWriteActive(cancellation);
       if (part.done) return bytes;
-      await file.writeFile(part.value, { encoding: "utf8" });
-      bytes += Buffer.byteLength(part.value, "utf8");
+      const encoded = Buffer.from(part.value, "utf8");
+      await file.writeFile(encoded);
+      bytes += encoded.byteLength;
     }
   } finally {
     if (!exhausted) iterator.return?.();
@@ -585,6 +595,6 @@ const writeStagedParts = async (
 };
 
 const assertWriteActive = (cancellation?: TextWriteCancellation): void => {
-  if (cancellation?.signal.aborted === true)
+  if (isAborted(cancellation?.signal))
     throw cancelledBy(cancellation.operation, cancellation.signal);
 };

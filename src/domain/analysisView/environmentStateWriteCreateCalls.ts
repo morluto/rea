@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   isObject,
@@ -390,36 +391,31 @@ const mergedField = (
       );
     return rule === undefined ? undefined : { rule };
   }
-  if (
-    before?.rule === "reference" &&
-    after === undefined &&
-    emptyReference(later.body[before.member], later.entity[field])
-  )
-    return { rule: before };
-  if (
-    before === undefined &&
-    after?.rule === "reference" &&
-    emptyReference(calls.pinned.get(after.member), exemplar[field])
-  )
-    return { rule: after };
-  if (before !== undefined)
-    return before.rule === "echo" && !Object.hasOwn(later.body, field)
-      ? {
-          rule: before,
-          default: { member: field, value: later.entity[field]! },
-        }
-      : undefined;
-  if (before === undefined && after !== undefined) {
+  if (before !== undefined) {
+    if (before.rule === "reference")
+      return emptyReference(later.body[before.member], later.entity[field])
+        ? { rule: before }
+        : undefined;
+    if (before.rule !== "echo" || Object.hasOwn(later.body, field))
+      return undefined;
+    return {
+      rule: before,
+      default: { member: field, value: later.entity[field]! },
+    };
+  }
+  if (after !== undefined) {
+    if (after.rule === "reference")
+      return emptyReference(calls.pinned.get(after.member), exemplar[field])
+        ? { rule: after }
+        : undefined;
     const rule = spellsExemplar(field, after, calls);
     if (rule !== undefined) return { rule };
+    if (after.rule !== "echo" || calls.required.has(field)) return undefined;
+    return {
+      rule: after,
+      default: { member: field, value: ownMember(exemplar, field)! },
+    };
   }
-  if (after !== undefined)
-    return after.rule === "echo" && !calls.required.has(field)
-      ? {
-          rule: after,
-          default: { member: field, value: ownMember(exemplar, field)! },
-        }
-      : undefined;
   return same(ownMember(exemplar, field), later.entity[field]) ? {} : undefined;
 };
 
@@ -515,13 +511,15 @@ const joinedBlanks = (
   added: readonly Blank[],
 ): Blank[] => {
   const blank = [...held];
-  for (const entry of added)
-    if (
-      !blank.some(
-        ({ member, sent }) => member === entry.member && same(sent, entry.sent),
-      )
-    )
-      blank.push(entry);
+  if (added.length === 0) return blank;
+  const byMember = new Map<string, Blank[]>();
+  for (const entry of held) appendToMapList(byMember, entry.member, entry);
+  for (const entry of added) {
+    if (byMember.get(entry.member)?.some(({ sent }) => same(sent, entry.sent)))
+      continue;
+    blank.push(entry);
+    appendToMapList(byMember, entry.member, entry);
+  }
   return blank;
 };
 

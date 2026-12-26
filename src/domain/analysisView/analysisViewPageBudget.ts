@@ -1,5 +1,8 @@
 import type { JsonValue } from "../jsonValue.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
+import {
+  createJsonValueByteSizer,
+  jsonValueByteLength,
+} from "../jsonValueByteLength.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 
 const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
@@ -34,13 +37,15 @@ export const createRowByteBudget = (
   const envelopeFits = bytes <= ANALYSIS_VIEW_PAGE_BYTES;
   let count = 0;
   let full = false;
+  let sizeRow = jsonValueByteLength;
   return {
     envelopeFits,
     canAdmitMore: () => !full,
     admit: (row) => {
       if (full) return false;
       const remaining = Math.max(0, ANALYSIS_VIEW_PAGE_BYTES - bytes);
-      const size = jsonValueByteLength(row, remaining) + Number(count > 0);
+      if (count === 1) sizeRow = createJsonValueByteSizer();
+      const size = sizeRow(row, remaining) + Number(count > 0);
       if (bytes + size > ANALYSIS_VIEW_PAGE_BYTES) {
         full = true;
         if (count === 0 && oversizedFirstRow === "retain") {

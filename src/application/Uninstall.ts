@@ -11,6 +11,7 @@ import {
   registrationPresent,
   registrationRemovalDocument,
   resolveUninstallConfigPath,
+  retainedRegistration,
   uninstallConfigPaths,
 } from "./UninstallClientConfiguration.js";
 import {
@@ -1176,13 +1177,7 @@ const prepareProjectRemoval = async (
   if (!removal.ok)
     return err(item(client.name, "failed", removal.error.detail));
   if (!removal.value.removeNative && removal.value.legacyPath === undefined)
-    return err(
-      item(
-        client.name,
-        "retained",
-        "The rea-named registration is not REA-owned.",
-      ),
-    );
+    return err(retainedRegistration(client.name, removal.value));
   if (
     [...plan.pending.values()].some(
       (file) => file.transactionPath === read.transactionPath,
@@ -1443,11 +1438,7 @@ const removeClient = async (
   const { removeNative, legacyPath } = removal.value;
   const removeLegacy = legacyPath !== undefined;
   if (!removeNative && !removeLegacy)
-    return item(
-      client.name,
-      "retained",
-      "The rea-named registration is not REA-owned.",
-    );
+    return retainedRegistration(client.name, removal.value);
   const blocker = writeBlocker?.();
   if (blocker !== undefined) return item(client.name, "failed", blocker);
   const candidate = registrationRemovalDocument(

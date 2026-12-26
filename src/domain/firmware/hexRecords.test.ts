@@ -153,6 +153,12 @@ describe("Intel HEX malformed records", () => {
       /line 6.*unknown.*06/iu,
     ],
     ["odd length", ":0000000\n", /line 1.*odd.*hex digits.*7/iu],
+    [
+      "odd invalid final digit",
+      ":000000G\n",
+      /line 1.*invalid.*0x47.*column 8/iu,
+    ],
+    ["first invalid digit", ":0G0000Z\n", /line 1.*invalid.*0x47.*column 3/iu],
     ["non-hex", ":00000001FG\n", /line 1.*invalid.*0x47.*column 11/iu],
     [
       "lone CR",
@@ -211,6 +217,85 @@ describe("Intel HEX malformed records", () => {
     if (decoded.ok) return;
     expect(decoded.error.kind).toBe("malformed");
     expect(decoded.error.message).toMatch(message);
+  });
+});
+
+describe("Hex record truncation at end of file", () => {
+  it.each([
+    {
+      label: "Intel HEX record header",
+      encoding: "intel-hex" as const,
+      text: `${intelHexRecord(0, 0, [0])}\n:02000004`,
+      line: 2,
+      detail: /record holds 4 bytes.*need 5/iu,
+    },
+    {
+      label: "Intel HEX odd hex digit",
+      encoding: "intel-hex" as const,
+      text: `${intelHexRecord(0, 0, [0])}\n:0200000`,
+      line: 2,
+      detail: /odd number of hex digits.*7/iu,
+    },
+    {
+      label: "S-record type character",
+      encoding: "srec" as const,
+      text: `${srecRecord(1, 0, [0x2a])}\nS`,
+      line: 2,
+      detail: /no type character/iu,
+    },
+    {
+      label: "S-record byte count",
+      encoding: "srec" as const,
+      text: `${srecRecord(1, 0, [0x2a])}\nS1`,
+      line: 2,
+      detail: /line holds 0/iu,
+    },
+  ])(
+    "reports a cut $label as truncated",
+    ({ encoding, text, line, detail }) => {
+      const decoded = decode(text, encoding, 1);
+      expect(decoded).toMatchObject({
+        ok: false,
+        error: {
+          kind: "truncated",
+          message: expect.stringMatching(new RegExp(`line ${line}.*`, "iu")),
+        },
+      });
+      if (decoded.ok) return;
+      expect(decoded.error.message).toMatch(detail);
+    },
+  );
+
+  it.each([
+    ["intel-hex", intelHexRecord(0, 0, [0]), intelHexRecord(1, 0, [])],
+    ["srec", srecRecord(1, 0, [0x2a]), srecRecord(9, 0, [])],
+  ] as const)(
+    "checks the declared size of a final %s record with an odd digit",
+    (encoding, first, last) => {
+      expect(
+        decode(`${first}\n${last.slice(0, -1)}`, encoding, 1),
+      ).toMatchObject({
+        ok: false,
+        error: { kind: "truncated" },
+      });
+      expect(decode(`${first}\n${last}0`, encoding, 1)).toMatchObject({
+        ok: false,
+        error: {
+          kind: "malformed",
+          message: expect.stringContaining("odd number of hex digits"),
+        },
+      });
+    },
+  );
+
+  it("keeps a newline-terminated short record malformed", () => {
+    expect(decode(":02000004\n")).toEqual({
+      ok: false,
+      error: {
+        kind: "malformed",
+        message: expect.stringMatching(/line 1.*record holds 4 bytes/iu),
+      },
+    });
   });
 });
 

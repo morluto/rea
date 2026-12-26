@@ -9,6 +9,7 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   ESP32C3_APP_SEGMENTS,
   ESP32C3_BOOTLOADER_SEGMENTS,
+  appDescriptor,
   esp8266Image,
   espChecksum,
   espImage,
@@ -23,7 +24,7 @@ import {
 } from "../fixtures/artifactInventoryMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { evidenceResult } from "../support/mcp/toolResult.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 
 const assertAppFacts = (graph: ArtifactInventoryResult, bytes: Buffer) => {
@@ -152,7 +153,15 @@ cliTest.for(cases)(
         .filter((row) => row.logical_path !== ".")
         .map((row) => row.logical_path),
     ).toEqual(segments);
-    expect(inspection.next_probes).toEqual([]);
+    if (role === "app") {
+      expect(inspection.next_probes).toMatchObject([
+        {
+          operation: "inspect_artifact",
+          authority: "artifact-bytes",
+          rationale: expect.stringMatching(/ELF.*path.*app_elf_sha256/u),
+        },
+      ]);
+    } else expect(inspection.next_probes).toEqual([]);
     const extracted = await cli.run({
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
@@ -170,6 +179,23 @@ cliTest.for(cases)(
         bytes.subarray(first.offset, first.offset + first.length),
       ),
     ).toBe(0);
+  },
+);
+
+cliTest(
+  "skips the build comparison for incomplete or empty ESP identifiers",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-esp-elf-");
+    const data = appDescriptor({ elfSha256: "00".repeat(32) });
+    const image = espImage({ segments: [{ address: 0x3c00_0020, data }] });
+    for (const bytes of [image.subarray(0, 32 + 175), image]) {
+      const path = join(directory, "app.bin");
+      await writeFile(path, bytes);
+      const { inspection } = readArtifactInspection(
+        await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+      );
+      expect(inspection.next_probes).toEqual([]);
+    }
   },
 );
 
@@ -249,6 +275,9 @@ cliTest(
         signature_sector_offset: 4096,
         descriptor: { kind: "app", project_name: "rea_esp_fixture" },
       });
+      expect(summary.summary.inspection?.unexplored_branches).toMatchObject([
+        { detail: "This inspection covered only the selected input." },
+      ]);
       const mcpEspRoot = summary.summary.root_format_metadata;
       const view = await inspectRetainedOccurrences(
         call,
@@ -318,7 +347,6 @@ cliTest(
       ).toBe(0);
       await call("close_binary", {});
 
-      // The CLI adapter reports the same root metadata for the same images.
       const cliRun = await cli.run({
         arguments: [
           "inspect-artifact",
@@ -338,7 +366,13 @@ cliTest(
       const cliEspRun = await cli.run({
         arguments: ["inspect-artifact", path, "--json"],
       });
-      const cliEspGraph = readArtifactInspection(cliEspRun).graph;
+      const { graph: cliEspGraph, inspection } =
+        readArtifactInspection(cliEspRun);
+      expect(
+        summary.summary.inspection?.unexplored_branches.map(
+          (branch) => branch.next_probe,
+        ),
+      ).toEqual(inspection.next_probes);
       expect(
         cliEspGraph.occurrences.find((row) => row.logical_path === ".")
           ?.format_metadata,
@@ -346,6 +380,47 @@ cliTest(
     } finally {
       if (outputRoot !== undefined)
         await rm(outputRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+cliTest(
+  "keeps both sources when ESP segments declare overlapping addresses",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-esp-overlap-");
+    const path = join(root, "app.bin");
+    const segments = [
+      { address: 0x3ffb_0200, data: Buffer.alloc(12, 7) },
+      { address: 0x3ffb_0208, data: Buffer.alloc(8, 8) },
+    ];
+    await writeFile(path, espImage({ chipId: 0, segments }));
+    const { graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+    );
+    const overlap = ESP_IMAGE_LIMITATIONS.addressOverlap(0, 1, 0x3ffb_0208);
+    expect(graph.limitations).toContainEqual(overlap);
+    expect(graph.coverage.status).toBe("complete");
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "session,artifact,application",
+      TMPDIR: root,
+      TMP: root,
+      TEMP: root,
+    });
+    await callOk(call, "open_binary", { path });
+    try {
+      const summary = await inspectInventorySummary(call);
+      expect(summary.limitations).toContain(overlap);
+      const result = evidenceResult(
+        await callOk(call, "extract_artifact"),
+        artifactExtractionResultSchema,
+      );
+      expect(result.limitations).toContainEqual(overlap);
+      for (const [index, segment] of segments.entries()) {
+        const file = join(result.output_root, `segment-0${String(index)}.bin`);
+        expect((await readFile(file)).equals(segment.data)).toBe(true);
+      }
+    } finally {
+      await callOk(call, "close_binary");
     }
   },
 );

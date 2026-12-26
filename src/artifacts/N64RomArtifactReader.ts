@@ -1,7 +1,6 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import type { Readable } from "node:stream";
 
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import {
   N64_CHECKSUM_END,
   N64_FORMAT,
@@ -11,13 +10,14 @@ import {
   n64RomMemberBytes,
   n64RomSizeFailure,
   parseN64Rom,
-  swapN64Bytes,
+  swapOwnedN64Bytes,
   type N64ByteOrder,
   type N64RomMetadata,
 } from "../domain/n64Rom.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
+  admitArtifactExpansion,
   artifactFixedLimitFailure,
   artifactParseFailure,
   artifactReadCancelledBy,
@@ -115,10 +115,12 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
   }
 
   #admitMembers(fileSize: number, order: N64ByteOrder): void {
-    const expansionBudget =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    const required = n64RomMemberBytes(fileSize, order);
-    admitArtifactExpansion(required, expansionBudget);
+    admitArtifactExpansion(
+      n64RomMemberBytes(fileSize, order),
+      fileSize,
+      this.expandedBytes,
+      order === "z64" ? "capacity" : "memory",
+    );
   }
 
   protected override entrySource(
@@ -143,9 +145,9 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
     for (let position = entry.byteOffset; position < end;) {
       const length = Math.min(NORMALIZED_CHUNK_BYTES, end - position);
       onStateChange("pending");
-      let normalized: Uint8Array;
+      let normalized: Buffer;
       try {
-        if (signal.aborted) throw cancellationFailure(signal.reason);
+        if (isAborted(signal)) throw cancellationFailure(signal.reason);
         const stored = await readArtifactFileBytes(
           N64_FORMAT,
           handle,
@@ -154,7 +156,7 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
           initial.size,
           signal,
         );
-        normalized = swapN64Bytes(stored, this.#order);
+        normalized = swapOwnedN64Bytes(stored, this.#order);
         onStateChange("idle");
       } catch (cause: unknown) {
         onStateChange("failed");
@@ -164,13 +166,9 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
           throw artifactParseFailure(cause, signal);
         throw cause;
       }
-      if (signal.aborted) throw cancellationFailure(signal.reason);
+      if (isAborted(signal)) throw cancellationFailure(signal.reason);
       position += length;
-      yield Buffer.from(
-        normalized.buffer,
-        normalized.byteOffset,
-        normalized.length,
-      );
+      yield normalized;
     }
   }
 }

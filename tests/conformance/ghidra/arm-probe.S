@@ -1,7 +1,3 @@
-/* Source-owned ARM- and Thumb-2-mode instructions with fixed, reviewable
- * encodings, including a genuine interworking call: the ARM probe branches
- * into the Thumb probe and back. No target execution.
- */
 .syntax unified
 .arch armv7a
 .arm

@@ -372,16 +372,23 @@ it.each([
   { magic: 0xcefaedfe, bits: 32, headerSize: 28 },
   { magic: 0xcffaedfe, bits: 64, headerSize: 32 },
 ])(
-  "retains thin-header truncation after recognizing magic $magic",
+  "reports a thin header cut before $headerSize bytes as truncated after recognizing magic $magic",
   ({ magic, bits, headerSize }) => {
-    const bytes = Buffer.alloc(4);
-    bytes.writeUInt32BE(magic);
-    expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
-      new BinaryFormatFailure(
-        "malformed",
-        `truncated Mach-O header: a ${bits}-bit header needs ${headerSize} bytes; the file has 4`,
-      ),
-    );
+    for (const size of [4, 11, 12, headerSize - 1]) {
+      const bytes = Buffer.alloc(size);
+      bytes.writeUInt32BE(magic);
+      expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
+        expect.objectContaining({
+          message: `truncated Mach-O header: a ${bits}-bit header needs ${headerSize} bytes; the file has ${size}`,
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "macho",
+            field: "header",
+            offset: 0,
+          }),
+        }),
+      );
+    }
   },
 );
 
@@ -452,6 +459,38 @@ it("names a load segment that runs past the end of the file as truncated", () =>
   expect(() =>
     readBinaryContainer(elfWithLoadSegment(0x1000n), "elf-directory"),
   ).toThrow(
+    expect.objectContaining({
+      failure: {
+        kind: "truncated",
+        format: "elf",
+        detail: "ELF load segment range is outside the file",
+        offset: 0,
+        field: "ELF load segment",
+        extent: { availableBytes: 120, requiredBytes: 4096 },
+      },
+    }),
+  );
+});
+
+it("measures a short PT_LOAD from p_offset using p_filesz, not p_memsz", () => {
+  const bytes = elfWithLoadSegment(57n);
+  bytes.writeBigUInt64LE(64n, 72);
+  bytes.writeBigUInt64LE(4096n, 104);
+  bytes.writeBigUInt64LE(1n, 112);
+  expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "truncated",
+        offset: 64,
+        extent: { availableBytes: 56, requiredBytes: 57 },
+      }),
+    }),
+  );
+});
+
+it("omits an inexact PT_LOAD width without losing the failure site", () => {
+  const bytes = elfWithLoadSegment((1n << 53n) + 1n);
+  expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
     expect.objectContaining({
       failure: {
         kind: "truncated",

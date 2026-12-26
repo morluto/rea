@@ -1,24 +1,45 @@
+import {
+  recognizeArtifactDocument,
+  type ArtifactDocumentFormat,
+} from "./artifactDocument.js";
 import { hasBamlHeader } from "./managed/baml.js";
-import { LABVIEW_RSRC_MAGIC } from "./labview/labviewArtifact.js";
+import { hasDelphiMapHeader } from "./native/delphiMapSyntax.js";
+import { hasLabviewRsrcHeader } from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
-import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
-import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
-import { hasBinaryPlistSignature } from "./apple/appleArchiveFormat.js";
-import { hasImage4Prefix } from "./apple/image4.js";
-import { hasApplePefMagic } from "./apple/pef.js";
-import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
+import {
+  ANDROID_BOOT_MAGIC,
+  hasAndroidBootImageMagic,
+  hasAndroidBootImageMagicPrefix,
+} from "./androidBootImageFormat.js";
+import {
+  hasAndroidDtboMagic,
+  hasTruncatedAndroidDtboMagic,
+} from "./firmware/androidDtboFormat.js";
+import {
+  endsInsideBinaryPlistMagic,
+  hasBinaryPlistHeaderPrefix,
+} from "./apple/appleArchiveFormat.js";
+import { hasImage4Prefix, image4TruncatedMagicPrefix } from "./apple/image4.js";
+import { hasApplePefMagic, hasTruncatedApplePefMagic } from "./apple/pef.js";
+import {
+  hasDfuSePrefix,
+  isDfuSeFile,
+  isTruncatedDfuSe,
+} from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
 import {
+  MCUBOOT_LEGACY_V1_MAGIC,
+  MCUBOOT_MAGIC,
   MCUBOOT_V1_REFUSAL,
   recognizeMcubootPrefix,
 } from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
-import { hasUf2Block } from "./firmware/uf2.js";
-import { hasGodotPckHeader } from "./godotPckFormat.js";
+import { recognizeUf2 } from "./firmware/uf2.js";
+import { observeGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
-import { gameBoyRomRecognition } from "./gameBoyRomHeader.js";
+import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { psxExeRecognition } from "./psxExe.js";
@@ -34,16 +55,29 @@ import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
 import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
+import { hasAnvilRegionHeader } from "./anvilRegion.js";
+import { hasExt4Superblock } from "./firmware/ext4Image.js";
+import { hasErofsSuperblock } from "./firmware/erofsImage.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
-import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
+import { hasQualcommMbnFilename } from "./artifactNameSelection.js";
+import {
+  hasQualcommMbnHeader,
+  inspectQualcommMbnImage,
+} from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
 import { amigaHunkPrefixDecision } from "./amigaHunk.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
 import { hasMqlProgramMagic } from "./mqlProgram.js";
-import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
-import { hasUnityFsHeader } from "./unityfsFormat.js";
+import {
+  hasNroMagic,
+  hasNsoMagic,
+  parseNroHeader,
+  parseNsoHeader,
+} from "./switchExecutable.js";
+import { observeUnityFsHeader, unityFsBundleExtent } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
+import { recognizesPrefetchCapture } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
 import {
@@ -54,18 +88,26 @@ import { hasWindowsShortcutHeader } from "./windows/windowsShortcutHeader.js";
 import { BinaryFormatFailure } from "./binaryContainer.js";
 import {
   hasDevicetreeMagic,
+  hasDevicetreeMagicOnly,
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
-import { arArchiveKind } from "./arFormat.js";
 import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
-import { hasDebPackageHeader } from "./deb/debPackage.js";
+import { recognizeArPrefix } from "./arFormat.js";
 import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
+import { hasWindowsMinidumpSignature } from "./native/windowsMinidumpFormat.js";
+import { hasNetTraceHeader } from "./netTrace/netTraceFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
-import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
 import {
+  hasTarMarkerInShortFile,
+  hasTruncatedTarHeader,
+  recognizeTarPrefix,
+} from "./tarFormat.js";
+import {
+  endsInsideDdsMagic,
+  endsInsideGlbMagic,
   hasDdsHeader,
   hasGlbHeader,
   hasKtx1Identifier,
@@ -75,17 +117,24 @@ import {
   hasBink2Header,
   hasOggOpusHeader,
   hasRiffXma2Header,
+  hasTruncatedVulkanPipelineCacheMagic,
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
-import { hasWxapkgEncryptedMagic, hasWxapkgHeader } from "./wxapkgFormat.js";
-import { swfSignature } from "./swfSignature.js";
+import { jimageByteOrder } from "./jimageFormat.js";
+import { hasWxapkgEncryptedMagic, hasWxapkgMagic } from "./wxapkgFormat.js";
+import { swfSignature, truncatedSwfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
 export const STANDALONE_ARTIFACT_FORMATS = [
   "evtx",
+  "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "delphi-map",
+  "maven-pom",
+  "openapi-json",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -111,10 +160,15 @@ export interface ArtifactRecognitionInput {
    * route has read them and the prefix does not reach them.
    */
   readonly iso9660Descriptor?: Uint8Array | undefined;
+  readonly documentFormat?: ArtifactDocumentFormat | null | undefined;
   readonly kubernetesAuditEvent?: boolean | undefined;
 }
 
 type Recognition<Format extends ArtifactFormatId> =
+  | {
+      readonly state: "signature";
+      readonly format: Format;
+    }
   | {
       readonly state: "recognized" | "needs-input";
       readonly format: Format;
@@ -125,11 +179,27 @@ type Recognition<Format extends ArtifactFormatId> =
       readonly reason: string;
     };
 
-export type ArtifactFormatRecognition = NonNullable<
+type ArtifactClaim = NonNullable<
   ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
+>;
+
+type IndexedFallback = Extract<
+  ArtifactClaim,
+  { state: "refused" | "signature" }
 > & {
   readonly index: number;
 };
+
+interface RecognitionCursor {
+  readonly index: number;
+  readonly fallback?: IndexedFallback;
+}
+
+export type ArtifactFormatRecognition = Exclude<
+  ArtifactClaim,
+  { state: "signature" }
+> &
+  RecognitionCursor;
 
 type ArtifactFormatRecognizer<Format extends ArtifactFormatId> = (
   input: ArtifactRecognitionInput,
@@ -162,70 +232,165 @@ const whenClaimed =
       : { state: "refused", format, reason: claim.reason };
   };
 
+const MCUBOOT_MAGIC_BYTES = 4;
+
+const hasCutMcubootMagic = (prefix: Uint8Array, fileSize: number): boolean => {
+  if (fileSize < 1 || fileSize >= MCUBOOT_MAGIC_BYTES) return false;
+  if (prefix.length !== fileSize) return false;
+  return [MCUBOOT_MAGIC, MCUBOOT_LEGACY_V1_MAGIC].some((magic) =>
+    prefix.every((byte, index) => byte === ((magic >>> (index * 8)) & 0xff)),
+  );
+};
+
 const megaDriveLayout = (
   prefix: Buffer,
   fileSize: number,
-): MegaDriveLayout | undefined =>
-  claimsExecutableHeader(prefix, fileSize)
-    ? undefined
-    : recognizeMegaDriveRom(prefix, fileSize);
-const hasLabviewRsrcHeader = (prefix: Buffer): boolean =>
-  prefix.length >= LABVIEW_RSRC_MAGIC.length &&
-  prefix.subarray(0, LABVIEW_RSRC_MAGIC.length).toString("latin1") ===
-    LABVIEW_RSRC_MAGIC;
+): MegaDriveLayout | undefined => {
+  const layout = recognizeMegaDriveRom(prefix, fileSize);
+  return layout !== undefined && !claimsExecutableHeader(prefix, fileSize)
+    ? layout
+    : undefined;
+};
+
+export const recognizeArchiveHeader = ({
+  prefix,
+  fileSize,
+}: Pick<ArtifactRecognitionInput, "prefix" | "fileSize">) => {
+  const tar = recognizeTarPrefix(prefix);
+  if (tar?.state === "recognized" || hasTruncatedTarHeader(prefix, fileSize))
+    return { state: "recognized", format: "tar" } as const;
+  if (hasZipSignature(prefix))
+    return { state: "recognized", format: "zip" } as const;
+  if (nesContainerFormat(prefix) !== undefined) {
+    const layout = parseInesLayout(prefix, fileSize);
+    return layout.ok ||
+      (layout.error.kind === "truncated" && layout.error.field === "header")
+      ? ({ state: "recognized", format: "ines" } as const)
+      : ({
+          state: "refused",
+          format: "ines",
+          reason: layout.error.detail,
+        } as const);
+  }
+  return tar === undefined ? undefined : ({ ...tar, format: "tar" } as const);
+};
 
 export const ARTIFACT_FORMAT_RECOGNIZERS = [
-  ({ prefix, fileSize }) => {
-    if (nesContainerFormat(prefix) === undefined) return undefined;
-    const layout = parseInesLayout(prefix, fileSize);
-    return layout.ok
-      ? { state: "recognized", format: "ines" }
-      : { state: "refused", format: "ines", reason: layout.error.detail };
-  },
+  recognizeArchiveHeader,
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
-  when("zip", hasZipSignature),
-  ({ prefix }) =>
-    recognizeTarPrefix(prefix) === undefined
-      ? undefined
-      : { state: "recognized", format: "tar" },
-  when("godot-pck", hasGodotPckHeader),
-  when("unityfs", hasUnityFsHeader),
-  when(
-    "wxapkg",
-    (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
-  ),
-  when("apple-img4", hasImage4Prefix),
-  when("apple-pef", hasApplePefMagic),
-  when("mql-program", hasMqlProgramMagic),
-  when("romfs", hasRomfsMagic),
-  ({ prefix }) => {
-    const reason = tarHeaderRefusal(prefix);
-    return reason === undefined
-      ? undefined
-      : { state: "refused", format: "tar", reason };
+  ({ prefix, fileSize }) => {
+    const header = observeGodotPckHeader(prefix, fileSize);
+    if (header === undefined) return undefined;
+    return header.state === "complete"
+      ? { state: "recognized", format: "godot-pck" }
+      : { state: "signature", format: "godot-pck" };
   },
-  when("dds", hasDdsHeader),
-  when("glb", hasGlbHeader),
-  when("ktx", hasKtx1Identifier),
-  when("ktx2", hasKtx2Identifier),
-  when("ogg-opus", hasOggOpusHeader),
+  ({ prefix, fileSize }) => {
+    const header = observeUnityFsHeader(prefix, fileSize);
+    if (header === undefined) return undefined;
+    return header.state === "complete" &&
+      unityFsBundleExtent(header.facts, fileSize).ok
+      ? { state: "recognized", format: "unityfs" }
+      : { state: "signature", format: "unityfs" };
+  },
+  ({ prefix, fileSize }) =>
+    hasWxapkgEncryptedMagic(prefix, fileSize) || hasWxapkgMagic(prefix)
+      ? { state: "recognized", format: "wxapkg" }
+      : undefined,
+  ({ prefix }) =>
+    jimageByteOrder(prefix) === undefined
+      ? undefined
+      : { state: "recognized", format: "jimage" },
+  ({ prefix, fileSize }) =>
+    hasImage4Prefix(prefix) ||
+    image4TruncatedMagicPrefix(prefix, fileSize) !== undefined
+      ? { state: "recognized", format: "apple-img4" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasApplePefMagic(prefix) || hasTruncatedApplePefMagic(prefix, fileSize)
+      ? { state: "recognized", format: "apple-pef" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasMqlProgramMagic(prefix, fileSize)
+      ? { state: "recognized", format: "mql-program" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasRomfsMagic(prefix, fileSize)
+      ? { state: "recognized", format: "romfs" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasDdsHeader(prefix) || endsInsideDdsMagic(prefix, fileSize)
+      ? { state: "recognized", format: "dds" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasGlbHeader(prefix) || endsInsideGlbMagic(prefix, fileSize)
+      ? { state: "recognized", format: "glb" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasKtx1Identifier(prefix, fileSize)
+      ? { state: "recognized", format: "ktx" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasKtx2Identifier(prefix, fileSize)
+      ? { state: "recognized", format: "ktx2" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasOggOpusHeader(prefix, fileSize)
+      ? { state: "recognized", format: "ogg-opus" }
+      : undefined,
   when("riff-xma2", hasRiffXma2Header),
   when("bink2", hasBink2Header),
-  when("vulkan-pipeline-cache", hasVulkanPipelineCacheHeader),
-  when("uimage", hasUImageMagic),
-  ({ prefix }) => {
+  ({ prefix, fileSize }) =>
+    hasVulkanPipelineCacheHeader(prefix) ||
+    hasTruncatedVulkanPipelineCacheMagic(prefix, fileSize)
+      ? { state: "recognized", format: "vulkan-pipeline-cache" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasUImageMagic(prefix, fileSize)
+      ? { state: "recognized", format: "uimage" }
+      : undefined,
+  ({ prefix, fileSize }) => {
     const mcuboot = recognizeMcubootPrefix(prefix);
-    if (mcuboot === undefined) return undefined;
+    if (mcuboot === undefined)
+      return hasCutMcubootMagic(prefix, fileSize)
+        ? { state: "recognized", format: "mcuboot" }
+        : undefined;
     return mcuboot === "mcuboot"
       ? { state: "recognized", format: "mcuboot" }
       : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
   },
-  when("nso", hasNsoMagic),
-  when("nro", hasNroMagic),
-  when("android-boot-image", hasAndroidBootImageMagic),
-  when("android-dtbo", hasAndroidDtboMagic),
-  when("android-vbmeta", hasAndroidVbmetaMagic),
+  ({ prefix, fileSize }) => {
+    if (!hasNsoMagic(prefix, fileSize)) return undefined;
+    const header = parseNsoHeader(prefix, fileSize);
+    return header.ok &&
+      header.value.segments.some((segment) => segment.fileSize > 0) &&
+      header.value.segments.every((segment) => !segment.truncated)
+      ? { state: "recognized", format: "nso" }
+      : { state: "signature", format: "nso" };
+  },
+  ({ prefix, fileSize }) => {
+    if (!hasNroMagic(prefix, fileSize)) return undefined;
+    const header = parseNroHeader(prefix, fileSize);
+    return header.ok && header.value.size <= fileSize
+      ? { state: "recognized", format: "nro" }
+      : { state: "signature", format: "nro" };
+  },
+  ({ prefix, fileSize }) =>
+    hasAndroidBootImageMagic(prefix) ||
+    (fileSize < ANDROID_BOOT_MAGIC.length &&
+      hasAndroidBootImageMagicPrefix(prefix))
+      ? { state: "recognized", format: "android-boot-image" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasAndroidDtboMagic(prefix) ||
+    hasTruncatedAndroidDtboMagic(prefix, fileSize)
+      ? { state: "recognized", format: "android-dtbo" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasAndroidVbmetaMagic(prefix, fileSize)
+      ? { state: "recognized", format: "android-vbmeta" }
+      : undefined,
   whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
   whenClaimed("ubi-image", recognizeUbiImage),
   whenClaimed("android-sparse-image", recognizeAndroidSparseImage),
@@ -233,7 +398,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     const format = detectHexRecordEncoding(prefix);
     return format === undefined ? undefined : { state: "recognized", format };
   },
-  when("uf2", hasUf2Block),
+  whenClaimed("uf2", recognizeUf2),
   ({ prefix, fileSize }) => {
     const claim = amigaHunkPrefixDecision(prefix, fileSize);
     if (claim === undefined) return undefined;
@@ -245,8 +410,13 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
           neededPrefixBytes: claim.bytes,
         };
   },
-  when("bflt", hasBfltMagic),
+  ({ prefix, fileSize }) =>
+    hasBfltMagic(prefix, fileSize)
+      ? { state: "recognized", format: "bflt" }
+      : undefined,
   ({ prefix, suffix, fileSize }) => {
+    if (isTruncatedDfuSe(prefix, fileSize))
+      return { state: "recognized", format: "dfuse" };
     if (!hasDfuSePrefix(prefix)) return undefined;
     if (suffix === undefined) return { state: "needs-input", format: "dfuse" };
     return isDfuSeFile(prefix, suffix, fileSize)
@@ -285,10 +455,27 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
   },
   when("fit", hasFitImagesNode),
-  when("swf", (prefix) => swfSignature(prefix) !== undefined),
-  when("ntfs-mft", hasMftFileRecordHeader),
-  when("systemd-journal", hasSystemdJournalHeader),
-  when("auditd-log", hasAuditdLogRecord),
+  ({ prefix, fileSize }) =>
+    recognizesPrefetchCapture(prefix, fileSize)
+      ? { state: "recognized", format: "windows-prefetch" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    swfSignature(prefix) !== undefined ||
+    truncatedSwfSignature(prefix, fileSize) !== undefined
+      ? { state: "recognized", format: "swf" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasMftFileRecordHeader(prefix, fileSize)
+      ? { state: "recognized", format: "ntfs-mft" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasSystemdJournalHeader(prefix, fileSize)
+      ? { state: "recognized", format: "systemd-journal" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasAuditdLogRecord(prefix, fileSize)
+      ? { state: "recognized", format: "auditd-log" }
+      : undefined,
   ({ prefix, fileSize, kubernetesAuditEvent }) => {
     if (
       kubernetesAuditEvent === undefined &&
@@ -299,24 +486,48 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "kubernetes-audit-log" }
       : undefined;
   },
-  when("evtx", hasEvtxHeader),
+  ({ prefix, fileSize }) =>
+    hasEvtxHeader(prefix, fileSize)
+      ? { state: "recognized", format: "evtx" }
+      : undefined,
+  when("nettrace", hasNetTraceHeader),
+  when("windows-minidump", hasWindowsMinidumpSignature),
   when("sqlite", hasSqliteHeader),
-  when("hermes-bytecode", hasHermesBytecodeHeader),
-  when("windows-shortcut", hasWindowsShortcutHeader),
-  when("deb", hasDebPackageHeader),
-  when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
-  when("dotnet-resources", hasDotnetResourcesHeader),
+  ({ prefix, fileSize }) =>
+    hasHermesBytecodeHeader(prefix, fileSize)
+      ? { state: "recognized", format: "hermes-bytecode" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasWindowsShortcutHeader(prefix, fileSize)
+      ? { state: "recognized", format: "windows-shortcut" }
+      : undefined,
+  ({ prefix }) => {
+    const ar = recognizeArPrefix(prefix);
+    if (ar === undefined) return undefined;
+    return ar.hasMemberHeader
+      ? { state: "recognized", format: ar.format }
+      : { state: "signature", format: "ar" };
+  },
+  ({ prefix, fileSize }) =>
+    hasDotnetResourcesHeader(prefix, fileSize)
+      ? { state: "recognized", format: "dotnet-resources" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasEspNvsHeader(prefix, fileSize)
       ? { state: "recognized", format: "esp-nvs" }
       : undefined,
-  when("baml", hasBamlHeader),
+  ({ prefix, fileSize }) =>
+    hasBamlHeader(prefix, fileSize)
+      ? { state: "recognized", format: "baml" }
+      : undefined,
   when("lua-bytecode", hasLuaBytecodeHeader),
   when("python-pyc", (prefix) => {
     const observed = observePythonBytecodePrefix(prefix);
     return observed.state === "framed" && observed.identity !== null;
   }),
-  ({ prefix }) => {
+  ({ prefix, fileSize }) => {
+    if (hasDevicetreeMagicOnly(prefix, fileSize))
+      return { state: "recognized", format: "devicetree" };
     if (!hasDevicetreeMagic(prefix)) return undefined;
     try {
       readDevicetreeHeader(prefix);
@@ -330,65 +541,117 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     }
     return { state: "recognized", format: "devicetree" };
   },
-  when("labview-rsrc", hasLabviewRsrcHeader),
-  when("plist", hasBinaryPlistSignature),
+  ({ prefix, fileSize }) =>
+    hasLabviewRsrcHeader(prefix, fileSize)
+      ? { state: "recognized", format: "labview-rsrc" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasBinaryPlistHeaderPrefix(prefix) ||
+    endsInsideBinaryPlistMagic(prefix, fileSize)
+      ? { state: "recognized", format: "plist" }
+      : undefined,
   ({ prefix, fileSize }) =>
     megaDriveLayout(prefix, fileSize) === "plain"
       ? { state: "recognized", format: "mega-drive-rom" }
       : undefined,
   ({ prefix, fileSize }) =>
-    hasAndroidSuperGeometry(prefix) && !claimsExecutableHeader(prefix, fileSize)
+    hasAndroidSuperGeometry(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "android-super-image" }
       : undefined,
-  whenClaimed("game-boy-rom", gameBoyRomRecognition),
+  ({ prefix, fileSize }) =>
+    hasExt4Superblock(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "ext4" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasErofsSuperblock(prefix) && !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "erofs" }
+      : undefined,
+  when("game-boy-rom", hasGameBoyRomSignature),
   whenClaimed("gba-rom", gbaRomRecognition),
   when("nds", hasNdsHeader),
   ({ prefix, fileSize }) =>
-    !claimsExecutableHeader(prefix, fileSize) &&
-    hasQualcommMbnHeader(prefix, fileSize)
+    hasQualcommMbnHeader(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "qualcomm-mbn" }
       : undefined,
+  ({ prefix, fileSize }) =>
+    hasDelphiMapHeader(prefix, fileSize)
+      ? { state: "recognized", format: "delphi-map" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasTarMarkerInShortFile(prefix, fileSize)
+      ? { state: "signature", format: "tar" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasAnvilRegionHeader(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "anvil-region" }
+      : undefined,
+  recognizeArtifactDocument,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];
 
-export type RecognizedArtifactFormat = NonNullable<
-  ReturnType<(typeof ARTIFACT_FORMAT_RECOGNIZERS)[number]>
->["format"];
+export type RecognizedArtifactFormat = ArtifactClaim["format"];
+
+export const isTruncatedQualcommMbnSelection = (
+  selectedPath: string,
+  prefix: Buffer,
+  fileSize: number,
+): boolean =>
+  hasQualcommMbnFilename(selectedPath) &&
+  inspectQualcommMbnImage(prefix, fileSize).kind === "truncated" &&
+  !claimsExecutableHeader(prefix, fileSize);
+
+const selectArtifactFormat = (
+  input: ArtifactRecognitionInput,
+  mode: "resolve" | "bounded",
+  cursor?: RecognitionCursor,
+): ArtifactFormatRecognition | undefined => {
+  let fallback = cursor?.fallback;
+  for (
+    let index = cursor?.index ?? 0;
+    index < ARTIFACT_FORMAT_RECOGNIZERS.length;
+    index++
+  ) {
+    const claim = ARTIFACT_FORMAT_RECOGNIZERS[index]!(input);
+    if (claim === undefined) continue;
+    if (claim.state === "signature") {
+      if (fallback?.state !== "signature") fallback = { ...claim, index };
+      continue;
+    }
+    if (claim.state === "refused") {
+      fallback ??= { ...claim, index };
+      continue;
+    }
+    if (
+      mode === "bounded" &&
+      (claim.state === "needs-input" || claim.format === "esp-flash-image")
+    )
+      continue;
+    if (claim.state === "needs-input" && fallback !== undefined)
+      return { ...claim, index, fallback };
+    return { ...claim, index };
+  }
+  return fallback?.state === "signature"
+    ? { ...fallback, state: "recognized" }
+    : fallback;
+};
 
 export const recognizeArtifactFormat = (
   input: ArtifactRecognitionInput,
-  from = 0,
-): ArtifactFormatRecognition | undefined => {
-  for (let index = from; index < ARTIFACT_FORMAT_RECOGNIZERS.length; index++) {
-    const recognition = ARTIFACT_FORMAT_RECOGNIZERS[index]!(input);
-    if (recognition !== undefined) return { ...recognition, index };
-  }
-  return undefined;
-};
+  cursor?: RecognitionCursor,
+): ArtifactFormatRecognition | undefined =>
+  selectArtifactFormat(input, "resolve", cursor);
 
-/**
- * Recognize content from a bounded prefix and optional suffix without extra
- * reads. A refused claim falls through: a header-only iNES region, for
- * example, has the signature but not the declared cartridge extent. A claim
- * that needs more bytes falls through too: a bounded prefix and trailer
- * cannot locate an ESP flash partition table. The caller's bounded XML
- * signature probe decides plist last.
- */
 export const recognizeBoundedArtifactFormat = (
   input: Omit<ArtifactRecognitionInput, "espFlashLayout"> & {
     readonly xmlPlistSignature: boolean;
   },
 ): Exclude<RecognizedArtifactFormat, "esp-flash-image"> | undefined => {
-  for (
-    let recognition = recognizeArtifactFormat(input);
-    recognition !== undefined;
-    recognition = recognizeArtifactFormat(input, recognition.index + 1)
-  ) {
-    if (
-      recognition.state === "recognized" &&
-      recognition.format !== "esp-flash-image"
-    )
-      return recognition.format;
-  }
+  const claim = selectArtifactFormat(input, "bounded");
+  if (claim?.state === "recognized" && claim.format !== "esp-flash-image")
+    return claim.format;
   return input.xmlPlistSignature ? "plist" : undefined;
 };
 
@@ -402,13 +665,9 @@ export const recognizeBoundedArtifactFormat = (
 export const recognizesArtifactPrefix = (
   prefix: Buffer,
   fileSize: number,
-): boolean => {
-  const input = { prefix, fileSize };
-  for (
-    let recognition = recognizeArtifactFormat(input);
-    recognition !== undefined;
-    recognition = recognizeArtifactFormat(input, recognition.index + 1)
-  )
-    if (recognition.state === "recognized") return true;
-  return false;
-};
+): boolean =>
+  recognizeBoundedArtifactFormat({
+    prefix,
+    fileSize,
+    xmlPlistSignature: false,
+  }) !== undefined;

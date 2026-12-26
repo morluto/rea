@@ -77,11 +77,16 @@ import {
   copyableProviderRegistrationSettings,
   registrationSpelledSettings,
 } from "./SetupRegistrationEnvironment.js";
-import { collectDoctorDiagnostics } from "./DoctorDiagnostics.js";
+import {
+  collectDoctorDiagnostics,
+  type DoctorDiagnostics,
+} from "./DoctorDiagnostics.js";
 import {
   clientRegistrationCheck,
   configuredDoctorScope,
   doctorHealthy,
+  doctorProviderSummary,
+  type DoctorProviderSummary,
   normalizeDoctorScope,
   scopeDoctorChecks,
   selectConfiguredDoctorScope,
@@ -99,6 +104,7 @@ import type {
 import { errorMessage } from "../kernel/errorMessage.js";
 import { settleConcurrent } from "./settleConcurrent.js";
 import {
+  bunxCachePackageReference,
   hexDigits,
   npxCache,
   packageRunnerSegments,
@@ -193,7 +199,7 @@ export type StaticDoctorProviderSettings = Readonly<
   >
 >;
 
-export interface DoctorReport {
+export interface DoctorReport extends DoctorProviderSummary {
   readonly healthy: boolean;
   readonly environment_healthy: boolean;
   readonly scope: DoctorScopeReport;
@@ -317,6 +323,7 @@ const inspectDoctor = async (
   return {
     healthy: scope.mode === "audit-wide" ? environmentHealthy : scoped.healthy,
     environment_healthy: environmentHealthy,
+    ...providers.summary,
     scope,
     ...(scope.mode === "audit-wide"
       ? {}
@@ -350,18 +357,19 @@ const collectDoctorFacts = async (
   host: DoctorHost,
   scope: DoctorScopeReport,
 ): Promise<DoctorFacts> => {
+  const diagnostics = await collectDoctorDiagnostics(
+    target,
+    host,
+    scope.clients,
+  );
   const {
     checks: diagnosticChecks,
     hopperPath,
     configuredHopperPath,
     staticProviderSettings,
     providerInspections,
-  } = await collectDoctorDiagnostics(target, host, scope.clients);
-  const providers = doctorProviderState(diagnosticChecks, {
-    hopperPath,
-    configuredHopperPath,
-    providerInspections,
-  });
+  } = diagnostics;
+  const providers = doctorProviderState(diagnostics);
   const { hopperAvailable } = providers;
   const selections = providerSettingSelections(
     providerInspections,
@@ -397,24 +405,17 @@ const collectDoctorFacts = async (
 };
 
 const doctorProviderState = (
-  checks: readonly DoctorCheck[],
-  diagnostics: {
-    readonly hopperPath?: string | undefined;
-    readonly configuredHopperPath?: string | undefined;
-    readonly providerInspections?:
-      | readonly DoctorProviderInspection[]
-      | undefined;
-  },
-): DoctorProviderState => ({
-  hopperAvailable:
-    diagnostics.hopperPath !== undefined &&
-    checks
-      .filter(({ name }) => name.startsWith("hopper"))
-      .every(({ ok }) => ok),
-  hopperConfigured: diagnostics.configuredHopperPath !== undefined,
-  hopperDiscovered: diagnostics.hopperPath !== undefined,
-  providerInspections: diagnostics.providerInspections,
-});
+  diagnostics: DoctorDiagnostics,
+): DoctorProviderState => {
+  const summary = doctorProviderSummary(diagnostics);
+  return {
+    summary,
+    hopperAvailable: summary.availableProviders.includes("hopper"),
+    hopperConfigured: diagnostics.configuredHopperPath !== undefined,
+    hopperDiscovered: diagnostics.hopperPath !== undefined,
+    providerInspections: diagnostics.providerInspections,
+  };
+};
 
 const inspectConfiguredScope = async (
   target: string | undefined,
@@ -465,7 +466,7 @@ const collectClientFacts = async (
         ? []
         : [skillIdentityCheck(skillIdentity, toolCount)]),
     ],
-    providers: doctorProviderState(diagnostics.checks, diagnostics),
+    providers: doctorProviderState(diagnostics),
     skillIdentity,
   };
 };
@@ -788,7 +789,9 @@ const skillIdentityState = (
 const skillIdentityRemediation = (
   identity: InstalledSkillIdentity | undefined,
 ): string => {
-  const issues = identity?.issues;
+  if (identity === undefined)
+    return "Run rea setup --skill-client shared --skill to install the shared REA skill.";
+  const issues = identity.issues;
   if (issues !== undefined && issues.length > 0)
     return issues
       .map(({ path, detail, kind, client }) => {
@@ -853,8 +856,6 @@ const launcherInstallation = async (
 const PNPM_DLX_KEY_HEX_DIGITS = [64, 32] as const;
 const PNPM_DLX_PREPARE = /^[a-z0-9]+-[a-z0-9]+$/u;
 const YARN_DLX_TEMP = /^xfs-[0-9a-f]{8,9}$/u;
-const BUNX_CACHE_DIR = /^\.bunx-[0-9]+$/u;
-const BUNX_TEMP_DIR = /^bunx-[0-9]+-.+$/u;
 
 const packageRunnerBinRoot = (
   segments: readonly string[],
@@ -887,12 +888,6 @@ const yarnDlxCache = (segments: readonly string[], modules: number): boolean =>
   YARN_DLX_TEMP.test(segmentAt(segments, modules - 2) ?? "") &&
   /^dlx-[0-9]+$/u.test(segmentAt(segments, modules - 1) ?? "");
 
-const bunxCache = (segments: readonly string[], modules: number): boolean =>
-  BUNX_TEMP_DIR.test(segmentAt(segments, modules - 1) ?? "") ||
-  BUNX_TEMP_DIR.test(segmentAt(segments, modules - 2) ?? "") ||
-  BUNX_CACHE_DIR.test(segmentAt(segments, modules - 2) ?? "") ||
-  BUNX_CACHE_DIR.test(segmentAt(segments, modules - 3) ?? "");
-
 const packageRunnerCacheShim = (
   path: string,
   platform: NodeJS.Platform,
@@ -906,7 +901,7 @@ const packageRunnerCacheShim = (
     npxCache(segments, modules) ||
     pnpmDlxCache(segments, modules) ||
     yarnDlxCache(segments, modules) ||
-    bunxCache(segments, modules)
+    bunxCachePackageReference(segments, modules) !== undefined
   );
 };
 
@@ -1197,7 +1192,6 @@ export const systemDoctorHost = (
     async inspectTarget(path) {
       const { parseBinaryTarget } = await import("./BinaryTargetResolver.js");
       const result = await parseBinaryTarget(path, {
-        cwd: process.cwd(),
         hostArchitecture: architecture,
       });
       if (result.ok)

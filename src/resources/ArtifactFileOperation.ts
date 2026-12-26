@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import type { FileHandle } from "node:fs/promises";
 import { scheduler } from "node:timers/promises";
 import {
@@ -273,7 +274,7 @@ export const artifactFileCancellationCause = (
 export const assertArtifactReadActive = (
   signal: AbortSignal | undefined,
 ): void => {
-  if (signal?.aborted)
+  if (isAborted(signal))
     throw new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
       cause: signal.reason,
     });
@@ -291,7 +292,7 @@ export const artifactParseFailure = (
   signal: AbortSignal | undefined,
   limitBoundary?: (limit: LimitRef) => ArtifactLimitBoundary | undefined,
 ): unknown => {
-  if (signal?.aborted === true && Object.is(cause, signal.reason))
+  if (isAborted(signal) && Object.is(cause, signal.reason))
     return new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
       cause,
     });
@@ -315,7 +316,7 @@ export const artifactReadCancelledBy = (
   cause: unknown,
   signal: AbortSignal | undefined,
 ): boolean =>
-  signal?.aborted === true &&
+  isAborted(signal) &&
   cause instanceof ArtifactReaderFailure &&
   cause.reason === "cancelled" &&
   cause.cleanup === undefined &&

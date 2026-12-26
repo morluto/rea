@@ -1,5 +1,7 @@
 import { toUSVString } from "node:util";
 
+import { byteToHex } from "../kernel/byteToHex.js";
+
 /**
  * HTTP fields whose values are transport credentials by protocol definition
  * (RFC 9110 authentication, RFC 6265 cookies), in lower case. Other headers
@@ -79,13 +81,28 @@ const base64Stable = (bytes: Buffer, offset: number): string => {
   );
 };
 
+const whatwgQuery = (scalar: string): string => {
+  let encoded = "";
+  for (const byte of Buffer.from(scalar, "utf8")) {
+    const char = String.fromCharCode(byte);
+    encoded +=
+      byte < 0x21 || byte > 0x7e || `"#'<>`.includes(char)
+        ? `%${byteToHex(byte).toUpperCase()}`
+        : char;
+  }
+  return encoded;
+};
+
 const spellingsOf = (value: string, spelling: ExplicitSpelling): string[] => {
   const scalar = toUSVString(value);
   switch (spelling) {
     case "uri-component":
       return [encodeURIComponent(scalar)];
     case "uri-query":
-      return [encodeURIComponent(scalar).replace(/'/gu, "%27")];
+      return [
+        encodeURIComponent(scalar).replace(/'/gu, "%27"),
+        whatwgQuery(scalar),
+      ];
     case "uri-plus-space":
       return [encodeURIComponent(scalar).replaceAll("%20", "+")];
     case "form":
@@ -123,6 +140,16 @@ export const explicitTextSpellings = (
       .filter((text) => text !== "" && text !== value),
   ),
 ];
+
+export const browserQueryValueSpelling = (
+  value: string,
+): string | undefined => {
+  const scalar = toUSVString(value);
+  const stripped = scalar.replace(/[\t\n\r]/gu, "");
+  return stripped === scalar || stripped === ""
+    ? undefined
+    : whatwgQuery(stripped);
+};
 
 export const explicitUtf16Spellings = (value: string): readonly Buffer[] => {
   const little = Buffer.from(value, "utf16le");

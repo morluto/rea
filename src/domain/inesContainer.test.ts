@@ -183,12 +183,58 @@ it.each([
 );
 
 it.each([
+  [8, 2],
+  [9, 1],
+  [10, 2],
+  [11, 1],
+])("admits classic iNES with nonzero header byte %i", (index, value) => {
+  const bytes = header();
+  bytes[6] = 0x30;
+  bytes[7] = 0x40;
+  bytes[index] = value;
+  const parsed = layout(bytes, 16_400);
+  expect(parsed.header).toMatchObject({
+    format: "ines",
+    header_hex: bytes.toString("hex"),
+    mapper: 0x43,
+  });
+  expect(parsed.regions).toEqual([
+    { path: "header.bin", offset: 0, length: 16 },
+    { path: "prg/000.bin", offset: 16, length: 16_384 },
+  ]);
+});
+
+it.each([12, 13, 14, 15])(
+  "reports the first nonzero classic reserved header byte at %i",
+  (index) => {
+    const bytes = header();
+    bytes[index] = 1;
+    bytes[15] = 2;
+    expect(parseInesLayout(bytes, 16_400)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "malformed",
+        format: "ines",
+        detail: expect.stringContaining(
+          `reserved header byte ${String(index)} is nonzero`,
+        ),
+        offset: index,
+        field: "bytes 12..15",
+      },
+    });
+  },
+);
+
+it.each([
   {
     label: "short header",
     modify: (bytes: Buffer) => bytes.subarray(0, 8),
     size: 8,
     reason: "truncated iNES header",
     kind: "truncated",
+    offset: 0,
+    field: "header",
+    extent: { availableBytes: 8, requiredBytes: 16 },
   },
   {
     label: "short payload",
@@ -196,16 +242,9 @@ it.each([
     size: 16,
     reason: "truncated iNES payload",
     kind: "truncated",
-  },
-  {
-    label: "dirty legacy header",
-    modify: (bytes: Buffer) => {
-      bytes[12] = 1;
-      return bytes;
-    },
-    size: 16_400,
-    reason: "ambiguous iNES mapper",
-    kind: "malformed",
+    offset: 0,
+    field: "payload",
+    extent: { availableBytes: 16, requiredBytes: 16_400 },
   },
   {
     label: "empty PRG",
@@ -247,6 +286,9 @@ it.each([
     size: 16_400,
     reason: `truncated NES 2.0 payload: header declares ${16 + 0x101 * 16_384} bytes; file has 16400`,
     kind: "truncated",
+    offset: 0,
+    field: "payload",
+    extent: { availableBytes: 16_400, requiredBytes: 16 + 0x101 * 16_384 },
   },
   {
     label: "NES 2.0 exponent beyond safe integers",
@@ -254,6 +296,9 @@ it.each([
     size: 16_400,
     reason: `header declares ${16n + 2n ** 63n * 7n} bytes`,
     kind: "truncated",
+    offset: 0,
+    field: "payload",
+    noExtent: true,
   },
   {
     label: "empty NES 2.0 PRG",
@@ -268,6 +313,9 @@ it.each([
     size: 16_400,
     reason: "declares 1 miscellaneous ROM but no bytes follow CHR-ROM",
     kind: "truncated",
+    offset: 16_400,
+    field: "miscellaneous ROM",
+    noExtent: true,
   },
   ...(
     [
@@ -292,10 +340,20 @@ it.each([
   },
 ])(
   "refuses $label before producing regions",
-  ({ modify, size, reason, kind }) => {
-    expect(parseInesLayout(modify(header()), size)).toMatchObject({
+  ({ modify, size, reason, kind, offset, field, extent, noExtent }) => {
+    const result = parseInesLayout(modify(header()), size);
+    expect(result).toMatchObject({
       ok: false,
-      error: { kind, format: "ines", detail: expect.stringContaining(reason) },
+      error: {
+        kind,
+        format: "ines",
+        detail: expect.stringContaining(reason),
+        ...(offset === undefined ? {} : { offset }),
+        ...(field === undefined ? {} : { field }),
+        ...(extent === undefined ? {} : { extent }),
+      },
     });
+    if (noExtent && !result.ok)
+      expect(result.error).not.toHaveProperty("extent");
   },
 );

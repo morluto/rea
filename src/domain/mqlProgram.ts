@@ -73,8 +73,29 @@ export const mqlProgramContainer = (
     MAGICS[container].every((byte, index) => prefix[index] === byte),
   );
 
-export const hasMqlProgramMagic = (prefix: Uint8Array): boolean =>
-  mqlProgramContainer(prefix) !== undefined;
+const MQL_PROGRAM_MAGIC_BYTES = Math.min(
+  ...Object.values(MAGICS).map((magic) => magic.length),
+);
+
+export const endsInsideMqlProgramMagic = (
+  bytes: Uint8Array,
+  fileSize: number,
+): boolean =>
+  bytes.length > 0 &&
+  bytes.length === fileSize &&
+  bytes.length < MQL_PROGRAM_MAGIC_BYTES &&
+  (Object.keys(MAGICS) as Container[]).some((container) =>
+    MAGICS[container].every(
+      (byte, index) => index >= bytes.length || bytes[index] === byte,
+    ),
+  );
+
+export const hasMqlProgramMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  mqlProgramContainer(prefix) !== undefined ||
+  endsInsideMqlProgramMagic(prefix, fileSize);
 
 export interface MqlProgramHeader {
   readonly container: Container;
@@ -128,11 +149,25 @@ export const parseMqlProgramHeader = (
   fileSize: number,
 ): MqlProgramHeader => {
   const container = mqlProgramContainer(bytes);
-  if (container === undefined)
+  if (container === undefined) {
+    if (endsInsideMqlProgramMagic(bytes, fileSize))
+      throw truncatedInput(
+        MQL_PROGRAM_FORMAT,
+        `EX4 or EX5 header needs ${String(MQL_PROGRAM_HEADER_BYTES)} bytes; the file has ${String(fileSize)}.`,
+        {
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: fileSize,
+            requiredBytes: MQL_PROGRAM_HEADER_BYTES,
+          },
+        },
+      );
     throw unrecognizedInput(MQL_PROGRAM_FORMAT, "EX4 or EX5 magic is absent.", {
       offset: 0,
       field: "magic",
     });
+  }
   if (
     fileSize < MQL_PROGRAM_HEADER_BYTES ||
     bytes.length < MQL_PROGRAM_HEADER_BYTES
@@ -213,7 +248,18 @@ export const mqlProgramResourceTableRange = (
         extent: { availableBytes: fileSize, requiredBytes: offset + length },
       },
     );
-  if (offset + header.resourceSectionBytes !== fileSize)
+  const sectionEnd = offset + header.resourceSectionBytes;
+  if (sectionEnd > fileSize)
+    throw truncatedInput(
+      MQL_PROGRAM_FORMAT,
+      `${label} resource section of ${String(header.resourceSectionBytes)} bytes at 0x${offset.toString(16)} ends past the ${String(fileSize)}-byte file.`,
+      {
+        offset: 0x1c,
+        field: "resource_section",
+        extent: { availableBytes: fileSize, requiredBytes: sectionEnd },
+      },
+    );
+  if (sectionEnd !== fileSize)
     throw malformedInput(
       MQL_PROGRAM_FORMAT,
       `${label} resource section of ${String(header.resourceSectionBytes)} bytes at 0x${offset.toString(16)} does not end at the ${String(fileSize)}-byte file end.`,
@@ -233,7 +279,58 @@ export interface MqlProgramLayout {
   readonly metadata: MqlProgramMetadata;
   readonly regions: readonly MqlProgramRegion[];
   readonly limitations: readonly string[];
+  readonly unclaimedRanges: readonly {
+    readonly offset: number;
+    readonly length: number;
+  }[];
+  readonly slotPaddingRanges: readonly {
+    readonly offset: number;
+    readonly length: number;
+  }[];
 }
+
+interface Span {
+  readonly offset: number;
+  readonly end: number;
+}
+
+const mergeSpans = (spans: readonly Span[]): Span[] => {
+  const merged: Span[] = [];
+  for (const span of [...spans].sort((a, b) => a.offset - b.offset)) {
+    const last = merged.at(-1);
+    if (last !== undefined && span.offset <= last.end)
+      merged[merged.length - 1] = {
+        offset: last.offset,
+        end: Math.max(last.end, span.end),
+      };
+    else merged.push(span);
+  }
+  return merged;
+};
+
+const subtractSpans = (spans: readonly Span[], blockers: readonly Span[]) => {
+  const kept: Span[] = [];
+  let index = 0;
+  for (const span of spans) {
+    let cursor = span.offset;
+    while (index < blockers.length && (blockers[index]?.end ?? 0) <= cursor)
+      index += 1;
+    for (
+      let scan = index;
+      scan < blockers.length && (blockers[scan]?.offset ?? 0) < span.end;
+      scan += 1
+    ) {
+      const blocker = blockers[scan];
+      if (blocker === undefined) break;
+      if (blocker.offset > cursor)
+        kept.push({ offset: cursor, end: Math.min(blocker.offset, span.end) });
+      cursor = Math.max(cursor, blocker.end);
+      if (cursor >= span.end) break;
+    }
+    if (cursor < span.end) kept.push({ offset: cursor, end: span.end });
+  }
+  return kept;
+};
 
 const resourcePath = (index: number): string =>
   `resources/${String(index).padStart(4, "0")}.stored`;
@@ -315,6 +412,42 @@ export const parseMqlProgramLayout = (
       });
     }
   }
+  const resources = regions.filter(
+    (region) => region.metadata.role === "resource" && region.length > 0,
+  );
+  const resourceSlots = resources.map((region) => ({
+    region,
+    end: Math.min(fileSize, region.offset + Math.ceil(region.length / 16) * 16),
+  }));
+  const slots = resourceSlots
+    .map(({ region, end }) => ({ offset: region.offset, end }))
+    .sort((left, right) => left.offset - right.offset);
+  const slotPaddingRanges = subtractSpans(
+    mergeSpans(
+      resourceSlots.flatMap(({ region, end }) => {
+        const offset = region.offset + region.length;
+        return end > offset ? [{ offset, end }] : [];
+      }),
+    ),
+    mergeSpans(
+      resources.map((region) => ({
+        offset: region.offset,
+        end: region.offset + region.length,
+      })),
+    ),
+  ).map((span) => ({ offset: span.offset, length: span.end - span.offset }));
+  const unclaimedRanges: { offset: number; length: number }[] = [];
+  let reached =
+    tableOffset === undefined || table === undefined
+      ? fileSize
+      : tableOffset + table.length;
+  for (const slot of slots) {
+    if (slot.offset > reached)
+      unclaimedRanges.push({ offset: reached, length: slot.offset - reached });
+    reached = Math.max(reached, slot.end);
+  }
+  if (reached < fileSize)
+    unclaimedRanges.push({ offset: reached, length: fileSize - reached });
   return {
     metadata: {
       kind: "mql-program",
@@ -334,5 +467,7 @@ export const parseMqlProgramLayout = (
     },
     regions,
     limitations,
+    unclaimedRanges,
+    slotPaddingRanges,
   };
 };

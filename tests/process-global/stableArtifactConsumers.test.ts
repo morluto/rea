@@ -1,3 +1,5 @@
+import { SolidityMetadataBindingProvider } from "../../src/evm/SolidityMetadataBindingProvider.js";
+import { verifySolidityMetadataInputSchema } from "../../src/domain/evm/solidityMetadataBinding.js";
 import { MavenGradleMetadataProvider } from "../../src/java/MavenGradleMetadataProvider.js";
 import { MavenGradleMetadataService } from "../../src/application/java/MavenGradleMetadataService.js";
 import { inspectMavenGradleMetadataInputSchema } from "../../src/domain/java/mavenGradleMetadata.js";
@@ -11,7 +13,7 @@ import { BinaryHardeningProvider } from "../../src/native/hardening/BinaryHarden
 import { inspectPeLoadConfigInputSchema } from "../../src/domain/native/peLoadConfig.js";
 import { inspectPeOverlayInputSchema } from "../../src/domain/native/peOverlay.js";
 import { inspectBinaryHardeningInputSchema } from "../../src/domain/native/binaryHardening.js";
-import { open, writeFile, type FileHandle } from "node:fs/promises";
+import { open, utimes, writeFile, type FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -152,6 +154,8 @@ import { inspectDwarfUnitsInputSchema } from "../../src/domain/native/dwarfUnits
 import { identifyNativeToolchainInputSchema } from "../../src/domain/native/nativeToolchain.js";
 import { inspectNativeInitializersInputSchema } from "../../src/domain/native/nativeInitializers.js";
 import { inspectElfUnwindRangesInputSchema } from "../../src/domain/native/elfUnwindRanges.js";
+import { inspectProvisioningProfileInputSchema } from "../../src/domain/apple/provisioningProfile.js";
+import { ProvisioningProfileProvider } from "../../src/native/apple/ProvisioningProfileProvider.js";
 import { inspectAppleIpsInputSchema } from "../../src/domain/native/appleIps.js";
 import { inspectKernelModuleInputSchema } from "../../src/domain/native/kernelModule.js";
 import { inspectElfDebugLinkInputSchema } from "../../src/domain/native/elfDebugLink.js";
@@ -187,6 +191,55 @@ beforeEach(() => {
   fault.onClose = undefined;
   fault.readFailure = undefined;
   fault.laterReadFailure = undefined;
+});
+
+it("retains both file identities when metadata descriptor cleanup fails", async () => {
+  const root = await createTestTempDirectory("rea-metadata-close-");
+  const path = join(root, "runtime.bin");
+  const metadataPath = join(root, "metadata.json");
+  const carrier = Buffer.from([0]);
+  const metadata = "{}";
+  await writeFile(path, carrier);
+  await writeFile(metadataPath, metadata);
+  fault.path = metadataPath;
+  const provider = new SolidityMetadataBindingProvider();
+  try {
+    const result = await provider.inspect(
+      verifySolidityMetadataInputSchema.parse({
+        path,
+        encoding: "raw",
+        metadata_path: metadataPath,
+      }),
+    );
+    if (result.ok) throw new Error("Expected metadata cleanup failure");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(projectAnalysisError(result.error).details).toMatchObject({
+      partial_observation: {
+        kind: "file-snapshot-hash",
+        path: metadataPath,
+        sha256: createHash("sha256").update(metadata).digest("hex"),
+      },
+      argument_observations: [
+        {
+          argument: "path",
+          observation: {
+            kind: "file-snapshot-hash",
+            path,
+            sha256: createHash("sha256").update(carrier).digest("hex"),
+          },
+        },
+      ],
+    });
+    await expect(provider.close()).rejects.toBeDefined();
+    fault.blocked.clear();
+    await provider.close();
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(fault.handles).toHaveLength(1);
+    expect(fault.handles[0]?.fd).toBe(-1);
+  } finally {
+    fault.blocked.clear();
+    await provider.close();
+  }
 });
 
 const staticProviders = [
@@ -268,6 +321,8 @@ it("reports a NuGet package changed after hashing when its ZIP decode fails", as
   const path = await selectedImage();
   const bytes = await nugetNupkgFixture();
   await writeFile(path, bytes);
+  const beforeRewrite = new Date("2000-01-01T00:00:00Z");
+  await utimes(path, beforeRewrite, beforeRewrite);
   fault.blockNew = false;
   const enumerate = ZipReader.prototype.getEntriesGenerator;
   const enumeration = vi
@@ -1380,6 +1435,7 @@ const stableArtifactProviders = [
   ["native initializers", () => new NativeInitializersProvider()],
   ["ELF unwind ranges", () => new ElfUnwindRangesProvider()],
   ["Apple IPS", () => new AppleIpsProvider()],
+  ["provisioning profile", () => new ProvisioningProfileProvider()],
   ["kernel module", () => new KernelModuleProvider()],
   ["ELF debug link", () => new ElfDebugLinkProvider()],
   ["ELF dependencies", () => new ElfDependenciesProvider()],
@@ -1457,6 +1513,12 @@ const inspectFileFailure = (
   if (provider instanceof AppleIpsProvider)
     return provider.inspect(
       inspectAppleIpsInputSchema.parse({ path }),
+      options,
+    );
+  if (provider instanceof ProvisioningProfileProvider)
+    return provider.inspect(
+      inspectProvisioningProfileInputSchema.parse({ path }),
+      undefined,
       options,
     );
   if (provider instanceof KernelModuleProvider)

@@ -67,9 +67,9 @@ export const providerCatalog = (sources) => {
       id,
       name,
       version,
-      capabilities: [...capabilities].sort((left, right) =>
-        left.localeCompare(right),
-      ),
+      capabilities: [...capabilities].sort(),
     }))
-    .sort((left, right) => left.id.localeCompare(right.id));
+    .sort((left, right) =>
+      left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+    );
 };

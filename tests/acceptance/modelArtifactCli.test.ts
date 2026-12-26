@@ -15,7 +15,10 @@ import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
 import { evidenceResult } from "../support/mcp/toolResult.js";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
 import {
   ggufFixture,
   ggufKLayouts,
@@ -58,6 +61,81 @@ const completeModelArguments = (
   ...options,
   "--json",
 ];
+
+cliTest(
+  "reads a shard index and pages retained mappings without shard files",
+  async ({ cli }) => {
+    const path = join(
+      await createTestTempDirectory("rea-index-"),
+      "model.safetensors.index.json",
+    );
+    const bytes = Buffer.from(
+      JSON.stringify({
+        metadata: { total_parameters: 8, total_size: 32 },
+        weight_map: {
+          "a.weight": "one.safetensors",
+          "a.bias": "one.safetensors",
+          "b.weight": "two.safetensors",
+        },
+      }),
+    );
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: completeModelArguments(path, "--hash", "full"),
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = modelArtifactSchema.parse(
+      INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(result.json)
+        .normalized_result,
+    );
+    const facts = {
+      tensor_count: 3,
+      shard_count: 2,
+      declared_total_size: "32",
+      declared_total_parameters: "8",
+    };
+    expect(report).toMatchObject({
+      format: "safetensors-index",
+      shard_index: facts,
+      artifact: {
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        header_length: bytes.length,
+      },
+      totals: { parameter_count: null, tensor_bytes: null, by_type: [] },
+      tensors: [],
+      coverage: { storage_sizes: "partial", tensor_ranges: "partial" },
+    });
+    expect(report.metadata.slice(3)).toMatchObject([
+      { key: "shard_counts.one.safetensors", value: 2, json_pointer: null },
+      { key: "shard_counts.two.safetensors", value: 1, json_pointer: null },
+    ]);
+    const call = await modelMcp.session.call();
+    const summary = evidenceResult(
+      await call("inspect_model_artifact", { path }),
+      modelArtifactSummaryViewResultSchema,
+    );
+    expect(summary.summary.shard_index).toEqual(facts);
+    await unlink(path);
+    const page = parseModelView(
+      await call("inspect_analysis_view", {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: summary.parent_evidence_id,
+        },
+        view: {
+          kind: "model-artifact",
+          collection: "metadata",
+          keys: ["weight_map.a.bias"],
+          fields: ["key", "value"],
+        },
+      }),
+      "Incorrect model view",
+    );
+    expect(page.items).toMatchObject([
+      { key: "weight_map.a.bias", value: "one.safetensors" },
+    ]);
+  },
+);
 
 cliTest(
   "preserves Python 2 OrderedDict names through the model CLI",
@@ -573,6 +651,46 @@ cliTest(
       },
     });
     expect(offsetFailure.error).not.toHaveProperty("recovery");
+  },
+);
+
+cliTest(
+  "reports a truncated safetensors header as truncated through the CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-short-safetensors-");
+    const path = join(root, "short.safetensors");
+    const fixture = safetensorsFixture(
+      JSON.stringify({
+        weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] },
+      }).padEnd(64, " "),
+      Buffer.alloc(4),
+    );
+    const bytes = fixture.bytes.subarray(0, 20);
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-model-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    const call = await modelMcp.session.call();
+    const { error } = parseMcpToolError(
+      await call("inspect_model_artifact", { path }),
+    );
+    expectAdapterErrorParity(error, result.json, "inspect_model_artifact");
+    expect(error).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_model_artifact",
+        path,
+        failure_kind: "truncated",
+        format: "model",
+        offset: 0,
+        field: "header",
+        available_bytes: 20,
+        required_bytes: 72,
+      },
+    });
   },
 );
 

@@ -13,9 +13,9 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { executeWorkflowFixture } from "../../support/workflowGit.js";
 
 const upstream =
-  "https://downloads.mitmproxy.org/12.3.1/mitmproxy-12.3.1-linux-x86_64.tar.gz";
+  "https://downloads.mitmproxy.org/12.3.1/mitmproxy-12.3.1-linux-aarch64.tar.gz";
 const digest =
-  "f7b4237f5702f6cd21357fe6e4680a7e905f8f9b816b872230d018ea696c34d5";
+  "97a21d57b2288f7e293e63d3b11af34f394a8bbf760e6cf101ed1d57057a1f40";
 
 async function fixture(
   outcome: "recover" | "reset" | "not-found" | "bad-digest",

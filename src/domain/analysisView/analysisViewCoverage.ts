@@ -1,5 +1,5 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { z } from "zod";
 
@@ -10,6 +10,19 @@ export const analysisViewCoverageSchema = z.strictObject({
   next_offset: z.int().nonnegative().nullable(),
   exhausted: z.boolean(),
 });
+
+const unknownViewCoverageSchema = z.strictObject({
+  status: z.literal("unknown"),
+  examined: z.literal(0),
+  total: z.null(),
+  next_offset: z.null(),
+  exhausted: z.null(),
+});
+
+export const unknownableViewCoverageSchema = z.union([
+  analysisViewCoverageSchema,
+  unknownViewCoverageSchema,
+]);
 
 const unavailableViewCoverageSchema = z.strictObject({
   status: z.literal("unavailable"),
@@ -26,6 +39,15 @@ export const nullableCollectionViewCoverageSchema = z.discriminatedUnion(
 
 export type AnalysisViewCoverage = z.output<typeof analysisViewCoverageSchema>;
 
+export const unknownViewCoverage = (): z.output<
+  typeof unknownViewCoverageSchema
+> => ({
+  status: "unknown",
+  examined: 0,
+  total: null,
+  next_offset: null,
+  exhausted: null,
+});
 export const unavailableViewCoverage = (): z.output<
   typeof unavailableViewCoverageSchema
 > => ({
@@ -96,30 +118,42 @@ export const boundedViewMessages = (
   field: "limitations" | "unknowns",
   required: readonly string[] = [],
 ): string[] => {
-  const priority = uniqueSorted(required);
-  const unique = uniqueSorted([...priority, ...values]);
+  const unique = new Set(values);
+  for (const value of required) unique.add(value);
+  let totalBytes = 0;
+  for (const value of unique) {
+    totalBytes += messageWireBytes(value);
+    if (totalBytes > ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT) break;
+  }
+  if (totalBytes <= ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT)
+    return [...unique].sort(compareUnicodeCodePoints);
+
+  const count = unique.size;
   const notice = (omitted: number): string =>
     `${String(omitted)} additional ${field} omitted from this view; consult source parent Evidence ${parentEvidenceId} for the complete list (the caller-supplied record, or its retaining session).`;
-  const totalBytes = unique.reduce(
-    (total, value) => total + messageWireBytes(value),
-    0,
-  );
-  if (totalBytes <= ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT) return unique;
-
   let remaining =
-    ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT - messageWireBytes(notice(unique.length));
-  const retained = new Set<string>();
-  for (const value of [...priority, ...unique]) {
-    if (retained.has(value)) continue;
-    const bytes = messageWireBytes(value);
-    if (bytes > remaining) continue;
-    retained.add(value);
-    remaining -= bytes;
+    ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT - messageWireBytes(notice(count));
+  const retained: string[] = [];
+  const select = (messages: ReadonlySet<string>) => {
+    const candidates: string[] = [];
+    for (const value of messages)
+      if (messageWireBytes(value) <= remaining) candidates.push(value);
+    for (const value of candidates.sort(compareUnicodeCodePoints)) {
+      const bytes = messageWireBytes(value);
+      if (bytes > remaining) continue;
+      retained.push(value);
+      remaining -= bytes;
+    }
+  };
+  if (required.length > 0) {
+    const priority = new Set(required);
+    for (const value of priority) unique.delete(value);
+    select(priority);
   }
-  const omitted = unique.length - retained.size;
-  return omitted === 0
-    ? unique
-    : [...uniqueSorted([...retained]), notice(omitted)];
+  select(unique);
+  if (required.length > 0) retained.sort(compareUnicodeCodePoints);
+  retained.push(notice(count - retained.length));
+  return retained;
 };
 
 export const boundedViewLimitations = (

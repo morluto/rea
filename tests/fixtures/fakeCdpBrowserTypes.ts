@@ -13,7 +13,13 @@ export interface FakeCdpBrowser {
   readonly endpoint: string;
   readonly browserWebSocketUrl: string;
   readonly allowedOrigin: string;
+  readonly approvedPage: {
+    readonly cdp_endpoint: string;
+    readonly allowed_origins: string[];
+    readonly target_id: string;
+  };
   readonly commands: readonly FakeCdpCommand[];
+  isListening(): boolean;
   activeConnectionCount(): number;
   openedConnectionCount(): number;
   emitRawMessage(message: string | Buffer): void;

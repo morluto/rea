@@ -37,6 +37,9 @@ const packageJsonSchema = z.object({
   name: z.string(),
   version: z.string(),
   packageManager: z.string(),
+  dependencies: z.record(z.string(), z.string()),
+  devDependencies: z.record(z.string(), z.string()),
+  optionalDependencies: z.record(z.string(), z.string()).optional(),
   scripts: z.record(z.string(), z.string()),
 });
 const turboConfigSchema = z.object({
@@ -153,13 +156,11 @@ describe("non-Turborepo direct source build", () => {
 
     const buildDirect = packageJson.scripts["build:direct"];
     const buildDirectRun = packageJson.scripts["build:direct:run"];
-    expect(buildDirect).toBeDefined();
+    expect(buildDirect).toBe(
+      "node scripts/run-exclusive.mjs --check-deps artifacts npm run build:direct:run",
+    );
     expect(buildDirectRun).toBeDefined();
-    expect(buildDirect).not.toMatch(/\bturbo\b|run-turbo\.mjs/u);
     expect(buildDirectRun).not.toMatch(/\bturbo\b|run-turbo\.mjs/u);
-    expect(buildDirect).toContain("scripts/check-dependency-install.mjs");
-    expect(buildDirect).toContain("scripts/run-exclusive.mjs artifacts");
-    expect(buildDirect).toContain("npm run build:direct:run");
 
     const chain: string[] = [];
     const visit = (task: string) => {

@@ -10,6 +10,11 @@ const SUMMARY_ARGUMENT_GROUPS = 32;
 const SUMMARY_GUIDS = 16;
 const SUMMARY_TEXT_UNITS = 200;
 
+interface EnumArgumentGroup {
+  readonly defined_here: boolean;
+  sites: number;
+}
+
 const count = z.int().nonnegative();
 
 export const managedFeatureInventorySummarySchema =
@@ -56,24 +61,32 @@ export const projectManagedFeatureInventoryView = createSummaryReportProjector(
       ),
       SUMMARY_ENUMS,
     );
-    const groups = new Map<
-      string,
-      { defined_here: boolean; sites: number; values: Set<string> }
-    >();
+    const groups = new Map<string, EnumArgumentGroup>();
     for (const argument of report.enum_arguments) {
-      const group = groups.get(argument.enum) ?? {
-        defined_here: argument.defined_here,
-        sites: 0,
-        values: new Set<string>(),
-      };
-      group.sites += 1;
-      group.values.add(argument.value);
-      groups.set(argument.enum, group);
+      const group = groups.get(argument.enum);
+      if (group === undefined)
+        groups.set(argument.enum, {
+          defined_here: argument.defined_here,
+          sites: 1,
+        });
+      else group.sites += 1;
     }
-    const ranked = boundedList(
-      [...groups].sort(([, left], [, right]) => right.sites - left.sites),
-      SUMMARY_ARGUMENT_GROUPS,
+    const items: [string, EnumArgumentGroup][] = [];
+    groups.forEach((group, name) => {
+      const last = items[SUMMARY_ARGUMENT_GROUPS - 1];
+      if (last !== undefined && last[1].sites >= group.sites) return;
+      let position = items.length;
+      while (position > 0 && items[position - 1]![1].sites < group.sites)
+        position -= 1;
+      items.splice(position, 0, [name, group]);
+      if (items.length > SUMMARY_ARGUMENT_GROUPS) items.pop();
+    });
+    const ranked = { items, omitted: groups.size - items.length };
+    const values = new Map(
+      ranked.items.map(([name]) => [name, new Set<string>()]),
     );
+    for (const argument of report.enum_arguments)
+      values.get(argument.enum)?.add(argument.value);
     const guids = boundedList(report.guid_literals, SUMMARY_GUIDS);
     const summary = {
       artifact: report.artifact,
@@ -89,7 +102,7 @@ export const projectManagedFeatureInventoryView = createSummaryReportProjector(
         enum: text.clip(name),
         defined_here: group.defined_here,
         sites: group.sites,
-        distinct_values: group.values.size,
+        distinct_values: values.get(name)!.size,
       })),
       enum_argument_group_count: groups.size,
       enum_argument_count: report.enum_arguments.length,

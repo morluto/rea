@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { recognizeArtifactFormat } from "../artifactFormatRecognition.js";
 import {
   createMftDecoder,
+  endsInsideMftFileRecordMagic,
   hasMftFileRecordHeader,
   parseMftIndex,
   selectMftMetadata,
@@ -215,7 +217,9 @@ describe("MFT header facts", () => {
     const carrier = Buffer.alloc(stream.length + 7, 0xcc);
     carrier.set(stream, 7);
     const bytes = carrier.subarray(7);
-    expect(hasMftFileRecordHeader(bytes.subarray(0, 42))).toBe(true);
+    expect(hasMftFileRecordHeader(bytes.subarray(0, 42), bytes.length)).toBe(
+      true,
+    );
     const parsed = parseMftIndex(bytes);
     if (!parsed.ok) throw new Error(parsed.error.message);
     expect(parsed.value.records).toMatchObject([
@@ -508,14 +512,48 @@ describe("MFT record slots", () => {
 });
 
 describe("parseMftIndex refusals and limits", () => {
-  it("refuses a file shorter than one record header", () => {
-    const parsed = parseMftIndex(new Uint8Array(32));
+  it("reports a FILE-signed file shorter than one record header as truncated", () => {
+    const parsed = parseMftIndex(recordOf().subarray(0, 32));
     expect(parsed.ok).toBe(false);
     if (parsed.ok) return;
-    expect(parsed.error.message).toMatch(
-      /shorter than one 42-byte record header/u,
-    );
+    expect(parsed.error).toMatchObject({
+      kind: "truncated",
+      message: "file is 32 bytes, shorter than one 42-byte record header",
+      extent: { availableBytes: 32, requiredBytes: 42 },
+    });
   });
+
+  it.each([
+    { length: 8, usaEntries: 3 },
+    { length: 31, usaEntries: 3 },
+    { length: 32, usaEntries: 0 },
+  ])(
+    "recognizes a $length-byte record prefix from an available declaration",
+    ({ length, usaEntries }) => {
+      const bytes = Buffer.from(recordOf({ usaEntries }).subarray(0, length));
+      expect(
+        recognizeArtifactFormat({
+          prefix: bytes,
+          fileSize: bytes.length,
+          espFlashLayout: false,
+        }),
+      ).toMatchObject({ state: "recognized", format: "ntfs-mft" });
+    },
+  );
+
+  it.each(["FILE", "FILE NOT FOUND", "FILE NOT FOUND: no matching file"])(
+    "does not recognize plain text starting with FILE as ntfs-mft (%s)",
+    (text) => {
+      const bytes = Buffer.from(text);
+      expect(
+        recognizeArtifactFormat({
+          prefix: bytes,
+          fileSize: bytes.length,
+          espFlashLayout: false,
+        })?.format,
+      ).not.toBe("ntfs-mft");
+    },
+  );
 
   it("refuses bytes that do not start with the FILE signature", () => {
     const parsed = parseMftIndex(Buffer.alloc(2048, 0x41));
@@ -524,6 +562,29 @@ describe("parseMftIndex refusals and limits", () => {
     expect(parsed.error.message).toMatch(
       /does not begin with the FILE signature/u,
     );
+  });
+
+  it("recognizes a file that ends inside the FILE magic", () => {
+    const cutMagic = Buffer.from("FIL", "latin1");
+    expect(endsInsideMftFileRecordMagic(cutMagic, 3)).toBe(true);
+    expect(endsInsideMftFileRecordMagic(cutMagic, 64)).toBe(false);
+    expect(endsInsideMftFileRecordMagic(Buffer.from("FIX", "latin1"), 3)).toBe(
+      false,
+    );
+    expect(
+      recognizeArtifactFormat({
+        prefix: cutMagic,
+        fileSize: cutMagic.length,
+        espFlashLayout: false,
+      }),
+    ).toMatchObject({ state: "recognized", format: "ntfs-mft" });
+    const parsed = parseMftIndex(cutMagic);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.error).toMatchObject({
+      kind: "truncated",
+      extent: { availableBytes: 3, requiredBytes: 42 },
+    });
   });
 
   it("refuses a file above the fixed ceiling", () => {

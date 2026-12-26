@@ -4,8 +4,11 @@ import type { JsonValue } from "./jsonValue.js";
 import type { AddressedName } from "./native/nativeInventory.js";
 import type {
   MachoImportBinding,
+  ObjcClass,
   ObjcClassDiscoveryCoverage,
+  ObjcClassListCoverage,
 } from "./native/objcSwiftMetadata.js";
+import { nativeAddressInputSchema } from "./native/nativeAddress.js";
 import {
   classifySwiftSymbol,
   isSwiftSymbolName,
@@ -42,20 +45,72 @@ export const selectObjcClassCandidates = (
   });
 };
 
-/** Project selected class labels, coalescing only exact proven import identities. */
+const addressCoordinate = (address: string): string | undefined => {
+  const parsed = nativeAddressInputSchema.safeParse(address);
+  return parsed.success ? parsed.data : undefined;
+};
+
+export const selectObjcImageClasses = (
+  classes: readonly ObjcClass[],
+  pattern: string,
+): AddressedName[] =>
+  classes.flatMap((record) => {
+    const address = record.location?.address ?? null;
+    return record.is_meta_class !== false ||
+      address === null ||
+      record.evidence === undefined ||
+      record.evidence.length === 0 ||
+      record.list_membership === "unresolved" ||
+      (pattern.length > 0 && !record.name.includes(pattern))
+      ? []
+      : [{ address, name: record.name }];
+  });
+
+export interface ObjcImageClassList {
+  readonly coverage: ObjcClassListCoverage;
+  readonly classes: readonly AddressedName[];
+  readonly addresses: "program" | "file_declared";
+}
+
 export const projectObjcClassCandidates = (
   candidates: readonly AddressedName[],
   bindingScan: ObjcClassImportBindingScan,
+  imageClasses: ObjcImageClassList,
 ): JsonValue => {
   const classes = coalesceBoundClassAliases(candidates, bindingScan.bindings);
-  return {
-    count: classes.length,
-    classes,
+  const coverage = {
     identity_coverage: {
       status: bindingScan.coverage.status,
       reason: bindingScan.coverage.reason,
     },
+    class_list_coverage: imageClasses.coverage,
   };
+  if (imageClasses.addresses === "file_declared")
+    return {
+      count: classes.length,
+      classes,
+      ...coverage,
+      ...(imageClasses.classes.length === 0
+        ? {}
+        : {
+            file_declared_classes: imageClasses.classes.map(
+              ({ address, name }) => ({ name, file_declared_address: address }),
+            ),
+          }),
+    };
+  const known = new Set(
+    candidates.flatMap(({ address }) => {
+      const coordinate = addressCoordinate(address);
+      return coordinate === undefined ? [] : [coordinate];
+    }),
+  );
+  for (const entry of imageClasses.classes) {
+    const coordinate = addressCoordinate(entry.address);
+    if (coordinate === undefined || known.has(coordinate)) continue;
+    known.add(coordinate);
+    classes.push(toJsonEntry(entry));
+  }
+  return { count: classes.length, classes, ...coverage };
 };
 
 export const discoverObjcProtocols = (

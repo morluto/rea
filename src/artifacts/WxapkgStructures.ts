@@ -5,7 +5,7 @@ import {
   ArtifactReaderFailure,
   malformedArtifact,
   malformedArtifactFor,
-  truncatedArtifact,
+  truncatedArtifactFor,
   artifactReaderLimitFailure,
   assertArtifactReadActive,
 } from "../resources/index.js";
@@ -15,8 +15,11 @@ import { setImmediate } from "node:timers/promises";
 import {
   admitWxapkgMemberExtents,
   hasWxapkgEncryptedMagic,
+  hasWxapkgMagic,
+  WXAPKG_ENCRYPTED_MAGIC,
   readWxapkgHeaderFacts,
   resolveWxapkgIndexLayouts,
+  WXAPKG_HEADER_BYTES,
   WXAPKG_MIN_ROW_BYTES,
   type WxapkgIndexLayout,
   type WxapkgIndexLayoutFailure,
@@ -28,8 +31,7 @@ const HEADER_PREFIX_BYTES = 64;
 
 export const wxapkgFormatFailure = malformedArtifactFor("wxapkg", "wxapkg");
 
-const wxapkgTruncatedFailure = (detail: string): ArtifactReaderFailure =>
-  truncatedArtifact("wxapkg", `wxapkg is truncated: ${detail}`);
+const wxapkgTruncatedFailure = truncatedArtifactFor("wxapkg", "wxapkg");
 
 const directoryLimit = (limits: WxapkgReaderLimits) => (): Error =>
   artifactReaderLimitFailure(
@@ -76,7 +78,20 @@ export const readWxapkgHeader = async (
     size,
     signal,
   );
-  if (hasWxapkgEncryptedMagic(prefix))
+  if (
+    prefix.length < WXAPKG_ENCRYPTED_MAGIC.length &&
+    hasWxapkgEncryptedMagic(prefix, size)
+  )
+    throw wxapkgTruncatedFailure(
+      `V1MMWX magic is cut short: ${String(prefix.length)} bytes available, ${String(WXAPKG_ENCRYPTED_MAGIC.length)} required`,
+      {
+        offset: 0,
+        field: "magic",
+        availableBytes: prefix.length,
+        requiredBytes: WXAPKG_ENCRYPTED_MAGIC.length,
+      },
+    );
+  if (hasWxapkgEncryptedMagic(prefix, size))
     return {
       info: 0,
       indexLength: 0,
@@ -84,10 +99,20 @@ export const readWxapkgHeader = async (
       fileCount: 0,
       layout: { status: "encrypted" },
     };
+  if (prefix.length < WXAPKG_HEADER_BYTES && hasWxapkgMagic(prefix))
+    throw wxapkgTruncatedFailure(
+      `header is cut short after its magic: ${String(prefix.length)} bytes available, ${String(WXAPKG_HEADER_BYTES)} required`,
+      {
+        offset: 0,
+        field: "header",
+        availableBytes: prefix.length,
+        requiredBytes: WXAPKG_HEADER_BYTES,
+      },
+    );
   const facts = readWxapkgHeaderFacts(prefix);
   if (facts === undefined) return undefined;
   const indexes = resolveWxapkgIndexLayouts(facts, size);
-  if (!indexes.ok) throw wxapkgIndexLayoutFailure(indexes.error);
+  if (!indexes.ok) throw wxapkgIndexLayoutFailure(indexes.error, size);
   return {
     ...facts,
     layout: { status: "available", indexLayouts: indexes.value },
@@ -96,11 +121,23 @@ export const readWxapkgHeader = async (
 
 const wxapkgIndexLayoutFailure = (
   failure: WxapkgIndexLayoutFailure,
+  availableBytes: number,
 ): ArtifactReaderFailure =>
   wxapkgTruncatedFailure(
     failure._tag === "DataRegionExceedsFile"
       ? "declared data region exceeds the file"
       : "declared member table exceeds the file",
+    failure.requiredBytes === undefined
+      ? undefined
+      : {
+          field:
+            failure._tag === "DataRegionExceedsFile"
+              ? "data_region"
+              : "member_table",
+          offset: 0,
+          availableBytes,
+          requiredBytes: failure.requiredBytes,
+        },
   );
 
 export const readWxapkgFileTable = async (

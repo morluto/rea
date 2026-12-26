@@ -13,6 +13,7 @@ import {
 } from "./Doctor.fixture.js";
 import { runDoctor, systemDoctorHost, type DoctorHost } from "./Doctor.js";
 import { err } from "../domain/result.js";
+import { parseLinuxDistribution } from "./LinuxHopper.js";
 import { HopperReleaseError } from "./HopperReleaseFeed.js";
 import { MAC_HOPPER_SYSTEM_LAUNCHER } from "../hopperPaths/MacHopperPaths.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -138,6 +139,13 @@ describe("doctor Hopper startup timeout", () => {
     const blocked = await runDoctor(undefined, timeoutHost("abc", ghidra), {
       providers: ["ghidra"],
     });
+    expect(blocked).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: ["ghidra"],
+        blocking_checks: [],
+      },
+    });
     expect(blocked.healthy).toBe(false);
     expect(scopeChecksOf(blocked)).toContainEqual(
       expect.objectContaining({
@@ -156,6 +164,13 @@ describe("doctor Hopper startup timeout", () => {
       providers: ["ghidra"],
     });
     expect(ready.healthy).toBe(true);
+    expect(ready).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: expect.arrayContaining(["ghidra"]),
+        blocking_checks: [],
+      },
+    });
     expect(ready.scope_checks).toContainEqual(
       expect.objectContaining({ name: "hopper-startup-timeout", ok: true }),
     );
@@ -514,7 +529,7 @@ describe("doctor", () => {
       ),
     ).toEqual({
       node: `Install ${SUPPORTED_NODE_VERSION_PROSE}.`,
-      host: "REA supports macOS 12+, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires an x86_64 host running Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy.",
+      host: "REA supports macOS 12+, NixOS, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires an x86_64 host running Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy.",
       hopper: "Upgrade to macOS 12 or newer.",
     });
   });
@@ -774,7 +789,9 @@ describe("doctor installation identity", () => {
     expect(result.healthy).toBe(false);
     expect(result.identity?.skill).toMatchObject({
       state: "missing",
-      remediation: expect.stringMatching(/rea setup.*update.*skill/i),
+      remediation: expect.stringContaining(
+        "rea setup --skill-client shared --skill",
+      ),
     });
     expect(result.checks).toContainEqual({
       name: "skill:identity",
@@ -1234,7 +1251,7 @@ describe("doctor scoped readiness", () => {
         platform: "linux",
         linuxDistribution: () =>
           Promise.resolve({
-            id: "nixos",
+            id: "unknown",
             packageFamily: undefined,
             hopperSetupSupported: false,
           }),
@@ -1296,6 +1313,28 @@ describe("doctor scoped readiness", () => {
       expect(advice).not.toContain("Run rea setup to install Hopper");
     },
   );
+
+  it("recognizes NixOS while reporting a missing provider separately", async () => {
+    const report = await runDoctor(
+      undefined,
+      host({
+        platform: "linux",
+        linuxDistribution: async () =>
+          parseLinuxDistribution("ID=nixos\nVERSION_ID=26.05\n", "x64"),
+        executable: async () => false,
+      }),
+    );
+    expect(report.checks.find(({ name }) => name === "host")).toMatchObject({
+      ok: true,
+      detail: "nixos 26.05",
+    });
+    expect(report.checks.find(({ name }) => name === "hopper")).toMatchObject({
+      ok: false,
+      classification: "missing_analysis_engine",
+      remediation: expect.stringContaining("nixos"),
+    });
+    expect(report.environment_healthy).toBe(false);
+  });
 
   it("accepts a Debian-family host that has no tested Hopper package", async () => {
     const result = await runDoctor(

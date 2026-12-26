@@ -363,7 +363,9 @@ const expectRetainedProjection = (
     throw new Error("Expected a completed page and reference Evidence");
   const partial = parseEvidence(observation);
   expect(partial).toEqual(reference);
-  expect(partial.normalized_result).toEqual(projected.value);
+  expect(partial.normalized_result).toEqual(
+    analysisView.sealAnalysisView(projected.value),
+  );
   expect(partial).toMatchObject({
     operation: "inspect_analysis_view",
     evidence_links: [parent.evidence_id],

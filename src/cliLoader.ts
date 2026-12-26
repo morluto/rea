@@ -1,20 +1,19 @@
-import type { CliGlobalArguments } from "./cliBuiltinArguments.js";
-import { RECORDED_CLI_COMMAND_REGISTRATIONS } from "./recordedCliCommandRegistrations.js";
+import {
+  isCliOutputSwitch,
+  parseCliGlobalArguments,
+  type CliGlobalArguments,
+} from "./cliBuiltinArguments.js";
+import {
+  RECORDED_CLI_COMMAND_REGISTRATIONS,
+  recordedCliRootCommands,
+} from "./recordedCliCommandRegistrations.js";
 import {
   CLI_COMMAND_REGISTRATIONS,
   type CliCommandRegistrationId,
 } from "./cli/cliCommandRegistrations.js";
+import { PRODUCT_IDENTITY } from "./identity.js";
 import type { CliResultOutput } from "./cli/cliResultOutput.js";
-import type { CliInstance } from "./cli/types.js";
-
-const COMMAND_OUTPUT_FLAGS: ReadonlySet<string> = new Set([
-  "--json",
-  "--full-output",
-  "--token-count",
-  "--timings",
-  "--no-timings",
-  "--no-retain",
-]);
+import type { CliCompletionInput, CliInstance } from "./cli/types.js";
 
 const COMMAND_DISCOVERY_FLAGS: ReadonlySet<string> = new Set([
   "--help",
@@ -27,25 +26,39 @@ const COMMAND_DISCOVERY_FLAGS: ReadonlySet<string> = new Set([
 const isRegistrationId = (id: string): id is CliCommandRegistrationId =>
   Object.hasOwn(CLI_COMMAND_REGISTRATIONS, id);
 
+type CliRequest = CliGlobalArguments | CliCompletionInput;
+
 const selectCliRegistrations = (
-  global: CliGlobalArguments | undefined,
+  request: CliRequest | undefined,
   recorded: Readonly<Record<string, string>> | undefined,
-): readonly CliCommandRegistrationId[] | undefined => {
-  if (global === undefined) return undefined;
-  const { command, flags } = global;
-  if (flags.has("--mcp") && command.length > 0) return [];
-  if (command.length === 0 && flags.size === 1 && flags.has("--version"))
-    return [];
-  if (recorded === undefined) return undefined;
-  for (const flag of flags)
-    if (
-      !COMMAND_OUTPUT_FLAGS.has(flag) &&
-      !COMMAND_DISCOVERY_FLAGS.has(flag) &&
-      !flag.startsWith("--timings=")
-    )
-      return undefined;
-  const name = command[0];
-  if (name === undefined || !Object.hasOwn(recorded, name)) return undefined;
+): readonly CliCommandRegistrationId[] | "root" | undefined => {
+  if (request === undefined) return undefined;
+  let name: string | undefined;
+  let needsIndex = false;
+  if ("kind" in request) {
+    if (request.kind !== "words") return [];
+    if (request.before.length === 0) return "root";
+    name = parseCliGlobalArguments(request.before).command[0];
+  } else {
+    const { command, flags } = request;
+    if (flags.has("--mcp") && command.length > 0) return [];
+    if (command.length === 0 && flags.size === 1 && flags.has("--version"))
+      return [];
+    for (const flag of flags)
+      if (!isCliOutputSwitch(flag) && !COMMAND_DISCOVERY_FLAGS.has(flag))
+        return undefined;
+    name = command[0];
+    needsIndex = flags.has("--llms") || flags.has("--llms-full");
+  }
+  if (recorded === undefined || name === undefined) return undefined;
+  if (name === "mcp" || name === "completions")
+    return needsIndex ? undefined : [];
+  if (!Object.hasOwn(recorded, name))
+    return "kind" in request ||
+      (needsIndex && name === PRODUCT_IDENTITY.cliBinary) ||
+      name.startsWith("-")
+      ? undefined
+      : "root";
   const id = recorded[name]!;
   return isRegistrationId(id) ? [id] : undefined;
 };
@@ -56,15 +69,23 @@ export interface CliRuntime {
 }
 
 export const loadCliRuntime = async (
-  global: CliGlobalArguments | undefined,
+  request: CliRequest | undefined,
   environment: NodeJS.ProcessEnv,
   savedDefaults: ReadonlySet<string> | undefined,
   options: { readonly finalizeJavaScriptAnalysis?: boolean } = {},
 ): Promise<CliRuntime> => {
-  const ids = selectCliRegistrations(
-    global,
+  const selection = selectCliRegistrations(
+    request,
     RECORDED_CLI_COMMAND_REGISTRATIONS,
   );
+  const rootCommands =
+    selection === "root" ? recordedCliRootCommands() : undefined;
+  const ids: readonly CliCommandRegistrationId[] | undefined =
+    selection !== "root"
+      ? selection
+      : rootCommands === undefined
+        ? undefined
+        : [];
   const javascriptAnalysis =
     options.finalizeJavaScriptAnalysis === true &&
     (ids === undefined ||
@@ -109,6 +130,7 @@ export const loadCliRuntime = async (
     createCli: (resultOutput) =>
       createCliShell({
         selectedEnvironment: environment,
+        rootCommands,
         savedDefaults,
         resultOutput,
         javascriptAnalysis,

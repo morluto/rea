@@ -1,4 +1,5 @@
-document.querySelector("#export").addEventListener("click", async () => {
+document.querySelector("#export").addEventListener("click", async (event) => {
+  if (event.defaultPrevented) return;
   const status = document.querySelector("#status");
   try {
     const response = await fetch("./notes.json");

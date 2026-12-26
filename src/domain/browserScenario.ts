@@ -296,6 +296,10 @@ export const browserScenarioSchema = browserScenarioInputSchema.superRefine(
 );
 export type BrowserScenario = z.infer<typeof browserScenarioSchema>;
 
+export const admittedBrowserScenarioSchema = z
+  .custom<ScenarioShape>()
+  .superRefine(validateBrowserScenario);
+
 export interface ScenarioLiteralCredential {
   readonly id: string;
   readonly value: string;

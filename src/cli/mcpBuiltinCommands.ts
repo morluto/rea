@@ -1,8 +1,13 @@
 import { mcpRegistrationOptionsSchema } from "../contracts/mcpRegistration.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 
-import type { CliGlobalArguments } from "../cliBuiltinArguments.js";
 import {
+  classifyMcpAddDiscovery,
+  type CliGlobalArguments,
+} from "../cliBuiltinArguments.js";
+import {
+  CLI_DOCUMENT_OUTPUT_FORMATS,
+  CLI_SINGLE_REPORT_FORMATS,
   readCliOutputArguments,
   structuredOutputRequested,
 } from "./cliOutput.js";
@@ -13,6 +18,15 @@ import type { CliInstance } from "./types.js";
 
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 
+export const MCP_ADD_GLOBAL_OPTIONS = { formats: CLI_SINGLE_REPORT_FORMATS };
+
+export const mcpAddOutputFormats = (flags: ReadonlySet<string>) => {
+  const discovery = classifyMcpAddDiscovery(flags);
+  return discovery === "bypass" || discovery === "version"
+    ? CLI_DOCUMENT_OUTPUT_FORMATS
+    : MCP_ADD_GLOBAL_OPTIONS.formats;
+};
+
 export const MCP_SUBCOMMANDS = new Map([
   [
     "add",
@@ -20,6 +34,7 @@ export const MCP_SUBCOMMANDS = new Map([
       description: "Register as MCP server",
       alias: { command: "c" },
       options: mcpRegistrationOptionsSchema,
+      globalOptions: MCP_ADD_GLOBAL_OPTIONS,
     },
   ],
   ["doctor", { description: "Validate MCP server startup and tool listing" }],
@@ -51,7 +66,7 @@ export const reportUnknownMcpSubcommand = (
   stdoutIsTerminal: boolean,
 ): boolean => {
   const started = performance.now();
-  const { arguments: arguments_, command } = global;
+  const { arguments: arguments_, command, globalsEnd } = global;
   const [entry, subcommand] = command;
   const outputValues = new Set(global.outputValues.map(({ index }) => index));
   if (
@@ -60,7 +75,9 @@ export const reportUnknownMcpSubcommand = (
     MCP_SUBCOMMANDS.has(subcommand) ||
     arguments_.some(
       (token, index) =>
-        !outputValues.has(index) && PRECEDING_BUILTIN_FLAGS.has(token),
+        index < globalsEnd &&
+        !outputValues.has(index) &&
+        PRECEDING_BUILTIN_FLAGS.has(token),
     )
   )
     return false;

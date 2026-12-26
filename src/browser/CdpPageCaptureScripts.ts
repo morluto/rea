@@ -177,6 +177,7 @@ const keyAndBuildInventory = (
         scriptKey,
         declaredUrl: item.source_map_url,
         fetchUrl: sourceMapRawUrl,
+        scriptUrl: item.url,
       });
     return { script_key: scriptKey, ...item };
   });

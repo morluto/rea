@@ -13,7 +13,7 @@ import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import Ajv2020 from "ajv/dist/2020.js";
 
 import {
@@ -21,6 +21,7 @@ import {
   readProcessRunId,
 } from "../../../dist/process/ProcessOwnership.js";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 
 const execute = promisify(execFile);
 
@@ -95,44 +96,42 @@ bridge.exposeInMainWorld("fixture", {
 });`,
     );
   };
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
-    env: {
-      ...Object.fromEntries(
-        ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"].flatMap((name) =>
-          process.env[name] === undefined ? [] : [[name, process.env[name]]],
-        ),
-      ),
-      PATH: process.env.PATH,
-      REA_LOG_LEVEL: "silent",
-      HOPPER_LAUNCHER_PATH: "/rea-unconfigured/hopper",
-    },
-    stderr: "pipe",
-  });
-  const client = completeEvidenceClient(
-    new Client({ name: "electron-real-e2e", version: "1" }),
-  );
-  let serverStderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    serverStderr += chunk.toString();
-  });
-  let application;
-  let stderr = "";
-  rootFixture.releaseAfter(() => client.close());
-  rootFixture.releaseAfter(() => transport.close());
-  rootFixture.releaseAfter(async () => {
-    if (!application?.pid) return;
-    const cleanup = await cleanupOwnedProcessGroup({
-      runId,
-      leaderPid: application.pid,
-      processGroupId: application.pid,
-      expectedParentPid: process.pid,
-      expectedCommand: executable,
-    });
-    assert.equal(cleanup.cleaned, true, JSON.stringify(cleanup));
-  });
   await withVerifierFixture(rootFixture, async () => {
+    const transport = await createOwnedMcpStdioTransport({
+      command: process.execPath,
+      arguments: [entrypoint, "mcp"],
+      env: {
+        ...Object.fromEntries(
+          ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"].flatMap((name) =>
+            process.env[name] === undefined ? [] : [[name, process.env[name]]],
+          ),
+        ),
+        PATH: process.env.PATH,
+        REA_LOG_LEVEL: "silent",
+        HOPPER_LAUNCHER_PATH: "/rea-unconfigured/hopper",
+      },
+      hostEnvironment: getDefaultEnvironment(),
+      expectedCommand: null,
+      sweepTokenOwnedProcesses: true,
+    });
+    const client = completeEvidenceClient(
+      new Client({ name: "electron-real-e2e", version: "1" }),
+    );
+    let application;
+    let stderr = "";
+    rootFixture.releaseAfter(() => client.close());
+    rootFixture.releaseAfter(() => transport.close());
+    rootFixture.releaseAfter(async () => {
+      if (!application?.pid) return;
+      const cleanup = await cleanupOwnedProcessGroup({
+        runId,
+        leaderPid: application.pid,
+        processGroupId: application.pid,
+        expectedParentPid: process.pid,
+        expectedCommand: executable,
+      });
+      assert.equal(cleanup.cleaned, true, JSON.stringify(cleanup));
+    });
     try {
       await prepare();
       await readProcessRunId(process.pid);
@@ -346,7 +345,7 @@ bridge.exposeInMainWorld("fixture", {
         });
     } catch (cause) {
       throw new Error(
-        `Electron public-tool verification failed: ${cause.message}\nMCP stderr:\n${serverStderr}`,
+        `Electron public-tool verification failed: ${cause.message}\nMCP stderr:\n${transport.diagnostics()?.stderr ?? ""}`,
         { cause },
       );
     }

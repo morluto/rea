@@ -2,7 +2,7 @@ import type { FileHandle } from "node:fs/promises";
 import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import {
-  ArtifactReaderFailure,
+  assertArtifactReadLength,
   assertArtifactReadActive,
   malformedArtifact,
   truncatedArtifact,
@@ -33,35 +33,36 @@ export const assertArtifactFileRange = (
     });
 };
 
+type ArtifactReadActivity = AbortSignal | (() => void);
+
 export const readArtifactFileBytes = async (
   format: string,
   handle: Pick<FileHandle, "read">,
   position: number,
   length: number,
   end: number,
-  signal?: AbortSignal,
+  activity?: ArtifactReadActivity,
+  destination?: Buffer,
 ): Promise<Buffer> => {
   assertArtifactFileRange(format, position, length, end);
-  const buffer = Buffer.alloc(length);
-  let consumed = 0;
-  while (consumed < length) {
-    assertArtifactReadActive(signal);
-    const { bytesRead } = await handle.read(
-      buffer,
-      consumed,
-      length - consumed,
-      position + consumed,
+  if (destination !== undefined && destination.length !== length)
+    throw invariantViolation(
+      `Artifact read destination has ${String(destination.length)} bytes for a ${String(length)}-byte range`,
     );
-    assertArtifactReadActive(signal);
-    if (bytesRead === 0)
-      throw new ArtifactReaderFailure(
-        "integrity",
-        "Artifact source ended before its admitted extent",
-        { integrityCheck: "read-coverage" },
-      );
-    consumed += bytesRead;
-  }
-  return buffer;
+  const assertActive =
+    typeof activity === "function"
+      ? activity
+      : () => assertArtifactReadActive(activity);
+  const bytes = await readFileHandleRange(
+    handle,
+    position,
+    length,
+    assertActive,
+    destination,
+  );
+  assertActive();
+  assertArtifactReadLength(format, position, length, bytes.length);
+  return destination ?? bytes;
 };
 
 export const createExactArtifactRead =
@@ -69,10 +70,18 @@ export const createExactArtifactRead =
     format: string,
     handle: Pick<FileHandle, "read">,
     end: number,
-    signal?: AbortSignal,
+    activity?: ArtifactReadActivity,
   ) =>
-  (offset: number, length: number): Promise<Buffer> =>
-    readArtifactFileBytes(format, handle, offset, length, end, signal);
+  (offset: number, length: number, destination?: Buffer): Promise<Buffer> =>
+    readArtifactFileBytes(
+      format,
+      handle,
+      offset,
+      length,
+      end,
+      activity,
+      destination,
+    );
 
 export const createBoundedArtifactRead =
   (
@@ -127,11 +136,6 @@ export const readExactArtifactSource = async (
   assertArtifactFileRange(format, offset, length, Math.min(end, source.size));
   const bytes = await readByteSourceSlice(source, offset, length);
   assertArtifactReadActive(signal);
-  if (bytes.length !== length)
-    throw new ArtifactReaderFailure(
-      "integrity",
-      "Artifact source ended before its admitted extent",
-      { integrityCheck: "read-coverage" },
-    );
+  assertArtifactReadLength(format, offset, length, bytes.length);
   return bytes;
 };
