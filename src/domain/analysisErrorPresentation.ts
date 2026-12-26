@@ -45,6 +45,7 @@ import { classifyAnalysisError } from "./analysisErrorClassification.js";
 import {
   analysisRefusalMessage,
   analysisRefusalRemediation,
+  artifactReaderLimitRemediation,
 } from "./analysisRefusal.js";
 import {
   primaryAnalysisError,
@@ -213,18 +214,11 @@ export const analysisErrorRemediationAction = (
     if (refusal !== undefined)
       return analysisRefusalRemediation(refusal, callerLifetime);
     if (error.remediationAction !== undefined) return error.remediationAction;
+    if (error.readerLimit !== undefined)
+      return artifactReaderLimitRemediation(error.operation, error.readerLimit);
+    if (error.reason === "limit" && error.boundary === "capacity")
+      return "Use an artifact within the capacity reported in details.detail. Changing output detail or retrying the unchanged input does not remove this boundary.";
   }
-  if (
-    error instanceof ArtifactOperationError &&
-    error.readerLimit !== undefined
-  )
-    return error.userMessage ?? error.detail ?? error.message;
-  if (
-    error instanceof ArtifactOperationError &&
-    error.reason === "limit" &&
-    error.boundary === "capacity"
-  )
-    return "Use an artifact within the capacity reported in details.detail. Changing output detail or retrying the unchanged input does not remove this boundary.";
   if (error instanceof EvidenceReferenceError)
     return error.reason === "missing" &&
       error.referenceScope === "retained-closure"
@@ -275,6 +269,11 @@ export const analysisErrorRemediationAction = (
     error.constraint === "target_in_use"
   )
     return "Wait for the file to become available or select a readable copy, then retry.";
+  if (
+    error instanceof BinaryTargetError &&
+    error.constraint === "debug_companion_rejected"
+  )
+    return "Correct dsym_path so it names a .dSYM bundle whose DWARF member carries the target image's LC_UUID, or omit dsym_path to analyze without debug types.";
   if (
     error instanceof BinaryTargetError &&
     error.constraint === "file_format_rejected"
@@ -717,6 +716,8 @@ const presentedRelatedInputs = (
           "vector_table_address",
         ],
       };
+    if (error.constraint === "debug_companion_rejected")
+      return { parameters: ["dsym_path"] };
     if (error.constraint === "wasm_requires_static_inspection")
       return { operations: ["inspect_wasm_artifact"] };
   }

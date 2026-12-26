@@ -12,6 +12,22 @@ let
     })
     nextRea
     ;
+  verifyMcp = ''
+    started=$SECONDS
+    env -i HOME="$HOME" PATH=/no-ambient-tools REA_MCP_DOCTOR_DEADLINE_MS=300000 \
+      "''${command[@]}" doctor --json > mcp.json || {
+      status=$?
+      echo "Guest MCP doctor exited $status after $((SECONDS - started)) seconds" >&2
+      jq -c '.checks[]? | select(.ok == false) | {name, detail: .detail[:320]}' mcp.json >&2 || true
+      exit "$status"
+    }
+    echo "Guest MCP doctor passed in $((SECONDS - started)) seconds" >&2
+    jq -e '
+      .healthy and .adapter == "production-stdio"
+      and .inventory.tools.observed > 0
+      and .inventory.tools.expected == .inventory.tools.observed
+    ' mcp.json
+  '';
   smoke = pkgs.writeShellScript "rea-user-check" ''
     set -euo pipefail
     trap 'echo "REA guest check failed at line $LINENO" >&2' ERR
@@ -31,26 +47,24 @@ let
     cmp before.json .claude.json
 
     mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' .claude.json)
-    started=$SECONDS
-    env -i HOME="$HOME" PATH=/no-ambient-tools REA_MCP_DOCTOR_DEADLINE_MS=300000 \
-      "''${command[@]}" doctor --json > mcp.json || {
-      status=$?
-      echo "Guest MCP doctor exited $status after $((SECONDS - started)) seconds" >&2
-      jq -c '.checks[]? | select(.ok == false) | {name, detail: .detail[:320]}' mcp.json >&2 || true
-      exit "$status"
-    }
-    echo "Guest MCP doctor passed in $((SECONDS - started)) seconds" >&2
-    jq -e '
-      .healthy and .adapter == "production-stdio"
-      and .inventory.tools.observed > 0
-      and .inventory.tools.expected == .inventory.tools.observed
-    ' mcp.json
+    ${verifyMcp}
 
     cp /run/current-system/sw/bin/ls sample-elf
     rea inspect-artifact ./sample-elf --json > elf.json
     jq -e '.normalized_result.substeps[0].evidence.normalized_result.manifest.root_format == "elf"' elf.json
     if rea update --json > update.json; then exit 1; fi
     jq -e '.reason == "managed-installation"' update.json
+  '';
+  systemCheck = pkgs.writeShellScript "rea-system-switch" ''
+    set -euo pipefail
+    trap 'echo "REA system switch check failed at line $LINENO" >&2' ERR
+    test "$(id -u)" != 0
+    cmp before.json .claude.json
+    mapfile -t command < <(jq -r '.mcpServers.rea | .command, .args[]' .claude.json)
+    test "''${command[0]}" -ef "$1/bin/rea"
+    test "$(command -v rea-agents)" -ef "$1/bin/rea-agents"
+    ${verifyMcp}
+    cmp before.json .claude.json
   '';
   userSmoke = pkgs.writeShellScript "rea-profile-check" ''
     set -euo pipefail
@@ -116,9 +130,7 @@ let
 
     verify() {
       test "$cli" -ef "$1/bin/rea"
-      env -i HOME="$HOME" PATH=/no-ambient-tools REA_MCP_DOCTOR_DEADLINE_MS=300000 \
-        "''${command[@]}" doctor --json > mcp.json
-      jq -e '.healthy and .inventory.tools.observed > 0' mcp.json
+      ${verifyMcp}
       setup "$cli" > again.json
       jq -e '.status == "ready" and .appliedActions == []' again.json
       sha256sum -c configs
@@ -187,10 +199,11 @@ in
 pkgs.testers.runNixOSTest {
   name = "rea";
   requiredFeatures.kvm = false;
-  globalTimeout = 2460;
+  globalTimeout = 3000;
   nodes.machine = {
     imports = [ rea.nixosModules.default ];
     programs.rea.enable = true;
+    specialisation.preview.configuration.programs.rea.package = nextRea;
     users.users.tester.isNormalUser = true;
     users.users.profileuser = {
       isNormalUser = true;
@@ -203,6 +216,7 @@ pkgs.testers.runNixOSTest {
     virtualisation = {
       additionalPaths = [
         smoke
+        systemCheck
         userSmoke
         generations
         removal
@@ -221,6 +235,12 @@ pkgs.testers.runNixOSTest {
 
     machine.wait_for_unit("multi-user.target")
     machine.succeed("su - tester -c ${smoke}", timeout=timedelta(minutes=15))
+    for system, package in [
+        ("/run/booted-system/specialisation/preview", "${nextRea}"),
+        ("/run/booted-system", "${package}"),
+    ]:
+        machine.succeed(f"{system}/bin/switch-to-configuration test", timeout=timedelta(minutes=5))
+        machine.succeed(f"su - tester -c '${systemCheck} {package}'", timeout=timedelta(minutes=8))
     machine.succeed("su - profileuser -c ${userSmoke}", timeout=timedelta(minutes=5))
     machine.succeed("su - generationuser -c ${generations}", timeout=timedelta(minutes=15))
     machine.succeed("su - removaluser -c ${removal}", timeout=timedelta(minutes=8))

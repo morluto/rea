@@ -19,7 +19,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
-it("preserves the exact reason when import is cancelled after reading the bundle", async () => {
+it.each([false, true])("retains abort reason (queued: %s)", async (queued) => {
   const root = await createTestTempDirectory(
     "rea-mcp-import-post-read-cancel-",
   );
@@ -61,7 +61,8 @@ it("preserves the exact reason when import is cancelled after reading the bundle
     .spyOn(evidenceBundleFiles, "readImmutableEvidenceBundle")
     .mockImplementationOnce(async (...args) => {
       const loaded = await read(...args);
-      controller.abort(reason);
+      if (queued) setImmediate(() => controller.abort(reason));
+      else controller.abort(reason);
       return loaded;
     });
   const imported = vi.spyOn(session, "importEvidenceBundle");
@@ -73,6 +74,8 @@ it("preserves the exact reason when import is cancelled after reading the bundle
   const response = await handler(contract.inputSchema.parse({ path }), {
     mcpReq: { signal: controller.signal },
   } as ServerContext);
+  expect(imported).not.toHaveBeenCalled();
+  expect(session.exportEvidenceBundle()).toEqual(before);
   const delivered = delivery.mock.calls[0]?.[0];
   if (delivered === undefined)
     throw new Error("Expected import cancellation at delivery");
@@ -80,8 +83,6 @@ it("preserves the exact reason when import is cancelled after reading the bundle
   expect(delivered._tag).toBe("AnalysisCancelledError");
   expect(delivered.cause).toBe(reason);
   expect(authenticatedRead).toHaveBeenCalledOnce();
-  expect(imported).not.toHaveBeenCalled();
-  expect(session.exportEvidenceBundle()).toEqual(before);
 });
 
 it("keeps the complete session unchanged after SDK import cancellation and permits a retry", async () => {

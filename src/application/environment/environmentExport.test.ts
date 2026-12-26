@@ -1,3 +1,4 @@
+import { requirePermissionDenial } from "../../../tests/fixtures/permissionDenial.js";
 import { listFixtureFiles } from "../../../tests/support/workspace/listFixtureFiles.js";
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -28,36 +29,23 @@ const prepare = async (prefix: string) => {
   return {
     root,
     files,
+    fixture,
     input: { ...inputs.value, source: environmentServeSource(fixture) },
     directory: join(root, "bundle"),
   };
 };
 
 describe("readEnvironmentExportInputs", () => {
-  it("reads each file once as the bytes on disk and the value they parse to", async () => {
-    const root = await createTestTempDirectory("rea-environment-inputs-");
-    const fixture = environmentServeFixture();
-    const files = await writeEnvironmentServeFiles(root, fixture);
-    const inputs = await readEnvironmentExportInputs(
-      files.manifestPath,
-      files.capturePath,
-    );
-    if (!inputs.ok) throw inputs.error;
-    expect(inputs.value.manifest.path).toBe(files.manifestPath);
-    expect(
-      Buffer.compare(
-        inputs.value.manifest.bytes,
-        await readFile(files.manifestPath),
-      ),
-    ).toBe(0);
-    expect(inputs.value.manifest.value).toEqual(fixture.manifest);
-    expect(
-      Buffer.compare(
-        inputs.value.evidence.bytes,
-        await readFile(files.capturePath),
-      ),
-    ).toBe(0);
-    expect(inputs.value.evidence.value).toEqual(fixture.capture);
+  it("retains the bytes and parsed value of each input file", async () => {
+    const { files, input, fixture } = await prepare("rea-environment-inputs-");
+    for (const [file, path, value] of [
+      [input.manifest, files.manifestPath, fixture.manifest],
+      [input.evidence, files.capturePath, fixture.capture],
+    ] as const) {
+      expect(file.path).toBe(path);
+      expect(file.bytes.equals(await readFile(path))).toBe(true);
+      expect(file.value).toEqual(value);
+    }
   });
 
   it("refuses inline JSON, a directory and a file that is not JSON by role", async () => {
@@ -102,7 +90,7 @@ describe("readEnvironmentExportInputs", () => {
   });
 });
 
-const registerBundlePublicationCases = () => {
+describe("exportEnvironmentBundle", () => {
   it("copies the package tarball beside the Dockerfile and reports it as the package source", async () => {
     const { root, input, directory } = await prepare(
       "rea-environment-export-tarball-",
@@ -134,9 +122,7 @@ const registerBundlePublicationCases = () => {
       await readFile(join(directory, "envs/replay-copy/Dockerfile"), "utf8"),
     ).toContain("COPY rea-agents.tgz /tmp/");
   });
-};
 
-const registerBundleDestinationAdmissionCases = () => {
   it("refuses a non-empty directory, a file path and a missing tarball before writing anything", async () => {
     const { root, input, directory } = await prepare(
       "rea-environment-export-refusals-",
@@ -181,12 +167,15 @@ const registerBundleDestinationAdmissionCases = () => {
     expect(projectAnalysisError(missingTarball.error).details?.issues).toEqual([
       expect.objectContaining({ path: ["package_tarball"] }),
     ]);
-    expect(await listFixtureFiles(root)).not.toContain("fresh/README.md");
+    await expect(readdir(join(root, "fresh"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
-  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  it.skipIf(process.platform === "win32")(
     "distinguishes denied output writing from denied input reading and recovers with the same inputs",
-    async () => {
+    async (context) => {
+      await requirePermissionDenial(context, "directory-write");
       const { input, directory, files } = await prepare(
         "rea-environment-export-denied-",
       );
@@ -194,6 +183,16 @@ const registerBundleDestinationAdmissionCases = () => {
       try {
         const denied = await exportEnvironmentBundle({ ...input, directory });
         if (denied.ok) throw new Error("Expected write denial");
+        expect(denied.error).toMatchObject({
+          _tag: "AnalysisOutputError",
+          operation: "environment-export",
+          diagnostics: {
+            output_directory: directory,
+            path: join(directory, "README.md"),
+            system_code: "EACCES",
+            boundary: "filesystem-write",
+          },
+        });
         expect(projectAnalysisError(denied.error)).toMatchObject({
           message: expect.stringContaining("denied writing"),
           remediation: {
@@ -231,9 +230,4 @@ const registerBundleDestinationAdmissionCases = () => {
       );
     },
   );
-};
-
-describe("exportEnvironmentBundle", () => {
-  registerBundlePublicationCases();
-  registerBundleDestinationAdmissionCases();
 });

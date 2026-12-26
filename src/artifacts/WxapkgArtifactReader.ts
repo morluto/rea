@@ -212,7 +212,7 @@ export class WxapkgArtifactReader implements ArtifactReader {
         },
       });
     }
-    const declaredBytes = expansion.admit(initial.size, this.expandedBytes);
+    const { declaredBytes } = expansion.admit(initial.size, this.expandedBytes);
     const admittedReadOperations =
       4 *
       Math.max(1024, members.length + Math.ceil(declaredBytes / CHUNK_BYTES));

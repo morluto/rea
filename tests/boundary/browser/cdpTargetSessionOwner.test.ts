@@ -241,9 +241,7 @@ it("clears returned inspection and shutdown cleanup status only after socket rel
   });
   const result = await provider.inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );

@@ -1,3 +1,7 @@
+import {
+  artifactIntegrityClaimSchema,
+  type ArtifactIntegrityClaim,
+} from "../domain/artifactIntegrity.js";
 import { addAbortListener } from "node:events";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable, Transform } from "node:stream";
@@ -40,12 +44,11 @@ import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
   artifactFormatFailure,
-  artifactReaderLimitFailure,
   assertArtifactReadActive,
   assertProducedEntry,
   copyArtifactEntry,
   malformedArtifact,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
@@ -61,7 +64,6 @@ import {
 } from "./macosPkg/CpioOdc.js";
 import {
   createBoundedXarInflate,
-  extractedSizeExceedsBudget,
   extractedSizeLimitError,
   extractedSizeMismatchError,
   inflateXarMemberBytes,
@@ -82,6 +84,7 @@ import {
   heapRangeRefusal,
   parseXarTocXml,
   xarRecordCarriesData,
+  type XarChecksumRecord,
   type XarTocFile,
 } from "./macosPkg/XarToc.js";
 
@@ -114,6 +117,14 @@ const xarEntryMetadata = (
   gid: null,
   symlink_target: file.link,
 });
+
+const xarIntegrityClaim = (
+  checksum: XarChecksumRecord | null,
+): ArtifactIntegrityClaim | null =>
+  artifactIntegrityClaimSchema.safeParse({
+    algorithm: checksum?.algorithm,
+    digest: checksum?.value,
+  }).data ?? null;
 
 const xarExpansionCharge = (entry: StoredEntry): number =>
   entry.origin.kind === "xar" &&
@@ -199,7 +210,7 @@ const basename = (path: string): string => {
 };
 
 const cpioRelativePath = (name: string): string | null => {
-  const stripped = withoutCurrentDirectoryPrefix(name);
+  const stripped = withoutRedundantSegments(name);
   return stripped === "" || stripped === "." ? null : stripped;
 };
 
@@ -243,7 +254,15 @@ const refusalFromParse = (
   else if (cpioField) code = "cpio-malformed";
   else if (field === "toc") code = "toc-xml";
   else code = "cpio-malformed";
-  return { code, message: error.message, path };
+  const refusal = { code, message: error.message, path };
+  const { failure } = error;
+  if (failure.kind !== "truncated" || failure.extent === undefined)
+    return refusal;
+  return {
+    ...refusal,
+    ...(failure.offset === undefined ? {} : { offset: failure.offset }),
+    extent: failure.extent,
+  };
 };
 
 const readerFailure = (error: MacosPkgParseError): ArtifactReaderFailure =>
@@ -374,16 +393,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           cancellationFailure,
         });
       else if (isXarZlibEncoding(stored.origin.encoding)) {
-        const budget = this.#expansionBudgetBytes;
-        const declared = stored.declaredSize;
-        if (declared !== null && extractedSizeExceedsBudget(declared, budget))
-          throw artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            budget,
-            "bytes",
-            declared,
-            "memory",
-          );
         source = readFileHandleChunks(handle, {
           start: stored.origin.heapOffset,
           end: stored.origin.heapOffset + stored.origin.archivedLength - 1,
@@ -391,7 +400,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           cancellationFailure,
         });
         decode = createBoundedXarInflate(
-          budget,
+          this.#expansionBudgetBytes,
           stored.path,
           stored.origin.archivedLength,
         );
@@ -453,8 +462,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     this.#entries.clear();
     this.#refusedContent.clear();
     const { handle, initial } = await this.#source.read(signal);
-    this.#expansionBudgetBytes =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
+    this.#expansionBudgetBytes = artifactExpansionBudgetBytes(
+      initial.size,
+      this.#expandedBytes,
+    );
     const metadata = emptyMetadata();
     const extentLimitations: string[] = [];
     const finishUnknown = (message: string): void => {
@@ -482,14 +493,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         { field: "magic" },
       );
     metadata.xar.magic = prefix.toString("latin1", 0, XAR_MAGIC_TEXT.length);
-    if (prefix.length < XAR_HEADER_MIN_BYTES) {
-      metadata.refusals.push({
-        code: "truncated-header",
-        message: `XAR header is truncated: ${String(prefix.length)} bytes, expected ${String(XAR_HEADER_MIN_BYTES)}`,
-        path: null,
-      });
-      return finishUnknown(metadata.refusals[0]!.message);
-    }
     const parsed = parseXarHeader(prefix);
     if (!parsed.ok) {
       metadata.refusals.push(refusalFromParse(parsed.error, null));
@@ -741,7 +744,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       encrypted: false,
       byteOffset: heapStart + data.offset,
       byteLength: data.length,
-      declaredIntegrity: null,
+      declaredIntegrity: xarIntegrityClaim(data.extractedChecksum),
       unpacked: data.encoding !== "application/octet-stream",
       limitations: [],
       adapterKey,
@@ -1078,13 +1081,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     }
     const chargedBytes = parsed.value.decodedBytes + parsed.value.aliasBytes;
     if (chargedBytes > remainingBudget) return "over-budget";
-    if (parsed.value.partialFailure !== null)
-      metadata.refusals.push(
-        refusalFromParse(parsed.value.partialFailure, entry.path),
-      );
+    const { members, partialFailures } = parsed.value;
+    metadata.refusals.push(
+      ...partialFailures.map((failure) =>
+        refusalFromParse(failure, entry.path),
+      ),
+    );
     const entryPathBytes = Buffer.byteLength(entry.path, "utf8");
     const admittedMembers: CpioMember[] = [];
-    for (const member of parsed.value.members) {
+    for (const member of members) {
       const stripped = cpioRelativePath(member.name);
       if (stripped === null) {
         admittedMembers.push(member);
@@ -1107,7 +1112,8 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       admittedMembers.push(member);
     }
     expansionState.retainedMembers += admittedMembers.length;
-    this.#keepStoredArchive(entry, parsed.value.compression);
+    if (members.length > 0 || partialFailures.length === 0)
+      this.#keepStoredArchive(entry, parsed.value.compression);
     this.#mergeArchiveMetadata(
       metadata,
       role,
@@ -1233,8 +1239,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       return undefined;
     const recordRefusal = (refusal: MacosPkgRefusal): void => {
       metadata.refusals.push(
-        refusal.code === "oversize" &&
-          !refusal.message.includes("artifact_limits.expanded_bytes")
+        refusal.code === "oversize"
           ? {
               ...refusal,
               message: `${refusal.message}; raise artifact_limits.expanded_bytes to admit larger ${larger}`,
@@ -1243,7 +1248,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       );
     };
     const declared = entry.declaredSize;
-    if (declared !== null && extractedSizeExceedsBudget(declared, maxBytes)) {
+    if (declared !== null && declared > maxBytes) {
       recordRefusal(
         refusalFromParse(
           extractedSizeLimitError(entry.path, declared, maxBytes),

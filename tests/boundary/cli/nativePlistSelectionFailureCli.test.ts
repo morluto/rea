@@ -464,7 +464,10 @@ describe.skipIf(process.platform !== "darwin")(
           },
           details: {
             resource: "file-size",
-            reported_limits: { maximum_input_bytes: 64 * 1024 * 1024 },
+            reported_limits: {
+              maximum_input_bytes: 64 * 1024 * 1024,
+              observed_file_bytes: 64 * 1024 * 1024 + 1,
+            },
             refusal: {
               kind: "fixed_ceiling",
               allowance: "The native plist input allowance",

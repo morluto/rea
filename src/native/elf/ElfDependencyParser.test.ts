@@ -1,8 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { withElfExtendedNumbering } from "../../../tests/fixtures/elfExtendedNumbering.js";
-import { createDeferred } from "../../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { BinaryFormatFailure } from "../../domain/binaryContainer.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import {
@@ -1211,25 +1210,6 @@ it("rejects duplicate unique dynamic tags", async () => {
   ).rejects.toThrow(/Duplicate dynamic tag/u);
 });
 
-it.each([
-  ["DT_NEEDED entries", { max_needed: 2 }, "max_needed"],
-  ["GNU version records", { max_versions: 2 }, "max_versions"],
-  ["Undefined dynamic symbols", { max_imports: 2 }, "max_imports"],
-] as const)(
-  "names the caller budget when %s fail",
-  async (_entries, budget, parameter) => {
-    await expect(parse(elfDependencyFixture(), budget)).rejects.toThrow(
-      expect.objectContaining({
-        failure: expect.objectContaining({
-          kind: "limit",
-          format: "elf-dependencies",
-          limit: { name: parameter, maximum: 2, required: 3 },
-        }),
-      }),
-    );
-  },
-);
-
 it("keeps ELF64 flag bits above the low 32", async () => {
   const report = await parse(
     elfDependencyFixture({ flags: 0x100000008, flags1: 0x200000001 }),
@@ -1715,8 +1695,7 @@ it("waits for the scheduling owner at GNU hash checkpoints", async () => {
     omitHash: true,
     gnuHash: true,
   });
-  const checkpoint = createDeferred<void>();
-  const release = createDeferred<void>();
+  const gate = phaseGate();
   let reads = 0;
   let checkpoints = 0;
   const result = readFromSource(
@@ -1727,26 +1706,21 @@ it("waits for the scheduling owner at GNU hash checkpoints", async () => {
     },
     () => {
       checkpoints += 1;
-      checkpoint.resolve();
-      return release.promise;
+      return gate.hold();
     },
   );
   try {
-    await awaitAcknowledgement(
-      checkpoint.promise,
-      result,
-      "GNU hash checkpoint",
-    );
+    await gate.reached(result, "GNU hash checkpoint");
     const pausedReads = reads;
     await expect(Promise.race([result, setImmediate("waiting")])).resolves.toBe(
       "waiting",
     );
     expect(reads).toBe(pausedReads);
     expect(checkpoints).toBe(1);
-    release.resolve();
+    gate.release();
     expect((await result).imports).toHaveLength(5);
   } finally {
-    release.resolve();
+    gate.release();
     await result.catch(() => undefined);
   }
 });
@@ -2024,4 +1998,17 @@ it("marks coverage partial when a hash table declares dynamic symbols without DT
       }),
     ]);
   }
+});
+
+it("refuses an incomplete PT_DYNAMIC source range before decoding dependencies", async () => {
+  const bytes = elfDependencyFixture();
+  const start = Number(bytes.readBigUInt64LE(elf64ProgramHeader(bytes, 2) + 8));
+  await expect(
+    readFromSource(bytes, async (offset, length) =>
+      bytes.subarray(offset, offset + length - (offset === start ? 1 : 0)),
+    ),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
 });

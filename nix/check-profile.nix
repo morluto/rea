@@ -139,16 +139,37 @@ runCommand "rea-profile-check" { nativeBuildInputs = [ jq ]; } ''
   jq -e '.status == "ready" and .appliedActions == []' temporary.json
   cmp before.json .claude.json
 
-  jq --arg node "${nodejs}/bin/node" --arg cli "$cli" '
-    .mcpServers.rea.command = $node | .mcpServers.rea.args = [$cli, "mcp"]
-  ' before.json > .claude.json
-  cp .claude.json pinned.json
-  setup --dry-run > plan.json
-  jq -e 'any(.plannedActions[]; .kind == "configure_client")' plan.json
+  pinLauncher() {
+    jq --arg node "${nodejs}/bin/node" --arg cli "$1" '
+      .mcpServers.rea.command = $node | .mcpServers.rea.args = [$cli, "mcp"]
+    ' before.json > .claude.json
+    cp .claude.json pinned.json
+  }
+  refreshLauncher() {
+    setup --dry-run > plan.json
+    jq -e 'any(.plannedActions[]; .kind == "configure_client")' plan.json
+    cmp pinned.json .claude.json
+    setup --yes > refreshed.json
+    jq -e '.status == "ready"' refreshed.json
+    jq -e --slurp '.[0].mcpServers.rea == .[1].mcpServers.rea' before.json .claude.json
+  }
+  pinLauncher "$cli"
+  refreshLauncher
+  pinLauncher /nix/store/00000000000000000000000000000000-rea-agents-0.0.0/bin/rea
+  refreshLauncher
+
+  pinLauncher "$HOME/legacy/bin/rea"
+  if setup --yes > unresolved.json; then exit 1; fi
+  jq -e '.status == "needs_human" and .appliedActions == []' unresolved.json
   cmp pinned.json .claude.json
-  setup --yes > refreshed.json
-  jq -e '.status == "ready"' refreshed.json
-  jq -e --slurp '.[0].mcpServers.rea == .[1].mcpServers.rea' before.json .claude.json
+  mkdir legacy
+  ln -s ../.nix-profile/bin legacy/bin
+  refreshLauncher
+  unlink legacy/bin
+  cp .claude.json repaired.json
+  setup --yes > repeated.json
+  jq -e '.status == "ready" and .appliedActions == []' repeated.json
+  cmp repaired.json .claude.json
 
   jq '.mcpServers.other = {command: "other-tool", args: ["keep"]}' .claude.json > shared.json
   cp shared.json .claude.json

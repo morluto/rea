@@ -34,6 +34,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Differential verification with an external oracle](guides/native/differential-verification-with-external-oracle.md)
 - [Go binary build metadata](guides/native/go-binaries.md)
 - [DWARF compile units](guides/native/dwarf-units.md)
+- [Delphi MAP symbols and source lines](guides/native/delphi-map.md)
 - [Native toolchain identification](guides/native/native-toolchain.md)
 - [Offline binary diagnostics](guides/native/binary-diagnostics.md)
 - [YARA rule matches](guides/native/yara-matches.md)
@@ -55,6 +56,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [PE import and delay-load tables](pe-imports.md)
 - [PE TLS callbacks and load configuration](pe-load-config.md)
 - [PE x64 exception-directory function ranges](guides/native/pe-unwind-ranges.md)
+- [MFC classes and Serialize functions](guides/native/mfc-classes.md)
 - [PE overlay](guides/native/pe-overlay.md)
 - [Amiga Hunk executables](guides/native/amiga-hunk-executables.md)
 - [Match native functions across builds](native-function-matching.md)
@@ -104,6 +106,8 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Apple Application Inventory Projection](guides/apple/apple-application-analysis.md)
 - [Apple IPS crash reports](apple-ips.md)
+- [Apple privacy manifests](guides/apple/privacy-manifests.md)
+- [Apple provisioning profiles](guides/apple/provisioning-profiles.md)
 - [Classic Mac OS PEF containers](guides/apple/pef-containers.md)
 
 ## .NET assemblies
@@ -130,6 +134,8 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Android sparse images](guides/firmware/android-sparse-image.md)
 - [UBI images](guides/firmware/ubi-images.md)
 - [Linux romfs images](guides/firmware/romfs-images.md)
+- [ext4 images](guides/firmware/ext4-images.md)
+- [EROFS images](guides/firmware/erofs-images.md)
 - [Flattened devicetree inspection](devicetree.md)
 - [ESP flash images](esp-flash-image.md)
 - [ESP-IDF NVS partitions](guides/firmware/esp-nvs.md)
@@ -165,9 +171,11 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Python wheel inspection](guides/artifacts/python-wheel.md)
 - [Reconstruct source for one JVM class](guides/artifacts/jvm-selected-class.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
+- [Minecraft region files](guides/artifacts/anvil-regions.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
 - [Java Card CAP files](guides/artifacts/java-card-cap.md)
+- [Ren'Py archives](guides/artifacts/renpy-archives.md)
 - [UnityFS AssetBundle archives](unityfs.md)
 - [iNES containers](ines-containers.md)
 - [Game Boy ROMs](guides/firmware/game-boy-roms.md)
@@ -181,6 +189,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [ISO 9660 disc images](guides/firmware/iso9660-images.md)
 - [tar and gzip-compressed tar archives](tar-archives.md)
 - [Unix ar archives](guides/artifacts/ar-archives.md)
+- [Java runtime images (jimage)](guides/artifacts/jimage-runtime-images.md)
 - [MetaTrader compiled programs (EX4 and EX5)](guides/artifacts/mql-programs.md)
 - [Nintendo Switch NSO and NRO executables](guides/firmware/switch-executables.md)
 - [GPU asset headers: DDS, GLB, KTX and KTX2](gpu-asset-headers.md)
@@ -194,6 +203,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Offline EVM bytecode](guides/evm/evm-bytecode.md)
 - [Solidity metadata verification](guides/evm/solidity-metadata.md)
+- [Solidity ABI payload decoding](guides/evm/solidity-abi-payloads.md)
 
 ## Databases and recorded packets
 
@@ -225,6 +235,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [32-bit ARM (armhf) analysis through Ghidra](providers/ghidra-arm.md)
 - [Windows Ghidra P0](providers/windows-ghidra-p0.md)
 - [Headerless raw-binary analysis with Ghidra](providers/raw-binary.md)
+- [Mach-O dSYM companion](providers/dsym.md)
 - [IDA provider](providers/ida-provider.md)
 - [JEB instrumentation and analysis](providers/jeb-analysis.md)
 - [GameCube DOL analysis through Ghidra](ghidra-dol.md)

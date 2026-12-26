@@ -64,8 +64,9 @@ export const readSkillFile = (
   path: string,
   resources?: ArtifactResourceScope,
   maxBytes = Number.MAX_SAFE_INTEGER,
+  signal?: AbortSignal,
 ): Promise<string> =>
-  readSkillFileSnapshot(path, resources, maxBytes).then(({ bytes }) =>
+  readSkillFileSnapshot(path, resources, maxBytes, signal).then(({ bytes }) =>
     bytes.toString("utf8"),
   );
 
@@ -73,6 +74,7 @@ const readSkillFileSnapshot = async (
   path: string,
   resources?: ArtifactResourceScope,
   maxBytes = Number.MAX_SAFE_INTEGER,
+  signal?: AbortSignal,
 ): Promise<SkillFileSnapshot> =>
   withRegularFile(
     path,
@@ -81,6 +83,7 @@ const readSkillFileSnapshot = async (
         throw new SkillFileTooLargeError(path, stats.size, maxBytes);
       const bytes = await readBoundedFileBytes(handle, stats.size, {
         expectedSize: stats.size,
+        signal,
       });
       if (bytes === undefined || bytes.length !== stats.size)
         throw new RegularFileChangedError(path);
@@ -88,6 +91,7 @@ const readSkillFileSnapshot = async (
     },
     {
       symlinks: "reject",
+      signal,
       ...(resources === undefined ? {} : { resources }),
     },
   );

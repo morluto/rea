@@ -231,6 +231,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
     { capture_path: nul, output_directory: "/tmp/exported-scripts" },
   ],
   ["inspect_pe_resources", { path: nul }],
+  ["inspect_windows_minidump", { path: nul }],
   ["inspect_pe_certificates", { path: nul }],
   ["inspect_pe_imports", { path: nul }],
   ["inspect_windows_shortcut", { path: nul }],
@@ -244,6 +245,8 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_elf_unwind_ranges", { path: nul }],
   ["inspect_macho_function_starts", { path: nul }],
   ["inspect_apple_ips", { path: nul }],
+  ["inspect_provisioning_profile", { path: nul }],
+  ["inspect_privacy_manifests", { path: nul }],
   ["inspect_devicetree", { path: nul }],
   ["inspect_kernel_module", { path: nul }],
   ["inspect_elf_dependencies", { path: nul }],
@@ -259,6 +262,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_vsix_package", { path: nul }],
   ["inspect_baml", { path: nul }],
   ["inspect_uniffi_library", { path: nul }],
+  ["inspect_mfc_classes", { path: nul }],
   ["recover_protobuf_descriptors", { path: nul }],
   ["inventory_managed_features", { path: nul }],
   ["inspect_oci_image_layout", { path: nul }],
@@ -645,10 +649,12 @@ captureTest.each(["untruncated", "truncated"] as const)(
       owned_process_group: "verified",
       temporary_root: "removed",
     });
-    const compared = await call("compare_process_captures", {
-      left: source,
-      right: source,
-    });
+    const retained = {
+      kind: "retained-evidence",
+      evidence_id: source.evidence_id,
+    } as const;
+    const pair = { left: retained, right: retained };
+    const compared = await call("compare_process_captures", pair);
     expect(compared.isError, JSON.stringify(compared)).not.toBe(true);
     const comparison = toolContract(
       "compare_process_captures",
@@ -714,10 +720,9 @@ captureTest.each(["untruncated", "truncated"] as const)(
       },
     });
     const bundle = await call("get_evidence_bundle", {});
-    expect(
-      (await call("compare_process_captures", { left: source, right: source }))
-        .isError,
-    ).not.toBe(true);
+    expect((await call("compare_process_captures", pair)).isError).not.toBe(
+      true,
+    );
     expect((await call("get_evidence_bundle", {})).structuredContent).toEqual(
       bundle.structuredContent,
     );

@@ -68,11 +68,8 @@ import {
   v1SignerCapacityError,
 } from "./apkSignatureFailures.js";
 import { APK_SIGNATURE_PROVIDER_IDENTITY } from "./ApkSignatureRelease.js";
-import {
-  certificateBytes,
-  certificateFacts,
-  jsonStringBytes,
-} from "./apkCertificateFacts.js";
+import { certificateFacts } from "../domain/x509Certificate.js";
+import { certificateBytes, jsonStringBytes } from "./apkCertificateFacts.js";
 import {
   decodeV1SignerFromReader,
   projectedV1SignerBytes,

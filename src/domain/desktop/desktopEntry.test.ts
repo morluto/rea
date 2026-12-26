@@ -240,7 +240,7 @@ describe("expandDesktopExec", () => {
           "100%",
           "/home/ada/notes.txt",
         ],
-        fileArgument: { kind: "standalone" },
+        fileArgument: { kind: "standalone", index: 1 },
       },
     });
   });

@@ -35,6 +35,16 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
     createElement: makeElement,
   };
   t.after(() => delete globalThis.document);
+  const numberedSteps = ["ar", "fa"].flatMap((lang) => {
+    const step = lang === "ar" ? "الخطوة" : "گام";
+    const format = new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "fa-IR");
+    return Array.from({ length: 10 }, (_, digit) => ({
+      lang,
+      heading: `${step} ${format.format(digit)}`,
+      query: `${step} ${digit}`,
+      id: `${lang}-${digit}`,
+    }));
+  });
   let attempts = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
     if (++attempts <= 2) return { ok: false, statusText: "Offline" };
@@ -56,6 +66,10 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["Wohin führt „Notizen exportieren“?", "german"],
             ["Où va « Exporter les notes » ?", "french"],
             ["「Export notes」（匯出筆記）最終做了什麼？", "chinese"],
+            ["检查 CSV 写入函数", "zh-writer"],
+            ["在終端機中使用 REA", "zh-cli"],
+            ["弄清楚 导出的笔记写到哪里。", "zh-notes"],
+            ["點選之後， 會發生什麼？", "zh-click"],
             ["Ｇｈｉｄｒａのセットアップ", "ja-ghidra"],
             ["ഡെസ്\u200cക്\u200cടോപ്പ് ആപ്പിനായി ഒരു പരിസ്ഥിതി നിർമ്മിക്കുക", "desktop"],
             ["ماذا يحدث عندما تنقر Export؟", "browser-ar"],
@@ -63,6 +77,9 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
               "Que se passe-t-il quand vous cliquez sur Exporter ?",
               "browser-fr",
             ],
+            ...numberedSteps.map(({ heading, id }) => [heading, id]),
+            ["3. REA را متصل کنید", "agent"],
+            ["2. اسأل أين يُكتب ملف CSV", "csv-ar"],
             ["پیکربندی", "setup"],
             ["كتاب", "book"],
             ["الإعداد والتحديثات", "arabic-setup"],
@@ -135,11 +152,16 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("ΧΡΗΣ"), ["#terminal"]);
   document.documentElement.lang = "bn";
   for (const step of ["2.", "২.", "２."]) {
-    assert.deepEqual(await lookup(step), ["#choose-agent", "#ask"]);
+    assert.deepEqual(await lookup(step), ["#choose-agent", "#ask", "#csv-ar"]);
   }
   assert.deepEqual(await lookup("2. কোডিং"), ["#choose-agent"]);
-  assert.deepEqual(await lookup("২. CSV"), ["#ask"]);
+  assert.deepEqual(await lookup("২. CSV"), ["#ask", "#csv-ar"]);
   assert.deepEqual(await lookup("৩. CSV"), []);
+  for (const { lang, heading, query, id } of numberedSteps) {
+    document.documentElement.lang = lang;
+    assert.deepEqual(await lookup(query), ["#" + id]);
+    assert.ok(list.children[0].children[0].textContent.startsWith(heading));
+  }
   document.documentElement.lang = "ml";
   assert.deepEqual(await lookup("ഡെസ്ക്ടോപ്പ്"), ["#desktop"]);
   assert.deepEqual(await lookup("ഡെസ്\u200cക്\u200cടോപ്പ്"), ["#desktop"]);
@@ -148,6 +170,25 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("Ｇｈｉｄｒａ セットアップ"), ["#ja-ghidra"]);
   assert.deepEqual(await lookup("Ghidra セットアップ"), ["#ja-ghidra"]);
   assert.deepEqual(await lookup("Ghidra ｾｯﾄｱｯﾌﾟ"), ["#ja-ghidra"]);
+  assert.deepEqual(await lookup("检查CSV写入函数"), []);
+  document.documentElement.lang = "zh-CN";
+  for (const query of [
+    "检查 CSV 写入函数",
+    "检查csv写入函数",
+    "ＣＳＶ写入",
+    "写入函数 检查",
+  ]) {
+    assert.deepEqual(await lookup(query), ["#zh-writer"], query);
+    assert.match(
+      list.children[0].children[0].textContent,
+      /^检查 CSV 写入函数 · /,
+    );
+  }
+  assert.deepEqual(await lookup("Exportnotes"), []);
+  assert.deepEqual(await lookup("弄清楚导出的笔记"), ["#zh-notes"]);
+  document.documentElement.lang = "zh-TW";
+  assert.deepEqual(await lookup("在終端機中使用REA"), ["#zh-cli"]);
+  assert.deepEqual(await lookup("點選之後，會發生什麼？"), ["#zh-click"]);
   document.documentElement.lang = "tr";
   assert.deepEqual(await lookup("BİLGİSAYARINIZI"), ["#computer"]);
   assert.deepEqual(await lookup("BILGISAYARINIZI"), []);
@@ -155,6 +196,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("پيكربندي"), []);
   document.documentElement.lang = "fa-IR";
   assert.deepEqual(await lookup("پيكربندي"), ["#setup"]);
+  assert.deepEqual(await lookup("۳. REA"), ["#agent"]);
+  assert.deepEqual(await lookup("۲. REA"), []);
   assert.deepEqual(await lookup("کتاب"), ["#book"]);
   document.documentElement.lang = "es-MX";
   assert.deepEqual(await lookup("CONFIGURACION"), ["#es-config"]);
@@ -175,6 +218,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("Exporter?"), ["#browser-fr"]);
   assert.deepEqual(await lookup("Exporter ?"), ["#browser-fr"]);
   document.documentElement.lang = "ar";
+  assert.deepEqual(await lookup("٢. ملف"), ["#csv-ar"]);
+  assert.deepEqual(await lookup("٣. ملف"), []);
   assert.deepEqual(await lookup("Export?"), ["#browser-ar"]);
   assert.deepEqual(await lookup("Export؟"), ["#browser-ar"]);
   assert.deepEqual(await lookup("Export!"), []);

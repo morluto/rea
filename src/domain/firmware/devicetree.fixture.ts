@@ -95,7 +95,7 @@ export const devicetreeFixture = (
     lastCompatibleVersion,
     0,
     namesBlock.length,
-    body.length,
+    version >= 17 ? body.length : 0,
   );
   return Buffer.concat([header, reservations, body, namesBlock]);
 };

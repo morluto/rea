@@ -62,6 +62,12 @@ const namesCliText = (text) => {
 
 /** @param {string} content */
 export const cliTextOutsideCliCount = (content) => {
+  if (
+    !content.includes("CLI") &&
+    !content.includes("--") &&
+    !content.includes("rea ")
+  )
+    return 0;
   let count = 0;
   for (const [text] of content.matchAll(cliText))
     if (namesCliText(text)) count += 1;

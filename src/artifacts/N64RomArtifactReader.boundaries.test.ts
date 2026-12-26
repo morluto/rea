@@ -6,6 +6,8 @@ import { setImmediate } from "node:timers/promises";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   createTestTempDirectory,
   createTestTempFile,
@@ -130,54 +132,55 @@ describe("Nintendo 64 ROM boundaries", () => {
       ok: true,
       value: { kind: "archive", format: "n64-rom" },
     });
-    const reader = new N64RomArtifactReader(path);
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "file-size",
-        fixedAllowance: {
-          name: "The Nintendo 64 ROM size allowance",
-          kind: "bytes",
-          limit: N64_MAX_ROM_BYTES,
-          unit: "bytes",
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new N64RomArtifactReader(path));
+    await expect(async () => {
+      for await (const entry of reader.entries()) void entry;
+    }).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "file-size",
+      fixedAllowance: {
+        name: "The Nintendo 64 ROM size allowance",
+        kind: "bytes",
+        limit: N64_MAX_ROM_BYTES,
+        unit: "bytes",
+      },
+    });
   });
 
-  it("charges a decoded copy of each member against artifact_limits.expanded_bytes", async () => {
-    const image = n64RomImage({ order: "v64" });
-    const declared =
-      (N64_HEADER_BYTES +
-        (N64_IPL3_END - N64_IPL3_OFFSET) +
-        image.encoded.length) *
-      2;
-    const path = await createTestTempFile(
-      "rea-n64-budget-",
-      "game.v64",
-      image.encoded,
-    );
-    const reader = new N64RomArtifactReader(path, undefined, 16);
-    try {
+  it.each([
+    ["z64", 1, "capacity"],
+    ["v64", 2, "memory"],
+    ["n64", 2, "memory"],
+  ] as const)(
+    "charges %s members and any decoded copies to the expansion allowance",
+    async (order, copies, boundary) => {
+      const image = n64RomImage({ order });
+      const declared =
+        (N64_HEADER_BYTES +
+          (N64_IPL3_END - N64_IPL3_OFFSET) +
+          image.encoded.length) *
+        copies;
+      const path = await createTestTempFile(
+        "rea-n64-budget-",
+        `game.${order}`,
+        image.encoded,
+      );
+      const reader = closedAfterTest(
+        new N64RomArtifactReader(path, undefined, 16),
+      );
       await expect(async () => {
         for await (const entry of reader.entries()) void entry;
       }).rejects.toMatchObject({
         reason: "limit",
-        boundary: "memory",
+        boundary,
         readerLimit: {
           parameter: "artifact_limits.expanded_bytes",
           effective_value: 16,
           required_value: declared,
         },
       });
-    } finally {
-      await reader.close();
-    }
-  });
+    },
+  );
 
   it("charges the allowance before it reads the checksum window", async () => {
     const image = n64RomImage({ order: "v64", bootAddress: 0 });
@@ -186,21 +189,19 @@ describe("Nintendo 64 ROM boundaries", () => {
       "game.v64",
       image.encoded,
     );
-    const reader = new N64RomArtifactReader(path, undefined, 1024);
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "memory",
-        readerLimit: {
-          parameter: "artifact_limits.expanded_bytes",
-          effective_value: 1024,
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new N64RomArtifactReader(path, undefined, 1024),
+    );
+    await expect(async () => {
+      for await (const entry of reader.entries()) void entry;
+    }).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "memory",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 1024,
+      },
+    });
   });
 
   it("still extracts the program when the CIC is unknown or the CRC mismatches", async () => {
@@ -253,46 +254,44 @@ describe("Nintendo 64 ROM boundaries", () => {
     "cancels a decoded %s member before and during its read",
     async (order) => {
       const image = n64RomImage({ order });
-      const reader = new N64RomArtifactReader(
-        await createTestTempFile(
-          "rea-n64-cancel-",
-          `game.${order}`,
-          image.encoded,
+      const reader = closedAfterTest(
+        new N64RomArtifactReader(
+          await createTestTempFile(
+            "rea-n64-cancel-",
+            `game.${order}`,
+            image.encoded,
+          ),
         ),
       );
-      try {
-        const entries: ArtifactEntry[] = [];
-        for await (const entry of reader.entries()) entries.push(entry);
-        const program = entries.find((entry) => entry.path === "program.z64");
-        expect(program).toBeDefined();
+      const entries: ArtifactEntry[] = [];
+      for await (const entry of reader.entries()) entries.push(entry);
+      const program = entries.find((entry) => entry.path === "program.z64");
+      expect(program).toBeDefined();
 
-        const before = new AbortController();
-        const beforeReason = new Error("cancel before read");
-        const idle = await reader.open(program!, before.signal);
-        before.abort(beforeReason);
-        await setImmediate();
-        expect(idle.destroyed).toBe(true);
-        await expect(buffer(idle)).rejects.toMatchObject({
-          reason: "cancelled",
-          cause: beforeReason,
-        });
+      const before = new AbortController();
+      const beforeReason = new Error("cancel before read");
+      const idle = await reader.open(program!, before.signal);
+      before.abort(beforeReason);
+      await setImmediate();
+      expect(idle.destroyed).toBe(true);
+      await expect(buffer(idle)).rejects.toMatchObject({
+        reason: "cancelled",
+        cause: beforeReason,
+      });
 
-        const during = new AbortController();
-        const duringReason = new Error("cancel during read");
-        const stream = await reader.open(program!, during.signal);
-        const pending = stream[Symbol.asyncIterator]().next();
-        during.abort(duringReason);
-        await expect(pending).rejects.toMatchObject({
-          reason: "cancelled",
-          cause: duringReason,
-        });
+      const during = new AbortController();
+      const duringReason = new Error("cancel during read");
+      const stream = await reader.open(program!, during.signal);
+      const pending = stream[Symbol.asyncIterator]().next();
+      during.abort(duringReason);
+      await expect(pending).rejects.toMatchObject({
+        reason: "cancelled",
+        cause: duringReason,
+      });
 
-        expect(
-          (await buffer(await reader.open(program!))).equals(image.normalized),
-        ).toBe(true);
-      } finally {
-        await reader.close();
-      }
+      expect(
+        (await buffer(await reader.open(program!))).equals(image.normalized),
+      ).toBe(true);
     },
   );
 });

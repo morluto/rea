@@ -37,10 +37,6 @@ const PROPERTY_DESCRIPTIONS: Readonly<
   executable: ["string", "Command name or executable path to run."],
   format: ["string", "Declared input artifact format."],
   name: ["string", "Exact name used by this operation."],
-  pattern: [
-    "string",
-    "Literal text or regular expression used to filter matching results.",
-  ],
   phase: ["string", "Current plan or execution phase of the operation."],
   plan: ["object", "Content-bound execution plan and its digest commitment."],
   query: ["string", "Non-empty feature or text query to investigate."],
