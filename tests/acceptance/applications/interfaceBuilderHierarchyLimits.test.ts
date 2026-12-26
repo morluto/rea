@@ -1,9 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { build } from "plist";
-import { expect, onTestFinished } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
+import { analyzeInterfaceBuilderBundle } from "../../../src/artifacts/apple/InterfaceBuilderAnalysis.js";
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
 import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -105,26 +106,78 @@ const cases = [
   },
 ];
 
-cliTest.for(cases)(
-  "preserves hierarchy and connection coverage through the CLI when $name",
-  async (testCase, { cli }) => {
-    const {
-      archives,
-      hierarchyComplete,
-      document,
-      omittedEdges,
-      unresolvedEdge,
-    } = testCase;
-    const root = await createTestTempDirectory("rea-ib-hierarchy-limits-");
-    const app = join(root, "Fixture.app");
-    const resources = await writeInterfaceBuilderBundle(
-      app,
-      "Fixture",
-      build({ CFBundleExecutable: "Fixture" }),
-    );
-    for (const [name, contents] of archives)
-      await writeFile(join(resources, name), contents);
+const expectLimitedCoverage = (
+  report: ReturnType<typeof interfaceBuilderAnalysisSchema.parse>,
+  testCase: (typeof cases)[number],
+) => {
+  const { hierarchyComplete, document, omittedEdges, unresolvedEdge } =
+    testCase;
+  expect(
+    report.documents.map(({ hierarchy_complete }) => hierarchy_complete),
+  ).toEqual(hierarchyComplete);
+  expect(report.graph.truncated).toBe(true);
+  expect(report.graph.nodes).toHaveLength(2);
+  expect(report.graph.edges).toHaveLength(1);
+  expect(report.graph.coverage).toContainEqual(
+    expect.objectContaining({
+      facet: `hierarchy:Contents/Resources/${document}`,
+      status: hierarchyComplete.every(Boolean) ? "complete" : "partial",
+      reason: hierarchyComplete.every(Boolean) ? null : "graph_limit_reached",
+      examined: 1,
+      omitted: omittedEdges,
+    }),
+  );
+  if ("omittedConnections" in testCase)
+    expect(report.graph.coverage).toContainEqual({
+      facet: `connections:Contents/Resources/${document}`,
+      status: "partial",
+      reason: "object_limit_reached",
+      examined: 1,
+      omitted: testCase.omittedConnections,
+    });
+  if (unresolvedEdge)
+    expect(report.graph.edges[0]).toMatchObject({
+      relation: "contains",
+      resolution: "unresolved",
+      to: null,
+      reason: "endpoint_omitted_by_object_limit",
+    });
+};
 
+const limitedApp = async (testCase: (typeof cases)[number]) => {
+  const root = await createTestTempDirectory("rea-ib-hierarchy-limits-");
+  const app = join(root, "Fixture.app");
+  const resources = await writeInterfaceBuilderBundle(
+    app,
+    "Fixture",
+    build({ CFBundleExecutable: "Fixture" }),
+  );
+  for (const [name, contents] of testCase.archives)
+    await writeFile(join(resources, name), contents);
+
+  return app;
+};
+
+it.each(cases)(
+  "preserves hierarchy and connection coverage when $name",
+  async (testCase) => {
+    const app = await limitedApp(testCase);
+    expectLimitedCoverage(
+      await analyzeInterfaceBuilderBundle({
+        bundlePath: app,
+        targetSha256: "a".repeat(64),
+        limits: { max_objects: 2 },
+      }),
+      testCase,
+    );
+  },
+);
+
+cliTest(
+  "delivers limited hierarchy coverage and its summary through CLI and MCP",
+  async ({ cli }) => {
+    const testCase = cases[0]!;
+    const app = await limitedApp(testCase);
     const output = await cli.run({
       arguments: [
         "decode-interface-builder",
@@ -141,38 +194,9 @@ cliTest.for(cases)(
       evidence.normalized_result,
     );
     await verifyMcpParity(app, report);
-    expect(
-      report.documents.map(({ hierarchy_complete }) => hierarchy_complete),
-    ).toEqual(hierarchyComplete);
-    expect(report.graph.truncated).toBe(true);
-    expect(report.graph.nodes).toHaveLength(2);
-    expect(report.graph.edges).toHaveLength(1);
-    expect(report.graph.coverage).toContainEqual(
-      expect.objectContaining({
-        facet: `hierarchy:Contents/Resources/${document}`,
-        status: hierarchyComplete.every(Boolean) ? "complete" : "partial",
-        reason: hierarchyComplete.every(Boolean) ? null : "graph_limit_reached",
-        examined: 1,
-        omitted: omittedEdges,
-      }),
-    );
-    if ("omittedConnections" in testCase)
-      expect(report.graph.coverage).toContainEqual({
-        facet: `connections:Contents/Resources/${document}`,
-        status: "partial",
-        reason: "object_limit_reached",
-        examined: 1,
-        omitted: testCase.omittedConnections,
-      });
-    if (unresolvedEdge)
-      expect(report.graph.edges[0]).toMatchObject({
-        relation: "contains",
-        resolution: "unresolved",
-        to: null,
-        reason: "endpoint_omitted_by_object_limit",
-      });
+    expectLimitedCoverage(report, testCase);
 
-    const viewPath = join(root, "summary.json");
+    const viewPath = join(dirname(app), "summary.json");
     await writeFile(
       viewPath,
       JSON.stringify({
@@ -197,7 +221,9 @@ cliTest.for(cases)(
         coverage_statuses: { partial: expect.any(Number) },
       },
     });
-    for (const [name, contents] of archives)
-      expect(await readFile(join(resources, name), "utf8")).toBe(contents);
+    for (const [name, contents] of testCase.archives)
+      expect(
+        await readFile(join(app, "Contents/Resources", name), "utf8"),
+      ).toBe(contents);
   },
 );

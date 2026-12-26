@@ -151,6 +151,11 @@ import {
   luaBytecodeEntryMetadataSchema,
   luaBytecodeMetadataSchema,
 } from "./luaBytecode.js";
+import { javaCardCapMetadataSchema } from "./formatMetadata/javaCardCapMetadata.js";
+import {
+  renpyArchiveEntryMetadataSchema,
+  renpyArchiveMetadataSchema,
+} from "./formatMetadata/renpyArchiveMetadata.js";
 import {
   anvilChunkMetadataSchema,
   anvilRegionMetadataSchema,
@@ -272,6 +277,9 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   bink2MetadataSchema,
   vulkanPipelineCacheMetadataSchema,
   mediaAssetRegionMetadataSchema,
+  javaCardCapMetadataSchema,
+  renpyArchiveEntryMetadataSchema,
+  renpyArchiveMetadataSchema,
   anvilRegionMetadataSchema,
   anvilChunkMetadataSchema,
   ndsMetadataSchema,
@@ -540,6 +548,12 @@ const declarationsByKind: {
     "Its header facts come from the cache's own bytes, which content comparison covers.",
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
+  "java-card-cap":
+    "Its identities and component list come from ZIP directory and member bytes, which content comparison covers.",
+  "renpy-archive":
+    "Its header and index facts come from the archive's own bytes, which content comparison covers.",
+  "renpy-archive-entry":
+    "index and segment count are layout, and the stored name restates the entry's path; member bytes are compared by content when they can be read.",
   "anvil-region":
     "Its table facts come from the region file's own bytes, which content comparison covers.",
   "anvil-chunk":

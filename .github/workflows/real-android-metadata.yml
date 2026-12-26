@@ -7,7 +7,7 @@ on:
         description: Exercise the REA CLI and MCP on native arm64 runners
         type: boolean
         default: false
-      verify_x64:
+      verify_x64: &verify-x64
         description: Exercise real JADX through CLI and MCP on Linux and Windows x64
         type: boolean
         default: false
@@ -16,6 +16,8 @@ on:
         type: boolean
         default: false
   workflow_call:
+    inputs:
+      verify_x64: *verify-x64
 
 permissions:
   contents: read

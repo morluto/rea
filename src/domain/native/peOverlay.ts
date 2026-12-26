@@ -56,6 +56,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "renpy-archive",
   "anvil-region",
   "lua-bytecode",
   "mega-drive-rom",

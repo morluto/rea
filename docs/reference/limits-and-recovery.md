@@ -119,6 +119,11 @@ the named parameter for the next call. The file limit reports the observed
 length as `required_value` when it is a safe integer. Fact collection stops
 at the first excess, so it omits `required_value`.
 
+`inspect_api_contract` accepts `max_fact_bytes` for the estimated facts
+retained by its OpenAPI or GraphQL inventory. It defaults to 32 MiB and
+accepts 1 byte through 128 MiB. On refusal, adjust `max_fact_bytes` for the next
+call. The full total is unknown because collection stops at the first excess.
+
 `inspect_evtx_archive` walks every record but lists at most `max_records`
 (default and maximum 20,000, which bounds retained Evidence) from the
 zero-based `offset`. `page.total` counts every record and `page.next_offset`
@@ -210,7 +215,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `inspect_elf_dependencies` accepts `max_file_bytes` (default 64 MiB, at most 512 MiB), `max_needed` (default 1,024, at most 1,048,576), `max_versions` (default 4,096, at most 1,048,576), `max_imports` (default 65,536, at most 4,194,304), and `max_dynamic_symbols` (default 262,144, at most 4,194,304, covering `.dynsym` entries and GNU hash decoding; omitting `required_value` when a chain walk stops at a lower bound), and the text scan/retained-text budget stays a derived allowance equal to the admitted image length. `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
 `inspect_apple_ips`,
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
-`inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`),
+`inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`, `max_fact_bytes`),
 `compare_wasm_interfaces` (`max_interface_bytes`),
 `trace_web_source_location` (`source_map_limits.*`),
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and
@@ -230,6 +235,8 @@ source bytes decoded for recorded module names.
 `inspect_uniffi_library` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_entries`, `max_text_bytes` and `max_structure_bytes`).
 
 `inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).
+
+`inspect_privacy_manifests` stops and reports `details.limit` when an app exceeds `max_entries` or `max_total_bytes`, because a partial read cannot show that a manifest is absent. A file over `max_manifest_bytes` or `max_executable_bytes` is left out and named with its budget, and the rest of the report stays.
 
 `inspect_provisioning_profile` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). An IPA executable over `max_executable_bytes` leaves the profile in the result and names the budget as the reason the entitlements were not compared.
 
@@ -283,7 +290,7 @@ whose declared count exceeds `max_entries` reports that count as
 ### Static reader read allowance
 
 `inspect_pe_imports`, `inspect_pe_resources`, `inspect_pe_load_config`,
-`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_macho_function_starts`,
+`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_mfc_classes`, `inspect_macho_function_starts`,
 `inspect_binary_hardening` and
 `inspect_native_exports` bound the bytes they read, not the file size.
 `max_file_bytes` (CLI `--max-file-bytes`) counts each positional read of
@@ -313,6 +320,8 @@ Those readers also report `details.limit` for their per-call inventory budgets:
 names, default 16 MiB, at most 256 MiB); `inspect_pe_load_config`
 `max_callbacks`; `inspect_pe_unwind_ranges` `max_entries` (default 2,097,152, at
 most 16,777,216; the declared count is its `required_value`);
+[`inspect_mfc_classes`](../guides/native/mfc-classes.md) `max_records` (default
+262,144, at most 4,194,304);
 [`inspect_macho_function_starts`](../guides/native/macho-function-starts.md)
 `max_entries` (default 2,097,152, at most 16,777,216). Its refusal can report
 `required_value` when there is no readable starts table;
@@ -836,6 +845,12 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 4096 bytes. This release has no runtime override for them. A payload octet
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
+
+Ren'Py archive parsing enforces three representation allowances: a 64 MiB index
+("The Ren'Py archive index byte allowance"), an estimated 256 MiB of parsed index
+objects ("The Ren'Py archive index memory allowance") and 4,194,304 pickle steps
+("The Ren'Py archive index step allowance"). This release has no runtime override for
+them. See [Ren'Py archives](../guides/artifacts/renpy-archives.md).
 
 Linux romfs parsing enforces five representation allowances: 64 nested
 directory levels ("The romfs directory depth allowance"), 65,536 visited

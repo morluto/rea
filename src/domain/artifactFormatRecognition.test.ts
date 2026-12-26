@@ -56,7 +56,7 @@ import {
 } from "./firmware/mcuboot.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
 import { buildRomfsImage } from "./firmware/romfs.fixture.js";
-import { parseRomfsImage } from "./firmware/romfs.js";
+import { inventoryRomfsImage } from "./firmware/romfs.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -1356,11 +1356,12 @@ it("recognizes a valid romfs with ustar bytes inside file data", async () => {
   for (let at = 0; at < Math.min(512, image.fullSize); at += 4)
     sum = (sum + bytes.readUInt32BE(at)) >>> 0;
   bytes.writeUInt32BE(-sum >>> 0, 12);
-  const parsed = await parseRomfsImage(bytes.length, {
+  const parsed = await inventoryRomfsImage(bytes.length, {
     read: async (offset, length) =>
       Buffer.from(bytes.subarray(offset, offset + length)),
   });
   if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.stoppedBy).toBeUndefined();
   expect(parsed.value.metadata.superblock_checksum.valid).toBe(true);
   expect(parsed.value.entries).toHaveLength(1);
   expect(recognize(bytes)).toMatchObject(recognizedFormat("romfs"));
