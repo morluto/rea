@@ -538,6 +538,7 @@
 - Report data hidden in MCUboot header padding as unknown inventory coverage with its first offset, instead of complete. [#24018](https://github.com/morluto/rea/pull/24018). Thanks @Plastic-time.
 
 - Include the offset and measured byte counts for a short XAR header in the macOS installer package inventory.
+- Report the offset and byte counts for truncated XAR headers, tables of contents, and member data in macOS installer packages. Earlier readable members stay available. [#25482](https://github.com/morluto/rea/pull/25482). Thanks @2SinceJuly.
 
 - Keep earlier macOS package members and report unknown coverage when an odc pathname lacks its final NUL or ends early. [#24025](https://github.com/morluto/rea/pull/24025). Thanks @2SinceJuly.
 
