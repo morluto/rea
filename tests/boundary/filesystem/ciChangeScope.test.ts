@@ -1818,6 +1818,18 @@ const scopeCases = (expected: Record<string, boolean>, ...paths: string[]) =>
   paths.map((path): [string, Record<string, boolean>] => [path, expected]);
 
 it.each([
+  ["scripts/lib/npm-invocation.mjs", true],
+  ["scripts/lib/package-command-owner.mts", true],
+  ["scripts/lib/verifier-command-owner.mts", true],
+  ["scripts/lib/verifier-fixture.mjs", true],
+  ["scripts/lib/verifier-source-loader.mjs", true],
+  ["scripts/lib/verify-package-commands.mjs", true],
+  ["scripts/lib/verify-package-listing.mjs", false],
+])("selects AgentEnv for its verifier inputs: %s", async (path, agentenv) => {
+  expect(await classifyPaths([path])).toMatchObject({ agentenv });
+});
+
+it.each([
   [
     "scripts/verify-solc-artifacts.mjs",
     { code: true, evm: true, package: false, browser: false },
