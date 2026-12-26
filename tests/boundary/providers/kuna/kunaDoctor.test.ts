@@ -466,6 +466,14 @@ it("projects the fake Kuna through the completed doctor workflow", async () => {
       skill: false,
       clients: [],
     });
+    expect(report).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: expect.arrayContaining(["kuna"]),
+        blocking_checks: [],
+        target_support: "not_checked",
+      },
+    });
     expect(report.providerInspections).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

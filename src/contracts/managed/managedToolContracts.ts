@@ -1,12 +1,23 @@
-import { requireOutputSchema } from "../toolOutputSchemaPrimitives.js";
+import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import { z } from "zod";
 
 import type { ToolContract } from "../toolContractTypes.js";
-import { managedOutputSchemas } from "../toolOutputSchemaGroups.js";
+import {
+  managedArtifactSummaryViewResultSchema,
+  managedMemberSummaryViewResultSchema,
+} from "../../domain/analysisView/summarySchemas/managedSummarySchemas.js";
+import {
+  managedArtifactInspectionSchema,
+  managedMemberInspectionSchema,
+  managedNativeBoundaryInspectionSchema,
+} from "../../domain/managed/managedArtifact.js";
 import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
 import { absoluteLocalPathStringSchema } from "../../domain/localPath.js";
 import { distinctItems } from "../../domain/schemaConstraints.js";
-import { analysisDetailSchema } from "../analysisDetail.js";
+import {
+  analysisDetailSchema,
+  analysisDetailOutputSchemaOf,
+} from "../analysisDetail.js";
 import { managedInspectionBudgetShape } from "../../domain/managed/managedInspectionLimits.js";
 
 export const managedTargetInputSchema = z.strictObject({
@@ -42,18 +53,19 @@ export const managedMembersInputSchema = managedArtifactInputSchema.extend({
     .optional(),
 });
 
-const outputSchema = requireOutputSchema(
-  managedOutputSchemas,
-  "inspect_managed_artifact",
-);
-const memberOutputSchema = requireOutputSchema(
-  managedOutputSchemas,
-  "inspect_managed_members",
-);
-const nativeBoundaryOutputSchema = requireOutputSchema(
-  managedOutputSchemas,
-  "inspect_managed_native_boundaries",
-);
+export const managedOutputSchemas = {
+  inspect_managed_artifact: analysisDetailOutputSchemaOf(
+    managedArtifactInspectionSchema,
+    managedArtifactSummaryViewResultSchema,
+  ),
+  inspect_managed_members: analysisDetailOutputSchemaOf(
+    managedMemberInspectionSchema,
+    managedMemberSummaryViewResultSchema,
+  ),
+  inspect_managed_native_boundaries: evidenceResultOf(
+    managedNativeBoundaryInspectionSchema,
+  ),
+} as const satisfies Readonly<Record<string, z.ZodObject>>;
 
 export const MANAGED_TOOL_CONTRACTS = [
   {
@@ -65,7 +77,7 @@ export const MANAGED_TOOL_CONTRACTS = [
       "Inspect PE/CLI identity, classification and metadata from a path or an open managed PE without loading or running code. The summary covers assembly/MVID, frameworks, coverage and counts of returned rows. Page references, resources and attributes with inspect_analysis_view kind managed. A summary requires MCP retention or CLI --evidence_output. If it exceeds the CLI budget, follow delivery.next for saved Evidence or delivery.rerun for an unsaved result. Check partial, malformed and unavailable metadata. Tokens are build-local. Use inspect_managed_members for methods, signatures and CIL anchors.",
     kind: "managed-provider",
     inputSchema: managedArtifactInputSchema,
-    outputSchema,
+    outputSchema: managedOutputSchemas.inspect_managed_artifact,
     examples: [
       {
         title: "Example inspect managed artifact request",
@@ -87,7 +99,7 @@ export const MANAGED_TOOL_CONTRACTS = [
       "Inspect PE/CLI types, members, signatures, CIL hashes/instruction tuples, exception regions, static calls, field accesses and loaded #US strings without executing code. type_names selects exact declaring types and narrows every collection to them: member_refs to rows their bodies use, exported_types to selected names. Tokens remain local to artifact SHA-256/MVID; tuple hashes do not resolve them or fully commit control flow. Omitted detail returns collections when they fit the agent result budget. Above it, a retaining MCP session that offers inspect_analysis_view returns the retained summary when it fits and can be retained; if the summary exceeds the budget or cannot be retained, the call returns resource_constraint with details.reported_limits.agent_budget.next to page the retained record. The CLI returns delivery facts without a summary when the summary does not fit. Other MCP sessions return complete Evidence within the transport limit. detail complete requests inline Evidence within that limit; detail summary retains complete Evidence and returns its summary for inspect_analysis_view kind managed-members using parent_evidence_id. Page types/exported_types/fields/methods/member_refs/call_edges/field_accesses/user_strings or unresolved_definitions for checked rows with failed name columns. Exact names/declaring_types and fields narrow supported rows. Omit body to avoid IL anchors. Unmatched names and incomplete coverage stay explicit.",
     kind: "managed-provider",
     inputSchema: managedMembersInputSchema,
-    outputSchema: memberOutputSchema,
+    outputSchema: managedOutputSchemas.inspect_managed_members,
     examples: [
       {
         title: "Example inspect managed members request",
@@ -121,7 +133,7 @@ export const MANAGED_TOOL_CONTRACTS = [
       "Inspect PE/CLI ModuleRef, ImplMap/PInvoke declarations, CLI native-header indicators, and non-IL method implementation flags without loading or executing target code. Results are managed declarations and degraded native-boundary observations, not verified native exports or addresses.",
     kind: "managed-provider",
     inputSchema: managedTargetInputSchema,
-    outputSchema: nativeBoundaryOutputSchema,
+    outputSchema: managedOutputSchemas.inspect_managed_native_boundaries,
     examples: [
       {
         title: "Example inspect managed/native boundary request",

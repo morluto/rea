@@ -2,7 +2,6 @@ import type { Transform } from "node:stream";
 import * as zlib from "node:zlib";
 
 import { Budget } from "../../domain/budget.js";
-import { chargeStreamedExpansion } from "../artifactExpansionAdmission.js";
 
 import {
   MACOS_PKG_FORMAT,
@@ -14,6 +13,7 @@ import { err, ok, type Result } from "../../domain/result.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import { nodeCodecResult } from "../../kernel/nodeCodecResult.js";
 import {
+  chargeArtifactExpansion,
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   malformedArtifact,
@@ -217,7 +217,12 @@ export const createBoundedXarInflate = (
       return false;
     }
     if (chunk !== null && chunk !== undefined) {
-      const refusal = chargeStreamedExpansion(budget, (chunk as Buffer).length);
+      const refusal = chargeArtifactExpansion(
+        budget,
+        (chunk as Buffer).length,
+        "memory",
+        "lower-bound",
+      );
       if (refusal !== undefined) {
         inflate.destroy(refusal);
         return false;

@@ -18,6 +18,7 @@ import * as coreAnalysisModule from "./cli/coreAnalysisCommands.js";
 import * as reverseEngineeringModule from "./cli/reverseEngineeringCommands.js";
 import * as cutterModule from "./cli/cutterCommands.js";
 import * as userConfigModule from "./cli/userConfigCommands.js";
+import * as batchModule from "./cli/batchCommands.js";
 import * as utilityModule from "./cli/utilityCommands.js";
 import * as binaryDiagnosticsModule from "./cli/binaryDiagnosticsCommands.js";
 import * as wasmModule from "./cli/wasmCommands.js";
@@ -49,7 +50,8 @@ import * as mavenGradleMetadataModule from "./cli/mavenGradleMetadataCommands.js
 import * as sqliteModule from "./cli/sqliteCommands.js";
 import * as artifactModule from "./cli/artifactCommands.js";
 import * as artifactComparisonModule from "./cli/artifactComparisonCommand.js";
-import * as managedModule from "./cli/managedCommands.js";
+import * as managedInspectionModule from "./cli/managedInspectionCommands.js";
+import * as managedWorkflowModule from "./cli/managedCommands.js";
 import * as firmwareModule from "./cli/firmwareCommands.js";
 import * as uefiModule from "./cli/uefiCommands.js";
 import * as androidModule from "./cli/androidCommands.js";
@@ -91,6 +93,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   coreAnalysis: coreAnalysisModule,
   reverseEngineering: reverseEngineeringModule,
   cutter: cutterModule,
+  batch: batchModule,
   utility: utilityModule,
   userConfig: userConfigModule,
   binaryDiagnostics: binaryDiagnosticsModule,
@@ -124,7 +127,8 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   artifact: artifactModule,
   artifactComparison: artifactComparisonModule,
   appleBundleArtifact: artifactModule,
-  managed: managedModule,
+  managed: managedInspectionModule,
+  managedWorkflow: managedWorkflowModule,
   firmware: firmwareModule,
   uefi: uefiModule,
   android: androidModule,

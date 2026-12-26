@@ -91,10 +91,9 @@ it.each([
       continuation: cursor(512),
       fallback_continuation: cursor(256),
     }));
-    const delivery = new ToolResultDelivery(
-      8_192,
-      native,
-    ).withMaximumInputElements(inputLimit);
+    const delivery = new ToolResultDelivery(8_192, {
+      nativeContinuation: native,
+    }).withMaximumInputElements(inputLimit);
     const reply = await delivery.toEvidenceToolResult(
       evidence,
       contract,
@@ -150,13 +149,10 @@ it.each(["successful", "partial"] as const)(
     const evidence = await largeEntropyEvidence();
     const ledger = new EvidenceLedger();
     const summarize = vi.fn(() => ({ ok: true as const, value: evidence }));
-    const delivery = new ToolResultDelivery(
-      64 * 1024 * 1024,
-      undefined,
-      undefined,
-      String(VALID_SEED_BYTES),
-      summarize,
-    );
+    const delivery = new ToolResultDelivery(64 * 1024 * 1024, {
+      agentBudgetSeed: String(VALID_SEED_BYTES),
+      summarizeEvidence: summarize,
+    });
     const request = new McpToolRequest(1, contract.name);
     request.deliverySelection = { detail: undefined, pageable: true };
     const failure = new AnalysisInputError(

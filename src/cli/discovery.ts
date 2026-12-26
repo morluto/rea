@@ -84,7 +84,9 @@ const completionsHint = (name: string): string => {
       ([shell, command, comment]) =>
         `  ${shell.padEnd(shellWidth)}  ${command.padEnd(commandWidth)}  ${comment}`,
     )
-    .join("\n")}`;
+    .join(
+      "\n",
+    )}\n\nZsh: initialize completion with \`autoload -Uz compinit; compinit\` before evaluating the zsh hook. If your shell already runs compinit, place the hook after it.`;
 };
 
 const rootHelpCommands = (cli: CliInstance): readonly HelpCommandRow[] =>
@@ -471,6 +473,35 @@ const discoveryFailureAnswer = (
   );
 };
 
+const completionArgumentFailure = (
+  name: string,
+  global: CliGlobalArguments,
+  shellIndex: number,
+) => {
+  const shell = global.command[shellIndex];
+  if (shell === undefined)
+    return global.flags.has("--schema")
+      ? {
+          code: "PARSE_ERROR",
+          message: `Shell completion scripts do not have a command schema. Use '${name} --help' to choose a shell.`,
+        }
+      : undefined;
+  if (!HELP_SHELLS.some((value) => value === shell))
+    return {
+      code: "INVALID_SHELL",
+      message: redactExplicitText(
+        `Unknown shell '${shell}'. Supported: ${HELP_SHELLS.join(", ")}`,
+        declaredSensitiveValues(global.command),
+      ),
+    };
+  if (global.command.length > shellIndex + 1)
+    return {
+      code: "PARSE_ERROR",
+      message: `completions expects exactly one shell. Use '${name} --help' for usage.`,
+    };
+  return undefined;
+};
+
 const discoveryAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
@@ -489,26 +520,13 @@ const discoveryAnswer = (
   const completions = integrationIndex(command, cli.name, "completions");
   if (completions >= 0) {
     const name = `${cli.name} completions`;
-    const shell = command[completions + 1];
-    if (
-      !help &&
-      shell !== undefined &&
-      !HELP_SHELLS.includes(shell as (typeof HELP_SHELLS)[number])
-    )
-      return discoveryFailureAnswer(name, global, invocation, {
-        code: "INVALID_SHELL",
-        message: redactExplicitText(
-          `Unknown shell '${shell}'. Supported: ${HELP_SHELLS.join(", ")}`,
-          declaredSensitiveValues(global.command),
-        ),
-      });
-    if (!help && command.length > completions + 2)
-      return discoveryFailureAnswer(name, global, invocation, {
-        code: "PARSE_ERROR",
-        message:
-          "completions expects exactly one shell. Use 'rea completions --help' for usage.",
-      });
-    return help || shell === undefined
+    const shellIndex = completions + 1;
+    if (!help) {
+      const failure = completionArgumentFailure(name, global, shellIndex);
+      if (failure !== undefined)
+        return discoveryFailureAnswer(name, global, invocation, failure);
+    }
+    return help || command[shellIndex] === undefined
       ? answer(
           formatCommandHelp(name, {
             description: COMPLETIONS_DESCRIPTION,

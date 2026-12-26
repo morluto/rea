@@ -20,7 +20,7 @@ import {
   completeWords,
   completionScript,
   formatCompletions,
-  ZSH_FILE_FALLBACK_MARKER,
+  FILE_FALLBACK_MARKER,
   type CompletionCommand,
 } from "./completionProtocol.js";
 import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
@@ -41,38 +41,6 @@ import { MCP_DOCTOR_ALIAS, MCP_DOCTOR_OPTIONS } from "./mcpDoctorOptions.js";
 
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 const ROOT_FLAGS = new Set(["--mcp", "--update", "--version"]);
-
-export const completionHelpNote = (
-  global: CliGlobalArguments,
-): string | undefined => {
-  const words =
-    global.command[0] === "rea" ? global.command.slice(1) : global.command;
-  if (words[0] !== "completions") return undefined;
-  const rest = words.slice(1);
-  if (
-    rest.length > 1 ||
-    (rest.length === 1 &&
-      !CLI_COMPLETION_SHELLS.includes(
-        rest[0] as (typeof CLI_COMPLETION_SHELLS)[number],
-      ))
-  )
-    return undefined;
-  const { flags } = global;
-  if (
-    [
-      "--schema",
-      "--llms",
-      "--llms-full",
-      "--mcp",
-      "--update",
-      "--version",
-    ].some((flag) => flags.has(flag))
-  )
-    return undefined;
-  if (rest.length > 0 && !flags.has("--help") && !flags.has("-h"))
-    return undefined;
-  return "Zsh: initialize completion with `autoload -Uz compinit; compinit` before evaluating the zsh hook. If your shell already runs compinit, place the hook after it.\n";
-};
 
 const completionFormats = (cli: CliInstance, global: CliGlobalArguments) => {
   const { command, flags } = global;
@@ -228,10 +196,10 @@ export const createCliCompletions = (
     if (before.some((word, index) => word === "--" && !isValue(index))) {
       if (shell === "nushell") write("null");
       else if (
-        shell === "zsh" &&
-        environment._COMPLETE_ZSH_FILE_FALLBACK === "1"
+        (shell === "zsh" && environment._COMPLETE_ZSH_FILE_FALLBACK === "1") ||
+        (shell === "fish" && environment._COMPLETE_FISH_FILE_FALLBACK === "1")
       )
-        write(ZSH_FILE_FALLBACK_MARKER);
+        write(FILE_FALLBACK_MARKER);
       return true;
     }
     const previousIsValue = before.length > 0 && isValue(before.length - 1);

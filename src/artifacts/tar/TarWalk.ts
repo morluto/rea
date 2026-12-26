@@ -73,6 +73,7 @@ export interface TarWalk {
   readonly endOffset: number;
   readonly firstNonzeroPadding: number | undefined;
   readonly trailingNonZeroBytes: number;
+  readonly unreportedDumpLists: number;
   readonly streamBytes: number;
   readonly limitations: readonly string[];
 }
@@ -96,8 +97,8 @@ const safeNumber = (value: bigint): number | null =>
     ? Number(value)
     : null;
 
-const paxSeconds = (value: string | undefined): bigint | undefined =>
-  value !== undefined && /^-?[0-9]+(?:\.[0-9]+)?$/u.test(value)
+const paxSeconds = (value: string): bigint | undefined =>
+  /^-?[0-9]+(?:\.[0-9]+)?$/u.test(value)
     ? BigInt(value.split(".")[0]!)
     : undefined;
 
@@ -162,18 +163,27 @@ const releasePaxWarnings = (
   }
 };
 
-const invalidPaxNumber = (
+const PAX_NUMBER_FIELDS = ["size", "uid", "gid", "mtime"] as const;
+type PaxNumberField = (typeof PAX_NUMBER_FIELDS)[number];
+type PaxNumbers = Partial<Record<PaxNumberField, bigint>>;
+type ParsedPaxNumbers =
+  | Readonly<PaxNumbers>
+  | { readonly invalid: PaxNumberField };
+const EMPTY_PAX_NUMBERS: Readonly<PaxNumbers> = {};
+
+const parsePaxNumbers = (
   base: TarPaxRecords,
   records: TarPaxRecords | undefined,
-): string | undefined => {
-  for (const key of ["size", "uid", "gid"] as const) {
+): ParsedPaxNumbers => {
+  let numbers: PaxNumbers | undefined;
+  for (const key of PAX_NUMBER_FIELDS) {
     const value = paxValue(base, records, key);
-    if (value !== undefined && decimal(value) === undefined) return key;
+    if (value === undefined) continue;
+    const number = key === "mtime" ? paxSeconds(value) : decimal(value);
+    if (number === undefined) return { invalid: key };
+    (numbers ??= {})[key] = number;
   }
-  const mtime = paxValue(base, records, "mtime");
-  return mtime !== undefined && paxSeconds(mtime) === undefined
-    ? "mtime"
-    : undefined;
+  return numbers ?? EMPTY_PAX_NUMBERS;
 };
 
 const applyPaxInPlace = (
@@ -223,8 +233,8 @@ const mergedPaxBytesDelta = (
   return bytes;
 };
 
-const decimal = (value: string | undefined): bigint | undefined =>
-  value !== undefined && /^[0-9]+$/u.test(value) ? BigInt(value) : undefined;
+const decimal = (value: string): bigint | undefined =>
+  /^[0-9]+$/u.test(value) ? BigInt(value) : undefined;
 
 const typeflagText = (typeflag: number): string =>
   typeflag === 0 ? "\u0000" : String.fromCharCode(typeflag);
@@ -292,11 +302,13 @@ export const walkTar = async (
   const omissions: { path: string; kind: ArtifactTraversalOmissionKind }[] = [];
   const limitations: string[] = [];
   let prefixedMembers = 0;
+  let unreportedDumpLists = 0;
   const dialects = new Set<TarHeaderDialect>();
   let paxHeaders = 0;
   const retained = new Budget(limits.metadata_bytes);
   const metadataLimit = retainedMetadataLimit(limits);
   const global = new Map<string, string>();
+  let inheritedNumbers: ParsedPaxNumbers | undefined;
   let globalSparseKeywords = 0;
   let chargedGlobalPax = 0;
   let local:
@@ -424,27 +436,32 @@ export const walkTar = async (
       }
       const header = parsed.header;
       dialects.add(header.dialect);
-      const typeflag = header.typeflag;
+      const dumpDirectory =
+        header.dialect === "gnu" &&
+        header.typeflag === TAR_TYPEFLAGS.gnuDumpDirectory;
+      const typeflag = dumpDirectory
+        ? TAR_TYPEFLAGS.directory
+        : header.typeflag;
       const extension =
         typeflag === TAR_TYPEFLAGS.paxLocal ||
         typeflag === TAR_TYPEFLAGS.paxGlobal ||
         typeflag === TAR_TYPEFLAGS.gnuLongName ||
         typeflag === TAR_TYPEFLAGS.gnuLongLink;
       const records = local?.records;
-      const invalidPax = extension
+      const numbers = extension
         ? undefined
-        : invalidPaxNumber(global, records);
-      if (invalidPax !== undefined) {
+        : records === undefined
+          ? (inheritedNumbers ??= parsePaxNumbers(global, undefined))
+          : parsePaxNumbers(global, records);
+      if (numbers !== undefined && "invalid" in numbers) {
         stop(
           "malformed",
           headerOffset,
-          `Tar pax record ${invalidPax} is not a valid number for the member at offset ${String(headerOffset)}; members from it on were not inventoried.`,
+          `Tar pax record ${numbers.invalid} is not a valid number for the member at offset ${String(headerOffset)}; members from it on were not inventoried.`,
         );
         break;
       }
-      const declaredSize =
-        (extension ? undefined : decimal(paxValue(global, records, "size"))) ??
-        header.size;
+      const declaredSize = numbers?.size ?? header.size;
       const size = safeNumber(declaredSize);
       if (size === null || tarPaddedSize(size) > Number.MAX_SAFE_INTEGER) {
         const detail = `member size ${String(declaredSize)} is not a safe byte count`;
@@ -498,6 +515,7 @@ export const walkTar = async (
               retained.refund(chargedGlobalPax - nextBytes);
             chargedGlobalPax = nextBytes;
             globalSparseKeywords += applyPaxInPlace(global, pax.records);
+            inheritedNumbers = undefined;
             if (pax.records.has("linkpath"))
               globalLinkIsLatin1 = pax.latin1.includes("linkpath");
             limitations.push(...warnings.map(({ text }) => text));
@@ -545,7 +563,7 @@ export const walkTar = async (
           break;
         }
       }
-      const stored = tarStoredDataBytes(typeflag, storedName, size);
+      const stored = tarStoredDataBytes(header.typeflag, storedName, size);
       const skipped = await stream.skip(stored, signal);
       if (skipped < stored) {
         stop(
@@ -555,6 +573,11 @@ export const walkTar = async (
         );
         break;
       }
+      if (
+        dumpDirectory ||
+        paxValue(global, records, "GNU.dumpdir") !== undefined
+      )
+        unreportedDumpLists += 1;
       const sourcePath = name;
       const path = withoutCurrentDirectoryPrefix(name);
       const role = memberRole(typeflag, name, sparse);
@@ -604,17 +627,11 @@ export const walkTar = async (
           headerOffset,
           dataOffset,
           size: role.member === "file" ? stored : 0,
-          typeflag: typeflagText(typeflag),
+          typeflag: typeflagText(header.typeflag),
           mode: header.mode,
-          uid: safeNumber(
-            decimal(paxValue(global, records, "uid")) ?? header.uid,
-          ),
-          gid: safeNumber(
-            decimal(paxValue(global, records, "gid")) ?? header.gid,
-          ),
-          mtime: safeNumber(
-            paxSeconds(paxValue(global, records, "mtime")) ?? header.mtime,
-          ),
+          uid: safeNumber(numbers?.uid ?? header.uid),
+          gid: safeNumber(numbers?.gid ?? header.gid),
+          mtime: safeNumber(numbers?.mtime ?? header.mtime),
           uname:
             paxUser ??
             (header.uname.length === 0
@@ -660,6 +677,10 @@ export const walkTar = async (
     )
       members.pop();
   }
+  if (unreportedDumpLists > 0)
+    limitations.push(
+      `${String(unreportedDumpLists)} GNU incremental folder list(s) are not reported; any renames or files left out as unchanged that they record are not named.`,
+    );
   if (prefixedMembers > 0)
     limitations.push(currentDirectoryPrefixLimitation("tar", prefixedMembers));
   return {
@@ -671,6 +692,7 @@ export const walkTar = async (
     endOffset,
     firstNonzeroPadding,
     trailingNonZeroBytes,
+    unreportedDumpLists,
     streamBytes: stream.position,
     limitations,
   };

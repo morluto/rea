@@ -562,6 +562,17 @@ describe("analysis error projection: caller lifetime", () => {
     expect(invocation.remediation.action).toBe(
       HOPPER_STARTUP_TIMEOUT_REMEDIATION,
     );
+    for (const projected of [continuing, invocation]) {
+      expect(projected.remediation.action).toContain(
+        "rea doctor --provider hopper",
+      );
+      expect(projected.remediation.action).toContain(
+        "A script can fail even after Python loads.",
+      );
+      expect(projected.remediation.action).toContain(
+        "Keep Hopper's script error output for diagnosis.",
+      );
+    }
     expect(invocation.details?.limit).toMatchObject({
       setting: "hopper.startup_timeout_ms",
       effective_value: 30_000,

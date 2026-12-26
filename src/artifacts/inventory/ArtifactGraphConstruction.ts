@@ -618,11 +618,6 @@ const artifactRoleForFormat = (
   };
 };
 
-export const classifyArtifactBytes = (
-  evidence: ArtifactClassificationEvidence,
-  fileSize: number,
-): ArtifactNode["format"] => classifyArtifactHeader(evidence, fileSize).format;
-
 export const classifyArtifactHeader = (
   evidence: ArtifactClassificationEvidence,
   fileSize: number,
