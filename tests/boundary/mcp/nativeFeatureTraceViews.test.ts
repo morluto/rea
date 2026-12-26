@@ -1,6 +1,8 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -462,15 +464,11 @@ it.each(["compact"] as const)(
     } finally {
       await first.close();
     }
-    const second = await setup();
-    try {
-      await callStructured(second.client, "import_evidence_bundle", { path });
-      expect(await view(second.client, "references", 2, 1)).toMatchObject({
-        parent_evidence_id: parent.evidence_id,
-        items: { rows: [{ source_index: 2, value: result.references[2] }] },
-      });
-    } finally {
-      await second.close();
-    }
+    const second = closedAfterTest(await setup());
+    await callStructured(second.client, "import_evidence_bundle", { path });
+    expect(await view(second.client, "references", 2, 1)).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      items: { rows: [{ source_index: 2, value: result.references[2] }] },
+    });
   },
 );

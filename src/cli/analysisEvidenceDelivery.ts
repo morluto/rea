@@ -634,7 +634,7 @@ const retainOverBudgetFailure = async (
   complete: AnalysisErrorProjection,
 ): Promise<CliAnalysisFailure> => {
   const invocation = cliPublicationInvocation();
-  const { projection, envelope, value } = failure;
+  const { projection } = failure;
   if (
     invocation.retention === undefined ||
     invocation.hasFilterOutput === true ||
@@ -644,10 +644,9 @@ const retainOverBudgetFailure = async (
   )
     return failure;
   const budget = currentAgentResultBudget(invocation.agentBudgetSeed);
-  if (
-    budget === undefined ||
-    jsonValueByteLength(value, budget.bytes + 1) <= budget.bytes
-  )
+  if (budget === undefined) return failure;
+  const { value } = failure;
+  if (jsonValueByteLength(value, budget.bytes + 1) <= budget.bytes)
     return failure;
   const completePartial = complete.details?.partial_observation;
   const retainedFailure =
@@ -678,11 +677,9 @@ const retainOverBudgetFailure = async (
     );
   if (retained?.ok !== true || retained.value.path === undefined)
     return failure;
-  const envelopeBytes =
-    envelope === undefined ? 0 : jsonValueByteLength(envelope) - 1;
   const summary = boundedFailureSummary(
     projection,
-    budget.bytes - envelopeBytes,
+    budget.bytes - failure.envelopeBytes,
     agentBudgetDelivery({
       operation: evidence.operation,
       evidenceId: evidence.evidence_id,

@@ -22,12 +22,15 @@ const observedReport = (moduleName?: string) => {
     inspectWindowsMinidumpInputSchema.parse({ path: PATH }),
   );
 };
-const serviceReturning = (report: unknown, onInspect?: () => void) =>
+const serviceReturning = (
+  report: Awaited<ReturnType<typeof observedReport>>,
+  onInspect?: () => void,
+) =>
   new WindowsMinidumpService({
     identity: WINDOWS_MINIDUMP_PROVIDER,
     inspect: () => {
       onInspect?.();
-      return Promise.resolve(ok(report as never));
+      return Promise.resolve(ok(report));
     },
   });
 
@@ -39,8 +42,8 @@ it("publishes observed Evidence with the recorded architecture", async () => {
   expect(result.value).toMatchObject({
     operation: "inspect_windows_minidump",
     confidence: "observed",
+    subject: { identity: { kind: "file", architecture: "x86_64" } },
   });
-  expect(JSON.stringify(result.value)).toContain('"x86_64"');
 });
 
 it("publishes a thread stack whose location is unknown", async () => {

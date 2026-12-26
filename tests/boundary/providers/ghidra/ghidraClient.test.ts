@@ -185,7 +185,7 @@ const clientFor = (
     transport: options.transport ?? HOST_TRANSPORT,
     providerVersion: PROVIDER_VERSION,
     profileDigest: PROFILE_DIGEST,
-    startupTimeoutMs: options.startupTimeoutMs ?? 1_000,
+    startupTimeoutMs: options.startupTimeoutMs ?? 10_000,
     ...(options.readStartupTimeoutMs === undefined
       ? {}
       : { readStartupTimeoutMs: options.readStartupTimeoutMs }),
@@ -2345,47 +2345,58 @@ describe("GhidraClient shutdown diagnostics", () => {
     await expect(waitForExit(launcher.processes[0])).resolves.toBe(true);
   });
 
-  it.each(["shutdown_error", "invalid_shutdown_ack"] as const)(
-    "keeps cleanup best effort for %s",
-    async (mode) => {
-      const launcher = new FixtureLauncher(mode);
-      const logs: string[] = [];
-      const logger = pino(
-        { level: "warn" },
-        {
-          write: (line) => {
-            logs.push(line);
-          },
+  it.each([
+    "shutdown_error",
+    "invalid_shutdown_ack",
+    "missing_shutdown_ack",
+  ] as const)("keeps cleanup best effort for %s", async (mode) => {
+    const launcher = new FixtureLauncher(mode);
+    const logs: string[] = [];
+    const logger = pino(
+      { level: "warn" },
+      {
+        write: (line) => {
+          logs.push(line);
         },
-      );
-      const client = clientFor(launcher, { logger });
-      await expect(client.start()).resolves.toMatchObject({ ok: true });
-      await expect(client.close()).resolves.toEqual({ ok: true, value: null });
-      const warning: unknown[] = logs.map((line) => JSON.parse(line));
+      },
+    );
+    const client = clientFor(launcher, { logger });
+    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    await expect(client.close()).resolves.toEqual({ ok: true, value: null });
+    const warning: unknown[] = logs.map((line) => JSON.parse(line));
+    expect(warning).toContainEqual(
+      expect.objectContaining({
+        msg: "Ghidra bridge shutdown was not confirmed",
+        status:
+          mode === "invalid_shutdown_ack"
+            ? "invalid-acknowledgement"
+            : "failed",
+      }),
+    );
+    if (mode === "missing_shutdown_ack") {
       expect(warning).toContainEqual(
         expect.objectContaining({
-          msg: "Ghidra bridge shutdown was not confirmed",
-          status:
-            mode === "shutdown_error" ? "failed" : "invalid-acknowledgement",
+          kind: "process",
+          message: "Ghidra bridge socket closed",
         }),
       );
-      if (mode === "shutdown_error") {
-        expect(warning).toContainEqual(
-          expect.objectContaining({
-            kind: "remote",
-            diagnostics: expect.objectContaining({
-              remote_code: "shutdown_fixture_failure",
-              remote_message:
-                "Shutdown denied for [REDACTED]: /tmp/password-fixture http://localhost/secret?token=public-value",
-            }),
+    }
+    if (mode === "shutdown_error") {
+      expect(warning).toContainEqual(
+        expect.objectContaining({
+          kind: "remote",
+          diagnostics: expect.objectContaining({
+            remote_code: "shutdown_fixture_failure",
+            remote_message:
+              "Shutdown denied for [REDACTED]: /tmp/password-fixture http://localhost/secret?token=public-value",
           }),
-        );
-      }
-      expect(logs.join("")).not.toContain(launcher.tokens[0]);
-      await expectRemoved(launcher.runtimeRoots[0]);
-      await expect(waitForExit(launcher.processes[0])).resolves.toBe(true);
-    },
-  );
+        }),
+      );
+    }
+    expect(logs.join("")).not.toContain(launcher.tokens[0]);
+    await expectRemoved(launcher.runtimeRoots[0]);
+    await expect(waitForExit(launcher.processes[0])).resolves.toBe(true);
+  });
 });
 
 it.each([

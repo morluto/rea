@@ -1100,7 +1100,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   expect(download?.["continue-on-error"]).not.toBe(true);
   const planRun = action.runs.steps.find((step) => step.id === "plan")?.run;
   expect(planRun).toContain(
-    "npm run --silent test:prepare -- --dry=json > .cache/ci-build-plan.json",
+    "node --run test:prepare -- --dry=json > .cache/ci-build-plan.json",
   );
   expect(planRun).toContain(
     'node scripts/ci/portable-build-cache.mjs key .cache/ci-build-plan.json >> "$GITHUB_OUTPUT"',

@@ -320,7 +320,6 @@ export const createCliResultOutput = (
   ): Promise<boolean> => {
     completed = undefined;
     const outcome = input instanceof CliOutcome ? input : new CliOutcome(input);
-    const { value } = outcome;
     const cliControls = options.fullOutput
       ? metadata.collectCliControls?.()
       : undefined;
@@ -330,7 +329,7 @@ export const createCliResultOutput = (
       ? options.filterSelections.value
       : undefined;
     const operationFailure = metadata.failure
-      ? value
+      ? outcome.value
       : format === "jsonl" ||
           options.fullOutput ||
           filterSelections !== undefined
@@ -420,7 +419,7 @@ export const createCliResultOutput = (
     reportedFailure: unknown,
     onHumanFailure: () => void,
   ): Promise<boolean> {
-    const { value, failure } = outcome;
+    const { failure } = outcome;
     completed = {
       metadata,
       receipt: cliEvidencePublicationReceipt(),
@@ -438,6 +437,8 @@ export const createCliResultOutput = (
         writeOutputText(destination, renderHumanAnalysisError(humanFailure)),
       );
     }
+    const value =
+      reportedFailure === undefined ? outcome.value : reportedFailure;
     const filterPaths = options.filterSelections?.ok
       ? resolveOutputFilter(value, options.filterSelections.value)
       : undefined;
