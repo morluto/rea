@@ -2469,6 +2469,8 @@
 
 - Point incomplete Swift procedure classifications to the native metadata reader when the open target has one available. [#8186](https://github.com/morluto/rea/issues/8186).
 
+- Report the rejected Hopper address and its document’s segment bounds when the address is unmapped. [#14890](https://github.com/morluto/rea/pull/14890).
+
 - Compare scalar fields directly when borrowing immutable Evidence to reduce temporary work on large parsed results.
 
 - Stop active reverse-engineering commands and version probes when the caller cancels. [#19747](https://github.com/morluto/rea/pull/19747). Thanks @ShuaixinHuang01.

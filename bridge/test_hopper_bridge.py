@@ -208,6 +208,33 @@ class FakeApi:
 
 
 class HopperBridgeTest(unittest.TestCase):
+    def test_segment_refusal_preserves_the_address_and_reported_bounds(self):
+        bridge = load_bridge()
+        low = FakeSegment(0x1000, 0x100, {})
+        high = FakeSegment(0x3000, 0x100, {})
+        document = FakeDocument([high, low])
+        self.assertIs(bridge["_segment"](document, 0x1000), low)
+        for fixture, address, message in (
+            (
+                document,
+                0x2000,
+                "Address 0x2000 is outside every segment. "
+                "Overall segment bounds are [0x1000, 0x3100). "
+                "Choose a mapped Hopper analysis address.",
+            ),
+            (
+                FakeDocument([]),
+                0x4000,
+                "Address 0x4000 is outside every segment. Hopper reports no mapped segments.",
+            ),
+        ):
+            with self.subTest(address=address):
+                with self.assertRaises(bridge["InvalidRequestError"]) as error:
+                    bridge["_segment"](fixture, address)
+                diagnostic = bridge["_safe_diagnostic"](error.exception)
+                self.assertEqual(diagnostic["type"], "invalid_request")
+                self.assertEqual(diagnostic["message"], message)
+
     def test_analyze_function_looks_up_outgoing_names_directly_and_reuses_addresses(self):
         bridge = load_bridge()
         names = {
