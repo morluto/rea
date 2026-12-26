@@ -1586,20 +1586,15 @@ describe("headless IDA completed-database retention", () => {
     expect((await stat(workspace)).isDirectory()).toBe(true);
 
     const second = await client.close();
-    expect(second.ok).toBe(false);
-    if (second.ok) throw new Error("Expected an unknown save outcome");
-    expect(second.error.cleanupIncomplete).toBe(false);
-    expect(second.error.message).toContain(
-      "saved state of the retained database is unknown",
-    );
-    expect(second.error.diagnostics).toMatchObject({
-      retained_database: {
-        workspace,
-        save: "unknown",
+    expect(second).toMatchObject({
+      ok: true,
+      value: {
+        retained_database: {
+          workspace,
+          save: "unknown",
+          reason: expect.stringContaining("could not confirm"),
+        },
       },
-    });
-    expect(second.error.partialObservation).toMatchObject({
-      retained_database: { save: "unknown" },
     });
     expect(producer.calls.filter(({ name }) => name === "idb_close")).toEqual([
       { name: "idb_close", args: { database, save: true } },

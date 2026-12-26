@@ -78,31 +78,55 @@ const retentionFixture = async () => {
     idb_path: `${producer.inputPath}.i64`,
     save: "saved",
   });
-  return { config, root, target, session, receipt };
+  return { config, root, target, session, producer, receipt };
 };
 
-it("returns the final IDA save receipt on the session close after an earlier failed reply", async () => {
-  const { session, target, receipt } = await retentionFixture();
-  const opened = await session.open(target.path);
-  if (!opened.ok) throw opened.error;
-  const failed = await session.execute("procedure_pseudo_code", {
-    procedure: "main",
-  });
-  if (failed.ok) throw new Error("Expected the controlled pseudocode failure");
-  const earlierReply = JSON.parse(
-    JSON.stringify(projectAnalysisError(failed.error)),
-  );
-  const closed = await session.close();
-  if (!closed.ok) throw closed.error;
-  const closeReply = sessionOutputSchemas.close_binary.parse({
-    result: closed.value,
-  });
-  expect(earlierReply).toMatchObject({
-    details: { diagnostics: { retained_database: { save: "pending" } } },
-  });
-  expect(closeReply.result).toMatchObject({ retained_database: receipt() });
-  expect(await session.close()).toEqual({ ok: true, value: null });
-});
+it.each(["saved", "unknown"] as const)(
+  "returns the final IDA save receipt (%s) on the session close after an earlier failed reply",
+  async (save) => {
+    const { session, target, producer, receipt } = await retentionFixture();
+    const opened = await session.open(target.path);
+    if (!opened.ok) throw opened.error;
+    const failed = await session.execute("procedure_pseudo_code", {
+      procedure: "main",
+    });
+    if (failed.ok)
+      throw new Error("Expected the controlled pseudocode failure");
+    const earlierReply = JSON.parse(
+      JSON.stringify(projectAnalysisError(failed.error)),
+    );
+    if (save === "unknown") {
+      const database = producer.database;
+      if (database === undefined) throw new Error("Expected the owned worker");
+      producer.beforeCall = async (name) => {
+        if (name !== "idb_close" || producer.database === undefined) return;
+        producer.database = undefined;
+        throw new AnalysisProtocolError("Controlled lost close reply");
+      };
+      producer.overrideCall = (name) =>
+        name === "idb_close"
+          ? { error: `Session not found: ${database}` }
+          : undefined;
+      const lost = await session.close();
+      if (lost.ok) throw new Error("Expected unconfirmed cleanup");
+      expect(lost.error.cleanupIncomplete).toBe(true);
+      expect(await session.status()).toMatchObject({ cleanup_pending: true });
+    }
+    const closed = await session.close();
+    if (!closed.ok) throw closed.error;
+    const closeReply = sessionOutputSchemas.close_binary.parse({
+      result: closed.value,
+    });
+    expect(earlierReply).toMatchObject({
+      details: { diagnostics: { retained_database: { save: "pending" } } },
+    });
+    expect(closeReply.result).toMatchObject({
+      retained_database: { ...receipt(), save },
+    });
+    expect(await session.status()).toMatchObject({ cleanup_pending: false });
+    expect(await session.close()).toEqual({ ok: true, value: null });
+  },
+);
 
 it("returns the saved IDA database from a one-shot decompile export with a failed function", async () => {
   const { config, root, session, target, receipt } = await retentionFixture();

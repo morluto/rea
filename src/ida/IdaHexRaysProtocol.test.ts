@@ -736,20 +736,19 @@ describe("Hex-Rays completed-database retention", () => {
       },
     });
     const closed = await client.close();
-    expect(closed.ok).toBe(true);
     expect(
       producer.calls.filter(({ name }) => name === "close_database"),
     ).toEqual([{ name: "close_database", args: { instance_id: "lease1" } }]);
-    expect(result.error.diagnostics).toMatchObject({
-      retained_database: {
-        workspace,
-        save: "unknown",
-        reason: expect.stringContaining("no save argument"),
+    expect(closed).toMatchObject({
+      ok: true,
+      value: {
+        retained_database: {
+          workspace,
+          save: "unknown",
+          reason: expect.stringContaining("no save argument"),
+        },
       },
     });
-    expect(JSON.stringify(result.error.diagnostics)).not.toContain(
-      "REA saves the private database",
-    );
     expect(await workspaces(root)).toHaveLength(1);
   });
 });

@@ -1359,20 +1359,6 @@ export class IdaSessionClient implements AnalysisClient {
         };
       } else await workspace?.remove();
       this.#closed = true;
-      if (
-        this.#closeReport?.retained_database?.save === "unknown" &&
-        this.#savedCloseRequested
-      ) {
-        const failure = new AnalysisProtocolError(
-          "IDA released the worker, but the saved state of the retained database is unknown.",
-          {
-            diagnostics: {
-              retained_database: this.#closeReport.retained_database,
-            },
-          },
-        );
-        return err(retainCloseOutcome(failure, this.#closeReport));
-      }
       return ok(this.#closeReport);
     } catch (cause: unknown) {
       this.connection.detach();

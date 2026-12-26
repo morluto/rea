@@ -55,6 +55,7 @@ afterEach(async () => {
 
 it("keeps the POSIX directory after keepFiles and does not delete it on a later close", async () => {
   const root = await PrivateRuntimeRoot.create({
+    platform: "linux",
     parent: tmpdir(),
     prefix: "rea-runtime-keep-",
   });
