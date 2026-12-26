@@ -296,6 +296,16 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(portableCommandSteps[0]?.run).not.toMatch(
     /(?:^|\s)(?:-t|--testNamePattern|--tagsFilter)(?:[=\s]|$)/u,
   );
+  const curatedRun = steps.find(
+    (step) => step.name === "Run curated Windows capability tests",
+  )?.run;
+  expect(curatedRun?.split(/\s+/)).toEqual(
+    expect.arrayContaining([
+      "tests/boundary/cli/binaryNinjaHeadlessCli.test.ts",
+      "tests/boundary/cli/binaryNinjaHeadlessEvidence.test.ts",
+      "tests/boundary/mcp/binaryNinjaHeadlessEvidence.test.ts",
+    ]),
+  );
   const inspectorSteps = steps.filter(
     (step) =>
       step.run === "node scripts/verify/inspector/runtime-observation.mjs",
