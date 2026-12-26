@@ -104,7 +104,7 @@ const beamFailure = (
           failure.observedBytes,
           { cause: failure },
         ),
-      recognise: (failure) => {
+      recognise: (failure, origin) => {
         if (origin === "owned-or-classified" && isParseLimit(failure, "beam")) {
           const { limit } = failure.failure;
           const parameter = BEAM_COUNT_BUDGETS.find(
