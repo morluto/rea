@@ -131,7 +131,7 @@ Results are live observations with `cachePolicy: live`; they are never replayed 
 
 ### Reading detected strings
 
-Binary Ninja's [string display value](https://api.binary.ninja/_modules/binaryninja/binaryview.html#StringReference) can replace invalid bytes. REA decodes the raw bytes using the reported string type. For UTF-16 and UTF-32, a byte-order mark takes precedence over the view’s byte order. The encoding records the order used, such as `utf-16-be`. The byte count includes the mark, but the displayed text omits it.
+Binary Ninja's [string display value](https://api.binary.ninja/_modules/binaryninja/binaryview.html#StringReference) can replace invalid bytes. REA decodes the raw bytes using the reported string type. For UTF-16 and UTF-32, a byte-order mark takes precedence over the view’s byte order. When REA determines the byte order, `string.encoding` includes it, for example `utf-16-be`, and `encoding_status` is `inferred`. Raw Evidence records `byte_order_source` as `bom` or `view`. The byte count includes the mark, but the displayed text omits it. If neither source establishes a byte order, the reported UTF-16 or UTF-32 family and original byte count remain available.
 
 If the byte order is unknown or decoding fails, `decoding.available` is `false` and the displayed value maps each byte to its Latin-1 character. The reported type and byte length stay visible. A genuine replacement character in valid text keeps its original meaning. A short read fails the request without returning a partial string as a complete observation.
 

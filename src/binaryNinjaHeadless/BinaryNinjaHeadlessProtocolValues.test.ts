@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { bridgeFrameSchema } from "./BinaryNinjaHeadlessProtocolValues.js";
+import {
+  bridgeFrameSchema,
+  bridgeStringSchema,
+  projectAnalysisString,
+} from "./BinaryNinjaHeadlessProtocolValues.js";
 
 it("validates the bridge's owned JSON without duplicating result or diagnostic trees", () => {
   const result = [{ address: "0x401000", extra: { labels: ["main"] } }];
@@ -36,4 +40,20 @@ it("rejects non-JSON values and non-object error details", () => {
         error: { code: "lookup", message: "No match", details },
       }).success,
     ).toBe(false);
+});
+
+it("retains an observed wide-string family and length when the byte order is unknown", () => {
+  const raw = bridgeStringSchema.parse({
+    address: "0x3010",
+    type: "Utf16String",
+    encoding: "utf-16",
+    byte_length: 2,
+    value: "\u0000A",
+    decoding_failure: "Unknown byte order",
+  });
+  expect(projectAnalysisString(raw)).toMatchObject({
+    value: "\u0000A",
+    decoding: { available: false },
+    string: { encoding: "utf-16", encoding_status: "observed", byte_length: 2 },
+  });
 });

@@ -949,6 +949,7 @@ class ServeTest(unittest.TestCase):
                         item = frames[2]["result"][0]
                         self.assertEqual(item["value"], text)
                         self.assertEqual(item["encoding"], encoding)
+                        self.assertEqual(item["byte_order_source"], "bom" if marked else "view")
                         self.assertEqual(item["byte_length"], len(raw))
                         self.assertNotIn("decoding_failure", item)
                         self.assertEqual(
@@ -971,7 +972,8 @@ class ServeTest(unittest.TestCase):
                 self.assertEqual(item["value"], raw.decode("latin-1"))
                 self.assertEqual(item["byte_length"], len(raw))
                 self.assertIn("decoding_failure", item)
-                self.assertEqual(item["encoding"], "utf-16-be" if order == "BigEndian" else None)
+                self.assertEqual(item["encoding"], "utf-16-be" if order == "BigEndian" else "utf-16")
+                self.assertEqual(item.get("byte_order_source"), "bom" if order == "BigEndian" else None)
 
     def test_detected_length_must_match_the_bytes_returned_by_the_view(self):
         view = FakeView()
@@ -1005,6 +1007,7 @@ class ServeTest(unittest.TestCase):
                     "address": "0x3010",
                     "type": "Utf16String",
                     "encoding": "utf-16-le",
+                    "byte_order_source": "bom",
                     "byte_length": 10,
                     "value": "wide",
                 }

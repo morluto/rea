@@ -282,7 +282,7 @@ describe("Binary Ninja headless inventories", () => {
           value: "wörld",
           string: {
             encoding: "utf-16-le",
-            encoding_status: "observed",
+            encoding_status: "inferred",
             termination: "present_or_not_required",
             byte_length: 10,
           },

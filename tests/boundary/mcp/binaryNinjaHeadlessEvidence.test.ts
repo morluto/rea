@@ -112,12 +112,25 @@ workspaceCliTest(
           reason: expect.stringContaining("Latin-1"),
         },
       };
-      expect((await observe("list_strings")).normalized_result).toMatchObject([
+      const inventory = await observe("list_strings");
+      expect(inventory.raw_result).toMatchObject({
+        bridge: expect.arrayContaining([
+          expect.objectContaining({
+            address: "0x3010",
+            byte_order_source: "bom",
+          }),
+        ]),
+      });
+      expect(inventory.normalized_result).toMatchObject([
         { address: "0x3000", value: "hello", string: { encoding: "ascii" } },
         {
           address: "0x3010",
           value: "wide",
-          string: { encoding: "utf-16-le", byte_length: 10 },
+          string: {
+            encoding: "utf-16-le",
+            encoding_status: "inferred",
+            byte_length: 10,
+          },
         },
         undecodable,
       ]);

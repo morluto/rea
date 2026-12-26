@@ -892,15 +892,18 @@ class Session:
                     "observed_bytes": len(raw),
                 },
             )
-        offset = 0
-        if encoding in WIDE_STRING_MARKS:
-            encoding, offset = _wide_string_codec(encoding, raw, self.require_view())
         item: Dict[str, Any] = {
             "address": hex_address(string.start),
             "type": string_type,
             "encoding": encoding,
             "byte_length": length,
         }
+        offset = 0
+        if encoding in WIDE_STRING_MARKS:
+            encoding, offset = _wide_string_codec(encoding, raw, self.require_view())
+            if encoding is not None:
+                item["encoding"] = encoding
+                item["byte_order_source"] = "bom" if offset else "view"
         if encoding is None:
             item["decoding_failure"] = (
                 "Unknown byte order for a wide string without a byte-order mark"

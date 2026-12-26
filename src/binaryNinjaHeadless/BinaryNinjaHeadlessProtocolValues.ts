@@ -135,6 +135,7 @@ export const bridgeStringSchema = z.object({
   address: bridgeAddressSchema,
   type: z.string(),
   encoding: z.string().nullable(),
+  byte_order_source: z.enum(["bom", "view"]).optional(),
   byte_length: z.int().min(0),
   value: z.string(),
   decoding_failure: z.string().optional(),
@@ -350,7 +351,10 @@ export const projectAnalysisString = (item: BinaryNinjaBridgeString) => ({
     : {
         string: {
           encoding: item.encoding,
-          encoding_status: "observed" as const,
+          encoding_status:
+            item.byte_order_source === undefined
+              ? ("observed" as const)
+              : ("inferred" as const),
           termination: "present_or_not_required" as const,
           byte_length: item.byte_length,
         },
