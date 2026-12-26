@@ -102,7 +102,7 @@ retained facts and temporary work of one
 through 1 GiB. A refusal names it in `details.limit` and omits
 `required_value`, because projection stops at the first excess.
 
-[`inspect_android_class` and `inspect_android_method`](../guides/android/android-analysis.md#apply-an-r8proguard-mapping)
+[`inspect_android_class` and `inspect_android_method`](../guides/android/android-analysis.md#apply-an-r8-proguard-mapping)
 accept `mapping_limits` with `mapping_path`: `file_bytes` (default 64 MiB, at
 most 256 MiB), `index_bytes` (default 128 MiB, at most 1 GiB) and
 `projection_bytes` (default 8 MiB, at most 64 MiB). Only the file limit is
