@@ -183,9 +183,10 @@ The specification limits tensor names to 64 bytes. stable-diffusion.cpp
 [raises that limit](https://github.com/leejet/stable-diffusion.cpp/blob/master/CMakeLists.txt)
 and keeps names such as
 `model.diffusion_model.output_blocks.11.1.transformer_blocks.0.attn2.to_out.0.weight`
-when it converts a Stable Diffusion checkpoint. REA reads names of any length
-and adds a limitation when one is longer than 64 bytes, because programs that
-keep the default ggml limit cannot load the file.
+when it converts a Stable Diffusion checkpoint. REA reads longer names within
+the existing header and report allowances. It adds a limitation when a name
+is longer than 64 bytes because programs that keep the default ggml limit
+cannot load the file.
 
 Scalar metadata is complete. Arrays have declared element types,
 counts and at most eight preview elements per array, with an explicit

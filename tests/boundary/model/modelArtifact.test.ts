@@ -1828,6 +1828,31 @@ it("reports a GGUF tensor whose derived byte length alone exceeds the file as tr
   });
 });
 
+it("uses the declaration index in long-name GGUF extent errors and retains the name", async () => {
+  const name = "layer.".repeat(512);
+  const fixture = ggufFixture({
+    metadata: [],
+    tensors: [{ name, type: 0, shape: [4n], offset: 0n, bytes: 12 }],
+  });
+  const result = await inspectFixtureHeader(fixture.bytes);
+  if (result.ok) throw new Error("Truncated GGUF tensor data was accepted");
+  const error = projectAnalysisError(result.error);
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      failure_kind: "truncated",
+      field: "tensors[0].data_offset",
+      available_bytes: 12,
+      required_bytes: 16,
+    },
+  });
+  expect(error.message).toContain("tensors[0].data_offset");
+  expect(error.message.length).toBeLessThan(name.length);
+  expect(
+    parseEvidence(result.error.partialObservation).normalized_result,
+  ).toMatchObject({ tensor_declarations: [{ index: 0, name }] });
+});
+
 it("retains GGUF representation capacity when declared string bytes can fit", async () => {
   const base = ggufFixture({ tensors: [] });
   const bytes = ggufFixture({
