@@ -3199,7 +3199,7 @@
 
 - Cancel source-map requests when a fetch host stops the abort event, and release responses that arrive after cancellation. [#19918](https://github.com/morluto/rea/pull/19918). Thanks @ShuaixinHuang01.
 
-- Read GNU tar incremental backups (`tar -g`) of the current folder instead of refusing them, and list their folders as directories. Coverage of an incremental backup in GNU or POSIX format is now `unknown`, because the names each folder held are not reported. Thanks @Plastic-time.
+- Read GNU tar incremental backups (`tar -g`) of the current folder instead of refusing them, and list their folders as directories. Coverage of an incremental backup in GNU or POSIX format is now `unknown`, because the names each folder held are not reported. [#25086](https://github.com/morluto/rea/pull/25086). Thanks @Plastic-time.
 
 - Accept loopback browser socket URLs in Electron target listing and page inspection. Redact socket identifiers and report incomplete transport cleanup when a listing is cancelled. [#19909](https://github.com/morluto/rea/pull/19909). Thanks @Ali-Raza-Arain.
 
