@@ -91,7 +91,10 @@ class ContractInventory {
   >();
   readonly #retainedBytes: Budget;
 
-  constructor(readonly artifact: ApiContractArtifact, maxFactBytes: number) {
+  constructor(
+    readonly artifact: ApiContractArtifact,
+    maxFactBytes: number,
+  ) {
     this.#retainedBytes = new Budget(maxFactBytes);
   }
 

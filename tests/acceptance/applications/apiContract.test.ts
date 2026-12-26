@@ -298,7 +298,10 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-public-api-fact-budget-");
     const { client, call } = await sharedMcp();
-    const schemas = await advertisedMcpToolSchemas(client, "inspect_api_contract");
+    const schemas = await advertisedMcpToolSchemas(
+      client,
+      "inspect_api_contract",
+    );
     const raised = 33_554_433;
     const fixtures = [
       {
@@ -322,14 +325,25 @@ cliTest(
       await writeFile(path, text);
       const input = { path, format, detail: "complete" } as const;
       const arguments_ = [
-        "inspect-api-contract", path, "--contract-format", format,
-        "--detail", "complete", "--json",
+        "inspect-api-contract",
+        path,
+        "--contract-format",
+        format,
+        "--detail",
+        "complete",
+        "--json",
       ];
       expect(
-        schemas.ajv.validate(schemas.inputSchema, { ...input, max_fact_bytes: raised }),
+        schemas.ajv.validate(schemas.inputSchema, {
+          ...input,
+          max_fact_bytes: raised,
+        }),
       ).toBe(true);
       expect(
-        schemas.ajv.validate(schemas.inputSchema, { ...input, max_fact_bytes: 134_217_729 }),
+        schemas.ajv.validate(schemas.inputSchema, {
+          ...input,
+          max_fact_bytes: 134_217_729,
+        }),
       ).toBe(false);
       const refused = await cli.run({
         arguments: [...arguments_, "--max-fact-bytes", "1"],
@@ -353,7 +367,10 @@ cliTest(
         });
         expect(failure).not.toHaveProperty("details.limit.required_value");
       }
-      expect(refused.json).toHaveProperty("details.limit.cli_flag", "--max-fact-bytes");
+      expect(refused.json).toHaveProperty(
+        "details.limit.cli_flag",
+        "--max-fact-bytes",
+      );
       const omitted = await call("inspect_api_contract", input);
       expect(omitted.isError).not.toBe(true);
       const original = parseEvidence(omitted.structuredContent);

@@ -1,6 +1,9 @@
 import { buildASTSchema, version, type GraphQLSchema } from "graphql";
 import { AnalysisError } from "../analysisErrorBase.js";
-import { AnalysisInputError, AnalysisResourceConstraintError } from "../analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  AnalysisResourceConstraintError,
+} from "../analysisErrorCore.js";
 import { err, ok, type Result } from "../result.js";
 import type { GraphqlContract } from "./graphqlContract.js";
 import { API_CONTRACT_OPERATION } from "./apiContract.js";

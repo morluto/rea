@@ -1,6 +1,12 @@
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
-import { parameterBudgetLimit, type ParameterBudget } from "../parameterBudget.js";
-import { API_CONTRACT_FACT_BYTES, API_CONTRACT_OPERATION } from "./apiContract.js";
+import {
+  parameterBudgetLimit,
+  type ParameterBudget,
+} from "../parameterBudget.js";
+import {
+  API_CONTRACT_FACT_BYTES,
+  API_CONTRACT_OPERATION,
+} from "./apiContract.js";
 
 export const API_CONTRACT_FACT_BYTES_BUDGET = {
   minimum: 1,
