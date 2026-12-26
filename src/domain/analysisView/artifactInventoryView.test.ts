@@ -377,6 +377,68 @@ it("pages all exact Unicode path matches in the order of the validated inventory
   expect(broad.source_complete).toBe(false);
 });
 
+it("pages repeated paths and entry kinds in inventory order", () => {
+  const inventory = freshInventory();
+  const [root, child] = inventory.occurrences;
+  const copies = [1, 2].map((ordinal) => {
+    const occurrence = {
+      ...child!,
+      occurrence_id: occurrenceIdForLocation({
+        rootArtifactId: inventory.manifest.root_artifact_id,
+        logicalPath: child!.logical_path,
+        entryKind: child!.entry_kind,
+        duplicateOrdinal: ordinal,
+      }),
+    };
+    const edge = {
+      ...inventory.edges[0]!,
+      occurrence_id: occurrence.occurrence_id,
+      ordinal,
+    };
+    inventory.edges.push({
+      ...edge,
+      edge_id: artifactEdgeId(edge, occurrence),
+    });
+    return occurrence;
+  });
+  inventory.occurrences.push(...copies);
+  inventory.edges.sort((a, b) =>
+    a.edge_id < b.edge_id ? -1 : a.edge_id > b.edge_id ? 1 : 0,
+  );
+  inventory.manifest = fixtureManifest(inventory);
+  const source = parent(freezeJsonSnapshot(inventory));
+
+  const request = {
+    kind: "inventory",
+    collection: "occurrences",
+    logical_paths: [
+      child!.logical_path,
+      ".",
+      child!.logical_path,
+      "absent.txt",
+    ],
+    limit: 2,
+  };
+  const first = page(source, request);
+  expect(first.items).toEqual([root, child]);
+  expect(first.coverage).toMatchObject({ total: 4, next_offset: 2 });
+  const second = page(source, { ...request, offset: 2 });
+  expect(second.items).toEqual(copies);
+  expect(second.coverage).toMatchObject({ total: 4, next_offset: null });
+
+  const kinds = {
+    kind: "inventory",
+    collection: "occurrences",
+    entry_kinds: ["file", "file"],
+    offset: 2,
+    limit: 2,
+  };
+  const byKind = page(source, kinds);
+  expect(byKind.items).toEqual(copies);
+  expect(byKind.coverage).toMatchObject({ total: 4, next_offset: null });
+  expect(page(source, { ...kinds, offset: 0 }).items).toEqual([root, child]);
+});
+
 it("keeps an explicitly empty occurrence ID selection empty", () => {
   expect(
     page(parent(freshInventory()), {

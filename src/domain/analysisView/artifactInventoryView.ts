@@ -719,9 +719,20 @@ function* occurrenceSelectionSteps(
 }
 
 const indicesForValues = <Value>(
-  values: readonly Value[] | undefined,
+  values: readonly Value[],
   index: ReadonlyMap<Value, number | readonly number[]>,
-): number[] => [...new Set(values)].flatMap((value) => index.get(value) ?? []);
+): readonly number[] => {
+  const targets = new Set(values);
+  const indices: number[] = [];
+  for (const value of targets) {
+    const matches = index.get(value);
+    if (matches === undefined) continue;
+    if (typeof matches === "number") indices.push(matches);
+    else if (targets.size === 1) return matches;
+    else for (const ordinal of matches) indices.push(ordinal);
+  }
+  return indices;
+};
 
 const identityIndex = <Row>(
   rows: readonly Row[],
@@ -768,7 +779,7 @@ const indicesForOrderedValues = <Key extends string>(
 const exactCandidates = (
   source: InventorySource,
   view: OccurrenceView,
-): number[] | undefined => {
+): readonly number[] | undefined => {
   const rows = source.inventory.occurrences;
   if (view.occurrence_ids !== undefined) {
     source.byId ??= identityIndex(rows, (row) => row.occurrence_id);

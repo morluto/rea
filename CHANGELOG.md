@@ -818,6 +818,8 @@
 
 - Stop cancelled JavaScript artifact inventory indexing before checking source selectors or rereading source files.
 
+- Avoid copying the entire list of matching artifact entries when filtering a retained inventory by one entry kind.
+
 - Set `eraseblock_bytes` and `eraseblock_count` under `artifact_limits.ubi_image`. A refusal names the adjustable parameter in `details.reader_limit`. [#23084](https://github.com/morluto/rea/pull/23084). Thanks @dark13b.
 
 - Report cancellation during JavaScript artifact reader cleanup before classifying the input.
