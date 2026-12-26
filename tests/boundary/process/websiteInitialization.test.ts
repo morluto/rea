@@ -26,15 +26,14 @@ processTest(
     ]);
     const source = `
 import assert from "node:assert/strict";
-globalThis.document = {
+globalThis.document = Object.assign(new EventTarget(), {
   getElementById: () => null,
   querySelector: () => null,
   querySelectorAll: () => [],
-};
-globalThis.window = {
-  addEventListener() {},
+});
+globalThis.window = Object.assign(new EventTarget(), {
   location: { hash: "" },
-};
+});
 globalThis.translationFailure = new Error("selected translation import failed");
 const reported = new Promise((resolve) => {
   console.error = (...arguments_) => resolve(arguments_);

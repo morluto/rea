@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { expectResultValue } from "../../../tests/support/expectResultValue.js";
 import {
   classifyLoadedConstant,
   EMPTY_SVD_PERIPHERAL_PROFILE,
   findSvdMatch,
-  parseSvdPeripheralSpans,
   parseSvdPeripheralSpansSteps,
   type SvdPeripheralProfile,
 } from "./firmwareLiteralPoolRegions.js";
 import {
-  scanFirmwareLiteralPools,
+  scanFirmwareLiteralPoolsSteps,
   type ScanFirmwareLiteralPoolsOptions,
 } from "./firmwareLiteralPoolScanner.js";
 
@@ -39,24 +39,30 @@ const tryScan = (
   fileBytes: Uint8Array,
   options: Partial<ScanFirmwareLiteralPoolsOptions> = {},
 ) =>
-  scanFirmwareLiteralPools({
-    artifact: {
-      path: "/fw/image.bin",
-      sha256: "a".repeat(64),
-      bytes: fileBytes.length,
-    },
-    fileBytes,
-    architecture,
-    baseAddressHex,
-    scanOffset: 0,
-    maxScanBytes: fileBytes.length,
-    mmioOnly: false,
-    svdSupplied: options.svdProfile !== undefined,
-    ...options,
-  });
+  completeSteps(
+    scanFirmwareLiteralPoolsSteps({
+      artifact: {
+        path: "/fw/image.bin",
+        sha256: "a".repeat(64),
+        bytes: fileBytes.length,
+      },
+      fileBytes,
+      architecture,
+      baseAddressHex,
+      scanOffset: 0,
+      maxScanBytes: fileBytes.length,
+      mmioOnly: false,
+      svdSupplied: options.svdProfile !== undefined,
+      ...options,
+    }),
+  );
 
 const scan = (...input: Parameters<typeof tryScan>) =>
   expectResultValue(tryScan(...input));
+
+const parseSvdPeripheralSpans = (
+  ...input: Parameters<typeof parseSvdPeripheralSpansSteps>
+) => completeSteps(parseSvdPeripheralSpansSteps(...input));
 
 const spans = (...input: Parameters<typeof parseSvdPeripheralSpans>) =>
   expectResultValue(parseSvdPeripheralSpans(...input));
