@@ -1,5 +1,6 @@
 import { createServer, type RequestListener, type Server } from "node:http";
 import { once } from "node:events";
+import type { Socket } from "node:net";
 
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
@@ -114,6 +115,22 @@ it("retains usable CDP sibling identities and reports malformed optional discove
       ),
     ]),
   );
+});
+
+it("reads the next discovery document when the peer resets a reused connection", async () => {
+  const retired = new WeakSet<Socket>();
+  const { endpoint } = await listen((request, response) => {
+    if (retired.has(request.socket)) {
+      request.socket.destroy();
+      return;
+    }
+    retired.add(request.socket);
+    response.end(JSON.stringify(request.url));
+  });
+  const read = (path: string) =>
+    readCdpJson(new URL(path, endpoint), "inspect_web_page");
+  await expect(read("/json/list")).resolves.toBe("/json/list");
+  await expect(read("/json/version")).resolves.toBe("/json/version");
 });
 
 describe("CDP discovery cancellation ownership", () => {

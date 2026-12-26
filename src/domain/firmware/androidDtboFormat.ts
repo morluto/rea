@@ -84,6 +84,7 @@ export interface AndroidDtboHeader {
   readonly pageSize: number;
   readonly version: keyof typeof ENTRY_LAYOUTS;
   readonly tableSize: number;
+  readonly hasUndecodedBytes: boolean;
   readonly limitations: readonly string[];
 }
 
@@ -311,17 +312,20 @@ export function parseAndroidDtboHeader(
   }
 
   const limitations: string[] = [];
-  if (headerSize > ANDROID_DTBO_HEADER_MIN_SIZE) {
+  const hasExtraHeaderBytes = headerSize > ANDROID_DTBO_HEADER_MIN_SIZE;
+  const hasExtraEntryBytes = dtEntryCount > 0 && dtEntrySize > entrySize;
+  const hasTrailingBytes = fileSize > totalSize;
+  if (hasExtraHeaderBytes) {
     limitations.push(
       `${headerSize - ANDROID_DTBO_HEADER_MIN_SIZE} extra header bytes beyond the 32-byte dt_table_header were not decoded.`,
     );
   }
-  if (dtEntryCount > 0 && dtEntrySize > entrySize) {
+  if (hasExtraEntryBytes) {
     limitations.push(
       `Each dt_table_entry reserves ${dtEntrySize} bytes; ${dtEntrySize - entrySize} trailing bytes per entry beyond ${entrySize} bytes were not decoded.`,
     );
   }
-  if (fileSize > totalSize) {
+  if (hasTrailingBytes) {
     limitations.push(
       `${fileSize - totalSize} trailing bytes follow declared total_size (${totalSize}) and were not decoded.`,
     );
@@ -337,6 +341,8 @@ export function parseAndroidDtboHeader(
     pageSize,
     version: rawVersion,
     tableSize,
+    hasUndecodedBytes:
+      hasExtraHeaderBytes || hasExtraEntryBytes || hasTrailingBytes,
     limitations,
   });
 }

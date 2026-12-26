@@ -6,20 +6,21 @@ import type { FileHandle } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
-import { artifactExpansionBudgetBytes } from "../../domain/artifactExpansionBudget.js";
 import { Budget } from "../../domain/budget.js";
 import type { TarMetadata } from "../../domain/formatMetadata/packageAndGameMetadata.js";
 import type { ArtifactFormatMetadata } from "../../domain/artifactFormatMetadata.js";
 import { hasGzipMagic } from "../../domain/tarFormat.js";
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
 import {
+  chargeArtifactExpansion,
+  createArtifactExpansionBudget,
   ArtifactFileSource,
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  artifactReaderLimitFailure,
   assertArtifactReadActive,
   assertProducedEntry,
   copyArtifactEntry,
+  redundantSegmentsLimitation,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
@@ -177,16 +178,13 @@ export class TarArtifactReader implements ArtifactReader {
   }
 
   #charge = (bytes: number): void => {
-    const budget = this.#inflation;
-    budget.charge(bytes, () =>
-      artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        budget.maximum,
-        "bytes",
-        undefined,
-        "memory",
-      ),
+    const refusal = chargeArtifactExpansion(
+      this.#inflation,
+      bytes,
+      "memory",
+      "lower-bound",
     );
+    if (refusal !== undefined) throw refusal;
   };
 
   async #prepare(signal?: AbortSignal): Promise<void> {
@@ -201,8 +199,9 @@ export class TarArtifactReader implements ArtifactReader {
     );
     const compression = hasGzipMagic(magic) ? "gzip" : "none";
     this.#compression = compression;
-    this.#inflation = new Budget(
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size),
+    this.#inflation = createArtifactExpansionBudget(
+      initial.size,
+      this.#expandedBytes,
     );
     const stream: TarByteStream =
       compression === "gzip"
@@ -263,7 +262,12 @@ export class TarArtifactReader implements ArtifactReader {
       omissions: walk.omissions,
       coverage: {
         status: tarWalkCoverageStatus(walk),
-        limitations: [...walk.limitations],
+        limitations: [
+          ...walk.limitations,
+          ...(walk.prefixedMembers > 0
+            ? [redundantSegmentsLimitation("tar", walk.prefixedMembers)]
+            : []),
+        ],
       },
       metadata: {
         kind: "tar",

@@ -4,7 +4,7 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
+import { artifactFileSizeConstraint } from "../../providers/offlineArtifactFailure.js";
 import {
   closeArtifactScope,
   ArtifactResourceScope,
@@ -67,7 +67,12 @@ export class ElfDependenciesProvider {
   }
 }
 
-const COUNT_BUDGETS = ["max_needed", "max_versions", "max_imports"] as const;
+const COUNT_BUDGETS = [
+  "max_needed",
+  "max_versions",
+  "max_imports",
+  "max_dynamic_symbols",
+] as const;
 
 const elfDependenciesFailure = (
   cause: unknown,
@@ -86,53 +91,55 @@ const elfDependenciesFailure = (
       recognise: (failure) => {
         if (isParseLimit(failure, "elf-dependencies")) {
           const limit = failure.failure.limit;
-          const parameter = COUNT_BUDGETS.find((name) => name === limit.name);
-          if (parameter !== undefined)
-            return parseLimitConstraint(OPERATION, "capacity", failure, {
-              path: input.path,
-              retryable: false,
-              limit: elfDependencyBudgetLimit(parameter, limit.maximum),
-            });
-          const text =
-            limit.name === "scanned_text_bytes" ||
-            limit.name === "retained_text_bytes";
-          const work = limit.name === "gnu_hash_entries";
-          return parseLimitConstraint(
-            OPERATION,
-            text ? "memory" : work ? "cpu" : "capacity",
-            failure,
-            {
-              path: input.path,
-              ...fixedAllowanceOptions(
-                text
-                  ? "The ELF dependency text budget fixed by the admitted image length"
-                  : `The ELF dependency ${limit.name} allowance`,
-                text ? "parser" : work ? "work" : "count",
-                { limit: limit.maximum, unit: text ? "bytes" : "entries" },
-              ),
-            },
-          );
+          const parameter =
+            COUNT_BUDGETS.find((name) => name === limit.name) ??
+            (limit.name === "gnu_hash_entries"
+              ? "max_dynamic_symbols"
+              : undefined);
+          if (parameter !== undefined) {
+            const required =
+              limit.name === "gnu_hash_entries" ||
+              limit.name === "max_dynamic_symbols"
+                ? limit.required
+                : undefined;
+            return parseLimitConstraint(
+              OPERATION,
+              limit.name === "gnu_hash_entries" ? "cpu" : "capacity",
+              failure,
+              {
+                path: input.path,
+                retryable: false,
+                limit: elfDependencyBudgetLimit(
+                  parameter,
+                  input[parameter],
+                  required,
+                ),
+              },
+            );
+          }
+          return parseLimitConstraint(OPERATION, "memory", failure, {
+            path: input.path,
+            ...fixedAllowanceOptions(
+              "The ELF dependency text budget fixed by the admitted image length",
+              "parser",
+              {
+                limit: limit.maximum,
+                unit: "bytes",
+                narrowing:
+                  "Repeated DT_NEEDED, version, or symbol string offsets are charged for each retained copy and can exceed the admitted image length; raising max_file_bytes does not raise retained text for repeated references in the same image.",
+              },
+            ),
+          });
         }
         return undefined;
       },
       fileSize: (failure) =>
-        parseLimitConstraint(
+        artifactFileSizeConstraint(
           OPERATION,
-          "file-size",
-          decodeLimit(
-            "elf-dependencies",
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            path: input.path,
-            retryable: false,
-            limit: elfDependencyBudgetLimit(
-              "max_file_bytes",
-              input.max_file_bytes,
-            ),
-          },
+          "elf-dependencies",
+          failure,
+          elfDependencyBudgetLimit("max_file_bytes", input.max_file_bytes),
+          { path: input.path },
         ),
     },
     observed,

@@ -11,7 +11,6 @@ import {
   type GoStringLiterals,
 } from "../domain/go/goBinary.js";
 import {
-  BinaryFormatFailure,
   BinaryMappingFailure,
   BinaryReader,
   createFileMappingIndex,
@@ -20,8 +19,12 @@ import {
   type FileMappingIndex,
   type LoadRegion,
 } from "../domain/binaryContainer.js";
-import type { ByteSource } from "../domain/byteSource.js";
+import {
+  byteSourcePrefixRange,
+  type ByteSource,
+} from "../domain/byteSource.js";
 import { partitionPoint } from "../kernel/partitionPoint.js";
+import { readAdmittedRange } from "../resources/index.js";
 
 const STREAM_CHUNK_BYTES = 64 * 1024;
 const TARGET_PAGE_BYTES = 4096;
@@ -75,19 +78,9 @@ export const recoverGoStringLiteralsFromReader = async (
     offset: number,
     length: number,
     label: string,
-  ): Promise<Buffer> => {
-    const bytes =
-      source.prefix !== undefined && offset + length <= source.prefix.length
-        ? source.prefix.subarray(offset, offset + length)
-        : await source.readRange(offset, length);
-    if (bytes.length !== length)
-      throw new BinaryFormatFailure(
-        "truncated",
-        `${label} range is outside the file`,
-        { format: container.format, offset },
-      );
-    return bytes;
-  };
+  ): Promise<Buffer> =>
+    byteSourcePrefixRange(source, offset, length) ??
+    readAdmittedRange(label, source, offset, length);
   const readTarget = async ({
     offset,
     length,

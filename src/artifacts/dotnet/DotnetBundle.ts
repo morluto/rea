@@ -23,8 +23,6 @@ export const DOTNET_BUNDLE_SIGNATURE = Buffer.from(
   "hex",
 );
 
-const GAP_SCAN_BYTES = 64 * 1024;
-
 export interface DotnetBundleFile {
   readonly path: string;
   readonly offset: number;
@@ -43,14 +41,9 @@ export interface DotnetBundle {
   readonly files: readonly DotnetBundleFile[];
 }
 
-export interface DotnetBundleGap {
+interface DotnetBundleGap {
   readonly offset: number;
   readonly size: number;
-}
-
-export interface DotnetBundleNonzeroBytes {
-  readonly count: number;
-  readonly firstOffset: number;
 }
 
 export const findDotnetBundleHeader = async (
@@ -255,34 +248,6 @@ export const readDotnetBundle = async (
     interiorGaps,
     files,
   };
-};
-
-export const findNonzeroGapBytes = async (
-  source: ByteSource,
-  gaps: readonly DotnetBundleGap[],
-  signal?: AbortSignal,
-): Promise<DotnetBundleNonzeroBytes | undefined> => {
-  let count = 0;
-  let firstOffset: number | undefined;
-  for (const gap of gaps) {
-    const end = gap.offset + gap.size;
-    for (let start = gap.offset; start < end; start += GAP_SCAN_BYTES) {
-      const chunk = await readExactArtifactSource(
-        "dotnet-bundle",
-        source,
-        start,
-        Math.min(GAP_SCAN_BYTES, end - start),
-        end,
-        signal,
-      );
-      for (const [index, byte] of chunk.entries()) {
-        if (byte === 0) continue;
-        count += 1;
-        firstOffset ??= start + index;
-      }
-    }
-  }
-  return firstOffset === undefined ? undefined : { count, firstOffset };
 };
 
 class BundleCursor {

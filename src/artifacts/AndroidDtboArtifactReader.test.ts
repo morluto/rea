@@ -1,5 +1,7 @@
 import { buffer } from "node:stream/consumers";
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import {
   DEFAULT_ANDROID_DTBO_READER_LIMITS,
   type AndroidDtboReaderLimits,
@@ -32,12 +34,10 @@ async function collectClosed(
   path: string,
   limits?: AndroidDtboReaderLimits,
 ): Promise<ArtifactEntry[]> {
-  const reader = new AndroidDtboArtifactReader(path, undefined, limits);
-  try {
-    return await collectEntries(reader);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new AndroidDtboArtifactReader(path, undefined, limits),
+  );
+  return await collectEntries(reader);
 }
 
 describe("AndroidDtboArtifactReader", () => {
@@ -63,51 +63,47 @@ describe("AndroidDtboArtifactReader", () => {
   it("lists and extracts valid v0 DTBO FDT entries with complete coverage", async () => {
     const fixture = sampleAndroidDtboV0();
     const imagePath = await writeTempImage(fixture.image);
-    const reader = new AndroidDtboArtifactReader(imagePath);
+    const reader = closedAfterTest(new AndroidDtboArtifactReader(imagePath));
 
-    try {
-      const { entries, coverage } = await readWithCoverage(reader);
-      expect(entries.map((entry) => entry.path)).toEqual([
-        "dtbo-0.dtbo",
-        "dtbo-1.dtbo",
-      ]);
-      expect(reader.formatMetadata()).toEqual({
-        kind: "android-dtbo",
-        magic: ANDROID_DTBO_MAGIC,
-        total_size: fixture.image.length,
-        header_size: 32,
-        dt_entry_size: 32,
-        dt_entry_count: 2,
-        dt_entries_offset: 32,
-        page_size: 2048,
-        version: 0,
-        emitted_entry_count: 2,
-      });
+    const { entries, coverage } = await readWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "dtbo-0.dtbo",
+      "dtbo-1.dtbo",
+    ]);
+    expect(reader.formatMetadata()).toEqual({
+      kind: "android-dtbo",
+      magic: ANDROID_DTBO_MAGIC,
+      total_size: fixture.image.length,
+      header_size: 32,
+      dt_entry_size: 32,
+      dt_entry_count: 2,
+      dt_entries_offset: 32,
+      page_size: 2048,
+      version: 0,
+      emitted_entry_count: 2,
+    });
 
-      expect(entries[0]?.formatMetadata).toEqual({
-        kind: "android-dtbo-entry",
-        index: 0,
-        dt_size: fixture.entries[0]!.length,
-        dt_offset: 96,
-        id: 0x00000101,
-        rev: 0x00010000,
-        flags: null,
-        compression: null,
-        custom: [0x11111111, 0x22222222, 0x33333333, 0x44444444],
-        fdt_magic_valid: true,
-      });
-      expect(entries[0]?.limitations).toEqual([]);
-      expect(entries[1]?.limitations).toEqual([]);
+    expect(entries[0]?.formatMetadata).toEqual({
+      kind: "android-dtbo-entry",
+      index: 0,
+      dt_size: fixture.entries[0]!.length,
+      dt_offset: 96,
+      id: 0x00000101,
+      rev: 0x00010000,
+      flags: null,
+      compression: null,
+      custom: [0x11111111, 0x22222222, 0x33333333, 0x44444444],
+      fdt_magic_valid: true,
+    });
+    expect(entries[0]?.limitations).toEqual([]);
+    expect(entries[1]?.limitations).toEqual([]);
 
-      expect(coverage).toEqual({ status: "complete", limitations: [] });
+    expect(coverage).toEqual({ status: "complete", limitations: [] });
 
-      const firstExtracted = await buffer(await reader.open(entries[0]!));
-      const secondExtracted = await buffer(await reader.open(entries[1]!));
-      expect(firstExtracted.equals(fixture.entries[0]!)).toBe(true);
-      expect(secondExtracted.equals(fixture.entries[1]!)).toBe(true);
-    } finally {
-      await reader.close();
-    }
+    const firstExtracted = await buffer(await reader.open(entries[0]!));
+    const secondExtracted = await buffer(await reader.open(entries[1]!));
+    expect(firstExtracted.equals(fixture.entries[0]!)).toBe(true);
+    expect(secondExtracted.equals(fixture.entries[1]!)).toBe(true);
   });
 
   it("lists and extracts plain and compressed v2 entries with their eleven custom words", async () => {
@@ -130,49 +126,47 @@ describe("AndroidDtboArtifactReader", () => {
         },
       ],
     });
-    const reader = new AndroidDtboArtifactReader(await writeTempImage(image));
+    const reader = closedAfterTest(
+      new AndroidDtboArtifactReader(await writeTempImage(image)),
+    );
 
-    try {
-      const { entries, coverage } = await readWithCoverage(reader);
-      expect(reader.formatMetadata()).toMatchObject({
-        version: 2,
-        dt_entry_size: 64,
-        emitted_entry_count: 2,
-      });
-      expect(entries.map((entry) => entry.formatMetadata)).toEqual([
-        {
-          kind: "android-dtbo-entry",
-          index: 0,
-          dt_size: plainOverlay.length,
-          dt_offset: 160,
-          id: 0x11,
-          rev: 0x22,
-          flags: 0,
-          compression: "none",
-          custom: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-          fdt_magic_valid: true,
-        },
-        {
-          kind: "android-dtbo-entry",
-          index: 1,
-          dt_size: gzipPayload.length,
-          dt_offset: 160 + plainOverlay.length,
-          id: 0x33,
-          rev: 0x44,
-          flags: 2,
-          compression: "gzip",
-          custom: [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],
-          fdt_magic_valid: null,
-        },
-      ]);
-      expect(coverage?.status).toBe("complete");
-      const plain = await buffer(await reader.open(entries[0]!));
-      const compressed = await buffer(await reader.open(entries[1]!));
-      expect(plain.equals(plainOverlay)).toBe(true);
-      expect(compressed.equals(gzipPayload)).toBe(true);
-    } finally {
-      await reader.close();
-    }
+    const { entries, coverage } = await readWithCoverage(reader);
+    expect(reader.formatMetadata()).toMatchObject({
+      version: 2,
+      dt_entry_size: 64,
+      emitted_entry_count: 2,
+    });
+    expect(entries.map((entry) => entry.formatMetadata)).toEqual([
+      {
+        kind: "android-dtbo-entry",
+        index: 0,
+        dt_size: plainOverlay.length,
+        dt_offset: 160,
+        id: 0x11,
+        rev: 0x22,
+        flags: 0,
+        compression: "none",
+        custom: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        fdt_magic_valid: true,
+      },
+      {
+        kind: "android-dtbo-entry",
+        index: 1,
+        dt_size: gzipPayload.length,
+        dt_offset: 160 + plainOverlay.length,
+        id: 0x33,
+        rev: 0x44,
+        flags: 2,
+        compression: "gzip",
+        custom: [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31],
+        fdt_magic_valid: null,
+      },
+    ]);
+    expect(coverage?.status).toBe("complete");
+    const plain = await buffer(await reader.open(entries[0]!));
+    const compressed = await buffer(await reader.open(entries[1]!));
+    expect(plain.equals(plainOverlay)).toBe(true);
+    expect(compressed.equals(gzipPayload)).toBe(true);
   });
 
   it("records explicit limitations for compressed v1 entries and invalid or short child magics", async () => {
@@ -212,82 +206,114 @@ describe("AndroidDtboArtifactReader", () => {
         },
       ],
     });
-    const reader = new AndroidDtboArtifactReader(await writeTempImage(image));
+    const reader = closedAfterTest(
+      new AndroidDtboArtifactReader(await writeTempImage(image)),
+    );
 
-    try {
-      const { entries, coverage: traversal } = await readWithCoverage(reader);
-      expect(entries).toHaveLength(4);
-      expect(entries[0]!.formatMetadata).toMatchObject({
-        fdt_magic_valid: true,
-        compression: "none",
-      });
-      expect(entries[0]!.limitations).toEqual([]);
+    const { entries, coverage: traversal } = await readWithCoverage(reader);
+    expect(entries).toHaveLength(4);
+    expect(entries[0]!.formatMetadata).toMatchObject({
+      fdt_magic_valid: true,
+      compression: "none",
+    });
+    expect(entries[0]!.limitations).toEqual([]);
 
-      expect(entries[1]!.formatMetadata).toMatchObject({
-        fdt_magic_valid: null,
-        compression: "gzip",
-        flags: 2,
-      });
-      expect(entries[1]!.limitations[0]).toContain("gzip compression");
+    expect(entries[1]!.formatMetadata).toMatchObject({
+      fdt_magic_valid: null,
+      compression: "gzip",
+      flags: 2,
+    });
+    expect(entries[1]!.limitations[0]).toContain("gzip compression");
 
-      expect(entries[2]!.formatMetadata).toMatchObject({
-        fdt_magic_valid: false,
-        compression: "none",
-      });
-      expect(entries[2]!.limitations[0]).toContain(
-        "does not start with FDT magic 0xd00dfeed",
-      );
+    expect(entries[2]!.formatMetadata).toMatchObject({
+      fdt_magic_valid: false,
+      compression: "none",
+    });
+    expect(entries[2]!.limitations[0]).toContain(
+      "does not start with FDT magic 0xd00dfeed",
+    );
 
-      expect(entries[3]!.formatMetadata).toMatchObject({
-        fdt_magic_valid: false,
-      });
-      expect(entries[3]!.limitations[0]).toContain(
-        "shorter than the 4-byte FDT magic",
-      );
+    expect(entries[3]!.formatMetadata).toMatchObject({
+      fdt_magic_valid: false,
+    });
+    expect(entries[3]!.limitations[0]).toContain(
+      "shorter than the 4-byte FDT magic",
+    );
 
-      expect(await buffer(await reader.open(entries[1]!))).toEqual(
-        mixed.gzipPayload,
-      );
-      expect(await buffer(await reader.open(entries[2]!))).toEqual(
-        mixed.nonFdtPayload,
-      );
+    expect(await buffer(await reader.open(entries[1]!))).toEqual(
+      mixed.gzipPayload,
+    );
+    expect(await buffer(await reader.open(entries[2]!))).toEqual(
+      mixed.nonFdtPayload,
+    );
 
-      expect(traversal?.status).toBe("complete");
-      expect(traversal?.limitations).toHaveLength(3);
-    } finally {
-      await reader.close();
-    }
+    expect(traversal?.status).toBe("complete");
+    expect(traversal?.limitations).toHaveLength(3);
   });
 
   it("keeps DTB contents readable while trailing carrier bytes leave coverage unknown", async () => {
     const fixture = sampleAndroidDtboV0();
     const trailing = Buffer.from("TAIL");
-    const reader = new AndroidDtboArtifactReader(
-      await writeTempImage(Buffer.concat([fixture.image, trailing])),
+    const reader = closedAfterTest(
+      new AndroidDtboArtifactReader(
+        await writeTempImage(Buffer.concat([fixture.image, trailing])),
+      ),
     );
-    try {
+    const { entries, coverage } = await readWithCoverage(reader);
+    expect(coverage).toEqual({
+      status: "unknown",
+      limitations: [
+        expect.stringContaining("4 trailing bytes follow declared total_size"),
+      ],
+    });
+    expect(entries.map(({ path }) => path)).toEqual([
+      "dtbo-0.dtbo",
+      "dtbo-1.dtbo",
+    ]);
+    expect(
+      (await buffer(await reader.open(entries[0]!))).equals(
+        fixture.entries[0]!,
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    {
+      name: "extra header bytes beyond the 32-byte dt_table_header",
+      options: { version: 0 as const, headerSize: 64 },
+      limitation:
+        "32 extra header bytes beyond the 32-byte dt_table_header were not decoded.",
+    },
+    {
+      name: "trailing entry bytes beyond the v1 dt_table_entry layout",
+      options: { version: 1 as const, dtEntrySize: 48 },
+      limitation:
+        "Each dt_table_entry reserves 48 bytes; 16 trailing bytes per entry beyond 32 bytes were not decoded.",
+    },
+  ])(
+    "leaves coverage unknown for $name when file size matches total_size",
+    async ({ options, limitation }) => {
+      const overlay = sampleAndroidDtboV0().entries[0]!;
+      const image = buildSyntheticAndroidDtbo({
+        ...options,
+        entries: [{ payload: overlay, id: 1, rev: 1 }],
+      });
+      const reader = closedAfterTest(
+        new AndroidDtboArtifactReader(
+          await writeTempImage(image, "undecoded.dtbo"),
+        ),
+      );
       const { entries, coverage } = await readWithCoverage(reader);
       expect(coverage).toEqual({
         status: "unknown",
-        limitations: [
-          expect.stringContaining(
-            "4 trailing bytes follow declared total_size",
-          ),
-        ],
+        limitations: [limitation],
       });
-      expect(entries.map(({ path }) => path)).toEqual([
-        "dtbo-0.dtbo",
-        "dtbo-1.dtbo",
-      ]);
+      expect(entries.map((entry) => entry.path)).toEqual(["dtbo-0.dtbo"]);
       expect(
-        (await buffer(await reader.open(entries[0]!))).equals(
-          fixture.entries[0]!,
-        ),
+        (await buffer(await reader.open(entries[0]!))).equals(overlay),
       ).toBe(true);
-    } finally {
-      await reader.close();
-    }
-  });
+    },
+  );
 
   it("handles empty DTBO tables, extra header/entry bytes, omitted zero-size entries, and trailing padding", async () => {
     const emptyImage = buildSyntheticAndroidDtbo({
@@ -318,20 +344,18 @@ describe("AndroidDtboArtifactReader", () => {
         { payload: validBlob, flags: 0, id: 77, rev: 3, custom: [1, 2, 3] },
       ],
     });
-    const extendedReader = new AndroidDtboArtifactReader(
-      await writeTempImage(extendedImage, "extended.dtbo"),
+    const extendedReader = closedAfterTest(
+      new AndroidDtboArtifactReader(
+        await writeTempImage(extendedImage, "extended.dtbo"),
+      ),
     );
-    try {
-      const { entries, coverage: traversal } =
-        await readWithCoverage(extendedReader);
-      expect(entries).toHaveLength(1);
-      expect(entries[0]!.path).toBe("dtbo-1.dtbo");
-      expect(extendedReader.formatMetadata()?.dt_entry_count).toBe(2);
-      expect(extendedReader.formatMetadata()?.emitted_entry_count).toBe(1);
-      expect(traversal?.limitations).toHaveLength(4);
-    } finally {
-      await extendedReader.close();
-    }
+    const { entries, coverage: traversal } =
+      await readWithCoverage(extendedReader);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.path).toBe("dtbo-1.dtbo");
+    expect(extendedReader.formatMetadata()?.dt_entry_count).toBe(2);
+    expect(extendedReader.formatMetadata()?.emitted_entry_count).toBe(1);
+    expect(traversal?.limitations).toHaveLength(4);
   });
 
   it("charges every row of a shared payload against expanded_bytes", async () => {
@@ -360,24 +384,18 @@ describe("AndroidDtboArtifactReader", () => {
     } finally {
       await admitted.close();
     }
-    const refused = new AndroidDtboArtifactReader(
-      path,
-      undefined,
-      undefined,
-      191,
+    const refused = closedAfterTest(
+      new AndroidDtboArtifactReader(path, undefined, undefined, 191),
     );
-    try {
-      await expect(collectEntries(refused)).rejects.toMatchObject({
-        reason: "limit",
-        readerLimit: {
-          parameter: "artifact_limits.expanded_bytes",
-          effective_value: 191,
-          required_value: 192,
-        },
-      });
-    } finally {
-      await refused.close();
-    }
+    await expect(collectEntries(refused)).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 191,
+        required_value: 192,
+      },
+    });
   });
 
   it("fails closed on corrupt, truncated, unsupported-version, overlapping, and over-limit inputs", async () => {

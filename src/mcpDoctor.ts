@@ -17,9 +17,15 @@ import {
   missingCliOutputValueMessage,
   renderCliDocument,
 } from "./cli/cliOutput.js";
+import { parseMcpInputSchemaProfile } from "./config/mcpInputSchemaProfile.js";
+import {
+  measureMcpDoctorCatalog,
+  type McpDoctorCatalogProfiles,
+} from "./cli/mcpDoctorCatalogSize.js";
 import { parseMcpOutputSchemaProfile } from "./config/mcpOutputSchemaProfile.js";
 import { DEFAULT_MCP_TOOLS_LIST_PAGE_BUDGET } from "./config/mcpToolsListPageBudget.js";
 import { parseMcpToolFamilies } from "./config/mcpToolFamilies.js";
+import { toolFamilyScope } from "./contracts/toolFamilyIds.js";
 import { parseMcpToolCatalogProfile } from "./config/mcpToolCatalogProfile.js";
 import {
   DISCOVER_TOOLS,
@@ -84,6 +90,10 @@ interface McpDoctorOptions {
   readonly environment: Readonly<Record<string, string | undefined>>;
 }
 
+interface DoctorExpectation extends McpDoctorCatalogExpectation {
+  readonly profiles: McpDoctorCatalogProfiles;
+}
+
 interface InventoryComparison {
   readonly expected: number;
   readonly observed: number;
@@ -115,6 +125,7 @@ const failedMcpDoctorReport = (
   adapter: "production-stdio" as const,
   server,
   inventory: null,
+  catalog: null,
   identity: null,
   request_flow: { tool: "binary_session" as const, ok: false as const },
   checks,
@@ -242,7 +253,7 @@ const inspectProductionMcpSession = async (
   client: Client,
   deadline: number,
   signal: AbortSignal,
-  expectation: McpDoctorCatalogExpectation,
+  expectation: DoctorExpectation,
   budget: McpPhaseBudget,
 ) => {
   const server = observedMcpServer(client);
@@ -331,6 +342,7 @@ const inspectProductionMcpSession = async (
     adapter: "production-stdio" as const,
     server,
     inventory,
+    catalog: measureMcpDoctorCatalog(tools, expectation.profiles),
     identity: {
       expected_package_version: PRODUCT_IDENTITY.packageVersion,
       observed_package_version: observedIdentity.packageVersion,
@@ -565,7 +577,10 @@ const readVerifiedRecordedMcpCatalog = (): RecordedMcpCatalog | undefined => {
 
 const doctorExpectationForEnvironment = async (
   environment: Readonly<Record<string, string | undefined>>,
-): Promise<McpDoctorCatalogExpectation> => {
+): Promise<DoctorExpectation> => {
+  const inputProfile = parseMcpInputSchemaProfile(
+    environment.REA_MCP_INPUT_SCHEMA_PROFILE,
+  );
   const outputProfile = parseMcpOutputSchemaProfile(
     environment.REA_MCP_OUTPUT_SCHEMA_PROFILE,
   );
@@ -573,14 +588,16 @@ const doctorExpectationForEnvironment = async (
     outputProfile.ok ? outputProfile.value : undefined,
   );
   const families = parseMcpToolFamilies(environment.REA_MCP_TOOL_FAMILIES);
-  const selection =
-    families.ok && families.value !== undefined
-      ? new Set(families.value)
-      : undefined;
+  const selection = families.ok ? toolFamilyScope(families.value) : undefined;
   const catalogProfile = parseMcpToolCatalogProfile(
     environment.REA_MCP_TOOL_CATALOG_PROFILE,
   );
-  const progressive = catalogProfile.ok && catalogProfile.value === "hot-cold";
+  const profiles: McpDoctorCatalogProfiles = {
+    tool_catalog: catalogProfile.ok ? (catalogProfile.value ?? "full") : null,
+    input_schema: inputProfile.ok ? (inputProfile.value ?? "compact") : null,
+    output_schema: outputProfile.ok ? resolvedOutputProfile : null,
+  };
+  const progressive = profiles.tool_catalog === "hot-cold";
   if (
     selection === undefined &&
     RECORDED_CATALOG_DIGEST_PROFILES !== undefined
@@ -600,6 +617,7 @@ const doctorExpectationForEnvironment = async (
       };
       const toolNames = recorded.tools.map(({ name }) => name);
       return {
+        profiles,
         catalog: progressive
           ? progressiveCatalogIdentity(baseCatalog)
           : baseCatalog,
@@ -616,11 +634,12 @@ const doctorExpectationForEnvironment = async (
   }
   const { buildLiveMcpDoctorExpectation } =
     await import("./contracts/catalog/mcpDoctorCatalog.js");
-  return buildLiveMcpDoctorExpectation(
+  const live = buildLiveMcpDoctorExpectation(
     selection,
     resolvedOutputProfile,
     progressive,
   );
+  return { ...live, profiles };
 };
 
 const captureStderr = () => {

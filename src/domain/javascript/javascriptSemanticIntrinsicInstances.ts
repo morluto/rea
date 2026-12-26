@@ -112,7 +112,7 @@ const KEYED_COLLECTION_ENTRY_CALLS: readonly JavaScriptIntrinsicInstanceMethods[
     },
     {
       constructor: "Headers",
-      methods: ["append", "delete", "get", "has", "set"],
+      methods: ["append", "delete", "get", "getSetCookie", "has", "set"],
     },
     {
       constructor: "URLSearchParams",

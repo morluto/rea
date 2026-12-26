@@ -1,8 +1,8 @@
 import { localPathStringSchema } from "../domain/localPath.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { err, type Result } from "../domain/result.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import type { Result } from "../domain/result.js";
+import { cliFailureOutcome, cliOutcomeFromResult } from "../cliLogging.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
@@ -16,7 +16,7 @@ export const evidenceBundleOption = localPathStringSchema
     "Resolve exact retained Evidence IDs from this local Evidence bundle without reopening an analysis target",
   );
 
-export const runEvidenceInputCommand = (
+export const runEvidenceInputCommand = async (
   document: unknown,
   context: Pick<ContractDocumentContext, "operation" | "signal" | "frame"> & {
     readonly cliOptions: { readonly evidenceBundle?: string | undefined };
@@ -25,14 +25,14 @@ export const runEvidenceInputCommand = (
     lookup: EvidenceLookup | undefined,
     resources: ArtifactResourceScope,
   ) => Promise<Result<Evidence, AnalysisError>>,
+  errorLabel?: string,
 ) => {
   const { operation, signal, frame } = context;
   const bundlePath = context.cliOptions.evidenceBundle;
   const framed = parseAnalysisInput(operation, document, frame, signal);
-  if (!framed.ok)
-    return Promise.resolve(err(projectAnalysisError(framed.error)));
+  if (!framed.ok) return cliFailureOutcome(framed.error, errorLabel);
   const resources = new ArtifactResourceScope();
-  return finishAnalysisCommand(
+  const result = await finishAnalysisCommand(
     async () => {
       let lookup: EvidenceLookup | undefined;
       if (bundlePath !== undefined) {
@@ -57,4 +57,5 @@ export const runEvidenceInputCommand = (
     operation,
     signal,
   );
+  return cliOutcomeFromResult(result, errorLabel);
 };

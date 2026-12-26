@@ -83,6 +83,54 @@ export function rejectMalformedBinary(message: string): never {
 export const safeUnsignedBinaryNumber = (value: bigint): number | null =>
   value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);
 
+export const requireBinaryFileOffset = (
+  fileSize: number,
+  offset: bigint,
+  format: string,
+  field: string,
+): number => {
+  const start = Number(offset);
+  if (offset < 0n || offset > BigInt(fileSize))
+    throw new BinaryFormatFailure(
+      "malformed",
+      `${field} range is outside the file`,
+      {
+        format,
+        field,
+        ...(Number.isSafeInteger(start) ? { offset: start } : {}),
+      },
+    );
+  return start;
+};
+
+export const truncatedBinaryFileRange = (
+  fileSize: number,
+  size: bigint,
+  {
+    format,
+    field,
+    offset,
+  }: {
+    readonly format: string;
+    readonly field: string;
+    readonly offset: number;
+  },
+): BinaryFormatFailure => {
+  const requiredBytes = safeUnsignedBinaryNumber(size);
+  return new BinaryFormatFailure(
+    "truncated",
+    `${field} range is outside the file`,
+    {
+      format,
+      field,
+      offset,
+      ...(requiredBytes === null
+        ? {}
+        : { extent: { availableBytes: fileSize - offset, requiredBytes } }),
+    },
+  );
+};
+
 export const exactBinaryNumber = (value: bigint, label: string): number =>
   safeUnsignedBinaryNumber(value) ??
   rejectMalformedBinary(`${label} exceeds exact host precision`);
@@ -404,7 +452,15 @@ export class BinaryReader {
       throw new BinaryFormatFailure(
         "truncated",
         `${label} range is truncated or outside the file`,
-        { format: this.format, offset, field: label },
+        {
+          format: this.format,
+          offset,
+          field: label,
+          extent: {
+            availableBytes: this.bytes.length - offset,
+            requiredBytes: size,
+          },
+        },
       );
   }
 
@@ -481,28 +537,16 @@ export class BinaryReader {
   }
 
   fileRange(offset: bigint, size: bigint, label: string): FileMapping {
-    const length = BigInt(this.bytes.length);
-    if (offset < 0n || offset > length)
-      throw new BinaryFormatFailure(
-        "malformed",
-        `${label} range is outside the file`,
-        {
-          format: this.format,
-          field: label,
-          ...(offset >= BigInt(Number.MIN_SAFE_INTEGER) &&
-          offset <= BigInt(Number.MAX_SAFE_INTEGER)
-            ? { offset: Number(offset) }
-            : {}),
-        },
-      );
-    if (size > length - offset)
-      throw new BinaryFormatFailure(
-        "truncated",
-        `${label} range is outside the file`,
-        { format: this.format, offset: Number(offset), field: label },
-      );
-    const result = { address: 0n, offset: Number(offset), size: Number(size) };
-    this.range(result.offset, result.size, label);
+    const length = this.bytes.length;
+    const start = requireBinaryFileOffset(length, offset, this.format, label);
+    if (size > BigInt(length - start))
+      throw truncatedBinaryFileRange(length, size, {
+        format: this.format,
+        field: label,
+        offset: start,
+      });
+    const result = { address: 0n, offset: start, size: Number(size) };
+    this.#checkRange(result.offset, result.size, label);
     return result;
   }
 
@@ -718,6 +762,24 @@ export const createFileMappingIndex = (
       );
     return Number(address + translation);
   };
+  const isZeroFilled = (address: bigint, size: number): boolean => {
+    if (address < 0n || !Number.isSafeInteger(size) || size <= 0) return false;
+    const end = address + BigInt(size);
+    const zeroFill = lastAtOrBelow(zeroFilled.starts, address);
+    if (zeroFill < 0 || (zeroFilled.reach[zeroFill] as bigint) < end)
+      return false;
+    const lower = Math.max(0, lastAtOrBelow(boundaries, address));
+    const upper = lastAtOrBelow(boundaries, end - 1n);
+    if (
+      (previousMapped[upper] ?? -1) >= lower ||
+      (ambiguousPrefix[upper + 1] ?? 0) - (ambiguousPrefix[lower] ?? 0) > 0
+    )
+      throw new BinaryMappingFailure(
+        "ambiguous",
+        "Virtual address has ambiguous file and zero-fill mappings",
+      );
+    return true;
+  };
   const offset = (address: bigint, size: number): number => {
     const resolved = tryOffset(address, size);
     if (resolved === undefined)
@@ -766,6 +828,7 @@ export const createFileMappingIndex = (
   return {
     offset,
     tryOffset,
+    isZeroFilled,
     prefix,
     readCString(bytes, address, maximumBytes) {
       const reads = mappedStringReads(
@@ -799,6 +862,7 @@ export const createFileMappingIndex = (
 };
 
 export interface FileMappingIndex {
+  readonly isZeroFilled: (address: bigint, size: number) => boolean;
   readonly offset: (address: bigint, size: number) => number;
   readonly tryOffset: (address: bigint, size: number) => number | undefined;
   readonly prefix: (

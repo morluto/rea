@@ -29,11 +29,14 @@ import {
   ANDROID_APPLICATION_PROVIDER,
   APPLE_APPLICATION_PROVIDER,
   APPLE_IPS_PROVIDER,
+  PRIVACY_MANIFEST_PROVIDER,
+  PROVISIONING_PROFILE_PROVIDER,
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
   FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
+  DELPHI_MAP_PROVIDER,
   DWARF_UNITS_PROVIDER,
   NATIVE_TOOLCHAIN_PROVIDER,
   ELF_DEBUG_LINK_PROVIDER,
@@ -56,15 +59,19 @@ import {
   PE_IMPORTS_PROVIDER,
   PE_LOAD_CONFIG_PROVIDER,
   PE_UNWIND_RANGES_PROVIDER,
+  MFC_CLASSES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
   UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  SOLIDITY_ABI_PAYLOAD_PROVIDER,
   SOLIDITY_METADATA_BINDING_PROVIDER,
+  SOLIDITY_SOURCE_MAP_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
+  WINDOWS_MINIDUMP_PROVIDER,
   WINDOWS_SHORTCUT_PROVIDER,
 } from "../domain/investigationProviders.js";
 import { SQLITE_PROVIDER_IDENTITY } from "../domain/sqlite/SqliteProviderIdentity.js";
@@ -75,6 +82,7 @@ import {
 import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "../electron/ElectronFuseProviderIdentity.js";
 import { ERLANG_BEAM_PROVIDER_IDENTITY } from "../erlang/ErlangBeamProviderIdentity.js";
 import { V8_CODE_CACHE_PROVIDER_IDENTITY } from "../v8/V8CodeCacheProviderIdentity.js";
+import { JVM_DEBUG_METADATA_PROVIDER } from "../domain/java/jvmDebugMetadataReport.js";
 import { MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY } from "../java/MavenGradleMetadataProviderIdentity.js";
 import { EVMOLE_PROVIDER_IDENTITY } from "../evm/EvmoleProviderIdentity.js";
 import {
@@ -197,6 +205,14 @@ export const CAPABILITY_DECLARATIONS = {
     "project_apple_application_graph",
   ),
   appleIps: singleOperation(APPLE_IPS_PROVIDER, "inspect_apple_ips"),
+  provisioningProfile: singleOperation(
+    PROVISIONING_PROFILE_PROVIDER,
+    "inspect_provisioning_profile",
+  ),
+  privacyManifest: singleOperation(
+    PRIVACY_MANIFEST_PROVIDER,
+    "inspect_privacy_manifests",
+  ),
   applicationWorkflows: {
     providers: [
       providerBinding(JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER, [
@@ -258,6 +274,7 @@ export const CAPABILITY_DECLARATIONS = {
   desktopBuildComputers: { providers: [] },
   devicetree: singleOperation(DEVICETREE_PROVIDER, "inspect_devicetree"),
   dwarfUnits: singleOperation(DWARF_UNITS_PROVIDER, "inspect_dwarf_units"),
+  delphiMap: singleOperation(DELPHI_MAP_PROVIDER, "inspect_delphi_map"),
   nativeToolchain: singleOperation(
     NATIVE_TOOLCHAIN_PROVIDER,
     "identify_native_toolchain",
@@ -306,6 +323,20 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(EVMOLE_PROVIDER_IDENTITY, {
         group: "EVM_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  soliditySourceMap: {
+    providers: [
+      providerBinding(SOLIDITY_SOURCE_MAP_PROVIDER, {
+        group: "SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  solidityAbiPayload: {
+    providers: [
+      providerBinding(SOLIDITY_ABI_PAYLOAD_PROVIDER, {
+        group: "SOLIDITY_ABI_PAYLOAD_TOOL_CONTRACTS",
       }),
     ],
   },
@@ -511,6 +542,7 @@ export const CAPABILITY_DECLARATIONS = {
     PE_LOAD_CONFIG_PROVIDER,
     "inspect_pe_load_config",
   ),
+  mfcClasses: singleOperation(MFC_CLASSES_PROVIDER, "inspect_mfc_classes"),
   peUnwindRanges: singleOperation(
     PE_UNWIND_RANGES_PROVIDER,
     "inspect_pe_unwind_ranges",
@@ -528,6 +560,10 @@ export const CAPABILITY_DECLARATIONS = {
   labviewArtifact: singleOperation(
     LABVIEW_PROVIDER_IDENTITY,
     "inspect_labview_artifact",
+  ),
+  windowsMinidump: singleOperation(
+    WINDOWS_MINIDUMP_PROVIDER,
+    "inspect_windows_minidump",
   ),
   windowsShortcut: singleOperation(
     WINDOWS_SHORTCUT_PROVIDER,
@@ -632,6 +668,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(MAVEN_GRADLE_METADATA_PROVIDER_IDENTITY, {
         group: "MAVEN_GRADLE_METADATA_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  jvmDebugMetadata: {
+    providers: [
+      providerBinding(JVM_DEBUG_METADATA_PROVIDER, {
+        group: "JVM_DEBUG_METADATA_TOOL_CONTRACTS",
       }),
     ],
   },

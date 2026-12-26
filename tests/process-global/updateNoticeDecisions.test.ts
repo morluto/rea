@@ -165,6 +165,20 @@ it.each([
 it.each([
   ["NO_UPDATE_NOTIFIER is set", { NO_UPDATE_NOTIFIER: "1" }],
   ["npm's update notifier is off", { npm_config_update_notifier: "false" }],
+  ["npm's uppercase setting is off", { NPM_CONFIG_UPDATE_NOTIFIER: "false" }],
+  ["npm's mixed-case setting is off", { Npm_Config_Update_Notifier: "false" }],
+  [
+    "npm's hyphenated setting is off",
+    { "npm_config_update-notifier": "false" },
+  ],
+  [
+    "the last nonempty npm setting disables notices",
+    {
+      npm_config_update_notifier: "true",
+      NPM_CONFIG_UPDATE_NOTIFIER: " false ",
+      Npm_Config_Update_Notifier: "",
+    },
+  ],
   ["CI is true", { CI: "true" }],
   ["CI is 1", { CI: "1" }],
 ])("neither announces nor refreshes when %s", async (_label, variables) => {
@@ -195,6 +209,14 @@ it.each([
   ["CI is false", { CI: "false" }],
   ["NO_UPDATE_NOTIFIER is empty", { NO_UPDATE_NOTIFIER: "" }],
   ["npm's update notifier is on", { npm_config_update_notifier: "true" }],
+  [
+    "the last nonempty npm setting enables notices",
+    { npm_config_update_notifier: "false", NPM_CONFIG_UPDATE_NOTIFIER: "true" },
+  ],
+  [
+    "only lowercase no_update_notifier is set on POSIX",
+    { no_update_notifier: "1" },
+  ],
 ])("still announces when %s", async (_label, variables) => {
   const decision = await decide({
     current: "7.0.0",

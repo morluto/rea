@@ -72,6 +72,13 @@ const tableType = (property: JsonSchema | undefined): string => {
 const shape = (schema: z.ZodObject): Readonly<Record<string, z.ZodType>> =>
   schema.shape as Readonly<Record<string, z.ZodType>>;
 
+const tableDefault = (value: unknown): string =>
+  typeof value === "string" && value !== ""
+    ? value
+    : (JSON.stringify(value)
+        ?.replaceAll("|", "\\u007c")
+        .replaceAll("`", "\\u0060") ?? "");
+
 export const llmsIndexCommand = ({
   name,
   definition,
@@ -125,14 +132,17 @@ const commandBody = (cli: string, { name, definition }: CliCommandEntry) => {
   }
   if (definition.options !== undefined) {
     const json = commandInputJsonSchema(definition.options);
+    const required = new Set(json.required ?? []);
     const rows = Object.entries(shape(definition.options)).map(
       ([key, field]) => {
         const property = json.properties?.[key];
         const fallback =
-          property?.default === undefined ? "" : String(property.default);
-        const text = field.description ?? "";
-        const description =
-          property?.deprecated === true ? `**Deprecated.** ${text}` : text;
+          property?.default === undefined ? "" : tableDefault(property.default);
+        let description = field.description ?? "";
+        if (required.has(key))
+          description = `**Required.** ${description}`.trimEnd();
+        if (property?.deprecated === true)
+          description = `**Deprecated.** ${description}`;
         return `| \`--${optionFlagName(key)}\` | \`${tableType(property)}\` | ${fallback === "" ? "" : `\`${fallback}\``} | ${description} |`;
       },
     );

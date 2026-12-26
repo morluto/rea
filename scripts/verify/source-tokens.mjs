@@ -390,8 +390,11 @@ const scan = (source, keepTokens) => {
     functionParameters: undefined,
     functionReturn: undefined,
   };
+  const end = keepTokens
+    ? source.length
+    : Math.max(source.lastIndexOf("//"), source.lastIndexOf("/*")) + 1;
   let at = 0;
-  while (at < source.length) {
+  while (at < end) {
     const char = source[at];
     const start = at;
     const comment = commentEnd(source, at);

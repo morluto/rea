@@ -20,6 +20,7 @@ type Bootstrap = NonNullable<ReturnType<typeof javascriptBootstrapAt>>;
 
 export interface JavaScriptBootstrapIntegrity {
   readonly replacedKeys: ReadonlySet<string>;
+  readonly contained: boolean;
   readonly cachedKeys?: ReadonlySet<string>;
 }
 
@@ -63,17 +64,14 @@ export const proveJavaScriptBootstrapIntegrity = (
     { bootstrap, shape, loaderIds },
     state,
   );
-  if (contained === undefined || !contained.installsUnknownKeys)
-    return contained;
+  if (!contained.contained || !contained.installsUnknownKeys) return contained;
   const cachedKeys = modulesCachedBeforeInstallers(
     bootstrap,
     { declaration: loader, cacheId: shape.cacheId },
     loaderIds,
     state,
   );
-  return cachedKeys.size === 0
-    ? undefined
-    : { replacedKeys: contained.replacedKeys, cachedKeys };
+  return { ...contained, cachedKeys };
 };
 
 const loaderShape = (
@@ -418,12 +416,7 @@ const referencesAreContained = (
     readonly loaderIds: ReadonlySet<string>;
   },
   state: JavaScriptSemanticAnalysisState,
-):
-  | {
-      readonly replacedKeys: ReadonlySet<string>;
-      readonly installsUnknownKeys: boolean;
-    }
-  | undefined => {
+): JavaScriptBootstrapIntegrity & { readonly installsUnknownKeys: boolean } => {
   const tracked = new Map<string, "table" | "cache" | "loader">([
     [bootstrap.tableBindingId, "table"],
     ...(shape.cacheId === undefined ? [] : [[shape.cacheId, "cache"] as const]),
@@ -442,7 +435,6 @@ const referencesAreContained = (
   let contained = true;
   let installsUnknownKeys = false;
   traverseJavaScriptValueAst(call, state.erasedSyntaxNodes, {
-    skip: () => !contained,
     enter: (node, parent, readAncestors) => {
       if (!t.isIdentifier(node) || !names.has(node.name) || parent === null)
         return;
@@ -453,9 +445,16 @@ const referencesAreContained = (
       const role = id === undefined ? undefined : tracked.get(id);
       if (role === undefined) return;
       const use: Use = { node, parent, ancestors, shape, loaderIds, state };
-      if (role !== "loader") contained = containedUse(role, use);
-      else if (exposedTableUse(use) === "escaped") contained = false;
-      else {
+      if (role !== "loader") {
+        if (containedUse(role, use)) return;
+        contained = false;
+        for (const key of slotKeys(parent, node, state) ?? [])
+          replacedKeys.add(key);
+      } else if (exposedTableUse(use) === "escaped") {
+        contained = false;
+        for (const key of slotKeys(ancestors.at(-2), parent, state) ?? [])
+          replacedKeys.add(key);
+      } else {
         const activation = [...ancestors]
           .reverse()
           .find((ancestor) => t.isFunction(ancestor));
@@ -469,7 +468,7 @@ const referencesAreContained = (
       }
     },
   });
-  return contained ? { replacedKeys, installsUnknownKeys } : undefined;
+  return { replacedKeys, contained, installsUnknownKeys };
 };
 
 const installsTableSlot = ({ parent, ancestors }: Use): boolean => {
@@ -618,27 +617,34 @@ const exposedSlotWrite = (use: Use, replacedKeys: Set<string>): boolean => {
     )
   )
     return true;
+  const keys = slotKeys(slot, parent, state);
+  for (const key of keys ?? []) replacedKeys.add(key);
+  return keys !== undefined;
+};
+
+const slotKeys = (
+  slot: t.Node | undefined,
+  table: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): readonly string[] | undefined => {
+  if (!t.isMemberExpression(slot) || slot.object !== table) return undefined;
   const key = slot.computed
     ? evaluateSemanticExpression(slot.property, state)
     : {
         status: "literal" as const,
         value: semanticStaticPropertyKey(slot.property, false),
       };
-  const keys =
+  const values =
     key.status === "union"
       ? key.values
       : key.status === "literal"
         ? [key.value]
         : [];
-  if (
-    keys.length === 0 ||
-    keys.some(
-      (key) =>
-        (typeof key !== "string" && typeof key !== "number") ||
-        key === "__proto__",
-    )
-  )
-    return false;
-  for (const key of keys) replacedKeys.add(String(key));
-  return true;
+  const keys = values.flatMap((value) =>
+    (typeof value === "string" || typeof value === "number") &&
+    value !== "__proto__"
+      ? [String(value)]
+      : [],
+  );
+  return keys.length > 0 && keys.length === values.length ? keys : undefined;
 };

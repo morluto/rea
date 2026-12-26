@@ -28,7 +28,9 @@ retains the complete Evidence. Use `inspect_analysis_view` and its
 
 The physical eraseblock (PEB) size is the distance from offset 0 to the next
 EC header with the same `vid_hdr_offset`, `data_offset` and a compatible
-`image_seq`, searched on a 512-byte grid up to 16 MiB. As in Linux UBI, an
+`image_seq`, searched on a 512-byte grid up to
+`artifact_limits.ubi_image.eraseblock_bytes` (default 16 MiB, range 1 byte to
+64 MiB). As in Linux UBI, an
 `image_seq` of 0 is unspecified; every nonzero `image_seq` must agree. The
 file size must be a whole number of PEBs, and every later EC header must
 declare the same layout. Either inconsistency refuses the image. A valid EC
@@ -58,6 +60,21 @@ any PEB is corrupt, inventory and extraction coverage are unknown. Complete
 volumes remain available. When
 only the VID header is corrupt, the valid EC header still counts toward the
 erase counter range and the `image_seq` agreement check.
+
+A free PEB should be erased from its VID header to its end. When one holds
+other bytes after the erased VID header, REA still counts it as free, as Linux
+UBI does. The limitations then name how many free PEBs hold such bytes and the
+offset of the first of these PEBs, and inventory and extraction coverage are
+unknown. In a raw NAND dump read without error correction, a few flipped bits
+can cause this.
+
+After a static payload, REA accepts zero padding followed by erased bytes
+(`0xFF`). Either part can be empty. The reserved alignment padding
+(`data_pad`) at the end of a static or dynamic block must be erased.
+Unexpected bytes make inventory and extraction coverage unknown. The
+limitation reports the number of affected blocks and the first unexpected
+byte offset in the image. Extraction still stops at the declared payload
+or the end of the usable logical block.
 
 Static payload CRC checks for competing copies and candidate geometry share
 the `UBI static payload CRC bytes` budget of twice the image size. Each
@@ -190,13 +207,21 @@ out to be LEB data), the whole image once in 64 KiB chunks for EC
 headers where a smaller PEB would begin (when a smaller size is possible), the
 first `vid_hdr_offset + 64` bytes at each smaller-grid header position until
 one is written, the data of wear-leveling copies that compete
-with another copy, then the two volume table copies. It admits at most 262,144 PEBs and 128 volumes. Volume bytes are
+with another copy, then the two volume table copies. It admits at most
+`artifact_limits.ubi_image.eraseblock_count` PEBs (default 262,144, range 1 to
+1,048,576) and 128 volumes. Exceeding either `artifact_limits.ubi_image`
+allowance refuses the image with `details.reader_limit` naming that parameter;
+within its maximum (`can_increase: true`), raise it on the next call to retry
+without restarting REA. Volume bytes are
 streamed from their LEB ranges when a member is opened, not buffered during
 inventory.
 
 The smaller-grid probe cache retains at most 65,536 results. Further positions
 are checked without retaining their results, so this cache capacity does not
 change which images are accepted.
+
+Inventory also reads the rest of each free or erased PEB in 64 KiB chunks, up to
+the first byte that is not `0xFF`.
 
 ## Verification scope
 

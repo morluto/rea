@@ -9,7 +9,12 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { cargoManifestSchema } from "../../../src/domain/cargoManifest/cargoManifest.js";
+import {
+  CARGO_MANIFEST_BUDGETS,
+  CARGO_MANIFEST_FACT_BYTES,
+  CARGO_MANIFEST_MAX_FILE_BYTES,
+  cargoManifestSchema,
+} from "../../../src/domain/cargoManifest/cargoManifest.js";
 
 const sharedMcp = lazyLocalToolsMcp({
   REA_MCP_TOOL_FAMILIES: "application,session",
@@ -128,6 +133,52 @@ registry-index = "https://example.test/index"
       },
     ]);
     expect(report.diagnostics).toEqual([]);
+  },
+);
+
+cliTest(
+  "marks Cargo coverage partial when a path dependency has a malformed version",
+  async () => {
+    const root = await createTestTempDirectory("rea-cargo-source-");
+    const path = join(root, "Cargo.toml");
+    await writeFile(
+      path,
+      `[package]
+name = "demo"
+
+[target.'cfg(windows)'.dependencies]
+adapter = { path = "../adapter", version = 2 }
+other = { path = "../other", version = "2" }
+`,
+    );
+    const { call } = await sharedMcp();
+    const response = await call("inspect_cargo_manifest", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const report = cargoManifestSchema.parse(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+    expect(report.dependencies).toMatchObject([
+      {
+        name: "adapter",
+        source: "path",
+        source_detail: "../adapter",
+        requirement: null,
+      },
+      {
+        name: "other",
+        source: "path",
+        source_detail: "../other",
+        requirement: "2",
+      },
+    ]);
+    expect(report.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/target/cfg(windows)/dependencies/adapter",
+        message: expect.stringContaining("version is not a string"),
+      },
+    ]);
+    expect(report.source_coverage.status).toBe("partial");
   },
 );
 
@@ -304,6 +355,81 @@ cliTest(
     });
     expect(failure.error.details?.partial_observation).toMatchObject({
       kind: "file-snapshot-hash",
+      path,
+    });
+  },
+);
+
+cliTest(
+  "refuses small max_file_bytes and max_fact_bytes over MCP with details.limit and recovers when raised",
+  async () => {
+    const root = await createTestTempDirectory("rea-cargo-budgets-");
+    const path = join(root, "Cargo.toml");
+    const text = `[package]\nname = "demo"\nversion = "0.1.0"\n`;
+    await writeFile(path, text);
+    const fileBytes = Buffer.byteLength(text);
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "application",
+    });
+
+    const fileFailure = parseMcpToolError(
+      await call("inspect_cargo_manifest", { path, max_file_bytes: 16 }),
+    );
+    expect(fileFailure.error.details?.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_file_bytes",
+      effective_value: 16,
+      unit: "bytes",
+      minimum: 1,
+      maximum: CARGO_MANIFEST_BUDGETS.max_file_bytes.maximum,
+      default_value: CARGO_MANIFEST_MAX_FILE_BYTES,
+      applies_at: "next_call",
+      required_value: fileBytes,
+    });
+    expect(fileFailure.error.details?.refusal).toMatchObject({
+      kind: "adjustable_budget",
+      control: "max_file_bytes",
+      required_value: fileBytes,
+    });
+
+    const factFailure = parseMcpToolError(
+      await call("inspect_cargo_manifest", { path, max_fact_bytes: 1 }),
+    );
+    expect(factFailure.error.details?.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_fact_bytes",
+      effective_value: 1,
+      unit: "bytes",
+      minimum: 1,
+      maximum: CARGO_MANIFEST_BUDGETS.max_fact_bytes.maximum,
+      default_value: CARGO_MANIFEST_FACT_BYTES,
+      applies_at: "next_call",
+    });
+    expect(factFailure.error.details?.refusal).toMatchObject({
+      kind: "adjustable_budget",
+      control: "max_fact_bytes",
+    });
+    expect(factFailure.error.details?.partial_observation).toMatchObject({
+      kind: "file-snapshot-hash",
+      path,
+      bytes: fileBytes,
+    });
+
+    const recovered = await call("inspect_cargo_manifest", {
+      path,
+      max_file_bytes: fileBytes,
+      max_fact_bytes: 4096,
+    });
+    expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(true);
+    expect(parseEvidence(recovered.structuredContent).parameters).toEqual({
+      path,
+      max_file_bytes: fileBytes,
+      max_fact_bytes: 4096,
+    });
+
+    const defaulted = await call("inspect_cargo_manifest", { path });
+    expect(defaulted.isError, JSON.stringify(defaulted.content)).not.toBe(true);
+    expect(parseEvidence(defaulted.structuredContent).parameters).toEqual({
       path,
     });
   },

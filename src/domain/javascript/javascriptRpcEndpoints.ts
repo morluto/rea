@@ -69,7 +69,7 @@ const BROWSER_GLOBAL_NAMES: ReadonlySet<string> = new Set([
   "frames",
 ]);
 
-const PROCEDURE_SEGMENT = /^[A-Za-z_$][\w$]*$/u;
+const PROCEDURE_SEGMENT = /^[A-Za-z_$][\w$-]*$/u;
 
 interface MemberPath {
   readonly root: t.Node;
@@ -155,7 +155,9 @@ export const createJavaScriptRpcScan = (
     if (method === undefined || first === undefined) return undefined;
     if (!bound && segments.includes("endpoints")) return undefined;
     const recognized = TRPC_HOOK_METHODS.has(method)
-      ? true
+      ? bound ||
+        !segments.some((segment) => segment.includes("-")) ||
+        hasMarker()
       : TRPC_REQUEST_METHODS.has(method)
         ? bound || (segments.length >= 2 && hasMarker())
         : method === "subscribe" &&

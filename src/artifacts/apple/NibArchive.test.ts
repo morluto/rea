@@ -175,21 +175,34 @@ describe("NIBArchive decoder", () => {
 });
 
 it.each([
-  { table: "object", countOffset: 18 },
-  { table: "key", countOffset: 26 },
-  { table: "value", countOffset: 34 },
-  { table: "class", countOffset: 42 },
+  { table: "object", countOffset: 18, offsetFieldOffset: 22, minRow: 3 },
+  { table: "key", countOffset: 26, offsetFieldOffset: 30, minRow: 1 },
+  { table: "value", countOffset: 34, offsetFieldOffset: 38, minRow: 2 },
+  { table: "class", countOffset: 42, offsetFieldOffset: 46, minRow: 2 },
 ])(
   "refuses an impossible $table table before charging the decode budget",
-  ({ countOffset }) => {
+  ({ table, countOffset, offsetFieldOffset, minRow }) => {
     const budget = new InterfaceBuilderDecodeBudget(95);
     const valid = singleObjectArchive("NSObject", { x: true });
     const truncated = Buffer.from(valid);
+    const tableOffset = valid.readUInt32LE(offsetFieldOffset);
+    const nextOffset =
+      table === "class"
+        ? valid.length
+        : valid.readUInt32LE(offsetFieldOffset + 8);
     truncated.writeUInt32LE(32, countOffset);
     expect(() => decodeNibArchive(truncated, budget)).toThrow(
       expect.objectContaining({
         kind: "truncated",
-        failure: expect.objectContaining({ format: "nib-archive" }),
+        failure: expect.objectContaining({
+          format: "nib-archive",
+          offset: tableOffset,
+          field: `${table} table`,
+          extent: {
+            availableBytes: nextOffset - tableOffset,
+            requiredBytes: 32 * minRow,
+          },
+        }),
       }),
     );
     expect(budget.usedBytes).toBe(0);
@@ -274,6 +287,63 @@ it("keeps a table offset inside the header malformed", () => {
   corrupted.writeUInt32LE(49, 22);
   expect(() => decodeNibArchive(corrupted)).toThrow(
     expect.objectContaining({ kind: "malformed" }),
+  );
+});
+
+it("reports offsets and byte extents on truncated counts, offsets, and table entries", () => {
+  const valid = singleObjectArchive("NSObject", { x: "ab" });
+
+  const badCount = Buffer.from(valid);
+  badCount.writeUInt32LE(badCount.length + 1, 18);
+  expect(() => decodeNibArchive(badCount)).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "truncated",
+        format: "nib-archive",
+        offset: 18,
+        field: "object table count",
+        extent: {
+          availableBytes: badCount.length,
+          requiredBytes: 50 + (badCount.length + 1) * 3,
+        },
+      }),
+    }),
+  );
+
+  const badOffset = Buffer.from(valid);
+  badOffset.writeUInt32LE(badOffset.length + 5, 46);
+  expect(() => decodeNibArchive(badOffset)).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "truncated",
+        format: "nib-archive",
+        offset: 46,
+        field: "class table offset",
+        extent: {
+          availableBytes: badOffset.length,
+          requiredBytes: badOffset.length + 5,
+        },
+      }),
+    }),
+  );
+
+  const badValue = Buffer.from(valid);
+  const valuesOffset = badValue.readUInt32LE(38);
+  const classesOffset = badValue.readUInt32LE(46);
+  badValue[valuesOffset + 2] = 0x80 | 50;
+  expect(() => decodeNibArchive(badValue)).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "truncated",
+        format: "nib-archive",
+        offset: valuesOffset + 3,
+        field: "value 0",
+        extent: {
+          availableBytes: classesOffset - (valuesOffset + 3),
+          requiredBytes: 50,
+        },
+      }),
+    }),
   );
 });
 

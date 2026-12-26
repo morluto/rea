@@ -2,6 +2,7 @@ import { PLAYWRIGHT_TRACE_TOOL_CONTRACTS } from "./playwrightTraceToolContracts.
 import { API_CONTRACT_TOOL_CONTRACTS } from "./apiContractToolContracts.js";
 import { CARGO_MANIFEST_TOOL_CONTRACTS } from "./cargoManifestToolContracts.js";
 import { EVTX_ARCHIVE_TOOL_CONTRACTS } from "./evtxArchiveToolContracts.js";
+import { NETTRACE_TOOL_CONTRACTS } from "./netTraceToolContracts.js";
 import { NTFS_JOURNAL_TOOL_CONTRACTS } from "./ntfsJournalToolContracts.js";
 import { applicationInventoryProjectionInputSchema } from "../domain/mobileApplicationGraphProjection.js";
 import { z } from "zod";
@@ -29,6 +30,7 @@ import {
 import { androidApplicationProjectionResultSchema } from "../domain/android/androidApplication.js";
 import { appleApplicationProjectionResultSchema } from "../domain/apple/appleApplication.js";
 import { harmonyApplicationProjectionResultSchema } from "../domain/harmony/harmonyApplication.js";
+import { deferredToolExample } from "./deferredToolExample.js";
 import type { ToolContract, ToolExample } from "./toolContractTypes.js";
 import {
   toolContractMetadata,
@@ -83,20 +85,18 @@ const retained = ({ evidence_id }: { readonly evidence_id: string }) => ({
 });
 
 const withRetainedExample = <
-  const Title extends string,
-  const Input extends ToolExample["input"],
+  const Inline extends ToolExample,
   const Retained extends ToolExample["input"],
 >(
-  title: Title,
-  input: Input,
-  toRetained: (input: Input) => Retained,
+  inline: Inline,
+  toRetained: (input: Inline["input"]) => Retained,
 ) =>
   [
-    { title, input },
-    {
-      title: "Use exact Evidence already retained in this session",
-      input: toRetained(input),
-    },
+    inline,
+    deferredToolExample(
+      "Use exact Evidence already retained in this session",
+      () => toRetained(inline.input),
+    ),
   ] as const;
 
 const emptyEvidenceBundleExample = () =>
@@ -115,6 +115,7 @@ export const APPLICATION_TOOL_CONTRACTS = [
   ...API_CONTRACT_TOOL_CONTRACTS,
   ...CARGO_MANIFEST_TOOL_CONTRACTS,
   ...EVTX_ARCHIVE_TOOL_CONTRACTS,
+  ...NETTRACE_TOOL_CONTRACTS,
   ...NTFS_JOURNAL_TOOL_CONTRACTS,
   ...PLAYWRIGHT_TRACE_TOOL_CONTRACTS,
   {
@@ -153,8 +154,10 @@ export const APPLICATION_TOOL_CONTRACTS = [
     inputSchema: traceApplicationFeatureToolRequestSchema,
     outputSchema: traceOutputSchema,
     examples: withRetainedExample(
-      "Trace one module seed through a retained application graph",
-      JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
+      {
+        title: "Trace one module seed through a retained application graph",
+        input: JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
+      },
       (input) => ({
         ...input,
         application: retained(input.application),
@@ -203,7 +206,6 @@ export const APPLICATION_TOOL_CONTRACTS = [
     inputSchema: compareApplicationVersionsRequestSchema,
     outputSchema: comparisonOutputSchema,
     examples: withRetainedExample(
-      "Compare authenticated static and reconciled application graphs",
       JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
       (input) => ({
         ...input,
@@ -227,7 +229,6 @@ export const APPLICATION_TOOL_CONTRACTS = [
     inputSchema: compareJavaScriptExportShapesRequestSchema,
     outputSchema: exportShapeComparisonOutputSchema,
     examples: withRetainedExample(
-      "Report observed return-property presence when static values stay unknown",
       JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE,
       (input) => ({
         ...input,

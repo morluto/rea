@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseConfig } from "../config/parseConfig.js";
@@ -109,6 +111,15 @@ describe("bounded Ghidra ARM admission", () => {
       },
     ],
     ["soft-float ARMv7-A ET_EXEC", { flags: 0x05000200 }],
+    ["hard-float shared library", { type: 3 }],
+    [
+      "soft-float ARMv5TEJ shared library",
+      { type: 3, flags: 0x05000200, cpuArch: 5, cpuArchProfile: null },
+    ],
+    [
+      "soft-float ARMv7-A shared library with an entry flag",
+      { type: 3, flags: 0x05000202 },
+    ],
     [
       "soft-float ARMv7-A ET_DYN with hardware divide and virtualization",
       {
@@ -202,16 +213,18 @@ describe("bounded Ghidra ARM admission", () => {
   it.each([
     [{ elfClass: 64 }, "ELF32"],
     [{ byteOrder: "big" }, "little-endian"],
-    [{ type: 3 }, "PT_INTERP"],
-    [{ type: 3, hasInterpreter: false }, "PT_INTERP"],
+    [{ type: 1 }, "relocatable objects"],
+    [{ type: 3, flags: 0x04000000 }, "EABI5"],
     [{ type: 3, hasInterpreter: true, flags: 0x04000000 }, "EABI5"],
+    [{ type: 3, cpuArch: 14 }, "v8-A"],
+    [{ type: 3, flags: 0x05800400 }, "BE8"],
     [{ type: 0xffa0 }, "ET_EXEC"],
     [{ flags: 0x03000400 }, "EABI5"],
     [{ flags: 0x05000200, cpuArch: 6 }, "FLOAT_SOFT"],
     [{ flags: 0x05000200, cpuArch: null }, "FLOAT_SOFT"],
     [{ flags: 0x05000200, cpuArchProfile: "R" }, "FLOAT_SOFT"],
     [{ flags: 0x05000200, cpuArch: 5 }, "FLOAT_SOFT"],
-    [{ type: 3, flags: 0x05000200 }, "PT_INTERP"],
+    [{ type: 3, flags: 0x05000200, cpuArch: 6 }, "FLOAT_SOFT"],
     [{ flags: 0x05800400 }, "BE8"],
     [{ flags: 0x05000600 }, "FLOAT_SOFT"],
     [{ flags: 0x05000000 }, "requires EF_ARM_ABI_FLOAT_HARD"],
@@ -323,33 +336,30 @@ describe("Ghidra ARM client import wiring", () => {
       ).resolveAnalysisProfile(target());
       if (!resolved.ok || resolved.value.profile === null)
         throw new Error("Expected ARM profile");
-      const client = ghidra.createClient(target(), resolved.value.profile);
-      try {
-        const health = await client.execute("health", {});
-        if (mode === "conflicting override") {
-          expect(health.ok).toBe(false);
-          expect(observed).toHaveLength(0);
-          return;
-        }
-        if (!health.ok) throw health.error;
-        const language =
-          mode === "pinned" ? "ARM:LE:32:v7" : "ARM:LE:32:Cortex";
-        const [options] = observed;
-        if (options === undefined) throw new Error("Expected client options");
-        expect(options.expectedLanguageId).toBe(language);
-        expect(options.expectedCompilerSpecId).toBe("default");
-        expect(
-          (options.launcher as GhidraHeadlessLauncher).options.languageOverride,
-        ).toEqual({ languageId: language, compilerSpecId: "default" });
-        expect(
-          health.value.limitations.some((value) => value.includes("lane pins")),
-        ).toBe(mode === "pinned");
-        expect(health.value.limitations).toEqual(
-          expect.arrayContaining([expect.stringContaining("float ABI")]),
-        );
-      } finally {
-        await client.close();
+      const client = closedAfterTest(
+        ghidra.createClient(target(), resolved.value.profile),
+      );
+      const health = await client.execute("health", {});
+      if (mode === "conflicting override") {
+        expect(health.ok).toBe(false);
+        expect(observed).toHaveLength(0);
+        return;
       }
+      if (!health.ok) throw health.error;
+      const language = mode === "pinned" ? "ARM:LE:32:v7" : "ARM:LE:32:Cortex";
+      const [options] = observed;
+      if (options === undefined) throw new Error("Expected client options");
+      expect(options.expectedLanguageId).toBe(language);
+      expect(options.expectedCompilerSpecId).toBe("default");
+      expect(
+        (options.launcher as GhidraHeadlessLauncher).options.languageOverride,
+      ).toEqual({ languageId: language, compilerSpecId: "default" });
+      expect(
+        health.value.limitations.some((value) => value.includes("lane pins")),
+      ).toBe(mode === "pinned");
+      expect(health.value.limitations).toEqual(
+        expect.arrayContaining([expect.stringContaining("float ABI")]),
+      );
     },
   );
 });

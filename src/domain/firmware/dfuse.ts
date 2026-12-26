@@ -114,6 +114,14 @@ export const createDfuSeDecoder = (
   regionFileSizeLimit(fileBytes, DFUSE_MAX_FILE_BYTES) ??
   ok(createBufferedRegionDecoder(fileBytes, parseDfuSe));
 
+const firstNonzeroOffset = (
+  bytes: Uint8Array,
+  baseOffset: number,
+): number | undefined => {
+  const index = bytes.findIndex((byte) => byte !== 0);
+  return index === -1 ? undefined : baseOffset + index;
+};
+
 const malformedAt = (
   offset: number,
   detail: string,
@@ -195,7 +203,8 @@ const parseDfuSe = (
       computed_crc: computedCrc,
     },
     elements,
-    complete: walk.firstNameTail === undefined,
+    complete:
+      walk.firstNameTail === undefined && walk.firstUnnamedName === undefined,
     limitations: [
       ...(overlaps.count === 0
         ? []
@@ -212,6 +221,11 @@ const parseDfuSe = (
         : [
             `Nonzero data after a DfuSe target name terminator starts at file offset ${String(walk.firstNameTail)}.`,
           ]),
+      ...(walk.firstUnnamedName === undefined
+        ? []
+        : [
+            `Nonzero data in an unnamed DfuSe target name field starts at file offset ${String(walk.firstUnnamedName)}.`,
+          ]),
     ],
   });
 };
@@ -220,6 +234,7 @@ class TargetWalk {
   readonly elements: DfuSeElement[] = [];
   readonly unlisted: string[] = [];
   firstNameTail: number | undefined;
+  firstUnnamedName: number | undefined;
   unlistedCount = 0;
   elementCount = 0;
   emptyElements = 0;
@@ -258,7 +273,7 @@ class TargetWalk {
       alternateSetting: bytes[offset + 6] ?? 0,
       targetName:
         readUint32(bytes, offset + 7) === 0
-          ? null
+          ? this.#unnamedTargetName(offset + TARGET_NAME_OFFSET)
           : this.#targetName(offset + TARGET_NAME_OFFSET),
     };
     if (declaredElements === 0)
@@ -336,11 +351,21 @@ class TargetWalk {
     const field = this.bytes.subarray(start, start + TARGET_NAME_BYTES);
     const end = field.indexOf(0);
     if (end < 0) return String.fromCharCode(...field);
-    if (this.firstNameTail === undefined) {
-      const index = field.subarray(end + 1).findIndex((byte) => byte !== 0);
-      if (index !== -1) this.firstNameTail = start + end + 1 + index;
-    }
+    if (this.firstNameTail === undefined)
+      this.firstNameTail = firstNonzeroOffset(
+        field.subarray(end + 1),
+        start + end + 1,
+      );
     return String.fromCharCode(...field.subarray(0, end));
+  }
+
+  #unnamedTargetName(start: number): null {
+    if (this.firstUnnamedName === undefined)
+      this.firstUnnamedName = firstNonzeroOffset(
+        this.bytes.subarray(start, start + TARGET_NAME_BYTES),
+        start,
+      );
+    return null;
   }
 
   #unlisted(describe: () => string): void {

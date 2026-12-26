@@ -17,6 +17,7 @@ import {
 import { createSemanticModuleInterop } from "./javascriptModuleInterop.js";
 import {
   ambientEffectCovers,
+  selectAmbientEffects,
   ambientPathMayObserveAt,
   opaqueCodeMayChangeGlobalRead,
   semanticEffectMayFollow,
@@ -1773,14 +1774,9 @@ const createGlobalPathRead = (
   path: readonly [string, ...string[]],
 ): ((site: t.Node, namespace: string | null) => GlobalReferenceRead) => {
   const selected = ["global", ...path];
-  let writesGeneration = -1;
-  let escapesGeneration = -1;
   const byNamespace = new Map<
     string | null,
-    {
-      writes: typeof state.ambientWriteEffects;
-      escapes: typeof state.ambientEscapeEffects;
-    }
+    ReturnType<typeof selectAmbientEffects>
   >();
   return (site, namespace) => {
     const covered = (paths: typeof state.ambientWrites): boolean =>
@@ -1789,28 +1785,18 @@ const createGlobalPathRead = (
     const writesCovered = covered(state.ambientWrites);
     const escapesCovered = covered(state.ambientEscapes);
     if (!writesCovered && !escapesCovered) return { status: "unmodified" };
-    if (
-      writesGeneration !== state.ambientWriteEffects.length ||
-      escapesGeneration !== state.ambientEscapeEffects.length
-    ) {
-      writesGeneration = state.ambientWriteEffects.length;
-      escapesGeneration = state.ambientEscapeEffects.length;
-      byNamespace.clear();
+    let selection = byNamespace.get(namespace);
+    if (selection === undefined) {
+      selection = selectAmbientEffects(
+        state,
+        (effect) =>
+          ambientEffectCovers(effect, selected) ||
+          (namespace !== null &&
+            ambientEffectCovers(effect, ["global", namespace])),
+      );
+      byNamespace.set(namespace, selection);
     }
-    let effects = byNamespace.get(namespace);
-    if (effects === undefined) {
-      const matches = (
-        effect: (typeof state.ambientWriteEffects)[number],
-      ): boolean =>
-        ambientEffectCovers(effect, selected) ||
-        (namespace !== null &&
-          ambientEffectCovers(effect, ["global", namespace]));
-      effects = {
-        writes: state.ambientWriteEffects.filter(matches),
-        escapes: state.ambientEscapeEffects.filter(matches),
-      };
-      byNamespace.set(namespace, effects);
-    }
+    const effects = selection();
     const escapePrecedesRead = effects.escapes.some(({ node }) => {
       if (
         (t.isCallExpression(node) || t.isOptionalCallExpression(node)) &&

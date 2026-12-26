@@ -70,22 +70,47 @@ it("preserves unparsed suffixes instead of refusing reader-compatible extensions
   expect(result.value.signers[0]!.signatures[0]!.uninterpretedBytes).toBe(1);
 });
 
-it("rejects inconsistent v3 SDK ranges", () => {
-  const signed = [
-    ...seq([digestElement]),
-    ...seq([CERT_DER]),
-    ...u32(28),
-    ...u32(34),
-    ...seq([]),
-  ];
-  expect(
-    decodeSigners(schemeValue(signed, { min: 29, max: 34 }), "v3"),
-  ).toMatchObject({
-    ok: false,
-    error: {
-      kind: "malformed-signer",
-      detail: expect.stringContaining("SDK range"),
-    },
+const withSdkRange = (min: number, max: number, outer = { min, max }) =>
+  schemeValue(
+    [
+      ...seq([digestElement]),
+      ...seq([CERT_DER]),
+      ...u32(min),
+      ...u32(max),
+      ...seq([attrElement]),
+    ],
+    outer,
+  );
+
+describe.each(["v3", "v3.1"] as const)("%s signer SDK range", (version) => {
+  it("rejects an outer range that disagrees with the signed fields", () => {
+    const value = withSdkRange(28, 34, { min: 29, max: 34 });
+    expect(decodeSigners(value, version)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "malformed-signer",
+        detail: expect.stringContaining("disagrees"),
+      },
+    });
+  });
+  it("rejects matching ranges whose maximum precedes the minimum", () => {
+    expect(decodeSigners(withSdkRange(35, 34), version)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "malformed-signer",
+        detail: expect.stringContaining("SDK range"),
+      },
+    });
+  });
+  it.each([
+    [21, 34],
+    [34, 34],
+    [34, 0xffffffff],
+  ])("keeps inclusive unsigned bounds %i through %i", (minSdk, maxSdk) => {
+    expect(decodeSigners(withSdkRange(minSdk, maxSdk), version)).toMatchObject({
+      ok: true,
+      value: { signers: [{ minSdk, maxSdk, attributes: [{ id: ATTR_ID }] }] },
+    });
   });
 });
 
@@ -151,24 +176,6 @@ describe("APK scheme signer decoder", () => {
     expect(signer.attributes[0]!.id).toBe(ATTR_ID);
   });
 
-  it("decodes a v3 signer's min/max SDK between certificates and attributes", () => {
-    const signedData = [
-      ...seq([digestElement]),
-      ...seq([CERT_DER]),
-      ...u32(21),
-      ...u32(34),
-      ...seq([attrElement]),
-    ];
-    const result = decodeSigners(
-      schemeValue(signedData, { min: 21, max: 34 }),
-      "v3",
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.signers[0]!.minSdk).toBe(21);
-    expect(result.value.signers[0]!.maxSdk).toBe(34);
-  });
-
   it("refuses a truncated signer sequence", () => {
     const result = decodeSigners(Uint8Array.from(u32(9999)), "v2");
     expect(result.ok).toBe(false);
@@ -215,6 +222,24 @@ it("distinguishes an extra framed signer from an incomplete frame at capacity", 
       failure: { limit: { name: "signers", maximum: MAX_SIGNERS } },
     },
   });
+  expect(
+    decodeSigners(Uint8Array.from(lp([...prefix, ...signer])), "v2", {
+      maxSigners: MAX_SIGNERS + 1,
+    }).ok,
+  ).toBe(true);
+  const manyDigests = schemeValue([
+    ...seq(Array.from({ length: 2 }, () => digestElement)),
+    ...seq([CERT_DER]),
+    ...seq([]),
+  ]);
+  expect(decodeSigners(manyDigests, "v2", { maxElements: 1 })).toMatchObject({
+    ok: false,
+    error: {
+      kind: "limit",
+      failure: { limit: { name: "digests", maximum: 1 } },
+    },
+  });
+  expect(decodeSigners(manyDigests, "v2", { maxElements: 2 }).ok).toBe(true);
   for (const incomplete of [[1], [...u32(3), 1]]) {
     expect(
       decodeSigners(Uint8Array.from(lp([...prefix, ...incomplete])), "v2"),
@@ -275,6 +300,13 @@ describe("APK proof-of-rotation lineage", () => {
           limit: { name: "lineage-nodes", maximum: MAX_LINEAGE_NODES },
         },
       });
+    expect(
+      decodeRotationLineage(
+        Uint8Array.from([...prefix, ...node]),
+        "v3.1",
+        MAX_LINEAGE_NODES + 1,
+      ).ok,
+    ).toBe(true);
     for (const incomplete of [[1], [...u32(3), 1]]) {
       expect(
         decodeRotationLineage(

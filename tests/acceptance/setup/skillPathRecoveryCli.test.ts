@@ -8,13 +8,12 @@ import {
   existingSkillDestinations,
   validateCanonicalSkillDirectories,
 } from "../../../src/application/SetupSkill.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 cliTest.for(["ancestor", "selected-root"] as const)(
   "explains a non-directory skill %s and recovers after preserving the blocker",
-  async (kind, { cli }) => {
-    const home = await createTestTempDirectory("rea-skill-path-recovery-");
+  async (kind, { cli, cliHome }) => {
+    const home = join(cliHome, kind);
     const selected = join(home, ".agents/skills/reverse-engineer-anything");
     const blocker = kind === "ancestor" ? join(home, ".agents") : selected;
     await mkdir(dirname(blocker), { recursive: true });

@@ -17,7 +17,46 @@ it("applies default dependency budgets", () => {
     max_needed: 1024,
     max_versions: 4096,
     max_imports: 65536,
+    max_dynamic_symbols: 262144,
   });
+  expect(
+    inspectElfDependenciesInputSchema.parse({
+      path: "/artifacts/program",
+      max_needed: 1_048_576,
+      max_versions: 1_048_576,
+      max_imports: 4_194_304,
+      max_dynamic_symbols: 4_194_304,
+    }),
+  ).toMatchObject({
+    max_needed: 1_048_576,
+    max_versions: 1_048_576,
+    max_imports: 4_194_304,
+    max_dynamic_symbols: 4_194_304,
+  });
+  expect(
+    inspectElfDependenciesInputSchema.safeParse({
+      path: "/artifacts/program",
+      max_needed: 1_048_577,
+    }).success,
+  ).toBe(false);
+  expect(
+    inspectElfDependenciesInputSchema.safeParse({
+      path: "/artifacts/program",
+      max_versions: 1_048_577,
+    }).success,
+  ).toBe(false);
+  expect(
+    inspectElfDependenciesInputSchema.safeParse({
+      path: "/artifacts/program",
+      max_imports: 4_194_305,
+    }).success,
+  ).toBe(false);
+  expect(
+    inspectElfDependenciesInputSchema.safeParse({
+      path: "/artifacts/program",
+      max_dynamic_symbols: 4_194_305,
+    }).success,
+  ).toBe(false);
 });
 
 it("splits search paths without dropping empty entries and reports tokens as written", () => {

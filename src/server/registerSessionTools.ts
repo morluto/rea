@@ -1,4 +1,7 @@
-import type { CapabilityAvailabilityProbes } from "../application/CapabilityAvailability.js";
+import type {
+  AvailabilityPolicy,
+  CapabilityAvailabilityProbes,
+} from "../application/CapabilityAvailability.js";
 import { runtimeNativeMatchingAllowance } from "../config/runtimeAnalysisSettings.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
@@ -13,10 +16,7 @@ import { registerServiceTools } from "./serviceToolBindings.js";
 import type { SessionLifecycleOptions } from "./sessionLifecycle.js";
 import type { SessionStatusToolOptions } from "./sessionStatusTool.js";
 import { sessionAvailabilityPolicy } from "./sessionAvailabilityPolicy.js";
-import {
-  type AvailabilityPolicy,
-  UNCONFIGURED_JADX_REMEDIATION,
-} from "../application/CapabilityInventory.js";
+import { UNCONFIGURED_JADX_REMEDIATION } from "../application/CapabilityInventory.js";
 import { withAdmittedAnalysis } from "./analysisAdmission.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import type { ArtifactPathInspectionDependencies } from "../application/artifacts/ArtifactPathInspection.js";

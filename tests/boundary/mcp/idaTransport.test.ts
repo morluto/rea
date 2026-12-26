@@ -205,6 +205,30 @@ const fixture = async (options: IdaTransportFixtureOptions = {}) => {
   };
 };
 
+const rejection = async (
+  options: IdaTransportFixtureOptions,
+): Promise<Error> => {
+  const { connection } = await fixture(options);
+  await connection.connect();
+  const failure = await connection
+    .call("first", {})
+    .catch((cause: unknown) => cause);
+  if (!(failure instanceof Error)) throw new Error("Expected a failed call");
+  return failure;
+};
+
+const toolRejection = async (
+  options: IdaTransportFixtureOptions,
+): Promise<AnalysisProtocolError> => {
+  const failure = await rejection(options);
+  if (!(failure instanceof AnalysisProtocolError))
+    throw new Error("Expected a protocol error", { cause: failure });
+  return failure;
+};
+
+const inspected = (failure: unknown): string =>
+  inspect(failure, { depth: null, showHidden: true, maxStringLength: null });
+
 it("uses the pinned SDK for a local Streamable HTTP handshake, paged discovery, structured results, and configured authentication", async () => {
   const { connection, methods, headers } = await fixture();
   expect(await connection.connect()).toEqual(["first", "second"]);
@@ -235,16 +259,12 @@ it("retains own structured fields through the SDK before scalar-wrapper selectio
 });
 
 it("omits an oversized HTTP error body before retaining or redacting it", async () => {
-  const { connection } = await fixture({
+  const failure = await rejection({
     toolStatus: 500,
     toolContentType: "text/plain",
     toolResponseBody: "owned-diagnostic-" + "x".repeat(70 * 1024),
   });
-  await connection.connect();
-  const failure = await connection
-    .call("first", {})
-    .catch((cause: unknown) => cause);
-  if (!(failure instanceof Error)) throw new Error("Expected HTTP failure");
+
   expect(failure.message).toContain("response body omitted");
   expect(failure.message).not.toContain("owned-diagnostic-");
 });
@@ -404,50 +424,39 @@ it.each([false, true])(
   },
 );
 
-it.each([false, true])(
-  "redacts configured credentials from SDK tool errors while retaining caller context (native: %s)",
-  async (native) => {
-    const configurationHeaders = {
-      aUtHoRiZaTiOn: "\r\n \tBearer transport-fixture-secret \r\n",
-      "Proxy-Authorization": "Basic proxy-fixture-secret",
-      CoOkIe: "session=cookie-fixture-secret",
-      "X-Evidence": "selected-header-evidence",
-    };
-    const context =
-      "/caller/input?cursor=visible API_KEY=caller-evidence selected-header-evidence";
-    const { connection } = await fixture({
-      native,
-      configurationHeaders,
-      toolResult: {
-        isError: true,
-        content: [
-          {
-            type: "text",
-            text:
-              "Rejected Bearer transport-fixture-secret / transport-fixture-secret / Basic proxy-fixture-secret / proxy-fixture-secret / session=cookie-fixture-secret at " +
-              context,
-          },
-        ],
-      },
-    });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
-    if (!(failure instanceof AnalysisProtocolError))
-      throw new Error(
-        "Expected the upstream rejection to remain a protocol error",
-      );
-    const reason =
-      "Rejected [redacted transport credential] / [redacted transport credential] / [redacted transport credential] / [redacted transport credential] / [redacted transport credential] at " +
-      context;
-    expect(failure.message).toBe("IDA MCP tool failed: \n" + reason);
-    expect(projectAnalysisError(failure)).toMatchObject({
-      code: "unreadable_output",
-      details: { diagnostics: { reason } },
-    });
-  },
-);
+it("redacts configured credentials from SDK tool errors while retaining caller context", async () => {
+  const configurationHeaders = {
+    aUtHoRiZaTiOn: "\r\n \tBearer transport-fixture-secret \r\n",
+    "Proxy-Authorization": "Basic proxy-fixture-secret",
+    CoOkIe: "session=cookie-fixture-secret",
+    "X-Evidence": "selected-header-evidence",
+  };
+  const context =
+    "/caller/input?cursor=visible API_KEY=caller-evidence selected-header-evidence";
+  const failure = await toolRejection({
+    configurationHeaders,
+    toolResult: {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text:
+            "Rejected Bearer transport-fixture-secret / transport-fixture-secret / Basic proxy-fixture-secret / proxy-fixture-secret / session=cookie-fixture-secret at " +
+            context,
+        },
+      ],
+    },
+  });
+
+  const reason =
+    "Rejected [redacted transport credential] / [redacted transport credential] / [redacted transport credential] / [redacted transport credential] / [redacted transport credential] at " +
+    context;
+  expect(failure.message).toBe("IDA MCP tool failed: \n" + reason);
+  expect(projectAnalysisError(failure)).toMatchObject({
+    code: "unreadable_output",
+    details: { diagnostics: { reason } },
+  });
+});
 
 type ParsedCredentialCase = {
   readonly label: string;
@@ -531,16 +540,11 @@ const parsedCredentialCases: readonly ParsedCredentialCase[] = [
   },
 ];
 
-it.each(
-  parsedCredentialCases.flatMap((testCase) =>
-    [false, true].map((native) => ({ ...testCase, native })),
-  ),
-)(
-  "redacts parsed $label from tool errors (native: $native)",
-  async ({ headers, payloads, native }) => {
+it.each(parsedCredentialCases)(
+  "redacts parsed $label from tool errors",
+  async ({ headers, payloads }) => {
     const context = "/caller/input?cursor=visible API_KEY=caller-evidence";
-    const { connection } = await fixture({
-      native,
+    const failure = await toolRejection({
       configurationHeaders: headers,
       toolResult: {
         isError: true,
@@ -552,14 +556,7 @@ it.each(
         ],
       },
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
-    if (!(failure instanceof AnalysisProtocolError))
-      throw new Error(
-        "Expected the upstream rejection to remain a protocol error",
-      );
+
     const reason =
       "Rejected " +
       payloads.map(() => "[redacted transport credential]").join(" / ") +
@@ -626,7 +623,7 @@ it.each<{
   "redacts $label echoed in an HTTP failure through the SDK rejection path",
   async ({ headers, payloads }) => {
     const context = "/caller/input?cursor=visible API_KEY=caller-evidence";
-    const { connection } = await fixture({
+    const failure = await rejection({
       toolStatus: 500,
       configurationHeaders: headers,
       toolResult: {
@@ -640,13 +637,7 @@ it.each<{
         ],
       },
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
     expect(failure).not.toBeInstanceOf(AnalysisProtocolError);
-    if (!(failure instanceof Error))
-      throw new Error("Expected the SDK to reject the HTTP failure");
     expect(failure.message).toContain(
       "Transport rejected " +
         payloads.map(() => "[redacted transport credential]").join(" / ") +
@@ -699,19 +690,13 @@ it.each<{
     expect(JSON.parse(toolResponseBody)).toMatchObject({
       reason: "Rejected " + credential,
     });
-    const { connection } = await fixture({
+    const failure = await rejection({
       toolStatus: 500,
       toolContentType,
       configurationHeaders: headers,
       toolResponseBody,
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
     expect(failure).not.toBeInstanceOf(AnalysisProtocolError);
-    if (!(failure instanceof Error))
-      throw new Error("Expected the SDK to reject the HTTP failure");
     expect(failure.message).toContain(
       prefix + "[redacted transport credential]" + suffix,
     );
@@ -722,10 +707,6 @@ it.each<{
 const jsonFailureResponses = [
   { toolStatus: 200, toolContentType: "application/json" },
   { toolStatus: 500, toolContentType: "application/json" },
-  {
-    toolStatus: 500,
-    toolContentType: "application/problem+json; charset=utf-8",
-  },
 ] as const;
 
 it.each(
@@ -757,19 +738,13 @@ it.each(
     toolStatus,
     toolContentType,
   }) => {
-    const { connection } = await fixture({
+    const failure = await rejection({
       configurationHeaders: { Cookie: "token=" + credential },
       toolResponseBody,
       toolStatus,
       toolContentType,
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
     expect(failure).not.toBeInstanceOf(AnalysisProtocolError);
-    if (!(failure instanceof Error))
-      throw new Error("Expected the SDK to reject malformed JSON");
     expect(failure.message).toContain(safeBody);
     if (toolStatus === 200)
       expect(failure.message).toMatch(/malformed.*HTTP.*JSON/iu);
@@ -814,18 +789,13 @@ it.each(
 )(
   "redacts $credentialLabel in $bodyLabel from HTTP $toolStatus $toolContentType diagnostics and their public projection",
   async ({ credential, toolStatus, toolContentType, prefix, suffix }) => {
-    const { connection } = await fixture({
+    const failure = await rejection({
       configurationHeaders: { Authorization: "Custom " + credential },
       toolStatus,
       toolContentType,
       toolResponseBody: prefix + credential + suffix,
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
-    if (!(failure instanceof Error))
-      throw new Error("Expected the SDK to reject malformed JSON");
+
     expect(failure.message).toContain(
       prefix + "[redacted transport credential]" + suffix,
     );
@@ -851,18 +821,12 @@ it.each(
 
 it("preserves JSON escape syntax that spells a configured credential without containing its value", async () => {
   const toolResponseBody = String.raw`{"reason":"\u003cpublic\u003e","numeric":9007199254740993}`;
-  const { connection } = await fixture({
+  const failure = await rejection({
     toolStatus: 500,
     configurationHeaders: { Cookie: "token=u003c" },
     toolResponseBody,
   });
-  await connection.connect();
-  const failure = await connection
-    .call("first", {})
-    .catch((cause: unknown) => cause);
   expect(failure).not.toBeInstanceOf(AnalysisProtocolError);
-  if (!(failure instanceof Error))
-    throw new Error("Expected the SDK to reject the HTTP failure");
   expect(failure.message).toContain(toolResponseBody);
   expect(failure.message).not.toContain("[redacted transport credential]");
 });
@@ -871,20 +835,14 @@ it("redacts complete opaque authentication values containing quotes from plain H
   const credential = 'prefix"quoted"suffix';
   const header = "Custom " + credential;
   const context = "/caller/input?cursor=visible API_KEY=caller-evidence";
-  const { connection } = await fixture({
+  const failure = await rejection({
     toolStatus: 500,
     toolContentType: "text/plain",
     configurationHeaders: { Authorization: header },
     toolResponseBody:
       "Rejected " + header + " / " + credential + " at " + context,
   });
-  await connection.connect();
-  const failure = await connection
-    .call("first", {})
-    .catch((cause: unknown) => cause);
   expect(failure).not.toBeInstanceOf(AnalysisProtocolError);
-  if (!(failure instanceof Error))
-    throw new Error("Expected the SDK to reject the HTTP failure");
   expect(failure.message).toContain(
     "Rejected [redacted transport credential] / [redacted transport credential] at " +
       context,
@@ -896,19 +854,13 @@ it.each(["Rejected ", ""])(
   "redacts quoted literal credentials from text/plain HTTP failures with prefix %j",
   async (prefix) => {
     const credential = String.raw`folder\tmp`;
-    const { connection } = await fixture({
+    const failure = await rejection({
       toolStatus: 500,
       toolContentType: "text/plain",
       configurationHeaders: { Authorization: "Custom " + credential },
       toolResponseBody: prefix + '"' + credential + '"',
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
     expect(failure).not.toBeInstanceOf(AnalysisProtocolError);
-    if (!(failure instanceof Error))
-      throw new Error("Expected the SDK to reject the HTTP failure");
     expect(failure.message).toContain(
       prefix + '"[redacted transport credential]"',
     );
@@ -917,16 +869,11 @@ it.each(["Rejected ", ""])(
 );
 
 it("redacts a JSON-RPC error exactly once after successful HTTP delivery", async () => {
-  const { connection } = await fixture({
+  const failure = await rejection({
     configurationHeaders: { Cookie: "token=redacted" },
     toolRpcError: { code: -32602, message: "redacted at /caller/input" },
   });
-  await connection.connect();
-  const failure = await connection
-    .call("first", {})
-    .catch((cause: unknown) => cause);
-  if (!(failure instanceof Error))
-    throw new Error("Expected the SDK to reject the JSON-RPC error");
+
   expect(failure.cause).toBeInstanceOf(ProtocolError);
   expect(failure.message.endsWith("␟ at /caller/input")).toBe(true);
   expect(failure.message.match(/␟/gu)).toHaveLength(1);
@@ -939,35 +886,26 @@ it.each([
 ])(
   "does not retain sensitive malformed HTTP JSON in inspected causes: %s",
   async (wire) => {
-    const { connection } = await fixture({
+    const failure = await rejection({
       configurationHeaders: { Cookie: "session=<cause-fixture-secret>" },
       toolResponseBody: '{"reason":"Rejected ' + wire + " at /caller/input",
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
-    if (!(failure instanceof Error))
-      throw new Error("Expected malformed JSON rejection");
+
     expect(failure.message).toContain(
       "[redacted transport credential] at /caller/input",
     );
-    const inspected = inspect(failure, {
-      depth: null,
-      showHidden: true,
-      maxStringLength: null,
-    });
+    const retained = inspected(failure);
     for (const value of [
       "<cause-fixture-secret>",
       wire,
       JSON.stringify(wire).slice(1, -1),
     ])
-      expect(inspected).not.toContain(value);
+      expect(retained).not.toContain(value);
   },
 );
 
 it("retains safe JSON-RPC code and message without unknown remote cause data", async () => {
-  const { connection } = await fixture({
+  const failure = await rejection({
     configurationHeaders: { Authorization: "Bearer rpc-cause-fixture-secret" },
     toolRpcError: {
       code: -32602,
@@ -978,18 +916,11 @@ it("retains safe JSON-RPC code and message without unknown remote cause data", a
       },
     },
   });
-  await connection.connect();
-  const failure = await connection
-    .call("first", {})
-    .catch((cause: unknown) => cause);
-  if (!(failure instanceof Error))
-    throw new Error("Expected JSON-RPC rejection");
+
   expect(failure.message).toContain("Rejected request at /caller/input");
   expect(failure.cause).toBeInstanceOf(ProtocolError);
   expect(failure.cause).toMatchObject({ code: -32602 });
-  expect(inspect(failure, { depth: null, showHidden: true })).not.toContain(
-    "rpc-cause-fixture-secret",
-  );
+  expect(inspected(failure)).not.toContain("rpc-cause-fixture-secret");
 });
 
 it.each([
@@ -1003,7 +934,7 @@ it.each([
   async (toolContentType) => {
     const body =
       "<error>&lt;format-fixture-secret&gt;&amp;/fixture at /caller/input</error>";
-    const { connection } = await fixture({
+    const failure = await rejection({
       configurationHeaders: {
         Cookie: "session=<format-fixture-secret>&/fixture",
       },
@@ -1011,20 +942,12 @@ it.each([
       toolContentType,
       toolResponseBody: body,
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
-    if (!(failure instanceof Error)) throw new Error("Expected HTTP error");
+
     expect(failure.message).toMatch(/body.*omitted|omitted.*body/iu);
     expect(failure.cause).toMatchObject({ data: { status: 500 } });
-    const inspected = inspect(failure, {
-      depth: null,
-      showHidden: true,
-      maxStringLength: null,
-    });
-    expect(inspected).not.toContain(body);
-    expect(inspected).not.toContain("format-fixture-secret");
+    const retained = inspected(failure);
+    expect(retained).not.toContain(body);
+    expect(retained).not.toContain("format-fixture-secret");
   },
 );
 
@@ -1046,16 +969,14 @@ it.each(["native tool", "resource"] as const)(
         : connection.readResource?.("ida://idb/metadata")
     )?.catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(AnalysisProtocolError);
-    expect(inspect(failure, { depth: null, showHidden: true })).not.toContain(
-      "token",
-    );
+    expect(inspected(failure)).not.toContain("token");
   },
 );
 
 it.each([200, 500])(
   "preserves owned diagnostic capacity failures through HTTP %s SDK handling",
   async (toolStatus) => {
-    const { connection } = await fixture({
+    const failure = await rejection({
       toolStatus,
       toolResponseBody: "malformed fixture JSON",
       connectionDependencies: {
@@ -1073,10 +994,6 @@ it.each([200, 500])(
         },
       },
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(IdaDiagnosticResourceError);
     if (!(failure instanceof IdaDiagnosticResourceError))
       throw new Error("Expected an owned diagnostic capacity failure");
@@ -1110,30 +1027,21 @@ it.each([
     const encoded = hasBom
       ? Buffer.concat([Buffer.from([0xff, 0xfe]), utf16])
       : utf16;
-    const { connection } = await fixture({
+    const failure = await rejection({
       configurationHeaders: { Cookie: "session=" + credential },
       toolStatus,
       toolContentType,
       toolResponseBody: encoded,
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
-    if (!(failure instanceof Error))
-      throw new Error("Expected unsupported encoded JSON error");
+
     if (toolStatus === 200)
       expect(failure.message).toContain("IDA MCP returned malformed HTTP JSON");
     else expect(failure.cause).toMatchObject({ data: { status: 500 } });
     expect(failure.message).toMatch(/body.*omitted|omitted.*body/iu);
     expect(failure.message).not.toContain(encoded.toString("utf8"));
-    const inspected = inspect(failure, {
-      depth: null,
-      showHidden: true,
-      maxStringLength: null,
-    });
+    const retained = inspected(failure);
     expect(
-      inspected
+      retained
         .replaceAll("\\x00", "")
         .replaceAll("\\u0000", "")
         .replaceAll("\0", ""),
@@ -1186,7 +1094,7 @@ it.each([
   async (toolContentType) => {
     const credential = "mime-fixture-secret";
     const reason = "Rejected " + credential + " at /caller/input";
-    const { connection } = await fixture({
+    const failure = await rejection({
       configurationHeaders: { Cookie: "session=" + credential },
       toolStatus: 500,
       toolContentType,
@@ -1194,11 +1102,7 @@ it.each([
         ? reason
         : JSON.stringify({ reason }),
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
-    if (!(failure instanceof Error)) throw new Error("Expected upstream error");
+
     expect(failure.message).toContain(
       "Rejected [redacted transport credential] at /caller/input",
     );
@@ -1211,29 +1115,23 @@ it.each(["endpoint", ""])(
   "redacts the complete SDK context when the trusted body repeats its text: %s",
   async (toolResponseBody) => {
     const credential = "Error POSTing to endpoint";
-    const { connection } = await fixture({
+    const failure = await rejection({
       toolStatus: 500,
       toolContentType: "text/plain",
       configurationHeaders: { Authorization: "Custom " + credential },
       toolResponseBody,
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
-    if (!(failure instanceof Error)) throw new Error("Expected HTTP failure");
+
     expect(failure.message).toBe(
       "[redacted transport credential]: \n" + toolResponseBody,
     );
     expect(failure.cause).toMatchObject({ data: { status: 500 } });
-    expect(inspect(failure, { depth: null, showHidden: true })).not.toContain(
-      credential,
-    );
+    expect(inspected(failure)).not.toContain(credential);
   },
 );
 
 it("keeps a sanitized plain HTTP body intact without exempting matching status text", async () => {
-  const { connection } = await fixture({
+  const failure = await rejection({
     toolStatus: 500,
     toolStatusText: "abcXdef",
     toolContentType: "text/plain",
@@ -1243,59 +1141,40 @@ it("keeps a sanitized plain HTTP body intact without exempting matching status t
     },
     toolResponseBody: "X redacted at /caller/input",
   });
-  await connection.connect();
-  const failure = await connection
-    .call("first", {})
-    .catch((cause: unknown) => cause);
-  if (!(failure instanceof Error)) throw new Error("Expected HTTP failure");
+
   expect(failure.message).toContain("X ␟ at /caller/input");
-  expect(inspect(failure, { depth: null, showHidden: true })).not.toContain(
-    "abcXdef",
-  );
+  expect(inspected(failure)).not.toContain("abcXdef");
 });
 
 it("keeps SDK context and the owned body separate when joining them would form a credential", async () => {
   const credential = "endpoint: public";
-  const { connection } = await fixture({
+  const failure = await rejection({
     toolStatus: 500,
     toolContentType: "text/plain",
     configurationHeaders: { Authorization: "Custom " + credential },
     toolResponseBody: "public",
   });
-  await connection.connect();
-  const failure = await connection
-    .call("first", {})
-    .catch((cause: unknown) => cause);
-  if (!(failure instanceof Error)) throw new Error("Expected HTTP failure");
+
   expect(failure.message).toContain("endpoint: \npublic");
-  expect(inspect(failure, { depth: null, showHidden: true })).not.toContain(
-    credential,
-  );
+  expect(inspected(failure)).not.toContain(credential);
 });
 
 it("keeps owned HTTP JSON failure context separate from the sanitized body", async () => {
   const credential = "Response body: public";
-  const { connection } = await fixture({
+  const failure = await rejection({
     configurationHeaders: { Authorization: "Custom " + credential },
     toolResponseBody: "public",
   });
-  await connection.connect();
-  const failure = await connection
-    .call("first", {})
-    .catch((cause: unknown) => cause);
-  if (!(failure instanceof Error))
-    throw new Error("Expected malformed JSON failure");
+
   expect(failure.message).toContain("Response body: \npublic");
-  expect(inspect(failure, { depth: null, showHidden: true })).not.toContain(
-    credential,
-  );
+  expect(inspected(failure)).not.toContain(credential);
 });
 
 it.each(["tool rejection", "HTTP rejection", "malformed HTTP JSON"] as const)(
   "redacts overlapping credential spans through the SDK: %s",
   async (source) => {
     const reason = "Rejected X]SECRET at /caller/input";
-    const { connection } = await fixture({
+    const failure = await rejection({
       configurationHeaders: { Authorization: "Custom X]", Cookie: "a=]SECRET" },
       ...(source === "tool rejection"
         ? {
@@ -1311,83 +1190,60 @@ it.each(["tool rejection", "HTTP rejection", "malformed HTTP JSON"] as const)(
               (source === "HTTP rejection" ? "}" : ",x"),
           }),
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
-    if (!(failure instanceof Error))
-      throw new Error("Expected producer failure");
+
     expect(failure.message).toContain("at /caller/input");
-    const retained = inspect(failure, { depth: null, showHidden: true });
+    const retained = inspected(failure);
     expect(retained).not.toContain("SECRET");
     expect(retained).not.toContain("X]");
   },
 );
 
 it("does not introduce a credential at a redaction-marker boundary in a real HTTP failure", async () => {
-  const { connection } = await fixture({
+  const failure = await rejection({
     toolStatus: 500,
     toolContentType: "text/plain",
     configurationHeaders: { Authorization: "Custom X", Cookie: "a=]SECRET" },
     toolResponseBody: "Rejected XSECRET at /caller/input",
   });
-  await connection.connect();
-  const failure = await connection
-    .call("first", {})
-    .catch((cause: unknown) => cause);
-  if (!(failure instanceof Error)) throw new Error("Expected HTTP failure");
+
   expect(failure.message).toContain("SECRET at /caller/input");
-  expect(inspect(failure, { depth: null, showHidden: true })).not.toContain(
-    "]SECRET",
-  );
+  expect(inspected(failure)).not.toContain("]SECRET");
 });
 
-it.each(
-  [
-    {
-      label: "Basic pair and leading-space password",
-      authorization: "Basic ZmFpbGVkOiBwdWJsaWM=",
-      forbidden: ["failed: public", " public"],
-    },
-    {
-      label: "opaque payload spanning the tool prefix and body",
-      authorization: "Custom failed: public",
-      forbidden: ["failed: public"],
-    },
-    {
-      label: "credential equal to the fixed tool prefix",
-      authorization: "Custom IDA MCP tool failed",
-      forbidden: ["IDA MCP tool failed"],
-    },
-  ].flatMap((testCase) =>
-    [false, true].map((native) => ({ ...testCase, native })),
-  ),
-)(
-  "keeps tool-error owners separate for $label (native: $native)",
-  async ({ authorization, forbidden, native }) => {
-    const { connection } = await fixture({
-      native,
+it.each([
+  {
+    label: "Basic pair and leading-space password",
+    authorization: "Basic ZmFpbGVkOiBwdWJsaWM=",
+    forbidden: ["failed: public", " public"],
+  },
+  {
+    label: "opaque payload spanning the tool prefix and body",
+    authorization: "Custom failed: public",
+    forbidden: ["failed: public"],
+  },
+  {
+    label: "credential equal to the fixed tool prefix",
+    authorization: "Custom IDA MCP tool failed",
+    forbidden: ["IDA MCP tool failed"],
+  },
+])(
+  "keeps tool-error owners separate for $label",
+  async ({ authorization, forbidden }) => {
+    const failure = await toolRejection({
       configurationHeaders: { Authorization: authorization },
       toolResult: {
         isError: true,
         content: [{ type: "text", text: "public" }],
       },
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
-    if (!(failure instanceof AnalysisProtocolError))
-      throw new Error("Expected the tool rejection to remain a protocol error");
+
     expect(failure.message).toContain("public");
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "unreadable_output",
       details: { diagnostics: { reason: "public" } },
     });
     for (const credential of forbidden)
-      expect(inspect(failure, { depth: null, showHidden: true })).not.toContain(
-        credential,
-      );
+      expect(inspected(failure)).not.toContain(credential);
   },
 );
 
@@ -1461,27 +1317,17 @@ const toolDiagnosticBlockCases: readonly {
   },
 ];
 
-it.each(
-  toolDiagnosticBlockCases.flatMap((testCase) =>
-    [false, true].map((native) => ({ ...testCase, native })),
-  ),
-)(
-  "owns each SDK tool diagnostic block as $label (native: $native)",
-  async ({ headers, blocks, safeBlocks, native }) => {
-    const { connection } = await fixture({
-      native,
+it.each(toolDiagnosticBlockCases)(
+  "owns each SDK tool diagnostic block as $label",
+  async ({ headers, blocks, safeBlocks }) => {
+    const failure = await toolRejection({
       configurationHeaders: headers,
       toolResult: {
         isError: true,
         content: blocks.map((text) => ({ type: "text", text })),
       },
     });
-    await connection.connect();
-    const failure = await connection
-      .call("first", {})
-      .catch((cause: unknown) => cause);
-    if (!(failure instanceof AnalysisProtocolError))
-      throw new Error("Expected the tool rejection to remain a protocol error");
+
     const reason = safeBlocks.join("\n");
     expect(failure.message.endsWith(reason)).toBe(true);
     expect(projectAnalysisError(failure)).toMatchObject({

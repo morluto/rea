@@ -1,4 +1,4 @@
-import type { PositionedReader } from "../artifacts/ArtifactFileRange.js";
+import type { PositionedReader } from "../filesystem/readFileHandleRange.js";
 import {
   GzipTarStream,
   PlainTarStream,

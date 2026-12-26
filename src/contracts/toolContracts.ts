@@ -6,7 +6,11 @@ import { SIGNAL_TOOL_CONTRACTS } from "./signals/signalToolContracts.js";
 import { WASM_TOOL_CONTRACTS } from "./wasm/wasmToolContracts.js";
 import { APK_SIGNATURE_TOOL_CONTRACTS } from "./apkSignature/apkSignatureToolContracts.js";
 import { EVM_TOOL_CONTRACTS } from "./evm/evmToolContracts.js";
-import { SOLIDITY_METADATA_TOOL_CONTRACTS } from "./evm/solidityMetadataToolContracts.js";
+import { SOLIDITY_ABI_PAYLOAD_TOOL_CONTRACTS } from "./evm/solidityAbiPayloadToolContracts.js";
+import {
+  SOLIDITY_METADATA_TOOL_CONTRACTS,
+  SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS,
+} from "./evm/solidityMetadataToolContracts.js";
 import { DESKTOP_APPLICATION_TOOL_CONTRACTS } from "./desktopApplicationToolContracts.js";
 import { DESKTOP_BUILD_TOOL_CONTRACTS } from "./desktopBuildToolContracts.js";
 import { GO_TOOL_CONTRACTS } from "./go/goToolContracts.js";
@@ -27,6 +31,7 @@ import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "./oci/ociImageLayoutToolContrac
 import { YARA_TOOL_CONTRACTS } from "./yara/yaraToolContracts.js";
 import { ERLANG_BEAM_TOOL_CONTRACTS } from "./erlang/beamToolContracts.js";
 import { V8_CODE_CACHE_TOOL_CONTRACTS } from "./v8/v8CodeCacheToolContracts.js";
+import { JVM_DEBUG_METADATA_TOOL_CONTRACTS } from "./java/jvmDebugMetadataToolContracts.js";
 import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "./java/mavenGradleMetadataToolContracts.js";
 import { SQLITE_TOOL_CONTRACTS } from "./sqlite/sqliteToolContracts.js";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "./analysisViewToolContracts.js";
@@ -76,6 +81,8 @@ const CATALOG_CONTRACT_GROUPS = {
   DESKTOP_APPLICATION_TOOL_CONTRACTS,
   EVM_TOOL_CONTRACTS,
   SOLIDITY_METADATA_TOOL_CONTRACTS,
+  SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS,
+  SOLIDITY_ABI_PAYLOAD_TOOL_CONTRACTS,
   GO_TOOL_CONTRACTS,
   IL2CPP_TOOL_CONTRACTS,
   MODEL_TOOL_CONTRACTS,
@@ -94,6 +101,7 @@ const CATALOG_CONTRACT_GROUPS = {
   ERLANG_BEAM_TOOL_CONTRACTS,
   V8_CODE_CACHE_TOOL_CONTRACTS,
   MAVEN_GRADLE_METADATA_TOOL_CONTRACTS,
+  JVM_DEBUG_METADATA_TOOL_CONTRACTS,
   WASM_TOOL_CONTRACTS,
   APK_SIGNATURE_TOOL_CONTRACTS,
   SQLITE_TOOL_CONTRACTS,

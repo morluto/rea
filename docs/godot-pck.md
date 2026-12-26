@@ -63,6 +63,11 @@ and `rea inspect-artifact game.pck --detail complete --json` reports
 11 unaccounted bytes starting at 149. The limitation gives the size
 and start of the gap, even when its first ten bytes are zero.
 
+Godot writes zeros to the 16 reserved words at the end of the pack header.
+When a readable pack stores anything else there, coverage is `unknown` and a
+limitation gives the nonzero byte count and the first offset. Members stay
+listed and extractable.
+
 Artifact comparison pairs members by `logical_path`, the stored path without
 `res://` and any redundant leading `/` or `./` segments after it, and compares
 their bytes and occurrence facts. It does not compare

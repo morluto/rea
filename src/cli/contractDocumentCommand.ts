@@ -4,7 +4,7 @@ import type { Logger } from "pino";
 import {
   cliOutcomeFromResult,
   logCliOutcome,
-  projectedCliOutcome,
+  type CliOutcome,
 } from "../cliLogging.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
@@ -68,7 +68,6 @@ const refusedDocumentFieldError = (
 
 export const registerContractDocumentCommand = <
   Contract extends DocumentContract,
-  Value,
   CliOptions extends CliOptionShape = Record<never, z.ZodType>,
 >(
   cli: CliInstance,
@@ -81,7 +80,7 @@ export const registerContractDocumentCommand = <
       CliOptionValues<CliOptions>,
       z.output<Contract["inputSchema"]>
     >,
-  ) => Promise<Value>,
+  ) => Promise<CliOutcome>,
 ): void => {
   const description = describeContractDocumentCommand(contract, projection);
   const options = Object.fromEntries(
@@ -162,10 +161,11 @@ export const registerContractDocumentCommand = <
                         contract.name,
                         parsed.error.issues,
                         decoded.value,
+                        { schema: contract.inputSchema },
                       ),
                     );
               })());
-            const result = await run(document, {
+            return run(document, {
               signal,
               operation: contract.name,
               spelled: decoded.value,
@@ -182,7 +182,6 @@ export const registerContractDocumentCommand = <
                 values,
               ) as CliOptionValues<CliOptions>,
             });
-            return projectedCliOutcome(result);
           }),
         ),
     } as never,

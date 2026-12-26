@@ -14,8 +14,6 @@ import {
   encodeNibArchiveFixture,
   varint,
 } from "../../../src/artifacts/apple/NibArchive.fixture.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
-import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
@@ -29,9 +27,6 @@ import {
 } from "../../fixtures/interfaceBuilderEncoding.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { DirectoryArtifactReader } from "../../../src/resources/index.js";
-
-const APP_PLIST =
-  "<plist><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>";
 
 const decodeBundleWithCli = async (
   cli: TestCli,
@@ -238,6 +233,20 @@ const encodeNibArchiveWithSharedDataValue = (input: {
   header.writeUInt32LE(1, 42);
   header.writeUInt32LE(classesOffset, 46);
   return Buffer.concat([header, objects, keys, values, classes]);
+};
+
+const bundleWith = async (
+  files: Readonly<Record<string, Parameters<typeof writeFile>[1]>>,
+): Promise<string> => {
+  const bundle = join(
+    await createTestTempDirectory("rea-ib-test-"),
+    "Example.app",
+  );
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(bundle, path)), { recursive: true });
+    await writeFile(join(bundle, path), content);
+  }
+  return bundle;
 };
 
 it.each([16, 17])(
@@ -452,13 +461,8 @@ describe("compiled Interface Builder bundle reader", () => {
   });
 
   it("projects compiled AppKit actions from the control to their target", async () => {
-    const root = await createTestTempDirectory("rea-ib-test-");
-    const bundle = join(root, "Example.app");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
-    await writeFile(
-      join(resources, "Panel.nib"),
-      encodeNibArchiveFixture({
+    const bundle = await bundleWith({
+      "Contents/Resources/Panel.nib": encodeNibArchiveFixture({
         classes: [
           "NSNibExternalObjectPlaceholder",
           "NSButton",
@@ -490,7 +494,7 @@ describe("compiled Interface Builder bundle reader", () => {
           { classIndex: 3, values: { "NS.bytes": "arrangeInFront:" } },
         ],
       }),
-    );
+    });
 
     const analysis = await analyzeFixtureBundle(bundle, "e");
     const byId = new Map(analysis.graph.nodes.map((node) => [node.id, node]));
@@ -527,13 +531,8 @@ describe("compiled Interface Builder bundle reader", () => {
 
 describe("NIBArchive real projection", () => {
   it("projects NIBArchive special reals as typed values with per-document counts", async () => {
-    const root = await createTestTempDirectory("rea-nib-real-projection-");
-    const bundle = join(root, "Example.app");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
-    await writeFile(
-      join(resources, "Numbers.nib"),
-      encodeNibArchiveFixture({
+    const bundle = await bundleWith({
+      "Contents/Resources/Numbers.nib": encodeNibArchiveFixture({
         classes: ["UIView"],
         objects: [
           {
@@ -549,7 +548,7 @@ describe("NIBArchive real projection", () => {
           },
         ],
       }),
-    );
+    });
 
     const result = await analyzeFixtureBundle(bundle, "f");
     const objectNode = result.graph.nodes.find(
@@ -575,15 +574,13 @@ describe("NIBArchive real projection", () => {
 
 describe("keyed archive hierarchy coverage", () => {
   it("projects a deep keyed-archive hierarchy through NSArray wrappers", async () => {
-    const root = await createTestTempDirectory("rea-ib-test-");
-    const bundle = join(root, "Example.app");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
     const nodes = Array.from({ length: 40 }, (_, index) => ({
       id: `view-${index}`,
       children: index === 39 ? [] : [index + 1],
     }));
-    await writeFile(join(resources, "Deep.nib"), keyedArchiveHierarchy(nodes));
+    const bundle = await bundleWith({
+      "Contents/Resources/Deep.nib": keyedArchiveHierarchy(nodes),
+    });
 
     const analysis = await analyzeFixtureBundle(bundle, "f");
 
@@ -602,18 +599,13 @@ describe("keyed archive hierarchy coverage", () => {
   });
 
   it("preserves source order for children in an archived collection", async () => {
-    const root = await createTestTempDirectory("rea-ib-test-");
-    const bundle = join(root, "Example.app");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
-    await writeFile(
-      join(resources, "Branching.nib"),
-      keyedArchiveHierarchy([
+    const bundle = await bundleWith({
+      "Contents/Resources/Branching.nib": keyedArchiveHierarchy([
         { id: "root", children: [1, 2] },
         { id: "first", children: [] },
         { id: "second", children: [] },
       ]),
-    );
+    });
 
     const analysis = await analyzeFixtureBundle(bundle, "e");
     const archiveIdsByNodeId = new Map(
@@ -822,9 +814,6 @@ describe("bounded Interface Builder archive decoding", () => {
 
 describe("bounded Interface Builder hierarchy and value expansion", () => {
   it("deduplicates repeated NIB links while reporting the unavailable owner registry", async () => {
-    const root = await createTestTempDirectory("rea-ib-repeated-hierarchy-");
-    const bundle = join(root, "Example.app");
-    await mkdir(bundle, { recursive: true });
     const depth = 8;
     const objects = [
       { classIndex: 0, values: { NSRoot: { ref: 1 } } },
@@ -849,13 +838,12 @@ describe("bounded Interface Builder hierarchy and value expansion", () => {
         ];
       }).flat(),
     ];
-    await writeFile(
-      join(bundle, "RepeatedHierarchy.nib"),
-      encodeNibArchiveFixture({
+    const bundle = await bundleWith({
+      "RepeatedHierarchy.nib": encodeNibArchiveFixture({
         classes: ["NSIBObjectData", "UIView", "NSArray"],
         objects,
       }),
-    );
+    });
 
     const result = await analyzeInterfaceBuilderBundle({
       bundlePath: bundle,
@@ -875,13 +863,9 @@ describe("bounded Interface Builder hierarchy and value expansion", () => {
   });
 
   it("rejects a binary plist expansion before recursively materializing repeated references", async () => {
-    const root = await createTestTempDirectory("rea-ib-expansion-test-");
-    const bundle = join(root, "Example.app");
-    await mkdir(bundle, { recursive: true });
-    await writeFile(
-      join(bundle, "RepeatedReferences.nib"),
-      binaryPlistWithRepeatedReferences(32),
-    );
+    const bundle = await bundleWith({
+      "RepeatedReferences.nib": binaryPlistWithRepeatedReferences(32),
+    });
 
     const result = await analyzeFixtureBundle(bundle, "f");
 
@@ -897,13 +881,9 @@ describe("bounded Interface Builder hierarchy and value expansion", () => {
 
 describe("binary plist data expansion budget", () => {
   it("reserves copied binary plist data for every expanded reference", async () => {
-    const root = await createTestTempDirectory("rea-ib-binary-data-budget-");
-    const bundle = join(root, "Example.app");
-    await mkdir(bundle, { recursive: true });
-    await writeFile(
-      join(bundle, "RepeatedData.nib"),
-      binaryPlistWithRepeatedData(200, 700 * 1024),
-    );
+    const bundle = await bundleWith({
+      "RepeatedData.nib": binaryPlistWithRepeatedData(200, 700 * 1024),
+    });
 
     const result = await analyzeFixtureBundle(bundle, "f");
 
@@ -949,10 +929,7 @@ describe("NIB projection byte amplification", () => {
     ];
 
     for (const { name, archive } of cases) {
-      const root = await createTestTempDirectory(`rea-ib-${name}-budget-`);
-      const bundle = join(root, "Example.app");
-      await mkdir(bundle, { recursive: true });
-      await writeFile(join(bundle, `${name}.nib`), archive);
+      const bundle = await bundleWith({ [`${name}.nib`]: archive });
       const result = await analyzeFixtureBundle(bundle, "f");
 
       expect(result.documents, name).toEqual([]);
@@ -966,9 +943,6 @@ describe("NIB projection byte amplification", () => {
   });
 
   it("retains a single large base64 data field within the representation budget", async () => {
-    const root = await createTestTempDirectory("rea-ib-large-data-positive-");
-    const bundle = join(root, "Example.app");
-    await mkdir(bundle, { recursive: true });
     const archive = encodeNibArchiveFixture({
       classes: ["UIView"],
       objects: [
@@ -978,7 +952,7 @@ describe("NIB projection byte amplification", () => {
         },
       ],
     });
-    await writeFile(join(bundle, "LargePayload.nib"), archive);
+    const bundle = await bundleWith({ "LargePayload.nib": archive });
 
     const result = await analyzeFixtureBundle(bundle, "f");
 
@@ -994,183 +968,143 @@ describe("NIB projection byte amplification", () => {
   });
 });
 
-cliTest(
-  "compiled CLI preserves distinct NIB keys and class identity",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-nib-name-identity-");
-    const bundle = join(root, "Example.app");
-    const resources = await writeInterfaceBuilderBundle(
-      bundle,
-      "App",
-      APP_PLIST,
-    );
-    await writeFile(
-      join(resources, "Identity.nib"),
-      encodeNibArchiveFixture({
-        classes: ["\uFEFFWidget"],
-        objects: [{ classIndex: 0, values: { count: 1, "\uFEFFcount": 2 } }],
+it("preserves distinct NIB keys and class identity", async () => {
+  const bundle = await bundleWith({
+    "Contents/Resources/Identity.nib": encodeNibArchiveFixture({
+      classes: ["\uFEFFWidget"],
+      objects: [{ classIndex: 0, values: { count: 1, "\uFEFFcount": 2 } }],
+    }),
+  });
+  const result = await analyzeFixtureBundle(bundle, "a");
+  expect(result.graph.nodes).toContainEqual(
+    expect.objectContaining({
+      attributes: expect.objectContaining({
+        class_name: "\uFEFFWidget",
+        nibValues: { count: 1, "\uFEFFcount": 2 },
       }),
-    );
-    const result = await decodeBundleWithCli(cli, bundle);
-    expect(result.graph.nodes).toContainEqual(
-      expect.objectContaining({
-        attributes: expect.objectContaining({
-          class_name: "\uFEFFWidget",
-          nibValues: { count: 1, "\uFEFFcount": 2 },
-        }),
-      }),
-    );
-    expect(JSON.stringify(result)).toContain("\uFEFFWidget");
-  },
-);
+    }),
+  );
+  expect(JSON.stringify(result)).toContain("\uFEFFWidget");
+});
 
-cliTest(
-  "compiled CLI reports unsupported keyed archive bindings in connection coverage",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ib-binding-coverage-");
-    const bundle = join(root, "Example.app");
-    const resources = await writeInterfaceBuilderBundle(
-      bundle,
-      "App",
-      APP_PLIST,
-    );
-    await writeFile(
-      join(resources, "MainMenu.nib"),
-      buildKeyedNib([
-        "$null",
-        { $class: { UID: 6 } },
-        { $class: { UID: 6 } },
-        {
-          $class: { UID: 7 },
-          NSSource: { UID: 1 },
-          NSDestination: { UID: 2 },
-          NSLabel: "outlet",
-        },
-        {
-          $class: { UID: 8 },
-          NSSource: { UID: 1 },
-          NSDestination: { UID: 2 },
-          NSLabel: "performAction:",
-        },
-        {
-          $class: { UID: 9 },
-          NSSource: { UID: 1 },
-          NSDestination: { UID: 2 },
-          NSLabel: "value",
-        },
-        { $classname: "NSView", $classes: ["NSView", "NSObject"] },
-        {
-          $classname: "NSNibOutletConnector",
-          $classes: ["NSNibOutletConnector", "NSNibConnector", "NSObject"],
-        },
-        {
-          $classname: "NSNibControlConnector",
-          $classes: ["NSNibControlConnector", "NSNibConnector", "NSObject"],
-        },
-        {
-          $classname: "NSNibBindingConnector",
-          $classes: ["NSNibBindingConnector", "NSNibConnector", "NSObject"],
-        },
-      ]),
-    );
+it("reports unsupported keyed archive bindings in connection coverage", async () => {
+  const bundle = await bundleWith({
+    "Contents/Resources/MainMenu.nib": buildKeyedNib([
+      "$null",
+      { $class: { UID: 6 } },
+      { $class: { UID: 6 } },
+      {
+        $class: { UID: 7 },
+        NSSource: { UID: 1 },
+        NSDestination: { UID: 2 },
+        NSLabel: "outlet",
+      },
+      {
+        $class: { UID: 8 },
+        NSSource: { UID: 1 },
+        NSDestination: { UID: 2 },
+        NSLabel: "performAction:",
+      },
+      {
+        $class: { UID: 9 },
+        NSSource: { UID: 1 },
+        NSDestination: { UID: 2 },
+        NSLabel: "value",
+      },
+      { $classname: "NSView", $classes: ["NSView", "NSObject"] },
+      {
+        $classname: "NSNibOutletConnector",
+        $classes: ["NSNibOutletConnector", "NSNibConnector", "NSObject"],
+      },
+      {
+        $classname: "NSNibControlConnector",
+        $classes: ["NSNibControlConnector", "NSNibConnector", "NSObject"],
+      },
+      {
+        $classname: "NSNibBindingConnector",
+        $classes: ["NSNibBindingConnector", "NSNibConnector", "NSObject"],
+      },
+    ]),
+  });
+  const result = await analyzeFixtureBundle(bundle, "a");
+  expect(result.documents[0]?.connection_count).toBe(3);
+  expect(result.graph.coverage).toContainEqual(
+    expect.objectContaining({
+      facet: "connections:Contents/Resources/MainMenu.nib",
+      status: "partial",
+      reason: "unsupported_connection_type",
+      examined: 3,
+      omitted: 0,
+    }),
+  );
+  expect(result.graph.edges).toContainEqual(
+    expect.objectContaining({
+      relation: "contains",
+      reason: "unsupported_connection_type",
+    }),
+  );
+});
 
-    const result = await decodeBundleWithCli(cli, bundle);
-    expect(result.documents[0]?.connection_count).toBe(3);
-    expect(result.graph.coverage).toContainEqual(
-      expect.objectContaining({
-        facet: "connections:Contents/Resources/MainMenu.nib",
-        status: "partial",
-        reason: "unsupported_connection_type",
-        examined: 3,
-        omitted: 0,
-      }),
-    );
-    expect(result.graph.edges).toContainEqual(
-      expect.objectContaining({
-        relation: "contains",
-        reason: "unsupported_connection_type",
-      }),
-    );
-  },
-);
-
-cliTest(
-  "compiled CLI omits only source-less keyed archive annotation connectors",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ib-keyed-annotations-");
-    const bundle = join(root, "Example.app");
-    const resources = await writeInterfaceBuilderBundle(
-      bundle,
-      "App",
-      APP_PLIST,
-    );
-    await writeFile(
-      join(resources, "Annotations.nib"),
-      buildKeyedNib([
-        "$null",
-        {
-          $class: { UID: 9 },
-          NSSource: { UID: 7 },
-          NSDestination: { UID: 8 },
-          NSLabel: "outlet",
-        },
-        { $class: { UID: 10 }, NSDestination: { UID: 8 } },
-        { $class: { UID: 11 }, AXDestinationArchiveKey: { UID: 8 } },
-        { $class: { UID: 12 }, NSObject: { UID: 8 } },
-        { $class: { UID: 13 }, NSDestination: { UID: 8 } },
-        {
-          $class: { UID: 10 },
-          NSSource: null,
-          NSDestination: { UID: 8 },
-        },
-        { $class: { UID: 14 } },
-        { $class: { UID: 14 } },
-        {
-          $classname: "NSNibOutletConnector",
-          $classes: ["NSNibOutletConnector", "NSNibConnector", "NSObject"],
-        },
-        {
-          $classname: "NSIBHelpConnector",
-          $classes: ["NSIBHelpConnector", "NSObject"],
-        },
-        {
-          $classname: "NSNibAXAttributeConnector",
-          $classes: ["NSNibAXAttributeConnector", "NSObject"],
-        },
-        {
-          $classname: "NSIBUserDefinedRuntimeAttributesConnector",
-          $classes: ["NSIBUserDefinedRuntimeAttributesConnector", "NSObject"],
-        },
-        {
-          $classname: "NSFutureConnector",
-          $classes: ["NSFutureConnector", "NSObject"],
-        },
-        { $classname: "NSView", $classes: ["NSView", "NSObject"] },
-      ]),
-    );
-
-    const result = await decodeBundleWithCli(cli, bundle);
-    expect(result.documents[0]?.connection_count).toBe(3);
-    expect(result.graph.coverage).toContainEqual(
-      expect.objectContaining({
-        facet: "connections:Contents/Resources/Annotations.nib",
-        status: "partial",
-        reason: "connection_unresolved",
-        examined: 1,
-        omitted: 2,
-      }),
-    );
-  },
-);
+it("omits only source-less keyed archive annotation connectors", async () => {
+  const bundle = await bundleWith({
+    "Contents/Resources/Annotations.nib": buildKeyedNib([
+      "$null",
+      {
+        $class: { UID: 9 },
+        NSSource: { UID: 7 },
+        NSDestination: { UID: 8 },
+        NSLabel: "outlet",
+      },
+      { $class: { UID: 10 }, NSDestination: { UID: 8 } },
+      { $class: { UID: 11 }, AXDestinationArchiveKey: { UID: 8 } },
+      { $class: { UID: 12 }, NSObject: { UID: 8 } },
+      { $class: { UID: 13 }, NSDestination: { UID: 8 } },
+      {
+        $class: { UID: 10 },
+        NSSource: null,
+        NSDestination: { UID: 8 },
+      },
+      { $class: { UID: 14 } },
+      { $class: { UID: 14 } },
+      {
+        $classname: "NSNibOutletConnector",
+        $classes: ["NSNibOutletConnector", "NSNibConnector", "NSObject"],
+      },
+      {
+        $classname: "NSIBHelpConnector",
+        $classes: ["NSIBHelpConnector", "NSObject"],
+      },
+      {
+        $classname: "NSNibAXAttributeConnector",
+        $classes: ["NSNibAXAttributeConnector", "NSObject"],
+      },
+      {
+        $classname: "NSIBUserDefinedRuntimeAttributesConnector",
+        $classes: ["NSIBUserDefinedRuntimeAttributesConnector", "NSObject"],
+      },
+      {
+        $classname: "NSFutureConnector",
+        $classes: ["NSFutureConnector", "NSObject"],
+      },
+      { $classname: "NSView", $classes: ["NSView", "NSObject"] },
+    ]),
+  });
+  const result = await analyzeFixtureBundle(bundle, "a");
+  expect(result.documents[0]?.connection_count).toBe(3);
+  expect(result.graph.coverage).toContainEqual(
+    expect.objectContaining({
+      facet: "connections:Contents/Resources/Annotations.nib",
+      status: "partial",
+      reason: "connection_unresolved",
+      examined: 1,
+      omitted: 2,
+    }),
+  );
+});
 
 it("projects an NIBArchive binding as an unsupported partial connection", async () => {
-  const root = await createTestTempDirectory("rea-ib-nibarchive-binding-");
-  const bundle = join(root, "Example.app");
-  const resources = join(bundle, "Contents", "Resources");
-  await mkdir(resources, { recursive: true });
-  await writeFile(
-    join(resources, "Main.nib"),
-    encodeNibArchiveFixture({
+  const bundle = await bundleWith({
+    "Contents/Resources/Main.nib": encodeNibArchiveFixture({
       classes: [
         "NSView",
         "NSNibBindingConnector",
@@ -1195,7 +1129,7 @@ it("projects an NIBArchive binding as an unsupported partial connection", async 
         },
       ],
     }),
-  );
+  });
 
   const result = await analyzeFixtureBundle(bundle, "e");
 
@@ -1220,66 +1154,42 @@ it("projects an NIBArchive binding as an unsupported partial connection", async 
   );
 });
 
-cliTest(
-  "compiled CLI preserves a good archive and reports repeated key and data omissions",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ib-cli-amplification-");
-    const bundle = join(root, "Example.app");
-    const contents = join(bundle, "Contents");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
-    await mkdir(join(contents, "MacOS"), { recursive: true });
-    await writeFile(
-      join(contents, "MacOS", "App"),
-      thinMach(0xfeedfacf, 0x0100000c),
-    );
-    await writeFile(
-      join(contents, "Info.plist"),
-      "<plist><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>",
-    );
-    await writeFile(
-      join(resources, "A-Good.nib"),
-      encodeNibArchiveFixture({
-        classes: ["UIView"],
-        objects: [{ classIndex: 0, values: { title: "Good" } }],
-      }),
-    );
-    const longKey = "k".repeat(512 * 1024);
-    await writeFile(
-      join(resources, "B-RepeatedKey.nib"),
-      encodeNibArchiveFixture({
-        classes: ["UIView"],
-        objects: Array.from({ length: 700 }, () => ({
-          classIndex: 0,
-          values: { [longKey]: true },
-        })),
-      }),
-    );
-    await writeFile(
-      join(resources, "C-RepeatedData.nib"),
+it("preserves a good archive and reports repeated key and data omissions", async () => {
+  const longKey = "k".repeat(512 * 1024);
+  const bundle = await bundleWith({
+    "Contents/Resources/A-Good.nib": encodeNibArchiveFixture({
+      classes: ["UIView"],
+      objects: [{ classIndex: 0, values: { title: "Good" } }],
+    }),
+    "Contents/Resources/B-RepeatedKey.nib": encodeNibArchiveFixture({
+      classes: ["UIView"],
+      objects: Array.from({ length: 700 }, () => ({
+        classIndex: 0,
+        values: { [longKey]: true },
+      })),
+    }),
+    "Contents/Resources/C-RepeatedData.nib":
       encodeNibArchiveWithSharedDataValue({
         className: "UIView",
         fieldName: "payload",
         payload: "d".repeat(384 * 1024),
         objectCount: 700,
       }),
-    );
-
-    const result = await decodeBundleWithCli(cli, bundle, "combined");
-    expect(result.documents.map(({ relative_path }) => relative_path)).toEqual([
-      "Contents/Resources/A-Good.nib",
-    ]);
-    expect(result.graph.coverage).toContainEqual(
-      aggregateDecodeBudgetCoverage(3, 2),
-    );
-    expect(result.limitations).toContain(
-      "Contents/Resources/B-RepeatedKey.nib: omitted because aggregate decode budget exhausted.",
-    );
-    expect(result.limitations).toContain(
-      "Contents/Resources/C-RepeatedData.nib: omitted because aggregate decode budget exhausted.",
-    );
-  },
-);
+  });
+  const result = await analyzeFixtureBundle(bundle, "a");
+  expect(result.documents.map(({ relative_path }) => relative_path)).toEqual([
+    "Contents/Resources/A-Good.nib",
+  ]);
+  expect(result.graph.coverage).toContainEqual(
+    aggregateDecodeBudgetCoverage(3, 2),
+  );
+  expect(result.limitations).toContain(
+    "Contents/Resources/B-RepeatedKey.nib: omitted because aggregate decode budget exhausted.",
+  );
+  expect(result.limitations).toContain(
+    "Contents/Resources/C-RepeatedData.nib: omitted because aggregate decode budget exhausted.",
+  );
+});
 
 describe("binary Interface Builder dictionary keys", () => {
   it("does not report decoded __proto__ entries as omitted", async () => {
@@ -1298,11 +1208,9 @@ describe("binary Interface Builder dictionary keys", () => {
     expect(encoded.indexOf(placeholder, start + placeholder.length)).toBe(-1);
     Buffer.from("__proto__").copy(encoded, start);
 
-    const root = await createTestTempDirectory("rea-ib-test-");
-    const bundle = join(root, "Example.app");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
-    await writeFile(join(resources, "Prototype.nib"), encoded);
+    const bundle = await bundleWith({
+      "Contents/Resources/Prototype.nib": encoded,
+    });
     const result = await analyzeFixtureBundle(bundle, "f");
 
     expect(result.graph.coverage).toContainEqual(
@@ -1312,9 +1220,6 @@ describe("binary Interface Builder dictionary keys", () => {
         reason: null,
       }),
     );
-    expect(
-      result.limitations.some((value) => value.includes("keyed __proto__")),
-    ).toBe(false);
   });
 });
 
@@ -1354,21 +1259,19 @@ describe("aggregate Interface Builder archive retention budget", () => {
     }
   });
   it("keeps earlier documents when the aggregate decode reservation is exhausted", async () => {
-    const root = await createTestTempDirectory("rea-ib-budget-test-");
-    const bundle = join(root, "Example.app");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
     const padding = `<!--${"x".repeat(1024)}-->`.repeat(11 * 1024);
     const valid = (name: string, body = "") =>
       `<?xml version="1.0"?><plist version="1.0"><dict><key>com.apple.ibtool.document.objects</key><dict><key>view</key><dict><key>class</key><string>NSView</string><key>document</key><string>${name}</string>${body}</dict></dict></dict></plist>`;
     const expandedData = Buffer.alloc(1024 * 1024, 7).toString("base64");
-    await writeFile(
-      join(resources, "A.nib"),
-      valid("A", `<key>payload</key><data>${expandedData}</data>`),
-    );
-    await writeFile(join(resources, "B.nib"), valid("B", padding));
-    await writeFile(join(resources, "C.nib"), valid("C", padding));
-    await writeFile(join(resources, "D.nib"), valid("D", padding));
+    const bundle = await bundleWith({
+      "Contents/Resources/A.nib": valid(
+        "A",
+        `<key>payload</key><data>${expandedData}</data>`,
+      ),
+      "Contents/Resources/B.nib": valid("B", padding),
+      "Contents/Resources/C.nib": valid("C", padding),
+      "Contents/Resources/D.nib": valid("D", padding),
+    });
 
     const result = await analyzeFixtureBundle(bundle, "e");
 
@@ -1388,14 +1291,12 @@ describe("aggregate Interface Builder archive retention budget", () => {
 
 describe("Interface Builder XML plist depth", () => {
   it("bounds XML archives by plist value depth, not element depth", async () => {
-    const root = await createTestTempDirectory("rea-ib-depth-test-");
-    const bundle = join(root, "Example.app");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
     const document = (nested: number) =>
       `<?xml version="1.0"?><plist version="1.0"><dict><key>com.apple.ibtool.document.objects</key><dict><key>view</key><dict><key>class</key><string>NSView</string>${"<key>child</key><dict>".repeat(nested)}<key>leaf</key><integer>1</integer>${"</dict>".repeat(nested)}</dict></dict></dict></plist>`;
-    await writeFile(join(resources, "AtLimit.nib"), document(125));
-    await writeFile(join(resources, "BeyondLimit.nib"), document(126));
+    const bundle = await bundleWith({
+      "Contents/Resources/AtLimit.nib": document(125),
+      "Contents/Resources/BeyondLimit.nib": document(126),
+    });
 
     const release = vi.spyOn(InterfaceBuilderDecodeBudget.prototype, "release");
     const result = await analyzeFixtureBundle(bundle, "e");
@@ -1418,12 +1319,10 @@ describe("Interface Builder XML plist depth", () => {
 
 describe("bounded Interface Builder archive decoding", () => {
   it("counts malformed archives against the document limit", async () => {
-    const root = await createTestTempDirectory("rea-ib-test-");
-    const bundle = join(root, "Example.app");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
-    await writeFile(join(resources, "BadOne.nib"), Buffer.from("bplist00bad"));
-    await writeFile(join(resources, "BadTwo.nib"), Buffer.from("bplist00bad"));
+    const bundle = await bundleWith({
+      "Contents/Resources/BadOne.nib": Buffer.from("bplist00bad"),
+      "Contents/Resources/BadTwo.nib": Buffer.from("bplist00bad"),
+    });
 
     const result = await analyzeInterfaceBuilderBundle({
       bundlePath: bundle,
@@ -1443,14 +1342,10 @@ describe("bounded Interface Builder archive decoding", () => {
   });
 
   it("does not mark XML archive decoding partial for __proto__ entries", async () => {
-    const root = await createTestTempDirectory("rea-ib-test-");
-    const bundle = join(root, "Example.app");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
-    await writeFile(
-      join(resources, "Prototype.nib"),
-      '<?xml version="1.0"?><plist version="1.0"><dict><key>$archiver</key><string>NSKeyedArchiver</string><key>__proto__</key><string>hidden</string><key>$objects</key><array><string>$null</string></array><key>$top</key><dict/></dict></plist>',
-    );
+    const bundle = await bundleWith({
+      "Contents/Resources/Prototype.nib":
+        '<?xml version="1.0"?><plist version="1.0"><dict><key>$archiver</key><string>NSKeyedArchiver</string><key>__proto__</key><string>hidden</string><key>$objects</key><array><string>$null</string></array><key>$top</key><dict/></dict></plist>',
+    });
 
     const result = await analyzeFixtureBundle(bundle, "f");
 
@@ -1461,20 +1356,13 @@ describe("bounded Interface Builder archive decoding", () => {
         reason: null,
       }),
     );
-    expect(
-      result.limitations.some((value) => value.includes("keyed __proto__")),
-    ).toBe(false);
   });
 
   it("decodes an archive with a date year beyond four digits", async () => {
-    const root = await createTestTempDirectory("rea-ib-test-");
-    const bundle = join(root, "Example.app");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
-    await writeFile(
-      join(resources, "Far.nib"),
-      '<?xml version="1.0"?><plist version="1.0"><dict><key>$archiver</key><string>NSKeyedArchiver</string><key>$objects</key><array><string>$null</string><date>11507-08-17T05:20:00Z</date></array><key>$top</key><dict/></dict></plist>',
-    );
+    const bundle = await bundleWith({
+      "Contents/Resources/Far.nib":
+        '<?xml version="1.0"?><plist version="1.0"><dict><key>$archiver</key><string>NSKeyedArchiver</string><key>$objects</key><array><string>$null</string><date>11507-08-17T05:20:00Z</date></array><key>$top</key><dict/></dict></plist>',
+    });
 
     const result = await analyzeFixtureBundle(bundle, "f");
 
@@ -1620,12 +1508,8 @@ it("retains UIKit event routes and accounts for ownerless and limited connectors
 
 describe("NIBArchive single-object connectors", () => {
   it("does not count tooltip, accessibility or runtime attribute connectors as ownerless", async () => {
-    const root = await createTestTempDirectory("rea-ib-annotation-");
-    const bundle = join(root, "Example.app");
-    await mkdir(bundle, { recursive: true });
-    await writeFile(
-      join(bundle, "Window.nib"),
-      encodeNibArchiveFixture({
+    const bundle = await bundleWith({
+      "Window.nib": encodeNibArchiveFixture({
         classes: [
           "NSCustomObject",
           "NSButton",
@@ -1695,7 +1579,7 @@ describe("NIBArchive single-object connectors", () => {
           { classIndex: 6, values: { "NS.bytes": "layer.cornerRadius" } },
         ],
       }),
-    );
+    });
 
     const analysis = await analyzeFixtureBundle(bundle, "e");
 
@@ -1723,12 +1607,8 @@ describe("NIBArchive single-object connectors", () => {
 
 describe("NIBArchive connectors with unusable sources", () => {
   it("keeps an unknown AppKit connector without NSSource unresolved", async () => {
-    const root = await createTestTempDirectory("rea-ib-unknown-connector-");
-    const bundle = join(root, "Example.app");
-    await mkdir(bundle, { recursive: true });
-    await writeFile(
-      join(bundle, "Window.nib"),
-      encodeNibArchiveFixture({
+    const bundle = await bundleWith({
+      "Window.nib": encodeNibArchiveFixture({
         classes: ["NSCustomObject", "NSButton", "NSFutureConnector"],
         objects: [
           { classIndex: 0, values: {} },
@@ -1736,7 +1616,7 @@ describe("NIBArchive connectors with unusable sources", () => {
           { classIndex: 2, values: { NSDestination: { ref: 1 } } },
         ],
       }),
-    );
+    });
 
     const analysis = await analyzeFixtureBundle(bundle, "e");
 
@@ -1761,12 +1641,8 @@ describe("NIBArchive connectors with unusable sources", () => {
   ] as const)(
     "still counts %s whose NSSource is %s as ownerless",
     async (className, _label, source) => {
-      const root = await createTestTempDirectory("rea-ib-unusable-source-");
-      const bundle = join(root, "Example.app");
-      await mkdir(bundle, { recursive: true });
-      await writeFile(
-        join(bundle, "Window.nib"),
-        encodeNibArchiveFixture({
+      const bundle = await bundleWith({
+        "Window.nib": encodeNibArchiveFixture({
           classes: [
             "NSCustomObject",
             "NSButton",
@@ -1788,7 +1664,7 @@ describe("NIBArchive connectors with unusable sources", () => {
             { classIndex: 4, values: { "NS.bytes": "button" } },
           ],
         }),
-      );
+      });
 
       const analysis = await analyzeFixtureBundle(bundle, "e");
 

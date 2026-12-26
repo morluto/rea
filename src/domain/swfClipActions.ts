@@ -3,25 +3,38 @@ import {
   SWF_CLIP_EVENTS,
   type SwfScriptMetadata,
 } from "./formatMetadata/swfMetadata.js";
-import { afterMatrix } from "./swfDisplayFields.js";
+import {
+  afterColorTransformWithAlpha,
+  afterMatrix,
+} from "./swfDisplayFields.js";
 
 type Clip = NonNullable<SwfScriptMetadata["clip"]>;
 
 const fixedFilterBytes = [23, 9, 15, 27, undefined, undefined, 80];
+const minimumPlacementVersion = { 26: 3, 70: 8, 94: 19 } as const;
 
-const afterFilters = (reader: BinaryReader, start: number) => {
+export const afterFilters = (bytes: Buffer, start: number) => {
   let at = start;
-  const count = reader.u8(at++);
+  const count = bytes[at++];
+  if (count === undefined) return -1;
   for (let i = 0; i < count; i++) {
-    const type = reader.u8(at++);
-    if (type === 4 || type === 7) at += 20 + 5 * reader.u8(at);
-    else if (type === 5) at += 15 + 4 * reader.u8(at) * reader.u8(at + 1);
-    else {
+    const type = bytes[at++];
+    if (type === undefined) return -1;
+    if (type === 4 || type === 7) {
+      const colors = bytes[at];
+      if (colors === undefined) return -1;
+      at += 20 + 5 * colors;
+    } else if (type === 5) {
+      const columns = bytes[at];
+      const rows = bytes[at + 1];
+      if (columns === undefined || rows === undefined) return -1;
+      at += 15 + 4 * columns * rows;
+    } else {
       const size = fixedFilterBytes[type];
       if (size === undefined) return -1;
       at += size;
     }
-    if (at > reader.bytes.length) return -1;
+    if (at > bytes.length) return -1;
   }
   return at;
 };
@@ -35,10 +48,8 @@ const actionsOffset = (
   let at = start;
   if (flags & 4) at = afterMatrix(reader.bytes, at);
   if (flags & 8) {
-    const first = reader.u8(at);
-    const width = (first >> 2) & 15;
-    const groups = (first >> 7) + ((first >> 6) & 1);
-    at += Math.ceil((6 + 4 * width * groups) / 8);
+    at = afterColorTransformWithAlpha(reader.bytes, at);
+    if (at < 0) return -1;
   }
   if (flags & 16) at += 2;
   if (flags & 32) {
@@ -48,7 +59,7 @@ const actionsOffset = (
   }
   if (flags & 64) at += 2;
   if (extra & 1) {
-    at = afterFilters(reader, at);
+    at = afterFilters(reader.bytes, at);
     if (at < 0) return -1;
   }
   if (extra & 2 && reader.u8(at++) > 14) return -1;
@@ -64,9 +75,10 @@ export const readClipActions = (
   version: number,
   visit: (start: number, end: number, clip: Clip) => boolean,
 ): "ok" | "malformed" | "limited" => {
+  if (version < minimumPlacementVersion[code]) return "malformed";
   const flags = reader.bytes[0];
   if (!flags || !(flags & 0x80)) return "ok";
-  if (version < (code === 26 ? 5 : code === 70 ? 8 : 19)) return "malformed";
+  if (version < 5) return "malformed";
   try {
     const extra = code === 26 ? 0 : reader.u8(1);
     const hasClass =

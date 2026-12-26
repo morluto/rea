@@ -43,17 +43,19 @@ import { capturedSvgNodeKind } from "./CdpCaptureDomNamespaces.js";
 import {
   allowedSanitizedUrl,
   delayWithCancellation,
+  browserObservationReadyPhase,
   reportCapture,
 } from "./CdpCaptureValues.js";
 import {
   captureScripts,
   finalizeScriptInventory,
 } from "./CdpPageCaptureScripts.js";
-import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
+import { CdpWorkerCapture } from "./CdpWorkerCapture.js";
 import {
-  captureWorkers,
+  observeCdpFrameTargetCoverage,
   webPageFrameSections,
-} from "./CdpPageCaptureWorkers.js";
+} from "./CdpFrameTargetCoverage.js";
+import { captureWorkers } from "./CdpPageCaptureWorkers.js";
 import type { WebSourceMapRequest } from "./WebSourceMapFetcher.js";
 
 export interface CaptureContext {
@@ -71,6 +73,7 @@ export interface CaptureContext {
 }
 
 interface CaptureState {
+  readonly workers: CdpWorkerCapture | undefined;
   readonly context: CaptureContext;
   readonly events: CdpCaptureEvents;
   readonly allowedOrigins: ReadonlySet<string>;
@@ -96,6 +99,7 @@ export interface CapturedPage {
 
 export const capturePage = async (
   context: CaptureContext,
+  requireTransportClose: () => void,
 ): Promise<CapturedPage> => {
   const allowedOrigins = new Set(context.input.allowed_origins);
   const events = new CdpCaptureEvents(context.input, allowedOrigins);
@@ -105,13 +109,23 @@ export const capturePage = async (
     (event) => events.ingest(event),
   );
   const state: CaptureState = {
+    workers:
+      context.operation === "inspect_web_page"
+        ? new CdpWorkerCapture(
+            context,
+            allowedOrigins,
+            [],
+            events,
+            requireTransportClose,
+          )
+        : undefined,
     context,
     events,
     allowedOrigins,
     limitations: [
       ...(context.discovery.limitations ?? []),
       "Observation starts when REA attaches; prior network and console activity is unavailable.",
-      "Worker targets are a final inventory snapshot, not worker-session observation. Their attached flag describes any debugging client; this page-session collector does not observe worker network, console, or script events, and short-lived workers may be absent from the snapshot.",
+      "Worker attachment flags describe any debugging client. Worker observations require proven page ownership or explicit selection and cover only events after attachment; short-lived workers may be absent from the inventory.",
       "Raw network headers, bodies, cookies, storage values, console objects, and WebSocket payloads are never retained; explicitly requested primitive console text is retained verbatim, while payload captures retain value-free shapes.",
       "Source maps are reported only as declarative URLs and are not fetched.",
       "URL-less scripts and console events without an allowed source URL are excluded because their origin cannot be proven.",
@@ -132,10 +146,12 @@ export const capturePage = async (
       !(cause instanceof AnalysisError && cause.userCategory === "cancelled")
     )
       assertObservedCaptureValid(state, cause);
+    state.workers?.check();
     throw cause;
   } finally {
     removeListener();
     events.document?.close();
+    await state.workers?.close();
   }
 };
 
@@ -190,14 +206,15 @@ const captureAuthorizedPage = async (
     throw new BrowserObservationError("inspect_web_page", "protocol_error");
   assertObservedCaptureValid(state);
   const frameIds = new Set(frames.map((frame) => frame.frame_id));
-  await observeCdpFrameTargetCoverage(
-    context,
-    context.target.id,
-    frameIds,
-    state.events.completeness,
-    limitations,
-    webPageFrameSections,
-  );
+  if (state.workers === undefined)
+    await observeCdpFrameTargetCoverage(
+      context,
+      context.target.id,
+      frameIds,
+      state.events.completeness,
+      limitations,
+      webPageFrameSections,
+    );
   const resourceCapture = await capturePageResources(state);
   const resources = stableWebResources(
     resourceCapture.items.map(publicResource),
@@ -211,10 +228,13 @@ const captureAuthorizedPage = async (
     resources,
     frameIds,
   });
-  const workers = await captureWorkers(
-    { context, allowedOrigins, limitations, events: state.events },
-    frameIds,
-  );
+  const snapshotWorkers =
+    state.workers === undefined
+      ? await captureWorkers(
+          { context, allowedOrigins, limitations, events: state.events },
+          frameIds,
+        )
+      : undefined;
   const storageCapture = await captureStorage(
     context,
     attachedUrl,
@@ -229,7 +249,11 @@ const captureAuthorizedPage = async (
       null,
     );
   await reportCapture(context.progress, 3, "Normalizing browser evidence");
+  await state.workers?.drain(frameIds);
+  assertObservedCaptureValid(state);
   await assertCompletedDocument(state);
+  const workers = snapshotWorkers ?? state.workers?.finish(frameIds) ?? [];
+  limitations.push(...(state.workers?.limitations ?? []));
   state.events.settleUnexaminedResponseBodies();
   const scriptInventory = finalizeScriptInventory(scripts, state.events);
   state.events.recordScriptMetadataBudgetExclusions();
@@ -354,7 +378,12 @@ const authorizeObservationWindow = async (
 ): Promise<void> => {
   const { context, allowedOrigins, events } = state;
   const { connection, sessionId, signal } = context;
-  await reportCapture(context.progress, 1, "Enabling passive CDP domains");
+  await reportCapture(
+    context.progress,
+    1,
+    "Enabling passive CDP domains",
+    "browser_observation_setup",
+  );
   await connection.send("Page.enable", {}, sessionId, signal);
   const initialFrameResult = await authorizedMainFrame({
     connection: context.connection,
@@ -363,17 +392,25 @@ const authorizeObservationWindow = async (
     allowedOrigins,
     operation: context.operation,
   });
-  const mainFrame = captureFrames(initialFrameResult, allowedOrigins).root;
+  const initialFrames = captureFrames(initialFrameResult, allowedOrigins);
   const document = cdpRootDocument(initialFrameResult);
-  if (mainFrame === undefined || document === undefined)
+  if (initialFrames.root === undefined || document === undefined)
     throw new BrowserObservationError("inspect_web_page", "protocol_error");
   events.beginAuthorizedFrame(CdpTargetDocument.watch(context, document));
   await enableObservationDomains(state);
-  await reportCapture(context.progress, 2, "Observing page events");
+  await state.workers?.start(
+    new Set(initialFrames.items.map((frame) => frame.frame_id)),
+  );
+  await reportCapture(
+    context.progress,
+    2,
+    "Observing page events",
+    browserObservationReadyPhase,
+  );
   await delayWithCancellation(
     context.input.observation_ms,
     context.operation,
-    signal,
+    state.workers?.signal ?? signal,
   );
   assertObservedCaptureValid(state);
 };

@@ -5,6 +5,7 @@ import {
   parseGetpropOutput,
   parsePackageListOutput,
   parsePmPathOutput,
+  splitScreencapOutput,
 } from "./AdbDeviceOutput.js";
 
 describe("parseAdbDevicesOutput", () => {
@@ -392,12 +393,16 @@ describe("ADB device states", () => {
       "List of devices attached",
       "emulator-5556          offline transport_id:2",
       "HT84L0240512           unauthorized usb:1-2 transport_id:3",
+      "serial-rescue          rescue transport_id:4",
+      "serial-detached        detached transport_id:5",
       "",
     ].join("\n");
     const { devices } = parseAdbDevicesOutput(output);
     expect(devices.map((device) => [device.serial, device.state])).toEqual([
       ["emulator-5556", "offline"],
       ["HT84L0240512", "unauthorized"],
+      ["serial-rescue", "rescue"],
+      ["serial-detached", "detached"],
     ]);
   });
 
@@ -780,5 +785,41 @@ it("parses the placeholder in the short listing too", () => {
   expect(devices[0]).toMatchObject({
     serial: null,
     state: "device",
+  });
+});
+
+describe("splitScreencapOutput", () => {
+  const png = Buffer.from("\x89PNG\r\n\x1a\n", "latin1");
+
+  it("separates a printed notice from the PNG", () => {
+    const split = splitScreencapOutput(
+      Buffer.concat([Buffer.from("[Warning] Multiple displays\n"), png]),
+    );
+    expect(split.notice).toBe("[Warning] Multiple displays");
+    expect(split.png.equals(png)).toBe(true);
+  });
+
+  it("separates a notice longer than 1024 bytes from the PNG", () => {
+    const notice = `[Warning] ${"x".repeat(1500)}`;
+    const split = splitScreencapOutput(
+      Buffer.concat([Buffer.from(`${notice}\n`), png]),
+    );
+    expect(split.notice).toBe(notice);
+    expect(split.png.equals(png)).toBe(true);
+  });
+
+  it.each([
+    ["output that starts with the PNG", png],
+    ["output without a PNG", Buffer.from("[Warning] no display\n")],
+    ["a binary prefix", Buffer.concat([Buffer.from([0, 1, 10]), png])],
+    ["invalid UTF-8", Buffer.concat([Buffer.from([0xff, 10]), png])],
+    ["an unterminated line", Buffer.concat([Buffer.from("notice"), png])],
+    ["a zero-width space", Buffer.concat([Buffer.from("\u200B\n"), png])],
+    ["a right-to-left override", Buffer.concat([Buffer.from("\u202E\n"), png])],
+    ["a line separator", Buffer.concat([Buffer.from("\u2028\n"), png])],
+    ["a private-use character", Buffer.concat([Buffer.from("\uE000\n"), png])],
+    ["an unassigned code point", Buffer.concat([Buffer.from("\u0378\n"), png])],
+  ])("leaves %s unchanged", (_name, output) => {
+    expect(splitScreencapOutput(output)).toEqual({ png: output, notice: null });
   });
 });

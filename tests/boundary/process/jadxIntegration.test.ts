@@ -8,6 +8,8 @@ import { packagedJadxBridgeIdentity } from "../../support/packagedJadxBridge.js"
 import { processGroupHasStopped } from "../../support/process/observePosixProcess.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { expect, it as test, onTestFinished, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import {
   access,
   chmod,
@@ -486,29 +488,25 @@ it("does not cache failed or wrong-version rea_jvm_status and preserves engine_v
     await wrongVersion.close();
   }
 
-  const healthy = await startSession("normal");
+  const healthy = closedAfterTest(await startSession("normal"));
   onTestFinished(() => healthy.close());
-  try {
-    await healthy.execute({
+  await healthy.execute({
+    ...baseContext,
+    request: { operation: "inspect_android_package", input: { path: apk } },
+  });
+  await expect(
+    healthy.execute({
       ...baseContext,
-      request: { operation: "inspect_android_package", input: { path: apk } },
-    });
-    await expect(
-      healthy.execute({
-        ...baseContext,
-        request: {
-          operation: "inspect_android_class",
-          input: { path: apk, class_name: "fixture.Missing" },
-        },
-      }),
-    ).rejects.toMatchObject({ _tag: "AnalysisInputError" });
-    expect(healthy.partialObservation()).toMatchObject({
-      provider_facts: { engine_version: JADX_RELEASE.version },
-      calls: [expect.objectContaining({ operation: "get_class_summary" })],
-    });
-  } finally {
-    await healthy.close();
-  }
+      request: {
+        operation: "inspect_android_class",
+        input: { path: apk, class_name: "fixture.Missing" },
+      },
+    }),
+  ).rejects.toMatchObject({ _tag: "AnalysisInputError" });
+  expect(healthy.partialObservation()).toMatchObject({
+    provider_facts: { engine_version: JADX_RELEASE.version },
+    calls: [expect.objectContaining({ operation: "get_class_summary" })],
+  });
 });
 
 it("re-queries rea_jvm_status when JadxProvider replaces a session", async () => {

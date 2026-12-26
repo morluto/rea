@@ -607,6 +607,10 @@ const JAVA_GHIDRA_STUBS = String.raw`
     private record LoaderInitializedRelocation(Address address) {}
     private final List<LoaderInitializedRelocation> loaderInitializedRelocations = List.of();
     private boolean isX86_32Program() { return false; }
+    private boolean isXtensaProgram() { return false; }
+    private String hardwareLoopLimitation(Instruction instruction) {
+        throw new AssertionError("No Xtensa instructions in this probe");
+    }
     private TerminalCall terminalCall(Instruction instruction) {
         return new TerminalCall(instruction.caveat(), false);
     }
@@ -990,13 +994,14 @@ const JAVA_PROBE_DRIVER = String.raw`
         SymbolFacts loaderFacts = new SymbolFacts(true, false, false, "Function", "USER_DEFINED", "entry-point");
         ProcedureFacts procFacts = new ProcedureFacts(false, true, addr2);
         ProcedureFacts procFactsNull = new ProcedureFacts(false, false, null);
-        StringFacts strFacts = new StringFacts("utf-8", true, 12);
+        StringFacts strFacts = new StringFacts("utf-8", true, 12, null, false);
+        StringFacts delphiFacts = new StringFacts("windows-1252", false, 7, "delphi_ansi_literal", true);
 
         List<NameEntry> names = List.of(new NameEntry(addr1, "ns::sym", loaderFacts));
         ProcedureEntry proc1 = new ProcedureEntry(null, addr1, "ns::work", "work", true, List.of(), procFacts, symFacts);
         ProcedureEntry proc2 = new ProcedureEntry(null, addr2, "plain", "plain", true, List.of(), procFactsNull, null);
         List<MatchedProcedure> matched = List.of(new MatchedProcedure(proc1, List.of("alt::a", "alt::b")));
-        List<StringEntry> strings = List.of(new StringEntry(addr1, "hi-\ud800-lo-\udfff-end", strFacts));
+        List<StringEntry> strings = List.of(new StringEntry(addr1, "hi-\ud800-lo-\udfff-end", strFacts), new StringEntry(addr2, "Caption", delphiFacts));
 
         StreamingResult[] streams = new StreamingResult[] {
             out -> writeInventoryEntries(out, names, "symbol"),

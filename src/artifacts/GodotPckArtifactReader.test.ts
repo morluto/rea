@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   collectEntries as list,
   collectEntriesWithCoverage,
@@ -26,6 +27,10 @@ import { once } from "node:events";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+import { elf } from "../domain/binaryTarget.fixture.js";
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { renameOpenParent } from "../../tests/fixtures/renameOpenParent.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
@@ -49,12 +54,10 @@ const withReader = async <T>(
   bytes: Buffer,
   use: (reader: GodotPckArtifactReader) => Promise<T>,
 ): Promise<T> => {
-  const reader = new GodotPckArtifactReader(await writePck(bytes));
-  try {
-    return await use(reader);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new GodotPckArtifactReader(await writePck(bytes)),
+  );
+  return await use(reader);
 };
 
 const members: readonly GodotPckMember[] = [
@@ -127,12 +130,10 @@ it("rejects an invalid later PCK range before suggesting an expansion budget", a
       { path: "invalid", data: "", size: 1_000_000n },
     ]),
   );
-  const reader = new GodotPckArtifactReader(path, undefined, undefined, 1);
-  try {
-    await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new GodotPckArtifactReader(path, undefined, undefined, 1),
+  );
+  await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
 });
 
 it("recovers the same PCK directory after raising encoded metadata admission", async () => {
@@ -154,19 +155,15 @@ it("recovers the same PCK directory after raising encoded metadata admission", a
   } finally {
     await refused.close();
   }
-  const recovered = new GodotPckArtifactReader(path, undefined, {
-    ...DEFAULT_GODOT_READER_LIMITS,
-    directory_bytes: 4096,
-  });
-  try {
-    const entries = await list(recovered);
-    expect(entries).toMatchObject([{ path: "a", declaredSize: 13 }]);
-    expect(await text(await recovered.open(entries[0]!))).toBe(
-      "extends Node\n",
-    );
-  } finally {
-    await recovered.close();
-  }
+  const recovered = closedAfterTest(
+    new GodotPckArtifactReader(path, undefined, {
+      ...DEFAULT_GODOT_READER_LIMITS,
+      directory_bytes: 4096,
+    }),
+  );
+  const entries = await list(recovered);
+  expect(entries).toMatchObject([{ path: "a", declaredSize: 13 }]);
+  expect(await text(await recovered.open(entries[0]!))).toBe("extends Node\n");
 });
 
 it("reads a member offset that crosses the directory read window", async () => {
@@ -193,22 +190,20 @@ it("refuses a fully framed path over the remaining metadata budget", async () =>
       { path: "b".repeat(64), data: "" },
     ]),
   );
-  const reader = new GodotPckArtifactReader(path, undefined, {
-    ...DEFAULT_GODOT_READER_LIMITS,
-    directory_bytes: 1400,
+  const reader = closedAfterTest(
+    new GodotPckArtifactReader(path, undefined, {
+      ...DEFAULT_GODOT_READER_LIMITS,
+      directory_bytes: 1400,
+    }),
+  );
+  await expect(list(reader)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "memory",
+    readerLimit: {
+      parameter: "artifact_limits.godot.directory_bytes",
+      effective_value: 1400,
+    },
   });
-  try {
-    await expect(list(reader)).rejects.toMatchObject({
-      reason: "limit",
-      boundary: "memory",
-      readerLimit: {
-        parameter: "artifact_limits.godot.directory_bytes",
-        effective_value: 1400,
-      },
-    });
-  } finally {
-    await reader.close();
-  }
 });
 
 it("counts partial overlaps once when the directory repeats physical extents", async () => {
@@ -264,19 +259,67 @@ it("applies selected aggregate work before yielding Godot members", async () => 
   } finally {
     await refused.close();
   }
-  const recovered = new GodotPckArtifactReader(
-    path,
-    undefined,
-    DEFAULT_GODOT_READER_LIMITS,
-    13,
+  const recovered = closedAfterTest(
+    new GodotPckArtifactReader(
+      path,
+      undefined,
+      DEFAULT_GODOT_READER_LIMITS,
+      13,
+    ),
   );
-  try {
-    expect(await list(recovered)).toMatchObject([
-      { path: "main.gd", declaredSize: 13 },
-    ]);
-  } finally {
-    await recovered.close();
-  }
+  expect(await list(recovered)).toMatchObject([
+    { path: "main.gd", declaredSize: 13 },
+  ]);
+});
+
+const declaredEntry = (index: number) => ({
+  sourcePath: members[index]?.path,
+  declaredIntegrity: {
+    algorithm: "md5",
+    digest: createHash("md5")
+      .update(members[index]?.data ?? "")
+      .digest("hex"),
+  },
+  formatMetadata: { index, source_path: members[index]?.path, flags: 0 },
+});
+
+describe("native carriers ending in a Godot trailer", () => {
+  const carrier = elf(2, 1, 62);
+
+  it.each([
+    ["another marker", Buffer.from("12345678ABCD")],
+    ["an impossible length", Buffer.from("12345678GDPC")],
+    [
+      "bytes without a pack header",
+      Buffer.concat([Buffer.from("notpack!"), pckU64(8), Buffer.from("GDPC")]),
+    ],
+  ])("keeps the native inventory for %s", async (_name, trailer) => {
+    const inventory = await scanCanonicalArtifactInventory(
+      await writePck(Buffer.concat([carrier, trailer])),
+    );
+    expect(inventory.manifest.root_format).toBe("elf");
+    expect(inventory.occurrences).toHaveLength(1);
+  });
+
+  it("refuses an unsupported version once the trailer points at a pack", async () => {
+    const pack = buildGodotPck(4, members);
+    pack.writeUInt32LE(5, 4);
+    await expect(
+      scanCanonicalArtifactInventory(
+        await writePck(
+          Buffer.concat([
+            carrier,
+            pack,
+            pckU64(pack.length),
+            Buffer.from("GDPC"),
+          ]),
+        ),
+      ),
+    ).rejects.toMatchObject({
+      reason: "unavailable",
+      message: expect.stringContaining("Godot PCK format 5 is unsupported"),
+    });
+  });
 });
 
 describe("GodotPckArtifactReader format 1", () => {
@@ -318,7 +361,7 @@ describe("GodotPckArtifactReader format 1", () => {
         });
         for (const [index, entry] of entries.entries()) {
           expect(entry.encrypted).toBe(false);
-          expect(entry.formatMetadata).toMatchObject({ flags: 0 });
+          expect(entry).toMatchObject(declaredEntry(index));
           expect(await text(await reader.open(entry))).toBe(
             members[index]?.data,
           );
@@ -531,6 +574,9 @@ describe("GodotPckArtifactReader", () => {
           entries.map(async (entry) => text(await reader.open(entry))),
         );
         expect(contents).toEqual(members.map(({ data }) => data));
+        expect(entries).toMatchObject(
+          members.map((_member, index) => declaredEntry(index)),
+        );
         expect(entries[1]?.limitations).toEqual([]);
       });
     },
@@ -567,18 +613,14 @@ describe("GodotPckArtifactReader", () => {
     const path = await writePck(
       buildGodotPck(3, [{ path: "secret.gd", data: "x", flags: 1 }]),
     );
-    const reader = new GodotPckArtifactReader(path);
-    try {
-      const [entry] = await list(reader);
-      if (entry === undefined) throw new Error("expected one entry");
-      await appendFile(path, "changed");
-      await expect(reader.open(entry)).rejects.toMatchObject({
-        reason: "integrity",
-        integrityCheck: "container-identity",
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new GodotPckArtifactReader(path));
+    const [entry] = await list(reader);
+    if (entry === undefined) throw new Error("expected one entry");
+    await appendFile(path, "changed");
+    await expect(reader.open(entry)).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "container-identity",
+    });
   });
 
   it.each([
@@ -599,10 +641,29 @@ describe("GodotPckArtifactReader", () => {
             format_version: 4,
           });
           expect(coverage).toEqual([
-            expect.objectContaining({ status: "unknown" }),
+            { status: "unknown", limitations: [expect.any(String)] },
           ]);
         },
       );
+      const flagged = buildGodotPck(4, members, { packFlags: flags });
+      flagged[40] = 1;
+      flagged[103] = 2;
+      const { entries, coverage } = await withReader(
+        flagged,
+        collectEntriesWithCoverage,
+      );
+      expect(entries).toEqual([]);
+      expect(coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            expect.stringContaining(status),
+            expect.stringContaining(
+              "2 nonzero byte(s) in the reserved Godot PCK header words, the first at offset 40",
+            ),
+          ],
+        },
+      ]);
     },
   );
 
@@ -1237,26 +1298,22 @@ describe("Godot PCK resource path normalization", () => {
       await createTestTempDirectory("rea-godot-normalized-"),
       "extracted",
     );
-    const resourceScope = new ArtifactResourceScope();
-    try {
-      const extracted = await extractArtifact({
-        inputPath,
-        inputFormat: "godot-pck",
-        outputRoot,
-        environment: {},
-        integrityPolicy: "fail",
-        resourceScope,
-      });
-      expect(
-        extracted.artifacts.map((entry) => entry.relative_path).sort(),
-      ).toEqual([...expectedPaths].sort());
-      for (let i = 0; i < variedMembers.length; i++)
-        expect(
-          await readFile(join(outputRoot, expectedPaths[i]!), "utf8"),
-        ).toBe(variedMembers[i]!.data);
-    } finally {
-      await resourceScope.close();
-    }
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
+    const extracted = await extractArtifact({
+      inputPath,
+      inputFormat: "godot-pck",
+      outputRoot,
+      environment: {},
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    expect(
+      extracted.artifacts.map((entry) => entry.relative_path).sort(),
+    ).toEqual([...expectedPaths].sort());
+    for (let i = 0; i < variedMembers.length; i++)
+      expect(await readFile(join(outputRoot, expectedPaths[i]!), "utf8")).toBe(
+        variedMembers[i]!.data,
+      );
   });
 
   it.each(["/etc/config", "C:/config", "../config", "res://../config"])(
@@ -1267,23 +1324,58 @@ describe("Godot PCK resource path normalization", () => {
         await createTestTempDirectory("rea-godot-unsafe-"),
         "extracted",
       );
-      const resourceScope = new ArtifactResourceScope();
-      try {
-        await expect(
-          extractArtifact({
-            inputPath,
-            inputFormat: "godot-pck",
-            outputRoot,
-            environment: {},
-            integrityPolicy: "fail",
-            resourceScope,
-          }),
-        ).rejects.toMatchObject({ reason: "path" });
-        await expect(lstat(outputRoot)).rejects.toMatchObject({
-          code: "ENOENT",
-        });
-      } finally {
-        await resourceScope.close();
+      const resourceScope = closedAfterTest(new ArtifactResourceScope());
+      await expect(
+        extractArtifact({
+          inputPath,
+          inputFormat: "godot-pck",
+          outputRoot,
+          environment: {},
+          integrityPolicy: "fail",
+          resourceScope,
+        }),
+      ).rejects.toMatchObject({ reason: "path" });
+      await expect(lstat(outputRoot)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
+});
+
+describe("GodotPckArtifactReader reserved header words", () => {
+  it.each([
+    { version: 1, embedded: false, reservedStart: 20 },
+    { version: 2, embedded: false, reservedStart: 32 },
+    { version: 3, embedded: false, reservedStart: 40 },
+    { version: 4, embedded: true, reservedStart: 40 },
+  ] as const)(
+    "reports nonzero reserved words in format $version, embedded $embedded",
+    async ({ version, embedded, reservedStart }) => {
+      const stored = [{ path: "main.gd", data: "extends Node\n" }];
+      const pack =
+        version === 1 ? buildGodotPck1(stored) : buildGodotPck(version, stored);
+      const carrier = (bytes: Buffer) =>
+        embedded ? embedGodotPck(bytes) : bytes;
+      const clean = await withReader(carrier(pack), collectEntriesWithCoverage);
+      expect(clean.coverage).toMatchObject([{ status: "complete" }]);
+
+      const packStart = carrier(pack).indexOf(pack.subarray(0, 32));
+      for (const at of [0, 63]) {
+        const dirty = Buffer.from(pack);
+        dirty[reservedStart + at] = 0x41;
+        const result = await withReader(
+          carrier(dirty),
+          collectEntriesWithCoverage,
+        );
+        expect(result.entries).toEqual(clean.entries);
+        expect(result.coverage).toEqual([
+          {
+            status: "unknown",
+            limitations: [
+              `1 nonzero byte(s) in the reserved Godot PCK header words, the first at offset ${String(packStart + reservedStart + at)}, were not interpreted or exposed as entries.`,
+            ],
+          },
+        ]);
       }
     },
   );

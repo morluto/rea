@@ -1,7 +1,11 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 
-import { cliOutcomeFromResult, logCliOutcome } from "../cliLogging.js";
+import {
+  type CliOutcome,
+  cliOutcomeFromResult,
+  logCliOutcome,
+} from "../cliLogging.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err } from "../domain/result.js";
 import { withCommandCancellation } from "./commandCancellation.js";
@@ -39,7 +43,7 @@ export interface CliCommandRoute {
   readonly run: (
     input: unknown,
     context: ContractCommandContext,
-  ) => Promise<unknown>;
+  ) => Promise<CliOutcome>;
 }
 
 export type RouteValues = Readonly<Record<string, unknown>>;
@@ -56,7 +60,7 @@ export const commandRoute = <
       CliOptionValues<CliOptions>,
       z.output<Contract["inputSchema"]>
     >,
-  ) => Promise<unknown>,
+  ) => Promise<CliOutcome>,
   route: {
     readonly takes?: (values: RouteValues) => Promise<boolean>;
     readonly requirement: string;
@@ -313,7 +317,7 @@ export const registerRoutedCommand = (
               signal,
               sharedJson,
             );
-            if (!shared.ok) return cliOutcomeFromResult(shared);
+            if (!shared.ok) return shared.error;
             let route = routes.at(-1)!;
             for (const candidate of routes)
               if (
