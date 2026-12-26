@@ -21,6 +21,7 @@ import { byteToHex } from "../../kernel/byteToHex.js";
 import { truncatedInput } from "../../domain/parseFailure.js";
 import {
   OPUS_HEAD,
+  readWaveChunkHeader,
   VK_PIPELINE_CACHE_HEADER_SIZE,
   VK_PIPELINE_CACHE_HEADER_VERSION_ONE,
   WAVE_FORMAT_XMA2,
@@ -719,6 +720,7 @@ export const riffXma2Layout = async (
   const containerEnd = Math.min(fileSize, declaredEnd);
   const chunks: RiffXma2Metadata["chunks"] = [];
   const regions: MediaAssetRegion[] = [];
+  let fmt: RiffXma2Metadata["chunks"][number] | undefined;
   let laterFmt = 0;
   let at = 12;
   let incompleteFraming = false;
@@ -732,13 +734,33 @@ export const riffXma2Layout = async (
       incompleteFraming = true;
       break;
     }
-    const id = headerBytes.toString("latin1", 0, 4);
-    const size = new BinaryReader(headerBytes, true, "riff-xma2").u32(4);
-    const dataAt = at + 8;
-    const payloadEnd = dataAt + size;
-    const alignedEnd = payloadEnd + (size & 1);
-    if (chunks.length > 0 && id === "fmt ") laterFmt++;
-    chunks.push({ id, offset: dataAt, length: size });
+    const { chunk, payloadEnd, alignedEnd, hasListType } = readWaveChunkHeader(
+      headerBytes,
+      at,
+    );
+    const { id, offset: dataAt, length: size } = chunk;
+    const listType =
+      fmt === undefined && hasListType && dataAt + 4 <= containerEnd
+        ? await readRange(dataAt, 4)
+        : undefined;
+    if (listType === "truncated") {
+      incompleteFraming = true;
+      break;
+    }
+    if (
+      fmt === undefined &&
+      (id === "data" || listType?.toString("latin1") === "wavl")
+    )
+      throw malformed(
+        "riff-xma2",
+        "WAVE audio data precedes the fmt chunk",
+        at,
+      );
+    if (id === "fmt ") {
+      if (fmt === undefined) fmt = chunk;
+      else laterFmt++;
+    }
+    chunks.push(chunk);
     if (payloadEnd > containerEnd) {
       incompleteFraming = true;
       limitations.push(
@@ -781,9 +803,8 @@ export const riffXma2Layout = async (
     );
   }
 
-  const fmt = chunks[0];
-  if (fmt?.id !== "fmt ")
-    throw malformed("riff-xma2", "the first WAVE chunk is not fmt", 12);
+  if (fmt === undefined)
+    throw malformed("riff-xma2", "WAVE fmt chunk is missing", 12);
   if (laterFmt > 0)
     limitations.push(
       `${String(laterFmt)} further fmt chunk(s) follow the first; only the first was interpreted.`,

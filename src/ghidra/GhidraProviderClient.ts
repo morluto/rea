@@ -212,6 +212,7 @@ export type GhidraProviderClientFactory = (
   Partial<
     Pick<
       GhidraClient,
+      | "awaitingStart"
       | "callToolIfReady"
       | "cancellationResets"
       | "checkpointRestore"
@@ -1720,6 +1721,10 @@ export const createGhidraProviderClient = (input: {
       if (called === undefined) return undefined;
       return inventoryExecution(operation, called);
     },
+    reuseReadiness: () =>
+      extensionFailure === undefined && client.awaitingStart === true
+        ? "ready"
+        : "unknown",
     operationHealthSnapshot: () => client.operationHealthSnapshot?.(),
     unsavedCloseReport: () => client.unsavedCloseReport?.() ?? null,
     sessionResets: () => {

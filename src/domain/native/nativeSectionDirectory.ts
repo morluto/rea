@@ -76,6 +76,14 @@ export interface NativeSection {
   readonly file_backed: boolean;
   readonly compressed: boolean;
 }
+
+export const elfSectionCompression = (
+  section: Pick<NativeSection, "name" | "compressed">,
+): "header" | "gnu-zlib" | null => {
+  if (section.compressed) return "header";
+  return section.name?.startsWith(".zdebug_") === true ? "gnu-zlib" : null;
+};
+
 export const ELF_PT_NOTE = 4 as const;
 export const ELF_PT_INTERP = 3 as const;
 export const ELF_PT_GNU_EH_FRAME = 0x6474e550 as const;
