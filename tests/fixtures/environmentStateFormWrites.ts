@@ -24,44 +24,37 @@ const formBody = (entity: Entity): Entity => {
   return sent;
 };
 
-export const formLabelRows = (
-  icons: readonly [JsonValue, JsonValue] = ["", ""],
-): TimedCaptureRow[] => {
-  const garden = label(3, "Garden", { description: "Seeds" });
-  const attic = label(4, "Attic", { color: "#00aa44" });
-  return [
-    ["GET", "/api/labels", [KITCHEN, TOOLS]],
-    ["GET", "/api/labels/1", KITCHEN],
-    ["GET", "/api/labels/2", TOOLS],
-    [
-      "POST",
-      "/api/labels",
-      garden,
-      201,
-      { ...formBody(garden), icon: icons[0] },
-    ],
-    ["GET", "/api/labels/3", garden],
-    ["GET", "/api/labels", [garden, KITCHEN, TOOLS]],
-    ["POST", "/api/labels", attic, 201, { ...formBody(attic), icon: icons[1] }],
-    ["GET", "/api/labels/4", attic],
-    ["GET", "/api/labels", [attic, garden, KITCHEN, TOOLS]],
-  ];
-};
+const GARDEN = label(3, "Garden", { description: "Seeds" });
+const ATTIC = label(4, "Attic", { color: "#00aa44" });
+const ZINC = { ...KITCHEN, name: "Zinc" };
+export const FORM_LABEL_ROWS: readonly TimedCaptureRow[] = [
+  ["GET", "/api/labels", [KITCHEN, TOOLS]],
+  ["GET", "/api/labels/1", KITCHEN],
+  ["GET", "/api/labels/2", TOOLS],
+  ["POST", "/api/labels", GARDEN, 201, formBody(GARDEN)],
+  ["GET", "/api/labels/3", GARDEN],
+  ["GET", "/api/labels", [GARDEN, KITCHEN, TOOLS]],
+  ["POST", "/api/labels", ATTIC, 201, formBody(ATTIC)],
+  ["GET", "/api/labels/4", ATTIC],
+  ["GET", "/api/labels", [ATTIC, GARDEN, KITCHEN, TOOLS]],
+];
 
-export const RENAMED_LABEL_ROWS: readonly TimedCaptureRow[] = (() => {
-  const rows = formLabelRows();
-  const zinc = { ...KITCHEN, name: "Zinc" };
-  const [attic, garden] = [
-    label(4, "Attic", { color: "#00aa44" }),
-    label(3, "Garden", { description: "Seeds" }),
-  ];
-  return [
-    ...rows,
-    ["PATCH", "/api/labels/1", zinc, 200, { name: "Zinc" }],
-    ["GET", "/api/labels/1", zinc],
-    ["GET", "/api/labels", [attic, garden, TOOLS, zinc]],
-  ];
-})();
+const renamedLabels: readonly TimedCaptureRow[] = [
+  ["GET", "/api/labels/1", ZINC],
+  ["GET", "/api/labels", [ATTIC, GARDEN, TOOLS, ZINC]],
+];
+
+export const RENAMED_LABEL_ROWS: readonly TimedCaptureRow[] = [
+  ...FORM_LABEL_ROWS,
+  ["PATCH", "/api/labels/1", ZINC, 200, { name: "Zinc" }],
+  ...renamedLabels,
+];
+
+export const BULK_RENAMED_LABEL_ROWS: readonly TimedCaptureRow[] = [
+  ...FORM_LABEL_ROWS,
+  ["PATCH", "/api/labels", [ZINC], 200, [{ id: 1, name: "Zinc" }]],
+  ...renamedLabels,
+];
 
 const page = (results: readonly Entity[]): Entity => ({
   count: results.length,
@@ -261,21 +254,6 @@ export const MINIMAL_CONTACT_ROWS: readonly TimedCaptureRow[] = (() => {
     ["POST", "/api/contacts", minimal, 201, sent(minimal)],
     ["GET", "/api/contacts/3", minimal],
     ["GET", "/api/contacts", [seed, full, minimal]],
-  ];
-})();
-
-export const BULK_RENAMED_LABEL_ROWS: readonly TimedCaptureRow[] = (() => {
-  const rows = formLabelRows();
-  const [attic, garden] = [
-    label(4, "Attic", { color: "#00aa44" }),
-    label(3, "Garden", { description: "Seeds" }),
-  ];
-  const zinc = { ...KITCHEN, name: "Zinc" };
-  return [
-    ...rows,
-    ["PATCH", "/api/labels", [zinc], 200, [{ id: 1, name: "Zinc" }]],
-    ["GET", "/api/labels/1", zinc],
-    ["GET", "/api/labels", [attic, garden, TOOLS, zinc]],
   ];
 })();
 
