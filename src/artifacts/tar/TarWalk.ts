@@ -73,6 +73,7 @@ export interface TarWalk {
   readonly endOffset: number;
   readonly firstNonzeroPadding: number | undefined;
   readonly trailingNonZeroBytes: number;
+  readonly unreportedDumpLists: number;
   readonly streamBytes: number;
   readonly limitations: readonly string[];
 }
@@ -292,6 +293,7 @@ export const walkTar = async (
   const omissions: { path: string; kind: ArtifactTraversalOmissionKind }[] = [];
   const limitations: string[] = [];
   let prefixedMembers = 0;
+  let unreportedDumpLists = 0;
   const dialects = new Set<TarHeaderDialect>();
   let paxHeaders = 0;
   const retained = new Budget(limits.metadata_bytes);
@@ -424,7 +426,12 @@ export const walkTar = async (
       }
       const header = parsed.header;
       dialects.add(header.dialect);
-      const typeflag = header.typeflag;
+      const dumpDirectory =
+        header.dialect === "gnu" &&
+        header.typeflag === TAR_TYPEFLAGS.gnuDumpDirectory;
+      const typeflag = dumpDirectory
+        ? TAR_TYPEFLAGS.directory
+        : header.typeflag;
       const extension =
         typeflag === TAR_TYPEFLAGS.paxLocal ||
         typeflag === TAR_TYPEFLAGS.paxGlobal ||
@@ -545,7 +552,7 @@ export const walkTar = async (
           break;
         }
       }
-      const stored = tarStoredDataBytes(typeflag, storedName, size);
+      const stored = tarStoredDataBytes(header.typeflag, storedName, size);
       const skipped = await stream.skip(stored, signal);
       if (skipped < stored) {
         stop(
@@ -555,6 +562,11 @@ export const walkTar = async (
         );
         break;
       }
+      if (
+        dumpDirectory ||
+        paxValue(global, records, "GNU.dumpdir") !== undefined
+      )
+        unreportedDumpLists += 1;
       const sourcePath = name;
       const path = withoutCurrentDirectoryPrefix(name);
       const role = memberRole(typeflag, name, sparse);
@@ -604,7 +616,7 @@ export const walkTar = async (
           headerOffset,
           dataOffset,
           size: role.member === "file" ? stored : 0,
-          typeflag: typeflagText(typeflag),
+          typeflag: typeflagText(header.typeflag),
           mode: header.mode,
           uid: safeNumber(
             decimal(paxValue(global, records, "uid")) ?? header.uid,
@@ -660,6 +672,10 @@ export const walkTar = async (
     )
       members.pop();
   }
+  if (unreportedDumpLists > 0)
+    limitations.push(
+      `${String(unreportedDumpLists)} GNU incremental folder list(s) are not reported; any renames or files left out as unchanged that they record are not named.`,
+    );
   if (prefixedMembers > 0)
     limitations.push(currentDirectoryPrefixLimitation("tar", prefixedMembers));
   return {
@@ -671,6 +687,7 @@ export const walkTar = async (
     endOffset,
     firstNonzeroPadding,
     trailingNonZeroBytes,
+    unreportedDumpLists,
     streamBytes: stream.position,
     limitations,
   };
