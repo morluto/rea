@@ -5,6 +5,7 @@ import {
   isScalar,
   isSeq,
   Pair,
+  Scalar,
   visit,
   YAMLMap,
   type Document,
@@ -19,6 +20,59 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import { countValues } from "../domain/valueCounts.js";
 import { preserveYamlAliasValues } from "./YamlConfigurationAliases.js";
 import { retainYamlSequenceAnnotations } from "./YamlSequenceAnnotations.js";
+
+export const yamlConfigurationStringOptions = {
+  lineWidth: 0,
+  doubleQuotedAsJSON: true,
+};
+
+const yamlEscapes = /[\u007f-\u009f\u2028\u2029\ufffe\uffff]/gu;
+
+const escapeYamlCharacter = (character: string): string => {
+  if (character === "\u0085") return "\\N";
+  if (character === "\u2028") return "\\L";
+  if (character === "\u2029") return "\\P";
+  const code = character.charCodeAt(0);
+  return (code < 256 ? "\\x" : "\\u") + code.toString(16);
+};
+
+export const yamlConfigurationStringTag = (tag: Tags[number]): Tags[number] => {
+  if (
+    typeof tag === "string" ||
+    tag.tag !== "tag:yaml.org,2002:str" ||
+    tag.stringify === undefined
+  )
+    return tag;
+  const { stringify } = tag;
+  return {
+    ...tag,
+    stringify: (item, context, ...rest) => {
+      const { value } = item;
+      if (typeof value === "string") {
+        if (value.search(yamlEscapes) !== -1)
+          return JSON.stringify(value).replace(
+            yamlEscapes,
+            escapeYamlCharacter,
+          );
+        if (value.endsWith("\n") && /^[ \t\n]+$/u.test(value))
+          return JSON.stringify(value);
+        if (
+          item.type === Scalar.BLOCK_FOLDED &&
+          /(?:^|\n)[ \t]+\n/u.test(value)
+        )
+          return stringify(
+            item,
+            {
+              ...context,
+              options: { ...context.options, blockQuote: "literal" },
+            },
+            ...rest,
+          );
+      }
+      return stringify(item, context, ...rest);
+    },
+  };
+};
 
 export const yamlNumericValuesEqual = (
   left: bigint | number,
