@@ -127,6 +127,12 @@ it.each([false, true])(
       },
       undefined,
       resources,
+      undefined,
+      async () => ({
+        state: "unavailable",
+        reason: "observer_missing",
+        detail: "Simulated terminals cannot run a launcher.",
+      }),
     );
     if (result.ok) throw new Error("Expected controlled finalization failure");
     expect(primaryAnalysisError(result.error).cause).toBe(control.physical);

@@ -2513,6 +2513,8 @@
 
 - Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
 
+- Record process starts, execs, exits and reparenting from kernel events in Linux process captures when the locally built process observer is available, and compare them separately from sampled processes. [#333](https://github.com/morluto/rea/issues/333).
+
 - Run CodeQL language selection on Linux ARM64 to reduce the wait for scans to start.
 
 - Avoid starting CodeQL analyses for ordinary prose in hidden directories. [#20976](https://github.com/morluto/rea/pull/20976). Thanks @XiaoBinGan.

@@ -4,6 +4,7 @@ import {
   digestProcessCommitment,
   processScenarioOutputBudgetProjectionSchema,
 } from "./processScenario.js";
+import { processTreeIssue } from "./processTreeEvents.js";
 import { hasCaptureTruncation } from "./processCaptureCoverage.js";
 
 import type {
@@ -91,6 +92,7 @@ const validateEventJournal = (
     interaction_events: capture.interaction_events.length,
     lifecycle: 2,
     process_samples: capture.process_samples.length,
+    process_tree_events: capture.process_tree?.events.length ?? 0,
     filesystem_checkpoints: capture.filesystem_checkpoints.length,
   };
   const references = new Set<string>();
@@ -443,5 +445,10 @@ export const collectProcessCaptureIssues = (
   validateEventJournal(capture, require);
   validateLifecycle(capture, require);
   validateCoverage(capture, require);
+  const treeIssue =
+    capture.process_tree === undefined
+      ? undefined
+      : processTreeIssue(capture.process_tree, capture.normalization.pids);
+  require(treeIssue === undefined, "process_tree", treeIssue ?? "");
   return issues;
 };

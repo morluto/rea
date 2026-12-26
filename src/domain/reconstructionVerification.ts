@@ -719,8 +719,17 @@ const comparisonObservation = (
     const parsed = readComparisonResult(evidence, "compare_process_captures");
     if (!parsed.ok) throw parsed.error;
     const result = parsed.value.result;
-    if (claim.dimension !== "overall")
-      return { status: result[claim.dimension], limitations: [] };
+    if (claim.dimension !== "overall") {
+      const status = result[claim.dimension];
+      return status === undefined
+        ? {
+            status: "unknown",
+            limitations: [
+              `The comparison has no ${claim.dimension} observations.`,
+            ],
+          }
+        : { status, limitations: [] };
+    }
     if (
       result.status === "unchanged" &&
       result.first_divergence.status === "unknown"
@@ -865,6 +874,7 @@ const processObservationSourceByDimension: Readonly<
   exit: "lifecycle",
   filesystem: "filesystem",
   process: "process",
+  process_events: "process_events",
 };
 
 const sourceProcessCoverage = (
@@ -883,6 +893,11 @@ const sourceProcessCoverage = (
       : [claim.dimension];
   return sources.flatMap(({ evidence_id, capture }) =>
     dimensions.flatMap((dimension) =>
+      !(
+        claim.dimension === "overall" &&
+        dimension === "process_events" &&
+        capture.process_tree?.coverage.state !== "observed"
+      ) &&
       processSourceTruncated(
         capture,
         processObservationSourceByDimension[dimension],
