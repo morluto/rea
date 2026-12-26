@@ -1,13 +1,19 @@
+import { EventEmitter } from "node:events";
 import { expect, it } from "vitest";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
-import { withCommandCancellation } from "../../../src/cli/commandCancellation.js";
+import {
+  CommandCancellationScope,
+  withCommandCancellation,
+} from "../../../src/cli/commandCancellation.js";
 import { cancelledBy } from "../../../src/domain/analysisErrorCore.js";
 import { err } from "../../../src/domain/result.js";
 import { CliOutcome, cliOutcomeFromResult } from "../../../src/cliLogging.js";
 
+const exitStatuses = { SIGINT: 130, SIGTERM: 143, SIGBREAK: 149 } as const;
+
 const observed = async (
-  signal: "SIGINT" | "SIGTERM" | undefined,
+  signal: keyof typeof exitStatuses | undefined,
   format = "throw",
 ) => {
   const cli = createCommandCli();
@@ -75,7 +81,7 @@ it("uses exit 1 for an ordinary command failure", async () => {
 });
 
 it.each(
-  (["SIGINT", "SIGTERM"] as const).flatMap((signal) =>
+  (["SIGINT", "SIGTERM", "SIGBREAK"] as const).flatMap((signal) =>
     ["throw", "json", "csv", "different"].map((format) => ({ signal, format })),
   ),
 )(
@@ -83,8 +89,7 @@ it.each(
   async ({ signal, format }) => {
     const result = await observed(signal, format);
     expect(result.reason).toContain(signal);
-    const expected =
-      format === "different" ? 1 : signal === "SIGINT" ? 130 : 143;
+    const expected = format === "different" ? 1 : exitStatuses[signal];
     const document = JSON.parse(result.output);
     if (format === "csv" || format === "json")
       expect(document.error?.code ?? document.code).toBe("cancelled");
@@ -95,3 +100,22 @@ it.each(
     expect(result.code).toBe(expected);
   },
 );
+
+it("keeps the first signal and publishes its status after cleanup", () => {
+  const host = Object.assign(new EventEmitter(), {
+    exitCode: undefined as number | undefined,
+  });
+  const scope = new CommandCancellationScope(host);
+
+  host.emit("SIGBREAK");
+  host.emit("SIGINT");
+  expect(scope.signal.reason.message).toContain("SIGBREAK");
+  expect(scope.exitStatus).toBe(149);
+  expect(host.exitCode).toBeUndefined();
+
+  scope.finish();
+  expect(host.exitCode).toBe(149);
+
+  scope.close();
+  expect(host.eventNames()).toEqual([]);
+});

@@ -643,12 +643,14 @@ export class OwnerCancellation extends Error {
 export type CallerAbortKind =
   | "interrupt"
   | "terminate"
+  | "break"
   | "request-cancelled"
   | "client-disconnected";
 
 const CALLER_ABORT_MESSAGES: Readonly<Record<CallerAbortKind, string>> = {
   interrupt: "The caller interrupted this operation (SIGINT)",
   terminate: "The caller terminated this operation (SIGTERM)",
+  break: "The caller interrupted this operation (SIGBREAK)",
   "request-cancelled": "The MCP client cancelled this request",
   "client-disconnected": "The client disconnected before this request settled",
 };
@@ -661,7 +663,10 @@ export class CallerAbort extends DOMException {
     super(CALLER_ABORT_MESSAGES[kind], "AbortError");
   }
 
-  static forProcessSignal(signal: "SIGINT" | "SIGTERM"): CallerAbort {
+  static forProcessSignal(
+    signal: "SIGINT" | "SIGTERM" | "SIGBREAK",
+  ): CallerAbort {
+    if (signal === "SIGBREAK") return new CallerAbort("break");
     return new CallerAbort(signal === "SIGINT" ? "interrupt" : "terminate");
   }
 }

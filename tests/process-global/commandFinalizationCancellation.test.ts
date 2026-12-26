@@ -380,6 +380,7 @@ it.each([
   ["evidence-file", "control", "close"],
   ["evidence-file", "SIGINT", "close"],
   ["evidence-file", "SIGTERM", "close"],
+  ["evidence-file", "SIGBREAK", "close"],
   ["request-file", "control", "close"],
   ["request-file", "SIGINT", "close"],
   ["request-file", "SIGTERM", "close"],
@@ -520,7 +521,7 @@ it.each([
             },
       );
       expect(process.exitCode ?? 0).toBe(
-        signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : 0,
+        { control: 0, SIGINT: 130, SIGTERM: 143, SIGBREAK: 149 }[signal],
       );
       if (signal !== "control") expect(interruptHandled).toBe(true);
       expect(project).toHaveBeenCalledTimes(

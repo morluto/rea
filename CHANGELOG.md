@@ -2235,6 +2235,8 @@
 
 - In model checkpoints, report the surviving value when equal numeric dictionary keys are written more than once. [#20522](https://github.com/morluto/rea/pull/20522). Thanks @mvanhorn.
 
+- Let Windows console wrappers cancel a running CLI command with Ctrl+Break and receive exit status 149 after cleanup. [#14502](https://github.com/morluto/rea/pull/14502). Thanks @shengzhaowei.
+
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
