@@ -1,3 +1,7 @@
+import {
+  projectTizenPackageView,
+  projectWebosPackageView,
+} from "./tvPackageView.js";
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
 import {
   prepareArtifactComparisonProjector,
@@ -371,6 +375,8 @@ const retainedViewProjectors: {
   trace_android_references: projectAndroidReferencesView,
   extract_artifact: projectArtifactExtractionView,
   trace_web_source_location: projectWebSourceLocationView,
+  inspect_tizen_package: projectTizenPackageView,
+  inspect_webos_package: projectWebosPackageView,
 };
 
 export interface AnalysisViewAccumulators {

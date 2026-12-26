@@ -261,10 +261,11 @@ it.each([
     create: writeBytes("hello.deb", () => debPackageFixture()),
     format: "deb",
     operation: "inspect_deb_package",
+    additionalOperations: ["inspect_webos_package"],
   },
 ])(
   "inventories $name and routes it to $operation",
-  async ({ create, format, operation }) => {
+  async ({ create, format, operation, additionalOperations = [] }) => {
     const directory = await createTestTempDirectory("rea-standalone-format-");
     const path = await create(directory);
 

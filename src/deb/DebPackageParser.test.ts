@@ -35,7 +35,7 @@ import {
   compressXz,
   replaceXzBindingForTests,
   XZ_DICTIONARY_MAX_BYTES,
-} from "./xzDecoder.js";
+} from "../compression/xzDecoder.js";
 import { zstandardWindowFrameFixture } from "../../tests/fixtures/zipZstandard.js";
 import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";

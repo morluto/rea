@@ -105,6 +105,8 @@ describe("tool families", () => {
       }
     expect(new Set(names).size).toBe(names.length);
     expect(names.sort()).toEqual(TOOL_CONTRACTS.map(({ name }) => name).sort());
+    for (const name of ["inspect_tizen_package", "inspect_webos_package"])
+      expect(toolFamilyId(name)).toBe("artifact");
     for (const name of [
       "export_web_scripts",
       "trace_web_module_imports",

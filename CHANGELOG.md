@@ -1714,6 +1714,8 @@
 
 ### Features
 
+- Inspect Tizen WGT and webOS IPK packages offline, with bounded inventories and signature references, shared archive decoding, and retained partial metadata on later failures. [#16466](https://github.com/morluto/rea/pull/16466). Thanks @codedbyroy. Bound repeated tar metadata independently of decompression, preserve unexamined entry counts as unknown, and use shared regular-file classification. Accept optional ZIP64 tails and legacy ZIP filenames, and preserve XML depth refusals with completed package metadata. Preserve decoded manifest totals beyond 4 GiB in reports and summaries.
+
 - Export artifact comparison changes as JSON Lines with a final Evidence metadata record. [#24482](https://github.com/morluto/rea/issues/24482).
 
 - Show which tools passed the checks for native programs in `rea doctor --json`. A working Android setup can be healthy even when no tool is available for a Windows executable. [#4815](https://github.com/morluto/rea/issues/4815).

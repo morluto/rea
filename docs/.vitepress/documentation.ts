@@ -497,6 +497,11 @@ export const documentationSections = [
         "/python-packaged-applications",
       ),
       guideAtRoute("Debian package inspection", "/deb-package"),
+      guideAtRoute(
+        "Tizen and webOS packages",
+        "/tv-packages",
+        "guides/artifacts/",
+      ),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
       guideAtRoute(
         "Python wheel inspection",

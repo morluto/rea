@@ -1,3 +1,7 @@
+import {
+  tizenPackageSummaryViewResultSchema,
+  webosPackageSummaryViewResultSchema,
+} from "./summarySchemas/tvPackageSummarySchema.js";
 import { nativeByteReadSummaryViewResultSchema } from "./summarySchemas/nativeByteReadSummarySchema.js";
 import { fileStringsSummaryViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
 import { z } from "zod";
@@ -198,6 +202,8 @@ const retainedSummaryViewResultSchemas = {
   inspect_native_instruction: null,
   read_bytes: nativeByteReadSummaryViewResultSchema,
   inspect_file_strings: fileStringsSummaryViewResultSchema,
+  inspect_tizen_package: tizenPackageSummaryViewResultSchema,
+  inspect_webos_package: webosPackageSummaryViewResultSchema,
 } as const satisfies {
   readonly [Operation in RetainedViewOperationName]: z.ZodType | null;
 };

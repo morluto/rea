@@ -1,4 +1,4 @@
-import { compressXz, replaceXzBindingForTests } from "./xzDecoder.js";
+import { replaceXzBindingForTests } from "../compression/xzDecoder.js";
 
 export const abortXzDecodeOnPull = (
   controller: AbortController,
@@ -7,8 +7,9 @@ export const abortXzDecodeOnPull = (
   replaceXzBindingForTests({
     status: "ready",
     api: {
-      compressSync: (input) =>
-        compressXz(typeof input === "string" ? Buffer.from(input) : input),
+      compressSync: () => {
+        throw new Error("The abort fixture only supports decoding.");
+      },
       decompressStream: () =>
         new ReadableStream<Buffer>({
           pull() {

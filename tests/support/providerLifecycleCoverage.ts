@@ -2087,6 +2087,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "rea-tv-package": inProcess(
+    covered(
+      test(
+        "src/application/tvPackage/TvPackageService.test.ts",
+        "inspects %s and validates its summary projection",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/tvPackage/TvPackageService.test.ts",
+        "propagates cancellation through both parser paths",
+      ),
+    ),
+  ),
   "rea-web-script-export": inProcess(
     covered(
       test(
