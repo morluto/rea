@@ -32,13 +32,25 @@ its own artifact.
 
 ## Resource bounds
 
-The decoder admits documents up to 64 MiB, retains at most 256k strings and
-16 MiB of string data, walks at most 256k elements, 1M attributes, 32k
-namespace declarations and 4096 nesting levels, and emits at most 32 MiB of
-XML text. Counts, spans or output beyond those bounds are typed `limit`
-failures with the `capacity` boundary; the declared-file bound reports the
-`file-size` boundary. Chunk extents outside the declared document, a missing
-or duplicated string pool, truncated records, out-of-pool name or value
-indices, unclosed or mismatched elements and impossible header or size
-fields are malformed-input `format` errors. A carrier shorter than its
+`inspect_artifact` and `extract_artifact` accept per-call `artifact_limits.axml`
+controls to override the default admission bounds on the next call without
+restarting REA. Omitted fields keep their defaults:
+
+- `file_bytes`: admitted AXML document size (default 64 MiB).
+- `strings`: string pool entry count (default 262,144).
+- `string_bytes`: retained UTF-16 string pool bytes (default 16 MiB).
+- `elements`: walked element count (default 262,144).
+- `attributes`: walked attribute count (default 1,048,576).
+- `namespaces`: walked namespace declaration count (default 32,768).
+- `depth`: maximum element nesting depth (default 4,096).
+- `output_bytes`: decoded `document.xml` UTF-8 output bytes (default 32 MiB).
+
+Counts, spans or output beyond the active bounds return a typed `limit` failure
+reporting `details.reader_limit` with the parameter to raise (`boundary: "file-size"`
+for `file_bytes` and `boundary: "capacity"` for the other controls). See
+[artifact reader admission](../../reference/limits-and-recovery.md#artifact-reader-admission)
+for shared `artifact_limits` semantics. Chunk extents outside the declared
+document, a missing or duplicated string pool, truncated records, out-of-pool
+name or value indices, unclosed or mismatched elements and impossible header or
+size fields are malformed-input `format` errors. A carrier shorter than its
 declared document keeps its format identity with unknown coverage.

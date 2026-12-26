@@ -697,4 +697,110 @@ describe("axml scope and malformed regressions", () => {
       await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
     });
   });
+
+  it("suppresses layout whitespace under inherited xml:space='preserve'", async () => {
+    const XML = "http://www.w3.org/XML/1998/namespace";
+    const events: readonly AxmlEvent[] = [
+      {
+        kind: "start",
+        name: "p",
+        attrs: [{ ns: XML, name: "space", value: "preserve" }],
+      },
+      { kind: "start", name: "b" },
+      { kind: "end", name: "b" },
+      { kind: "end", name: "p" },
+    ];
+    await withReader(buildAxml(events), async (reader) => {
+      const xml = await text(await reader.open((await list(reader))[0]!));
+      expect(xml).toBe('<p xml:space="preserve"><b/></p>\n');
+    });
+
+    const nested: readonly AxmlEvent[] = [
+      {
+        kind: "start",
+        name: "p",
+        attrs: [{ ns: XML, name: "space", value: "preserve" }],
+      },
+      { kind: "start", name: "m" },
+      { kind: "start", name: "c" },
+      { kind: "end", name: "c" },
+      { kind: "end", name: "m" },
+      {
+        kind: "start",
+        name: "r",
+        attrs: [{ ns: XML, name: "space", value: "default" }],
+      },
+      { kind: "start", name: "d" },
+      { kind: "end", name: "d" },
+      { kind: "end", name: "r" },
+      { kind: "end", name: "p" },
+    ];
+    await withReader(buildAxml(nested), async (reader) => {
+      const xml = await text(await reader.open((await list(reader))[0]!));
+      expect(xml).toBe(
+        '<p xml:space="preserve"><m><c/></m><r xml:space="default">\n    <d/>\n  </r></p>\n',
+      );
+    });
+  });
+
+  it("preserves mixed text surrounding child elements", async () => {
+    const events: readonly AxmlEvent[] = [
+      { kind: "start", name: "p" },
+      { kind: "cdata", text: "before " },
+      { kind: "start", name: "b" },
+      { kind: "cdata", text: "inner" },
+      { kind: "end", name: "b" },
+      { kind: "cdata", text: " after" },
+      { kind: "end", name: "p" },
+    ];
+    await withReader(buildAxml(events), async (reader) => {
+      const xml = await text(await reader.open((await list(reader))[0]!));
+      expect(xml).toBe("<p>before <b>inner</b> after</p>\n");
+    });
+  });
+
+  it("reuses one synthesized android prefix across many resource-mapped attributes", async () => {
+    const attrs = Array.from({ length: 200 }, (_, i) => ({
+      name: `a${i}`,
+      value: String(i),
+    }));
+    const resourceIds = Object.fromEntries(
+      attrs.map((attr, i) => [attr.name, 0x01010000 + i]),
+    );
+    const events: readonly AxmlEvent[] = [
+      { kind: "start", name: "view", attrs },
+      { kind: "end", name: "view" },
+    ];
+    await withReader(buildAxml(events, { resourceIds }), async (reader) => {
+      const xml = await text(await reader.open((await list(reader))[0]!));
+      expect(xml.match(/xmlns:android\d*=/g)?.length).toBe(1);
+      expect(xml).toContain('android:a0="0"');
+      expect(xml).toContain('android:a199="199"');
+      expect(xml).not.toContain("android2:");
+    });
+  });
+
+  it("avoids colliding with a child declaration that rebinds a cached synthesized prefix", async () => {
+    const events: readonly AxmlEvent[] = [
+      { kind: "start", name: "parent", ns: "urn:a" },
+      { kind: "startNs", prefix: "ns1", uri: "urn:b" },
+      {
+        kind: "start",
+        name: "child",
+        ns: "urn:b",
+        attrs: [{ name: "attr", ns: "urn:a", value: "v" }],
+      },
+      { kind: "end", name: "child", ns: "urn:b" },
+      { kind: "endNs", prefix: "ns1", uri: "urn:b" },
+      { kind: "end", name: "parent", ns: "urn:a" },
+    ];
+    await withReader(buildAxml(events), async (reader) => {
+      const xml = await text(await reader.open((await list(reader))[0]!));
+      expect(xml).toContain('<ns1:parent xmlns:ns1="urn:a">');
+      expect(xml).toContain('xmlns:ns1="urn:b"');
+      expect(xml).toContain('xmlns:ns2="urn:a"');
+      expect(xml).toContain('ns2:attr="v"');
+      expect(xml).not.toContain('ns1:attr="v"');
+    });
+  });
 });

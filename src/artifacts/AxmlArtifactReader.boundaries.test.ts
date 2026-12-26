@@ -66,6 +66,12 @@ describe("axml per-call artifact_limits", () => {
       await expect(list(reader)).rejects.toMatchObject({
         reason: "limit",
         message: expect.stringContaining("artifact_limits.axml.output_bytes"),
+        readerLimit: expect.objectContaining({
+          parameter: "artifact_limits.axml.output_bytes",
+          effective_value: 16,
+          unit: "bytes",
+          can_increase: true,
+        }),
       });
     } finally {
       await reader.close();
@@ -557,6 +563,65 @@ describe("axml projection fidelity regressions", () => {
         },
       });
       expect(coverage?.status).toBe("unknown");
+    });
+  });
+
+  it("rejects a nonempty namespace prefix bound to an empty URI", async () => {
+    const events: readonly AxmlEvent[] = [
+      { kind: "startNs", prefix: "p", uri: "" },
+      { kind: "start", name: "root" },
+      { kind: "end", name: "root" },
+      { kind: "endNs", prefix: "p", uri: "" },
+    ];
+    await withReader(buildAxml(events), async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
+    });
+  });
+
+  it("rejects an end-namespace chunk with a header smaller than NODE_HEADER_BYTES", async () => {
+    const events: readonly AxmlEvent[] = [
+      { kind: "startNs", prefix: "p", uri: "urn:a" },
+      { kind: "start", name: "root" },
+      { kind: "end", name: "root" },
+      { kind: "endNs", prefix: "p", uri: "urn:a" },
+    ];
+    const bytes = buildAxml(events);
+    // The end-ns chunk is last; its headerSize u16 sits at +2.
+    const last = bytes.length - 24;
+    bytes.writeUInt16LE(12, last + 2);
+    await withReader(bytes, async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
+    });
+  });
+
+  it("budgets escaped CDATA expansion before materializing it", async () => {
+    const events: readonly AxmlEvent[] = [
+      { kind: "start", name: "e" },
+      { kind: "cdata", text: "&".repeat(7 * 1024 * 1024) },
+      { kind: "end", name: "e" },
+    ];
+    await withReader(buildAxml(events), async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({
+        reason: "limit",
+        boundary: "capacity",
+        readerLimit: expect.objectContaining({
+          parameter: "artifact_limits.axml.output_bytes",
+        }),
+      });
+    });
+  });
+
+  it("handles repeated long namespace prefixes without quadratic NCName rescans", async () => {
+    const prefix = "p".repeat(64 * 1024);
+    const events: AxmlEvent[] = [];
+    for (let i = 0; i < 1000; i++)
+      events.push({ kind: "startNs", prefix, uri: "urn:a" });
+    events.push({ kind: "start", name: "root" }, { kind: "end", name: "root" });
+    for (let i = 0; i < 1000; i++)
+      events.push({ kind: "endNs", prefix, uri: "urn:a" });
+    await withReader(buildAxml(events), async (reader) => {
+      const entries = await list(reader);
+      expect(entries.length).toBe(1);
     });
   });
 });

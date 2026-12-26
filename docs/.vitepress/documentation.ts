@@ -539,11 +539,7 @@ export const documentationSections = [
         "guides/artifacts/",
       ),
       guideAtRoute("WeChat mini-program wxapkg archives", "/wxapkg"),
-      guideAtRoute(
-        "Android binary XML (AXML)",
-        "/axml",
-        "guides/android/",
-      ),
+      guideAtRoute("Android binary XML (AXML)", "/axml", "guides/android/"),
       guideAtRoute("macOS flat installer packages", "/macos-pkg"),
       guideAtRoute(
         "ISO 9660 disc images",

@@ -8,6 +8,7 @@ import {
   AXML_CHUNK_TYPE,
   AXML_HEADER_BYTES,
 } from "../axmlFormat.js";
+import type { ArtifactReaderLimitParameter } from "../artifactReaderLimits.js";
 import type {
   RegionDecodeFailure,
   RegionDecoder,
@@ -139,8 +140,58 @@ export interface AxmlDocumentImage {
 const formatFailure = (message: string): Result<never, RegionDecodeFailure> =>
   err({ kind: "malformed", message });
 
-const limitFailure = (message: string): Result<never, RegionDecodeFailure> =>
-  err({ kind: "limit", message, boundary: "capacity" });
+type AxmlLimitField =
+  | "file_bytes"
+  | "strings"
+  | "string_bytes"
+  | "elements"
+  | "attributes"
+  | "namespaces"
+  | "depth"
+  | "output_bytes";
+
+const axmlLimitFailure = (
+  field: AxmlLimitField,
+  effective: number,
+  unit: "bytes" | "count",
+  boundary: NonNullable<RegionDecodeFailure["boundary"]>,
+  message: string,
+  required?: number,
+): Result<never, RegionDecodeFailure> =>
+  err({
+    kind: "limit",
+    message,
+    boundary,
+    readerLimit: {
+      parameter: `artifact_limits.axml.${field}`,
+      effective,
+      unit,
+      ...(required === undefined ? {} : { required }),
+    },
+  });
+
+const poolLimitFailure = (
+  parameter: ArtifactReaderLimitParameter | undefined,
+  effective: number,
+  unit: "bytes" | "count",
+  message: string,
+  required?: number,
+): Result<never, RegionDecodeFailure> =>
+  err({
+    kind: "limit",
+    message,
+    boundary: "capacity",
+    ...(parameter === undefined
+      ? {}
+      : {
+          readerLimit: {
+            parameter,
+            effective,
+            unit,
+            ...(required === undefined ? {} : { required }),
+          },
+        }),
+  });
 
 const NO_PREFIX = "";
 
@@ -148,6 +199,7 @@ export class StringPool {
   readonly utf8: boolean;
   readonly styleCount: number;
   readonly #strings: string[];
+  #ncNameValid: Uint8Array | undefined;
 
   private constructor(utf8: boolean, styleCount: number, strings: string[]) {
     this.utf8 = utf8;
@@ -165,6 +217,24 @@ export class StringPool {
     return index < this.#strings.length ? (this.#strings[index] ?? null) : null;
   }
 
+  /**
+   * Memoized XML NCName check per pool index so repeated namespace or
+   * element records referencing a long pool string scan it at most once.
+   */
+  isNcName(index: number): boolean {
+    if (index === NO_INDEX || index >= this.#strings.length) return false;
+    let cache = this.#ncNameValid;
+    if (cache === undefined) {
+      cache = new Uint8Array(this.#strings.length);
+      this.#ncNameValid = cache;
+    }
+    const cached = cache[index]!;
+    if (cached !== 0) return cached === 1;
+    const valid = XML_NCNAME.test(this.#strings[index]!);
+    cache[index] = valid ? 1 : 2;
+    return valid;
+  }
+
   static parse(
     reader: BinaryReader,
     base: number,
@@ -174,6 +244,8 @@ export class StringPool {
       maxStrings?: number;
       maxStringBytes?: number;
       requireXmlChars?: boolean;
+      stringsParameter?: ArtifactReaderLimitParameter;
+      stringBytesParameter?: ArtifactReaderLimitParameter;
     } = {},
   ): Result<StringPool, RegionDecodeFailure> {
     if (header.headerSize < 28)
@@ -188,8 +260,12 @@ export class StringPool {
     const maxStrings = limits.maxStrings ?? AXML_MAX_STRINGS;
     const maxStringBytes = limits.maxStringBytes ?? AXML_MAX_STRING_BYTES;
     if (stringCount > maxStrings)
-      return limitFailure(
+      return poolLimitFailure(
+        limits.stringsParameter,
+        maxStrings,
+        "count",
         `string pool declares ${stringCount} strings above the ${maxStrings} bound`,
+        stringCount,
       );
     if (styleCount > stringCount)
       return formatFailure(
@@ -248,7 +324,10 @@ export class StringPool {
       const units = peekStringUnits(reader.bytes, at, dataEnd, utf8);
       if (units === undefined) return formatFailure(`string ${i} is truncated`);
       if (!retained.tryCharge(units * 2))
-        return limitFailure(
+        return poolLimitFailure(
+          limits.stringBytesParameter,
+          maxStringBytes,
+          "bytes",
           `string data exceeds the ${maxStringBytes}-byte bound`,
         );
       const decoded = utf8
@@ -495,13 +574,14 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
 
   write(chunk: Uint8Array): Result<void, RegionDecodeFailure> {
     if (!this.#inputBudget.tryCharge(chunk.length))
-      return err({
-        kind: "limit",
-        message:
-          `AXML input exceeds the ${this.limits.fileBytes}-byte bound. ` +
+      return axmlLimitFailure(
+        "file_bytes",
+        this.limits.fileBytes,
+        "bytes",
+        "file-size",
+        `AXML input exceeds the ${this.limits.fileBytes}-byte bound. ` +
           axmlRecovery("file_bytes"),
-        boundary: "capacity",
-      });
+      );
     this.#chunks.push(chunk.slice());
     return ok(undefined);
   }
@@ -575,6 +655,8 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         maxStrings: limits.strings,
         maxStringBytes: limits.stringBytes,
         requireXmlChars: true,
+        stringsParameter: "artifact_limits.axml.strings",
+        stringBytesParameter: "artifact_limits.axml.string_bytes",
       },
     );
     if (!poolResult.ok) return poolResult;
@@ -608,6 +690,7 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
     let elementOrdinal = 0;
     let attributeCount = 0;
     let synthNsCount = 0;
+    let androidSynthCount = 1;
     let rootSeen = false;
     let uninterpretedChunks = 0;
     const stack: {
@@ -619,6 +702,8 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       text: boolean;
       /** Direct text or comments forbid layout whitespace inside. */
       mixed: boolean;
+      /** Inherited xml:space="preserve" forbids layout whitespace inside. */
+      preserveSpace: boolean;
       /** Emitted bindings to undo when the element closes. */
       decls: { prefix: string; prior: string | undefined }[];
     }[] = [];
@@ -628,13 +713,14 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
     const emit = (text: string): Result<void, RegionDecodeFailure> => {
       const encoded = encoder.encode(text);
       if (!outputBudget.tryCharge(encoded.length))
-        return err({
-          kind: "limit",
-          message:
-            `decoded XML exceeds the ${limits.outputBytes}-byte bound. ` +
+        return axmlLimitFailure(
+          "output_bytes",
+          limits.outputBytes,
+          "bytes",
+          "capacity",
+          `decoded XML exceeds the ${limits.outputBytes}-byte bound. ` +
             axmlRecovery("output_bytes"),
-          boundary: "capacity",
-        });
+        );
       out.push(encoded);
       return ok(undefined);
     };
@@ -664,6 +750,41 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
     const wrapComment = (text: string): string =>
       `<!--${sanitizeComment(text)}-->`;
 
+    const sanitizedCommentByteLength = (text: string): number => {
+      let bytes = 7; // "<!--" + "-->"
+      let prevDash = false;
+      for (const ch of text) {
+        if (ch === "-") {
+          bytes += prevDash ? 2 : 1;
+          prevDash = true;
+        } else {
+          prevDash = false;
+          const code = ch.codePointAt(0)!;
+          bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+        }
+      }
+      if (prevDash) bytes += 1;
+      return bytes;
+    };
+
+    const emitComment = (
+      lead: string,
+      text: string,
+    ): Result<void, RegionDecodeFailure> => {
+      const nextBytes = lead.length + sanitizedCommentByteLength(text);
+      if (!outputBudget.tryCharge(nextBytes))
+        return axmlLimitFailure(
+          "output_bytes",
+          limits.outputBytes,
+          "bytes",
+          "capacity",
+          `decoded XML exceeds the ${limits.outputBytes}-byte bound. ` +
+            axmlRecovery("output_bytes"),
+        );
+      out.push(encoder.encode(`${lead}${wrapComment(text)}`));
+      return ok(undefined);
+    };
+
     /**
      * ResXMLTree_node carries an optional comment string index at base + 12;
      * emit it as an XML comment at the node's position, indented to `depth`.
@@ -678,13 +799,14 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       if (text === null || text === undefined)
         return err(formatError(`node comment index ${index} is invalid`));
       // Indentation inserts whitespace text; suppress it inside mixed
-      // content so the parent's character data stays untouched.
+      // content or xml:space="preserve" so character data stays untouched.
       const parent = stack.at(-1);
       const lead =
-        parent !== undefined && (parent.text || parent.mixed)
+        parent !== undefined &&
+        (parent.text || parent.mixed || parent.preserveSpace)
           ? ""
           : `\n${"  ".repeat(depth)}`;
-      return emit(`${lead}${wrapComment(text)}`);
+      return emitComment(lead, text);
     };
 
     /** Optional names: the absent index yields an empty prefix/name. */
@@ -709,7 +831,7 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         return err(formatError("a required name index is absent"));
       const name = nameOf(index);
       if (!name.ok) return name;
-      if (!XML_NCNAME.test(name.value))
+      if (!pool.isNcName(index))
         return err(formatError(`name index ${index} is not an XML NCName`));
       return name;
     };
@@ -747,6 +869,24 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       if (emittedNs.get(prefix) !== uri) decls.set(prefix, uri);
     };
 
+    /**
+     * Whether a non-empty prefix can safely represent `uri` on the current tag
+     * without colliding with queued, source-declared or in-scope bindings.
+     */
+    const isPrefixUsableFor = (
+      decls: Map<string, string>,
+      prefix: string,
+      uri: string,
+    ): boolean => {
+      if (prefix === NO_PREFIX || prefix === "xml" || prefix === "xmlns")
+        return false;
+      if (decls.has(prefix)) return decls.get(prefix) === uri;
+      const active = nsByPrefix.get(prefix);
+      if (active !== undefined && active.at(-1) !== uri) return false;
+      if (emittedNs.has(prefix) && emittedNs.get(prefix) !== uri) return false;
+      return true;
+    };
+
     /** An inferred `android:` prefix needs one synthesized declaration. */
     const inferAndroidPrefix = (
       decls: Map<string, string>,
@@ -758,17 +898,26 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         needDecl(decls, name, ANDROID_NS_URI);
         return ok(binding);
       }
+      // Reuse an already synthesized binding when it still belongs to the
+      // Android URI in the current scope and tag declarations.
+      const existing = synthNs.get(ANDROID_NS_URI);
+      if (
+        existing !== undefined &&
+        isPrefixUsableFor(decls, existing, ANDROID_NS_URI)
+      ) {
+        needDecl(decls, existing, ANDROID_NS_URI);
+        return ok(`${existing}:`);
+      }
       // The preferred `android` prefix may already be bound to another URI
       // in scope; rebinding it here would silently change the expanded names
       // of elements using it, so fall back to an actually unused prefix.
       let prefix = "android";
-      let attempt = 1;
-      while (
-        nsByPrefix.has(prefix) ||
-        emittedNs.has(prefix) ||
-        decls.has(prefix)
-      )
-        prefix = `android${++attempt}`;
+      if (!isPrefixUsableFor(decls, prefix, ANDROID_NS_URI)) {
+        prefix = `android${++androidSynthCount}`;
+        while (!isPrefixUsableFor(decls, prefix, ANDROID_NS_URI))
+          prefix = `android${++androidSynthCount}`;
+      }
+      synthNs.set(ANDROID_NS_URI, prefix);
       needDecl(decls, prefix, ANDROID_NS_URI);
       return ok(`${prefix}:`);
     };
@@ -801,23 +950,17 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       // cannot use the default namespace and elements without one would
       // lose their URI identity.
       const existing = synthNs.get(uri);
-      if (existing !== undefined) {
+      if (existing !== undefined && isPrefixUsableFor(decls, existing, uri)) {
         needDecl(decls, existing, uri);
         return ok(`${existing}:`);
       }
       // The generated prefix must be actually unused: a document may have
       // declared `ns1` itself, or reserved a spec-defined prefix.
       let prefix = `ns${++synthNsCount}`;
-      while (
-        nsByPrefix.has(prefix) ||
-        emittedNs.has(prefix) ||
-        decls.has(prefix) ||
-        prefix === "xml" ||
-        prefix === "xmlns"
-      )
+      while (!isPrefixUsableFor(decls, prefix, uri))
         prefix = `ns${++synthNsCount}`;
       synthNs.set(uri, prefix);
-      decls.set(prefix, uri);
+      needDecl(decls, prefix, uri);
       return ok(`${prefix}:`);
     };
 
@@ -910,9 +1053,13 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         const declaredPrefix = prefix ?? NO_PREFIX;
         // A prefix names a binding, so it obeys the same NCName rule as
         // element names; spec-reserved prefixes and URIs keep their fixed
-        // counterparts.
-        if (declaredPrefix !== NO_PREFIX && !XML_NCNAME.test(declaredPrefix))
+        // counterparts. XML 1.0 forbids binding a nonempty prefix to "".
+        if (declaredPrefix !== NO_PREFIX && !pool.isNcName(prefixIndex))
           return formatFailure("namespace prefix is not an XML NCName");
+        if (declaredPrefix !== NO_PREFIX && uri === "")
+          return formatFailure(
+            "namespace declaration binds a nonempty prefix to an empty URI",
+          );
         if (
           declaredPrefix === "xmlns" ||
           uri === XMLNS_NS_URI ||
@@ -928,7 +1075,11 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         if (!noted.ok) return noted;
         nsCount++;
         if (nsCount > limits.namespaces)
-          return limitFailure(
+          return axmlLimitFailure(
+            "namespaces",
+            limits.namespaces,
+            "count",
+            "capacity",
             `namespace count exceeds the ${limits.namespaces} bound. ` +
               axmlRecovery("namespaces"),
           );
@@ -951,7 +1102,7 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         nsStack.push({ prefix: declaredPrefix, uri });
         pendingNs.set(declaredPrefix, uri);
       } else if (type === CHUNK_END_NAMESPACE) {
-        if (size < NODE_HEADER_BYTES + 8)
+        if (headerSize < NODE_HEADER_BYTES || size < NODE_HEADER_BYTES + 8)
           return formatFailure("end-namespace chunk is too small");
         const prefixIndex = reader.u32(base + NODE_HEADER_BYTES);
         const uriIndex = reader.u32(base + NODE_HEADER_BYTES + 4);
@@ -1012,7 +1163,11 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         if (base + NODE_HEADER_BYTES + attrStart + attrCount * attrSize > next)
           return formatFailure("attribute records extend past the chunk end");
         if (stack.length >= limits.depth)
-          return limitFailure(
+          return axmlLimitFailure(
+            "depth",
+            limits.depth,
+            "count",
+            "capacity",
             `element depth exceeds the ${limits.depth} bound. ` +
               axmlRecovery("depth"),
           );
@@ -1023,7 +1178,11 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         }
         elementCount++;
         if (elementCount > limits.elements)
-          return limitFailure(
+          return axmlLimitFailure(
+            "elements",
+            limits.elements,
+            "count",
+            "capacity",
             `element count exceeds the ${limits.elements} bound. ` +
               axmlRecovery("elements"),
           );
@@ -1067,6 +1226,7 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         // Duplicate detection keys local names under one shared URI string
         // per namespace; repeating the URI per record would multiply heap.
         const seenAttrs = new Map<string, Set<string>>();
+        let preserveSpace = stack.at(-1)?.preserveSpace ?? false;
         for (let i = 0; i < attrCount; i++) {
           const at = base + NODE_HEADER_BYTES + attrStart + i * attrSize;
           const aNs = reader.u32(at);
@@ -1136,9 +1296,17 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
             return formatFailure(
               `attribute ${aNameIndex} value cannot be rendered`,
             );
+          if (expandedUri === XML_NS_URI && aName.value === "space") {
+            if (value === "preserve") preserveSpace = true;
+            else if (value === "default") preserveSpace = false;
+          }
           attributeCount++;
           if (attributeCount > limits.attributes)
-            return limitFailure(
+            return axmlLimitFailure(
+              "attributes",
+              limits.attributes,
+              "count",
+              "capacity",
               `attribute count exceeds the ${limits.attributes} bound. ` +
                 axmlRecovery("attributes"),
             );
@@ -1148,7 +1316,11 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           const nextBytes =
             encoder.encode(leader).length + escapedAttrByteLength(value) + 1;
           if (!outputBudget.tryCharge(nextBytes))
-            return limitFailure(
+            return axmlLimitFailure(
+              "output_bytes",
+              limits.outputBytes,
+              "bytes",
+              "capacity",
               `decoded XML exceeds the ${limits.outputBytes}-byte bound. ` +
                 axmlRecovery("output_bytes"),
             );
@@ -1156,7 +1328,10 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         }
         const parent = stack.at(-1);
         const indent =
-          parent === undefined || parent.text || parent.mixed
+          parent === undefined ||
+          parent.text ||
+          parent.mixed ||
+          parent.preserveSpace
             ? ""
             : `\n${"  ".repeat(stack.length)}`;
         const opened = emit(`${indent}<${elemPrefix.value}${nameResult.value}`);
@@ -1170,7 +1345,11 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
             (prefix === NO_PREFIX ? 0 : escapedAttrByteLength(prefix) + 1) +
             escapedAttrByteLength(uri);
           if (!outputBudget.tryCharge(nextBytes))
-            return limitFailure(
+            return axmlLimitFailure(
+              "output_bytes",
+              limits.outputBytes,
+              "bytes",
+              "capacity",
               `decoded XML exceeds the ${limits.outputBytes}-byte bound. ` +
                 axmlRecovery("output_bytes"),
             );
@@ -1193,6 +1372,7 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           name: `${elemPrefix.value}${nameResult.value}`,
           text: false,
           mixed: mixedElements.has(elementOrdinal++),
+          preserveSpace,
           decls: declUndo,
         });
         pendingOpen = true;
@@ -1244,8 +1424,11 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
             pendingOpen = false;
             open.text = true;
           }
-          const wrote = emit(
-            `${open.text || open.mixed ? "" : `\n${"  ".repeat(stack.length + 1)}`}${wrapComment(text)}`,
+          const wrote = emitComment(
+            open.text || open.mixed || open.preserveSpace
+              ? ""
+              : `\n${"  ".repeat(stack.length + 1)}`,
+            text,
           );
           if (!wrote.ok) return wrote;
         }
@@ -1257,7 +1440,10 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           const wrote = emit(`</${open.name}>`);
           if (!wrote.ok) return wrote;
         } else {
-          const lead = open.mixed ? "" : `\n${"  ".repeat(stack.length)}`;
+          const lead =
+            open.mixed || open.preserveSpace
+              ? ""
+              : `\n${"  ".repeat(stack.length)}`;
           const wrote = emit(`${lead}</${open.name}>`);
           if (!wrote.ok) return wrote;
         }
@@ -1281,7 +1467,7 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
             return err(
               formatError(`node comment index ${commentIndex} is invalid`),
             );
-          const noted = emit(wrapComment(comment));
+          const noted = emitComment("", comment);
           if (!noted.ok) return noted;
         }
         // Text preserves declared characters; no layout whitespace is added.
@@ -1293,20 +1479,25 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         // An empty record emits nothing; its zero-byte buffer would still
         // grow the retained output list.
         if (text.length > 0) {
-          // Outside the root only whitespace may appear, and XML does not
-          // recognize character references there: emit it literally rather
+          // Outside the root only ASCII whitespace may appear, and XML does
+          // not recognize character references there: emit it literally rather
           // than spelling a carriage return as `&#13;`. Inside the root the
           // escaped form preserves declared characters through reparsing.
+          // Charge the expanded UTF-8 size before materializing escaped text.
           const outsideRoot = stack.length === 0;
-          const projected = outsideRoot ? text : escapeXml(text);
           const nextBytes = outsideRoot
-            ? encoder.encode(text).length
+            ? text.length
             : escapedTextByteLength(text);
           if (!outputBudget.tryCharge(nextBytes))
-            return limitFailure(
+            return axmlLimitFailure(
+              "output_bytes",
+              limits.outputBytes,
+              "bytes",
+              "capacity",
               `decoded XML exceeds the ${limits.outputBytes}-byte bound. ` +
                 axmlRecovery("output_bytes"),
             );
+          const projected = outsideRoot ? text : escapeXml(text);
           out.push(encoder.encode(projected));
         }
         const top = stack.at(-1);
@@ -1379,12 +1570,14 @@ export const createAxmlDecoder = (
   if (!Number.isSafeInteger(fileBytes) || fileBytes < 0)
     return err({ kind: "malformed", message: "invalid file size" });
   if (fileBytes > limits.fileBytes)
-    return err({
-      kind: "limit",
-      message:
-        `AXML file ${fileBytes} exceeds the ${limits.fileBytes}-byte bound. ` +
+    return axmlLimitFailure(
+      "file_bytes",
+      limits.fileBytes,
+      "bytes",
+      "file-size",
+      `AXML file ${fileBytes} exceeds the ${limits.fileBytes}-byte bound. ` +
         axmlRecovery("file_bytes"),
-      boundary: "file-size",
-    });
+      fileBytes,
+    );
   return ok(new BufferedAxmlDecoder(fileBytes, limits));
 };
