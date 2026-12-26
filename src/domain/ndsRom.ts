@@ -77,12 +77,13 @@ const UNIT_CODES = { 0: "nds", 2: "nds-dsi", 3: "dsi" } as const;
 
 export const hasNdsHeader = (prefix: Uint8Array): boolean => {
   if (prefix.length < LOGO_CRC_OFFSET + 2) return false;
-  if (readUint16At(prefix, LOGO_CRC_OFFSET, true) !== NDS_LOGO_CRC)
-    return false;
   if (!Object.hasOwn(UNIT_CODES, prefix[0x12]!)) return false;
   if (readUint32At(prefix, 0x20, true) < NDS_HEADER_BYTES) return false;
-  if (ndsCrc16(prefix.subarray(LOGO_OFFSET, LOGO_CRC_OFFSET)) === NDS_LOGO_CRC)
-    return true;
+  const declared = readUint16At(prefix, LOGO_CRC_OFFSET, true);
+  const logoMatches =
+    ndsCrc16(prefix.subarray(LOGO_OFFSET, LOGO_CRC_OFFSET)) === declared;
+  if (declared !== NDS_LOGO_CRC && !logoMatches) return false;
+  if (declared === NDS_LOGO_CRC && logoMatches) return true;
   return (
     prefix.length >= HEADER_CRC_OFFSET + 2 &&
     ndsCrc16(prefix.subarray(0, HEADER_CRC_OFFSET)) ===
