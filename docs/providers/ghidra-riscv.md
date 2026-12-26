@@ -13,7 +13,9 @@ order, `e_type`, `e_flags`, and the ISA string that `.riscv.attributes`
 declares. Recognition does not mean every provider or RISC-V variant is
 supported. Existing PE, managed and Mach-O architecture sets are unchanged.
 Headerless inputs use the separate [raw-binary admission
-boundary](raw-binary.md); raw RISC-V images are not supported.
+boundary](raw-binary.md). It opens [raw 32-bit
+RISC-V](raw-binary.md#risc-v-32-bit) with Ghidra's stock calling convention, and
+none of the ABI corrections on this page apply there.
 
 The Ghidra lane admits little-endian `ET_EXEC` images and position-independent
 executables (`ET_DYN` with `PT_INTERP`) with no `EF_RISCV_RVE`, `EF_RISCV_TSO`,

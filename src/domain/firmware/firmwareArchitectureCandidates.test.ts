@@ -1169,6 +1169,34 @@ describe("scanFirmwareArchitectureCandidates instruction census and controls", (
   });
 });
 
+it.each([
+  ["little", 32, true, "starts with code"],
+  ["little", "unknown", false, "confirm the word size"],
+  ["unknown", 32, false, "confirm the word size and byte order"],
+  ["little", 64, false, "64-bit RISC-V is not admitted"],
+  ["big", 32, false, "(big-endian)"],
+] as const)(
+  "offers riscv32 for %s-endian RISC-V with word size %s: %s",
+  (byteOrder, wordSize, offered, reason) => {
+    const suggestion = buildRawBinarySuggestion({
+      cpuFamily: "riscv",
+      byteOrder,
+      wordSize,
+    });
+    expect(suggestion.admitted_today).toBe(offered);
+    expect(suggestion.note).toContain(reason);
+    expect(suggestion.open_binary_arguments).toEqual(
+      offered
+        ? {
+            format: "raw-binary",
+            architecture: "riscv32",
+            entry_point_required: true,
+          }
+        : null,
+    );
+  },
+);
+
 describe("scanFirmwareArchitectureCandidates bounded window and sampling invariants", () => {
   it("detects headers straddling 1 MiB scan windows without scanning unbounded buffer suffixes", async () => {
     const uimage = buildUImage({

@@ -86,6 +86,12 @@ export const ghidraRawBinaryLanguage = (
         compilerSpecId: "default",
         defaultAddressSpace: "ram",
       };
+    case "riscv32":
+      return {
+        languageId: RISCV32_LANGUAGE_ID,
+        compilerSpecId: "gcc",
+        defaultAddressSpace: "ram",
+      };
     case "x86":
       return {
         languageId: "x86:LE:32:default",
@@ -113,8 +119,20 @@ export const ghidraRawBinaryLanguage = (
   }
 };
 
+const RISCV32_LANGUAGE_ID = "RISCV:LE:32:default";
+
+const RISCV32_CALLING_CONVENTION =
+  "Ghidra's RISC-V compiler model assumes the ilp32d calling convention, and a raw image does not state its own. In firmware built for ilp32, which is common on small chips, floating-point arguments and results can appear in the wrong registers. Vendor instructions have no modeled effect.";
+
+const rawLanguageLimitations = (
+  language: GhidraRawBinaryLanguage,
+): readonly string[] =>
+  language.languageId === RISCV32_LANGUAGE_ID
+    ? [RISCV32_CALLING_CONVENTION]
+    : [];
+
 const GENERIC_RAW_LANGUAGES =
-  "Little-endian generic Ghidra languages are used for x86, x86_64, arm, arm64, and NMOS 6502; m68k uses the big-endian 68000 default language, which decodes the 68040 superset; 8051 uses the big-endian 16-bit MCS-51 default language with CODE as its default space. Big-endian ARM, the 65C02 and 65816, separate 68020, 68030, CPU32 or ColdFire languages, and the 80251, 80390, MX51 and CIP-51 variants are not offered. ARM M-profile code needs architecture_variant, which names only ARM M profiles.";
+  "Little-endian generic Ghidra languages are used for x86, x86_64, arm, arm64, and NMOS 6502; m68k uses the big-endian 68000 default language, which decodes the 68040 superset; 8051 uses the big-endian 16-bit MCS-51 default language with CODE as its default space; riscv32 uses the little-endian 32-bit RISC-V default language, which includes compressed and floating-point instructions. Vendor RISC-V extensions, 64-bit RISC-V, big-endian ARM, the 65C02 and 65816, separate 68020, 68030, CPU32 or ColdFire languages, and the 80251, 80390, MX51 and CIP-51 variants are not offered. ARM M-profile code needs architecture_variant, which names only ARM M profiles.";
 
 export const ghidraRawBinaryLimitations = (
   load: RawBinaryLoad,
@@ -124,6 +142,7 @@ export const ghidraRawBinaryLimitations = (
     ? [
         "Headerless raw-binary analysis uses the caller-supplied architecture and entry address; file offset 0 is mapped at that address. Headers are not discovered from file bytes.",
         GENERIC_RAW_LANGUAGES,
+        ...rawLanguageLimitations(language),
         "Static analysis does not emulate reset vectors, memory-mapped I/O, or firmware boot sequences.",
       ]
     : [

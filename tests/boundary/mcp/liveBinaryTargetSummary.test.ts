@@ -103,15 +103,24 @@ const targets: readonly BinaryTarget[] = [
     managed: false,
     executableRole: "application",
   },
-  ...(["x86", "x86_64", "arm", "arm64", "6502", "m68k", "8051"] as const).map(
-    (architecture) => ({
-      ...executable,
-      format: "raw-binary" as const,
-      architecture,
-      availableArchitectures: [architecture],
-      rawLoad: rawLoadAtEntry("0x00001000"),
-    }),
-  ),
+  ...(
+    [
+      "x86",
+      "x86_64",
+      "arm",
+      "arm64",
+      "6502",
+      "m68k",
+      "8051",
+      "riscv32",
+    ] as const
+  ).map((architecture) => ({
+    ...executable,
+    format: "raw-binary" as const,
+    architecture,
+    availableArchitectures: [architecture],
+    rawLoad: rawLoadAtEntry("0x00001000"),
+  })),
   {
     ...executable,
     format: "gamecube-dol",

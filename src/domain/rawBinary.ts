@@ -30,6 +30,7 @@ export const BINARY_ARCHITECTURES = [
   "6502",
   "m68k",
   "8051",
+  "riscv32",
 ] as const satisfies readonly BinaryArchitecture[];
 
 const RAW_BINARY_ARCHITECTURE_LIST = new Intl.ListFormat("en", {
@@ -179,7 +180,8 @@ const addressWidth = (architecture: BinaryArchitecture): bigint =>
     ? 0xffffn
     : architecture === "x86" ||
         architecture === "arm" ||
-        architecture === "m68k"
+        architecture === "m68k" ||
+        architecture === "riscv32"
       ? 0xffffffffn
       : 0xffffffffffffffffn;
 
@@ -296,9 +298,12 @@ export const admitRawBinary = (input: {
             }
           : undefined,
       );
-    else if (architecture.data === "m68k" && entry.value % 2n !== 0n)
+    else if (
+      (architecture.data === "m68k" || architecture.data === "riscv32") &&
+      entry.value % 2n !== 0n
+    )
       return selectionRejected(
-        `raw-binary m68k entry_point ${entry.canonical} must be 2-byte aligned`,
+        `raw-binary ${architecture.data} entry_point ${entry.canonical} must be 2-byte aligned`,
         "entry_point",
       );
   }

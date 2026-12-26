@@ -381,11 +381,13 @@ file-size limit.
 
 ## Analyzing a segment
 
-Inventory does not disassemble code or build a memory map. `open_binary`
-admits neither RISC-V nor Xtensa as a raw-binary architecture, so a segment
-cannot yet be opened as a raw image. Each segment's `source_location` and
-`load_addr` give the file offset and address to map it at by hand, for
-example with the Rizin tool's `om` command.
+Inventory does not disassemble code or build a memory map. Each segment's
+`source_location` and `load_addr` give its file offset and address. After you
+extract a RISC-V code segment, `open_binary` can open it as [raw
+`riscv32`](providers/raw-binary.md#risc-v-32-bit) when its first bytes are code,
+with `entry_point` set to `load_addr`. The other segments stay unmapped. Xtensa
+isn't a raw-binary architecture, so map those segments by hand, for example with
+the Rizin tool's `om` command.
 
 ## Verification
 
