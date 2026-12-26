@@ -557,6 +557,32 @@ describe.each([
     ]);
   });
 
+  it("lists a POSIX incremental backup whose folder list holds a name that is not UTF-8", async () => {
+    const dumpList = Buffer.from("28 GNU.dumpdir=Ycafé\0Dsub\0\0\n", "latin1");
+    expect(dumpList).toHaveLength(28);
+    const result = await read(
+      build([
+        { name: "PaxHeader", type: "x", data: dumpList },
+        { name: "s/", type: "5" },
+        { name: "s/sub/", type: "5" },
+        { name: "s/sub/z.txt", data: "z" },
+      ]),
+    );
+    expect(result.entries.map(({ path }) => path)).toEqual([
+      "s/",
+      "s/sub/",
+      "s/sub/z.txt",
+    ]);
+    expect(result.contents.get("s/sub/z.txt")).toBe("z");
+    expect(result.metadata).toMatchObject({ end_state: "end-marker" });
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringMatching(/^1 GNU incremental folder list/u)],
+      },
+    ]);
+  });
+
   it("omits typeflag D as a vendor record outside GNU headers", async () => {
     const result = await read(
       build([

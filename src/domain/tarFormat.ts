@@ -386,6 +386,8 @@ const PAX_BINARY_KEYWORDS = new Set([
   "GNU.sparse.name",
 ]);
 
+const PAX_DUMP_DIRECTORY_KEYWORD = "GNU.dumpdir";
+
 const SCHILY_XATTR_PREFIX = "SCHILY.xattr.";
 
 export interface TarPaxHeader {
@@ -411,6 +413,10 @@ export const parsePaxRecords = (
       isStrictUtf8(key)
     )
       return;
+    if (keyword === PAX_DUMP_DIRECTORY_KEYWORD) {
+      records.set(keyword, bufferView(value).toString("latin1"));
+      return;
+    }
     const utf8 = isStrictUtf8(value);
     if (!utf8 && !PAX_BINARY_KEYWORDS.has(keyword)) {
       invalidValue = true;
