@@ -1,7 +1,9 @@
-import { join } from "node:path";
+import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
+import { join, posix, win32 } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseConfig } from "../config/parseConfig.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
@@ -26,8 +28,10 @@ const host = (
 ): BinaryNinjaHeadlessInstallationHost => ({
   platform,
   programFiles: "C:\\Program Files",
-  isRegularFile: (path) => files.includes(path),
-  isDirectory: (path) => directories.includes(path),
+  probe: (path, component) =>
+    (component === "directory" ? directories : files).includes(path)
+      ? "present"
+      : "missing",
 });
 
 const peTarget: BinaryTarget = {
@@ -60,9 +64,13 @@ describe("Binary Ninja headless availability", () => {
   });
 
   it("probes the Windows vendor default without reading PATH", () => {
-    const installDir = join("C:\\Program Files", "Vector35", "BinaryNinja");
-    const api = join(installDir, "python", "binaryninja", "__init__.py");
-    const python = join(installDir, "plugins", "python", "python.exe");
+    const installDir = win32.join(
+      "C:\\Program Files",
+      "Vector35",
+      "BinaryNinja",
+    );
+    const api = win32.join(installDir, "python", "binaryninja", "__init__.py");
+    const python = win32.join(installDir, "plugins", "python", "python.exe");
     const provider = new BinaryNinjaHeadlessProvider(
       config(),
       {},
@@ -83,6 +91,142 @@ describe("Binary Ninja headless availability", () => {
     });
   });
 
+  it("never substitutes the bundled interpreter for an explicit Windows selection", () => {
+    const installDir = "C:\\Program Files\\Vector35\\BinaryNinja";
+    const pythonPath = "D:\\Python\\python.exe";
+    const api = win32.join(installDir, "python", "binaryninja", "__init__.py");
+    const bundled = win32.join(installDir, "plugins", "python", "python.exe");
+    const provider = new BinaryNinjaHeadlessProvider(
+      { ...config(), binaryNinjaPythonPath: pythonPath },
+      {},
+      {
+        platform: "win32",
+        installationHost: host("win32", [api, bundled], [installDir]),
+      },
+    );
+    expect(provider.inspectAvailability()).toMatchObject({
+      status: "unavailable",
+      code: "executable_missing",
+      diagnostics: {
+        python_path: pythonPath,
+        python_source: "setting",
+        component: "python",
+      },
+    });
+  });
+
+  it("reports the default macOS API separately from a missing interpreter", () => {
+    const installDir = "/Applications/Binary Ninja.app/Contents/Resources";
+    const api = posix.join(installDir, "python", "binaryninja", "__init__.py");
+    const provider = new BinaryNinjaHeadlessProvider(
+      config(),
+      {},
+      {
+        platform: "darwin",
+        installationHost: host("darwin", [api], [installDir]),
+      },
+    );
+    expect(provider.inspectAvailability()).toMatchObject({
+      status: "unavailable",
+      code: "executable_missing",
+      diagnostics: {
+        api_dir: `${installDir}/python`,
+        install_dir_source: "default",
+        python_path: null,
+        engine_probed: false,
+      },
+    });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "requires an executable interpreter and checks availability again after a repair",
+    async () => {
+      const root = await createTestTempDirectory("rea-bn-install-");
+      const api = join(root, "python", "binaryninja");
+      const python = join(root, "selected-interpreter");
+      await mkdir(api, { recursive: true });
+      await writeFile(join(api, "__init__.py"), "");
+      await writeFile(python, "", { mode: 0o600 });
+      const provider = new BinaryNinjaHeadlessProvider(
+        config({
+          BINARY_NINJA_INSTALL_DIR: root,
+          REA_BINARY_NINJA_PYTHON: python,
+        }),
+        {},
+        { platform: process.platform },
+      );
+      expect(provider.inspectAvailability()).toMatchObject({
+        status: "unavailable",
+        code: "runtime_unavailable",
+        remediation: expect.stringContaining("REA_BINARY_NINJA_PYTHON"),
+        diagnostics: {
+          python_path: python,
+          python_source: "setting",
+          system_code: "EACCES",
+          engine_probed: false,
+        },
+      });
+      await chmod(python, 0o700);
+      expect(provider.inspectAvailability()).toMatchObject({
+        status: "available",
+        diagnostics: { python_path: python, engine_probed: false },
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps the selected POSIX path through a symlink and parent traversal",
+    async () => {
+      const root = await createTestTempDirectory("rea-bn-selection-");
+      const nested = join(root, "actual", "child");
+      const api = join(root, "actual", "python", "binaryninja");
+      await mkdir(nested, { recursive: true });
+      await mkdir(api, { recursive: true });
+      await writeFile(join(api, "__init__.py"), "");
+      await symlink(nested, join(root, "link"));
+      const installDir = `${root}/link/..`;
+      const provider = new BinaryNinjaHeadlessProvider(
+        config({
+          BINARY_NINJA_INSTALL_DIR: installDir,
+          REA_BINARY_NINJA_PYTHON: process.execPath,
+        }),
+        {},
+        { platform: process.platform },
+      );
+      expect(provider.inspectAvailability()).toMatchObject({
+        status: "available",
+        diagnostics: {
+          install_dir: installDir,
+          api_dir: `${installDir}/python`,
+          engine_probed: false,
+        },
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "reports an uninspectable installation separately from a missing API",
+    async () => {
+      const root = await createTestTempDirectory("rea-bn-loop-");
+      const link = join(root, "loop");
+      await symlink(link, link);
+      const provider = new BinaryNinjaHeadlessProvider(
+        config({ BINARY_NINJA_INSTALL_DIR: link }),
+        {},
+        { platform: process.platform },
+      );
+      expect(provider.inspectAvailability()).toMatchObject({
+        status: "unavailable",
+        code: "runtime_unavailable",
+        diagnostics: {
+          install_dir: link,
+          system_code: "ELOOP",
+          engine_probed: false,
+        },
+      });
+    },
+  );
+
   it("requires the Python API package below the selected installation", () => {
     const installDir = "/opt/binaryninja";
     const provider = new BinaryNinjaHeadlessProvider(
@@ -99,7 +243,7 @@ describe("Binary Ninja headless availability", () => {
 
   it("requires an explicit interpreter where none is bundled", () => {
     const installDir = "/opt/binaryninja";
-    const api = join(installDir, "python", "binaryninja", "__init__.py");
+    const api = posix.join(installDir, "python", "binaryninja", "__init__.py");
     const provider = new BinaryNinjaHeadlessProvider(
       config({ BINARY_NINJA_INSTALL_DIR: installDir }),
       {},
@@ -259,7 +403,8 @@ describe("Binary Ninja headless target support", () => {
 
 describe("Binary Ninja headless profile resolution", () => {
   const installDir = "/opt/binaryninja";
-  const api = join(installDir, "python", "binaryninja", "__init__.py");
+  const apiDir = posix.join(installDir, "python");
+  const api = posix.join(apiDir, "binaryninja", "__init__.py");
   const provider = new BinaryNinjaHeadlessProvider(
     config({
       BINARY_NINJA_INSTALL_DIR: installDir,
@@ -279,7 +424,7 @@ describe("Binary Ninja headless profile resolution", () => {
       provider: BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY,
       parameters: {
         mode: "owned-headless",
-        api_dir: join(installDir, "python"),
+        api_dir: apiDir,
         python_path: "/usr/bin/python3",
         user_plugins: "disabled",
         cache_policy: "live",

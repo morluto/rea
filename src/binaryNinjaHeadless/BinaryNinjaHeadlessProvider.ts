@@ -80,7 +80,10 @@ export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
     this.#environment = snapshotEnvironment(environment, this.#platform);
     this.#installationHost =
       options.installationHost ??
-      systemBinaryNinjaHeadlessInstallationHost(this.#platform, environment);
+      systemBinaryNinjaHeadlessInstallationHost(
+        this.#platform,
+        this.#environment,
+      );
     this.#bridgeScriptPath =
       options.bridgeScriptPath ??
       fileURLToPath(
@@ -112,8 +115,8 @@ export class BinaryNinjaHeadlessProvider implements AnalysisProviderCandidate {
           code: installation.code,
           reason: installation.reason,
           remediation:
-            installation.code === "executable_missing"
-              ? "Set REA_BINARY_NINJA_PYTHON to an absolute path to a compatible Python 3 interpreter."
+            installation.component === "python"
+              ? "Set REA_BINARY_NINJA_PYTHON to the absolute path of a compatible Python 3 interpreter you can execute."
               : "Ask which locally licensed installation to use. Set BINARY_NINJA_INSTALL_DIR to its directory containing python/binaryninja. Free and Personal editions cannot run headless analysis.",
           diagnostics,
         };
