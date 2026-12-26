@@ -26,7 +26,45 @@ const STRING_POOL_UTF8 = 0x00000100;
 export const NO_INDEX = 0xffffffff;
 export const FORBIDDEN_XML =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/;
-const XML_NCNAME = /^[\p{L}_][\p{L}\p{N}\p{M}._·-]*$/u;
+const isXmlNameStartChar = (cp: number): boolean =>
+  (cp >= 0x41 && cp <= 0x5a) ||
+  cp === 0x5f ||
+  (cp >= 0x61 && cp <= 0x7a) ||
+  (cp >= 0xc0 && cp <= 0xd6) ||
+  (cp >= 0xd8 && cp <= 0xf6) ||
+  (cp >= 0xf8 && cp <= 0x2ff) ||
+  (cp >= 0x370 && cp <= 0x37d) ||
+  (cp >= 0x37f && cp <= 0x1fff) ||
+  cp === 0x200c ||
+  cp === 0x200d ||
+  (cp >= 0x2070 && cp <= 0x218f) ||
+  (cp >= 0x2c00 && cp <= 0x2fef) ||
+  (cp >= 0x3001 && cp <= 0xd7ff) ||
+  (cp >= 0xf900 && cp <= 0xfdcf) ||
+  (cp >= 0xfdf0 && cp <= 0xfffd) ||
+  (cp >= 0x10000 && cp <= 0xeffff);
+
+const isXmlNameChar = (cp: number): boolean =>
+  isXmlNameStartChar(cp) ||
+  cp === 0x2d ||
+  cp === 0x2e ||
+  (cp >= 0x30 && cp <= 0x39) ||
+  cp === 0xb7 ||
+  (cp >= 0x300 && cp <= 0x36f) ||
+  cp === 0x203f ||
+  cp === 0x2040;
+
+const isXmlNcName = (value: string): boolean => {
+  if (value.length === 0) return false;
+  let offset = 0;
+  while (offset < value.length) {
+    const cp = value.codePointAt(offset)!;
+    if (offset === 0 ? !isXmlNameStartChar(cp) : !isXmlNameChar(cp))
+      return false;
+    offset += cp > 0xffff ? 2 : 1;
+  }
+  return true;
+};
 const ANDROID_NS_URI = "http://schemas.android.com/apk/res/android";
 const ANDROID_ATTR_ID_MIN = 0x01010000;
 const ANDROID_ATTR_ID_MAX = 0x0101ffff;
@@ -203,7 +241,7 @@ export class StringPool {
     }
     const cached = cache[index]!;
     if (cached !== 0) return cached === 1;
-    const valid = XML_NCNAME.test(this.#strings[index]!);
+    const valid = isXmlNcName(this.#strings[index]!);
     cache[index] = valid ? 1 : 2;
     return valid;
   }
@@ -270,7 +308,7 @@ export class StringPool {
         const rel = reader.u32(
           base + header.headerSize + (stringCount + i) * 4,
         );
-        if (rel >= stylesBytes)
+        if (rel !== NO_INDEX && rel >= stylesBytes)
           return formatFailure(
             `style ${i} offset points outside the styles region`,
           );
