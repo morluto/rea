@@ -232,9 +232,17 @@ export const listBrowserTargetsInputSchema = z.strictObject({
   allowed_file_paths: browserAllowedFilePathsSchema,
 });
 
+export const browserWorkerTargetIdsSchema = z
+  .array(z.string().min(1))
+  .optional()
+  .describe(
+    "Explicit worker targets to observe within allowed origins, including shared workers whose page ownership is unknown",
+  );
+
 const inspectWebPageInputFacts = {
   ...browserInput,
   target_id: browserTargetIdSchema,
+  worker_target_ids: browserWorkerTargetIdsSchema,
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
   observation_ms: z.int().min(0).default(500),
   include_accessibility_text: z.boolean().default(false),
@@ -270,7 +278,9 @@ export const refineInspectWebPageInput = (
 };
 
 export const inspectWebPageWithSourceInputSchema =
-  inspectWebPageWithSourceShapeSchema.superRefine(refineInspectWebPageInput);
+  inspectWebPageWithSourceShapeSchema
+    .omit({ worker_target_ids: true })
+    .superRefine(refineInspectWebPageInput);
 
 export const inspectWebPageInputSchema = inspectWebPageShapeSchema.superRefine(
   refineInspectWebPageInput,
@@ -280,6 +290,8 @@ export type ListBrowserTargetsInput = z.infer<
   typeof listBrowserTargetsInputSchema
 >;
 export type InspectWebPageInput = z.infer<typeof inspectWebPageInputSchema>;
+
+export const INLINE_SOURCE_MAP_DECLARATION = "data:";
 
 export const sanitizedBrowserUrlSchema = z.object({
   url: z.string(),

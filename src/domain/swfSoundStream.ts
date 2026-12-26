@@ -14,6 +14,7 @@ import { err, ok, type Result } from "./result.js";
 import { swfAdpcmBlock } from "./swfAdpcm.js";
 import {
   hasInvalidMp3Rate,
+  hasReservedSoundFormat,
   pcmWidth,
   soundEncoding,
   swfWave,
@@ -102,12 +103,16 @@ export class SwfSoundStream {
     bytes: Buffer,
     offset: number,
     spriteId: number | null,
-  ): Result<SwfSoundStream, "length" | "reserved-bits" | "mp3-rate"> {
+  ): Result<
+    SwfSoundStream,
+    "length" | "reserved-bits" | "reserved-format" | "mp3-rate"
+  > {
     if (bytes.length < 4) return err("length");
     const encoding = soundEncoding(bytes[1]!);
     const mp3 = encoding.sound_format === 2;
     if (bytes.length !== (mp3 ? 6 : 4)) return err("length");
     if (bytes[0]! & 0xf0) return err("reserved-bits");
+    if (hasReservedSoundFormat(encoding)) return err("reserved-format");
     if (code === 45 && hasInvalidMp3Rate(encoding)) return err("mp3-rate");
     const reader = new BinaryReader(bytes, true, "swf");
     return ok(

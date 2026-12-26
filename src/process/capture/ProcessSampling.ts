@@ -415,6 +415,11 @@ export const startProcessSampler = (options: {
   let rootInitialized = false;
   let inspectionFailure: ProcessCaptureError | undefined;
 
+  const stopPolling = (): void => {
+    stopped = true;
+    clearInterval(timer);
+  };
+
   const sample = (): void => {
     if (stopped || pending !== undefined) return;
 
@@ -464,7 +469,8 @@ export const startProcessSampler = (options: {
           if (lastObservations.get(value.pid) === observation) continue;
           if (samples.length >= limit) {
             limitReached = true;
-            continue;
+            stopPolling();
+            break;
           }
           lastObservations.set(value.pid, observation);
           const index = samples.length;
@@ -489,8 +495,7 @@ export const startProcessSampler = (options: {
             normalized instanceof ProcessCaptureSamplingFailure
               ? normalized
               : inspections[0];
-          stopped = true;
-          clearInterval(timer);
+          stopPolling();
           return;
         }
         samplingFailures += 1;
@@ -512,8 +517,7 @@ export const startProcessSampler = (options: {
 
   return async () => {
     stopRequested = true;
-    stopped = true;
-    clearInterval(timer);
+    stopPolling();
     abortCurrent?.();
     await pending;
     if (inspectionFailure !== undefined) throw inspectionFailure;

@@ -209,6 +209,7 @@ beforeEach(() => {
 const start = (
   runId = fixture.runId,
   onSample?: (sample: ProcessSample) => void,
+  limit = 20,
 ) => {
   const samples: ProcessSample[] = [];
   const resourceScope = new ProcessCaptureResourceScope();
@@ -217,7 +218,7 @@ const start = (
     rootPid: 100,
     runId,
     started: 0,
-    limit: 20,
+    limit,
     samples,
     resourceScope,
     recordEvent: (_channel, index) => onSample?.(samples[index]!),
@@ -524,6 +525,66 @@ it.each([{ processGroupId: 10 }, { sessionId: 10 }])(
 it("does not attribute a root bearing a different run token", async () => {
   const { samples } = await immediatePass("another-run-token");
   expect(samples).toEqual([]);
+});
+
+it("stops polling only after a distinct process sample was omitted", async () => {
+  fixture.platform = "darwin";
+  fixture.psOutput = "100 1 100 100 original\n";
+  const recorded: number[] = [];
+  const { samples, stop } = start(
+    fixture.runId,
+    ({ pid }) => recorded.push(pid),
+    1,
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  const first = fixture.psReads;
+  expect(recorded).toEqual([100]);
+  await vi.advanceTimersToNextTimerAsync();
+  expect(fixture.psReads).toBeGreaterThan(first);
+  fixture.psOutput = "100 1 100 100 changed\n";
+  const before = fixture.psReads;
+  await vi.advanceTimersToNextTimerAsync();
+  expect(fixture.psReads).toBeGreaterThan(before);
+  const full = fixture.psReads;
+  await vi.advanceTimersByTimeAsync(200);
+  expect(fixture.psReads).toBe(full);
+  expect(recorded).toEqual([100]);
+  expect(samples).toEqual([
+    expect.objectContaining({ pid: 100, command: "original" }),
+  ]);
+  const outcome = await stop();
+  expect(outcome).toMatchObject({
+    partial: true,
+    coverage: {
+      coverage: "sampled",
+      sample_limit: 1,
+      sample_limit_reached: true,
+      retained_samples: 1,
+      sampling_partial: true,
+      sampling_failures: 0,
+      first_sampling_failure: null,
+    },
+  });
+  await expect(stop()).resolves.toEqual(outcome);
+});
+
+it("leaves sampling complete when an exact fit is followed only by duplicates", async () => {
+  fixture.children.set("100:100", "");
+  const { samples, stop } = start(fixture.runId, undefined, 1);
+  await vi.advanceTimersByTimeAsync(0);
+  const first = fixture.statReads.get(100)!;
+  await vi.advanceTimersToNextTimerAsync();
+  expect(fixture.statReads.get(100)).toBeGreaterThan(first);
+  expect(samples).toHaveLength(1);
+  await expect(stop()).resolves.toMatchObject({
+    partial: false,
+    coverage: {
+      coverage: "sampled",
+      sample_limit_reached: false,
+      retained_samples: 1,
+      sampling_failures: 0,
+    },
+  });
 });
 
 it("admits a stable Darwin PTY root when ps does not report a session ID", async () => {

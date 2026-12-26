@@ -879,8 +879,7 @@ export const createCapabilityServices = (
   const probes: NonNullable<CapabilityAvailabilityFacts["probes"]> = {};
   const failureObservers: (() => OptionalProviderLoadFailures)[] = [];
   const commandFailureObservers: (() => CommandProviderLaunchFailures)[] = [];
-  const optionalFeatureObservers: (() => Partial<OptionalAvailabilityFeatures>)[] =
-    [];
+  const optionalFeatureObservers: (() => OptionalAvailabilityFeatures)[] = [];
   const availability = { hostUnsupported, optionalFeatures };
   const services = Object.fromEntries(
     Object.entries(modules).map(([id, create]) => {
@@ -922,7 +921,7 @@ export const createCapabilityServices = (
       Object.assign({}, ...failureObservers.map((observe) => observe())),
     observeCommandProviderFailures: (): CommandProviderLaunchFailures =>
       Object.assign({}, ...commandFailureObservers.map((observe) => observe())),
-    observeOptionalFeatures: (): Partial<OptionalAvailabilityFeatures> =>
+    observeOptionalFeatures: (): OptionalAvailabilityFeatures =>
       Object.assign(
         {},
         ...optionalFeatureObservers.map((observe) => observe()),

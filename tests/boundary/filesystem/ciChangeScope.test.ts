@@ -881,6 +881,37 @@ it("selects only affected Windows candidates from a mixed test plan", async () =
   });
 });
 
+it.each([
+  ["tshark-stub.cmd", true],
+  ["capinfos-stub.cmd", true],
+  ["tshark-stub.sh", false],
+  ["capinfos-stub.sh", false],
+] as const)("routes %s changes to its test host", async (stub, windows) => {
+  const { directory } = await fixture();
+  const suites = [
+    "tests/boundary/pcap/pcapProviderCrossPlatform.test.ts",
+    "tests/boundary/pcap/pcapProviderWindowsStubs.test.ts",
+  ];
+  const path = "tests/fixtures/pcap/" + stub;
+  for (const suite of suites)
+    await change(
+      directory,
+      [suite],
+      await readFile(join(repositoryRoot, suite), "utf8"),
+    );
+  const base = await change(directory, [path]);
+  const head = await change(directory, [path], "updated fixture");
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: false,
+    windowsTestFiles: windows ? suites : [],
+    ...(windows ? { testSelection: { mode: "selected", files: suites } } : {}),
+  });
+  if (windows)
+    expect(await confirmWindowsCandidates(directory)).toMatchObject({
+      confirmed: { mode: "selected", files: suites, shards: 1 },
+    });
+});
+
 const windowsOnlyTest =
   'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
 
@@ -1766,13 +1797,40 @@ it("fails classification rather than treating an invalid Git comparison as a sco
 
 it.each([
   "scripts/lib/verifier-command-owner.mts",
-  "scripts/lib/verifier-fixture.mjs",
   "scripts/lib/verifier-source-loader.mjs",
 ])("retains runtime and AgentEnv coverage for %s", async (path) => {
   expect(await classifyPaths([path])).toMatchObject({
     agentenv: true,
     runtime: true,
   });
+});
+
+it.each([
+  [
+    "scripts/lib/verifier-fixture.mjs",
+    {
+      packet_capture: true,
+      signal_recording: true,
+      web_network: true,
+      runtime: true,
+      package: true,
+      agentenv: true,
+      go_binary: true,
+      android_cli_mcp: true,
+    },
+  ],
+  [
+    "scripts/lib/verifier-file-sha256.mjs",
+    {
+      packet_capture: true,
+      signal_recording: false,
+      web_network: true,
+      android_metadata: true,
+      android_cli_mcp: false,
+    },
+  ],
+] as const)("selects real capture checks for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
 });
 
 it.each([
@@ -1864,7 +1922,6 @@ it.each([
   ...scopeCases(
     { android_metadata: true, android_cli_mcp: false },
     "scripts/lib/fixture-download.mjs",
-    "scripts/lib/verifier-file-sha256.mjs",
     "tests/conformance/android/ReaJadxMetadataRegression.java",
   ),
   ...scopeCases(
@@ -1894,6 +1951,8 @@ it.each([
 });
 
 it.each([
+  ["src/browser/CdpCaptureEventHandlers.ts", { web_runtime: true }],
+  ["src/browser/assets/PageScriptCapture.ts", { web_runtime: true }],
   [
     "scripts/verify-solc-artifacts.mjs",
     { code: true, evm: true, package: false, browser: false },
@@ -2313,6 +2372,18 @@ it.each([
     "scripts/lib/browser-process-startup.mts",
     "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
   ),
+  [
+    "scripts/lib/verifier-source-loader.mjs",
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      website: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+    },
+  ],
   ...scopeCases(
     {
       code: true,
@@ -3053,6 +3124,9 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   const { pull_request } = z
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
     .parse(workflow.on);
+  expect(pull_request.paths).toContain(
+    "scripts/lib/verifier-source-loader.mjs",
+  );
   expect(
     [
       "scripts/lib/owned-mcp-stdio.mjs",
