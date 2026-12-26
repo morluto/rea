@@ -11,11 +11,13 @@ import {
   ubiLebData,
   ubiImage,
   ubiLayoutPebs,
+  type UbiFixturePeb,
 } from "../../../src/domain/firmware/ubiImage.fixture.js";
 import { inspectInventorySummary } from "../../fixtures/artifactInventoryMcp.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { callOk, evidenceResult } from "../../support/mcp/toolResult.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { sha256 } from "../../support/sha256.js";
 
 it("summarizes and extracts both UBI volumes in logical eraseblock order through compiled MCP", async () => {
@@ -113,10 +115,8 @@ it("summarizes and extracts both UBI volumes in logical eraseblock order through
   }
   expect((await readFile(path)).equals(bytes)).toBe(true);
 
-  await callOk(call, "close_binary");
   const kept = Buffer.from("kept");
-  await writeFile(
-    path,
+  const imageEndingWith = (tail: UbiFixturePeb) =>
     ubiImage([
       ...ubiLayoutPebs([
         { id: 0, name: "rootfs", type: "static", reservedPebs: 1 },
@@ -130,42 +130,118 @@ it("summarizes and extracts both UBI volumes in logical eraseblock order through
         volType: "static",
         usedEbs: 1,
       },
+      tail,
+    ]);
+  const damaged = imageEndingWith({
+    kind: "leb",
+    volId: 7,
+    lnum: 0,
+    data: Buffer.from("unclassified"),
+    sqnum: 3n,
+    ecCrc: 0,
+  });
+  const writtenFree = imageEndingWith({ kind: "free" });
+  writtenFree[writtenFree.length - 1] = 0x41;
+  const afterPayload = imageEndingWith({ kind: "free" });
+  afterPayload[2 * 2048 + 128 + kept.length] = 0x41;
+  const both = Buffer.from(afterPayload);
+  both[both.length - 1] = 0x41;
+  for (const [image, counts] of [
+    [damaged, { corrupt_peb_count: 1, free_peb_count: 0 }],
+    [writtenFree, { corrupt_peb_count: 0, free_peb_count: 1 }],
+    [afterPayload, { corrupt_peb_count: 0, free_peb_count: 1 }],
+    [both, { corrupt_peb_count: 0, free_peb_count: 1 }],
+  ] as const) {
+    await callOk(call, "close_binary");
+    await writeFile(path, image);
+    await callOk(call, "open_binary", { path });
+    const partialInspection = evidenceResult(
+      await call("inspect_artifact", {}),
+      artifactInspectionResultSchema,
+    );
+    const partialInventory =
+      partialInspection.substeps[0]!.evidence.normalized_result;
+    expect(partialInventory.coverage.status).toBe("unknown");
+    if (image === afterPayload || image === both)
+      expect(partialInventory.limitations).toContainEqual(
+        expect.stringContaining("first at offset 4228"),
+      );
+    if (image === writtenFree || image === both)
+      expect(partialInventory.limitations).toContainEqual(
+        expect.stringContaining("free physical eraseblock"),
+      );
+    expect(partialInventory.occurrences[0]?.format_metadata).toMatchObject({
+      ...counts,
+      volume_table_copies_agree: true,
+    });
+    const partialExtraction = evidenceResult(
+      await call("extract_artifact", {}),
+      artifactExtractionResultSchema,
+    );
+    onTestFinished(() =>
+      rm(partialExtraction.output_root, { recursive: true, force: true }),
+    );
+    expect(partialExtraction.coverage.status).toBe("unknown");
+    expect(partialExtraction.artifacts).toMatchObject([
       {
-        kind: "leb",
-        volId: 7,
-        lnum: 0,
-        data: Buffer.from("unclassified"),
-        sqnum: 3n,
-        ecCrc: 0,
+        relative_path: "volumes/rootfs",
+        bytes_written: 4,
+        sha256: sha256(kept),
       },
-    ]),
+    ]);
+    expect(
+      (
+        await readFile(join(partialExtraction.output_root, "volumes/rootfs"))
+      ).equals(kept),
+    ).toBe(true);
+  }
+});
+
+it("refuses and recovers a UBI image through artifact_limits.ubi_image on compiled MCP", async () => {
+  const root = await createTestTempDirectory("rea-ubi-image-mcp-limits-");
+  const path = join(root, "nand.ubi");
+  const bytes = twoVolumeUbiImage();
+  await writeFile(path, bytes);
+  const { call } = await connectLocalToolsMcp(
+    {
+      TMPDIR: root,
+      TMP: root,
+      TEMP: root,
+      REA_MCP_TOOL_FAMILIES: "session,artifact",
+      REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+      REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
+    },
+    undefined,
+    { maxBufferSize: 16 * 1024 * 1024 },
   );
   await callOk(call, "open_binary", { path });
-  const damagedInspection = evidenceResult(
-    await call("inspect_artifact", {}),
+  onTestFinished(async () => {
+    await callOk(call, "close_binary");
+  });
+  const refused = await call("inspect_artifact", {
+    artifact_limits: { ubi_image: { eraseblock_count: 1 } },
+  });
+  expect(refused.isError).toBe(true);
+  expect(parseMcpToolError(refused)).toMatchObject({
+    error: {
+      code: "resource_constraint",
+      details: {
+        reader_limit: {
+          parameter: "artifact_limits.ubi_image.eraseblock_count",
+          effective_value: 1,
+          required_value: bytes.length / 2048,
+          can_increase: true,
+        },
+      },
+    },
+  });
+  const recovered = evidenceResult(
+    await call("inspect_artifact", {
+      artifact_limits: { ubi_image: { eraseblock_count: bytes.length / 2048 } },
+    }),
     artifactInspectionResultSchema,
   );
-  const damagedInventory =
-    damagedInspection.substeps[0]!.evidence.normalized_result;
-  expect(damagedInventory.coverage.status).toBe("unknown");
-  expect(damagedInventory.occurrences[0]?.format_metadata).toMatchObject({
-    corrupt_peb_count: 1,
-    volume_table_copies_agree: true,
-  });
-  const damagedExtraction = evidenceResult(
-    await call("extract_artifact", {}),
-    artifactExtractionResultSchema,
-  );
-  onTestFinished(() =>
-    rm(damagedExtraction.output_root, { recursive: true, force: true }),
-  );
-  expect(damagedExtraction.coverage.status).toBe("unknown");
-  expect(damagedExtraction.artifacts).toMatchObject([
-    { relative_path: "volumes/rootfs", bytes_written: 4, sha256: sha256(kept) },
-  ]);
   expect(
-    (
-      await readFile(join(damagedExtraction.output_root, "volumes/rootfs"))
-    ).equals(kept),
-  ).toBe(true);
+    recovered.substeps[0]!.evidence.normalized_result.manifest.root_format,
+  ).toBe("ubi-image");
 });

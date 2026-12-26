@@ -340,7 +340,6 @@ const collectStoreAt = (
   const image = reader.bytes;
   checkpoint();
   if (walk.stop) return;
-  if (offset + VARIABLE_STORE_HEADER_BYTES > image.length) return;
   if (!records.tryCharge(1)) {
     noteOmission(
       `Structural record limit ${UEFI_FIRMWARE_LIMITS.scanRecords} reached at EDK2 store candidate 0x${offset.toString(16)}.`,
@@ -355,6 +354,12 @@ const collectStoreAt = (
     })
   )
     return;
+  if (offset + VARIABLE_STORE_HEADER_BYTES > image.length) {
+    noteOmission(
+      `EDK2 ${authenticated ? "gEfiAuthenticatedVariableGuid" : "gEfiVariableGuid"} signature at 0x${offset.toString(16)} is truncated: ${String(image.length - offset)} of ${String(VARIABLE_STORE_HEADER_BYTES)} variable-store header bytes are present.`,
+    );
+    return;
+  }
   const storeFormat = reader.u8(offset + STORE_HEADER_FIELD.format);
   const storeState = reader.u8(offset + STORE_HEADER_FIELD.state);
   const declaredSize = reader.u32(offset + STORE_HEADER_FIELD.size);
@@ -475,13 +480,11 @@ export const scanEdk2VariableStores = (
     stop: false,
   };
 
-  const last = image.length - VARIABLE_STORE_HEADER_BYTES;
-  let nextAuth =
-    last >= 0 ? image.indexOf(EFI_AUTHENTICATED_VARIABLE_GUID_BYTES, 0) : -1;
-  let nextPlain = last >= 0 ? image.indexOf(EFI_VARIABLE_GUID_BYTES, 0) : -1;
+  let nextAuth = image.indexOf(EFI_AUTHENTICATED_VARIABLE_GUID_BYTES, 0);
+  let nextPlain = image.indexOf(EFI_VARIABLE_GUID_BYTES, 0);
   while (!walk.stop) {
-    const authValid = nextAuth >= 0 && nextAuth <= last;
-    const plainValid = nextPlain >= 0 && nextPlain <= last;
+    const authValid = nextAuth >= 0;
+    const plainValid = nextPlain >= 0;
     if (!authValid && !plainValid) break;
     checkpoint();
     if (authValid && (!plainValid || nextAuth <= nextPlain)) {

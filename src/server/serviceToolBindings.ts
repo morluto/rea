@@ -34,7 +34,7 @@ import {
 } from "./captures/packetCaptureToolBindings.js";
 import type { FirmwareAnalysisService } from "../application/firmware/FirmwareAnalysisService.js";
 import { recordEvidenceSources } from "../application/investigation/recordEvidenceSources.js";
-import type { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
+import { bindJavaScriptRecoveryTools } from "./javascriptRecoveryToolBindings.js";
 import { bindSignalRecordingTools } from "./signals/signalRecordingToolBindings.js";
 import { OFFLINE_INSPECTION_TOOL_BINDINGS } from "./offlineInspectionToolBindings.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
@@ -404,7 +404,11 @@ const SERVICE_TOOL_BINDINGS = {
           if (!ready.ok) return ready;
           const inspected = await service.inspect(input, options);
           return inspected.ok
-            ? delivery.projectEvidence(parameters, inspected.value)
+            ? delivery.projectEvidence(
+                parameters,
+                inspected.value,
+                options.signal,
+              )
             : inspected;
         },
       },
@@ -430,22 +434,17 @@ const SERVICE_TOOL_BINDINGS = {
         }),
     },
   })) satisfies Bind<ArtifactResourceScope>,
-  javascriptRecovery: ((service) => ({
-    recover_javascript_sources: {
-      admission: "sdk",
-      run: (input, options) => service.recover(input, options),
-    },
-  })) satisfies Bind<JavaScriptRecoveryService>,
+  javascriptRecovery: bindJavaScriptRecoveryTools,
   guidance: ((resources) => ({
     search_guidance: {
       admission: "application",
-      value: async (input) =>
-        jsonValueResult(await searchGuidance(input, resources)),
+      value: async (input, { signal }) =>
+        jsonValueResult(await searchGuidance(input, resources, signal)),
     },
     read_guidance_section: {
       admission: "application",
-      value: async (input) =>
-        jsonValueResult(await readGuidanceSection(input, resources)),
+      value: async (input, { signal }) =>
+        jsonValueResult(await readGuidanceSection(input, resources, signal)),
     },
   })) satisfies Bind<ArtifactResourceScope>,
   cutter: bindCutterTools satisfies Bind<CutterToolOptions>,
@@ -718,7 +717,11 @@ const SERVICE_TOOL_BINDINGS = {
           if (!ready.ok) return ready;
           const inspected = await service.inspect(input, options);
           return inspected.ok
-            ? delivery.projectEvidence(parameters, inspected.value)
+            ? delivery.projectEvidence(
+                parameters,
+                inspected.value,
+                options.signal,
+              )
             : inspected;
         },
       },

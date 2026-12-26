@@ -49,6 +49,7 @@ import {
   installedReaPackageEvidence,
   nixRegistrationLauncher,
   removedReaInstallation,
+  type RemovedReaInstallation,
 } from "./InstalledReaPackage.js";
 
 type PackageRunner = "npx" | "bunx";
@@ -554,6 +555,19 @@ const transientLauncherRoots = (
   });
 };
 
+const WINDOWS_SESSION_PATH =
+  /(?:^|[\\/])fnm_multishells[\\/]\d+_\d+(?:_\d{10})?(?:[\\/]|$)/iu;
+
+const persistentWindowsPath = (path: string): string | undefined => {
+  if (!WINDOWS_SESSION_PATH.test(path)) return path;
+  try {
+    const target = realpathSync.native(path);
+    return WINDOWS_SESSION_PATH.test(target) ? undefined : target;
+  } catch {
+    return undefined;
+  }
+};
+
 const transientLauncherPath = (
   path: string,
   roots: readonly string[],
@@ -571,7 +585,6 @@ export const transientClientLauncherPaths = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): readonly string[] => {
-  if (platform === "win32") return [];
   const shim = registeredAubeShim(command);
   const paths =
     shim !== undefined
@@ -579,6 +592,8 @@ export const transientClientLauncherPaths = (
       : command.length === 3 && command[2] === "mcp"
         ? command.slice(0, 2)
         : [];
+  if (platform === "win32")
+    return paths.filter((path) => WINDOWS_SESSION_PATH.test(path));
   if (paths.length === 0) return [];
   const roots = transientLauncherRoots(environment);
   return paths.filter((path) => usesTransientLauncherPath(path, roots));
@@ -589,7 +604,7 @@ const registrationEntrypointPath = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): string | undefined => {
-  if (platform === "win32") return entrypoint;
+  if (platform === "win32") return persistentWindowsPath(entrypoint);
   const alias = sameFileExecutableAlias(
     entrypoint,
     PRODUCT_IDENTITY.cliBinary,
@@ -617,7 +632,7 @@ export const registrationRuntimePath = (
   excludedPath?: string,
 ): string | undefined =>
   platform === "win32"
-    ? executable
+    ? persistentWindowsPath(executable)
     : sameFileExecutableAlias(
         executable,
         runtime,
@@ -700,7 +715,7 @@ export interface ClientRegistrationCommandFacts {
     | "unknown";
   readonly entrypoint: string | undefined;
   readonly installation?: "current" | "other";
-  readonly removedInstallation?: "npx" | "nix";
+  readonly removedInstallation?: RemovedReaInstallation;
   readonly independentFallback?: boolean;
   readonly package:
     | {

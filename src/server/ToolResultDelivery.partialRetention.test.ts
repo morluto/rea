@@ -5,6 +5,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { err } from "../domain/result.js";
+import { McpToolRequest, runMcpToolRequest } from "./McpToolRequest.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
 
 const evidence = createEvidence(
@@ -26,11 +27,42 @@ const refusal = (
   return fact === undefined ? error : error.retainPartialObservation(fact);
 };
 
-const deliver = (recorded: ReturnType<typeof refusal>) => {
-  const result = new ToolResultDelivery(1024 * 1024).toPartialErrorToolResult(
-    primary(),
-    false,
-    (_record: Evidence) => err(recorded),
+it.each(["missing", "refused"] as const)(
+  "keeps a cancelled partial inline when its writer is %s",
+  async (writer) => {
+    const request = new McpToolRequest(1, "observe");
+    const attempts: Evidence[] = [];
+    request.deliverySelection = {
+      detail: undefined,
+      pageable: true,
+      record:
+        writer === "missing"
+          ? undefined
+          : (value) => {
+              attempts.push(value);
+              return err(refusal());
+            },
+    };
+    request.cancellation.abort();
+    const result = await runMcpToolRequest(request, () =>
+      new ToolResultDelivery(1024 * 1024).toErrorToolResult(primary(), true),
+    );
+    expect(attempts).toEqual(writer === "missing" ? [] : [evidence]);
+    expect(result.content).toEqual([]);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        code: "unreadable_output",
+        details: { partial_observation: evidence },
+      },
+    });
+  },
+);
+
+const deliver = async (recorded: ReturnType<typeof refusal>) => {
+  const result = await new ToolResultDelivery(
+    1024 * 1024,
+  ).toPartialErrorToolResult(primary(), false, (_record: Evidence) =>
+    err(recorded),
   );
   return (
     result.structuredContent as { error: { details: Record<string, unknown> } }
@@ -55,8 +87,8 @@ it.each([
   ],
 ] as const)(
   "keeps the ledger's refusal with a completed partial observation (%s)",
-  (_case, fact, expected) => {
-    const details = deliver(refusal(fact));
+  async (_case, fact, expected) => {
+    const details = await deliver(refusal(fact));
     expect(details.partial_observation).toEqual(expected);
     expect(details.retention_error).toMatchObject({
       code: "unreadable_output",
@@ -68,8 +100,8 @@ it.each([
   },
 );
 
-it("does not reference a retained record the ledger did not name", () => {
-  const details = deliver(
+it("does not reference a retained record the ledger did not name", async () => {
+  const details = await deliver(
     refusal({ kind: "retained-evidence", evidence_id: "ev_other" }),
   );
   expect(details.partial_observation).toMatchObject({
@@ -101,10 +133,10 @@ const trackedInlineObservation = (bodyLength: number) => {
 };
 
 describe("error delivery omission worklist", () => {
-  it("does not measure omission candidates when the initial error fits", () => {
+  it("does not measure omission candidates when the initial error fits", async () => {
     const partial = trackedInlineObservation(64);
     const completed = trackedInlineObservation(128);
-    const result = new ToolResultDelivery(
+    const result = await new ToolResultDelivery(
       1024 * 1024,
     ).toDetailedErrorToolResult(
       new AnalysisOutputError("observe", "fitting failure"),
@@ -119,9 +151,9 @@ describe("error delivery omission worklist", () => {
     expect(completed.reads()).toBe(1);
   });
 
-  it("skips candidate sizing when an oversized error has a single unretained candidate", () => {
+  it("skips candidate sizing when an oversized error has a single unretained candidate", async () => {
     const partial = trackedInlineObservation(4096);
-    const result = new ToolResultDelivery(4096).toDetailedErrorToolResult(
+    const result = await new ToolResultDelivery(4096).toDetailedErrorToolResult(
       new AnalysisOutputError("observe", "oversized single-candidate failure"),
       { partial_observation: partial.observation },
       false,
@@ -143,10 +175,10 @@ describe("error delivery omission worklist", () => {
     });
   });
 
-  it("sizes multiple oversized candidates once and omits the largest first", () => {
+  it("sizes multiple oversized candidates once and omits the largest first", async () => {
     const smaller = trackedInlineObservation(512);
     const larger = trackedInlineObservation(4096);
-    const result = new ToolResultDelivery(4096).toDetailedErrorToolResult(
+    const result = await new ToolResultDelivery(4096).toDetailedErrorToolResult(
       new AnalysisOutputError("observe", "oversized multi-candidate failure"),
       {
         partial_observation: smaller.observation,
@@ -176,10 +208,10 @@ describe("error delivery omission worklist", () => {
     });
   });
 
-  it("omits multiple oversized candidates across iterations without re-measuring sizes", () => {
+  it("omits multiple oversized candidates across iterations without re-measuring sizes", async () => {
     const first = trackedInlineObservation(1600);
     const second = trackedInlineObservation(1800);
-    const result = new ToolResultDelivery(3072).toDetailedErrorToolResult(
+    const result = await new ToolResultDelivery(3072).toDetailedErrorToolResult(
       new AnalysisOutputError("observe", "multi-iteration failure"),
       {
         partial_observation: first.observation,

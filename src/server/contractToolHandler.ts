@@ -12,7 +12,7 @@ import type {
   ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
 import {
-  projectRetainedAnalysis,
+  projectCompletedRetainedAnalysis,
   summarizeRetainedAnalysis,
 } from "../application/analysisView/AnalysisViewService.js";
 import {
@@ -30,7 +30,10 @@ import { ok, type Result } from "../domain/result.js";
 import { parseAnalysisInput } from "../application/AnalysisInput.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import type { ToolResultEncoding } from "./toolResultEncoding.js";
-import type { OverflowRecovery } from "./ToolResultDelivery.js";
+import type {
+  OverflowNextCall,
+  OverflowRecovery,
+} from "./ToolResultDelivery.js";
 import { logToolExecution } from "./toolLogging.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
@@ -41,7 +44,10 @@ import type { SessionWorkflowRequest } from "../application/SessionWorkflowEvide
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import { withAdmittedAnalysis as sessionAdmission } from "./analysisAdmission.js";
 import { deliverInvestigationWorkflow } from "./deliverInvestigationWorkflow.js";
-import { runDerivedOperation } from "./runDerivedOperation.js";
+import {
+  runDerivedOperation,
+  type DerivedComputation,
+} from "./runDerivedOperation.js";
 import { createOperationProgress } from "./operationProgress.js";
 import {
   deliverApplicationExecution,
@@ -56,13 +62,13 @@ export interface ContractToolService<TOperation extends string> {
   ): Promise<Result<Evidence, AnalysisError>>;
 }
 
-export const deliverEvidenceResult = (
+export const deliverEvidenceResult = async (
   server: EvidenceMcpServer,
   result: Result<Evidence, AnalysisError>,
   contract: ToolContract,
   recordEvidence?: EvidenceWriter["recordEvidence"],
   viewSource?: JsonValue | (() => JsonValue | undefined),
-): CallToolResult => {
+): Promise<CallToolResult> => {
   if (!result.ok)
     return server.delivery.toPartialErrorToolResult(
       result.error,
@@ -70,7 +76,7 @@ export const deliverEvidenceResult = (
       recordEvidence,
     );
   const recorded = recordEvidence?.(result.value);
-  return server.delivery.toEvidenceToolResult(
+  return server.delivery.toSummarizableEvidenceToolResult(
     result.value,
     contract,
     recorded,
@@ -122,10 +128,11 @@ export const createRetainedSummaryToolHandler = <
         }
         const inspected = await operation.summary(input, options);
         return detail === "summary" && inspected.ok
-          ? projectRetainedAnalysis(
+          ? projectCompletedRetainedAnalysis(
               inspected.value,
               retention,
               view ?? { kind: "summary" },
+              options.signal,
             )
           : inspected;
       }
@@ -151,10 +158,11 @@ export const createRetainedSummaryToolHandler = <
         options,
       );
       return detail === "summary" && inspected.ok
-        ? projectRetainedAnalysis(
+        ? projectCompletedRetainedAnalysis(
             inspected.value,
             retention,
             view ?? { kind: "summary" },
+            options.signal,
           )
         : inspected;
     },
@@ -228,6 +236,7 @@ export class ForwardedValue {
   constructor(
     readonly value: JsonValue,
     readonly content: readonly Readonly<Record<string, JsonValue>>[],
+    readonly next?: OverflowNextCall,
   ) {}
 }
 
@@ -296,6 +305,7 @@ export const createValueToolHandler =
                 ok(value.value),
                 contract,
                 value.content,
+                value.next,
               )
             : server.delivery.toCallToolResult(ok(value), contract);
       },
@@ -310,10 +320,7 @@ export type DerivedAcquisition = (
   input: unknown,
   sources: DerivedSources,
 ) => Promise<
-  Result<
-    () => Result<InvestigationWorkflowExecution, AnalysisError>,
-    AnalysisError
-  >
+  Result<DerivedComputation<InvestigationWorkflowExecution>, AnalysisError>
 >;
 
 export const createDerivedToolHandler =
@@ -347,15 +354,10 @@ export const createDerivedToolHandler =
               });
               if (!acquired.ok)
                 return { ...acquired, stage: "acquire" as const };
-              const derive = acquired.value;
               const derived = await runDerivedOperation(
                 context,
                 contract.name,
-                () => {
-                  const result = derive();
-                  if (!result.ok) throw result.error;
-                  return result.value;
-                },
+                acquired.value,
                 (value) => value,
               );
               return { ...derived, stage: "derive" as const };
@@ -488,11 +490,11 @@ export const createAnalysisToolHandler =
             contract.returnsTargetContent,
           );
         const progress = createOperationProgress(
-          mcpProgressReporter(context),
+          mcpProgressReporter(context, options.completionProgress),
           contract.name,
           options.completionProgress,
         );
-        await progress.start();
+        await progress.start(signal);
         const request = currentMcpToolRequest();
         const analyzed = await logToolExecution(logger, contract.name, () =>
           analyze(input, analysis, {
@@ -523,14 +525,14 @@ export const createAnalysisToolHandler =
                   contract,
                   retention.recordEvidence,
                 )
-              : server.delivery.toEvidenceToolResult(
+              : server.delivery.toSummarizableEvidenceToolResult(
                   analyzed.value.evidence,
                   contract,
                   analyzed.value.recorded,
                   undefined,
                   retention.recordEvidence,
                 );
-        return progress.complete(response);
+        return progress.complete(await response);
       },
     );
     return admitted.ok

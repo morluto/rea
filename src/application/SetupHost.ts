@@ -1,6 +1,5 @@
 import { omitEnvironmentSettings } from "../process/snapshotEnvironment.js";
 import { userConfigRegistrationFallback } from "./UserConfigurationLocation.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   isClientConfigurationCleanupFailure,
   retryClientConfigurationCleanup,
@@ -18,10 +17,8 @@ import {
   currentClientRegistrationCommand,
   defaultClientRegistrationBlocker,
 } from "./ClientRegistrationIdentity.js";
-import {
-  SUPPORTED_NODE_VERSION_PROSE,
-  supportsNodeVersion,
-} from "../domain/runtimeVersion.js";
+import { supportsNodeVersion } from "../domain/runtimeSupport.js";
+import { SUPPORTED_NODE_VERSION_PROSE } from "../domain/runtimeVersion.js";
 import {
   runDoctor,
   systemDoctorHost,
@@ -313,7 +310,7 @@ export const systemSetupHost = (
           cleanup.admit(publisher);
         }
       }),
-    detectedClients: () => detectClients(homeDirectory, platform, environment),
+    detectedClients: detectClients,
     supportedClients: () =>
       resolveSupportedClients(
         homeDirectory,
@@ -478,17 +475,11 @@ const configurationCleanupError = (
   return error;
 };
 
-export const detectClients = async (
-  home: string,
-  platform: NodeJS.Platform = HOST_PLATFORM.platform,
-  environment: Readonly<NodeJS.ProcessEnv> = process.env,
+const detectClients = async (
+  candidates: readonly SetupClient[],
 ): Promise<readonly SetupClient[]> => {
   const detected: SetupClient[] = [];
-  for (const candidate of await resolveSupportedClients(
-    home,
-    platform,
-    environment,
-  )) {
+  for (const candidate of candidates) {
     if (
       candidate.configPathError !== undefined ||
       candidate.registrationApplicability === true

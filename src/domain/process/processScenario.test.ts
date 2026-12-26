@@ -199,7 +199,7 @@ it("keeps scenario identity without finalization while versioning corrected port
     "the full scenario commitment is unchanged",
   ).toBe("b50005d26269bd1db4a49c79e05bca67c3a18d837b45cd1c8ff591c01eb7623a");
   const comparison = processComparisonContract(scenario);
-  expect(comparison.port_normalization_version).toBe("contextual-endpoints-v3");
+  expect(comparison.port_normalization_version).toBe("contextual-endpoints-v4");
   expect(comparison).not.toHaveProperty("path_normalization_version");
   const withPaths = processComparisonContract(
     processScenarioSchema.parse({
@@ -233,7 +233,7 @@ it("keeps scenario identity without finalization while versioning corrected port
   expect(
     digestProcessCommitment(rootOnlyComparison),
     "corrected endpoint normalization has its own comparison commitment",
-  ).toBe("301f70ed68bd81b67d07c88b44c85ed0cf7d583967d2f769e2cb193d4db61c20");
+  ).toBe("16e19901f9559ab1ecce7c485cac4278524746ec0690f9737eaa1f57e0cb4121");
   expect(digestProcessCommitment(comparison)).not.toBe(
     digestProcessCommitment(rootOnlyComparison),
   );

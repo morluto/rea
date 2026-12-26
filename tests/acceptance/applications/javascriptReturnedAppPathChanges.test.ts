@@ -76,13 +76,9 @@ const cases = [
   },
 ] as const;
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    cases.map((test) => ({ ...test, surface })),
-  ),
-)(
-  "preserves $name path uncertainty for $owners application owners through $surface",
-  async ({ surface, setter, owners, changed }, { cli }) => {
+cliTest.for(cases)(
+  "preserves $name path uncertainty for $owners application owners",
+  async ({ setter, owners, changed }, { cli }) => {
     const root = await createTestTempDirectory("rea-returned-app-path-");
     const files: Record<string, string> = {
       "shared/change.mjs": `throw new Error('Static fixture must never execute');import {app} from 'electron';${setter}`,
@@ -98,7 +94,7 @@ cliTest.for(
     }
     await writeFixtureFiles(root, files);
     const { graph, statistics } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       root,
     );

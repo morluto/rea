@@ -142,6 +142,26 @@ export const registerCoreNativeCommands = (
   registerContractCommand(
     cli,
     logger,
+    contractNamed(OFFICIAL_TOOL_CONTRACTS, "derive_byte_signature"),
+    {
+      description:
+        "Build a byte signature for the code at an address, to find the same code in another build with search-bytes",
+      sessionTarget: executable,
+      positionals: ["address"],
+      omit: noDocument,
+      fields: {
+        address: {
+          description: "Instruction address, such as a function entry",
+        },
+        min_length: { description: "Shortest signature to return, in bytes" },
+        max_length: { description: "Longest signature to try, in bytes" },
+      },
+    },
+    run,
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contractNamed(OFFICIAL_TOOL_CONTRACTS, "inspect_native_load_image"),
     {
       description:
@@ -332,6 +352,10 @@ const registerProcedureSelectorCommands = (
         },
         direction: {
           description: "Reference direction. Defaults to outgoing.",
+        },
+        size: {
+          description:
+            "With --direction incoming, cover this many bytes from the address, such as a whole table or string. Ghidra only",
         },
       },
     },

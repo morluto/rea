@@ -23,6 +23,35 @@ const aliasChain = (root: string, length: number): string =>
       `const ${root}${String(index + 1)} = ${index === 0 ? root : `${root}${String(index)}`};`,
   ).join(" ");
 
+it.each([
+  ["unrelated", "const other = { set selected(value) {} };", "", "literal"],
+  [
+    "reachable",
+    "",
+    "set selected(value) { unknown(this.watched); },",
+    "unknown",
+  ],
+])(
+  "preserves receiver effects for repeated writes when the setter is %s",
+  (_name, declaration, setter, status) => {
+    const { ir, value } = analyze(`
+      ${declaration}
+      const watched = { number: 7 };
+      const base = { ${setter} watched };
+      const holder = { value: base };
+      const alias = holder.value;
+      alias[n] = 1;
+      alias[n] = 2;
+      alias[n] = 3;
+      return watched.number;
+    `);
+    expect(ir.coverage.status).toBe("complete");
+    expect(value).toMatchObject(
+      status === "literal" ? { status, value: 7 } : { status },
+    );
+  },
+);
+
 describe("a member-mutation query that outgrows its state budget", () => {
   it("completes with a disclosed bound instead of refusing the source", () => {
     const { ir, value } = analyze(
@@ -89,6 +118,57 @@ describe("a member-mutation query that outgrows its state budget", () => {
     expect(onlyCallable(ir, "result").returnSites[0]?.value?.status).not.toBe(
       "literal",
     );
+  });
+
+  it("expands the assignments of a dense cluster once for all escaping calls", () => {
+    const variables = 40;
+    const names = Array.from(
+      { length: variables },
+      (_, index) => `a${String(index)}`,
+    );
+    const source = `export function result(unknown, n) {
+      const shared = { x: 1 };
+      const root = { v: shared };
+      ${names.map((name) => `let ${name} = root;`).join(" ")}
+      while (n--) { ${names
+        .map(
+          (name, index) =>
+            `${name} = n ? ${names[(index + 1) % variables]!} : (n, ${names[(index + 7) % variables]!});
+             ${name} = n || ${names[(index + 3) % variables]!};`,
+        )
+        .join(" ")} }
+      ${Array.from(
+        { length: 200 },
+        (_, index) => `unknown(${names[index % variables]!});`,
+      ).join(" ")}
+      return shared.x;
+    }`;
+    const ir = analyzeJavaScriptSemantics(source, tightPrecision, {
+      aliasStates: 8_000,
+      source: "request",
+    });
+    expect(ir.coverage.resourceLimits).toContain("alias-selections");
+    expect(onlyCallable(ir, "result").returnSites[0]?.value?.status).not.toBe(
+      "literal",
+    );
+  });
+
+  it.each([
+    ["an array rest copy", "const [...copy] = [y, y];"],
+    ["an object rest copy", "const { ...copy } = { a: y };"],
+    ["an iterated value", "let copy; for (const item of [y]) copy = item;"],
+    ["a spread copy", "const copy = [...[y]];"],
+  ])("escapes a value reached through %s", (_name, declaration) => {
+    const { ir, value } = analyze(
+      `const y = { v: 1 };
+       ${declaration}
+       ${aliasChain("copy", 12)}
+       unknown(copy12);
+       return y.v;`,
+      tightPrecision,
+    );
+    expect(ir.coverage.resourceLimits).toContain("alias-selections");
+    expect(value?.status).not.toBe("literal");
   });
 
   it("follows a long chain of projected aliases without nesting a walk per link", () => {
