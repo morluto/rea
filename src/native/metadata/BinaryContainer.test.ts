@@ -2,7 +2,10 @@ import type {
   FileMapping,
   ZeroFillMapping,
 } from "../../domain/virtualFileMapping.js";
-import { readBinaryContainer } from "../../domain/native/readBinaryContainer.js";
+import {
+  readBinaryContainer,
+  readBinaryContainerFromReader,
+} from "../../domain/native/readBinaryContainer.js";
 import {
   CPU,
   fatImage,
@@ -408,6 +411,7 @@ it.each([
             kind: "truncated",
             format: "macho",
             field: "header",
+            extent: { availableBytes: size, requiredBytes: headerSize },
             offset: 0,
           }),
         }),
@@ -566,3 +570,34 @@ it("keeps exact point mappings at shared endpoints", () => {
     ),
   ).toBe("ambiguous");
 });
+
+it.each([28, 32])(
+  "measures a short load-command table after a %i-byte Mach-O header",
+  async (headerSize) => {
+    const bytes = Buffer.alloc(headerSize + 8);
+    bytes.writeUInt32LE(headerSize === 28 ? 0xfeedface : 0xfeedfacf);
+    bytes.writeUInt32LE(1, 16);
+    bytes.writeUInt32LE(16, 20);
+    const failure = {
+      kind: "truncated",
+      format: "macho",
+      field: "Mach-O load commands",
+      offset: headerSize,
+      extent: { availableBytes: 8, requiredBytes: 16 },
+    };
+    expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
+      expect.objectContaining({ failure: expect.objectContaining(failure) }),
+    );
+    await expect(
+      readBinaryContainerFromReader(
+        {
+          size: bytes.length,
+          readRange: async (offset, length) =>
+            bytes.subarray(offset, offset + length),
+        },
+        "elf-directory",
+        async () => {},
+      ),
+    ).rejects.toMatchObject({ failure });
+  },
+);
