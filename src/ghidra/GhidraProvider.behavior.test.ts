@@ -6846,7 +6846,7 @@ describe("Ghidra raw-binary launch", () => {
       applyProcessorLabels: false,
     });
     expect(launchers[0]?.options.thumbFunctions).toEqual(
-      resolved.value.profile.parameters.thumb_function_discovery,
+      resolved.parameters.thumb_function_discovery,
     );
     await client.close();
   });
