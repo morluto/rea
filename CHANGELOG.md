@@ -308,6 +308,8 @@
 
 - Preserve array, object and empty-string option defaults as readable JSON in `rea --llms-full`. [#24288](https://github.com/morluto/rea/pull/24288). Thanks @XiaoBinGan.
 
+- Report byte offsets and measured bounds for malformed MIPS GNU attribute lengths, including declarations shorter than their headers. [#24420](https://github.com/morluto/rea/pull/24420). Thanks @XiaoBinGan.
+
 - Identify the decoded table position of an invalid UnityFS node path without reporting it as a file offset.
 
 - Locate nonzero block padding in plain and gzip tar archives and report unknown inventory coverage while retaining readable members. [#23551](https://github.com/morluto/rea/issues/23551).
