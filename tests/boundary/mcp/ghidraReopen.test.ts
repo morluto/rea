@@ -1,7 +1,8 @@
 import { ok as javaProbeOk, ok } from "../../../src/domain/result.js";
 import type { GhidraJavaObservation } from "../../../src/ghidra/GhidraJavaProbe.js";
 import type { ChildProcess } from "node:child_process";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
 
@@ -14,6 +15,10 @@ import { composeBinarySession } from "../../../src/application/binary/BinarySess
 import { LazyAnalysisProvider } from "../../../src/application/binary/LazyAnalysisProvider.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
+import {
+  ghidraCheckpointSelectionSchema,
+  type GhidraCheckpointSelection,
+} from "../../../src/ghidra/GhidraCheckpoint.js";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import type { GhidraInstallationHost } from "../../../src/ghidra/GhidraInstallation.js";
 import type {
@@ -89,13 +94,37 @@ const installationHost: GhidraInstallationHost = {
     }),
 };
 
-const connectGhidra = async () => {
+const publishCheckpoint = async (selection: GhidraCheckpointSelection) => {
+  const { directory, target_sha256, base_profile_digest } = selection;
+  const file = `program-${randomUUID()}.gzf`;
+  const program = "another session's program";
+  await mkdir(directory, { mode: 0o700 });
+  await writeFile(join(directory, file), program);
+  await writeFile(
+    join(directory, "current.json"),
+    JSON.stringify({
+      version: 2,
+      target_sha256,
+      base_profile_digest,
+      source: {
+        file,
+        sha256: createHash("sha256").update(program).digest("hex"),
+        kind: "retained",
+      },
+    }),
+  );
+};
+
+const connectGhidra = async (checkpointDirectory?: string) => {
   const directory = await createTestTempDirectory("rea-ghidra-reopen-");
   const target = join(directory, "target.elf");
   const source = elf(2, 1, 62);
   await writeFile(target, source);
   const config = parseConfig({
     GHIDRA_INSTALL_DIR: "/fixture/ghidra_12.2_PUBLIC",
+    ...(checkpointDirectory === undefined
+      ? {}
+      : { REA_GHIDRA_CHECKPOINT_DIR: checkpointDirectory }),
   });
   if (!config.ok) throw config.error;
   const launcher = new FixtureLauncher();
@@ -165,6 +194,10 @@ const connectGhidra = async () => {
     clients,
     launcher,
     close,
+    checkpoint: () =>
+      ghidraCheckpointSelectionSchema.parse(
+        session.analysisProfile()?.parameters.owned_checkpoint,
+      ),
     activity: async () => (await readInventory(mcp)).result.analysis_activity,
     open: () =>
       mcp.callTool({ name: "open_binary", arguments: { path: target } }),
@@ -347,6 +380,28 @@ describe.skipIf(process.platform === "win32")(
       expect(harness.launcher.launches).toHaveLength(1);
       expect((await harness.query(2)).isError).not.toBe(true);
       expect(harness.launcher.launches).toHaveLength(2);
+    });
+
+    it("restores the current checkpoint on reopen after another session superseded the selected one", async () => {
+      const harness = closedAfterTest(
+        await connectGhidra(
+          await createTestTempDirectory("rea-ghidra-reopen-checkpoints-"),
+        ),
+      );
+      harness.launcher.mode = "checkpoint";
+      expect((await harness.open()).isError).not.toBe(true);
+      await publishCheckpoint(harness.checkpoint());
+      expect(parseMcpToolError(await harness.query(1))).toMatchObject({
+        error: {
+          message: expect.stringContaining("changed after this session"),
+        },
+      });
+      expect(harness.launcher.launches).toHaveLength(0);
+
+      expect((await harness.open()).isError).not.toBe(true);
+      expect((await harness.query(2)).isError).not.toBe(true);
+      expect(harness.clients).toHaveLength(2);
+      expect(harness.launcher.launches).toHaveLength(1);
     });
 
     it("retires a disconnected live child before lazily starting a replacement", async () => {
