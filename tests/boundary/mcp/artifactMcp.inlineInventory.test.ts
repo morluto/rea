@@ -696,9 +696,19 @@ const assertCancelledOccurrencePages = async (
   client: Client,
   session: ReturnType<typeof createTestBinarySession>,
   parent: Evidence,
-  largestPath: string,
-  largestSize: number,
-  total: number,
+  {
+    largestPath,
+    largestSize,
+    total,
+    firstOccurrence,
+  }: {
+    largestPath: string;
+    largestSize: number;
+    total: number;
+    firstOccurrence: z.output<
+      typeof artifactInventoryResultSchema
+    >["occurrences"][number];
+  },
 ) => {
   const request = (filterByPath = true, ranked = true, offset = 0) => ({
     name: "inspect_analysis_view",
@@ -719,11 +729,14 @@ const assertCancelledOccurrencePages = async (
   const recordIds = () =>
     session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
   for (const phase of [
+    "plain admission",
     "filtered scan",
     "unordered filter",
     "unfiltered admission",
     "rank",
   ] as const) {
+    const unfilteredAdmission =
+      phase === "plain admission" || phase === "unfiltered admission";
     const originalRecords = recordIds();
     const controller = new AbortController();
     const reachedCancellation = createDeferred<void>();
@@ -750,7 +763,7 @@ const assertCancelledOccurrencePages = async (
         };
       });
     }
-    if (phase === "filtered scan" || phase === "unfiltered admission") {
+    if (phase === "filtered scan" || unfilteredAdmission) {
       resolve.mockImplementationOnce((...args) => {
         const result = originalResolve(...args);
         if (result.ok && result.value.evidence_id === parent.evidence_id)
@@ -772,8 +785,8 @@ const assertCancelledOccurrencePages = async (
       const outcome = await client
         .callTool(
           request(
-            phase !== "unfiltered admission",
-            phase !== "unordered filter",
+            !unfilteredAdmission,
+            phase !== "plain admission" && phase !== "unordered filter",
           ),
           { signal: controller.signal },
         )
@@ -824,6 +837,16 @@ const assertCancelledOccurrencePages = async (
       glob.mockRestore();
       rank.mockRestore();
       resolve.mockRestore();
+    }
+    if (phase === "plain admission") {
+      const plainControl = await client.callTool(request(false, false));
+      expect(
+        parseEvidence(plainControl.structuredContent).normalized_result,
+      ).toMatchObject({
+        parent_evidence_id: parent.evidence_id,
+        items: [firstOccurrence],
+        coverage: { examined: 1, total: total + 1, next_offset: 1 },
+      });
     }
   }
   await expect(client.ping()).resolves.toEqual({});
@@ -916,6 +939,15 @@ mcpTest(
     });
     expect(graph.occurrences).toHaveLength(fileCount + 1);
     await unlink(archive);
+    const [firstOccurrence] = graph.occurrences;
+    if (firstOccurrence === undefined)
+      throw new Error("Missing root occurrence");
+    await assertCancelledOccurrencePages(client, session, parent, {
+      largestPath,
+      largestSize: Buffer.byteLength(largestText),
+      total: fileCount,
+      firstOccurrence,
+    });
     const readView = await createInventoryViewReader(client, parent);
     const summary = await readView({ kind: "summary" });
     expect(summary.result).toMatchObject({
@@ -932,14 +964,6 @@ mcpTest(
     });
     expect(summary.evidence.evidence_links).toEqual([parent.evidence_id]);
     await assertOccurrencePages(readView, graph.occurrences);
-    await assertCancelledOccurrencePages(
-      client,
-      session,
-      parent,
-      largestPath,
-      Buffer.byteLength(largestText),
-      fileCount,
-    );
 
     const partial = createEvidence(
       { path: archive, sha256: graph.manifest.root_sha256, format: "zip" },
