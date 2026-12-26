@@ -22,6 +22,13 @@ including those reached through same-document Path Item references. These facts
 describe declarations. AsyncAPI, callbacks/webhooks, schema graphs, contract
 diffs and traffic correlation are outside this version.
 
+`rea inspect-artifact openapi.json --json` identifies such a JSON document and
+names this command as the next step. It needs the top-level `openapi` member
+within the first 8 KiB. If `openapi` comes later, for example in a document
+with sorted keys and large `components`, `inspect-artifact` refuses the file;
+run `inspect-api-contract` on it directly. YAML, GraphQL SDL and Swagger 2.0
+documents are not identified.
+
 YAML is composed into a JSON-compatible shape before inventory. Anchors,
 aliases and recognised tags are interpreted during composition. Comments
 leave the declarations unchanged but contribute to the artifact digest.
