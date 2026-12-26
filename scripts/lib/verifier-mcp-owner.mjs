@@ -7,6 +7,7 @@ import {
   closeVerifierResources,
   withVerifierCleanup,
 } from "./verifier-cleanup.mjs";
+import { onceConfirmed } from "./verifier-fixture.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
 import { createOwnedMcpStdioTransport } from "./owned-mcp-stdio.mjs";
 
@@ -21,6 +22,13 @@ export class VerifierStdioTransport extends StdioClientTransport {
     });
     return this.#closing;
   }
+}
+
+export function registerVerifierMcpCleanup(fixture, client, transport) {
+  return [
+    fixture.releaseAfter(onceConfirmed(() => client.close())),
+    fixture.releaseAfter(onceConfirmed(() => transport.close())),
+  ];
 }
 
 export function createVerifierMcpOwner() {

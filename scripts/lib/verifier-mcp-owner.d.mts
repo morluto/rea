@@ -1,6 +1,14 @@
 import type { Client, Transport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
+import type { VerifierFixture } from "./verifier-fixture.mjs";
+
+export function registerVerifierMcpCleanup(
+  fixture: VerifierFixture,
+  client: Pick<Client, "close">,
+  transport: Pick<Transport, "close">,
+): readonly (() => Promise<unknown>)[];
+
 export class VerifierStdioTransport extends StdioClientTransport {}
 
 type VerifierConnection = {
