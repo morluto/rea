@@ -59,12 +59,13 @@ it("reads a real published Petstore document without embedding its schemas", () 
     declared: 19,
     unknown: 0,
     unresolved_path_items: 0,
+    response_references: 0,
     diagnostics: 0,
   });
   expect(value.source_coverage).toMatchObject({
     status: "complete-within-scope",
     path_entries_examined: 13,
-    reference_resolution: "same-document-path-items",
+    reference_resolution: "same-document-path-items-and-operation-responses",
     schema_validation: "not-performed",
   });
   expect(
@@ -375,6 +376,7 @@ it("keeps usable siblings, malformed slots and missing values distinct", () => {
     declared: 2,
     unknown: 2,
     unresolved_path_items: 1,
+    response_references: 0,
     diagnostics: 5,
   });
   expect(value.operations[0]?.declared_id).toBe("");
@@ -656,4 +658,342 @@ it("does not count a partially traversed Path Item as examined on cancellation",
   expect(reachedCompletion).toBe(true);
   expect(observedCompletedFirstPath).toBe(true);
   expect(observedMidPathCancellation).toBe(true);
+});
+
+it("resolves response alias chains for each endpoint sharing an operation", () => {
+  const value = report({
+    ...document({
+      "/first": { $ref: "#/components/pathItems/Shared" },
+      "/second": { $ref: "#/components/pathItems/Shared" },
+      "/direct": {
+        get: {
+          responses: {
+            "200": { description: "Inline" },
+            default: { $ref: "#/components/responses/Error" },
+            "2XX": { $ref: "#/components/responses/OkAlias" },
+            "x-note": { $ref: "#/components/responses/Error" },
+          },
+        },
+      },
+    }),
+    components: {
+      pathItems: {
+        Shared: {
+          get: {
+            responses: { "200": { $ref: "#/components/responses/OkAlias" } },
+          },
+        },
+      },
+      responses: {
+        OkAlias: { $ref: "#/components/responses/Ok" },
+        Ok: { description: "All good" },
+        Error: { description: "Failed" },
+      },
+    },
+  });
+  expect(
+    value.response_references?.map(
+      ({
+        path,
+        method,
+        status,
+        source_pointer,
+        target_pointer,
+        description,
+        state,
+      }) => [
+        path,
+        method,
+        status,
+        source_pointer,
+        target_pointer,
+        description,
+        state,
+      ],
+    ),
+  ).toEqual([
+    [
+      "/first",
+      "GET",
+      "200",
+      "/components/pathItems/Shared/get/responses/200/$ref",
+      "/components/responses/Ok",
+      "All good",
+      "resolved",
+    ],
+    [
+      "/second",
+      "GET",
+      "200",
+      "/components/pathItems/Shared/get/responses/200/$ref",
+      "/components/responses/Ok",
+      "All good",
+      "resolved",
+    ],
+    [
+      "/direct",
+      "GET",
+      "default",
+      "/paths/~1direct/get/responses/default/$ref",
+      "/components/responses/Error",
+      "Failed",
+      "resolved",
+    ],
+    [
+      "/direct",
+      "GET",
+      "2XX",
+      "/paths/~1direct/get/responses/2XX/$ref",
+      "/components/responses/Ok",
+      "All good",
+      "resolved",
+    ],
+  ]);
+  expect(value.response_references?.map((row) => row.operation_id)).toEqual([
+    value.operations[0]?.operation_id,
+    value.operations[1]?.operation_id,
+    value.operations[2]?.operation_id,
+    value.operations[2]?.operation_id,
+  ]);
+  expect(value.summary.response_references).toBe(4);
+  expect(value.source_coverage.status).toBe("complete-within-scope");
+});
+
+it("keeps cyclic, missing, external and invalid response references explicit", () => {
+  const value = report({
+    ...document({
+      "/x": {
+        get: {
+          responses: {
+            "200": { $ref: "#/components/responses/Loop" },
+            "201": { $ref: "#/components/responses/Missing" },
+            "202": {
+              $ref: "https://name:credential@example.test/responses.json#/Ok",
+            },
+            "203": { $ref: "#/bad~2" },
+            "204": { $ref: "#/openapi" },
+            "205": { $ref: "#/components/responses/NoDescription" },
+            "206": { $ref: 42 },
+            "207": { $ref: "#/paths/~1x/get/responses/207" },
+          },
+        },
+      },
+    }),
+    components: {
+      responses: {
+        Loop: { $ref: "#/components/responses/LoopAlias" },
+        LoopAlias: { $ref: "#/components/responses/Loop" },
+        NoDescription: { content: {} },
+      },
+    },
+  });
+  expect(
+    value.response_references?.map(({ state, reason }) => [state, reason]),
+  ).toEqual([
+    ["unresolved", "cyclic-reference"],
+    ["unresolved", "missing-target"],
+    ["unresolved", "external-reference"],
+    ["unresolved", "invalid-fragment"],
+    ["unresolved", "invalid-target"],
+    ["unresolved", "invalid-target"],
+    ["malformed", "invalid-target"],
+    ["unresolved", "cyclic-reference"],
+  ]);
+  expect(value.response_references?.[2]).toMatchObject({
+    reference: "https://example.test/responses.json#/Ok",
+    credential_redacted: true,
+  });
+  expect(JSON.stringify(value)).not.toContain("name:credential");
+  expect(value.summary.response_references).toBe(8);
+  expect(value.source_coverage.status).toBe("partial");
+});
+
+it.each([
+  ["3.0.4", "unresolved"],
+  ["3.1.1", "unresolved"],
+  ["3.2.0", "resolved"],
+])("applies the OpenAPI %s response description rule", (openapi, state) => {
+  const value = report({
+    ...document(
+      {
+        "/omitted": {
+          get: {
+            responses: { "200": { $ref: "#/components/responses/Omitted" } },
+          },
+        },
+        "/malformed": {
+          get: {
+            responses: { "200": { $ref: "#/components/responses/Malformed" } },
+          },
+        },
+      },
+      openapi,
+    ),
+    components: {
+      responses: {
+        Omitted: { summary: "Created", content: {} },
+        Malformed: { description: 7 },
+      },
+    },
+  });
+  const [omitted, malformed] = value.response_references ?? [];
+  expect(omitted).toMatchObject({ path: "/omitted", state });
+  expect(omitted).not.toHaveProperty("description");
+  expect(omitted?.target_pointer).toBe(
+    state === "resolved" ? "/components/responses/Omitted" : undefined,
+  );
+  expect(malformed).toMatchObject({
+    path: "/malformed",
+    state: "unresolved",
+    reason: "invalid-target",
+  });
+});
+
+it("diagnoses malformed response containers without losing usable references", () => {
+  const value = report({
+    ...document({
+      "/bad": { get: { responses: [] } },
+      "/mixed": {
+        get: {
+          responses: {
+            "200": null,
+            banana: { $ref: "#/components/responses/Ok" },
+            "404": { $ref: "#/components/responses/Ok" },
+          },
+        },
+      },
+    }),
+    components: { responses: { Ok: { description: "All good" } } },
+  });
+  expect(
+    value.diagnostics.map(({ code, source_pointer }) => [code, source_pointer]),
+  ).toEqual([
+    ["invalid-operation-responses", "/paths/~1bad/get/responses"],
+    ["invalid-operation-responses", "/paths/~1mixed/get/responses/200"],
+    ["invalid-operation-responses", "/paths/~1mixed/get/responses/banana"],
+  ]);
+  expect(
+    value.response_references?.map(({ status, state }) => [status, state]),
+  ).toEqual([
+    ["404", "resolved"],
+    ["banana", "resolved"],
+  ]);
+  expect(value.source_coverage.status).toBe("partial");
+});
+
+it("diagnoses an inline response with an invalid status without inventorying it", () => {
+  const value = report(
+    document({
+      "/x": {
+        get: {
+          responses: {
+            "200": { description: "ok" },
+            banana: { description: "ok" },
+          },
+        },
+      },
+    }),
+  );
+  expect(
+    value.diagnostics.map(({ code, source_pointer }) => [code, source_pointer]),
+  ).toEqual([
+    ["invalid-operation-responses", "/paths/~1x/get/responses/banana"],
+  ]);
+  expect(value.response_references).toEqual([]);
+  expect(value.source_coverage.status).toBe("partial");
+});
+
+it("diagnoses a shadowed shared operation's responses", () => {
+  const value = report({
+    ...document({
+      "/first": {
+        $ref: "#/components/pathItems/Container",
+        get: { responses: { "200": { description: "Inline" } } },
+      },
+      "/second": {
+        $ref: "#/components/pathItems/Entry",
+        get: { responses: { "200": { description: "Inline" } } },
+      },
+    }),
+    components: {
+      pathItems: {
+        Container: { get: { responses: [] } },
+        Entry: { get: { responses: { banana: { description: "ok" } } } },
+      },
+    },
+  });
+  expect(
+    value.diagnostics.map(({ code, source_pointer }) => [code, source_pointer]),
+  ).toEqual([
+    [
+      "invalid-operation-responses",
+      "/components/pathItems/Container/get/responses",
+    ],
+    [
+      "invalid-operation-responses",
+      "/components/pathItems/Entry/get/responses/banana",
+    ],
+  ]);
+  expect(value.response_references).toEqual([]);
+  expect(value.source_coverage.status).toBe("partial");
+});
+
+it("charges a shadowed shared operation's response checks once", () => {
+  const paths = Object.fromEntries(
+    Array.from({ length: 120 }, (_, index) => [
+      `/endpoint-${index}`,
+      {
+        $ref: "#/components/pathItems/Shared",
+        get: { responses: { "200": { description: "Inline" } } },
+      },
+    ]),
+  );
+  const responses = Object.fromEntries(
+    Array.from({ length: 500 }, (_, index) => [
+      `s${index}`,
+      { description: "ok" },
+    ]),
+  );
+  const value = report({
+    ...document(paths),
+    components: { pathItems: { Shared: { get: { responses } } } },
+  });
+  expect(value.operations).toHaveLength(120);
+  expect(value.diagnostics).toHaveLength(500);
+  expect(value.response_references).toEqual([]);
+});
+
+it("bounds an expanded inline response key before retaining its pointer", () => {
+  const result = parse(
+    document({
+      "/x": {
+        get: {
+          responses: { ["/".repeat(2_000_000)]: { description: "ok" } },
+        },
+      },
+    }),
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) throw new Error("Expected a retained-facts refusal");
+  const partial = apiContractSchema.parse(result.error.partialObservation);
+  expect(partial.operations.map((row) => row.path)).toEqual(["/x"]);
+  expect(partial.diagnostics).toEqual([]);
+  expect(partial.source_coverage.status).toBe("partial");
+});
+
+it("bounds a resolved response description before retaining it", () => {
+  const result = parse({
+    ...document({
+      "/x": {
+        get: { responses: { "200": { $ref: "#/components/responses/Big" } } },
+      },
+    }),
+    components: { responses: { Big: { description: "d".repeat(3_000_000) } } },
+  });
+  expect(result.ok).toBe(false);
+  if (result.ok) throw new Error("Expected a retained-facts refusal");
+  const partial = apiContractSchema.parse(result.error.partialObservation);
+  expect(partial.operations.map((row) => row.path)).toEqual(["/x"]);
+  expect(partial.response_references).toEqual([]);
+  expect(partial.source_coverage.status).toBe("partial");
 });

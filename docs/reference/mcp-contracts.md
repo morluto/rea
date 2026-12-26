@@ -1028,6 +1028,8 @@ after target content was read.
 
 Call `inspect_api_contract` with a local OpenAPI JSON or YAML document or
 GraphQL SDL. Use `format: "openapi-yaml"` or `"graphql-sdl"` when applicable.
+OpenAPI inventories path operations, resolving same-document Path Item and
+operation response references and leaving external references unresolved.
 See
 [offline API contracts](../api-contracts.md) for supported versions,
 operation documents, and the retained `api-contract` and `graphql-contract`

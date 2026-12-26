@@ -21,6 +21,7 @@ import {
   type ApiContractArtifact,
   type ApiContractDiagnostic,
   type ApiContractOperation,
+  type ApiContractResponseReference,
 } from "./apiContract.js";
 import { asRecord } from "../../kernel/isRecord.js";
 import { openApiVersionMatch } from "./openApiIdentity.js";
@@ -81,9 +82,31 @@ type PathItemResolution =
       readonly sources: readonly PathItemSource[];
     };
 
+const recordedReference = (value: unknown) => {
+  const credentials =
+    typeof value === "string"
+      ? parseRecordedTransportUrl(value).credentials
+      : null;
+  return {
+    reference:
+      typeof value !== "string" || credentials === "ambiguous"
+        ? null
+        : credentials === null
+          ? value
+          : value.slice(0, credentials.start) + value.slice(credentials.end),
+    credential_redacted: credentials !== null,
+  };
+};
+
 class ContractInventory {
   readonly operations: ApiContract["operations"] = [];
   readonly references: ApiContract["path_item_references"] = [];
+  readonly responseReferences: ApiContractResponseReference[] = [];
+  readonly sharedResponseRanges = new Map<
+    string,
+    { readonly start: number; readonly end: number }
+  >();
+  readonly checkedResponseSources = new Set<string>();
   readonly diagnostics: ApiContractDiagnostic[] = [];
   readonly #diagnosticPointers = new Map<
     ApiContractDiagnostic["code"],
@@ -93,6 +116,8 @@ class ContractInventory {
 
   constructor(
     readonly artifact: ApiContractArtifact,
+    readonly root: Record<string, unknown>,
+    readonly modern: boolean,
     maxFactBytes: number,
   ) {
     this.#retainedBytes = new Budget(maxFactBytes);
@@ -159,16 +184,6 @@ class ContractInventory {
         (typeof value === "string" ? value.length * 12 : 0),
     );
     if (!admitted.ok) return admitted;
-    const credentials =
-      typeof value === "string"
-        ? parseRecordedTransportUrl(value).credentials
-        : null;
-    const reference =
-      typeof value !== "string" || credentials === "ambiguous"
-        ? null
-        : credentials === null
-          ? value
-          : value.slice(0, credentials.start) + value.slice(credentials.end);
     this.references.push({
       reference_id: prefixedCanonicalId("api_path_reference", [
         this.artifact.sha256,
@@ -176,8 +191,7 @@ class ContractInventory {
       ]),
       path,
       source_pointer: pointer,
-      reference,
-      credential_redacted: credentials !== null,
+      ...recordedReference(value),
       ...(resolution && "targetPointer" in resolution
         ? {
             state: "resolved" as const,
@@ -198,55 +212,81 @@ class ContractInventory {
       : this.invalidPathReference(pointer);
   }
 
-  operation(value: unknown, slot: OperationSlot): Result<void, AnalysisError> {
+  #recordOperation(
+    slot: OperationSlot,
+    malformed: boolean,
+    declaredId: string | null,
+  ): Result<ApiContractOperation | undefined, AnalysisError> {
+    if (slot.seenMethods?.has(slot.method)) return ok(undefined);
+    slot.seenMethods?.add(slot.method);
+    const admitted = this.reserve(
+      1536 +
+        slot.path.length * 32 +
+        slot.method.length * 24 +
+        (slot.referenced ? slot.pointer.length * 12 : 0) +
+        (declaredId?.length ?? 0) * 12,
+    );
+    if (!admitted.ok) return admitted;
+    const reason: ApiContractOperation["reason"] = malformed
+      ? "malformed-operation"
+      : slot.unresolvedReference
+        ? "unresolved-path-item-reference"
+        : null;
+    const operation: ApiContractOperation = {
+      operation_id: prefixedCanonicalId("api_operation", [
+        this.artifact.sha256,
+        slot.pointer,
+        ...(slot.referenced ? [slot.path] : []),
+      ]),
+      operation_key: prefixedCanonicalId("api_operation_key", [
+        slot.path,
+        slot.method,
+      ]),
+      method: slot.method,
+      path: slot.path,
+      declared_id: declaredId,
+      source_pointer: slot.pointer,
+      state: reason === null ? "declared" : "unknown",
+      reason,
+    };
+    this.operations.push(operation);
+    return ok(operation);
+  }
+
+  *operation(
+    value: unknown,
+    slot: OperationSlot,
+  ): Generator<void, Result<void, AnalysisError>> {
     const object = asRecord(value);
     const declaredId =
       typeof object?.operationId === "string" ? object.operationId : null;
-    if (!slot.seenMethods?.has(slot.method)) {
-      slot.seenMethods?.add(slot.method);
-      const admitted = this.reserve(
-        1536 +
-          slot.path.length * 32 +
-          slot.method.length * 24 +
-          (slot.referenced ? slot.pointer.length * 12 : 0) +
-          (declaredId?.length ?? 0) * 12,
-      );
-      if (!admitted.ok) return admitted;
-      const reason: ApiContractOperation["reason"] =
-        object === undefined
-          ? "malformed-operation"
-          : slot.unresolvedReference
-            ? "unresolved-path-item-reference"
-            : null;
-      this.operations.push({
-        operation_id: prefixedCanonicalId("api_operation", [
-          this.artifact.sha256,
-          slot.pointer,
-          ...(slot.referenced ? [slot.path] : []),
-        ]),
-        operation_key: prefixedCanonicalId("api_operation_key", [
-          slot.path,
-          slot.method,
-        ]),
-        method: slot.method,
-        path: slot.path,
-        declared_id: declaredId,
-        source_pointer: slot.pointer,
-        state: reason === null ? "declared" : "unknown",
-        reason,
-      });
-    }
+    const recorded = this.#recordOperation(
+      slot,
+      object === undefined,
+      declaredId,
+    );
+    if (!recorded.ok) return recorded;
     if (object === undefined)
       return this.diagnostic(
         "invalid-operation",
         slot.pointer,
         "The method's value is not an Operation Object.",
       );
-    if (Object.hasOwn(object, "operationId") && declaredId === null)
-      return this.diagnostic(
+    if (Object.hasOwn(object, "operationId") && declaredId === null) {
+      const diagnosed = this.diagnostic(
         "invalid-operation-id",
         `${slot.pointer}/operationId`,
         "operationId is present but is not a string; its identity remains unavailable.",
+      );
+      if (!diagnosed.ok) return diagnosed;
+    }
+    if (Object.hasOwn(object, "responses"))
+      return yield* collectResponseReferences(
+        object.responses,
+        recorded.value,
+        slot.pointer,
+        this,
+        slot.referenced,
       );
     return ok(undefined);
   }
@@ -305,7 +345,7 @@ function* additionalOperations(
             source,
             "The additional HTTP method is not a token or duplicates a fixed method; it is not treated as a valid operation.",
           )
-        : inventory.operation(operations[method], {
+        : yield* inventory.operation(operations[method], {
             ...context,
             method,
             pointer: source,
@@ -385,6 +425,181 @@ function* resolvePathItem(
     current = { item, pointer };
     sources.push(current);
   }
+}
+
+const responseStatus = /^(?:default|[1-5](?:[0-9][0-9]|XX))$/u;
+
+function* resolveResponse(
+  object: Record<string, unknown>,
+  inventory: ContractInventory,
+): Generator<
+  void,
+  Result<
+    Pick<
+      ApiContractResponseReference,
+      "state" | "reason" | "target_pointer" | "description"
+    >,
+    AnalysisError
+  >
+> {
+  if (typeof object.$ref !== "string")
+    return ok({ state: "malformed", reason: "invalid-target" });
+  const seen = new Set([object]);
+  let current = object;
+  for (;;) {
+    const reference = current.$ref;
+    if (typeof reference !== "string")
+      return ok({ state: "unresolved", reason: "invalid-target" });
+    if (!reference.startsWith("#"))
+      return ok({ state: "unresolved", reason: "external-reference" });
+    const admitted = inventory.reserve(256 + reference.length * 24);
+    if (!admitted.ok) return admitted;
+    const pointer = localPointer(reference);
+    if (pointer === undefined)
+      return ok({ state: "unresolved", reason: "invalid-fragment" });
+    const target = pointerTarget(inventory.root, pointer);
+    if (target === undefined)
+      return ok({ state: "unresolved", reason: "missing-target" });
+    const item = asRecord(target);
+    if (item === undefined)
+      return ok({ state: "unresolved", reason: "invalid-target" });
+    if (seen.has(item))
+      return ok({ state: "unresolved", reason: "cyclic-reference" });
+    seen.add(item);
+    if (!Object.hasOwn(item, "$ref")) {
+      const description =
+        typeof item.description === "string" ? item.description : undefined;
+      if (
+        description === undefined &&
+        (!inventory.modern || Object.hasOwn(item, "description"))
+      )
+        return ok({ state: "unresolved", reason: "invalid-target" });
+      const retained = inventory.reserve(
+        12 * ((description?.length ?? 0) + pointer.length),
+      );
+      if (!retained.ok) return retained;
+      return ok({
+        state: "resolved",
+        target_pointer: pointer,
+        ...(description === undefined ? {} : { description }),
+      });
+    }
+    current = item;
+    if (seen.size % 128 === 0) yield;
+  }
+}
+
+const reserveResponseBinding = (
+  inventory: ContractInventory,
+  operation: ApiContractOperation,
+  textLength: number,
+) =>
+  inventory.reserve(
+    1536 + 12 * (operation.path.length + operation.method.length + textLength),
+  );
+
+function* collectResponseReferences(
+  value: unknown,
+  operation: ApiContractOperation | undefined,
+  operationPointer: string,
+  inventory: ContractInventory,
+  referenced: boolean,
+): Generator<void, Result<void, AnalysisError>> {
+  const pointer = `${operationPointer}/responses`;
+  const responses = asRecord(value);
+  if (responses === undefined)
+    return inventory.diagnostic(
+      "invalid-operation-responses",
+      pointer,
+      "Operation responses must be an object mapping status codes to Response or Reference Objects; its references could not be inventoried.",
+    );
+  const rows = inventory.responseReferences;
+  const cached =
+    referenced && operation !== undefined
+      ? inventory.sharedResponseRanges.get(operationPointer)
+      : undefined;
+  if (cached !== undefined && operation !== undefined) {
+    for (let index = cached.start; index < cached.end; index++) {
+      if ((index - cached.start) % 128 === 0) yield;
+      const row = rows[index]!;
+      const admitted = reserveResponseBinding(
+        inventory,
+        operation,
+        row.status.length +
+          row.source_pointer.length +
+          (row.reference?.length ?? 0) +
+          (row.target_pointer?.length ?? 0) +
+          (row.description?.length ?? 0),
+      );
+      if (!admitted.ok) return admitted;
+      rows.push({
+        ...row,
+        operation_id: operation.operation_id,
+        path: operation.path,
+        method: operation.method,
+      });
+    }
+    return ok(undefined);
+  }
+  const sourceChecked =
+    referenced && inventory.checkedResponseSources.has(operationPointer);
+  if (sourceChecked && operation === undefined) return ok(undefined);
+  const start = rows.length;
+  let examined = 0;
+  for (const status in responses) {
+    if (!Object.hasOwn(responses, status) || status.startsWith("x-")) continue;
+    if (examined++ % 128 === 0) yield;
+    const examinedAdmission = inventory.reserve(512 + status.length * 24);
+    if (!examinedAdmission.ok) return examinedAdmission;
+    const response = asRecord(responses[status]);
+    let source: string | undefined;
+    if (
+      !sourceChecked &&
+      (response === undefined || !responseStatus.test(status))
+    ) {
+      source = `${pointer}/${escapeJsonPointerToken(status)}`;
+      const diagnosed = inventory.diagnostic(
+        "invalid-operation-responses",
+        source,
+        response === undefined
+          ? "A responses entry must be a Response or Reference Object."
+          : "A response status must be default, a status code, or a range such as 2XX.",
+      );
+      if (!diagnosed.ok) return diagnosed;
+    }
+    if (response === undefined) continue;
+    if (operation === undefined || !Object.hasOwn(response, "$ref")) continue;
+    source ??= `${pointer}/${escapeJsonPointerToken(status)}`;
+    const reference = response.$ref;
+    const admitted = reserveResponseBinding(
+      inventory,
+      operation,
+      status.length +
+        source.length +
+        (typeof reference === "string" ? reference.length : 0),
+    );
+    if (!admitted.ok) return admitted;
+    const resolved = yield* resolveResponse(response, inventory);
+    if (!resolved.ok) return resolved;
+    rows.push({
+      operation_id: operation.operation_id,
+      path: operation.path,
+      method: operation.method,
+      status,
+      source_pointer: `${source}/$ref`,
+      ...recordedReference(reference),
+      ...resolved.value,
+    });
+  }
+  if (referenced) {
+    inventory.checkedResponseSources.add(operationPointer);
+    if (operation !== undefined)
+      inventory.sharedResponseRanges.set(operationPointer, {
+        start,
+        end: rows.length,
+      });
+  }
+  return ok(undefined);
 }
 
 function* pathItem(
@@ -470,7 +685,7 @@ function* pathItemFields(
     if (!Object.hasOwn(item, key)) continue;
     if (examined++ % 128 === 0) yield;
     if (fixedMethods.includes(key)) {
-      const added = inventory.operation(item[key], {
+      const added = yield* inventory.operation(item[key], {
         ...context,
         method: key.toUpperCase(),
         pointer: `${pointer}/${key}`,
@@ -525,23 +740,28 @@ const contractReport = (
     info: context.info,
     operations: inventory.operations,
     path_item_references: inventory.references,
+    response_references: inventory.responseReferences,
     diagnostics: inventory.diagnostics,
     summary: {
       operation_slots: inventory.operations.length,
       declared,
       unknown: inventory.operations.length - declared,
       unresolved_path_items: unresolved,
+      response_references: inventory.responseReferences.length,
       diagnostics: inventory.diagnostics.length,
     },
     source_coverage: {
       scope: "path-operations",
       status:
-        incomplete || unresolved > 0 || inventory.diagnostics.length > 0
+        incomplete ||
+        unresolved > 0 ||
+        inventory.diagnostics.length > 0 ||
+        inventory.responseReferences.some((row) => row.state !== "resolved")
           ? "partial"
           : "complete-within-scope",
       paths_state: context.pathsState,
       path_entries_examined: context.examined,
-      reference_resolution: "same-document-path-items",
+      reference_resolution: "same-document-path-items-and-operation-responses",
       schema_validation: "not-performed",
       duplicate_json_members:
         context.format === "openapi-yaml" ? "rejected" : "last-value-wins",
@@ -553,8 +773,9 @@ const contractReport = (
           ]
         : []),
       "Operations are document declarations, not evidence of runtime implementation, reachability or authorization.",
-      "Operations are inventoried under paths, including reachable same-document Path Items. Callbacks, webhooks, standalone components, servers, parameters, schemas, request/response contracts and security are outside this inventory.",
+      "Operations are inventoried under paths, including reachable same-document Path Items. Callbacks, webhooks, standalone components, servers, parameters, schemas, request contracts, inline responses and security are outside this inventory.",
       "Path Item resolution follows same-document JSON Pointer fragments. External, invalid, cyclic, missing or conflicting targets leave adjacent inline operations unknown.",
+      "Operation response references follow same-document JSON Pointer chains to the declared description. Response content, headers, links and schema validity are outside this inventory.",
       "Transport userinfo credentials are excluded from reference URIs. credential_redacted marks the exclusion; an ambiguous credential span leaves the displayed reference unknown. Other reference text is preserved.",
       "This is a structural inventory, not full OpenAPI schema validation. operationId values are preserved without assuming uniqueness; operation_key matches exact method/path spelling, not semantic equivalence across APIs.",
       context.format === "openapi-yaml"
@@ -624,7 +845,8 @@ export function* parseApiContractSteps(
         `Only OpenAPI 3.0, 3.1 and 3.2 ${documentKind} documents are supported.`,
       ),
     );
-  const inventory = new ContractInventory(artifact, maxFactBytes);
+  const modern = version[1] === "2";
+  const inventory = new ContractInventory(artifact, root, modern, maxFactBytes);
   const versionAdmitted = inventory.reserve(root.openapi.length * 12);
   if (!versionAdmitted.ok) return versionAdmitted;
   const info = infoFacts(root, inventory);
@@ -647,6 +869,7 @@ export function* parseApiContractSteps(
     const retainedRows =
       inventory.operations.length +
       inventory.references.length +
+      inventory.responseReferences.length +
       inventory.diagnostics.length;
     if (retainedRows > 0)
       error.retainPartialObservation(contractReport(inventory, context, true));
@@ -669,7 +892,7 @@ export function* parseApiContractSteps(
       root,
       inventory,
       context,
-      version[1] === "2",
+      modern,
     );
     if (!read.ok) return interrupted(read.error);
   } catch (cause: unknown) {
