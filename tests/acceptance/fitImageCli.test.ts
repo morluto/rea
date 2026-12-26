@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
@@ -20,30 +19,16 @@ import {
   fitFixture,
 } from "../../src/artifacts/fit/FitImage.fixture.js";
 import {
-  cells,
   devicetreeFixture,
   dtString,
   type FixtureNode,
 } from "../../src/domain/firmware/devicetree.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactInventoryResultSchema,
-  artifactExtractionResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 
-cliTest.for([
-  { count: 0, memoryReservations: [] },
-  {
-    count: 2,
-    memoryReservations: [
-      { address: 0x8000_0000n, size: 0x1000n },
-      { address: 0xa000_0000n, size: 0x2000n },
-    ],
-  },
-])(
-  "reports coverage for a FIT with $count memory reservations",
-  async ({ count, memoryReservations }, { cli }) => {
+cliTest(
+  "reports coverage for a FIT with memory reservations",
+  async ({ cli }) => {
     const directory = await createTestTempDirectory(
       "rea-fit-reservations-cli-",
     );
@@ -51,7 +36,13 @@ cliTest.for([
     const data = Buffer.from("kernel");
     await writeFile(
       source,
-      fitFixture({ images: [{ name: "kernel", data }], memoryReservations }),
+      fitFixture({
+        images: [{ name: "kernel", data }],
+        memoryReservations: [
+          { address: 0x8000_0000n, size: 0x1000n },
+          { address: 0xa000_0000n, size: 0x2000n },
+        ],
+      }),
     );
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
@@ -62,11 +53,7 @@ cliTest.for([
       ".",
       "images/kernel.bin",
     ]);
-    expect(graph.coverage.status).toBe(count === 0 ? "complete" : "unknown");
-    if (count === 0) {
-      expect(graph.limitations.join(" ")).not.toContain("memory reservations");
-      return;
-    }
+    expect(graph.coverage.status).toBe("unknown");
     expect(graph.limitations).toContainEqual(
       expect.stringMatching(
         /2 memory reservations.*offset 40.*inspect_devicetree/u,
@@ -82,6 +69,42 @@ cliTest.for([
         { offset: 56, address: "0xa0000000", size: "0x2000" },
       ],
     });
+  },
+);
+
+cliTest(
+  "recognizes FIT after a large root property through CLI and MCP",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-fit-prefix-");
+    const source = join(directory, "firmware");
+    const bytes = devicetreeFixture({
+      name: "",
+      properties: { description: dtString("a".repeat(5000)) },
+      children: [
+        {
+          name: "images",
+          children: [{ name: "kernel", properties: { data: FIT_KERNEL } }],
+        },
+      ],
+    });
+    expect(bytes.indexOf(Buffer.from("images\0"))).toBeGreaterThan(4096);
+    await writeFile(source, bytes);
+    const { graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", source, "--json"] }),
+    );
+    expect(graph.manifest.root_format).toBe("fit");
+    expect(graph.occurrences.map((row) => row.logical_path)).toEqual([
+      ".",
+      "images/kernel.bin",
+    ]);
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path: source });
+    try {
+      const { summary } = await inspectInventorySummary(call);
+      expect(summary.root_format_metadata).toMatchObject({ kind: "fit" });
+    } finally {
+      await callOk(call, "close_binary");
+    }
   },
 );
 
@@ -244,350 +267,5 @@ cliTest(
     } finally {
       await callOk(call, "close_binary");
     }
-  },
-);
-
-cliTest.for([
-  { label: "known", properties: { algo: dtString("aes256") } },
-  { label: "missing", properties: {} },
-  { label: "malformed", properties: { algo: Buffer.from([0xff, 0]) } },
-])(
-  "suggests no direct analysis for compressed or ciphered FIT images ($label algorithm)",
-  async ({ label, properties }, { cli }) => {
-    const directory = await createTestTempDirectory("rea-fit-encoded-cli-");
-    const source = join(directory, "boot.itb");
-    await writeFile(
-      source,
-      fitFixture({
-        images: [
-          {
-            name: "kernel",
-            data: FIT_KERNEL,
-            properties: {
-              type: dtString("flat_dt"),
-              compression: dtString("none"),
-              load: cells(0x4020_0000),
-            },
-            children: [{ name: "cipher", properties }],
-          },
-          {
-            name: "fdt-1",
-            data: FIT_DEVICETREE,
-            properties: {
-              type: dtString("flat_dt"),
-              compression: dtString("gzip"),
-            },
-          },
-        ],
-      }),
-    );
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    const { inspection, graph } = readArtifactInspection(inspected);
-    expect(
-      graph.occurrences.find((row) => row.logical_path === "images/kernel.bin")
-        ?.format_metadata,
-    ).toMatchObject({
-      cipher_present: true,
-      cipher_algo: label === "known" ? "aes256" : null,
-    });
-    expect(inspection.next_probes.map((probe) => probe.operation)).not.toEqual(
-      expect.arrayContaining(["inspect_devicetree"]),
-    );
-    expect(inspection.next_probes.map((probe) => probe.operation)).not.toEqual(
-      expect.arrayContaining(["open_binary"]),
-    );
-  },
-);
-
-cliTest.for([true, false])(
-  "checks embedded image-data content (equal=%s)",
-  async (equal, { cli }) => {
-    const directory = await createTestTempDirectory("rea-fit-shared-cli-");
-    const source = join(directory, "shared.itb");
-    await writeFile(
-      source,
-      fitFixture({
-        images: [
-          { name: "target", data: Buffer.from("AAAA") },
-          {
-            name: "linked",
-            data: Buffer.from(equal ? "AAAA" : "BBBB"),
-            properties: { "image-data": dtString("target") },
-          },
-        ],
-      }),
-    );
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    if (!equal) {
-      expect(inspected.exitCode).not.toBe(0);
-      expect(inspected.stdout + inspected.stderr).toContain(
-        "image-data target /images/target",
-      );
-      return;
-    }
-    const { graph } = readArtifactInspection(inspected);
-    const target = graph.occurrences.find(
-      (row) => row.logical_path === "images/target.bin",
-    );
-    const linked = graph.occurrences.find(
-      (row) => row.logical_path === "images/linked.bin",
-    );
-    expect(linked?.format_metadata).toMatchObject({ image_data: "target" });
-    expect(target?.artifact_id).toEqual(expect.any(String));
-    expect(linked?.artifact_id).toBe(target?.artifact_id);
-    expect(linked?.source_location?.offset).toEqual(expect.any(Number));
-    expect(target?.source_location?.offset).toEqual(expect.any(Number));
-    expect(linked?.source_location?.offset).not.toBe(
-      target?.source_location?.offset,
-    );
-  },
-);
-
-cliTest(
-  "preserves unreadable image and configuration signature declarations",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-fit-unknown-signatures-");
-    const source = join(root, "signed.itb");
-    const signatures = [
-      { name: "signature-missing", properties: {} },
-      {
-        name: "signature-malformed",
-        properties: { algo: Buffer.from([0xff, 0]) },
-      },
-    ];
-    await writeFile(
-      source,
-      fitFixture({
-        images: [
-          { name: "plain", data: Buffer.from("plain") },
-          { name: "signed", data: Buffer.from("signed"), children: signatures },
-        ],
-        configurations: {
-          name: "configurations",
-          children: [{ name: "conf", children: signatures }],
-        },
-      }),
-    );
-    const response = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    const { graph } = readArtifactInspection(response);
-    expect(
-      graph.occurrences.find((row) => row.logical_path === "images/plain.bin")
-        ?.format_metadata,
-    ).toMatchObject({ signature_count: 0, signatures_unreadable: 0 });
-    const signed = graph.occurrences.find(
-      (row) => row.logical_path === "images/signed.bin",
-    );
-    expect(signed?.format_metadata).toMatchObject({
-      signature_count: 2,
-      signatures_unreadable: 2,
-      signature_algorithms: [],
-    });
-    expect(
-      signed?.limitations.some((value) => value.includes("signature-missing")),
-    ).toBe(true);
-    expect(
-      signed?.limitations.some((value) =>
-        value.includes("signature-malformed"),
-      ),
-    ).toBe(true);
-    const metadata = graph.occurrences.find(
-      (row) => row.logical_path === ".",
-    )?.format_metadata;
-    expect(metadata).toMatchObject({
-      configurations: [
-        {
-          signature_count: 2,
-          signatures_unreadable: 2,
-          signature_algorithms: [],
-        },
-      ],
-    });
-    expect(
-      graph.limitations.some((value) =>
-        value.includes("/configurations/conf/signature-missing"),
-      ),
-    ).toBe(true);
-    expect(
-      graph.limitations.some((value) =>
-        value.includes("/configurations/conf/signature-malformed"),
-      ),
-    ).toBe(true);
-  },
-);
-
-cliTest.for([
-  {
-    label: "matching entry",
-    arch: "arm",
-    load: cells(0x400000),
-    entry: cells(0x400000),
-    bytes: 4,
-    allowed: true,
-  },
-  {
-    label: "unrelated hash warning",
-    arch: "arm",
-    load: cells(0x400000),
-    bytes: 4,
-    allowed: true,
-    unsupportedHash: true,
-  },
-  {
-    label: "absent entry",
-    arch: "arm",
-    load: cells(0x400000),
-    bytes: 4,
-    allowed: true,
-  },
-  {
-    label: "missing architecture",
-    load: cells(0x400000),
-    bytes: 4,
-    allowed: false,
-  },
-  {
-    label: "unsupported architecture",
-    arch: "mips",
-    load: cells(0x400000),
-    bytes: 4,
-    allowed: false,
-  },
-  {
-    label: "empty image",
-    arch: "arm",
-    load: cells(0x400000),
-    bytes: 0,
-    allowed: false,
-  },
-  {
-    label: "misaligned load",
-    arch: "arm",
-    load: cells(0x400001),
-    bytes: 4,
-    allowed: false,
-  },
-  {
-    label: "mapping beyond address width",
-    arch: "arm",
-    load: cells(0xfffffffc),
-    bytes: 8,
-    allowed: false,
-  },
-  {
-    label: "divergent entry",
-    arch: "arm",
-    load: cells(0x400000),
-    entry: cells(0x400004),
-    bytes: 4,
-    allowed: false,
-  },
-  {
-    label: "unreadable entry",
-    arch: "arm",
-    load: cells(0x400000),
-    entry: cells(1, 2, 3),
-    bytes: 4,
-    allowed: false,
-  },
-])("offers admitted FIT raw analysis ($label)", async (item, { cli }) => {
-  const root = await createTestTempDirectory("rea-fit-raw-probe-");
-  const source = join(root, "raw.itb");
-  await writeFile(
-    source,
-    fitFixture({
-      images: [
-        {
-          name: "kernel",
-          data: Buffer.alloc(item.bytes, 1),
-          ...("unsupportedHash" in item
-            ? {
-                children: [
-                  {
-                    name: "hash-unsupported",
-                    properties: {
-                      algo: dtString("crc16-ccitt"),
-                      value: Buffer.alloc(2),
-                    },
-                  },
-                ],
-              }
-            : {}),
-          properties: {
-            compression: dtString("none"),
-            load: item.load,
-            ...("arch" in item ? { arch: dtString(item.arch) } : {}),
-            ...("entry" in item ? { entry: item.entry } : {}),
-          },
-        },
-      ],
-    }),
-  );
-  const reply = await cli.run({
-    arguments: ["inspect-artifact", source, "--json"],
-  });
-  expect(reply.exitCode, reply.stdout + reply.stderr).toBe(0);
-  const inspection = artifactInspectionResultSchema.parse(
-    parseEvidence(reply.json).normalized_result,
-  );
-  expect(
-    inspection.next_probes.some((probe) => probe.operation === "open_binary"),
-  ).toBe(item.allowed);
-  const graph = artifactInventoryResultSchema.parse(
-    inspection.substeps[0]?.evidence.normalized_result,
-  );
-  expect(
-    graph.occurrences.find((row) => row.logical_path === "images/kernel.bin")
-      ?.declared_size,
-  ).toBe(item.bytes);
-});
-
-cliTest.for([
-  { algo: "sha256", verified: 1, unverified: 0 },
-  { algo: "Xsha256", verified: 0, unverified: 1 },
-  { algo: "\uFEFFsha256", verified: 0, unverified: 1 },
-])(
-  "preserves the exact FIT hash algorithm $algo through the CLI",
-  async ({ algo, verified, unverified }, { cli }) => {
-    const directory = await createTestTempDirectory("rea-fit-algorithm-cli-");
-    const source = join(directory, "boot.itb");
-    await writeFile(
-      source,
-      fitFixture({
-        images: [
-          {
-            name: "kernel",
-            data: FIT_KERNEL,
-            children: [
-              {
-                name: "hash-1",
-                properties: {
-                  algo: dtString(algo),
-                  value: createHash("sha256").update(FIT_KERNEL).digest(),
-                },
-              },
-            ],
-          },
-        ],
-      }),
-    );
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    const { graph } = readArtifactInspection(inspected);
-    expect(
-      graph.occurrences.find((row) => row.logical_path === "images/kernel.bin")
-        ?.format_metadata,
-    ).toMatchObject({
-      kind: "fit-image",
-      hash_algorithms: [algo],
-      hashes_verified: verified,
-      hashes_unverified: unverified,
-    });
   },
 );

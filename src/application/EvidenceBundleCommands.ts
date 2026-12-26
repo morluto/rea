@@ -18,6 +18,7 @@ import type { BundleRecordPair } from "../domain/bundleComparison.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import {
   readEvidenceBundle,
+  readEvidenceImport,
   readImmutableEvidenceBundle,
   readComparisonEvidenceBundles,
   writeEvidenceBundle,
@@ -33,15 +34,16 @@ import {
 
 export const importEvidenceBundleCommand = async (
   path: string,
+  snapshot: boolean,
   signal?: AbortSignal,
 ): Promise<Result<JsonValue, AnalysisError>> => {
   return withBundleReadResources(
     async (resources) => {
-      const loaded = await readEvidenceBundle(
+      const loaded = await readEvidenceImport(
         path,
+        { snapshot },
         signal,
         resources,
-        "import_evidence_bundle",
       );
       if (!loaded.ok) return loaded;
       return ok({

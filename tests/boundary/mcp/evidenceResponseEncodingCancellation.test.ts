@@ -28,25 +28,37 @@ const cancelDuringEncoding = async (
   server: EvidenceMcpServer,
   client: Client,
   request: Parameters<Client["callTool"]>[0],
-  matches: (payload: Record<string, unknown>) => boolean,
+  matches: (
+    payload: Record<string, unknown>,
+  ) => boolean | "queued" | "queued-after-measurement" | "queued-at-end",
 ) => {
   const controller = new AbortController();
 
   const started = phaseArrival();
   const finished = vi.fn();
   let attempts = 0;
+  let finishesBeforeCancellation = 0;
   const offers = vi.spyOn(ErrorEvidenceTransport.prototype, "send");
   const jsonParts = jsonSerialization.jsonParts;
   const encoding = vi
     .spyOn(jsonSerialization, "jsonParts")
     .mockImplementation(function* (value, pretty) {
       const requested = isRecord(value) && matches(value);
-      if (requested && ++attempts === 1) {
-        started.arrive();
+      const first = requested && ++attempts === 1;
+      const abort = () =>
         controller.abort(new Error("Cancelled during response encoding"));
+      if (first) {
+        started.arrive();
+        finishesBeforeCancellation = Number(
+          requested === "queued-after-measurement" ||
+            requested === "queued-at-end",
+        );
+        if (requested === true) abort();
+        else if (requested !== "queued-at-end") setImmediate(abort);
       }
       yield* jsonParts(value, pretty);
       if (requested) finished();
+      if (first && requested === "queued-at-end") setImmediate(abort);
     });
   try {
     const running = client.callTool(request, { signal: controller.signal });
@@ -64,7 +76,7 @@ const cancelDuringEncoding = async (
       if (sent.type === "return") await sent.value;
     }
     expect(attempts).toBe(1);
-    expect(finished).not.toHaveBeenCalled();
+    expect(finished).toHaveBeenCalledTimes(finishesBeforeCancellation);
   } finally {
     controller.abort();
     offers.mockRestore();
@@ -78,7 +90,10 @@ const errorDetails = (payload: Record<string, unknown>) =>
     ? payload.error.details
     : undefined;
 
-it("stops encoding a cancelled Evidence response and returns the complete bundle on retry", async () => {
+const checkBundleCancellation = async (
+  phase: "during encoding" | "at the final chunk",
+) => {
+  const atEnd = phase === "at the final chunk";
   const session = createTestBinarySession(() => {
     throw new Error("A bundle read must not start an analysis provider");
   });
@@ -105,7 +120,7 @@ it("stops encoding a cancelled Evidence response and returns the complete bundle
     {
       operation: "fixture_observation",
       parameters: {},
-      result: { text: '雪😀"\\\n'.repeat(80 * 1_024) },
+      result: { text: '雪😀"\\\n'.repeat(atEnd ? 32 : 80 * 1_024) },
     },
   );
   expect(session.recordEvidence(evidence).ok).toBe(true);
@@ -123,7 +138,8 @@ it("stops encoding a cancelled Evidence response and returns the complete bundle
     server,
     client,
     request,
-    (payload) => payload.result === snapshot,
+    (payload) =>
+      payload.result === snapshot && (atEnd ? "queued-at-end" : true),
   );
   expect(refusal.mock.calls.map(([error]) => error)).toContainEqual(
     expect.objectContaining({
@@ -149,7 +165,12 @@ it("stops encoding a cancelled Evidence response and returns the complete bundle
   const text = reply.content[0];
   if (text?.type !== "text") throw new Error("Missing Evidence response text");
   expect(JSON.parse(text.text)).toEqual(reply.structuredContent);
-});
+};
+
+it.each(["during encoding", "at the final chunk"] as const)(
+  "cancels an Evidence response %s and returns the complete bundle on retry",
+  checkBundleCancellation,
+);
 
 const errorClient = async () => {
   const session = createTestBinarySession(() => {
@@ -243,7 +264,10 @@ it("does not restart a cancelled input error during reply recovery", async () =>
   });
 });
 
-it("stops encoding a cancelled comparison error and preserves the normal retry", async () => {
+const checkComparisonErrorCancellation = async (
+  phase: "during encoding" | "at the final chunk",
+) => {
+  const atEnd = phase === "at the final chunk";
   const { session, server, client } = await errorClient();
   const fixture = ARTIFACT_COMPARISON_EXAMPLE.left;
   const inventory = createEvidence(
@@ -255,7 +279,9 @@ it("stops encoding a cancelled comparison error and preserves the normal retry",
       result: fixture.normalized_result,
       confidence: "observed",
       authority: "shipped-artifact",
-      limitations: Array.from({ length: 640 }, () => "fixture ".repeat(128)),
+      limitations: atEnd
+        ? ["Retained fixture observation."]
+        : Array.from({ length: 640 }, () => "fixture ".repeat(128)),
     },
   );
   expect(session.recordEvidence(inventory).ok).toBe(true);
@@ -265,11 +291,33 @@ it("stops encoding a cancelled comparison error and preserves the normal retry",
     arguments: {
       left: { kind: "retained-evidence", evidence_id: inventory.evidence_id },
       right: { kind: "retained-evidence", evidence_id: missing },
+      ...(atEnd ? { detail: "complete" } : {}),
     },
   };
-  await cancelDuringEncoding(server, client, request, (payload) =>
-    Array.isArray(errorDetails(payload)?.argument_observations),
-  );
+  const wire = vi.spyOn(InMemoryTransport.prototype, "send");
+  try {
+    await cancelDuringEncoding(
+      server,
+      client,
+      request,
+      (payload) =>
+        Array.isArray(errorDetails(payload)?.argument_observations) &&
+        (atEnd ? "queued-at-end" : true),
+    );
+    const sent = wire.mock.calls.find(
+      ([message]) => "method" in message && message.method === "tools/call",
+    )?.[0];
+    if (sent === undefined || !("id" in sent))
+      throw new Error("Missing compare_artifacts request");
+    expect(
+      wire.mock.calls.some(
+        ([message]) =>
+          !("method" in message) && "id" in message && message.id === sent.id,
+      ),
+    ).toBe(false);
+  } finally {
+    wire.mockRestore();
+  }
   expect(parseMcpToolError(await client.callTool(request)).error).toMatchObject(
     {
       code: "invalid_request",
@@ -280,9 +328,16 @@ it("stops encoding a cancelled comparison error and preserves the normal retry",
       },
     },
   );
-});
+};
 
-it("stops an omission retry while an inline observation is still being encoded", async () => {
+it.each(["during encoding", "at the final chunk"] as const)(
+  "cancels a comparison error %s and preserves the normal retry",
+  checkComparisonErrorCancellation,
+);
+
+const checkCancelledOmission = async (
+  phase: "first candidate" | "last candidate" | "omission retry",
+) => {
   const delivery = createToolResultDelivery(1024 * 1024, {
     REA_AGENT_RESULT_BUDGET_BYTES: "unbudgeted",
   });
@@ -302,15 +357,36 @@ it("stops an omission retry while an inline observation is still being encoded",
         result: { text: "x".repeat(size * 1024) },
       },
     );
-  const partial = observation(540);
-  const completed = observation(640);
+  const lastCandidate = phase === "last candidate";
+  const partial = observation(lastCandidate ? 1_152 : 540);
+  const completed = observation(lastCandidate ? 32 : 640);
+  const kept = lastCandidate
+    ? {
+        field: "completed_observation",
+        kind: "inline-evidence",
+        evidence: completed,
+      }
+    : {
+        field: "partial_observation",
+        kind: "unretained-evidence",
+        evidence: partial,
+      };
+  const omitted = lastCandidate
+    ? { field: "partial_observation", evidence: partial }
+    : { field: "completed_observation", evidence: completed };
   const request = { name: "inline_failure", arguments: {} };
   server.registerTool(request.name, { inputSchema: z.object({}) }, async () =>
     delivery.toDetailedErrorToolResult(
       new AnalysisInputError(request.name),
       {
-        partial_observation: { kind: "unretained-evidence", evidence: partial },
-        completed_observation: { kind: "inline-evidence", evidence: completed },
+        partial_observation: {
+          kind: "unretained-evidence",
+          evidence: partial,
+        },
+        completed_observation: {
+          kind: "inline-evidence",
+          evidence: completed,
+        },
       },
       true,
     ),
@@ -324,14 +400,49 @@ it("stops an omission retry while an inline observation is still being encoded",
     await closeVerifierResources([() => client.close(), () => server.close()]);
   });
   const passes: string[] = [];
-  await cancelDuringEncoding(server, client, request, (payload) => {
-    const details = errorDetails(payload);
-    if (details === undefined) return false;
-    const compact = isRecord(details.completed_observation_omitted);
-    passes.push(compact ? "compact" : "full");
-    return compact && isRecord(details.partial_observation);
-  });
-  expect(passes).toEqual(["full", "compact"]);
+  const wire = vi.spyOn(InMemoryTransport.prototype, "send");
+  try {
+    await cancelDuringEncoding(server, client, request, (payload) => {
+      if (
+        phase !== "omission retry" &&
+        (payload.kind === "unretained-evidence" ||
+          payload.kind === "inline-evidence")
+      ) {
+        passes.push(payload.kind);
+        if (phase === "first candidate") return "queued";
+        return payload.kind === "inline-evidence" && "queued-after-measurement";
+      }
+      const details = errorDetails(payload);
+      if (details === undefined) return false;
+      const compact = isRecord(details[`${omitted.field}_omitted`]);
+      passes.push(compact ? "compact" : "full");
+      return (
+        phase === "omission retry" && compact && isRecord(details[kept.field])
+      );
+    });
+    const submitted = wire.mock.calls.find(
+      ([message]) => "method" in message && message.method === "tools/call",
+    )?.[0];
+    if (submitted === undefined || !("id" in submitted))
+      throw new Error("Expected an MCP tool request");
+    expect(
+      wire.mock.calls.some(
+        ([message]) =>
+          !("method" in message) &&
+          "id" in message &&
+          message.id === submitted.id,
+      ),
+    ).toBe(false);
+  } finally {
+    wire.mockRestore();
+  }
+  expect(passes).toEqual(
+    {
+      "first candidate": ["full", "unretained-evidence"],
+      "last candidate": ["full", "unretained-evidence", "inline-evidence"],
+      "omission retry": ["full", "compact"],
+    }[phase],
+  );
   const response = await client.callTool(request);
   expect(response._meta).toMatchObject({
     provenance: { untrusted_content: true, source: "analysis_target" },
@@ -340,16 +451,22 @@ it("stops an omission retry while an inline observation is still being encoded",
   expect(error).toMatchObject({
     code: "invalid_request",
     details: {
-      partial_observation: { kind: "unretained-evidence", evidence: partial },
-      completed_observation_omitted: {
+      [kept.field]: { kind: kept.kind, evidence: kept.evidence },
+      [`${omitted.field}_omitted`]: {
         reason: "mcp-response-limit",
         constraint: "receive-buffer",
-        retention: "unknown",
-        evidence_id: completed.evidence_id,
-        source_closure: "not-established",
+        evidence_id: omitted.evidence.evidence_id,
+        ...(lastCandidate
+          ? { retention: "unretained" }
+          : { retention: "unknown", source_closure: "not-established" }),
       },
     },
   });
-  expect(error.details).not.toHaveProperty("completed_observation");
-  expect(error.details).not.toHaveProperty("partial_observation_omitted");
-});
+  expect(error.details).not.toHaveProperty(omitted.field);
+  expect(error.details).not.toHaveProperty(`${kept.field}_omitted`);
+};
+
+it.each(["first candidate", "last candidate", "omission retry"] as const)(
+  "stops work on an oversized inline observation error during %s",
+  checkCancelledOmission,
+);

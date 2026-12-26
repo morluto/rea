@@ -15,6 +15,8 @@ The result includes the file digest, recorded coordinates, and row provenance. T
 
 For source-line results, match the row's `header_line` to the corresponding
 entry in `source_tables` to read the recorded module, source path, and section.
+If a malformed coordinate still has both fields separated by a colon, REA keeps
+reading later pairs on that MAP line and reports partial coverage.
 
 Use `--collection segments` to read the detailed segment table. In MCP, pass
 `collection: "segments"`. Each row gives the recorded start coordinate,

@@ -5,6 +5,8 @@ import {
 import { readInitializerWord } from "./initializerWord.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { deflateSync } from "node:zlib";
+import { aps2InitializerImage } from "../../../tests/fixtures/nativeAps2Initializers.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { riscvInitializers } from "./RiscvInitializers.fixture.js";
 import { readNativeInitializers } from "./NativeInitializersProvider.js";
 
@@ -86,6 +88,7 @@ import {
   machoArm64FatInitializers,
   machoArm64Initializers,
   machoArm64LegacyRebaseInitializers,
+  machoIndirectInitializerGolden,
   machoSparseBindInitializers,
   machoX8664ObjectInitializers,
 } from "./NativeInitializers.fixture.js";
@@ -266,6 +269,18 @@ describe("ELF", () => {
       ]);
     },
   );
+
+  it("reads packed Android APS2 and RELR tables as their plain forms", async () => {
+    const plain = await read(elf64PieInitializers());
+    for (const bytes of [
+      aps2InitializerImage(),
+      elf64PieInitializers(0, "android"),
+    ]) {
+      const report = await read(bytes);
+      expect(report.coverage).toEqual(plain.coverage);
+      expect(row(report)).toEqual(row(plain));
+    }
+  });
 
   it("lists PIE slots in declaration order through RELA, RELR and imports", async () => {
     const report = await read(elf64PieInitializers());
@@ -533,48 +548,79 @@ describe("ELF section content admission", () => {
     expect(report.limitations.join("\n")).toContain("entry size");
   });
 
-  it.each([
-    { section: 7, label: "initializer array" },
-    { section: 4, label: "symbol table" },
-    { section: 5, label: "symbol string table" },
-    { section: 8, label: "relocation table" },
-  ])("preserves uncertainty for a compressed $label", async ({ section }) => {
-    const base = elfRelocatableCtors();
-    const at = 0x500 + section * 64;
-    const offset = Number(base.readBigUInt64LE(at + 24));
-    const size = Number(base.readBigUInt64LE(at + 32));
-    const header = Buffer.alloc(24);
-    header.writeUInt32LE(1, 0);
-    header.writeBigUInt64LE(BigInt(size), 8);
-    header.writeBigUInt64LE(1n, 16);
-    const compressed = Buffer.concat([
-      header,
-      deflateSync(base.subarray(offset, offset + size)),
-    ]);
-    const bytes = Buffer.concat([base, compressed]);
-    bytes.writeBigUInt64LE(base.readBigUInt64LE(at + 8) | 0x800n, at + 8);
-    bytes.writeBigUInt64LE(BigInt(base.length), at + 24);
-    bytes.writeBigUInt64LE(BigInt(compressed.length), at + 32);
-    const report = await read(bytes);
-    expect(report.status).toBe("incomplete");
-    expect(report.coverage.total_entries).toBeNull();
-    expect(report.limitations.join("\n")).toContain("compressed");
-    if (section === 7)
-      expect(report.entries.some((entry) => entry.kind === "init_array")).toBe(
-        false,
-      );
-    else {
-      const init = report.entries.find((entry) => entry.kind === "init_array");
-      expect(init).toBeDefined();
-      if (section === 5) expect(init?.symbol).toBeNull();
-      else
-        expect(init).toMatchObject({
-          resolution: "unresolved",
-          value_va: null,
-        });
-    }
-    expect((await read(base)).status).toBe("parsed");
-  });
+  it.each(
+    [
+      { section: 7, label: "initializer array" },
+      { section: 4, label: "symbol table" },
+      { section: 5, label: "symbol string table" },
+      { section: 8, label: "relocation table" },
+    ].flatMap((row) => [
+      { ...row, form: "header" },
+      { ...row, form: "gnu-zlib" },
+    ]),
+  )(
+    "preserves uncertainty for a $form compressed $label",
+    async ({ section, form }) => {
+      const base = elfRelocatableCtors();
+      const at = 0x500 + section * 64;
+      const offset = Number(base.readBigUInt64LE(at + 24));
+      const size = Number(base.readBigUInt64LE(at + 32));
+      const gnu = form === "gnu-zlib";
+      const header = Buffer.alloc(gnu ? 12 : 24);
+      if (gnu) {
+        header.write("ZLIB", 0, "latin1");
+        header.writeBigUInt64BE(BigInt(size), 4);
+      } else {
+        header.writeUInt32LE(1, 0);
+        header.writeBigUInt64LE(BigInt(size), 8);
+        header.writeBigUInt64LE(1n, 16);
+      }
+      const compressed = Buffer.concat([
+        header,
+        deflateSync(base.subarray(offset, offset + size)),
+      ]);
+      const namesAt = 0x500 + 6 * 64;
+      const namesOffset = Number(base.readBigUInt64LE(namesAt + 24));
+      const namesSize = Number(base.readBigUInt64LE(namesAt + 32));
+      const names = Buffer.concat([
+        base.subarray(namesOffset, namesOffset + namesSize),
+        Buffer.from(".zdebug_typed\0", "latin1"),
+      ]);
+      const bytes = Buffer.concat([base, compressed, names]);
+      if (gnu) {
+        bytes.writeUInt32LE(namesSize, at);
+        bytes.writeBigUInt64LE(
+          BigInt(base.length + compressed.length),
+          namesAt + 24,
+        );
+        bytes.writeBigUInt64LE(BigInt(names.length), namesAt + 32);
+      } else
+        bytes.writeBigUInt64LE(base.readBigUInt64LE(at + 8) | 0x800n, at + 8);
+      bytes.writeBigUInt64LE(BigInt(base.length), at + 24);
+      bytes.writeBigUInt64LE(BigInt(compressed.length), at + 32);
+      const report = await read(bytes);
+      expect(report.status).toBe("incomplete");
+      expect(report.coverage.total_entries).toBeNull();
+      expect(report.limitations.join("\n")).toContain("compressed");
+      if (section === 7)
+        expect(
+          report.entries.some((entry) => entry.kind === "init_array"),
+        ).toBe(false);
+      else {
+        const init = report.entries.find(
+          (entry) => entry.kind === "init_array",
+        );
+        expect(init).toBeDefined();
+        if (section === 5) expect(init?.symbol).toBeNull();
+        else
+          expect(init).toMatchObject({
+            resolution: "unresolved",
+            value_va: null,
+          });
+      }
+      expect((await read(base)).status).toBe("parsed");
+    },
+  );
 
   it("does not substitute an unrelated dynamic symbol table for DT_SYMTAB", async () => {
     const bytes = elf64PieInitializers();
@@ -2052,6 +2098,21 @@ describe("Mach-O fixup sources", () => {
     expect(report.limitations).toContain(
       "LC_DYLD_INFO bind opcodes are not decoded for this image, so a pointer slot's stored word may be replaced by a bound symbol at load time.",
     );
+  });
+
+  it("does not name an initializer from an LLVM indirect-symbol string index", async () => {
+    const bytes = machoIndirectInitializerGolden();
+    expect(sha256Hex(bytes)).toBe(
+      "dc67f456f3b98a7e2279971a5049b089668fadbbd75f0c4e630383d413f713bf",
+    );
+    expect((await read(bytes)).entries).toMatchObject([
+      {
+        value_va: "0x8",
+        value_file_offset: 376,
+        symbol: null,
+        resolution: "raw",
+      },
+    ]);
   });
 
   it("applies object-file section relocations instead of reading the stored addend as a target", async () => {

@@ -1509,8 +1509,13 @@ export class GdbSessionManager {
         newline < 0 ? data.byteLength : newline,
       );
       session.bufferBytes += piece.byteLength;
-      const lineBytes =
-        session.bufferBytes - (newline >= 0 && piece.at(-1) === 0x0d ? 1 : 0);
+      const lastByte =
+        piece.byteLength > 0
+          ? piece.at(-1)
+          : session.bufferTailBytes > 0 && session.bufferTail !== undefined
+            ? session.bufferTail.at(session.bufferTailBytes - 1)
+            : session.bufferChunks.at(-1)?.at(-1);
+      const lineBytes = session.bufferBytes - (lastByte === 0x0d ? 1 : 0);
       if (lineBytes > MAX_MI_LINE_BYTES) {
         const firstByte =
           session.bufferChunks[0]?.at(0) ??

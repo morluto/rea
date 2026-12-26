@@ -119,6 +119,7 @@ jobs:
       go_binary: ${{ steps.plan.outputs.go_binary }}
       rizin_provider: ${{ steps.plan.outputs.rizin_provider }}
       android_metadata: ${{ steps.plan.outputs.android_metadata }}
+      android_cli_mcp: ${{ steps.plan.outputs.android_cli_mcp }}
       website: ${{ steps.plan.outputs.website }}
       matrix: ${{ steps.plan.outputs.matrix }}
       test_selection: ${{ steps.plan.outputs.test_selection }}
@@ -977,7 +978,7 @@ jobs:
   windows-native-build:
     name: Build bundled Windows x64 native controls
     needs: [changes, static, build]
-    if: needs.changes.outputs.runtime == 'true' || needs.build.outputs.windows_curated == 'true'
+    if: needs.changes.outputs.runtime == 'true' || needs.build.outputs.windows_curated == 'true' || needs.changes.outputs.evm == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     steps:
@@ -1552,13 +1553,14 @@ jobs:
       remote_cache_write: ${{ inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) }}
 
   evm:
-    needs: [changes, static, build]
+    needs: [changes, static, build, windows-native-build]
     if: needs.changes.outputs.evm == 'true'
     secrets:
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
     uses: ./.github/workflows/real-evm-interface.yml
     with:
       build_cache_artifact: rea-build-cache
+      windows_native_artifact: windows-native-controls
       remote_cache_write: ${{ inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) }}
 
   apk_signature:
@@ -1688,8 +1690,10 @@ jobs:
 
   android_metadata:
     needs: [changes, static]
-    if: needs.changes.outputs.android_metadata == 'true'
+    if: needs.changes.outputs.android_metadata == 'true' || needs.changes.outputs.android_cli_mcp == 'true'
     uses: ./.github/workflows/real-android-metadata.yml
+    with:
+      verify_x64: ${{ needs.changes.outputs.android_cli_mcp == 'true' }}
 
   website:
     needs: [changes, static]

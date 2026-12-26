@@ -69,7 +69,7 @@ const connect = async (
     );
   const session = register("binary_session");
   const alpha = register("alpha_sqlite");
-  register("beta_sqlite");
+  const beta = register("beta_sqlite");
   register("excluded_sqlite").disable();
   for (const name of bulkNames) register(name);
   for (const extra of extraTools) {
@@ -102,6 +102,7 @@ const connect = async (
     bulkNames,
     session,
     alpha,
+    beta,
   };
 };
 
@@ -310,8 +311,8 @@ it("accepts its own advertised name like an already-loaded tool", async () => {
   expect(f.changed).toHaveBeenCalledTimes(1);
 });
 
-it("keeps cold tools hidden when their discovery load is cancelled", async () => {
-  const { client, alpha, changed, discover } = await connect();
+it("stops projecting cold tool schemas after discovery is cancelled", async () => {
+  const { client, alpha, beta, changed, discover } = await connect();
   const initial = await client.listTools();
   const request = {
     name: "discover_tools",
@@ -320,7 +321,10 @@ it("keeps cold tools hidden when their discovery load is cancelled", async () =>
   const controller = new AbortController();
   const reason = new Error("stop after projecting the first cold tool schema");
   const schema = alpha.inputSchema?.["~standard"].jsonSchema;
-  if (schema === undefined) throw new Error("Missing cold tool input schema");
+  const laterSchema = beta.inputSchema?.["~standard"].jsonSchema;
+  if (schema === undefined || laterSchema === undefined)
+    throw new Error("Missing cold tool input schema");
+  const laterProjection = vi.spyOn(laterSchema, "input");
   const project = schema.input.bind(schema);
   const projected = vi
     .spyOn(schema, "input")
@@ -341,6 +345,7 @@ it("keeps cold tools hidden when their discovery load is cancelled", async () =>
     await observed.cancelled(serverSide, "catalog load cancellation");
     await observed.settled(serverSide, "cancelled catalog discovery");
     expect(projected).toHaveBeenCalledTimes(1);
+    expect(laterProjection).not.toHaveBeenCalled();
     expect(await client.listTools()).toEqual(initial);
     expect(changed).not.toHaveBeenCalled();
     expect(observed.replies).toEqual([]);
@@ -348,6 +353,7 @@ it("keeps cold tools hidden when their discovery load is cancelled", async () =>
     controller.abort();
     observed.restore();
     projected.mockRestore();
+    laterProjection.mockRestore();
   }
 
   const retried = await discover(request.arguments);

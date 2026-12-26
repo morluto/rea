@@ -2,7 +2,8 @@ import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import { expect, it, vi } from "vitest";
 
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { settledCause } from "../../tests/support/lifecycleHarness.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import {
   OwnedCommandFailure,
@@ -228,11 +229,7 @@ it.each([2_000, null])(
         }),
       },
     );
-    const rejected = expect(pending).rejects.toMatchObject({
-      reason: "cancelled",
-      cancellation: { reason },
-      cleanupFailure: null,
-    });
+    const rejected = settledCause(pending);
     try {
       await awaitAcknowledgement(
         finalizing.promise,
@@ -240,7 +237,11 @@ it.each([2_000, null])(
         "input finalization",
       );
       controller.abort(reason);
-      await rejected;
+      expect(await rejected).toMatchObject({
+        reason: "cancelled",
+        cancellation: { reason },
+        cleanupFailure: null,
+      });
       expect(observeCompleted).not.toHaveBeenCalled();
       expect(fixture.cleanup).toHaveBeenCalledOnce();
       expect(input.destroyed).toBe(true);

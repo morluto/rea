@@ -2203,7 +2203,6 @@ const fileUrlPath = (value: string): string | null | undefined => {
   const rawPath = stripQueryAndFragment(value);
   if (
     value.includes("\0") ||
-    value.includes("\\") ||
     /[\t\n\r]/u.test(rawPath) ||
     !admitsCanonicalPathSyntax(rawPath)
   )

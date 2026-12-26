@@ -1,3 +1,4 @@
+import { createCli } from "../../../src/cli.js";
 import { CliOutcome } from "../../../src/cliLogging.js";
 import {
   cliCommand,
@@ -11,6 +12,10 @@ import {
   cliArgumentFailure,
   renderCliCommandFailure,
 } from "../../../src/cli/argumentErrors.js";
+import {
+  parseCliArgv,
+  parseRegisteredCliArguments,
+} from "../../../src/cli/argvParser.js";
 import { readCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import type { CallToAction } from "../../../src/cli/outputEnvelope.js";
 import { parseCliGlobalArguments } from "../../../src/cliBuiltinArguments.js";
@@ -86,3 +91,40 @@ it("keeps JSON Lines argument failures as error records", () => {
     render(["--format", "jsonl"]),
   );
 });
+
+it.for([
+  { label: "default output", flags: [] },
+  { label: "--jsonl", flags: ["--jsonl"] },
+])(
+  "keeps batch validation errors in one JSONL record on a terminal with $label",
+  ({ flags }) => {
+    const cli = createCli({});
+    const entry = cliCommand(cli, "batch")!;
+    const global = parseRegisteredCliArguments(cli, [
+      "batch",
+      "-",
+      "--timeout-ms",
+      "0",
+      ...flags,
+    ]);
+    const parsed = parseCliArgv(global.command.slice(1), entry.definition);
+    if (parsed.ok) throw new Error("Expected batch to reject a zero timeout");
+    const failure = cliArgumentFailure(cli.name, entry.name, parsed.error);
+    expect(failure.fieldErrors).toMatchObject([{ path: "timeoutMs" }]);
+    const output = renderCliCommandFailure(failure, {
+      cli: cli.name,
+      entry,
+      duration: "1ms",
+      stdoutIsTerminal: true,
+      controls: readCliOutputArguments(global),
+    });
+
+    expect(output).toMatch(/^[^\r\n]+\n$/u);
+    expect(JSON.parse(output)).toEqual({
+      $rea: "jsonl/v1",
+      type: "error",
+      ok: false,
+      result: failure,
+    });
+  },
+);

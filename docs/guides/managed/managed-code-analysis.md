@@ -173,6 +173,11 @@ rejects selected summary before analysis; complete delivery remains available.
 
 ### Member summary and retained member rows
 
+In MCP, check that both `inspect_managed_members` and `inspect_analysis_view`
+are available. If you start REA with the `dotnet` pack, add the application
+family for retained views by using
+`rea mcp --tool-families managed,session,application` instead.
+
 `type_names` narrows the member inventory. It keeps MemberRef rows used by
 selected method bodies and exported types with a selected full name.
 Unresolved TypeDef coordinates still cover the assembly-wide name scan. Complete delivery of a whole assembly can still be megabytes, so an
@@ -209,6 +214,45 @@ literal pool's own coverage. Evidence whose member decoding exceeded capacity
 never examined exported types or user strings; it reports a null count and
 refuses those pages rather than returning an empty one.
 
+For counts, choose a derived collection. To count types by namespace, use the same
+retained source with this `view`:
+
+```json
+{
+  "kind": "managed-members",
+  "collection": "namespace_counts",
+  "offset": 0,
+  "limit": 20
+}
+```
+
+Each row gives the recorded `namespace` and its `type_count`, largest first.
+Ties keep the order in which namespaces first appear. Names are case-sensitive.
+An empty namespace stays `""`, including on nested types with no namespace
+of their own. The view does not infer a namespace from an enclosing type.
+
+`page.source_count` counts the returned TypeDef rows. `coverage.total` counts
+distinct namespaces among those rows. Check `selection` and `source_coverage`
+before interpreting the counts. Exported types and unresolved definitions
+are separate collections. To change the type selection, repeat
+`inspect_managed_members` with the desired `type_names`.
+
+With the same source, change `collection` to answer two more questions.
+Use `offset` and `limit` to page all three count views.
+
+- **Which types have the most returned members?** Use `type_member_counts`.
+  Each type keeps its token, row offset and full name. `member_count` adds
+  `field_count` and `method_count`. Only returned fields and methods with
+  a declaring token that identifies one returned type contribute. Check
+  `unassigned_fields` and `unassigned_methods` for excluded rows. Ties
+  keep type row order. A zero count can reflect a partial inspection.
+- **How long are the loaded strings?** Use `user_string_lengths`. Each row
+  gives `utf16_code_units` and `literal_count`, shortest first. The view counts
+  recorded `#US` literals, so two instructions loading one token count once.
+  `page.source_count` and `source_coverage` refer to the literal pool.
+  `coverage.total` counts distinct lengths. If the parent did not examine
+  strings, the view is unavailable.
+
 To find specific retained members without returning their IL anchors, select
 exact names and defining types, then project columns:
 
@@ -230,10 +274,29 @@ exact names and defining types, then project columns:
 }
 ```
 
-Filters are exact and case-sensitive; lists are alternatives and filters
-intersect. An empty list matches nothing. Names select `name` in types,
-exported types, fields, methods and member references; in call edges they select
-`target_name`, and in field accesses `field_name`. Declaring-type filters select
+To search the saved report for types with `Json` in their name in one namespace,
+use this view with the same retained source.
+
+```json
+{
+  "kind": "managed-members",
+  "collection": "types",
+  "namespaces": ["Newtonsoft.Json"],
+  "name_contains": "Json",
+  "fields": ["full_name"],
+  "limit": 20
+}
+```
+
+`namespaces` selects exact recorded namespace values on `types` and
+`exported_types`. Use `[""]` for an empty namespace. A nested type keeps its
+recorded namespace even when its enclosing type has another one.
+
+`names` selects exact values and `name_contains` matches one nonempty literal
+substring. Both test `name` in types, exported types, fields, methods and member
+references, `target_name` in call edges and `field_name` in field accesses.
+All filters are case-sensitive and intersect before paging. Values in a list
+are alternatives. An empty list matches nothing. Declaring-type filters select
 `declaring_type` in fields/methods, `parent_name` in member references,
 `target_declaring_type` in call edges and `field_declaring_type` in field accesses.
 Types, exported types and user strings do not accept a declaring-type filter;

@@ -184,6 +184,16 @@ replaces the previous set. For a mix of tasks, use
 instead. If your app refreshes its tool list during a task, you can also use
 a [hot/cold catalog](#hotcold-catalogs).
 
+To look through large saved results during a .NET investigation, you can
+add just the tool for reading them a page at a time. For Cursor, run
+
+```sh
+npx rea-agents@latest setup --client cursor --tool-families managed,session,views
+```
+
+You can also ask your agent to run it. Review the changes and restart Cursor.
+For a different set of tools, add `views` to the list you want to keep.
+
 <a id="hotcold-catalogs"></a>
 
 ## Hot/cold catalogs
@@ -1504,6 +1514,25 @@ See llama.cpp's [MCP server configuration](https://github.com/ggml-org/llama.cpp
 and [function-calling guidance](https://github.com/ggml-org/llama.cpp/blob/master/docs/function-calling.md).
 The [verification record](../development/client-verification.md#llamacpp) distinguishes connection
 checks from model behavior and lists the tested versions.
+
+## Hosted OpenAI-compatible models
+
+If your agent runs locally but uses a hosted model, enter the service's base
+URL, model ID and API key in the agent's model settings, not in REA's provider
+settings. Keep REA's [local stdio registration](installation.md#mcp-registry)
+unchanged. The agent may send prompts and tool results to the hosted service,
+so use a sample you can share.
+
+A successful `tools/list` means the client can discover tools. The model must
+also support the client's tool-calling protocol and have room in its context
+window for the [selected tool schemas](#client-tool-limits) and results.
+
+For a first check, ask the agent to run `analyze_javascript_application`
+([shown by some clients](#client-tool-names-and-discovery) as
+`rea_analyze_javascript_application`) with `input_path` set to the absolute
+path of a small JavaScript project you own. Check the client's tool history
+for a real call and inspect the returned Evidence for coverage and unknowns.
+A proposed call printed in chat is not a tool result.
 
 ## Other client settings
 

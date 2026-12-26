@@ -69,6 +69,7 @@ export const parseCliJsonInput = async (
   operation: string,
   signal?: AbortSignal,
   options?: {
+    readonly source?: "file-or-stdin";
     readonly snapshot?: boolean;
     readonly stdin?: Readable;
   },
@@ -79,9 +80,10 @@ export const parseCliJsonInput = async (
     inputFailure(cancelledBy(operation, carriedReason(cause)));
   if (isAborted(signal)) return cancelled(signal.reason);
   const resources = new ArtifactResourceScope();
+  const allowInline = options?.source === undefined;
   try {
-    const inline = safeParseJson(value);
-    if (inline.ok) {
+    const inline = allowInline ? safeParseJson(value) : undefined;
+    if (inline?.ok) {
       if (!options?.snapshot) return { ok: true, value: inline.value };
       const sealed = await sealOwnedJsonInput(inline.value, operation, signal);
       return sealed.ok ? sealed : inputFailure(sealed.error);
@@ -130,7 +132,12 @@ export const parseCliJsonInput = async (
       isAbortOf(cause, signal)
     )
       return cancelled(signal.reason);
-    return jsonFileReadError(value, operation, observeReadFailure(cause));
+    return jsonFileReadError(
+      value,
+      operation,
+      observeReadFailure(cause),
+      allowInline,
+    );
   }
 };
 
@@ -333,7 +340,12 @@ const jsonFileCleanupError = (
           ? failure.cleanupCause.message
           : "file close failed",
     },
-    { operation, cause: failure },
+    {
+      operation,
+      cause: failure,
+      remediationAction:
+        "Review the pending cleanup for the reported JSON input and confirm the file handle is closed before retrying.",
+    },
   );
   const primary = jsonFileCleanupPrimary(path, operation, failure);
   return inputFailure(
@@ -381,9 +393,11 @@ const jsonFileReadError = (
   path: string,
   operation: string,
   failure: ReturnType<typeof observeReadFailure>,
+  allowInline: boolean,
 ): CliJsonInputFailure => {
   if (!failure.physical) {
     if (
+      allowInline &&
       ["{", "["].includes(path.trimStart()[0] ?? "") &&
       cannotBeAnExistingFile(failure.code) &&
       !hasExplicitJsonFileExtension(path)
@@ -413,9 +427,35 @@ const jsonFileReadFailure = (
 ): AnalysisInputError | AnalysisAccessDeniedError => {
   if ((code === "EACCES" || code === "EPERM") && cause instanceof Error)
     return new AnalysisAccessDeniedError(operation, path, code, { cause });
-  return new AnalysisInputError(operation, { cause }, [
-    readFailureIssue(path, cause, code),
-  ]);
+  const userMessage = path === "-" ? undefined : jsonInputPathMessage(code);
+  return new AnalysisInputError(
+    operation,
+    userMessage === undefined
+      ? { cause }
+      : {
+          cause,
+          userMessage,
+          conformsToInputContract: true,
+          remediationAction:
+            "Check the input path and retry with a regular JSON file.",
+        },
+    [readFailureIssue(path, cause, code)],
+  );
+};
+
+const jsonInputPathMessage = (code: string | undefined): string | undefined => {
+  switch (code) {
+    case "ENOENT":
+      return "The JSON input file was not found (ENOENT).";
+    case "ENOTDIR":
+      return "A parent of the JSON input path is not a directory (ENOTDIR).";
+    case "EISDIR":
+      return "The JSON input path points to a directory (EISDIR).";
+    case "ENOTFILE":
+      return "The JSON input path does not point to a regular file (ENOTFILE).";
+    default:
+      return undefined;
+  }
 };
 
 const readFailureIssue = (
