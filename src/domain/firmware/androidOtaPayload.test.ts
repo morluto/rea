@@ -101,6 +101,30 @@ it.each([
   },
 );
 
+it("claims blob data declared by merge operations", () => {
+  const parsed = parse(
+    buildAndroidOtaPayload({
+      blockSize: 4,
+      partitions: [
+        {
+          name: "system",
+          operations: [{ type: 0, data: Buffer.from("NEW!") }],
+          mergeOperations: [{ type: 0, data: Buffer.from("MRGD") }],
+        },
+      ],
+    }),
+  );
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.partitions[0]?.mergeOperationCount).toBe(1);
+  expect(parsed.value.unclaimedInteriorBytes).toBe(0);
+  expect(parsed.value.unclaimedSuffixBytes).toBe(0);
+  expect(
+    parsed.value.limitations.filter((note) =>
+      note.includes("inside the Android OTA blob span"),
+    ),
+  ).toEqual([]);
+});
+
 const reconstructPartition = (
   partition: AndroidOtaPartition,
   blockSize: number,

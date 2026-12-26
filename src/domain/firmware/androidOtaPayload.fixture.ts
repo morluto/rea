@@ -37,7 +37,7 @@ export interface AndroidOtaPartitionFixture {
   readonly postinstallPath?: string;
   readonly filesystemType?: string;
   readonly operations: readonly AndroidOtaOperationFixture[];
-  readonly mergeOperations?: number;
+  readonly mergeOperations?: number | readonly AndroidOtaOperationFixture[];
   readonly estimateCowSize?: number;
   readonly omitNewHash?: boolean;
 }
@@ -257,9 +257,28 @@ const encodePartition = (
   }
   if (partition.version !== undefined)
     writer.tag(17, WireType.LengthDelimited).string(partition.version);
-  for (let index = 0; index < (partition.mergeOperations ?? 0); index += 1) {
+  const mergeOperations: readonly AndroidOtaOperationFixture[] =
+    typeof partition.mergeOperations === "number"
+      ? Array.from({ length: partition.mergeOperations }, () => ({ type: 0 }))
+      : (partition.mergeOperations ?? []);
+  for (const operation of mergeOperations) {
+    const data = operation.data;
+    const assignedOffset = blob.offset;
+    if (
+      data !== undefined &&
+      data.length > 0 &&
+      operation.dataOffset === undefined
+    ) {
+      blob.chunks.push(data);
+      blob.offset += data.length;
+    }
     writer.tag(18, WireType.LengthDelimited).fork();
-    writer.tag(1, WireType.Varint).int32(0);
+    encodeOperation(
+      writer,
+      operation,
+      operation.dataOffset ?? assignedOffset,
+      blockSize,
+    );
     writer.join();
   }
   if (partition.estimateCowSize !== undefined)

@@ -470,7 +470,7 @@ interface PartitionDraft {
   newPartitionInfo: PartitionInfoDraft;
   operations: OperationDraft[];
   version: string | null;
-  mergeOperationCount: number;
+  mergeOperations: OperationDraft[];
   estimateCowSize: number | null;
 }
 
@@ -616,7 +616,7 @@ const decodePartition = (
     newPartitionInfo: emptyPartitionInfo(),
     operations: [],
     version: null,
-    mergeOperationCount: 0,
+    mergeOperations: [],
     estimateCowSize: null,
   };
   const walked = walk(bytes, (field, wire, reader) => {
@@ -679,8 +679,26 @@ const decodePartition = (
       return;
     }
     if (field === 18 && wire === WireType.LengthDelimited) {
-      reader.skip(wire);
-      partition.mergeOperationCount += 1;
+      if (partition.mergeOperations.length >= ANDROID_OTA_MAX_OPERATIONS)
+        fail(
+          capacity(
+            "merge operations per partition",
+            ANDROID_OTA_MAX_OPERATIONS,
+            "operation",
+          ),
+        );
+      if (operationTotal.count >= ANDROID_OTA_MAX_OPERATIONS_TOTAL)
+        fail(
+          capacity(
+            "operation total",
+            ANDROID_OTA_MAX_OPERATIONS_TOTAL,
+            "operation",
+          ),
+        );
+      partition.mergeOperations.push(
+        unwrap(decodeOperation(reader.bytes(), extentTotal)),
+      );
+      operationTotal.count += 1;
       return;
     }
     if (field === 19 && wire === WireType.Varint) {
@@ -1006,7 +1024,10 @@ export const parseAndroidOtaPayload = (
 
   const blobAvailable = Math.max(0, fileSize - header.blobOffset);
   for (const partition of manifest.value.partitions) {
-    for (const operation of partition.operations) {
+    for (const operation of [
+      ...partition.operations,
+      ...partition.mergeOperations,
+    ]) {
       if (operation.dataLength === 0) continue;
       const end = operation.dataOffset + operation.dataLength;
       if (!Number.isSafeInteger(end) || end < operation.dataOffset)
@@ -1095,7 +1116,7 @@ export const parseAndroidOtaPayload = (
           (total, operation) => total + operation.dataLength,
           0,
         ),
-        mergeOperationCount: partition.mergeOperationCount,
+        mergeOperationCount: partition.mergeOperations.length,
         estimateCowSize: partition.estimateCowSize,
         extractable: extractRefusal === null,
         extractRefusal,
