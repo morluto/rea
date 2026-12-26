@@ -73,7 +73,7 @@ it("starts a new engine and reads again when another ESP slot holds the same byt
       )!.occurrence_id,
     },
   }));
-  const { session, deep } = openSession();
+  const { session, deep } = await openSession();
   const parameters = { document: "0", address: "0x40380000" };
   const read = async (selection: typeof factory) => {
     const opened = await session.open(path, selection);
