@@ -750,6 +750,9 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "nettrace",
     "windows-minidump",
     "python-pyc",
+    "delphi-map",
+    "maven-pom",
+    "openapi-json",
   ];
 
 const directoryProbes = (
@@ -913,6 +916,21 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_python_pyc",
     rationale:
       "Decode the pyc header and marshalled code objects without importing or running them.",
+  },
+  "maven-pom": {
+    operation: "inspect_maven_gradle_metadata",
+    rationale:
+      "Read the Maven project coordinates and declared dependencies without resolving or building the project.",
+  },
+  "openapi-json": {
+    operation: "inspect_api_contract",
+    rationale:
+      "List OpenAPI methods, paths and operation IDs without sending requests.",
+  },
+  "delphi-map": {
+    operation: "inspect_delphi_map",
+    rationale:
+      "Look up recorded public symbols, source lines, and detailed segments by MAP coordinate.",
   },
   devicetree: {
     operation: "inspect_devicetree",

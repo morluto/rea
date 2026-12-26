@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../support/closedAfterTest.js";
+
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import { buildManagedPeFixture } from "../../../../src/dotnet/ManagedPe.fixture.js";
 import { ManagedStaticProvider } from "../../../../src/dotnet/ManagedStaticProvider.js";
@@ -32,49 +34,47 @@ it.each([
       managed: true,
     });
 
-    const client = new ManagedStaticProvider().createClient(parsed.value);
+    const client = closedAfterTest(
+      new ManagedStaticProvider().createClient(parsed.value),
+    );
     const subject = { path, sha256: parsed.value.sha256 };
-    try {
-      const artifact = await client.execute("inspect_managed_artifact", {});
-      if (!artifact.ok) throw artifact.error;
-      expect(artifact.value).toMatchObject({
+    const artifact = await client.execute("inspect_managed_artifact", {});
+    if (!artifact.ok) throw artifact.error;
+    expect(artifact.value).toMatchObject({
+      subject,
+      result: {
+        pe: {
+          machine,
+          architecture,
+          cli: { ready_to_run_signature: readyToRun },
+        },
+        classification: { managed_architecture: architecture },
+        module: { name: "Fixture.dll" },
+      },
+    });
+    if (inspectBoundaries) {
+      const members = await client.execute("inspect_managed_members", {});
+      if (!members.ok) throw members.error;
+      expect(members.value).toMatchObject({
         subject,
         result: {
-          pe: {
-            machine,
-            architecture,
-            cli: { ready_to_run_signature: readyToRun },
-          },
-          classification: { managed_architecture: architecture },
           module: { name: "Fixture.dll" },
+          methods: [{ token: "0x06000001", name: "Main" }],
         },
       });
-      if (inspectBoundaries) {
-        const members = await client.execute("inspect_managed_members", {});
-        if (!members.ok) throw members.error;
-        expect(members.value).toMatchObject({
-          subject,
-          result: {
-            module: { name: "Fixture.dll" },
-            methods: [{ token: "0x06000001", name: "Main" }],
-          },
-        });
 
-        const native = await client.execute(
-          "inspect_managed_native_boundaries",
-          {},
-        );
-        if (!native.ok) throw native.error;
-        expect(native.value).toMatchObject({
-          subject,
-          result: {
-            module: { name: "Fixture.dll" },
-            cli_native: { ready_to_run_signature: readyToRun },
-          },
-        });
-      }
-    } finally {
-      await client.close();
+      const native = await client.execute(
+        "inspect_managed_native_boundaries",
+        {},
+      );
+      if (!native.ok) throw native.error;
+      expect(native.value).toMatchObject({
+        subject,
+        result: {
+          module: { name: "Fixture.dll" },
+          cli_native: { ready_to_run_signature: readyToRun },
+        },
+      });
     }
   },
 );

@@ -1,4 +1,5 @@
 import { waitFor } from "../../support/testWait.js";
+import { cdpOptionalCommandUnavailableLimitation } from "../../../src/browser/CdpOptionalCommand.js";
 import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { WEB_RUNTIME_LIMITS } from "../../../src/domain/webRuntime.js";
@@ -917,9 +918,15 @@ it.each([-32601, -32000, -32001])(
     expect(observation.scripts.filter((s) => s.source.included)).toHaveLength(
       code === -32000 ? 15 : 0,
     );
+    expect(observation.completeness.unavailable_sections).toContain(
+      "script_sources",
+    );
+    const unavailable = cdpOptionalCommandUnavailableLimitation(
+      "Debugger.getScriptSource",
+    );
     expect(
-      observation.limitations.filter((s) =>
-        s.includes("Debugger.getScriptSource was unavailable"),
+      observation.limitations.filter(
+        (limitation) => limitation === unavailable,
       ),
     ).toHaveLength(code === -32601 ? 1 : 0);
     expect(

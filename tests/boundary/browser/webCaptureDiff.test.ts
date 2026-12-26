@@ -37,9 +37,7 @@ const inspectStorage = async (
 ) => {
   const captured = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
       include_storage_keys: true,
       include_storage_fingerprints: fingerprints,
@@ -216,9 +214,7 @@ it("compares consequential annotations only when both values are retained", asyn
   browsers.push(browser);
   const provider = new CdpBrowserProvider();
   const request = {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   };
   const inspection = await provider.inspectPage(
@@ -274,9 +270,7 @@ describe("web capture dimension uncertainty", () => {
     browsers.push(browser);
     const captured = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -366,9 +360,7 @@ describe("web capture WebSocket comparison", () => {
     browsers.push(browser);
     const captured = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         include_websocket_shapes: true,
       }),
@@ -438,9 +430,7 @@ it("preserves WebSocket stream correlation and compares only shared payload evid
   browsers.push(browser);
   const captured = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
       include_websocket_shapes: true,
     }),
@@ -568,9 +558,7 @@ it("compares HTTP and script evidence independently of local request IDs and app
   browsers.push(browser);
   const result = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -690,9 +678,7 @@ it("compares observed scripts without assuming inventory or declaration absence"
   browsers.push(browser);
   const captured = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -817,9 +803,7 @@ it("compares partial source-map declarations against compatible script occurrenc
   browsers.push(browser);
   const captured = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );
@@ -946,9 +930,7 @@ it("compares retained accessibility and storage facts across incomplete captures
   }) => {
     const result = await provider.inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         ...selection,
       }),

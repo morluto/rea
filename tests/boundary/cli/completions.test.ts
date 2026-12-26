@@ -105,6 +105,39 @@ it("offers only document formats for mcp add", () => {
   expect(completeInstructions("--format=c")).toEqual(["--format=csv"]);
 });
 
+it.for([
+  { args: ["--llms"] },
+  { args: ["--llms-full"] },
+  { args: ["--version"] },
+  { args: ["--schema"] },
+  { args: ["instructions", "--schema"] },
+  { args: ["mcp", "add", "--llms-full"] },
+  { args: ["mcp", "add", "--help"] },
+  { args: ["mcp", "add", "-h"] },
+  { args: ["mcp", "add", "--schema", "--help"] },
+  { args: ["mcp", "add", "--version"] },
+])("completes only document formats for $args", ({ args }) => {
+  const before = ["rea", ...args];
+  const formats = ["toon", "json", "yaml", "md", "jsonl"];
+  expect(complete([...before, "--format", ""])).toEqual(formats);
+  expect(complete([...before, "--format="])).toEqual(
+    formats.map((format) => `--format=${format}`),
+  );
+  expect(complete([...before, "--col"])).toEqual([]);
+});
+
+it("distinguishes discovery flags from values and registration reports", () => {
+  expect(completeInstructions("--procedure", "--schema", "--col")).toEqual([
+    "--columns",
+  ]);
+  expect(
+    completeInstructions("--filter-output", "--llms", "--format=c"),
+  ).toEqual(["--format=csv"]);
+  expect(complete(["rea", "mcp", "add", "--schema", "--format=jsonl"])).toEqual(
+    [],
+  );
+});
+
 it("uses canonical global flag metadata and retains command options and enum hints", () => {
   expect(completeInstructions("--", "--he")).toEqual([]);
   expect(completeInstructions("--he")).toEqual(["--help"]);
@@ -219,6 +252,28 @@ it("still removes actual global options before resolving the pending flag", () =
     ),
   ).toEqual(["raw-binary"]);
 });
+
+it.for(["zsh", "fish"] as const)(
+  "signals %s filename fallback only after a terminator",
+  (shell) => {
+    const words = ["rea", "instructions", "--", "--nonexistent"];
+    const transport = {
+      [`_COMPLETE_${shell.toUpperCase()}_FILE_FALLBACK`]: "1",
+    };
+    expect(completionOutput(shell, words)).toBe("");
+    expect(completionOutput(shell, words, 3, transport)).toBe(
+      ":rea-file-fallback",
+    );
+    expect(
+      completionOutput(
+        shell,
+        ["rea", "instructions", "--procedure", "--", "--format=j"],
+        4,
+        transport,
+      ),
+    ).toBe("--format=json\n--format=jsonl");
+  },
+);
 
 it("completes whole-word inline values with their option spelling", () => {
   expect(
@@ -479,6 +534,27 @@ workspaceCliTest(
       });
     }
 
+    const missing = await run(["completions", "--schema", "--json"]);
+    expect(missing.exitCode, missing.stderr).toBe(1);
+    const failure = {
+      code: "PARSE_ERROR",
+      message: expect.stringContaining("rea completions --help"),
+    };
+    expect(JSON.parse(missing.stdout)).toMatchObject(failure);
+    const prefixed = await run([
+      "rea",
+      "completions",
+      "--schema",
+      "--json",
+      "--full-output",
+    ]);
+    expect(prefixed.exitCode, prefixed.stderr).toBe(1);
+    expect(JSON.parse(prefixed.stdout)).toMatchObject({
+      ok: false,
+      error: failure,
+      meta: { command: "rea completions" },
+    });
+
     const extraShell = await run(["completions", "bash", "fish", "--json"]);
     expect(extraShell.exitCode).toBe(1);
     expect(extraShell.stderr).toBe("");
@@ -512,7 +588,11 @@ workspaceCliTest(
       REA_TEST_NODE: process.execPath,
       REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
     };
-    for (const arguments_ of [["completions", "--help"], ["completions"]]) {
+    for (const arguments_ of [
+      ["completions", "--help"],
+      ["completions"],
+      ["completions", "--schema", "--help"],
+    ]) {
       const help = await processes.run(
         process.execPath,
         [resolve("scripts/rea.mjs"), ...arguments_],
@@ -620,6 +700,8 @@ done
         "rea inspect-byte-entropy --for\ty",
         "rea inspect-byte-ent",
         "rea inspect-byte-entropy --nonexistent",
+        "rea instructions --procedure -- --nonexistent",
+        "rea inspect-byte-entropy -- --nonexistent",
       ],
       {
         cwd: workspace.root,
@@ -641,6 +723,8 @@ done
       "rea|inspect-byte-entropy|--format|yaml",
       "rea|inspect-byte-entropy",
       "rea|inspect-byte-entropy|--nonexistent",
+      "rea|instructions|--procedure|--|--nonexistent",
+      "rea|inspect-byte-entropy|--|--nonexistent-file.txt",
     ]);
   },
 );
@@ -732,6 +816,10 @@ workspaceCliTest.skipIf(process.platform === "win32")(
       "sample file.txt",
       "yaml-backup",
       "inspect-byte-entropy-draft",
+      "--nonexistent-file.txt",
+      "--nonexistent second.txt",
+      "--nonexistent-dir/example",
+      "--help",
     ])
       await workspace.write(path, "fixture");
     const result = await processes.run(
@@ -746,6 +834,10 @@ end
 rea completions fish | source; or exit 1
 printf 'path=%s\n' (complete -C 'rea inspect-byte-entropy sam')
 printf 'format=%s\n' (complete -C 'rea inspect-byte-entropy --format y')
+printf 'unmatched=%s\n' (complete -C 'rea inspect-byte-entropy --nonexistent')
+printf 'value=%s\n' (complete -C 'rea instructions --procedure -- --nonexistent')
+printf 'terminated=%s\n' (complete -C 'rea inspect-byte-entropy -- --nonexistent')
+printf 'empty=%s\n' (complete -C 'rea inspect-byte-entropy -- ' | string match -- '--help')
 complete -C 'rea inspect-byte-ent'
 `,
       ],
@@ -764,6 +856,12 @@ complete -C 'rea inspect-byte-ent'
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain("path=sample file.txt\n");
     expect(result.stdout).toContain("format=yaml\n");
+    expect(result.stdout).toContain("unmatched=\n");
+    expect(result.stdout).toContain("value=\n");
+    expect(result.stdout).toContain("terminated=--nonexistent-file.txt\n");
+    expect(result.stdout).toContain("terminated=--nonexistent second.txt\n");
+    expect(result.stdout).toContain("terminated=--nonexistent-dir/\n");
+    expect(result.stdout).toContain("empty=--help\n");
     expect(result.stdout).toContain("inspect-byte-entropy\t");
     expect(result.stdout).not.toContain("yaml-backup");
     expect(result.stdout).not.toContain("inspect-byte-entropy-draft");

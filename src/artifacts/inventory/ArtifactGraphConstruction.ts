@@ -5,6 +5,10 @@ import {
   isStandaloneArtifactFormat,
   recognizeBoundedArtifactFormat,
 } from "../../domain/artifactFormatRecognition.js";
+import {
+  ARTIFACT_LEADING_BYTES,
+  type ArtifactDocumentFormat,
+} from "../../domain/artifactDocument.js";
 import type { ArtifactClassificationEvidence } from "../ArtifactClassificationProbe.js";
 import {
   hasDestinationPath,
@@ -192,7 +196,7 @@ export const createRootNode = (input: {
     | null;
   readonly occurrences: readonly ArtifactOccurrence[];
   readonly treeDigest?: DirectoryRootDigest | undefined;
-  readonly observedClassFormat?: "jvm-class" | undefined;
+  readonly observedFormat?: "jvm-class" | ArtifactDocumentFormat | undefined;
 }): ArtifactNode =>
   createArtifactNode({
     sha256:
@@ -217,9 +221,9 @@ export const createRootNode = (input: {
     size: input.digest?.bytes ?? 0,
     ...(input.digest === null
       ? { format: "directory" as const, architecture: null }
-      : input.observedClassFormat === undefined
+      : input.observedFormat === undefined
         ? classifyArtifactHeader(input.digest, input.digest.bytes)
-        : { format: input.observedClassFormat, architecture: null }),
+        : { format: input.observedFormat, architecture: null }),
     contentState: "materialized",
   });
 
@@ -246,6 +250,7 @@ export const createArtifactNode = (input: {
 export const rootOccurrenceFor = (
   node: ArtifactNode,
   metadata: {
+    readonly prefix: Buffer | undefined;
     readonly size: number;
     readonly executable: boolean;
     readonly format: ArtifactOccurrence["artifact_format"];
@@ -277,9 +282,19 @@ export const rootOccurrenceFor = (
     metadata.formatMetadata.directory_status === "encrypted",
   hash_status: "verified",
   source_location: null,
-  ...(metadata.formatMetadata === undefined
-    ? {}
-    : { format_metadata: metadata.formatMetadata }),
+  ...(metadata.formatMetadata !== undefined
+    ? { format_metadata: metadata.formatMetadata }
+    : (metadata.format === "maven-pom" || metadata.format === "openapi-json") &&
+        metadata.prefix !== undefined
+      ? {
+          format_metadata: {
+            kind: "document-header" as const,
+            leading_bytes: metadata.prefix
+              .subarray(0, ARTIFACT_LEADING_BYTES)
+              .toString("hex"),
+          },
+        }
+      : {}),
   limitations: [],
 });
 
@@ -603,11 +618,6 @@ const artifactRoleForFormat = (
   };
 };
 
-export const classifyArtifactBytes = (
-  evidence: ArtifactClassificationEvidence,
-  fileSize: number,
-): ArtifactNode["format"] => classifyArtifactHeader(evidence, fileSize).format;
-
 export const classifyArtifactHeader = (
   evidence: ArtifactClassificationEvidence,
   fileSize: number,
@@ -638,6 +648,7 @@ export const classifyArtifactHeader = (
     suffix,
     iso9660Descriptor,
     xmlPlistSignature: evidence.xmlPlistSignature,
+    documentFormat: evidence.documentFormat,
     kubernetesAuditEvent: evidence.kubernetesAuditEvent,
   });
   if (recognized !== undefined) return only(recognized);

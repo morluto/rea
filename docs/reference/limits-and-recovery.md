@@ -226,6 +226,8 @@ source bytes decoded for recorded module names.
 
 `inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).
 
+`inspect_provisioning_profile` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). An IPA executable over `max_executable_bytes` leaves the profile in the result and names the budget as the reason the entitlements were not compared.
+
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
 
 `inspect_python_pyc` reports `details.limit` for each of its per-call budgets (`max_file_bytes`, `max_objects`, `max_depth` and `max_string_bytes`). When a pyc limit is the product of two budgets (`max_objects` and `max_depth`), the refusal lists them in `details.related_parameters` instead.
@@ -562,9 +564,9 @@ same effective setting so readiness changes along with repair and reset.
 bytes per token. The budget applies to tools with a
 `detail` selector when the caller omits `detail`, on MCP and the CLI; it is
 the only size that chooses between complete and summary delivery. An MCP
-session summarizes only when it retains Evidence and advertises
-`inspect_analysis_view`, which pages the summary; otherwise it delivers the
-complete Evidence. Its launch seed, `REA_AGENT_RESULT_BUDGET_BYTES`, also
+session summarizes only when it retains Evidence, advertises
+`inspect_analysis_view`, and admits its paging arguments. Otherwise it delivers
+the complete Evidence when the transport budget allows it. Its launch seed, `REA_AGENT_RESULT_BUDGET_BYTES`, also
 sets it for one-shot CLI invocations; an invalid seed leaves delivery
 unbudgeted (complete, as before) rather than falling back to the default,
 and settings inspection reports it. The stdio frame limit,
@@ -576,13 +578,23 @@ stdio response budget reports `details.limit` with
 (its effective value, 10 MiB floor, range and `applies_at: "next_startup"`).
 An MCP argument bag above the input element allowance reports
 `control_kind: "environment"` and `environment: "REA_MCP_MAX_INPUT_ELEMENTS"`
-(count, default 1,024). A tool result that would exceed REA's reserved
+(count, default 1,024). A retained Evidence reference field takes three input
+elements, including the field name. An `inspect_analysis_view` request with an
+Evidence-file or retained source takes at least five, including `source` and
+`view`. Use these options when the complete retry fits the allowance. If you
+have the original bundle, the refusal names `import_evidence_bundle` when the
+connection offers it and explains how to load it if needed. At smaller
+allowances, reduce the request or restart REA with a larger allowance.
+
+A tool result that would exceed REA's reserved
 single-string limit reports the fixed allowance "The MCP response
 single-string allowance" as `details.refusal` (`kind: "fixed_ceiling"`,
 `unit: "code_units"`); neither the response budget nor the input element
 allowance raises it, and its `narrowing` names the paging or export step that
 fits the reply. A `resources/read` refusal is a protocol error that names the
-crossed bound in its message and data instead.
+crossed bound in its message and data instead. When paging cannot fit the
+connection's input allowance, the refusal offers bundle export if the tool is
+available and keeps the Evidence URI in its data.
 
 When complete Evidence fits, REA returns it inline. For larger results,
 the delivery facts describe how to recover the complete result:
@@ -905,11 +917,8 @@ on its own or retries a refused request automatically.
 
 A measured exhaustion or occupied admission is not a refusal. It declares
 `measuredExhaustion: true` and keeps the resource kind's recovery. The
-`rea/typed-resource-refusal` lint rule rejects a new
-`AnalysisResourceConstraintError` that names none of these. Older untyped
-constructions are counted in
-`scripts/lint/rules/typed-resource-refusal-baseline.json`, and those counts may
-only shrink.
+`rea/typed-resource-refusal` lint rule rejects an
+`AnalysisResourceConstraintError` that names none of these.
 
 ## Recovery text
 
@@ -1050,6 +1059,7 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [Node SEA](../node-sea.md), [Godot PCK](../godot-pck.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
 [wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),
+[Java runtime images](../guides/artifacts/jimage-runtime-images.md),
 [.NET resource sets](../guides/managed/dotnet-resources.md), [tar](../tar-archives.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
@@ -1082,8 +1092,13 @@ select a log with smaller records.
 the source and normalized movie sizes, top-level tag count, binary-data
 occurrence count, and total SymbolClass payload bytes.
 
+[`artifact_limits.ext4`](../guides/firmware/ext4-images.md#limits) bounds the
+directory records, directory bytes, path bytes and block-map bytes read from an
+ext2, ext3 or ext4 image. [`artifact_limits.erofs`](../guides/firmware/erofs-images.md#limits)
+does the same for an EROFS image.
+
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
-SEA, PCK, ISO 9660, Deno, wxapkg, tar, macOS flat `.pkg` (including
+SEA, PCK, ISO 9660, ext4, EROFS, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO
@@ -1111,7 +1126,7 @@ inflating output, such as tar, reports `boundary: memory`. Both use the
 same `artifact_limits.expanded_bytes` setting. Use `reader_limit` to
 distinguish an exact retry size from a lower bound.
 
-The Bun standalone, Node.js SEA, Deno standalone, wxapkg and ISO 9660 readers
+The Bun standalone, Node.js SEA, Deno standalone, wxapkg, ISO 9660, ext4 and EROFS readers
 count the declared bytes of readable members before returning entries. ISO 9660
 counts files in every directory of the selected tree and skips interleaved
 contents it cannot read. Two entries that share a stored range both count.
@@ -1160,6 +1175,14 @@ partial and names that count, the unexamined remainder, and recovery through
 `inspect_analysis_settings` includes this setting for `identify_flutter_build`,
 `inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
 and `inspect_android_jni_bindings`.
+
+Flutter APK, Playwright trace and PyTorch checkpoint inspection derive a
+fixed ZIP expansion allowance from the archive size. When declared member
+sizes exceed it, `details.reported_limits.max_expanded_bytes` gives the
+allowance. A complete count gives `required_expanded_bytes`. If the reader
+stopped before the last entry, `expanded_bytes_lower_bound` gives the
+minimum seen so far. Raising the member count does not change this allowance.
+A ZIP decoder window refusal names its own ceiling and recovery.
 
 For `artifact_limits.expanded_bytes`, Godot PCK reports the total of all
 validated plaintext member declarations, including repeated ranges. ZIP

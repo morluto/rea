@@ -33,10 +33,9 @@ import {
   carriedReason,
   isAborted,
 } from "../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { CliInputFailure } from "../cliLogging.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { JsonValue } from "../domain/jsonValue.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import {
   JSON_INPUT_RESOURCE_REMEDIATION,
@@ -52,45 +51,42 @@ const retainJsonInput = registerCliScopeCleanup(
 type CliJsonInputFailure = {
   readonly ok: false;
   readonly kind: "invalid-inline" | "input-failure";
-  readonly error: JsonValue;
+  readonly error: CliInputFailure;
 };
+
+const inputFailure = (
+  analysis: AnalysisError,
+  source?: CliInputFailure["source"],
+  callerLifetime?: CliInputFailure["callerLifetime"],
+): CliJsonInputFailure => ({
+  ok: false,
+  kind: "input-failure",
+  error: new CliInputFailure(analysis, source, callerLifetime),
+});
 
 export const parseCliJsonInput = async (
   value: string,
   operation: string,
   signal?: AbortSignal,
   options?: {
+    readonly source?: "file-or-stdin";
     readonly snapshot?: boolean;
     readonly stdin?: Readable;
   },
 ): Promise<
   { readonly ok: true; readonly value: unknown } | CliJsonInputFailure
 > => {
-  const cancelled = (cause: unknown): CliJsonInputFailure => ({
-    ok: false,
-    kind: "input-failure",
-    error: {
-      error: "Application workflow failed",
-      ...projectAnalysisError(cancelledBy(operation, carriedReason(cause))),
-    },
-  });
+  const cancelled = (cause: unknown) =>
+    inputFailure(cancelledBy(operation, carriedReason(cause)));
   if (isAborted(signal)) return cancelled(signal.reason);
   const resources = new ArtifactResourceScope();
+  const allowInline = options?.source === undefined;
   try {
-    const inline = safeParseJson(value);
-    if (inline.ok) {
+    const inline = allowInline ? safeParseJson(value) : undefined;
+    if (inline?.ok) {
       if (!options?.snapshot) return { ok: true, value: inline.value };
       const sealed = await sealOwnedJsonInput(inline.value, operation, signal);
-      return sealed.ok
-        ? { ok: true, value: sealed.value }
-        : {
-            ok: false,
-            kind: "input-failure",
-            error: {
-              error: "Application workflow failed",
-              ...projectAnalysisError(sealed.error),
-            },
-          };
+      return sealed.ok ? sealed : inputFailure(sealed.error);
     }
     const parsed =
       value === "-"
@@ -111,24 +107,19 @@ export const parseCliJsonInput = async (
       }),
     );
     return finalized.ok
-      ? { ok: true, value: finalized.value }
-      : {
-          ok: false,
-          kind: "input-failure",
-          error: {
-            error: "Application workflow failed",
-            ...projectAnalysisError(finalized.error),
-            ...(parsed.ok
-              ? {}
-              : {
-                  input_path: value,
-                  input_reason:
-                    parsed.error._tag === "AnalysisInputError"
-                      ? "invalid-json"
-                      : "too-large",
-                }),
-          },
-        };
+      ? finalized
+      : inputFailure(
+          finalized.error,
+          parsed.ok
+            ? undefined
+            : {
+                path: value,
+                reason:
+                  parsed.error._tag === "AnalysisInputError"
+                    ? "invalid-json"
+                    : "too-large",
+              },
+        );
   } catch (cause: unknown) {
     if (cause instanceof RegularFileCleanupFailure) {
       retainJsonInput(resources);
@@ -141,7 +132,12 @@ export const parseCliJsonInput = async (
       isAbortOf(cause, signal)
     )
       return cancelled(signal.reason);
-    return jsonFileReadError(value, operation, observeReadFailure(cause));
+    return jsonFileReadError(
+      value,
+      operation,
+      observeReadFailure(cause),
+      allowInline,
+    );
   }
 };
 
@@ -330,15 +326,6 @@ const cannotBeAnExistingFile = (code: string | undefined): boolean =>
 const hasExplicitJsonFileExtension = (value: string): boolean =>
   value.toLowerCase().endsWith(".json");
 
-const inputError = (operation: string): JsonValue => ({
-  error: "Application workflow failed",
-  ...projectAnalysisError(
-    new AnalysisInputError(operation, undefined, [
-      { path: [], reason: "invalid_format", expected: "JSON" },
-    ]),
-  ),
-});
-
 const jsonFileCleanupError = (
   path: string,
   operation: string,
@@ -356,20 +343,13 @@ const jsonFileCleanupError = (
     { operation, cause: failure },
   );
   const primary = jsonFileCleanupPrimary(path, operation, failure);
-  return {
-    ok: false,
-    kind: "input-failure",
-    error: {
-      error: "Application workflow failed",
-      ...projectAnalysisError(
-        primary === undefined
-          ? cleanup
-          : analysisErrorWithCleanupFailure(primary, cleanup, operation),
-        "invocation",
-      ),
-      input_path: path,
-    },
-  };
+  return inputFailure(
+    primary === undefined
+      ? cleanup
+      : analysisErrorWithCleanupFailure(primary, cleanup, operation),
+    { path },
+    "invocation",
+  );
 };
 
 const jsonFileCleanupPrimary = (
@@ -408,9 +388,11 @@ const jsonFileReadError = (
   path: string,
   operation: string,
   failure: ReturnType<typeof observeReadFailure>,
+  allowInline: boolean,
 ): CliJsonInputFailure => {
   if (!failure.physical) {
     if (
+      allowInline &&
       ["{", "["].includes(path.trimStart()[0] ?? "") &&
       cannotBeAnExistingFile(failure.code) &&
       !hasExplicitJsonFileExtension(path)
@@ -418,21 +400,19 @@ const jsonFileReadError = (
       return {
         ok: false,
         kind: "invalid-inline",
-        error: inputError(operation),
+        error: new CliInputFailure(
+          new AnalysisInputError(operation, undefined, [
+            { path: [], reason: "invalid_format", expected: "JSON" },
+          ]),
+        ),
       };
     if (!(failure.cause instanceof Error) || failure.code === undefined)
       throw failure.cause;
   }
-  return {
-    ok: false,
-    kind: "input-failure",
-    error: {
-      error: "Application workflow failed",
-      ...projectAnalysisError(jsonFileReadFailure(path, operation, failure)),
-      input_path: path,
-      input_reason: "read-failed",
-    },
-  };
+  return inputFailure(jsonFileReadFailure(path, operation, failure), {
+    path,
+    reason: "read-failed",
+  });
 };
 
 const jsonFileReadFailure = (

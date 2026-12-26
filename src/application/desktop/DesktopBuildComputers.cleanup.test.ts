@@ -1,7 +1,11 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { access, chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import {
+  expectResultError,
+  expectResultValue,
+} from "../../../tests/support/expectResultValue.js";
 import { request } from "../../domain/desktop/appBuild.fixture.js";
 import { PrivateRuntimeRoot } from "../../process/PrivateRuntimeRoot.js";
 import {
@@ -17,49 +21,81 @@ import { DesktopRemoteTaskReaders } from "./DesktopRemoteTaskReaders.js";
 import { readHostFile } from "../../desktop/HostFileRead.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 
-it("resolves the original failed start's cleanup after its retained computer closes", async () => {
-  const release = vi
-    .fn()
-    .mockResolvedValueOnce({
-      verified: false,
-      reason: "container busy",
-      resources: ["sandbox"],
-    })
-    .mockResolvedValue({ verified: true, teardown: "agentenv" });
-  const spawn = vi.spyOn(ComputerHelper, "spawn").mockResolvedValue({
-    release,
-    output: () => undefined,
-  } as never);
-  const connect = vi
-    .spyOn(AgentEnvComputer, "connect")
-    .mockRejectedValue(new Error("readiness failed"));
+const VERIFIED = { verified: true, teardown: "agentenv" } as const;
+
+const refused = (reason: string, resource: string) => ({
+  verified: false as const,
+  reason,
+  resources: [resource],
+});
+
+const restoredAfterTest = <Spy extends { mockRestore(): void }>(
+  spy: Spy,
+): Spy => {
+  onTestFinished(() => spy.mockRestore());
+  return spy;
+};
+
+const buildComputers = (environment: Readonly<Record<string, string>> = {}) => {
   const computers = new DesktopBuildComputers(
     {
       REA_AGENT_ENV_COMMAND: "/runner",
       REA_DOCKER_COMMAND: "/docker",
+      ...environment,
     },
     readHostFile,
   );
-  try {
-    const started = await computers.start(
-      { source: { kind: "bundle", path: "/bundle" } },
-      new AbortController().signal,
-    );
-    if (started.ok) throw new Error("Expected failed start");
-    const id = started.error.diagnostics?.computer_id;
-    if (typeof id !== "string")
-      throw new Error("Expected retained computer id");
-    expect(started.error.cleanupIncomplete).toBe(true);
-    expect(started.error.cleanupResources).toEqual(["sandbox"]);
-    expect((await computers.close(id)).ok).toBe(true);
-    expect(started.error.cleanupIncomplete).toBe(false);
-    expect(started.error.cleanupResources).toEqual([]);
-    expect(started.error.userMessage).toBe("readiness failed");
-  } finally {
-    await computers.closeAll();
-    spawn.mockRestore();
-    connect.mockRestore();
-  }
+  onTestFinished(() => computers.closeAll().catch(() => computers.closeAll()));
+  return computers;
+};
+
+const startBundle = (computers: DesktopBuildComputers, path = "/bundle") =>
+  computers.start(
+    { source: { kind: "bundle", path } },
+    new AbortController().signal,
+  );
+
+const failStart = (cause: Error, release: () => Promise<unknown>) => {
+  restoredAfterTest(vi.spyOn(ComputerHelper, "spawn")).mockResolvedValue({
+    release,
+    output: () => undefined,
+  } as never);
+  restoredAfterTest(vi.spyOn(AgentEnvComputer, "connect")).mockRejectedValue(
+    cause,
+  );
+};
+
+const runningComputer = async (computer: object) => {
+  restoredAfterTest(vi.spyOn(ComputerHelper, "spawn")).mockResolvedValue(
+    {} as never,
+  );
+  restoredAfterTest(vi.spyOn(AgentEnvComputer, "connect")).mockResolvedValue({
+    computer: { sandboxId: "sandbox", ...computer },
+    frame: { structured: null, content: [] },
+  } as never);
+  const computers = buildComputers();
+  const started = expectResultValue(await startBundle(computers));
+  return { computers, id: started.value.computer_id };
+};
+
+it("resolves the original failed start's cleanup after its retained computer closes", async () => {
+  failStart(
+    new Error("readiness failed"),
+    vi
+      .fn()
+      .mockResolvedValueOnce(refused("container busy", "sandbox"))
+      .mockResolvedValue(VERIFIED),
+  );
+  const computers = buildComputers();
+  const error = expectResultError(await startBundle(computers));
+  const id = error.diagnostics?.computer_id;
+  if (typeof id !== "string") throw new Error("Expected retained computer id");
+  expect(error.cleanupIncomplete).toBe(true);
+  expect(error.cleanupResources).toEqual(["sandbox"]);
+  expect((await computers.close(id)).ok).toBe(true);
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(error.cleanupResources).toEqual([]);
+  expect(error.userMessage).toBe("readiness failed");
 });
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
@@ -69,44 +105,19 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     const envs = join(bundle, "envs");
     await mkdir(envs);
     await chmod(envs, 0);
+    onTestFinished(() => chmod(envs, 0o700));
     const original = new ComputerStartFailure(
       "Application readiness failed",
       "Repair the app",
       { reason: "not_ready" },
     );
-    const spawn = vi.spyOn(ComputerHelper, "spawn").mockResolvedValue({
-      release: async () => ({ verified: true, teardown: "agentenv" }),
-      output: () => undefined,
-    } as never);
-    const connect = vi
-      .spyOn(AgentEnvComputer, "connect")
-      .mockRejectedValue(original);
-    const computers = new DesktopBuildComputers(
-      {
-        REA_AGENT_ENV_COMMAND: "/runner",
-        REA_DOCKER_COMMAND: "/docker",
-      },
-      readHostFile,
+    failStart(original, async () => VERIFIED);
+    const error = expectResultError(
+      await startBundle(buildComputers(), bundle),
     );
-    try {
-      const started = await computers.start(
-        { source: { kind: "bundle", path: bundle } },
-        new AbortController().signal,
-      );
-      expect(started.ok).toBe(false);
-      if (started.ok) throw new Error("Expected readiness failure");
-      expect(started.error.userMessage).toContain(original.message);
-      expect(started.error.userMessage).toContain("could not check");
-      expect(started.error.cause).toMatchObject({
-        reason: "not_ready",
-        cause: original,
-      });
-    } finally {
-      await chmod(envs, 0o700);
-      await computers.closeAll();
-      spawn.mockRestore();
-      connect.mockRestore();
-    }
+    expect(error.userMessage).toContain(original.message);
+    expect(error.userMessage).toContain("could not check");
+    expect(error.cause).toMatchObject({ reason: "not_ready", cause: original });
   },
 );
 
@@ -116,26 +127,20 @@ it("retains a failed bundle workspace and its write error until shutdown retries
   await writeFile(payload, "controlled payload");
   const create = PrivateRuntimeRoot.create.bind(PrivateRuntimeRoot);
   let workspace: PrivateRuntimeRoot | undefined;
-  const created = vi
-    .spyOn(PrivateRuntimeRoot, "create")
-    .mockImplementation(async (options) => {
+  onTestFinished(() => workspace?.close());
+  restoredAfterTest(vi.spyOn(PrivateRuntimeRoot, "create")).mockImplementation(
+    async (options) => {
       workspace = await create(options);
       await writeFile(join(workspace.path, "bundle"), "blocks bundle creation");
       vi.spyOn(workspace, "close").mockRejectedValueOnce(
         new Error("workspace removal failed"),
       );
       return workspace;
-    });
-  const computers = new DesktopBuildComputers(
-    {
-      REA_AGENT_ENV_COMMAND: "/runner",
-      REA_DOCKER_COMMAND: "/docker",
-      REA_BUILD_COMPUTER_REA_ARCHIVE: payload,
     },
-    readHostFile,
   );
-  try {
-    const started = await computers.start(
+  const computers = buildComputers({ REA_BUILD_COMPUTER_REA_ARCHIVE: payload });
+  const error = expectResultError(
+    await computers.start(
       {
         source: request({
           kind: "archive",
@@ -144,295 +149,147 @@ it("retains a failed bundle workspace and its write error until shutdown retries
         }),
       },
       new AbortController().signal,
-    );
-    expect(started.ok).toBe(false);
-    if (started.ok || workspace === undefined)
-      throw new Error("Expected bundle creation failure");
-    expect(started.error.userMessage).toContain("ENOTDIR");
-    expect(started.error.cleanup?.reason).toContain("workspace removal failed");
-    expect(started.error.cleanupResources).toEqual([workspace.path]);
-    await expect(access(workspace.path)).resolves.toBeUndefined();
-    await computers.closeAll();
-    await expect(access(workspace.path)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-    expect(started.error.cleanupIncomplete).toBe(false);
-  } finally {
-    created.mockRestore();
-    await computers.closeAll().catch(() => computers.closeAll());
-    await workspace?.close();
-  }
+    ),
+  );
+  if (workspace === undefined) throw new Error("Expected a bundle workspace");
+  expect(error.userMessage).toContain("ENOTDIR");
+  expect(error.cleanup?.reason).toContain("workspace removal failed");
+  expect(error.cleanupResources).toEqual([workspace.path]);
+  await expect(access(workspace.path)).resolves.toBeUndefined();
+  await computers.closeAll();
+  await expect(access(workspace.path)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(error.cleanupIncomplete).toBe(false);
 });
 
-it.each([false, true])(
-  "releases the computer even if judge cleanup fails (computer also fails: %s)",
-  async (computerFails) => {
-    const computerClose = vi
-      .fn()
-      .mockResolvedValueOnce(
-        computerFails
-          ? {
-              verified: false,
-              reason: "computer failed",
-              resources: ["sandbox"],
-            }
-          : { verified: true, teardown: "agentenv" },
-      )
-      .mockResolvedValue({ verified: true, teardown: "agentenv" });
-    const judgeClose = vi
-      .spyOn(ScreenJudgeProcess.prototype, "close")
-      .mockResolvedValueOnce({
-        verified: false,
-        reason: "judge failed",
-        resources: ["judge"],
-      })
-      .mockResolvedValue({ verified: true, teardown: "agentenv" });
-    if (computerFails)
-      judgeClose.mockResolvedValueOnce({
-        verified: false,
-        reason: "judge still failed",
-        resources: ["judge"],
-      });
-    const spawn = vi
-      .spyOn(ComputerHelper, "spawn")
-      .mockResolvedValue({} as never);
-    const connect = vi.spyOn(AgentEnvComputer, "connect").mockResolvedValue({
-      computer: { close: computerClose, sandboxId: "sandbox" },
-      frame: { structured: null, content: [] },
-    } as never);
-    const computers = new DesktopBuildComputers(
-      {
-        REA_AGENT_ENV_COMMAND: "/runner",
-        REA_DOCKER_COMMAND: "/docker",
-      },
-      readHostFile,
-    );
-    try {
-      const started = await computers.start(
-        { source: { kind: "bundle", path: "/bundle" } },
-        new AbortController().signal,
-      );
-      if (!started.ok) throw started.error;
-      const id = started.value.value.computer_id;
-      const first = await computers.close(id);
-      expect(first.ok).toBe(false);
-      if (first.ok) throw new Error("Expected incomplete cleanup");
-      expect(first.error.cleanupResources).toEqual(
-        expect.arrayContaining(
-          computerFails ? ["judge", "sandbox"] : ["judge"],
-        ),
-      );
-      expect(computerClose).toHaveBeenCalledTimes(1);
-      const second = await computers.close(id);
-      if (computerFails) {
-        expect(second.ok).toBe(false);
-        expect(first.error.cleanupResources).toEqual(["judge"]);
-        expect(first.error.cleanupIncomplete).toBe(true);
-        expect((await computers.close(id)).ok).toBe(true);
-      } else expect(second.ok).toBe(true);
-      expect(first.error.cleanupIncomplete).toBe(false);
-      expect(first.error.cleanupResources).toEqual([]);
-      expect(computerClose).toHaveBeenCalledTimes(computerFails ? 2 : 1);
-      expect(judgeClose).toHaveBeenCalledTimes(computerFails ? 3 : 2);
-    } finally {
-      await computers.closeAll().catch(() => computers.closeAll());
-      spawn.mockRestore();
-      connect.mockRestore();
-      judgeClose.mockRestore();
-    }
-  },
-);
+it("releases the computer even if judge cleanup fails", async () => {
+  const close = vi.fn().mockResolvedValue(VERIFIED);
+  const judge = restoredAfterTest(
+    vi.spyOn(ScreenJudgeProcess.prototype, "close"),
+  )
+    .mockResolvedValueOnce(refused("judge failed", "judge"))
+    .mockResolvedValue(VERIFIED);
+  const { computers, id } = await runningComputer({ close });
+  const error = expectResultError(await computers.close(id));
+  expect(error.cleanupResources).toEqual(expect.arrayContaining(["judge"]));
+  expect(close).toHaveBeenCalledTimes(1);
+  expect((await computers.close(id)).ok).toBe(true);
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(error.cleanupResources).toEqual([]);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(judge).toHaveBeenCalledTimes(2);
+});
+
+it("retries only the owner that still fails when judge and computer cleanup both fail", async () => {
+  const close = vi
+    .fn()
+    .mockResolvedValueOnce(refused("computer failed", "sandbox"))
+    .mockResolvedValue(VERIFIED);
+  const judge = restoredAfterTest(
+    vi.spyOn(ScreenJudgeProcess.prototype, "close"),
+  )
+    .mockResolvedValueOnce(refused("judge failed", "judge"))
+    .mockResolvedValueOnce(refused("judge still failed", "judge"))
+    .mockResolvedValue(VERIFIED);
+  const { computers, id } = await runningComputer({ close });
+  const error = expectResultError(await computers.close(id));
+  expect(error.cleanupResources).toEqual(
+    expect.arrayContaining(["judge", "sandbox"]),
+  );
+  expect(close).toHaveBeenCalledTimes(1);
+  expect((await computers.close(id)).ok).toBe(false);
+  expect(error.cleanupResources).toEqual(["judge"]);
+  expect(error.cleanupIncomplete).toBe(true);
+  expect((await computers.close(id)).ok).toBe(true);
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(error.cleanupResources).toEqual([]);
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(judge).toHaveBeenCalledTimes(3);
+});
 
 it("tears the computer down when a long run is unsettled, and resolves that run only after teardown", async () => {
-  const computerClose = vi
+  const close = vi
     .fn()
-    .mockResolvedValueOnce({
-      verified: false,
-      reason: "container busy",
-      resources: ["sandbox"],
-    })
-    .mockResolvedValue({ verified: true, teardown: "agentenv" });
-  const resolve = vi.spyOn(
-    BuildComputerLongRuns.prototype,
-    "resolveAfterVerifiedComputerTeardown",
+    .mockResolvedValueOnce(refused("container busy", "sandbox"))
+    .mockResolvedValue(VERIFIED);
+  const resolve = restoredAfterTest(
+    vi.spyOn(
+      BuildComputerLongRuns.prototype,
+      "resolveAfterVerifiedComputerTeardown",
+    ),
   );
-  const commands = vi
-    .spyOn(BuildComputerLongRuns.prototype, "release")
-    .mockResolvedValue({
-      verified: false,
-      reason: "command output is incomplete",
-      resources: ["job"],
-    });
-  const spawn = vi
-    .spyOn(ComputerHelper, "spawn")
-    .mockResolvedValue({} as never);
-  const connect = vi.spyOn(AgentEnvComputer, "connect").mockResolvedValue({
-    computer: { close: computerClose, sandboxId: "sandbox" },
-    frame: { structured: null, content: [] },
-  } as never);
-  const computers = new DesktopBuildComputers(
-    {
-      REA_AGENT_ENV_COMMAND: "/runner",
-      REA_DOCKER_COMMAND: "/docker",
-    },
-    readHostFile,
+  restoredAfterTest(
+    vi.spyOn(BuildComputerLongRuns.prototype, "release"),
+  ).mockResolvedValue(refused("command output is incomplete", "job"));
+  const { computers, id } = await runningComputer({ close });
+  const error = expectResultError(await computers.close(id));
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(resolve).not.toHaveBeenCalled();
+  expect(error.cleanupResources).toEqual(
+    expect.arrayContaining(["job", "sandbox"]),
   );
-  try {
-    const started = await computers.start(
-      { source: { kind: "bundle", path: "/bundle" } },
-      new AbortController().signal,
-    );
-    if (!started.ok) throw started.error;
-    const id = started.value.value.computer_id;
-    const first = await computers.close(id);
-    if (first.ok) throw new Error("expected incomplete cleanup");
-    expect(computerClose).toHaveBeenCalledTimes(1);
-    expect(resolve).not.toHaveBeenCalled();
-    expect(first.error.cleanupResources).toEqual(
-      expect.arrayContaining(["job", "sandbox"]),
-    );
-    expect(first.error.diagnostics?.reason).toContain(
-      "command output is incomplete",
-    );
-    expect(first.error.diagnostics?.reason).toContain("container busy");
-    const second = await computers.close(id);
-    expect(second.ok).toBe(true);
-    if (!second.ok) throw new Error("expected teardown");
-    expect(computerClose).toHaveBeenCalledTimes(2);
-    expect(resolve).toHaveBeenCalledTimes(1);
-    expect(first.error.cleanupIncomplete).toBe(false);
-  } finally {
-    await computers.closeAll().catch(() => computers.closeAll());
-    resolve.mockRestore();
-    commands.mockRestore();
-    spawn.mockRestore();
-    connect.mockRestore();
-  }
+  expect(error.diagnostics?.reason).toContain("command output is incomplete");
+  expect(error.diagnostics?.reason).toContain("container busy");
+  expect((await computers.close(id)).ok).toBe(true);
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(resolve).toHaveBeenCalledTimes(1);
+  expect(error.cleanupIncomplete).toBe(false);
 });
 
 it("retains the computer while command and reader cleanup fail, but still releases the judge", async () => {
-  const computerClose = vi
-    .fn()
-    .mockResolvedValue({ verified: true, teardown: "agentenv" });
-  const commands = vi
-    .spyOn(BuildComputerLongRuns.prototype, "release")
-    .mockResolvedValueOnce({
-      verified: false,
-      reason: "command failed",
-      resources: ["job"],
-    })
-    .mockResolvedValue({ verified: true, teardown: "agentenv" });
-  const readers = vi
-    .spyOn(DesktopRemoteTaskReaders.prototype, "release")
-    .mockResolvedValueOnce({
-      verified: false,
-      reason: "reader failed",
-      resources: ["reader"],
-    })
-    .mockResolvedValue({ verified: true, teardown: "agentenv" });
-  const judge = vi
-    .spyOn(ScreenJudgeProcess.prototype, "close")
-    .mockResolvedValueOnce({
-      verified: false,
-      reason: "judge failed",
-      resources: ["judge"],
-    })
-    .mockResolvedValue({ verified: true, teardown: "agentenv" });
-  const spawn = vi
-    .spyOn(ComputerHelper, "spawn")
-    .mockResolvedValue({} as never);
-  const connect = vi.spyOn(AgentEnvComputer, "connect").mockResolvedValue({
-    computer: { close: computerClose, sandboxId: "sandbox" },
-    frame: { structured: null, content: [] },
-  } as never);
-  const computers = new DesktopBuildComputers(
-    {
-      REA_AGENT_ENV_COMMAND: "/runner",
-      REA_DOCKER_COMMAND: "/docker",
-    },
-    readHostFile,
+  const close = vi.fn().mockResolvedValue(VERIFIED);
+  restoredAfterTest(vi.spyOn(BuildComputerLongRuns.prototype, "release"))
+    .mockResolvedValueOnce(refused("command failed", "job"))
+    .mockResolvedValue(VERIFIED);
+  restoredAfterTest(vi.spyOn(DesktopRemoteTaskReaders.prototype, "release"))
+    .mockResolvedValueOnce(refused("reader failed", "reader"))
+    .mockResolvedValue(VERIFIED);
+  const judge = restoredAfterTest(
+    vi.spyOn(ScreenJudgeProcess.prototype, "close"),
+  )
+    .mockResolvedValueOnce(refused("judge failed", "judge"))
+    .mockResolvedValue(VERIFIED);
+  const { computers, id } = await runningComputer({ close });
+  const error = expectResultError(await computers.close(id));
+  expect(error.cleanupResources).toEqual(
+    expect.arrayContaining(["job", "reader", "judge"]),
   );
-  try {
-    const started = await computers.start(
-      { source: { kind: "bundle", path: "/bundle" } },
-      new AbortController().signal,
-    );
-    if (!started.ok) throw started.error;
-    const id = started.value.value.computer_id;
-    const first = await computers.close(id);
-    if (first.ok) throw new Error("expected incomplete cleanup");
-    expect(first.error.cleanupResources).toEqual(
-      expect.arrayContaining(["job", "reader", "judge"]),
-    );
-    expect(computerClose).not.toHaveBeenCalled();
-    expect(judge).toHaveBeenCalledTimes(1);
-    expect((await computers.close(id)).ok).toBe(true);
-    expect(first.error.cleanupIncomplete).toBe(false);
-    expect(computerClose).toHaveBeenCalledTimes(1);
-  } finally {
-    await computers.closeAll().catch(() => computers.closeAll());
-    commands.mockRestore();
-    readers.mockRestore();
-    judge.mockRestore();
-    spawn.mockRestore();
-    connect.mockRestore();
-  }
+  expect(close).not.toHaveBeenCalled();
+  expect(judge).toHaveBeenCalledTimes(1);
+  expect((await computers.close(id)).ok).toBe(true);
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(close).toHaveBeenCalledTimes(1);
 });
 
 it("tears the computer down when a remote task reader is terminally uncertain, and resolves that reader after teardown", async () => {
-  const computerClose = vi
-    .fn()
-    .mockResolvedValue({ verified: true, teardown: "agentenv" });
-  const exec = vi.fn().mockResolvedValue({
-    exit_code: null,
-    timed_out: true,
-    stdout: "",
-    stderr: "",
+  const close = vi.fn().mockResolvedValue(VERIFIED);
+  const { computers, id } = await runningComputer({
+    close,
+    exec: vi.fn().mockResolvedValue({
+      exit_code: null,
+      timed_out: true,
+      stdout: "",
+      stderr: "",
+    }),
   });
-  const spawn = vi
-    .spyOn(ComputerHelper, "spawn")
-    .mockResolvedValue({} as never);
-  const connect = vi.spyOn(AgentEnvComputer, "connect").mockResolvedValue({
-    computer: { close: computerClose, exec, sandboxId: "sandbox" },
-    frame: { structured: null, content: [] },
-  } as never);
-  const computers = new DesktopBuildComputers(
-    {
-      REA_AGENT_ENV_COMMAND: "/runner",
-      REA_DOCKER_COMMAND: "/docker",
-    },
-    readHostFile,
-  );
-  try {
-    const started = await computers.start(
-      { source: { kind: "bundle", path: "/bundle" } },
+  const steps = computers.steps(id);
+  if (steps === undefined) throw new Error("Expected live computer steps");
+  await expect(
+    steps.witness.readers.read(
+      [
+        {
+          id: "note",
+          file: "Documents/note",
+          argv: ["reader", "{file}"],
+          output: "json",
+        },
+      ],
       new AbortController().signal,
-    );
-    if (!started.ok) throw started.error;
-    const id = started.value.value.computer_id;
-    const steps = computers.steps(id);
-    if (steps === undefined) throw new Error("Expected live computer steps");
-    await expect(
-      steps.witness.readers.read(
-        [
-          {
-            id: "note",
-            file: "Documents/note",
-            argv: ["reader", "{file}"],
-            output: "json",
-          },
-        ],
-        new AbortController().signal,
-      ),
-    ).rejects.toThrow(ProviderCleanupError);
-    const closed = await computers.close(id);
-    expect(closed.ok).toBe(true);
-    expect(computerClose).toHaveBeenCalledTimes(1);
-  } finally {
-    await computers.closeAll().catch(() => computers.closeAll());
-    spawn.mockRestore();
-    connect.mockRestore();
-  }
+    ),
+  ).rejects.toThrow(ProviderCleanupError);
+  expect((await computers.close(id)).ok).toBe(true);
+  expect(close).toHaveBeenCalledTimes(1);
 });
 
 it("DesktopBuildCapture.start runs stop rollback with an un-aborted signal when cancelled during launch", async () => {

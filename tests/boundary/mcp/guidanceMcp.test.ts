@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { join, resolve } from "node:path";
@@ -94,27 +95,8 @@ mcpTest(
   },
 );
 
-const run = async (arguments_: string[]) => {
-  const cli = createCli({});
-  let stdout = "";
-  let exitCode = 0;
-  const previousExitCode = process.exitCode;
-  process.exitCode = 0;
-  try {
-    await cli.serve([...arguments_, "--json"], {
-      env: {},
-      exit: (code) => {
-        exitCode = code;
-      },
-      stdout: (chunk) => {
-        stdout += chunk;
-      },
-    });
-    return { exitCode: process.exitCode || exitCode, stdout };
-  } finally {
-    process.exitCode = previousExitCode ?? 0;
-  }
-};
+const run = (arguments_: readonly string[]) =>
+  serveInProcessCli(createCli({}), [...arguments_, "--json"]);
 
 it("searches and reads packaged guidance through the provider-free CLI", async () => {
   const found = await run(["guidance", "--query", "exact JavaScript module"]);

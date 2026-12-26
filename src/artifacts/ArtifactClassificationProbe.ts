@@ -1,3 +1,7 @@
+import {
+  ArtifactDocumentProbe,
+  type ArtifactDocumentFormat,
+} from "../domain/artifactDocument.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import {
   createXmlPlistSignatureProbe,
@@ -51,6 +55,7 @@ export interface ArtifactClassificationEvidence {
   readonly suffix?: Buffer;
   /** The first ISO 9660 descriptor signature, when the stream reached it. */
   readonly iso9660Descriptor?: Buffer;
+  readonly documentFormat?: ArtifactDocumentFormat | null;
   readonly kubernetesAuditEvent?: boolean;
   readonly xmlPlistSignature: boolean;
   readonly asarHeader: FinalAsarHeaderProbeObservation;
@@ -158,10 +163,13 @@ const finishClassificationEvidence = (
 
 export const createArtifactClassificationProbe = (
   asarHeaderAdmission?: AsarHeaderAdmission,
-  source: "root" | "member" = "root",
+  source: "root" | "member" | "digest" = "root",
+  fileSize?: number,
 ) => {
   const xml = createXmlPlistSignatureProbe();
   const asar = createAsarHeaderSignatureProbe(asarHeaderAdmission);
+  const document =
+    source === "digest" ? undefined : new ArtifactDocumentProbe(fileSize);
   const kubernetesAudit = new KubernetesAuditEventProbe();
   const blocks: Buffer[] = [];
   let retainedBytes = 0;
@@ -319,6 +327,29 @@ export const createArtifactClassificationProbe = (
     return Math.max(signatureLimit, amigaPrefixLimit);
   };
 
+  const retainedPrefixLimit = (): number =>
+    Math.max(
+      signaturePrefixLimit(),
+      xml.state === "pending" &&
+        retainedBytes >= ARTIFACT_CLASSIFICATION_PREFIX_BYTES
+        ? MAX_XML_PLIST_PROBE_BYTES
+        : 0,
+    );
+  const retainPrefix = (bytes: Uint8Array): void => {
+    let offset = 0;
+    while (offset < bytes.length) {
+      const limit = retainedPrefixLimit();
+      if (retainedBytes >= limit) break;
+      const selected = bytes.subarray(
+        offset,
+        offset + Math.min(limit - retainedBytes, bytes.length - offset),
+      );
+      retain(selected);
+      xml.write(selected);
+      offset += selected.length;
+    }
+  };
+
   return {
     get length(): number {
       return observedBytes;
@@ -327,34 +358,18 @@ export const createArtifactClassificationProbe = (
       if (observedBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES)
         return ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
       return Math.max(
-        signaturePrefixLimit(),
-        xml.state === "pending" ? MAX_XML_PLIST_PROBE_BYTES : 0,
+        retainedPrefixLimit(),
         asar.observation.state === "pending" ? asar.limit : 0,
+        document?.limit ?? 0,
         kubernetesAudit.limit,
       );
     },
     write(bytes: Uint8Array): void {
       const streamOffset = observedBytes;
       asar.write(bytes);
+      document?.write(bytes);
       kubernetesAudit.write(bytes);
-      let offset = 0;
-      while (offset < bytes.length) {
-        const limit = Math.max(
-          signaturePrefixLimit(),
-          xml.state === "pending" &&
-            retainedBytes >= ARTIFACT_CLASSIFICATION_PREFIX_BYTES
-            ? MAX_XML_PLIST_PROBE_BYTES
-            : 0,
-        );
-        if (retainedBytes >= limit) break;
-        const selected = bytes.subarray(
-          offset,
-          offset + Math.min(limit - retainedBytes, bytes.length - offset),
-        );
-        retain(selected);
-        xml.write(selected);
-        offset += selected.length;
-      }
+      retainPrefix(bytes);
       if (
         (fatTable === undefined || fatTable.state === "needs-data") &&
         retainedBytes >= 8
@@ -425,9 +440,15 @@ export const createArtifactClassificationProbe = (
         mzWindowsHeaderRecord,
         kubernetesAudit.finish(archiveBytes),
       );
-      return jvmMember && archiveBytes > MAX_JVM_CLASS_IDENTITY_BYTES
-        ? { ...evidence, jvmClassScanLimited: true }
-        : evidence;
+      return {
+        ...evidence,
+        ...(document === undefined
+          ? {}
+          : { documentFormat: document.finish(archiveBytes) }),
+        ...(jvmMember && archiveBytes > MAX_JVM_CLASS_IDENTITY_BYTES
+          ? { jvmClassScanLimited: true }
+          : {}),
+      };
     },
   };
 };

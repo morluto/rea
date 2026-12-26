@@ -147,6 +147,21 @@ describe("English Unicode case collisions", () => {
     }
   });
 
+  it("lists nested Unicode collisions in ancestor order", () => {
+    const { byPath } = annotate([
+      "İ/Foo/child",
+      "i\u0307/other",
+      "İ/foo/sibling",
+      "unrelated",
+    ]);
+    expect(byPath.get("İ/Foo/child")).toEqual([
+      expect.stringContaining("is under İ, which collides under"),
+      expect.stringContaining("is under İ/Foo, which collides under"),
+    ]);
+    expectCollision(byPath.get("i\u0307/other"), "with İ;");
+    expect(byPath.get("unrelated")).toEqual([]);
+  });
+
   it("retains every spelling in a high-cardinality folded sibling group", () => {
     const count = 8_192;
     const original = "abcdefghijklm";

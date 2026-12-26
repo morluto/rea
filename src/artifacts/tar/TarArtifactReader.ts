@@ -13,6 +13,7 @@ import type { ArtifactFormatMetadata } from "../../domain/artifactFormatMetadata
 import { hasGzipMagic } from "../../domain/tarFormat.js";
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
 import {
+  chargeArtifactExpansion,
   ArtifactFileSource,
   ArtifactReaderFailure,
   ArtifactResourceScope,
@@ -27,7 +28,6 @@ import {
 } from "../../resources/index.js";
 import { ArtifactPreparation } from "../ArtifactPreparation.js";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
-import { chargeStreamedExpansion } from "../artifactExpansionAdmission.js";
 import { OwnedAsyncArtifactStreams } from "../OwnedAsyncArtifactStreams.js";
 import {
   GzipTarStream,
@@ -177,7 +177,12 @@ export class TarArtifactReader implements ArtifactReader {
   }
 
   #charge = (bytes: number): void => {
-    const refusal = chargeStreamedExpansion(this.#inflation, bytes);
+    const refusal = chargeArtifactExpansion(
+      this.#inflation,
+      bytes,
+      "memory",
+      "lower-bound",
+    );
     if (refusal !== undefined) throw refusal;
   };
 
