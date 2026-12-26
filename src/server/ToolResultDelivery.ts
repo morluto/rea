@@ -893,7 +893,7 @@ export class ToolResultDelivery {
           ? undefined
           : await retainedEvidenceLinkCooperatively(
               failure,
-              jsonValueByteLength(failure, this.resultBudgetBytes + 1),
+              undefined,
               this.resultBudgetBytes,
               signal,
             )) ??
