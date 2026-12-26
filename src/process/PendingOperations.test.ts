@@ -32,57 +32,36 @@ it("drains every pending reply even if one failure projection throws", async () 
   }
 });
 
-it("releases the timer before projecting a cancellation that throws", async () => {
-  vi.useFakeTimers();
-  const pending = new PendingOperations<number, string>();
-  const owner = new AbortController();
-  const failure = new Error("cannot project cancellation");
-  try {
-    const reply = pending.wait(1, {
-      signal: owner.signal,
-      timeoutMs: 1_000,
-      timeoutValue: () => "late timeout",
-      cancelledValue: () => {
-        expect(pending.has(1)).toBe(false);
-        expect(vi.getTimerCount()).toBe(0);
-        throw failure;
-      },
-    });
-    const rejected = expect(reply).rejects.toBe(failure);
-    owner.abort();
-    await rejected;
-    expect(pending.settle(1, "late")).toBe(false);
-  } finally {
-    owner.abort();
-    vi.useRealTimers();
-  }
-});
-
-it("rejects a timed-out wait with its original projection error", async () => {
-  vi.useFakeTimers();
-  const pending = new PendingOperations<number, string>();
-  const owner = new AbortController();
-  const failure = new Error("cannot project timeout");
-  try {
-    const reply = pending.wait(1, {
-      signal: owner.signal,
-      timeoutMs: 1_000,
-      cancelledValue: () => "cancelled",
-      timeoutValue: () => {
-        expect(pending.has(1)).toBe(false);
-        expect(getEventListeners(owner.signal, "abort")).toHaveLength(0);
-        throw failure;
-      },
-    });
-    const rejected = expect(reply).rejects.toBe(failure);
-    await vi.advanceTimersByTimeAsync(1_000);
-    await rejected;
-    expect(pending.settle(1, "late")).toBe(false);
-  } finally {
-    owner.abort();
-    vi.useRealTimers();
-  }
-});
+it.each(["cancellation", "timeout"] as const)(
+  "releases the wait before a throwing %s projection",
+  async (trigger) => {
+    vi.useFakeTimers();
+    const pending = new PendingOperations<number, string>();
+    const owner = new AbortController();
+    const failure = new Error(`cannot project ${trigger}`);
+    const fail = (): never => {
+      expect(pending.has(1)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(getEventListeners(owner.signal, "abort")).toHaveLength(0);
+      throw failure;
+    };
+    try {
+      const reply = pending.wait(1, {
+        signal: owner.signal,
+        timeoutMs: 1_000,
+        timeoutValue: trigger === "timeout" ? fail : () => "late timeout",
+        cancelledValue: trigger === "cancellation" ? fail : () => "cancelled",
+      });
+      if (trigger === "cancellation") owner.abort();
+      else vi.advanceTimersByTime(1_000);
+      await expect(reply).rejects.toBe(failure);
+      expect(pending.settle(1, "late")).toBe(false);
+    } finally {
+      owner.abort();
+      vi.useRealTimers();
+    }
+  },
+);
 
 it("cancels a pending reply when a prior listener stops propagation", async () => {
   const owner = new AbortController();
