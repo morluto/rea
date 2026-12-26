@@ -1459,6 +1459,27 @@ describe("tar header edge cases", () => {
       reason: "limit",
       readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
     });
+    const prefix = "./".repeat(20_000);
+    const prefixedSparse = sparse(paxRecords({ "GNU.sparse.name": prefix }));
+    const prefixedMember = tarMembers([
+      {
+        name: "PaxHeader",
+        type: "x",
+        data: paxRecords({ path: `${prefix}kept` }),
+      },
+      { name: "kept" },
+    ]);
+    const single = await walk("one-prefixed-name.tar", [prefixedMember]);
+    expect(single.coverage[0]?.status).toBe("complete");
+    for (const pieces of [
+      [prefixedSparse, prefixedSparse],
+      [prefixedMember, prefixedSparse],
+      [prefixedMember, prefixedMember],
+    ])
+      await expect(walk("prefixed-names.tar", pieces)).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+      });
     const repeated = await walk("local-pax-binary-repeated.tar", [
       ...Array.from({ length: count }, () => local),
       fifo(0),

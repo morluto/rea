@@ -583,7 +583,9 @@ export const walkTar = async (
       if ("omit" in role || role.member !== "root")
         retained.charge(
           MEMBER_OVERHEAD_BYTES +
-            2 * (Buffer.byteLength(path) + Buffer.byteLength(linkName ?? "")) +
+            Buffer.byteLength(path) +
+            Buffer.byteLength(sourcePath) +
+            2 * Buffer.byteLength(linkName ?? "") +
             2 * ((paxUser?.length ?? 0) + (paxGroup?.length ?? 0)) +
             4 * (symlinkBytes?.length ?? 0),
           metadataLimit,
