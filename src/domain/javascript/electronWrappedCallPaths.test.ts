@@ -2940,3 +2940,98 @@ describe("Webpack harmony export getters", () => {
     expect(pingRegistrations(harmonyBundle(parts))).toEqual([]);
   });
 });
+
+it.each([
+  ['items["01"] ?? "FALLBACK"', "", null],
+  ['items["00"] ?? "FALLBACK"', "", null],
+  ['items["1.0"] ?? "FALLBACK"', "", null],
+  ['items["1"] ?? "FALLBACK"', "", "SECOND"],
+  ['"FALLBACK"', "", "FALLBACK"],
+  ['items[key] ?? "FALLBACK"', "key", null],
+] as const)(
+  "preserves rest-array property identity for %s",
+  (expression, parameters, channel) => {
+    const { electron } = analyzeJavaScriptStaticSource(`
+      const e = require("electron");
+      function make(...items) {
+        return (${parameters}) => e.ipcRenderer.send(${expression});
+      }
+      e.contextBridge.exposeInMainWorld("desktop", { read: make("FIRST", "SECOND") });
+    `);
+    expect(electron.call_paths?.map((path) => path.channel) ?? []).toEqual(
+      channel === null ? [] : [channel],
+    );
+  },
+);
+
+const expose =
+  'e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});';
+it.each<[name: string, body: string, conditions: string[] | null]>([
+  ["conditional early return", `if(x)return;${expose}`, ["!(x)"]],
+  ["equivalent nested branch", `if(!x){${expose}}`, ["!x"]],
+  [
+    "conditional break to enclosing label",
+    `guard:{if(!x)break guard;${expose}}`,
+    ["!(!x)"],
+  ],
+  [
+    "nested label breaking enclosing label",
+    `guard:{if(!x)inner:{break guard;}${expose}}`,
+    ["!(!x)"],
+  ],
+  [
+    "nested label breaking itself",
+    `guard:{if(!x)inner:{break inner;}${expose}}`,
+    [],
+  ],
+  [
+    "inner break skips unreachable throw",
+    `guard:{if(x)inner:{break inner;throw 0;}${expose}}`,
+    [],
+  ],
+  [
+    "loop may break inner label before throw",
+    `guard:{if(x)inner:{while(true){break inner;}throw 0;}${expose}}`,
+    [],
+  ],
+  [
+    "try may break inner label before throw",
+    `guard:{if(x)inner:{try{break inner;}finally{}throw 0;}${expose}}`,
+    [],
+  ],
+  [
+    "ordinary loop before return retains guard",
+    `if(x){while(false){}return;}${expose}`,
+    ["!(x)"],
+  ],
+  [
+    "true guard and ordinary loop before return",
+    `if(true){while(false){}return;}${expose}`,
+    null,
+  ],
+  [
+    "ordinary loop before throw retains guard",
+    `if(x){for(const item of [])cleanup(item);throw 0;}${expose}`,
+    ["!(x)"],
+  ],
+  [
+    "loop local label cannot skip return",
+    `if(x){while(false){local:{break local;}}return;}${expose}`,
+    ["!(x)"],
+  ],
+  [
+    "break to inner label does not guard outer continuation",
+    `outer:{inner:{if(x)break inner;}${expose}}`,
+    [],
+  ],
+  ["definite early return", `return;${expose}`, null],
+  ["unguarded exposure", `${expose}`, []],
+])("retains only reachable guards: %s", (_name, body, conditions) => {
+  const paths = analyzeJavaScriptStaticSource(
+    `const e=require("electron");function f(x){${body}}f(globalThis.blocked);`,
+  ).electron.call_paths?.filter(({ channel }) => channel === "x");
+  expect(
+    paths?.map((path) => path.conditions.map(({ expression }) => expression)) ??
+      [],
+  ).toEqual(conditions === null ? [] : [conditions]);
+});
