@@ -13,7 +13,7 @@ import {
   classifyArtifactContent,
   createOccurrence,
   indexNonRootParentArtifacts,
-  indexDestinationOccurrencesByPath,
+  indexSourceMapTargets,
   materializeDirectoryNodes,
   resolveOccurrenceParents,
   rekeyOccurrences,
@@ -362,10 +362,6 @@ describe("occurrence parent ownership", () => {
     const child = createOccurrence(entry(childPath, "file"), childPath, null);
 
     const occurrences = [unexpanded, expanded, fact, child];
-    expect(indexDestinationOccurrencesByPath(occurrences).get(path)).toEqual([
-      unexpanded,
-      expanded,
-    ]);
     const resolution = resolveOccurrenceParents(
       occurrences,
       new Set([expanded.occurrence_id, fact.occurrence_id]),
@@ -478,8 +474,17 @@ describe("source-map artifact relationships", () => {
         directory.occurrence_id,
       );
       sourceMap.artifact_id = contentId("3");
+      const metadata = createOccurrence(
+        entry("app/main.js", "metadata"),
+        "app/main.js",
+        directory.occurrence_id,
+      );
+      metadata.artifact_id = contentId("5");
 
-      const occurrences = [directory, ...targets, sourceMap];
+      const occurrences = [directory, sourceMap, metadata, ...targets];
+      expect(indexSourceMapTargets(occurrences)).toEqual(
+        new Map([["app/main.js", targets]]),
+      );
       const result = createArtifactEdges(
         contentId("4"),
         occurrences,
