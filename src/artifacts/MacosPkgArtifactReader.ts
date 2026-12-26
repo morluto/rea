@@ -474,8 +474,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     this.#entries.clear();
     this.#refusedContent.clear();
     const { handle, initial } = await this.#source.read(signal);
-    this.#expansionBudgetBytes =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
+    this.#expansionBudgetBytes = artifactExpansionBudgetBytes(
+      initial.size,
+      this.#expandedBytes,
+    );
     const metadata = emptyMetadata();
     const extentLimitations: string[] = [];
     const finishUnknown = (message: string): void => {
