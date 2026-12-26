@@ -462,6 +462,48 @@ it.each(["0", "07", "07070"] as const)(
   },
 );
 
+it("reports odc truncation extents for a header, member name and member body", () => {
+  const header = inventoryCompressedArchive(Buffer.from("07070", "latin1"));
+  expect(header).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "cpio",
+        offset: 0,
+        extent: { availableBytes: 5, requiredBytes: CPIO_ODC_HEADER_BYTES },
+      },
+    },
+  });
+  const archive = buildCpioOdc([
+    { name: "a", mode: 0o100644, data: Buffer.from("hello") },
+  ]);
+  const cutName = archive.subarray(0, CPIO_ODC_HEADER_BYTES + 1);
+  expect(inventoryCompressedArchive(cutName)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "name",
+        offset: CPIO_ODC_HEADER_BYTES,
+        extent: { availableBytes: 1, requiredBytes: 2 },
+      },
+    },
+  });
+  const cutBody = archive.subarray(0, CPIO_ODC_HEADER_BYTES + 2 + 3);
+  expect(inventoryCompressedArchive(cutBody)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "filesize",
+        offset: CPIO_ODC_HEADER_BYTES + 2,
+        extent: { availableBytes: 3, requiredBytes: 5 },
+      },
+    },
+  });
+});
+
 it("keeps a short non-matching odc prefix unsupported", () => {
   expect(detectPayloadCompression(Buffer.from("0707x", "latin1"))).toBe(
     "unsupported",
