@@ -529,6 +529,27 @@ workspaceCliTest(
       });
     }
 
+    const missing = await run(["completions", "--schema", "--json"]);
+    expect(missing.exitCode, missing.stderr).toBe(1);
+    const failure = {
+      code: "PARSE_ERROR",
+      message: expect.stringContaining("rea completions --help"),
+    };
+    expect(JSON.parse(missing.stdout)).toMatchObject(failure);
+    const prefixed = await run([
+      "rea",
+      "completions",
+      "--schema",
+      "--json",
+      "--full-output",
+    ]);
+    expect(prefixed.exitCode, prefixed.stderr).toBe(1);
+    expect(JSON.parse(prefixed.stdout)).toMatchObject({
+      ok: false,
+      error: failure,
+      meta: { command: "rea completions" },
+    });
+
     const extraShell = await run(["completions", "bash", "fish", "--json"]);
     expect(extraShell.exitCode).toBe(1);
     expect(extraShell.stderr).toBe("");
@@ -562,7 +583,11 @@ workspaceCliTest(
       REA_TEST_NODE: process.execPath,
       REA_TEST_DISPATCHER: resolve("scripts/rea.mjs"),
     };
-    for (const arguments_ of [["completions", "--help"], ["completions"]]) {
+    for (const arguments_ of [
+      ["completions", "--help"],
+      ["completions"],
+      ["completions", "--schema", "--help"],
+    ]) {
       const help = await processes.run(
         process.execPath,
         [resolve("scripts/rea.mjs"), ...arguments_],
