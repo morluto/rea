@@ -14,6 +14,8 @@
 
 - Report Anvil sector allocations that extend past the end of the file while retaining intact chunk payloads. [#24667](https://github.com/morluto/rea/pull/24667). Thanks @XiaoBinGan.
 
+- Open separate MIPS32 debug files whose ABI flags bytes were removed by `objcopy --only-keep-debug` instead of refusing them. Thanks @Plastic-time.
+
 - Load only the managed commands needed for inspection or Evidence workflows. Schema requests and missing-input errors now skip unrelated output schemas. [#15080](https://github.com/morluto/rea/issues/15080).
 
 - Validate shared command examples only when requested and reuse the result for later tool listings. [#15080](https://github.com/morluto/rea/issues/15080).
