@@ -158,6 +158,11 @@ const pageModules = async (
   let total = 0;
   let textBytes = 0;
   for (const record of dbiModuleRecords(bytes)) {
+    requireStreamIndex(
+      streams,
+      record.symbolStream,
+      `module[${String(total)}].ModuleSymStream`,
+    );
     if (total >= offset && selected.length < limit) {
       selected.push(record);
       textBytes +=
@@ -178,13 +183,6 @@ const pageModules = async (
       "bytes",
       textBytes,
     );
-  selected.forEach((record, at) =>
-    requireStreamIndex(
-      streams,
-      record.symbolStream,
-      `module[${String(offset + at)}].ModuleSymStream`,
-    ),
-  );
   return {
     total,
     rows: selected.map((record, index) => ({

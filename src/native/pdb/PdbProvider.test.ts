@@ -443,6 +443,30 @@ describe("PDB refusals", () => {
   });
 });
 
+describe("PDB module stream references", () => {
+  const stored = withDbi({
+    modules: [
+      { name: "a.obj", objectFile: "a.lib", symbolStream: 99 },
+      { name: "b.obj", objectFile: "b.lib" },
+    ],
+  });
+
+  it.each([
+    ["a page that skips the module", { offset: 1, limit: 1 }],
+    ["no module rows", { limit: 0 }],
+    ["the streams view", { view: "streams" }],
+  ])("refuses a stream outside the table for %s", async (_name, page) => {
+    expect(await refusal(stored, page)).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind: "malformed",
+        format: "pdb",
+        field: "module[0].ModuleSymStream",
+      },
+    });
+  });
+});
+
 describe("PDB and PE comparison", () => {
   const { guid } = PDB_FIXTURE_IDENTITY;
   const other = "01234567-89ab-cdef-0123-456789abcdef";
