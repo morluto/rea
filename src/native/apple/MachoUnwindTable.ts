@@ -105,6 +105,22 @@ const markOverlaps = (
   return overlappingHeaderArrays;
 };
 
+const countUnwindFunctions = async (
+  table: UnwindTable,
+  signal: AbortSignal | undefined,
+): Promise<number> => {
+  const { section, header } = table;
+  const sentinel = header.index.count - 1;
+  let functions = 0;
+  for (let at = 0; at < sentinel; at += 1) {
+    if (yieldDue(at)) await yieldToCaller(signal);
+    const page = readUnwindPage(section, indexEntryAt(table, at).pageOffset);
+    if (page.kind === "missing" || page.kind === "unknown") continue;
+    functions += page.entries.count;
+  }
+  return functions;
+};
+
 const scanPages = async (
   table: UnwindTable,
   signal: AbortSignal | undefined,
@@ -403,9 +419,9 @@ export const decodeUnwindTable = async (
   input: InspectMachoUnwindRangesInput,
   signal: AbortSignal | undefined,
 ): Promise<DecodedUnwindTable> => {
-  const scan = await scanPages(table, signal);
   const { index, lsda } = table.header;
-  const required = scan.functions + index.count + lsda.count;
+  const required =
+    (await countUnwindFunctions(table, signal)) + index.count + lsda.count;
   if (required > input.max_entries)
     throw new BinaryResourceFailure(
       "structure",
@@ -415,5 +431,6 @@ export const decodeUnwindTable = async (
       "entries",
       required,
     );
+  const scan = await scanPages(table, signal);
   return new UnwindTableDecoder(table, scan, context, input).decode(signal);
 };
