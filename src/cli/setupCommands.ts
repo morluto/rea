@@ -115,7 +115,7 @@ const registerSetupCommand = (
           { message: toolFamiliesConstraint },
         )
         .describe(
-          "Comma-separated tool families instead of a tool pack. Omit both options to keep the saved selection or start with every tool.",
+          "Comma-separated tool families. Add views to page through saved results. Omit both options to keep the saved selection or start with every tool.",
         ),
       toolCatalogProfile: mcpToolCatalogProfileSchema
         .optional()
