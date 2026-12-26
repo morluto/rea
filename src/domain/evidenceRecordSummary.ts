@@ -1,7 +1,14 @@
 import { z } from "zod";
 
 import { selectViewRowsSteps } from "./analysisView/selectViewRows.js";
-import { sortByStringKey, uniqueSorted } from "./canonicalOrdering.js";
+import {
+  compareUtf16Strings,
+  containsSurrogateCodeUnit,
+  sortByStringKey,
+  sortRowsSteps,
+  uniqueSorted,
+} from "./canonicalOrdering.js";
+import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import {
   evidenceLocalTarget,
@@ -532,31 +539,51 @@ export function* selectEvidenceRecordSteps(
     undefined,
     cooperative ? EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL : undefined,
   );
-  let selection = steps.next();
   const membership =
-    selection.done || !("evidenceForAnalysis" in source)
+    !cooperative || !("evidenceForAnalysis" in source)
       ? undefined
       : source.captureEvidenceMembership();
-  while (!selection.done) {
+  const checkpoint = inspectionCheckpoint(cooperative);
+  function* pause(): Generator<
+    void,
+    ReturnType<EvidenceMembershipSnapshot> | undefined
+  > {
     yield;
+    return membership?.();
+  }
+  let retained: ReturnType<EvidenceMembershipSnapshot> | undefined;
+  let selection = steps.next();
+  while (!selection.done) {
+    retained = yield* pause();
     selection = steps.next();
   }
   const { rows: records, total: matching } = selection.value;
-  const missing = new Set(
-    records.flatMap(({ evidence_links }) => evidence_links),
-  );
-  const retained = missing.size > 0 ? membership?.() : undefined;
-  if (retained === undefined) {
-    for (const id of missing) if (bundle.hasEvidence(id)) missing.delete(id);
-  } else if ("has" in retained) {
-    for (const id of missing) if (retained.has(id)) missing.delete(id);
-  } else {
-    const checkpoint = inspectionCheckpoint(cooperative);
+  const linkPresence = new Map<string, boolean>();
+  for (const record of records) {
+    for (const id of record.evidence_links) {
+      if (checkpoint()) retained = yield* pause();
+      if (linkPresence.has(id)) continue;
+      const present =
+        retained === undefined
+          ? bundle.hasEvidence(id)
+          : "has" in retained && retained.has(id);
+      linkPresence.set(id, present);
+    }
+  }
+  if (retained !== undefined && !("has" in retained)) {
     for (const id of retained) {
-      missing.delete(id);
-      if (missing.size === 0) break;
+      linkPresence.delete(id);
+      if (linkPresence.size === 0) break;
       if (checkpoint()) yield;
     }
+  }
+  const missing: string[] = [];
+  let compareIds = compareUtf16Strings;
+  for (const [id, present] of linkPresence) {
+    if (checkpoint()) yield;
+    if (present) continue;
+    if (containsSurrogateCodeUnit(id)) compareIds = compareUnicodeCodePoints;
+    missing.push(id);
   }
   return {
     kind: "evidence-record-selection",
@@ -567,7 +594,11 @@ export function* selectEvidenceRecordSteps(
     limit,
     next_offset: nextOffset(offset + records.length, matching),
     records,
-    missing_evidence_links: uniqueSorted([...missing]),
+    missing_evidence_links: yield* sortRowsSteps(
+      missing,
+      compareIds,
+      cooperative ? checkpoint : undefined,
+    ),
     limitations: [...EVIDENCE_RECORD_SELECTION_LIMITATIONS],
   };
 }
