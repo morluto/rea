@@ -868,7 +868,11 @@ export class ToolResultDelivery {
       (retained === undefined
         ? input
         : withRetainedPartial(input, retained.partial));
-    const failure = budgetedFailure(selected, this.agentBudgetSeed);
+    const failure = await budgetedFailure(
+      selected,
+      this.agentBudgetSeed,
+      signal,
+    );
     const projected = failure?.projected ?? selected;
     const link =
       failure === undefined && budgeted === undefined
@@ -1374,15 +1378,17 @@ const isRefusedEvidenceCapacityFailure = (
   );
 };
 
-const budgetedFailure = (
+const budgetedFailure = async (
   projected: AnalysisErrorProjection,
   agentBudgetSeed: string | undefined,
-):
+  signal: AbortSignal | undefined,
+): Promise<
   | {
       readonly projected: AnalysisErrorProjection;
       readonly evidence: Evidence;
     }
-  | undefined => {
+  | undefined
+> => {
   const request = currentMcpToolRequest();
   const selection = request?.deliverySelection;
   if (
@@ -1394,27 +1400,39 @@ const budgetedFailure = (
     return undefined;
   const budget = currentAgentResultBudget(agentBudgetSeed);
   if (budget === undefined) return undefined;
-  const wire = { error: projected } as unknown as JsonValue;
-  if (jsonValueByteLength(wire, budget.bytes + 1) <= budget.bytes)
-    return undefined;
   if (isRefusedEvidenceCapacityFailure(projected)) return undefined;
+  const wire = { error: projected } as unknown as JsonValue;
+  const completeBytes = await measureBudgetedSummary(
+    {
+      detail: undefined,
+      evidence: wire,
+      budget,
+      retained: true,
+      pageable: true,
+    },
+    signal,
+  ).catch((cause: unknown) => {
+    if (isAborted(signal) && cause === signal.reason) return undefined;
+    throw cause;
+  });
+  if (completeBytes === undefined) return undefined;
   const evidence = failureEvidence("mcp", request.tool, wire);
-  if (!selection.record(evidence).ok) return undefined;
-  return {
-    evidence,
-    projected: boundedFailureSummary(
-      projected,
-      budget.bytes - ERROR_WRAPPER_BYTES,
-      agentBudgetDelivery({
-        operation: evidence.operation,
-        evidenceId: evidence.evidence_id,
-        completeBytes: jsonValueByteLength(wire),
-        budget,
-        recovery: { kind: "session" },
-        failure: { tool: request.tool },
-      }),
-    ),
-  };
+  const summary = boundedFailureSummary(
+    projected,
+    budget.bytes - ERROR_WRAPPER_BYTES,
+    agentBudgetDelivery({
+      operation: evidence.operation,
+      evidenceId: evidence.evidence_id,
+      completeBytes,
+      budget,
+      recovery: { kind: "session" },
+      failure: { tool: request.tool },
+    }),
+  );
+  if (signal !== undefined) await dispatchQueuedInterrupts();
+  if (signal?.aborted === true || !selection.record(evidence).ok)
+    return undefined;
+  return { evidence, projected: summary };
 };
 
 const inlinePartialObservation = (

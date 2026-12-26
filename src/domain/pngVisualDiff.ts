@@ -140,9 +140,12 @@ export const comparePngScreenshots = ({
     input.regions,
     sharedPixels
       ? undefined
-      : (x, y, changed, offset) => {
-          if (changed) grid.record(x, y);
-          diffImage?.pixel(x, y, changed, after.rgba, offset);
+      : {
+          includeUnchanged: diffImage !== undefined,
+          visit: (x, y, changed, offset) => {
+            if (changed) grid.record(x, y);
+            diffImage?.pixel(x, y, changed, after.rgba, offset);
+          },
         },
   );
   const context = {
