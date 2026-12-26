@@ -1,15 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
+import { buildErofsImage } from "../../tests/fixtures/erofsImage.js";
+import { buildExt4Image } from "../../tests/fixtures/ext4Image.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { DEFAULT_GAMEMAKER_READER_LIMITS } from "../domain/artifactReaderLimits.js";
-import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
+import {
+  recognizeArtifactFormat,
+  recognizeBoundedArtifactFormat,
+} from "../domain/artifactFormatRecognition.js";
 import { gameMakerDataMetadataSchema } from "../domain/formatMetadata/gameMakerDataMetadata.js";
 import {
   gameMakerData,
   type GameMakerDataFixtureOptions,
 } from "../domain/gameMakerData.fixture.js";
+import { buildIso9660Image } from "../domain/iso9660/iso9660.fixture.js";
 import { GameMakerDataArtifactReader } from "./GameMakerDataArtifactReader.js";
 
 const write = (bytes: Buffer): Promise<string> =>
@@ -74,6 +80,64 @@ describe("GameMaker data reader", () => {
     });
     image.write("AIFF", 8, "latin1");
     expect(recognize(image)).toBeUndefined();
+  });
+
+  it.each([
+    ["ext4", () => buildExt4Image([]).bytes],
+    ["erofs", () => buildErofsImage([]).bytes],
+    ["iso9660", () => buildIso9660Image().bytes],
+  ] as const)(
+    "recognizes %s behind an incomplete GameMaker header",
+    (format, build) => {
+      const image = build();
+      const formats = () => {
+        const input = {
+          prefix: image.subarray(0, 4096),
+          fileSize: image.length,
+          iso9660Descriptor: image.subarray(32768, 32775),
+        };
+        return [
+          recognizeArtifactFormat({ ...input, espFlashLayout: false })?.format,
+          recognizeBoundedArtifactFormat({
+            ...input,
+            xmlPlistSignature: false,
+          }),
+        ];
+      };
+      const complete = gameMakerData();
+      const formBytes = complete.length - 8;
+      for (const [form, general] of [
+        [0, 0],
+        [formBytes, formBytes - 7],
+        [image.length - 7, 0x80],
+        [formBytes, 0x7b],
+      ] as const) {
+        complete.copy(image);
+        image.writeUInt32LE(form, 4);
+        image.writeUInt32LE(general, 12);
+        expect(formats(), `${String(form)}/${String(general)}`).toEqual([
+          format,
+          format,
+        ]);
+      }
+      complete.copy(image);
+      expect(formats()).toEqual(["gamemaker-data", "gamemaker-data"]);
+    },
+  );
+
+  it("keeps an incomplete header as GameMaker data when nothing else matches", () => {
+    const image = gameMakerData();
+    for (const prefix of [
+      image.subarray(0, 12),
+      image.subarray(0, image.length - 3),
+    ])
+      expect(
+        recognizeArtifactFormat({
+          prefix,
+          fileSize: prefix.length,
+          espFlashLayout: false,
+        }),
+      ).toMatchObject({ state: "recognized", format: "gamemaker-data" });
   });
 
   it("clips the last chunk of a cut file", async () => {

@@ -6,6 +6,7 @@ import {
   hasGodotPckHeader,
   readGodotPckHeaderFacts,
 } from "../domain/godotPckFormat.js";
+import { observeGameMakerHeader } from "../domain/gameMakerData.js";
 import { observeEmbeddedGodotPck } from "./GodotPckLocation.js";
 import { findUniffiExportConvention } from "./DesktopUniffiExports.js";
 import type { FileHandle } from "node:fs/promises";
@@ -187,28 +188,15 @@ export const inspectDesktopFile = async (
         },
       });
   }
-  if (
-    prefix.length >= 16 &&
-    prefix.toString("latin1", 0, 4) === "FORM" &&
-    prefix.toString("latin1", 8, 12) === "GEN8"
-  ) {
-    const form = new BinaryReader(prefix, true, "gamemaker-form");
-    const containerBytes = form.u32(4);
-    const chunkBytes = form.u32(12);
-    if (
-      containerBytes >= 8 &&
-      containerBytes <= size - 8 &&
-      chunkBytes <= containerBytes - 8
-    )
-      fact({
-        kind: "gamemaker-form-header",
-        offset: 0,
-        value: {
-          container: "FORM",
-          first_chunk: "GEN8",
-        },
-      });
-  }
+  if (observeGameMakerHeader(prefix, size)?.state === "complete")
+    fact({
+      kind: "gamemaker-form-header",
+      offset: 0,
+      value: {
+        container: "FORM",
+        first_chunk: "GEN8",
+      },
+    });
   if (
     prefix.length >= 16 &&
     prefix.toString("latin1", 0, 16) === "-==--==--==--==-"

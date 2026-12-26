@@ -18,11 +18,6 @@ export const gameMakerWord = (bytes: Uint8Array): number =>
 const nameAt = (bytes: Uint8Array, at: number): string =>
   Buffer.from(bytes.subarray(at, at + 4)).toString("latin1");
 
-export const hasGameMakerDataHeader = (prefix: Uint8Array): boolean =>
-  prefix.length >= 12 &&
-  nameAt(prefix, 0) === "FORM" &&
-  nameAt(prefix, 8) === "GEN8";
-
 export interface GameMakerChunk {
   readonly index: number;
   readonly name: string;
@@ -61,6 +56,29 @@ export const parseGameMakerChunkHeader = (
     offset: at + GAMEMAKER_CHUNK_HEADER_BYTES,
     declaredBytes: readerOf(header).u32(4),
   };
+};
+
+export type GameMakerHeaderObservation =
+  | { readonly state: "complete"; readonly generalBytes: number }
+  | { readonly state: "incomplete" };
+
+export const observeGameMakerHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): GameMakerHeaderObservation | undefined => {
+  if (nameAt(prefix, 0) !== "FORM" || nameAt(prefix, 8) !== "GEN8")
+    return undefined;
+  if (prefix.length < 2 * GAMEMAKER_CHUNK_HEADER_BYTES)
+    return { state: "incomplete" };
+  const { end } = parseGameMakerForm(prefix);
+  const general = parseGameMakerChunkHeader(
+    prefix.subarray(GAMEMAKER_CHUNK_HEADER_BYTES),
+    GAMEMAKER_CHUNK_HEADER_BYTES,
+    0,
+  );
+  return end <= fileSize && general.offset + general.declaredBytes <= end
+    ? { state: "complete", generalBytes: general.declaredBytes }
+    : { state: "incomplete" };
 };
 
 export interface GameMakerGeneralInfo {

@@ -3,7 +3,9 @@
 `inspect-artifact` and `extract-artifact` read a GameMaker data file offline,
 such as `data.win`, `game.unx`, `game.ios` or `game.droid`. The file name does
 not matter. Recognition needs a `FORM` container whose first chunk is `GEN8`,
-so other `FORM` files, such as AIFF audio, are not claimed.
+so other `FORM` files, such as AIFF audio, are not claimed. If the declared
+lengths do not fit the file, or `GEN8` is too short for its facts, any other
+format found in the file is used instead, such as an ext4 or ISO 9660 image.
 
 ## What the root reports
 

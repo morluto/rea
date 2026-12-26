@@ -72,7 +72,10 @@ import {
   parseNsoHeader,
 } from "./switchExecutable.js";
 import { observeUnityFsHeader, unityFsBundleExtent } from "./unityfsFormat.js";
-import { hasGameMakerDataHeader } from "./gameMakerData.js";
+import {
+  GAMEMAKER_GEN8_BYTES,
+  observeGameMakerHeader,
+} from "./gameMakerData.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import { recognizesPrefetchCapture } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
@@ -288,7 +291,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "unityfs" }
       : { state: "signature", format: "unityfs" };
   },
-  when("gamemaker-data", hasGameMakerDataHeader),
+  ({ prefix, fileSize }) => {
+    const header = observeGameMakerHeader(prefix, fileSize);
+    if (header === undefined) return undefined;
+    return header.state === "complete" &&
+      header.generalBytes >= GAMEMAKER_GEN8_BYTES
+      ? { state: "recognized", format: "gamemaker-data" }
+      : { state: "signature", format: "gamemaker-data" };
+  },
   ({ prefix, fileSize }) =>
     hasWxapkgEncryptedMagic(prefix, fileSize) || hasWxapkgMagic(prefix)
       ? { state: "recognized", format: "wxapkg" }
