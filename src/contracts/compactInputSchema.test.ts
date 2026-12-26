@@ -452,6 +452,8 @@ describe("portable dialect unions", () => {
       [{ kind: "type", text: "ok" }],
       [{ kind: "other" }],
       [{}],
+      [{ text: "ok" }],
+      [{ kind: "other", text: "ok" }],
       [{ kind: "type" }],
       [{ kind: "type", text: 1 }],
     ])
