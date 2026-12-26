@@ -9,6 +9,7 @@ import { BinaryReader } from "../domain/binaryContainer.js";
 import {
   decodeLimit,
   malformedInput,
+  ParseFailureError,
   truncatedInput,
 } from "../domain/parseFailure.js";
 import type {
@@ -275,11 +276,38 @@ export const parseErlangBeamFromHandle = async (
   artifact: ErlangBeam["artifact"],
   input: InspectErlangBeamInput,
 ): Promise<ErlangBeam> => {
-  const {
+  const form = await openBeamForm(stored, input);
+  try {
+    return await parseBeamForm(form, artifact, input);
+  } catch (cause) {
+    if (
+      form.decompressed === undefined ||
+      !(cause instanceof ParseFailureError)
+    )
+      throw cause;
+    const failure = cause.failure;
+    throw new ParseFailureError(
+      {
+        ...failure,
+        detail: `Decompressed BEAM module. ${failure.detail}`,
+        ...(failure.offset === undefined
+          ? {}
+          : { offsetSpace: "decompressed" }),
+      },
+      { cause },
+    );
+  }
+};
+
+const parseBeamForm = async (
+  {
     handle,
     decompressed,
     limitations: storageLimitations,
-  } = await openBeamForm(stored, input);
+  }: Awaited<ReturnType<typeof openBeamForm>>,
+  artifact: ErlangBeam["artifact"],
+  input: InspectErlangBeamInput,
+): Promise<ErlangBeam> => {
   const { formSize, formEnd, chunks, payloads, paddingLimitations } =
     await readBeamLayout(handle, input);
   const utf8AtomChunk = payloads.get("AtU8");

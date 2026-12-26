@@ -32,10 +32,11 @@ size and SHA-256 of the module:
 "decompressed": { "compression": "gzip", "sha256": "…", "bytes": 25952 }
 ```
 
-When `decompressed` is present, every offset in `form`, `chunks` and `code`
-counts from the start of the decompressed module. The offsets in limitations
-and failures about the module do too, so they can exceed the file size. To check a chunk digest,
-decompress the file first (`gzip -dc app.beam > app.plain.beam`).
+When `decompressed` is present, offsets in `form`, `chunks` and `code` count
+from the start of the decompressed module. A failure that reports a decoded
+offset sets `details.offset_space` to `"decompressed"`. That offset can exceed
+the stored file size. To check a chunk digest, decompress the file first
+(`gzip -dc app.beam > app.plain.beam`).
 `max_file_bytes` limits the file and the decompressed module separately. Bytes
 after the gzip data make coverage `partial`.
 

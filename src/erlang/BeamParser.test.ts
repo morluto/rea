@@ -434,11 +434,12 @@ it("reports bytes after the gzip data of a compressed module", async () => {
 it("measures a truncated module in its decompressed bytes", async () => {
   const plain = erlangBeamFixture();
   await expect(parse(gzipSync(plain.subarray(0, -4)))).rejects.toMatchObject({
-    message: `BEAM range 8 + ${String(plain.length - 8)} leaves the module.`,
+    message: `Decompressed BEAM module. BEAM range 8 + ${String(plain.length - 8)} leaves the module.`,
     failure: {
       kind: "truncated",
       field: "form",
       offset: 8,
+      offsetSpace: "decompressed",
       extent: {
         availableBytes: plain.length - 12,
         requiredBytes: plain.length - 8,
@@ -464,7 +465,10 @@ it("refuses damaged gzip data and compressed files that hold no module", async (
     beamFailure("truncated", "The gzip data of this BEAM file ends early."),
   );
   await expect(parse(gzipSync(Buffer.from("not a module")))).rejects.toThrow(
-    beamFailure("malformed", "Expected a FOR1 IFF container."),
+    beamFailure(
+      "malformed",
+      "Decompressed BEAM module. Expected a FOR1 IFF container.",
+    ),
   );
 });
 
