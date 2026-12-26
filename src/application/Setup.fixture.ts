@@ -12,6 +12,7 @@ import type {
   SetupHopperInstallResult,
 } from "./SetupInstallFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { doctorProviderSummary } from "./DoctorScope.js";
 import type { DoctorReport, DoctorScope } from "./Doctor.js";
 import type {
   DoctorCheck,
@@ -212,6 +213,7 @@ export class FakeSetupHost implements SetupHost {
     return Promise.resolve({
       healthy,
       environment_healthy: environmentHealthy,
+      ...doctorProviderSummary(checks, this.hopper, this.providerInspections),
       scope: {
         mode: scope === undefined ? "audit-wide" : "explicit",
         clients: scope?.clients ?? [],

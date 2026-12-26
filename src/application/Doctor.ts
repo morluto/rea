@@ -82,6 +82,8 @@ import {
   clientRegistrationCheck,
   configuredDoctorScope,
   doctorHealthy,
+  doctorProviderSummary,
+  type DoctorProviderSummary,
   normalizeDoctorScope,
   scopeDoctorChecks,
   selectConfiguredDoctorScope,
@@ -194,7 +196,7 @@ export type StaticDoctorProviderSettings = Readonly<
   >
 >;
 
-export interface DoctorReport {
+export interface DoctorReport extends DoctorProviderSummary {
   readonly healthy: boolean;
   readonly environment_healthy: boolean;
   readonly scope: DoctorScopeReport;
@@ -318,6 +320,7 @@ const inspectDoctor = async (
   return {
     healthy: scope.mode === "audit-wide" ? environmentHealthy : scoped.healthy,
     environment_healthy: environmentHealthy,
+    ...providers.summary,
     scope,
     ...(scope.mode === "audit-wide"
       ? {}
@@ -406,16 +409,20 @@ const doctorProviderState = (
       | readonly DoctorProviderInspection[]
       | undefined;
   },
-): DoctorProviderState => ({
-  hopperAvailable:
-    diagnostics.hopperPath !== undefined &&
-    checks
-      .filter(({ name }) => name.startsWith("hopper"))
-      .every(({ ok }) => ok),
-  hopperConfigured: diagnostics.configuredHopperPath !== undefined,
-  hopperDiscovered: diagnostics.hopperPath !== undefined,
-  providerInspections: diagnostics.providerInspections,
-});
+): DoctorProviderState => {
+  const summary = doctorProviderSummary(
+    checks,
+    diagnostics.hopperPath,
+    diagnostics.providerInspections,
+  );
+  return {
+    summary,
+    hopperAvailable: summary.availableProviders.includes("hopper"),
+    hopperConfigured: diagnostics.configuredHopperPath !== undefined,
+    hopperDiscovered: diagnostics.hopperPath !== undefined,
+    providerInspections: diagnostics.providerInspections,
+  };
+};
 
 const inspectConfiguredScope = async (
   target: string | undefined,

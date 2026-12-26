@@ -127,8 +127,79 @@ const suggestedScope = {
 };
 
 describe("doctor configured scope", () => {
+  it("distinguishes a healthy Windows Android setup from native analysis", async () => {
+    const android = {
+      ...unconfigured("jadx"),
+      configured: true,
+      available: true,
+      checks: [],
+    };
+    const report = await runDoctor(
+      undefined,
+      host({
+        platform: "win32",
+        architecture: "x64",
+        executable: async () => false,
+        providerInspections: async () => [
+          android,
+          unconfigured("ghidra"),
+          unconfigured("ida"),
+          unconfigured("kuna"),
+        ],
+      }),
+    );
+    expect(report).toMatchObject({
+      healthy: true,
+      environment_healthy: true,
+      availableProviders: ["jadx"],
+      native_analysis: {
+        status: "unavailable",
+        available_providers: [],
+        unknown_providers: [],
+        target_support: "not_checked",
+      },
+    });
+  });
+
+  it("preserves missing or inconclusive checks without promoting a failed native provider", async () => {
+    const report = await runDoctor(
+      undefined,
+      host({
+        executable: async () => false,
+        providerInspections: async () => [
+          { ...ghidra(false), available: true },
+          {
+            ...unconfigured("ida"),
+            available: null,
+            configured: null,
+            checks: [],
+          },
+        ],
+      }),
+      { providers: ["ghidra"] },
+    );
+    expect(report).toMatchObject({
+      healthy: false,
+      availableProviders: [],
+      native_analysis: {
+        status: "unknown",
+        available_providers: [],
+        unknown_providers: ["ida", "kuna"],
+        target_support: "not_checked",
+      },
+    });
+  });
   it("reports the configured workflow and its command beside an unhealthy audit", async () => {
     const audit = await runDoctor(undefined, workstation(true));
+    expect(audit).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: ["hopper", "ghidra"],
+        blocking_checks: [],
+        unknown_providers: [],
+        target_support: "not_checked",
+      },
+    });
     expect(audit.healthy).toBe(false);
     expect(audit.environment_healthy).toBe(false);
     expect(audit.configured_scope).toEqual({

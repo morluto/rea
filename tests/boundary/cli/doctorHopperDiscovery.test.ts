@@ -55,6 +55,10 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
       expect(doctor.exitCode).toBe(1);
       expect(doctor.json).toMatchObject({
         healthy: false,
+        native_analysis: {
+          available_providers: expect.not.arrayContaining(["hopper"]),
+          target_support: "not_checked",
+        },
         scope_checks: expect.arrayContaining([
           expect.objectContaining({
             name: "hopper-startup-timeout",

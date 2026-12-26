@@ -144,6 +144,20 @@ checks. In an explicit scope, `scope_checks` determine `healthy` and the exit
 status. `--target` adds a target check. Use a scope option as well to limit
 the rest of the report.
 
+Before opening a compiled program, run `npx rea-agents doctor --json` or ask
+your agent to run it. A healthy Android setup with JADX alone cannot analyze
+a Windows `.exe`. Check `native_analysis.available_providers` for tools
+that passed the provider and startup checks.
+
+If `native_analysis.status` is `blocked`, look up each name in
+`blocking_checks` in the report's `checks` list and follow its guidance.
+`unknown_providers` lists the tools Doctor could not verify. If no tool is
+available, ask your agent to help you [choose one](cli.md#choose-a-provider)
+before installing anything.
+
+Even with `--target`, Doctor does not open your file with a provider.
+`native_analysis.target_support` therefore says `not_checked`.
+
 When you select one client, provider checks use settings from its saved
 registration. If the registration points to a missing Ghidra installation,
 check the `ghidra-installation` row for the path and remediation. An
