@@ -7,6 +7,7 @@ import {
   execFile,
   spawn,
   type ExecFileOptionsWithBufferEncoding,
+  type StdioOptions,
 } from "node:child_process";
 import { addAbortListener } from "node:events";
 import { isAbortOf } from "./SignalAbort.js";
@@ -33,6 +34,7 @@ type ExecFileOutputOptions = Omit<
    */
   readonly stopSignal?: NodeJS.Signals;
   readonly lifetimePipe?: boolean;
+  readonly stdio?: StdioOptions;
 };
 
 const STOP_GRACE_MS = 5_000;
@@ -298,7 +300,14 @@ const startStoppableCommand = (
     completedPid: number | undefined,
   ) => void,
 ): void => {
-  const { stopSignal, signal, timeout, lifetimePipe, ...execOptions } = options;
+  const {
+    stopSignal,
+    signal,
+    timeout,
+    lifetimePipe,
+    stdio: requestedStdio,
+    ...execOptions
+  } = options;
   const maxBuffer = options.maxBuffer ?? Number.POSITIVE_INFINITY;
   if (typeof maxBuffer !== "number" || !(maxBuffer >= 0)) {
     const error = new RangeError("maxBuffer must be a nonnegative number");
@@ -316,7 +325,7 @@ const startStoppableCommand = (
     stdio:
       lifetimePipe === true
         ? ["ignore", "pipe", "pipe", "pipe"]
-        : ["ignore", "pipe", "pipe"],
+        : (requestedStdio ?? ["ignore", "pipe", "pipe"]),
     killSignal: stopSignal,
     detached: HOST_PLATFORM.platform !== "win32",
   });
