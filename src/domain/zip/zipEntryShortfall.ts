@@ -250,8 +250,9 @@ const recordStep = async (
       : { shortfall: undefined };
   const header = new BinaryReader(Buffer.from(bytes), true, "zip");
   const signature = header.u32(0);
-  if (signature === END_SIGNATURE && directory) return endStep(header, at);
-  if (signature === ZIP64_END.signature && directory)
+  const endRecord = directory || at.offset === 0;
+  if (signature === END_SIGNATURE && endRecord) return endStep(header, at);
+  if (signature === ZIP64_END.signature && endRecord)
     return zip64EndStep(header, at);
   if (signature === CENTRAL_SIGNATURE && at.offset > 0)
     return centralStep(header, at);
@@ -265,7 +266,7 @@ export const zipEntryShortfall = async (
   read: PositionalRead,
   scan: ZipEntryScan,
 ): Promise<ZipEntryShortfall | undefined> => {
-  if (!Number.isSafeInteger(fileSize) || fileSize < ZIP_LOCAL_HEADER_BYTES)
+  if (!Number.isSafeInteger(fileSize) || fileSize < ZIP_EOCD_BYTES)
     return undefined;
   let offset = 0;
   let directory = false;
