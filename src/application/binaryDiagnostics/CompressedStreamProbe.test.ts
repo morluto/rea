@@ -279,7 +279,6 @@ describe("gzip framing", () => {
   const headerLimit = {
     format: "gzip",
     outcome: "header_limit",
-    maximumHeaderBytes: limit,
   };
 
   it("accepts a header of exactly the limit", async () => {

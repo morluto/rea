@@ -1,5 +1,5 @@
 import { appendFile, open, stat } from "node:fs/promises";
-import { deflateSync } from "node:zlib";
+import { deflateSync, gzipSync, zstdCompressSync } from "node:zlib";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import {
@@ -43,14 +43,35 @@ const expectPartition = (report: RawInventory) => {
   expect(candidate + zero + unexplained).toBe(report.examined.length);
 };
 
+const MiB = 1024 * 1024;
+const PROBED = { status: "complete", next_offset: null, limit: null };
+
+const decoded = (
+  format: "zlib" | "gzip" | "zstd",
+  offset: number,
+  stream: Buffer,
+  decodedLength: number,
+): RawInventory["candidates"][number] => ({
+  format,
+  offset,
+  length: stream.length,
+  extent: "decoded",
+  decoded_length: decodedLength,
+});
+
 const inspect = async (
   bytes: Buffer,
-  window: { offset?: number; length?: number } = {},
+  input: {
+    offset?: number;
+    length?: number;
+    max_probe_encoded_bytes?: number;
+    max_probe_decoded_bytes?: number;
+  } = {},
   service = closedAfterTest(
     new RawInventoryService(createRootFormatClassifier),
   ),
 ): Promise<RawInventory> => {
-  const result = await service.inspect({ path: await file(bytes), ...window });
+  const result = await service.inspect({ path: await file(bytes), ...input });
   if (!result.ok) throw result.error;
   const report = rawInventorySchema.parse(result.value.normalized_result);
   expectPartition(report);
@@ -122,34 +143,253 @@ it.each([
   },
 );
 
-it("reports the header and stream padding of a custom archive", async () => {
-  const parts = [Buffer.from("ARC9"), Buffer.alloc(60)];
-  const padding = [{ offset: 4, length: 60 }];
-  let size = 64;
+it("maps every zlib stream of a custom archive", async () => {
+  const header = Buffer.concat([Buffer.from("ARC9"), Buffer.alloc(60)]);
+  const parts = [header];
+  const candidates: RawInventory["candidates"] = [];
+  const ranges: object[] = [
+    { kind: "unexplained", offset: 0, length: 4, entropy: expect.any(Number) },
+    { kind: "zero", offset: 4, length: 60 },
+  ];
+  let size = header.length;
   for (let index = 0; index < 12; index++) {
-    const stream = deflateSync(
-      `stream ${String(index)} `.repeat(200 + index * 50),
-      { level: 9 },
+    const content = `stream ${String(index)} `.repeat(200 + index * 50);
+    const stream = deflateSync(content, { level: 9 });
+    const padding = ((16 - (stream.length % 16)) % 16) + 16;
+    candidates.push(decoded("zlib", size, stream, content.length));
+    ranges.push(
+      { kind: "candidate", offset: size, length: stream.length },
+      { kind: "zero", offset: size + stream.length, length: padding },
     );
-    size += stream.length;
-    const length = ((16 - (size % 16)) % 16) + 16;
-    padding.push({ offset: size, length });
-    parts.push(stream, Buffer.alloc(length));
-    size += length;
+    parts.push(stream, Buffer.alloc(padding));
+    size += stream.length + padding;
   }
-  const report = await inspect(Buffer.concat([...parts, rawFiller(4096)]));
-  expect(report.minimum_zero_run).toBe(16);
-  const zeros = report.ranges.filter(({ kind }) => kind === "zero");
-  expect(zeros).toHaveLength(padding.length);
-  for (const [index, { offset, length }] of padding.entries()) {
-    const zero = zeros[index]!;
-    expect(zero.offset).toBeLessThanOrEqual(offset);
-    expect(zero.offset + zero.length).toBeGreaterThanOrEqual(offset + length);
-  }
-  const tail = report.ranges.at(-1)!;
-  expect(tail).toMatchObject({ kind: "unexplained" });
-  expect(tail.length).toBeGreaterThanOrEqual(4080);
+  const tail = rawFiller(4096);
+  expect(computeBlockEntropy(tail)).toBeGreaterThan(7.2);
+  ranges.push({
+    kind: "unexplained",
+    offset: size,
+    length: tail.length,
+    entropy: computeBlockEntropy(tail),
+  });
+  const report = await inspect(Buffer.concat([...parts, tail]));
+  expect(report.candidates).toEqual(candidates);
+  expect(report.ranges).toEqual(ranges);
+  expect(report.candidate_counts).toEqual([{ format: "zlib", count: 12 }]);
+  expect(report.probing).toEqual(PROBED);
 });
+
+it("maps adjacent compressed streams without gaps", async () => {
+  const content = Buffer.from("adjacent stream ".repeat(100));
+  let size = 0;
+  const streams = (
+    [
+      ["zlib", deflateSync(content)],
+      ["gzip", gzipSync(content)],
+      ["zstd", zstdCompressSync(content)],
+      ["zlib", deflateSync(content)],
+    ] as const
+  ).map(([format, stream]) => {
+    const candidate = decoded(format, size, stream, content.length);
+    size += stream.length;
+    return { stream, candidate };
+  });
+  const report = await inspect(
+    Buffer.concat(streams.map(({ stream }) => stream)),
+  );
+  expect(report.candidates).toEqual(streams.map(({ candidate }) => candidate));
+  expect(report.ranges).toEqual([
+    { kind: "candidate", offset: 0, length: size },
+  ]);
+});
+
+it.each([65_534, 65_535, 65_536])(
+  "finds a zlib header at offset %i across the search reads",
+  async (offset) => {
+    const stream = deflateSync("across the read ".repeat(100));
+    const report = await inspect(
+      Buffer.concat([rawFiller(offset), stream, rawFiller(1000)]),
+    );
+    expect(report.candidates).toEqual([decoded("zlib", offset, stream, 1600)]);
+  },
+);
+
+const budgetStreams = () => {
+  const parts: Buffer[] = [];
+  let size = 0;
+  const streams = Array.from({ length: 6 }, (_, index) => {
+    const content = rawFiller(20_000, index + 2);
+    const format = index % 2 === 0 ? "zlib" : "gzip";
+    const stream = format === "zlib" ? deflateSync(content) : gzipSync(content);
+    const candidate = decoded(format, size, stream, content.length);
+    parts.push(stream, Buffer.alloc(32));
+    size += stream.length + 32;
+    return candidate;
+  });
+  return { bytes: Buffer.concat(parts), streams };
+};
+
+it.each([
+  ["max_probe_decoded_bytes", 30_000, "decoded_budget", 1],
+  ["max_probe_decoded_bytes", 50_000, "decoded_budget", 2],
+  ["max_probe_encoded_bytes", 100_000, "encoded_budget", null],
+] as const)(
+  "stops at %s %i and continues from next_offset",
+  async (parameter, value, outcome, stopped) => {
+    const { bytes, streams } = budgetStreams();
+    const first = await inspect(bytes, { [parameter]: value });
+    const next = first.probing.next_offset;
+    const index = streams.findIndex(({ offset }) => offset === next);
+    expect(index).toBeGreaterThan(0);
+    if (stopped !== null) expect(index).toBe(stopped);
+    expect(first.probing).toMatchObject({
+      status: "partial",
+      limit: {
+        control_kind: "parameter",
+        parameter,
+        effective_value: value,
+        default_value:
+          parameter === "max_probe_encoded_bytes" ? 256 * MiB : 1024 * MiB,
+        minimum: 0,
+        applies_at: "next_call",
+      },
+    });
+    expect(first.examined).toMatchObject({
+      status: "complete",
+      length: bytes.length,
+      next_offset: null,
+    });
+    const unfinished = streams
+      .slice(index)
+      .filter(({ format }) => format === "gzip")
+      .map(({ offset }) => ({
+        format: "gzip",
+        offset,
+        length: null,
+        extent: "not-declared",
+        probe: offset === next ? outcome : "not_probed",
+      }));
+    expect(first.candidates).toEqual([
+      ...streams.slice(0, index),
+      ...unfinished,
+    ]);
+    const rest = bytes.length - next!;
+    expect(first.next_probes).toContainEqual(
+      expect.objectContaining({
+        operation: "inspect_raw_inventory",
+        range: { offset: next, length: rest },
+      }),
+    );
+    const second = await inspect(bytes, { offset: next! });
+    expect(second.probing).toEqual(PROBED);
+    expect([...first.candidates.slice(0, index), ...second.candidates]).toEqual(
+      streams,
+    );
+    expect((await inspect(bytes)).candidates).toEqual(streams);
+  },
+);
+
+it.each(["max_probe_encoded_bytes", "max_probe_decoded_bytes"] as const)(
+  "disables probing when %s is zero",
+  async (parameter) => {
+    const zlib = deflateSync("disabled ".repeat(100));
+    const report = await inspect(Buffer.concat([zlib, gzipSync("disabled")]), {
+      [parameter]: 0,
+    });
+    expect(report.probing.status).toBe("disabled");
+    expect(report.candidates).toEqual([
+      {
+        format: "gzip",
+        offset: zlib.length,
+        length: null,
+        extent: "not-declared",
+        probe: "not_probed",
+      },
+    ]);
+    expect(report.limitations).toContainEqual(
+      expect.stringMatching(/zlib.*not searched|not searched.*zlib/i),
+    );
+  },
+);
+
+it("reports no zlib candidate in random bytes", async () => {
+  const bytes = rawFiller(MiB);
+  let headers = 0;
+  for (let offset = 0; offset + 1 < bytes.length; offset++)
+    if (
+      (bytes[offset]! & 0x8f) === 0x08 &&
+      bytes.readUInt16BE(offset) % 31 === 0
+    )
+      headers++;
+  expect(headers).toBeGreaterThan(100);
+  const report = await inspect(bytes);
+  expect(report.candidates).toEqual([]);
+  expect(report.probing).toEqual(PROBED);
+});
+
+it("counts zlib streams toward the candidate cap", async () => {
+  const zlib = deflateSync(Buffer.alloc(0));
+  const gzip = gzipSync(Buffer.alloc(0));
+  const offsets: number[] = [];
+  let size = 0;
+  const parts = Array.from(
+    { length: MAX_RAW_INVENTORY_CANDIDATES + 100 },
+    (_, index) => {
+      const stream = index % 100 === 0 ? gzip : zlib;
+      offsets.push(size);
+      size += stream.length;
+      return stream;
+    },
+  );
+  const bytes = Buffer.concat(parts);
+  const first = await inspect(bytes);
+  const next = offsets[MAX_RAW_INVENTORY_CANDIDATES]!;
+  expect(first.candidates).toHaveLength(MAX_RAW_INVENTORY_CANDIDATES);
+  expect(first.examined).toMatchObject({
+    status: "partial",
+    next_offset: next,
+  });
+  const second = await inspect(bytes, { offset: next });
+  expect(second.examined.next_offset).toBeNull();
+  expect(
+    [...first.candidates, ...second.candidates].map(({ offset }) => offset),
+  ).toEqual(offsets);
+}, 60_000);
+
+it("stops retaining an unterminated gzip name at 1 MiB", async () => {
+  const bytes = Buffer.alloc(1_100_000, 0x61);
+  bytes.set([0x1f, 0x8b, 0x08, 0x08]);
+  const report = await inspect(bytes);
+  expect(report.candidates).toMatchObject([
+    { format: "gzip", offset: 0, length: null, probe: "header_limit" },
+  ]);
+  expect(report.limitations).toContainEqual(
+    expect.stringContaining("1,048,576"),
+  );
+});
+
+it.each([
+  ["zlib", deflateSync],
+  ["gzip", gzipSync],
+] as const)(
+  "keeps the exact length of a %s stream crossing the window end",
+  async (format, compress) => {
+    const content = rawFiller(100_000);
+    const stream = compress(content);
+    const report = await inspect(
+      Buffer.concat([Buffer.alloc(100, 0x41), stream]),
+      { length: 5000 },
+    );
+    expect(report.candidates).toEqual([
+      decoded(format, 100, stream, content.length),
+    ]);
+    expect(report.ranges.at(-1)).toEqual({
+      kind: "candidate",
+      offset: 100,
+      length: 4900,
+    });
+  },
+);
 
 it("reports zero runs across chunk boundaries", () => {
   const bytes = Buffer.alloc(1000, 0x41);
@@ -301,10 +541,16 @@ it.each([
   ]);
 });
 
-it.each(["during candidate reads", "during final close"] as const)(
+it.each([
+  "during candidate reads",
+  "during probing",
+  "during final close",
+] as const)(
   "honors cancellation %s and closes any admitted descriptor",
   async (stage) => {
-    const path = await file(rawPeImage());
+    const path = await file(
+      stage === "during probing" ? deflateSync(rawFiller(4000)) : rawPeImage(),
+    );
     const controller = new AbortController();
     const reason = new Error("cancelled");
     let reads = 0;
@@ -318,7 +564,7 @@ it.each(["during candidate reads", "during final close"] as const)(
           const close = handle.close.bind(handle);
           vi.spyOn(handle, "read").mockImplementation(async (...readArgs) => {
             reads += 1;
-            if (stage === "during candidate reads" && reads === 2)
+            if (stage !== "during final close" && reads === 2)
               controller.abort(reason);
             return read(...readArgs);
           });
@@ -342,8 +588,9 @@ it.each(["during candidate reads", "during final close"] as const)(
     });
     expect(closes).toBe(1);
     expect(result.error.partialObservation === undefined).toBe(
-      stage === "during candidate reads",
+      stage !== "during final close",
     );
+    if (stage === "during probing") expect(reads).toBe(2);
   },
 );
 

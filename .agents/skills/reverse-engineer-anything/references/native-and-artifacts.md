@@ -1120,8 +1120,9 @@ Use `inspect_byte_entropy` to triage high- and low-entropy ranges before extract
 `inspect_file_strings` (`rea inspect-file-strings PATH`) to list printable UTF-8
 and UTF-16 strings of any file with exact byte offsets,
 `inspect_raw_inventory` (`rea inspect-raw-inventory PATH`) to map embedded
-image and compression signatures, zero padding and unexplained ranges (zlib is
-not searched; copy an embedded image to its own file to open it),
+image and compression signatures, exact gzip, zstd and zlib stream extents, zero
+padding and unexplained ranges (continue from `probing.next_offset` when a probe
+budget runs out; copy an embedded image to its own file to open it),
 and `inspect_firmware_architecture_candidates` (`rea inspect-firmware-architecture-candidates PATH`)
 when a firmware blob's CPU family, endianness, or Cortex-M `base_address` is
 unknown: it checks CRC-verified uImage headers, embedded ELF `e_machine`

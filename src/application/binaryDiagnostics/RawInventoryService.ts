@@ -18,16 +18,23 @@ import {
   INITIAL_ZERO_RUN_BYTES,
   MAX_RAW_INVENTORY_CANDIDATES,
   RAW_INVENTORY_FORMATS,
+  rawInventoryProbeLimit,
   rawInventorySchema,
   type RawInventory,
   type RawInventoryCandidate,
   type RawInventoryIdentity,
   type RawInventoryProbe,
+  type RawInventoryProbeBudget,
   type RawInventoryRange,
 } from "../../domain/native/rawInventory.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import type { Result } from "../../domain/result.js";
 import { ArtifactResourceScope } from "../../resources/index.js";
+import { MAX_GZIP_HEADER_BYTES } from "./CompressedStreamProbe.js";
+import {
+  probeRawInventoryStreams,
+  type RawInventoryStreams,
+} from "./RawInventoryStreams.js";
 import {
   WindowedFileInspection,
   ZERO_SIZE_LIMITATION,
@@ -110,12 +117,14 @@ const nextProbes = ({
   ranges,
   nextOffset,
   windowEnd,
+  stopped,
 }: {
   readonly identity: RawInventoryIdentity;
   readonly candidates: readonly RawInventoryCandidate[];
   readonly ranges: readonly RawInventoryRange[];
   readonly nextOffset: number | null;
   readonly windowEnd: number;
+  readonly stopped: RawInventoryStreams["stopped"];
 }): RawInventoryProbe[] => {
   const probes: RawInventoryProbe[] = [];
   if (identity.verdict === "recognised")
@@ -159,8 +168,57 @@ const nextProbes = ({
       requires_copy: false,
       rationale: "Continue the inventory where the candidate cap stopped it.",
     });
+  if (stopped !== null)
+    probes.push({
+      operation: OPERATION,
+      range: { offset: stopped.offset, length: windowEnd - stopped.offset },
+      requires_copy: false,
+      rationale: `Continue stream probing where ${stopped.parameter} ran out; raise it if the stream there needs more.`,
+    });
   return probes;
 };
+
+type ProbeBudgets = Readonly<Record<RawInventoryProbeBudget, number>>;
+
+const probingReport = (
+  budgets: ProbeBudgets,
+  { stopped, disabled }: RawInventoryStreams,
+): RawInventory["probing"] => {
+  if (disabled) return { status: "disabled", next_offset: null, limit: null };
+  return stopped === null
+    ? { status: "complete", next_offset: null, limit: null }
+    : {
+        status: "partial",
+        next_offset: stopped.offset,
+        limit: rawInventoryProbeLimit(
+          stopped.parameter,
+          budgets[stopped.parameter],
+        ),
+      };
+};
+
+const probingLimitations = (
+  budgets: ProbeBudgets,
+  { stopped, candidates, disabled }: RawInventoryStreams,
+): string[] => [
+  ...(disabled
+    ? [
+        "gzip and zstd candidates are unverified and zlib was not searched because a probe budget is 0; raw deflate has no signature.",
+      ]
+    : [
+        "zlib is listed only when its stream decodes to a verified end outside every known extent; truncated and preset-dictionary zlib streams are not reported; raw deflate has no signature and LZ4 is not decoded.",
+      ]),
+  ...(stopped === null
+    ? []
+    : [
+        `Stream probing stopped at offset ${String(stopped.offset)} when ${stopped.parameter} (${String(budgets[stopped.parameter])} bytes) ran out: zlib was not searched from there and later gzip and zstd candidates are not_probed; continue with offset ${String(stopped.offset)}, and raise ${stopped.parameter} if the stream there needs more.`,
+      ]),
+  ...(candidates.some((candidate) => candidate.probe === "header_limit")
+    ? [
+        `A gzip header longer than ${MAX_GZIP_HEADER_BYTES.toLocaleString("en-US")} bytes is not decoded; this release has no override and the probe budgets do not raise it.`,
+      ]
+    : []),
+];
 
 const inventoryLimitations = (
   window: FileWindow,
@@ -170,9 +228,8 @@ const inventoryLimitations = (
   }: { readonly nextOffset: number | null; readonly minimumZeroRun: number },
 ): string[] => [
   "Candidates are signature matches, not identifications.",
-  "zlib is not searched (its two-byte header matches random data), and raw deflate has no signature.",
   "PE images whose header is more than 65,536 bytes after MZ are not searched.",
-  "A candidate's length is given only when its header declares one; a signature with an unknown extent stays inside an unexplained range.",
+  "A candidate's length is given only when its header declares one or its stream was decoded to its end; a signature with an unknown extent stays inside an unexplained range.",
   "Entropy covers each whole unexplained range and does not separate compression from encryption.",
   ...(nextOffset === null
     ? []
@@ -192,9 +249,14 @@ const inventoryLimitations = (
 
 const beginInventory = (
   classify: RootFormatClassifierFactory,
-  path: string,
+  {
+    path,
+    max_probe_encoded_bytes,
+    max_probe_decoded_bytes,
+  }: ProbeBudgets & { readonly path: string },
   window: FileWindow,
 ): WindowedFileScan<RawInventory> => {
+  const budgets = { max_probe_encoded_bytes, max_probe_decoded_bytes };
   const classifier = classify(window.size);
   const scanner = createRawInventoryScanner({
     offset: window.offset,
@@ -203,7 +265,7 @@ const beginInventory = (
   });
   const leading = Buffer.alloc(Math.min(window.size, LEADING_BYTES));
   let scanned: ReturnType<typeof scanner.finish> | undefined;
-  const candidates: RawInventoryCandidate[] = [];
+  let streams: RawInventoryStreams | undefined;
   const ranges: RawInventoryRange[] = [];
   return {
     chunk: (bytes, position, selected) => {
@@ -213,19 +275,19 @@ const beginInventory = (
     },
     readRanges: async (read) => {
       scanned = scanner.finish();
-      for (const candidate of scanned.candidates) {
-        const resolved =
-          candidate.format === "pe"
-            ? await resolvePe(candidate, window.size, read)
-            : candidate;
-        if (resolved !== undefined) candidates.push(resolved);
-      }
+      streams = await probeRawInventoryStreams({
+        scan: scanned,
+        window,
+        budgets,
+        read,
+        resolvePe: (candidate) => resolvePe(candidate, window.size, read),
+      });
       const layout = buildRawInventoryRanges(
         {
           offset: window.offset,
-          length: scanned.examinedEnd - window.offset,
+          length: streams.examinedEnd - window.offset,
         },
-        candidates,
+        streams.candidates,
         scanned.zeroRuns,
         scanned.minimumZeroRun,
       );
@@ -241,7 +303,8 @@ const beginInventory = (
         );
     },
     finish: (sha256) => {
-      const { examinedEnd, nextOffset, minimumZeroRun } = scanned!;
+      const { minimumZeroRun } = scanned!;
+      const { candidates, examinedEnd, nextOffset, stopped } = streams!;
       const identity = classifier.finish();
       const rangeBytes = { candidate: 0, zero: 0, unexplained: 0 };
       for (const range of ranges) rangeBytes[range.kind] += range.length;
@@ -256,6 +319,7 @@ const beginInventory = (
           status: nextOffset === null ? "complete" : "partial",
           next_offset: nextOffset,
         },
+        probing: probingReport(budgets, streams!),
         minimum_zero_run: minimumZeroRun,
         candidate_counts: RAW_INVENTORY_FORMATS.flatMap((format) => {
           const count = candidates.filter(
@@ -264,7 +328,7 @@ const beginInventory = (
           return count === 0 ? [] : [{ format, count }];
         }),
         range_bytes: rangeBytes,
-        candidates,
+        candidates: [...candidates],
         ranges,
         next_probes: nextProbes({
           identity,
@@ -272,8 +336,12 @@ const beginInventory = (
           ranges,
           nextOffset,
           windowEnd: window.offset + window.length,
+          stopped,
         }),
-        limitations: inventoryLimitations(window, scanned!),
+        limitations: [
+          ...probingLimitations(budgets, streams!),
+          ...inventoryLimitations(window, { nextOffset, minimumZeroRun }),
+        ],
       };
     },
   };
@@ -304,8 +372,10 @@ export class RawInventoryService {
           path: input.path,
           offset: input.offset,
           ...(input.length === undefined ? {} : { length: input.length }),
+          max_probe_encoded_bytes: input.max_probe_encoded_bytes,
+          max_probe_decoded_bytes: input.max_probe_decoded_bytes,
         }),
-        begin: (input, window) => beginInventory(classify, input.path, window),
+        begin: (input, window) => beginInventory(classify, input, window),
       },
       files,
       resources,

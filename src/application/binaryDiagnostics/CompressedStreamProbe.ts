@@ -41,6 +41,7 @@ type Failure =
   | "truncated"
   | "needs_dictionary"
   | "window_too_large"
+  | "header_limit"
   | "encoded_budget"
   | "decoded_budget";
 
@@ -50,11 +51,7 @@ type Extent =
       readonly encodedLength: number;
       readonly decodedLength: number;
     }
-  | { readonly outcome: Failure }
-  | {
-      readonly outcome: "header_limit";
-      readonly maximumHeaderBytes: number;
-    };
+  | { readonly outcome: Failure };
 
 export type CompressedStreamProbe = {
   readonly format: CompressedStreamFormat;
@@ -63,7 +60,7 @@ export type CompressedStreamProbe = {
 const FIRST_CHUNK_BYTES = 512;
 const MAX_CHUNK_BYTES = 64 * 1024;
 const ZSTD_WALK_WINDOW_BYTES = 4 * 1024;
-const MAX_GZIP_HEADER_BYTES = 1024 * 1024;
+export const MAX_GZIP_HEADER_BYTES = 1024 * 1024;
 
 const decoderFailure = (cause: unknown): Failure => {
   const code = systemCodeFromError(cause);
@@ -183,10 +180,7 @@ const probeGzip = async (
     );
     if (more.length === 0)
       return header.length === MAX_GZIP_HEADER_BYTES && position < source.size
-        ? {
-            outcome: "header_limit",
-            maximumHeaderBytes: MAX_GZIP_HEADER_BYTES,
-          }
+        ? { outcome: "header_limit" }
         : { outcome: shortAt(source, position) };
     header = Buffer.concat([header, more]);
     if (header.length >= 3 && !hasGzipMagic(header))

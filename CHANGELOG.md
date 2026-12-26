@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Map any local file, including one REA does not recognize, with `inspect_raw_inventory` (`rea inspect-raw-inventory`). It reports embedded PE, ELF, Mach-O, DXBC, SPIR-V, PNG, DDS, Ogg, gzip, zstd and LZ4 candidates with their offsets, zero padding and the entropy of every unexplained range. [#14151](https://github.com/morluto/rea/issues/14151).
+- Map any local file, including one REA does not recognize, with `inspect_raw_inventory` (`rea inspect-raw-inventory`). It reports embedded PE, ELF, Mach-O, DXBC, SPIR-V, PNG, DDS, Ogg, gzip, zstd and LZ4 candidates with their offsets, zero padding and the entropy of every unexplained range. It decodes gzip, zstd and zlib streams within a budget to report exactly where each one ends. [#14151](https://github.com/morluto/rea/issues/14151).
 
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
 

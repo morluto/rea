@@ -57,6 +57,10 @@ it("lists the tool with a strict schema and bounds an over-budget default result
   );
   expect(ajv.validate(inputSchema, { path })).toBe(true);
   expect(ajv.validate(inputSchema, { path, surprise: true })).toBe(false);
+  for (const budget of ["max_probe_encoded_bytes", "max_probe_decoded_bytes"]) {
+    expect(ajv.validate(inputSchema, { path, [budget]: 0 })).toBe(true);
+    expect(ajv.validate(inputSchema, { path, [budget]: -1 })).toBe(false);
+  }
 
   const response = await client.callTool(
     { name: "inspect_raw_inventory", arguments: { path } },
@@ -68,7 +72,10 @@ it("lists the tool with a strict schema and bounds an over-budget default result
       .normalized_result,
   );
   if (view.kind !== "summary") throw new Error("Expected a bounded summary");
-  expect(view.summary).toMatchObject({ candidate_count: UNITS });
+  expect(view.summary).toMatchObject({
+    candidate_count: UNITS,
+    probing: { status: expect.any(String) },
+  });
   expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThan(32 * 1024);
   const retained = session.evidenceById(view.parent_evidence_id);
   const report = rawInventorySchema.parse(retained?.normalized_result);
@@ -106,6 +113,7 @@ it("pages both collections to the complete retained report", async () => {
       );
       if (page.kind !== "raw-inventory") throw new Error("Expected a page");
       expect(page.coverage.total).toBe(report[collection].length);
+      expect(page.raw_inventory.probing).toEqual(report.probing);
       received.push(...page.items);
       offset = page.coverage.next_offset;
     }

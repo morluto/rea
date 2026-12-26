@@ -601,27 +601,49 @@ rea inspect-raw-inventory ./blob.bin --offset 1048576 --length 65536 --json
 Complete Evidence includes `artifact` (original path, byte size and SHA-256),
 `window`, `leading_bytes` (the first 16 bytes of the file), an `identity` verdict
 (`recognised`, `refused` with a reason, or `unrecognised`), `examined`,
-`candidates`, `ranges`, `next_probes` and `limitations`.
+`probing`, `candidates`, `ranges`, `next_probes` and `limitations`.
 
 - `candidates` are signature matches for PE, ELF, thin Mach-O, DXBC, SPIR-V,
   PNG, DDS, Ogg, gzip, zstd and LZ4 at any file offset. They are not
   identifications. `length` is set only when the header declares one that fits
   the file (`extent: "declared"`). A PE length covers its sections and, when
   listed, its certificate table.
+- gzip and zstd candidates are decoded to check them. One that ends cleanly has
+  its exact encoded `length`, `extent: "decoded"` and `decoded_length`; any other
+  has no length and a `probe` reason such as `invalid` or `truncated`. Each covers
+  one gzip member or one zstd frame. Decoded bytes are counted, never returned.
+  zlib streams are searched outside every known extent and listed only when they
+  end cleanly.
 - `ranges` partition the examined range into `candidate`, `zero` (runs of at
   least `minimum_zero_run` zero bytes, default 16) and `unexplained` ranges,
   each unexplained range with the entropy of all its bytes.
 - `next_probes` names the follow-up calls. No native tool opens an image at an
   offset, so copy an embedded PE, ELF or Mach-O range to its own file first.
 
-zlib is not searched, because its two-byte header matches random data, and raw
-deflate has no signature. A PE header more than 65,536 bytes after `MZ` is not
-searched. `offset` and `length` select a byte window as for byte entropy; the
+A zlib header is two bytes and matches random data, so a truncated zlib stream,
+or one that needs a preset dictionary, is not listed. LZ4 is matched by signature
+only, and raw deflate has no signature. A gzip header longer than 1,048,576 bytes
+is not decoded (`probe: "header_limit"`); this release has no override, and the
+probe budgets do not raise it. A PE header more than 65,536 bytes after `MZ` is
+not searched. `offset` and `length` select a byte window as for byte entropy; the
 whole file is still read, and signatures crossing a window edge are not
 reported. One call records at most 4,096 candidates; when it stops,
 `examined.next_offset` gives the `offset` for the next call. When a window holds
 more than 4,096 zero runs, `minimum_zero_run` doubles until they fit and shorter
 runs stay in the surrounding ranges; a smaller window reports them.
+
+`max_probe_encoded_bytes` (default 256 MiB) and `max_probe_decoded_bytes`
+(default 1 GiB) bound the bytes fed to stream decoders and the output they
+produce, shared by the whole call. `0` in either turns probing off. Probing runs
+in offset order. When a budget runs out the call still succeeds with
+`probing.status: "partial"`: `probing.next_offset` is where to continue,
+`probing.limit` names the parameter, and later gzip and zstd candidates have
+`probe: "not_probed"`. Continue with `offset` set to `probing.next_offset`, and
+raise the named parameter if the one stream there needs more:
+
+```sh
+rea inspect-raw-inventory ./blob.bin --offset 252786587 --max-probe-encoded-bytes 1073741824 --json
+```
 
 With `detail` omitted, complete Evidence is returned when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget);
@@ -645,15 +667,23 @@ pages either collection without rereading the file:
 `coverage.next_offset`. On the CLI, add `--evidence_output PATH` to keep the
 complete record and page it with an `evidence-file` source.
 
-Local measurement (Windows 11 x64, Node 24.24.0, file in the OS cache): mapping
-a generated 314,572,800-byte file of pseudo-random data with 30 zero runs took
-2.3 and 2.0 s in two runs, at 192 and 193 MiB peak RSS for the process, and
-produced 6,762 bytes of Evidence. A file of the same size with 4,096 16-byte
-zero runs took 2.1 s at 187 MiB and produced 475,039 bytes. `inspect_byte_entropy`
-with 65,536-byte blocks took 0.6 s and 89 MiB on the first file. Unexplained
-ranges are read a second time for their entropy. Three gzip candidates in the
-random data were coincidental matches. Cold disk reads and token counts were not
-measured.
+Local measurement (Windows 11 x64, Node 24.24.0, files in the OS cache, default
+budgets, 314,572,800-byte generated files, time inside the service, peak RSS of
+the process):
+
+| File                                     |   Time | Peak RSS | Probing                          |
+| ---------------------------------------- | -----: | -------: | -------------------------------- |
+| Pseudo-random data                       |  4.7 s |  222 MiB | complete, no zlib candidate      |
+| The same, probing off                    |  2.2 s |  193 MiB | disabled                         |
+| 300 zlib streams of 1 MiB                |  2.6 s |  186 MiB | encoded budget, 241 verified     |
+| Broken streams that each expand to 20 MB |  4.3 s |  195 MiB | decoded budget                   |
+| A zlib header at every second byte       | 10.5 s |  415 MiB | encoded budget after about 1 MiB |
+| Long runs of empty DEFLATE blocks        | 13.8 s |  211 MiB | encoded budget                   |
+
+A budget of 1 GiB on the file with a header at every second byte took 41.5 s at
+428 MiB. Two gzip candidates in the random data were coincidental matches and
+are marked as failed probes. Unexplained ranges are read again for the zlib
+search and for their entropy. Cold disk reads and token counts were not measured.
 
 ## Portable native exports
 

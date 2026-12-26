@@ -1,11 +1,17 @@
 import { z } from "zod";
 
+import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 import { readUint32At } from "../binaryContainer.js";
 import { readNativeHeaderFormat } from "../binaryTarget.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { DDS_MAGIC, hasDdsHeader } from "../gpuAssetFormats.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { OGG_CAPTURE } from "../mediaAssetFormats.js";
+import {
+  parameterBudgetLimitFor,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 
 export const RAW_INVENTORY_FORMATS = [
   "pe",
@@ -17,6 +23,7 @@ export const RAW_INVENTORY_FORMATS = [
   "dds",
   "ogg",
   "gzip",
+  "zlib",
   "zstd",
   "lz4",
 ] as const;
@@ -25,6 +32,26 @@ export type RawInventoryFormat = (typeof RAW_INVENTORY_FORMATS)[number];
 export const MAX_RAW_INVENTORY_CANDIDATES = 4096;
 export const MAX_RAW_INVENTORY_ZERO_RUNS = 4096;
 export const INITIAL_ZERO_RUN_BYTES = 16;
+
+export const RAW_INVENTORY_PROBE_BUDGETS = {
+  max_probe_encoded_bytes: {
+    minimum: 0,
+    maximum: Number.MAX_SAFE_INTEGER,
+    default_value: 256 * 1024 * 1024,
+    unit: "bytes",
+  },
+  max_probe_decoded_bytes: {
+    minimum: 0,
+    maximum: Number.MAX_SAFE_INTEGER,
+    default_value: 1024 * 1024 * 1024,
+    unit: "bytes",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+export type RawInventoryProbeBudget = keyof typeof RAW_INVENTORY_PROBE_BUDGETS;
+
+export const rawInventoryProbeLimit = parameterBudgetLimitFor(
+  RAW_INVENTORY_PROBE_BUDGETS,
+);
 
 const offsetSchema = z
   .number()
@@ -38,6 +65,16 @@ export const inspectRawInventoryInputSchema = z.strictObject({
   ),
   offset: offsetSchema.default(0),
   length: offsetSchema.optional(),
+  max_probe_encoded_bytes: parameterBudgetSchema(
+    RAW_INVENTORY_PROBE_BUDGETS.max_probe_encoded_bytes,
+  ).describe(
+    "Bytes fed to stream decoders, shared by all probes of this call (default 256 MiB); 0 disables stream probing; running out does not fail the call",
+  ),
+  max_probe_decoded_bytes: parameterBudgetSchema(
+    RAW_INVENTORY_PROBE_BUDGETS.max_probe_decoded_bytes,
+  ).describe(
+    "Decoded output bytes counted, shared by all probes of this call (default 1 GiB); 0 disables stream probing; running out does not fail the call",
+  ),
 });
 
 const formatSchema = z.enum(RAW_INVENTORY_FORMATS);
@@ -57,7 +94,20 @@ const candidateSchema = z.strictObject({
   format: formatSchema,
   offset: offsetSchema,
   length: offsetSchema.nullable(),
-  extent: z.enum(["declared", "not-declared", "exceeds-file"]),
+  extent: z.enum(["declared", "not-declared", "exceeds-file", "decoded"]),
+  decoded_length: offsetSchema.exactOptional(),
+  probe: z
+    .enum([
+      "not_probed",
+      "invalid",
+      "truncated",
+      "needs_dictionary",
+      "window_too_large",
+      "header_limit",
+      "encoded_budget",
+      "decoded_budget",
+    ])
+    .exactOptional(),
 });
 export type RawInventoryCandidate = z.infer<typeof candidateSchema>;
 
@@ -100,6 +150,11 @@ export const rawInventorySchema = z.strictObject({
     ...spanShape,
     status: knownCoverageStatusSchema,
     next_offset: offsetSchema.nullable(),
+  }),
+  probing: z.strictObject({
+    status: z.union([knownCoverageStatusSchema, z.literal("disabled")]),
+    next_offset: offsetSchema.nullable(),
+    limit: analysisParameterLimitSchema.nullable(),
   }),
   minimum_zero_run: offsetSchema,
   candidate_counts: z.array(
@@ -254,6 +309,11 @@ const matchesAt = (
     if (bytes[index + next] !== magic[next]) return false;
   return true;
 };
+
+export const isZlibHeader = (first: number, second: number): boolean =>
+  (first & 0x8f) === 8 &&
+  (second & 0x20) === 0 &&
+  ((first << 8) | second) % 31 === 0;
 
 export interface RawInventorySpan {
   readonly offset: number;
@@ -439,7 +499,7 @@ export const createRawInventoryScanner = ({
       const examinedEnd = Math.min(stop, end);
       return {
         candidates,
-        zeroRuns: clipRuns(runs, examinedEnd, minimum),
+        zeroRuns: runs,
         minimumZeroRun: minimum,
         examinedEnd,
         nextOffset: stop < end ? stop : null,
@@ -476,7 +536,7 @@ export const buildRawInventoryRanges = (
     length: span.end - span.start,
   }));
   let next = 0;
-  for (const run of zeroRuns) {
+  for (const run of clipRuns(zeroRuns, end, minimumZeroRun)) {
     let start = run.offset;
     const runEnd = run.offset + run.length;
     while (next < covered.length && covered[next]!.end <= start) next++;

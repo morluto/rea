@@ -453,6 +453,14 @@ export const registerBinaryDiagnosticsCommands = (
         length: {
           description: "Window length in bytes; omit to extend through EOF",
         },
+        max_probe_encoded_bytes: {
+          description:
+            "Most bytes fed to stream decoders; 0 disables stream probing",
+        },
+        max_probe_decoded_bytes: {
+          description:
+            "Most decoded bytes counted while probing streams; 0 disables",
+        },
       },
     },
     deliverWithService(
