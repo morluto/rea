@@ -1,7 +1,10 @@
 import { z } from "zod";
 
 import { analysisErrorRecoverySchema } from "./analysisErrorRecovery.js";
-import { signedAfterPackingExplanationSchema } from "./artifactIntegrity.js";
+import {
+  NAMED_DIGEST_ALGORITHMS,
+  signedAfterPackingExplanationSchema,
+} from "./artifactIntegrity.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 
@@ -104,6 +107,18 @@ const projectedErrors = z.discriminatedUnion("code", [
             calculated_crc32: z
               .string()
               .regex(/^[a-f0-9]{8}$/u)
+              .nullable(),
+            unpacked: z.boolean(),
+          })
+          .catchall(jsonValueSchema),
+        z
+          .object({
+            logical_path: z.string(),
+            algorithm: z.enum(NAMED_DIGEST_ALGORITHMS),
+            declared_digest: z.string().regex(/^(?:[a-f0-9]{2})+$/u),
+            calculated_digest: z
+              .string()
+              .regex(/^(?:[a-f0-9]{2})+$/u)
               .nullable(),
             unpacked: z.boolean(),
           })

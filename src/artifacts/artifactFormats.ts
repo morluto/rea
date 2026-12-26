@@ -9,6 +9,8 @@ import { ANDROID_OTA_PAYLOAD_LIMITATIONS } from "../domain/firmware/androidOtaPa
 import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSparseImage.js";
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
 import { MCUBOOT_INVENTORY_SCOPE } from "../domain/firmware/mcuboot.js";
+import { MATTER_OTA_INVENTORY_SCOPE } from "../domain/firmware/matterOta.js";
+import { ZIGBEE_OTA_INVENTORY_SCOPE } from "../domain/firmware/zigbeeOta.js";
 import { UBI_IMAGE_LIMITATIONS } from "../domain/firmware/ubiImage.js";
 import { AUDITD_RETAINED_EVENT_SCOPE } from "../domain/linux/auditdLog.js";
 import {
@@ -44,6 +46,10 @@ import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
+import {
+  MatterOtaArtifactReader,
+  ZigbeeOtaArtifactReader,
+} from "./OtaImageArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
@@ -1003,6 +1009,26 @@ const NON_ZIP_FORMATS = {
     readerLimitation: MCUBOOT_INVENTORY_SCOPE,
     createReader: (path, options) =>
       new McubootArtifactReader(path, sourceOf(options), options.integrity),
+  }),
+  "zigbee-ota": container("zigbee-ota", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation: ZIGBEE_OTA_INVENTORY_SCOPE,
+    createReader: (path, options) =>
+      new ZigbeeOtaArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.zigbee_ota,
+      ),
+  }),
+  "matter-ota": container("matter-ota", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation: MATTER_OTA_INVENTORY_SCOPE,
+    createReader: (path, options) =>
+      new MatterOtaArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.matter_ota,
+      ),
   }),
   "qualcomm-mbn": container("qualcomm-mbn", {
     ...EXTRACTABLE_ROLE_CONTAINER,

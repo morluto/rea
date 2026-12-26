@@ -169,3 +169,25 @@ it("resolves .NET assembly resource counts from the shared setting and keeps his
     resolveArtifactReaderLimits();
   expect(artifactReaderLimitsSchema.parse(recorded)).toEqual(recorded);
 });
+
+it("resolves Zigbee OTA sub-element counts from the shared setting", () => {
+  expect(resolveArtifactReaderLimits(undefined, 12).zigbee_ota).toEqual({
+    sub_element_count: 12,
+  });
+  const selected = { zigbee_ota: { sub_element_count: 3 } };
+  expect(resolveArtifactReaderLimits(selected, 12).zigbee_ota).toEqual({
+    sub_element_count: 3,
+  });
+  expect(
+    artifactMemberCountSelected(
+      selected,
+      "artifact_limits.zigbee_ota.sub_element_count",
+    ),
+  ).toBe(true);
+  expect(
+    artifactMemberCountSelected(
+      undefined,
+      "artifact_limits.zigbee_ota.sub_element_count",
+    ),
+  ).toBe(false);
+});

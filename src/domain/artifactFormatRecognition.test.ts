@@ -54,6 +54,10 @@ import {
   MCUBOOT_V1_REFUSAL,
 } from "./firmware/mcuboot.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
+import {
+  buildMatterOtaImage,
+  buildZigbeeOtaFile,
+} from "./firmware/otaImage.fixture.js";
 import { buildRomfsImage } from "./firmware/romfs.fixture.js";
 import { parseRomfsImage } from "./firmware/romfs.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
@@ -903,6 +907,34 @@ it.each([
     },
     fallback: recognizedFormat("nso"),
   },
+  {
+    label: "a Zigbee OTA identifier without a header",
+    prepare: (bytes: Buffer) => {
+      buildZigbeeOtaFile().copy(bytes, 0, 0, 4);
+    },
+    fallback: recognizedFormat("zigbee-ota"),
+  },
+  {
+    label: "a Zigbee OTA file extending beyond the file",
+    prepare: (bytes: Buffer) => {
+      buildZigbeeOtaFile({ totalImageSize: bytes.length + 1 }).copy(bytes);
+    },
+    fallback: recognizedFormat("zigbee-ota"),
+  },
+  {
+    label: "a Matter OTA identifier without a prefix",
+    prepare: (bytes: Buffer) => {
+      buildMatterOtaImage().copy(bytes, 0, 0, 4);
+    },
+    fallback: recognizedFormat("matter-ota"),
+  },
+  {
+    label: "a Matter OTA image extending beyond the file",
+    prepare: (bytes: Buffer) => {
+      buildMatterOtaImage({ totalSize: bytes.length + 1 }).copy(bytes);
+    },
+    fallback: recognizedFormat("matter-ota"),
+  },
 ])(
   "keeps $label until a pending ISO descriptor is resolved",
   ({ prepare, fallback }) => {
@@ -1218,6 +1250,8 @@ it.each([
   ["godot-pck", () => buildGodotPck(2, [])],
   ["unityfs", () => buildUnityFs([{ path: "data", data: "sample" }])],
   ["nso", buildNso],
+  ["zigbee-ota", buildZigbeeOtaFile],
+  ["matter-ota", buildMatterOtaImage],
 ] as const)(
   "recognizes a complete %s without reading an unrelated ISO descriptor",
   (format, build) => {
@@ -1321,6 +1355,15 @@ it("recognizes a .NET trace by its versioned header, not by its name in text", (
 it("recognizes an MCUboot 0x96f3b83d image prefix", () => {
   expect(recognize(buildMcubootImage())).toMatchObject(
     recognizedFormat("mcuboot"),
+  );
+});
+
+it("recognizes Zigbee and Matter OTA files by their file identifiers", () => {
+  expect(recognize(buildZigbeeOtaFile())).toMatchObject(
+    recognizedFormat("zigbee-ota"),
+  );
+  expect(recognize(buildMatterOtaImage())).toMatchObject(
+    recognizedFormat("matter-ota"),
   );
 });
 

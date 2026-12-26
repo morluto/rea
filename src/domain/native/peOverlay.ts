@@ -69,6 +69,8 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "jimage",
   "uimage",
   "mcuboot",
+  "zigbee-ota",
+  "matter-ota",
   "nso",
   "nro",
   "android-boot-image",

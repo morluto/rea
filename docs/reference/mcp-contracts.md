@@ -2629,9 +2629,11 @@ bytes and returns the `integrity_contradictions` records for the extracted
 files. An active ASAR unpacked entry whose companion file is absent cannot be
 materialized; extraction fails as `unavailable` with that logical path.
 
-A container can also declare a checksum over its own bytes; today that is the
-DFU suffix CRC of a DfuSe file. A mismatch is a contradiction of the root
-occurrence (logical path `.`), recorded as a `dfu-crc32` pair. Under
+A container can also declare a checksum over its own bytes: the DFU suffix CRC
+of a DfuSe file (`dfu-crc32`), the data CRC of a uImage (`crc32`), or the image
+digest of a Matter OTA file (its hash name, such as `sha-256`, with
+`declared_digest` and `observed_digest`). A mismatch is a contradiction of the
+root occurrence (logical path `.`). Under
 `record-and-continue` the root becomes `mismatched` while its elements stay
 listed and extractable as observed-untrusted bytes, and `extract_artifact`
 returns the root record with the extracted files' records.

@@ -43,6 +43,10 @@ import {
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
+import {
+  buildMatterOtaImage,
+  buildZigbeeOtaFile,
+} from "../../../../src/domain/firmware/otaImage.fixture.js";
 import { buildRomfsImage } from "../../../../src/domain/firmware/romfs.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
@@ -675,3 +679,56 @@ it("routes an MCUboot payload to open_binary only when its bytes are readable", 
       await inspectBytes(file, buildMcubootImage({ flags })),
     ).toMatchObject({ format: "mcuboot", probes: [] });
 });
+
+it.each([
+  {
+    name: "light.zigbee",
+    bytes: () => buildZigbeeOtaFile({ manufacturerCode: 0x1002 }),
+    format: "zigbee-ota",
+    root: {
+      kind: "zigbee-ota",
+      manufacturer_code: 0x1002,
+      sub_element_count: 1,
+    },
+    member: "0-upgrade-image.bin",
+    entry: {
+      kind: "zigbee-ota-entry",
+      index: 0,
+      tag: 0,
+      tag_name: "upgrade-image",
+    },
+  },
+  {
+    name: "light.ota",
+    bytes: () => buildMatterOtaImage({ vendorId: 0xfff1 }),
+    format: "matter-ota",
+    root: { kind: "matter-ota", vendor_id: 0xfff1, digest_status: "valid" },
+    member: "payload.bin",
+    entry: { kind: "matter-ota-entry", role: "payload" },
+  },
+])(
+  "inventories a $format update file without decoding its payload",
+  async ({ name, bytes, format, root, member, entry }) => {
+    const directory = await createTestTempDirectory("rea-ota-");
+    const path = await writeBytes(name, bytes)(directory);
+    const evidence = parseEvidence(
+      await runProviderAnalysis(path, "inspect_artifact", {}).then(
+        projectCliAnalysisResult,
+      ),
+    );
+    const inspection = artifactInspectionResultSchema.parse(
+      evidence.normalized_result,
+    );
+    expect(inspection.subject.root_format).toBe(format);
+    expect(inspection.next_probes).toEqual([]);
+    const inventory = inspection.substeps[0]?.evidence.normalized_result;
+    expect(
+      inventory?.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject(root);
+    expect(
+      inventory?.occurrences.find((row) => row.logical_path === member)
+        ?.format_metadata,
+    ).toEqual(entry);
+  },
+);

@@ -1096,6 +1096,7 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
 [media asset headers](../media-asset-headers.md),
 [Android DTBO partition images](../android-dtbo.md),
+[Zigbee and Matter OTA images](../guides/firmware/zigbee-matter-ota.md),
 [UBI images](../guides/firmware/ubi-images.md) and
 [Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md) for format semantics.
 
@@ -1125,6 +1126,11 @@ inventory reports the effective value and counts larger complete lines as
 capacity skips. Their contents are unexamined and their event, stage, and verb
 facts are unknown. To inspect them, raise the allowance on the next call or
 select a log with smaller records.
+
+`artifact_limits.zigbee_ota.sub_element_count` bounds the Zigbee OTA
+sub-elements walked and listed (default 100,000), because the format declares
+no count. `artifact_limits.matter_ota.header_bytes` bounds the Matter OTA TLV
+header size read before parsing (default 1 MiB).
 
 [`artifact_limits.swf`](../guides/artifacts/swf-artifacts.md#limits) bounds
 the source and normalized movie sizes, top-level tag count, binary-data
@@ -1191,6 +1197,7 @@ bytes also count toward `artifact_limits.expanded_bytes`. See
 `artifact.member_count` (launch seed `REA_ARTIFACT_MEMBER_COUNT`, default
 100,000, range 1 to 2,147,483,647) is the session default for the per-call
 member counts `bun.module_count`, `dotnet_bundle.entry_count`,
+`zigbee_ota.sub_element_count`,
 `node_sea.asset_count`, `deno.vfs_entries`, `zip.member_count`, `ar.header_count`, and
 `dotnet_resources.resource_count` and `dotnet_assembly.resource_count`. An explicit `artifact_limits`
 field wins for that call; otherwise the runtime override, then the launch

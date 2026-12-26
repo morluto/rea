@@ -291,6 +291,8 @@ export interface ArtifactReader {
     | "windows-prefetch"
     | "swf"
     | "mcuboot"
+    | "zigbee-ota"
+    | "matter-ota"
     | "qualcomm-mbn"
     | "apple-img4"
     | "apple-pef"

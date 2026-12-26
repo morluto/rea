@@ -3,6 +3,7 @@ import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import {
   artifactContainerIntegrityDetails,
   artifactIntegrityPair,
+  containerIntegrityMatches,
   artifactIntegrityDetails,
   type ArtifactContainerIntegrityPair,
   type ArtifactIntegrityPair,
@@ -217,8 +218,7 @@ const containerContradiction = (
   integrity: ArtifactIntegrityPolicyName,
 ): ArtifactContainerIntegrityPair | undefined => {
   const pair = reader.containerIntegrity?.();
-  if (pair === undefined || pair.declared_crc32 === pair.observed_crc32)
-    return undefined;
+  if (pair === undefined || containerIntegrityMatches(pair)) return undefined;
   if (integrity === "fail")
     throw new ArtifactReaderFailure(
       "integrity",

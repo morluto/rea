@@ -29,6 +29,11 @@ it.each([
     declaredSha1: "a".repeat(40),
     calculatedSha1: "b".repeat(40),
   },
+  {
+    algorithm: "sha-256-128" as const,
+    declaredDigest: "a".repeat(32),
+    calculatedDigest: "b".repeat(32),
+  },
 ])("retains partial observations on integrity errors", (digests) => {
   const error = new ArtifactOperationError(
     "trace_web_module_imports",

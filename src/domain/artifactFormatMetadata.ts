@@ -81,6 +81,10 @@ import {
   image4MetadataSchema,
   mcubootEntryMetadataSchema,
   mcubootMetadataSchema,
+  zigbeeOtaEntryMetadataSchema,
+  zigbeeOtaMetadataSchema,
+  matterOtaEntryMetadataSchema,
+  matterOtaMetadataSchema,
   qualcommMbnMetadataSchema,
   uf2MetadataSchema,
   uf2RegionMetadataSchema,
@@ -249,6 +253,10 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
   mcubootEntryMetadataSchema,
+  zigbeeOtaMetadataSchema,
+  zigbeeOtaEntryMetadataSchema,
+  matterOtaMetadataSchema,
+  matterOtaEntryMetadataSchema,
   qualcommMbnMetadataSchema,
   esp8266ImageMetadataSchema,
   androidBootImageMetadataSchema,
@@ -700,6 +708,14 @@ const declarationsByKind: {
     "Its header and TLV facts come from the image's own bytes, which content comparison covers.",
   "mcuboot-entry":
     "role restates the entry's path; stored bytes are compared by content when unencrypted.",
+  "zigbee-ota":
+    "Its header and sub-element facts come from the file's own bytes, which content comparison covers.",
+  "zigbee-ota-entry":
+    "Its index and tag are in its path; content comparison covers its bytes.",
+  "matter-ota":
+    "Its prefix, header and digest facts come from the image's own bytes, which content comparison covers.",
+  "matter-ota-entry":
+    "role restates the entry's path; content comparison covers its bytes.",
   "qualcomm-mbn":
     "Its header and hash-segment facts come from the image's own bytes, which content comparison covers. Signatures are located, not verified.",
   "apple-img4":

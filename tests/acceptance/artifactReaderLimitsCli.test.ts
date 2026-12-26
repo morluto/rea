@@ -13,6 +13,7 @@ import {
   buildDenoSection,
   denoElf,
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
+import { buildZigbeeOtaFile } from "../../src/domain/firmware/otaImage.fixture.js";
 import { dotnetBundleFixture } from "../../src/artifacts/dotnet/DotnetBundle.fixture.js";
 import { tarFixture } from "../fixtures/tar.js";
 import { twoVolumeUbiImage } from "../../src/domain/firmware/ubiImage.fixture.js";
@@ -696,6 +697,45 @@ test("names artifact.member_count and both routes when the launch seed refuses a
   });
 });
 
+test("applies the artifact.member_count launch seed to Zigbee OTA sub-elements", async ({
+  cli,
+  workspace,
+}) => {
+  const path = workspace.path("seeded.ota");
+  await writeFile(
+    path,
+    buildZigbeeOtaFile({
+      subElements: [
+        { tag: 0, value: Buffer.from("first") },
+        { tag: 0, value: Buffer.from("second") },
+      ],
+    }),
+  );
+  const command = ["inspect-artifact", path, "--json"];
+  const environment = { REA_ARTIFACT_MEMBER_COUNT: "1" };
+  const refused = await cli.run({ arguments: command, environment });
+  expect(refused.exitCode).toBe(1);
+  expect(refused.json).toMatchObject({
+    details: {
+      limit: {
+        setting: "artifact.member_count",
+        parameter: "artifact_limits.zigbee_ota.sub_element_count",
+        effective_value: 1,
+        source: "setting",
+      },
+    },
+  });
+  const selected = await cli.run({
+    arguments: [
+      ...command,
+      "--artifact-limits",
+      '{"zigbee_ota":{"sub_element_count":2}}',
+    ],
+    environment,
+  });
+  expect(selected.exitCode, selected.stderr).toBe(0);
+});
+
 test("admits explicit member counts without reading an invalid artifact.member_count seed", async ({
   cli,
   workspace,
@@ -721,6 +761,7 @@ test("admits explicit member counts without reading an invalid artifact.member_c
         ar: { header_count: 2 },
         dotnet_resources: { resource_count: 2 },
         dotnet_assembly: { resource_count: 2 },
+        zigbee_ota: { sub_element_count: 2 },
       }),
     ],
     environment,
