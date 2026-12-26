@@ -1,3 +1,4 @@
+import { parseMcpToolError as refusal } from "../../tests/fixtures/mcpToolError.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { isJSONRPCResultResponse } from "@modelcontextprotocol/server";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -59,72 +60,44 @@ const fixture = async (
   return { client, validations: () => validations, calls: () => calls };
 };
 
-const refusal = (result: Awaited<ReturnType<Client["callTool"]>>): unknown => {
-  expect(result.isError).toBe(true);
-  const text = result.content.find((part) => part.type === "text")?.text;
-  return JSON.parse(text ?? "null");
+const diagnostic = async (message: string, bytes?: number) => {
+  const f = await fixture(
+    undefined,
+    z.string().refine(() => false, { message }),
+    bytes,
+  );
+  const result = await f.client.callTool({
+    name: "capacity_probe",
+    arguments: { values: ["example"] },
+  });
+  expect(f.calls()).toBe(0);
+  const { error } = refusal(result);
+  expect(error.code).toBe("resource_constraint");
+  const limits = z
+    .object({
+      diagnostic_preview: z.string(),
+      diagnostic_truncated: z.literal(true),
+      result_budget_bytes: z.number(),
+    })
+    .parse(error.details?.["reported_limits"]);
+  return { limits, used: Buffer.byteLength(JSON.stringify(result)) };
 };
 
 it.each([244, 245])(
   "keeps whole characters at the diagnostic preview boundary after %i letters",
   async (letters) => {
     const prefix = "a".repeat(letters);
-    const message = prefix + "🌐" + "b".repeat(20_000);
-    const f = await fixture(
-      undefined,
-      z.string().refine(() => false, { message }),
+    const { limits } = await diagnostic(prefix + "🌐" + "b".repeat(20_000));
+    expect(limits.diagnostic_preview).toBe(
+      "values.0: " + prefix + (letters === 244 ? "🌐" : ""),
     );
-    const result = await f.client.callTool({
-      name: "capacity_probe",
-      arguments: { values: ["example"] },
-    });
-    expect(refusal(result)).toMatchObject({
-      error: {
-        code: "resource_constraint",
-        details: {
-          reported_limits: {
-            diagnostic_preview:
-              "values.0: " + prefix + (letters === 244 ? "🌐" : ""),
-            diagnostic_truncated: true,
-          },
-        },
-      },
-    });
-    expect(f.calls()).toBe(0);
   },
 );
 
 it("fits the longest whole-character diagnostic prefix in a smaller reply", async () => {
-  const message = "🌐".repeat(4_096);
-  const f = await fixture(
-    undefined,
-    z.string().refine(() => false, { message }),
-    4096,
-  );
-  const result = await f.client.callTool({
-    name: "capacity_probe",
-    arguments: { values: ["example"] },
-  });
-  const {
-    error: {
-      details: { reported_limits: limits },
-    },
-  } = z
-    .object({
-      error: z.object({
-        details: z.object({
-          reported_limits: z.object({
-            diagnostic_preview: z.string(),
-            diagnostic_truncated: z.literal(true),
-            result_budget_bytes: z.number(),
-          }),
-        }),
-      }),
-    })
-    .parse(refusal(result));
+  const { limits, used } = await diagnostic("🌐".repeat(4_096), 4096);
   expect(limits.diagnostic_preview).toMatch(/^values\.0: 🌐+$/u);
   expect(limits.diagnostic_preview.length).toBeLessThan(256);
-  const used = Buffer.byteLength(JSON.stringify(result));
   expect(used).toBeLessThanOrEqual(limits.result_budget_bytes);
   expect(used + Buffer.byteLength("🌐")).toBeGreaterThan(
     limits.result_budget_bytes,
