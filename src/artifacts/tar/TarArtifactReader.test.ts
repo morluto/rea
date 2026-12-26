@@ -1020,6 +1020,40 @@ describe("gzip expansion", () => {
     }
   });
 
+  it("preserves the decoded position across buffered reads, skips and EOF", async () => {
+    const plain = Buffer.alloc(50_000, "0123456789abcdefg");
+    const path = await write("stream.gz", gzipSync(plain));
+    const handle = await open(path, "r");
+    const { size } = await handle.stat();
+    let charged = 0;
+    const stream = new GzipTarStream(handle, size, (bytes) => {
+      charged += bytes;
+    });
+    try {
+      expect(await stream.read(511)).toEqual(plain.subarray(0, 511));
+      const signal = AbortSignal.abort(new Error("caller cancelled"));
+      await expect(stream.read(7, signal)).rejects.toMatchObject({
+        reason: "cancelled",
+      });
+      await expect(stream.skip(7, signal)).rejects.toMatchObject({
+        reason: "cancelled",
+      });
+      expect(stream.position).toBe(511);
+      expect(await stream.skip(16_000)).toBe(16_000);
+      expect(stream.position).toBe(16_511);
+      expect(await stream.read(20_000)).toEqual(plain.subarray(16_511, 36_511));
+      expect(await stream.skip(1_200)).toBe(1_200);
+      expect(await stream.read(7)).toEqual(plain.subarray(37_711, 37_718));
+      expect(await stream.skip(plain.length)).toBe(plain.length - 37_718);
+      expect(stream.position).toBe(plain.length);
+      expect(await stream.read(1)).toHaveLength(0);
+      expect(charged).toBe(plain.length);
+    } finally {
+      stream.close();
+      await handle.close();
+    }
+  });
+
   it("serves members opened out of archive order from a fresh decompression", async () => {
     const path = await write(
       "archive.tar.gz",
@@ -1637,6 +1671,42 @@ describe("tar header edge cases", () => {
       end_offset: 2048,
     });
     expect(result.coverage[0]?.status).toBe("unknown");
+  });
+
+  it("honors a local deletion of an invalid global pax number for one member", async () => {
+    const available = tarMembers([
+      { name: "ordinary.txt" },
+      {
+        name: "GlobalHead",
+        type: "g",
+        data: paxRecords({ uid: "bad", gid: "bad", mtime: "-12.75" }),
+      },
+      {
+        name: "masked.txt",
+        data: "payload",
+        pax: { uid: "", gid: "1234" },
+      },
+    ]);
+    const result = await read(
+      Buffer.concat([available, tarMembers([{ name: "invalid.txt" }]), end]),
+    );
+    expect(result.entries.map(({ path }) => path)).toEqual([
+      "ordinary.txt",
+      "masked.txt",
+    ]);
+    expect(result.entries[1]?.formatMetadata).toMatchObject({
+      uid: 1000,
+      gid: 1234,
+      mtime: -12,
+    });
+    expect(result.contents.get("masked.txt")).toBe("payload");
+    expect(result.metadata).toMatchObject({
+      end_state: "malformed",
+      end_offset: available.length,
+    });
+    expect(result.coverage[0]?.limitations).toContainEqual(
+      expect.stringContaining("Tar pax record uid is not a valid number"),
+    );
   });
 
   it("recognizes a gzip tar whose header carries a comment longer than the probe bound", async () => {

@@ -1,6 +1,8 @@
 import type { McpStartupBudgets } from "../../src/config/mcpStartupBudgets.js";
+import type { VerifierCommands } from "./verifier-command-owner.mjs";
 
 interface McpProcessOptions {
+  readonly commands?: Pick<VerifierCommands, "adopt">;
   readonly command: string;
   readonly args: readonly string[];
   readonly environment: Readonly<Record<string, string | undefined>>;

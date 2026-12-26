@@ -920,10 +920,12 @@ build outputs or dependencies are copied into Android.
 `scripts/verify/termux/emulator.sh` sends a `RUN_COMMAND` intent to Termux's app
 service. Root access is limited to staging files, sending the intent, and reading
 diagnostics; installation, compilation, Node, and Chromium run as Termux's app
-UID. The in-app script installs Termux's Android-linked Node distribution,
-checks its version against `.nvmrc`, pins npm from `packageManager`, runs
-`npm ci`, and builds with `build:termux`. Termux repository packages, including
-Chromium, are resolved at run time; their installed versions are logged.
+UID. On the disposable emulator, the in-app script accepts package maintainers'
+configuration files during upgrades, then reopens the Termux login shell.
+It checks Termux's Android build of Node.js against REA's `engines.node`
+range. Desktop development still uses `.nvmrc`. The script verifies the
+pinned npm package, logs the installed versions of Node.js, npm and Chromium,
+runs `npm ci`, and builds with `build:termux`.
 
 The verifier leaves Playwright's cache environment overrides unset, requires
 a healthy public MCP doctor result, and captures URL plus DOM from a loopback
