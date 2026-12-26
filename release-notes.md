@@ -5617,6 +5617,7 @@
 * **ghidra:** share the target snapshot staging fixture ([#24771](https://github.com/morluto/rea/issues/24771)) ([1ecc06b](https://github.com/morluto/rea/commit/1ecc06b16c05777a3557a4ef9462cba0438ab928))
 * **ghidra:** strengthen raw-binary, firmware, and instruction flow verification ([#5263](https://github.com/morluto/rea/issues/5263)) ([39f126d](https://github.com/morluto/rea/commit/39f126dfbda918c1646f37e7e8cc7dbb355e7d3a))
 * **go:** check image and metadata decoding below the CLI ([#25292](https://github.com/morluto/rea/issues/25292)) ([27472df](https://github.com/morluto/rea/commit/27472dfc2dd1b8a93f89a90a98191683de3838b2))
+* **godot:** check pack layouts and carriers on the reader ([#25378](https://github.com/morluto/rea/issues/25378)) ([c43cb6c](https://github.com/morluto/rea/commit/c43cb6cc820528f42eec843327456e0596c5b976))
 * **go:** isolate build info range failures and verify header evidence ([#25170](https://github.com/morluto/rea/issues/25170)) ([76605b1](https://github.com/morluto/rea/commit/76605b15f0ca9317d5747170b3b7fbd6e335de04))
 * **go:** reuse CLI and MCP diagnostic fixtures ([#20660](https://github.com/morluto/rea/issues/20660)) ([11805cf](https://github.com/morluto/rea/commit/11805cf6ee77f1518f13c9b393ca0a1da7be7909))
 * **gpu:** drop CLI cases the decoder suites cover ([#25222](https://github.com/morluto/rea/issues/25222)) ([85c6cd1](https://github.com/morluto/rea/commit/85c6cd1569279b4d7db2072ecae8caea2cead28a))
