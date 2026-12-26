@@ -142,17 +142,13 @@ export const hasUf2Block = (prefix: Uint8Array): boolean =>
 export const recognizeUf2 = (
   prefix: Uint8Array,
   fileSize: number,
-):
-  | { readonly state: "recognized" }
-  | { readonly state: "refused"; readonly reason: string }
-  | undefined => {
-  if (hasUf2Block(prefix)) return { state: "recognized" };
-  if (fileSize >= UF2_BLOCK_BYTES || !hasUf2StartMagic(prefix))
-    return undefined;
-  return {
-    state: "refused",
-    reason: `UF2 block requires ${String(UF2_BLOCK_BYTES)} bytes; the file ends at offset ${String(fileSize)}`,
-  };
+): { readonly state: "recognized" } | undefined => {
+  if (
+    hasUf2Block(prefix) ||
+    (fileSize < UF2_BLOCK_BYTES && hasUf2StartMagic(prefix))
+  )
+    return { state: "recognized" };
+  return undefined;
 };
 
 export const createUf2Decoder = (
@@ -256,6 +252,15 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   }
 
   finish(): Result<Uf2Image, RegionDecodeFailure> {
+    if (this.#blockCount === 0)
+      return err({
+        kind: "truncated",
+        message: `UF2 block requires ${String(UF2_BLOCK_BYTES)} bytes; the file ends at offset ${String(this.#blockLength)}`,
+        extent: {
+          availableBytes: this.#blockLength,
+          requiredBytes: UF2_BLOCK_BYTES,
+        },
+      });
     const merged = mergeArenaRuns(
       this.#runs,
       this.#arena,

@@ -2935,6 +2935,8 @@
 
 - Warn when UF2 numbering cannot establish which captured blocks belong to the same image. [#20525](https://github.com/morluto/rea/pull/20525). Thanks @Entrpi.
 
+- Report a UF2 file cut inside its first block as truncated and show how many bytes the block needs. [#22302](https://github.com/morluto/rea/pull/22302). Thanks @chessing234.
+
 - Speed up ESP image inspection when large ranges contain only erased flash.
 
 - Report the available and required header bytes when an explicitly selected ESP8266 image ends inside its header. [#21046](https://github.com/morluto/rea/pull/21046). Thanks @XiaoBinGan.
