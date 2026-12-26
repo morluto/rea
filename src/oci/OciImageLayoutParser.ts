@@ -11,6 +11,7 @@ import {
   decodeLimit,
   malformedInput,
   ParseFailureError,
+  unsupportedInput,
 } from "../domain/parseFailure.js";
 import {
   isOciConfigMediaType,
@@ -1038,6 +1039,15 @@ const inventoryOciImageLayout = async (
       malformedInput(
         OCI_IMAGE_LAYOUT_FORMAT,
         "oci-layout is missing imageLayoutVersion.",
+      ).failure,
+      layoutObservation,
+    );
+  if (layoutVersion !== "1.0.0")
+    throw new OciImageLayoutRefusal(
+      unsupportedInput(
+        OCI_IMAGE_LAYOUT_FORMAT,
+        `oci-layout imageLayoutVersion ${JSON.stringify(layoutVersion)} is not supported; only 1.0.0 is supported.`,
+        { field: "imageLayoutVersion" },
       ).failure,
       layoutObservation,
     );

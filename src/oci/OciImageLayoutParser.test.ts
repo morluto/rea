@@ -1676,6 +1676,30 @@ it("keeps the completed inventory when reader cleanup fails, then retries cleanu
   expect(close).toHaveBeenCalledTimes(2);
 });
 
+it("refuses an unsupported imageLayoutVersion and keeps the oci-layout snapshot", async () => {
+  const root = await createTestTempDirectory("rea-oci-version-");
+  await writeOciImageLayoutFixture(root, { layoutVersion: "2.0.0" });
+  const provider = new OciImageLayoutProvider();
+  try {
+    const result = await provider.inspect(
+      inspectOciImageLayoutInputSchema.parse({ path: root }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const primary = primaryAnalysisError(result.error);
+    expect(JSON.stringify(primary)).toMatch(
+      /imageLayoutVersion \\"2\.0\.0\\" is not supported/,
+    );
+    expect(primary.partialObservation).toMatchObject({
+      kind: "file-snapshot-hash",
+      path: "oci-layout",
+      bytes: Buffer.byteLength('{"imageLayoutVersion":"2.0.0"}\n'),
+    });
+  } finally {
+    await provider.close();
+  }
+});
+
 it.each([
   ["invalid UTF-8", Buffer.from([0x7b, 0xff, 0x7d]), "is not valid UTF-8"],
   ["invalid JSON", "{not json", "is not valid JSON"],
