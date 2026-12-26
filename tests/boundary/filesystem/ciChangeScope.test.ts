@@ -1819,6 +1819,18 @@ const scopeCases = (expected: Record<string, boolean>, ...paths: string[]) =>
 
 it.each([
   [
+    "scripts/verify-solc-artifacts.mjs",
+    { code: true, evm: true, package: false, browser: false },
+  ],
+  [
+    "scripts/lib/evm-verifier-cancellation.mjs",
+    { code: true, evm: true, package: false, browser: false },
+  ],
+  [
+    "scripts/fixtures/solidity/compiler-artifacts.sol",
+    { code: true, evm: true, package: false, browser: false },
+  ],
+  [
     "src/evm/client.ts",
     {
       code: true,

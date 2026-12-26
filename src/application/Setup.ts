@@ -810,19 +810,7 @@ const summarizeDoctor = (report: DoctorReport): SetupDoctorSummary => ({
   healthy: report.healthy,
   environment_healthy: report.environment_healthy,
   scope: report.scope,
-  availableProviders: [
-    ...(report.hopperPath !== undefined &&
-    report.checks
-      .filter(({ name }) => name.startsWith("hopper"))
-      .every(({ ok }) => ok)
-      ? ["hopper"]
-      : []),
-    ...(report.providerInspections ?? [])
-      .filter(
-        ({ available, checks }) => available && checks.every(({ ok }) => ok),
-      )
-      .map(({ id }) => id),
-  ],
+  availableProviders: report.availableProviders,
   ...(report.hopperPath === undefined ? {} : { hopperPath: report.hopperPath }),
   ...(report.providerInspections === undefined
     ? {}
