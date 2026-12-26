@@ -404,6 +404,18 @@ export const glbLayout = async (
       `GLB chunks end at ${String(at)}, not at the declared length ${String(declaredLength)}`,
       at,
     );
+  if (version === 2) {
+    const misplaced = chunks.find(
+      ({ type }, index) =>
+        (type === "JSON" && index !== 0) || (type === "BIN" && index !== 1),
+    );
+    if (misplaced !== undefined) {
+      regionsExamined = "unknown";
+      limitations.push(
+        `GLB 2 allows one initial JSON chunk and an optional BIN chunk in second position. The ${misplaced.type} chunk with data at offset ${String(misplaced.offset)} is out of place.`,
+      );
+    }
+  }
   if (jsonStatus !== "parsed") regionsExamined = "unknown";
   const counts: Record<string, number> = {};
   for (const [key, value] of Object.entries(json))

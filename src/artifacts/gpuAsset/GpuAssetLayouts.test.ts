@@ -94,6 +94,45 @@ describe("GLB-stored buffer coverage", () => {
     bufferViews: [{ buffer: 0, byteLength: 32 }],
   });
 
+  it.each([
+    ["JSON", 1, "JSON"],
+    ["BIN\0", 2, "BIN"],
+    ["EXT0", 1, "BIN"],
+  ] as const)(
+    "flags %s at index %i without discarding readable chunks",
+    async (tag, position, misplaced) => {
+      const original = glbWithJson(document, Buffer.alloc(32));
+      const at = position === 1 ? original.length - 40 : original.length;
+      const extra = Buffer.from("\x04\0\0\0" + tag + "{}  ", "latin1");
+      const bytes = Buffer.concat([
+        original.subarray(0, at),
+        extra,
+        original.subarray(at),
+      ]);
+      bytes.writeUInt32LE(bytes.length, 8);
+      const layout = await readGlb(bytes);
+      expect(layout.metadata.extent_check).toBe("consistent");
+      expect(layout.regionsExamined).toBe("unknown");
+      expect(layout.regions).toHaveLength(3);
+      expect(layout.limitations).toEqual([
+        expect.stringContaining(`The ${misplaced} chunk with data at offset`),
+      ]);
+      expect(layout.metadata.asset_version).toBe("2.0");
+    },
+  );
+
+  it("allows an extension after the standard chunks", async () => {
+    const bytes = Buffer.concat([
+      glbWithJson(document, Buffer.alloc(32)),
+      Buffer.from("\x04\0\0\0EXT0data", "latin1"),
+    ]);
+    bytes.writeUInt32LE(bytes.length, 8);
+    const layout = await readGlb(bytes);
+    expect(layout.regionsExamined).toBe("complete");
+    expect(layout.regions).toHaveLength(3);
+    expect(layout.limitations).toEqual([]);
+  });
+
   it("reports an absent BIN chunk even when there are no images", async () => {
     const layout = await readGlb(glbWithJson(document, Buffer.alloc(0)));
     expect(layout.regionsExamined).toBe("unknown");
