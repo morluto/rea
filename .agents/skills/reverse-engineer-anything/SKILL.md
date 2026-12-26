@@ -50,8 +50,8 @@ A plugin-only doctor result of `missing` does not call for `rea setup`.
 
 REA setup never installs or upgrades Node.js, npm, Homebrew, Java, Ghidra, IDA,
 JADX, Kuna, Binwalk, or Unblob. Use existing prerequisites; do not install unrelated
-software to repair MCP registration. For an unsupported client, use manual stdio
-registration with an existing installation’s absolute runtime and entry script, or continue through the CLI.
+software to repair MCP registration. For an unsupported client, follow the
+[registration guide](references/connection-and-recovery.md#repair-registration-when-needed).
 
 When a person asks you to update REA, first identify the installation owner.
 For a Claude Code, Codex, or Cursor Marketplace plugin, use the
@@ -223,7 +223,7 @@ explicit path or endpoint and do not need it.
   Facts retain all-recorded-events-before-selection scope. Other qlog layouts
   and PCAP correlation are unsupported.
 - User-owned Electron runtime already open: `list_electron_targets`. Before an electron-main Inspector attempt, check packaged fuses with `inspect_electron_fuses`; disabled `EnableNodeCliInspectArguments` means the app ignores `--inspect`.
-- Shipped application exposure for a local `.app`, install directory, ASAR, or executable: `audit_release_exposure` / `rea audit-release-exposure`. Each check has a stable id, a status, and fixed remediation. Unknown and unassessed checks stay in the report. This does not establish that an application is secure. Credential-marker hits report the rule id and location only. See [release exposure](https://github.com/morluto/rea/blob/main/docs/release-exposure.md).
+- Shipped application exposure for a local `.app`, install directory, ASAR, or executable: `audit_release_exposure` / `rea audit-release-exposure`; read [release exposure](references/native-and-artifacts.md#release-exposure).
 - Packet-field discovery: `inspect_packet_fields` searches installed protocols
   and field names/types before choosing fields for `inspect_packet_capture`.
   Query/page the relevant records; registrations do not establish observed traffic.
@@ -261,7 +261,8 @@ explicit path or endpoint and do not need it.
     [WASM guide](https://github.com/morluto/rea/blob/main/docs/guides/wasm/wasm-artifacts.md).
   - APK signing declarations. `inspect_apk_signature`.
     [APK signature guide](https://github.com/morluto/rea/blob/main/docs/apk-signature.md).
-  - EVM bytecode interface. `inspect_evm_interface`.
+  - EVM bytecode interface. `inspect_evm_interface`; raw, hex, or `solc-json`
+    with an exact source unit, contract and creation or deployed kind.
     [EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md).
   - Solidity metadata comparison. `verify_solidity_metadata`.
     [metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md).
@@ -286,6 +287,8 @@ explicit path or endpoint and do not need it.
     [Maven and Gradle guide](https://github.com/morluto/rea/blob/main/docs/maven-gradle-metadata.md).
   - PE tables and PE or ELF exports. `inspect_pe_certificates`, `inspect_pe_imports`, `inspect_pe_load_config`, `inspect_pe_resources`, `inspect_native_exports`.
     [certificates](https://github.com/morluto/rea/blob/main/docs/pe-certificates.md), [imports](https://github.com/morluto/rea/blob/main/docs/pe-imports.md), [load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md).
+  - MFC classes and the code that saves their files. `inspect_mfc_classes`.
+    [MFC guide](https://github.com/morluto/rea/blob/main/docs/guides/native/mfc-classes.md).
   - Windows shortcuts. `inspect_windows_shortcut`.
     [shortcut guide](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).
   - ELF, PE or Mach-O hardening. `inspect_binary_hardening`. Use
@@ -299,6 +302,8 @@ explicit path or endpoint and do not need it.
     [initializer guide](https://github.com/morluto/rea/blob/main/docs/guides/native/native-initializers.md).
   - Apple crash reports. `inspect_apple_ips`.
     [Apple IPS guide](https://github.com/morluto/rea/blob/main/docs/apple-ips.md).
+  - Apple privacy manifests and required-reason APIs. `inspect_privacy_manifests`.
+    [privacy manifests](https://github.com/morluto/rea/blob/main/docs/guides/apple/privacy-manifests.md).
   - Apple provisioning profiles and signed entitlements. `inspect_provisioning_profile`.
     [provisioning profiles](https://github.com/morluto/rea/blob/main/docs/guides/apple/provisioning-profiles.md).
   - Linux kernel modules and build configuration. `inspect_kernel_module`, `inspect_kernel_build_config`.

@@ -1,10 +1,13 @@
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { artifactPreparationRecoveryCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
+import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
 import { truncate } from "node:fs/promises";
 import { buffer } from "node:stream/consumers";
 import { scheduler } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
@@ -25,20 +28,16 @@ const fixture = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-android-ota-boundary-", "payload.bin", bytes);
 
 it("reports the unsupported version at explicit OTA reader admission", async () => {
-  const reader = new AndroidOtaPayloadArtifactReader(
-    await fixture(v1AndroidOtaPayload()),
+  const reader = closedAfterTest(
+    new AndroidOtaPayloadArtifactReader(await fixture(v1AndroidOtaPayload())),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "unavailable",
-      cause: {
-        kind: "unsupported",
-        message: expect.stringContaining("Android OTA payload major version 1"),
-      },
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(collectEntries(reader)).rejects.toMatchObject({
+    reason: "unavailable",
+    cause: {
+      kind: "unsupported",
+      message: expect.stringContaining("Android OTA payload major version 1"),
+    },
+  });
 });
 
 it("applies the manifest allowance only when the declared bytes fit the file", async () => {
@@ -50,22 +49,18 @@ it("applies the manifest allowance only when the declared bytes fit the file", a
   for (const offset of [0, 1]) {
     const path = await fixture(header);
     await truncate(path, header.length + manifestSize - offset);
-    const reader = new AndroidOtaPayloadArtifactReader(path);
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject(
-        offset === 0
-          ? { reason: "limit", boundary: "capacity" }
-          : {
-              reason: "truncated",
-              parseFailure: {
-                kind: "truncated",
-                format: "android-ota-payload",
-              },
+    const reader = closedAfterTest(new AndroidOtaPayloadArtifactReader(path));
+    await expect(collectEntries(reader)).rejects.toMatchObject(
+      offset === 0
+        ? { reason: "limit", boundary: "capacity" }
+        : {
+            reason: "truncated",
+            parseFailure: {
+              kind: "truncated",
+              format: "android-ota-payload",
             },
-      );
-    } finally {
-      await reader.close();
-    }
+          },
+    );
   }
 });
 
@@ -257,4 +252,47 @@ artifactPreparationRecoveryCases({
   image: () => fullAndroidOtaPayload(),
   createReader: (path, admitted) =>
     new AndroidOtaPayloadArtifactReader(path, admitted),
+});
+
+it("reports early partition stream termination as truncated with partition byte bounds", async () => {
+  const path = await fixture(
+    buildAndroidOtaPayload({
+      partitions: [
+        {
+          name: "boot",
+          operations: [{ type: 0, data: Buffer.alloc(4096, 0x61) }],
+        },
+      ],
+    }),
+  );
+  const reader = new AndroidOtaPayloadArtifactReader(path);
+  const originalFrom = Readable.from.bind(Readable);
+  const spy = vi
+    .spyOn(Readable, "from")
+    .mockImplementationOnce(() => originalFrom([Buffer.alloc(1024, 0x61)]));
+  try {
+    const [entry] = await collectEntries(reader);
+    const stream = await reader.open(entry!);
+    const failure = await buffer(stream).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
+      reason: "truncated",
+      message: expect.stringContaining("decoded byte 1024 of 4096"),
+      parseFailure: {
+        kind: "truncated",
+        format: "android-ota-payload",
+        field: "partition-data",
+        extent: { availableBytes: 1024, requiredBytes: 4096 },
+      },
+    });
+    expect(
+      (failure as { readonly parseFailure: Record<string, unknown> })
+        .parseFailure,
+    ).not.toHaveProperty("offset");
+  } finally {
+    spy.mockRestore();
+    await reader.close();
+  }
 });

@@ -221,9 +221,7 @@ export const loadElfDebugRelocations = async (
     const addend = "addend" in entry ? entry.addend : field.stored;
     const sum = symbol.value + addend;
     const value = BigInt.asUintN(field.width * 8, sum);
-    return bits === 64 && table.encoding === "rela" && value !== sum
-      ? null
-      : value;
+    return table.encoding === "rela" && value !== sum ? null : value;
   };
   return { relocate, unapplied: [...unapplied] };
 };

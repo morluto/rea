@@ -54,7 +54,7 @@ cliTest(
     );
     expect(inventory.limitations).toContainEqual(
       expect.stringContaining(
-        "2 ZIP member name(s) have a leading current-directory prefix (./) omitted",
+        '2 ZIP member name(s) have empty or "." folder segments, such as a leading ./, omitted',
       ),
     );
     expect(

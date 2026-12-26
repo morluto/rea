@@ -1,6 +1,12 @@
 import type { AbcPools, LookupKey } from "./swfAbc.js";
 import type { AbcCursor } from "./swfAbcCursor.js";
-import type { ScriptExpressions } from "./swfScriptExpressions.js";
+import { type ScriptExpressions, ScriptStop } from "./swfScriptExpressions.js";
+
+export const attributeLabel = (
+  source: ScriptExpressions,
+  id: number,
+  name: string,
+) => `AVM2.attribute(${id}, ${source.string(name).text})`;
 
 export const lookupLabel = (
   source: ScriptExpressions,
@@ -12,6 +18,24 @@ export const lookupLabel = (
   if ("privateIndex" in key)
     return `${notation}.privateName(${id}, ${key.privateIndex}, ${source.string(key.name).text})`;
   return `${notation}.qname(${id}, ${source.string(key.namespace).text}, ${source.string(key.name).text})`;
+};
+
+export const namedDescendants = (
+  source: ScriptExpressions,
+  pools: AbcPools,
+  notation: string,
+  id: number,
+) => {
+  let key = pools.lookupKeys?.get(id);
+  if (key === undefined) {
+    const name = pools.names[id];
+    if (!name || name.includes(".") || pools.builtinNames?.has(id))
+      throw new ScriptStop("unsupported", source.offset);
+    key = name;
+  }
+  const receiver = source.pop().text;
+  const label = lookupLabel(source, notation, id, key);
+  return `${notation}.getdescendants(${receiver}, ${label})`;
 };
 
 type IntegerPush = 0x24 | 0x25 | 0x2d | 0x2e;

@@ -212,6 +212,7 @@ const readOperands = (
 
   const readValue = () => {
     const kind = data.u8(at++);
+    if (version < 5 && kind >= 2) throw new ScriptStop("unsupported", offset);
     if (kind === 0) {
       source.stack.push(string());
     } else if (kind === 2 || kind === 3) {
@@ -277,7 +278,7 @@ const readOperands = (
     )
       throw new ScriptStop("unsupported", offset);
     source.emit(`gotoAndStop(${label.text});`);
-  } else if (code === 0x88) {
+  } else if (code === 0x88 && version >= 5) {
     if (size < 2) return invalid();
     const count = data.u16(0);
     at = 2;
@@ -292,7 +293,7 @@ const readOperands = (
       }
     }
     pool = { values, registerNames };
-  } else if (code === 0x96) {
+  } else if (code === 0x96 && version >= 4) {
     while (at < size) {
       readValue();
     }

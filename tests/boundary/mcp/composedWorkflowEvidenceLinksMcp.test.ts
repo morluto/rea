@@ -1,5 +1,7 @@
 import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { silentLogger } from "../../../src/logger.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -18,52 +20,51 @@ it("returns the same consumed atomic provenance through CLI application and MCP 
     ).then(projectCliAnalysisResult),
   );
   const fixture = await composedWorkflowFixture();
-  const server = createServer(
-    { kind: "session", session: fixture.session },
-    { logger: silentLogger },
+  const server = closedAfterTest(
+    createServer(
+      { kind: "session", session: fixture.session },
+      { logger: silentLogger },
+    ),
   );
-  const client = await linkFixtureClient(server, {
-    name: "workflow-evidence-links",
-    version: "1.0.0",
+  const client = closedAfterTest(
+    await linkFixtureClient(server, {
+      name: "workflow-evidence-links",
+      version: "1.0.0",
+    }),
+  );
+  const opened = await client.callTool({
+    name: "open_binary",
+    arguments: { path: fixture.path },
   });
-  try {
-    const opened = await client.callTool({
-      name: "open_binary",
-      arguments: { path: fixture.path },
-    });
-    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
-    const response = await client.callTool({
-      name: "binary_overview",
-      arguments: {},
-    });
-    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    const mcp = parseEvidence(response.structuredContent);
-    const atomic = fixture.session
-      .exportEvidenceBundle()
-      .records.filter(
-        (record) => record.operation === "read_binary_inventory_summary",
-      );
-    expect(atomic).toHaveLength(1);
-    expect(mcp.evidence_links).toEqual(
-      atomic.map((record) => record.evidence_id),
+  expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+  const response = await client.callTool({
+    name: "binary_overview",
+    arguments: {},
+  });
+  expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+  const mcp = parseEvidence(response.structuredContent);
+  const atomic = fixture.session
+    .exportEvidenceBundle()
+    .records.filter(
+      (record) => record.operation === "read_binary_inventory_summary",
     );
-    expect(mcp.evidence_links).toEqual(direct.evidence_links);
-    expect(mcp.normalized_result).toEqual(direct.normalized_result);
-    const again = await client.callTool({
-      name: "binary_overview",
-      arguments: {},
-    });
-    expect(again.isError).not.toBe(true);
-    expect(parseEvidence(again.structuredContent).evidence_links).toEqual(
-      mcp.evidence_links,
-    );
-    expect(
-      fixture.calls.filter(
-        (operation) => operation === "read_binary_inventory_summary",
-      ),
-    ).toHaveLength(1);
-  } finally {
-    await client.close();
-    await server.close();
-  }
+  expect(atomic).toHaveLength(1);
+  expect(mcp.evidence_links).toEqual(
+    atomic.map((record) => record.evidence_id),
+  );
+  expect(mcp.evidence_links).toEqual(direct.evidence_links);
+  expect(mcp.normalized_result).toEqual(direct.normalized_result);
+  const again = await client.callTool({
+    name: "binary_overview",
+    arguments: {},
+  });
+  expect(again.isError).not.toBe(true);
+  expect(parseEvidence(again.structuredContent).evidence_links).toEqual(
+    mcp.evidence_links,
+  );
+  expect(
+    fixture.calls.filter(
+      (operation) => operation === "read_binary_inventory_summary",
+    ),
+  ).toHaveLength(1);
 });

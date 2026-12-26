@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { getEventListeners } from "node:events";
 import { execFile } from "node:child_process";
 import {
@@ -23,14 +24,10 @@ import { readWithoutFifoWriter } from "../../fixtures/fifoInput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const runCli = async (arguments_: readonly string[]): Promise<unknown> => {
-  let stdout = "";
-  await createCli({}).serve([...arguments_, "--json"], {
-    env: {},
-    stdout: (chunk) => {
-      stdout += chunk;
-    },
-    exit: () => undefined,
-  });
+  const { stdout } = await serveInProcessCli(createCli({}), [
+    ...arguments_,
+    "--json",
+  ]);
   return JSON.parse(stdout) as unknown;
 };
 

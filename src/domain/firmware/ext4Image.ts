@@ -85,6 +85,7 @@ const UNREADABLE_FEATURES = new Set(["compression", "journal_dev", "dirdata"]);
 export interface Ext4Superblock {
   readonly blockSize: number;
   readonly blockCount: number;
+  readonly filesystemBytes: number;
   readonly firstDataBlock: number;
   readonly blocksPerGroup: number;
   readonly inodeCount: number;
@@ -211,11 +212,9 @@ export const readExt4Superblock = async (
   const wide = features.has("64bit");
   const blockSize = 1024 << bytes.u32(0x18);
   const blockCount = bytes.u32(4) + (wide ? bytes.u32(0x150) * 2 ** 32 : 0);
+  const filesystemBytes = blockCount * blockSize;
   const firstDataBlock = bytes.u32(0x14);
-  if (
-    blockCount <= firstDataBlock ||
-    !Number.isSafeInteger(blockCount * blockSize)
-  )
+  if (blockCount <= firstDataBlock || !Number.isSafeInteger(filesystemBytes))
     throw ext4Malformed(
       `the superblock declares ${String(blockCount)} blocks`,
       SUPERBLOCK_OFFSET + 4,
@@ -235,6 +234,7 @@ export const readExt4Superblock = async (
   return {
     blockSize,
     blockCount,
+    filesystemBytes,
     firstDataBlock,
     blocksPerGroup: bytes.u32(0x20),
     inodeCount: bytes.u32(0),

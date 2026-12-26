@@ -611,6 +611,21 @@ value, as in `var local4 = AVM2.nextname(obj, pos);`. The assignment must
 be outside any conditional arm within the loop. REA stops tracking the
 new local at the loop test, which can run before the first iteration.
 
+An XML filter such as `rows.(@key == "yes")` can compile to a loop.
+`AVM2.checkfilter(rows)` checks the input. Each iteration saves the
+current row, then `AVM2.pushwith(local4)` adds it to the lookup scope.
+For example, `AVM2.getlex(AVM2.attribute(2, "key"))` reads the attribute
+named by ABC entry 2. A child named `key` would use a different entry
+and omit the `attribute` wrapper.
+
+A matching row can produce
+`AVM2.setproperty(local5, AVM2.multinameL(3, local3), local4);`.
+The destination is `local5`, entry 3 supplies the namespace set,
+`local3` supplies the runtime index and `local4` holds the row.
+`AVM2.popscope()` restores the previous scope before the next loop test.
+REA requires the write to use the saved row and the filter branches to
+meet at the scope exit. It leaves the namespace choice to the runtime.
+
 For a call through a function value, `AVM2.call(fn, receiver, value)`
 preserves the receiver and argument order. `AVM2.global` denotes the global
 scope. `AVM2.newfunction(11)` creates a closure over the current scope.
@@ -666,6 +681,18 @@ a runtime application of one type argument, the listing keeps the
 operation explicit. For example,
 `AVM2.applytype(__AS3__.vec.Vector, int)` applies the argument before
 the constructor runs. The reader leaves the runtime result unknown.
+
+On XML, `data.item` looks for direct children. A descendant search such
+as `data..item` also includes matches below those children. For the same
+name in pool entry 1, compare `AVM2.getproperty(data, 1, "item")` with
+`AVM2.getdescendants(data, 1, "item")`. Each search in `data..section..item`
+keeps its own pool index.
+
+For a named XML attribute, `AVM2.getproperty(data, AVM2.attribute(2, "id"))`
+reads `data.@id`. A descendant search such as `data..@id` uses
+`AVM2.getdescendants(data, AVM2.attribute(2, "id"))`. The number identifies
+the original `QNameA` or `MultinameA` entry, including its namespace or
+namespace set. The attribute name alone cannot identify that entry.
 
 A static name with exactly one package namespace in its lookup set can
 identify a type, member or class. For a read on an explicit receiver with
@@ -816,13 +843,26 @@ A property deletion such as `return delete (items)[key];` keeps its
 Boolean result. A discarded call or deletion still appears as a statement.
 Other discarded expressions appear as `void (expression);` to preserve
 observable effects such as a getter call.
-More than 32 nested branches return `limited`. For indexed reads, writes and
-calls such as `(items)[key](value)`, the runtime name must use the single
-public namespace. For `RTQName`, a literal `pushnamespace` can supply the
-public or built-in AS3 namespace. For `RTQNameL`, the key also comes from
-the stack and the namespace must be public. Computed namespaces, attribute
-lookups, unstructured jumps and exception handlers can leave a method
-unsupported.
+More than 32 nested branches return `limited`.
+
+For indexed reads, writes and calls such as `(items)[key](value)`, bracket
+notation means the runtime name uses the single public namespace. A read
+that searches several namespaces keeps the pool index and key together,
+as in `AVM2.getproperty(items, AVM2.multinameL(3, key))`. A computed XML
+attribute uses `AVM2.multinameLA(4, key)` instead. On a read, the enclosing
+`getproperty` or `getdescendants` tells you where the search starts.
+
+For a write such as `row.@[key] = value`, the listing shows
+`AVM2.setproperty(row, AVM2.multinameLA(4, key), value)`. It evaluates
+the receiver, key and replacement in that order. A deletion such as
+`delete row.@id` uses `AVM2.deleteproperty(row, AVM2.attribute(2, "id"))`.
+Its Boolean result can appear in a condition or a return value.
+
+For `RTQName`, a literal `pushnamespace` can supply the public or built-in
+AS3 namespace. For `RTQNameL`, the key also comes from the stack and the
+namespace must be public. Computed namespaces, unstructured jumps and
+exception handlers can leave a method unsupported.
+
 A single catch-all range can produce a `try` and `catch` when each path
 ends in a value return or a throw. A rethrow such as `throw caught3;` stays
 inside the handler. The reader labels the caught value by its register, as in
@@ -1195,6 +1235,9 @@ REA applies the shared style changes to each endpoint's geometry and
 uses its own bounds, line widths and colors. Each SVG keeps its endpoint's
 matrix, stop positions and colors for [linear and radial gradients](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=151).
 Both tags support gradient fills. Tag 84 also supports gradient strokes.
+Each endpoint keeps the spread method (pad, reflect or repeat) and the
+color interpolation (sRGB or linear RGB). REA reads up to eight paired
+stops. A reserved mode keeps the original payload as `malformed`.
 REA does not interpolate intermediate frames.
 
 If either endpoint cannot be converted, `morphs/1.bin` holds the complete
@@ -1290,8 +1333,12 @@ and, for MP3, a signed `latency_seek`. A block may contain zero samples.
 
 If an MP3 block has fewer than four bytes, REA keeps the entire block.
 Missing counts are null and artifact comparison marks those fields as
-unreadable. A header with an invalid length or nonzero reserved bits
-ends the previous stream. The limitation names the reason. REA skips blocks
+unreadable.
+
+A header with an invalid length or nonzero reserved bits ends the previous
+stream. So does a `SoundStreamHead2` tag that declares 5.5 kHz for MP3 data.
+The playback rate is advisory and can differ from the data rate.
+The limitation names the reason. REA skips blocks
 without a readable header on their timeline and keeps only the first block
 per frame in each stream. These cases mark coverage as `unknown` and leave
 later entries available when the tag boundaries are intact.

@@ -192,7 +192,11 @@ it.each([
   [Buffer.of(42, 0, 0x7f, 1, 0, 0, 0), "uses reserved sound format 7"],
   [Buffer.of(42, 0, 0x30), "has an incomplete header"],
   [Buffer.of(0, 0, 0x30, 1, 0, 0, 0), "uses reserved character ID 0"],
-  [Buffer.of(42, 0, 0x2f, 1, 0, 0, 0, 0), "has an incomplete MP3 seek offset"],
+  [Buffer.of(42, 0, 0x23, 1, 0, 0, 0, 0), "has an incomplete MP3 seek offset"],
+  [
+    Buffer.of(42, 0, 0x23, 1, 0, 0, 0, 0, 0, 0xff, 0xfb),
+    "cannot select the 5.5 kHz rate for MP3",
+  ],
 ] as const)(
   "reports the reason an event sound was rejected (%#)",
   (payload, reason) => {
@@ -376,6 +380,31 @@ it.each([18, 45])(
     ).toEqual([Buffer.of(1, 1), Buffer.of(3, 3)]);
   },
 );
+
+it("checks the SoundStreamHead2 MP3 data rate independently of playback", () => {
+  const frame = (playback: number, encoding: number) => [
+    swfTag(45, Buffer.of(playback, encoding, 0x40, 2, 0, 0)),
+    streamBlock,
+    swfTag(SHOW_FRAME),
+  ];
+  const result = decode(
+    swfMovie([
+      ...frame(0x02, 0x27),
+      ...frame(0x0e, 0x23),
+      ...frame(0x0e, 0x2f),
+    ]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.streamLimitations).toEqual([
+    "An SWF SoundStreamHead2 header selects the invalid 5.5 kHz rate for MP3 and was skipped.",
+    "An SWF sound block without a readable header on its timeline was skipped.",
+  ]);
+  expect(
+    result.value.soundStreams.map((stream) =>
+      stream.blocks.map((block) => block.metadata),
+    ),
+  ).toMatchObject([[{ frame: 1, rate_code: 1 }], [{ frame: 3, rate_code: 3 }]]);
+});
 
 it("does not borrow a stale header or repeat the same limitation for every block", () => {
   const result = decode(
@@ -962,28 +991,38 @@ it("skips legacy marker pairs on tables and scans only before SWF 8", () => {
   expect(firstImage(data).bytes.equals(payload)).toBe(true);
 });
 
-it("retains the original DefineBits payload if the table is missing or invalid", () => {
+it("distinguishes absent JPEG tables from malformed or repeated tables", () => {
   const { tables, scans } = splitJpeg();
   const raw = sharedPhoto(scans);
   const record = swfTag(6, raw);
+  const valid = swfTag(8, tables);
+  const invalid = swfTag(8, tables.subarray(0, -1));
+  const expectRaw = (
+    conversion: "unsupported" | "malformed",
+    ...tags: Buffer[]
+  ) => {
+    const entry = firstImage(swfMovie(tags));
+    expect(entry.metadata).toMatchObject({
+      tag_code: 6,
+      image_format: null,
+      conversion,
+    });
+    expect(entry.bytes).toEqual(raw);
+  };
+  expectRaw("unsupported", record);
+  expectRaw("unsupported", sprite(7, valid), record);
   for (const tags of [
-    [record],
-    [swfTag(8, tables), record, swfTag(8, tables)],
-    [swfTag(8, tables.subarray(0, -1)), record],
+    [valid, record, valid],
+    [invalid, record, valid],
+    [valid, invalid, record],
+    [invalid, record],
     [swfTag(8, Buffer.from("ffd8ffd9", "hex")), record],
     [swfTag(8, Buffer.from("ffd8ffdb000300ffd9", "hex")), record],
     [swfTag(8, Buffer.from("ffd8ffc4000300ffd9", "hex")), record],
     [swfTag(8, Buffer.from("ffd8ffdbffff00ffd9", "hex")), record],
     [swfTag(8, scans), record],
-  ]) {
-    const entry = firstImage(swfMovie(tags));
-    expect(entry.metadata).toMatchObject({
-      tag_code: 6,
-      image_format: null,
-      conversion: tags.length === 1 ? "unsupported" : "malformed",
-    });
-    expect(entry.bytes.equals(raw)).toBe(true);
-  }
+  ])
+    expectRaw("malformed", ...tags);
 });
 
 it.each([1, 2])(
@@ -3093,10 +3132,19 @@ it.each([46, 84] as const)(
   },
 );
 
-it.each([46, 84] as const)(
-  "keeps gradient matrices, colors and ratios separate in morph tag %i",
-  (code) => {
-    const tag = morphShape(code, { paint: morphGradient(0x10) });
+it.each([
+  [46, 0, 0, ["pad", "sRGB"]],
+  [84, 0, 0, ["pad", "sRGB"]],
+  [46, 1, 1, ["reflect", "linearRGB"]],
+  [84, 1, 1, ["reflect", "linearRGB"]],
+  [46, 2, 0, ["repeat", "sRGB"]],
+  [84, 2, 1, ["repeat", "linearRGB"]],
+] as const)(
+  "keeps endpoint gradients in morph tag %i with spread %i and interpolation %i",
+  (code, spread, interpolation, [method, space]) => {
+    const tag = morphShape(code, {
+      paint: morphGradient(0x10, { spread, interpolation }),
+    });
     const parsed = decode(swfMovie([tag]));
     if (!parsed.ok) throw new Error(parsed.error.message);
     const pair = parsed.value.morphs[0]!;
@@ -3105,6 +3153,9 @@ it.each([46, 84] as const)(
     for (const svg of [start, end]) {
       expect(svg).toContain('<linearGradient id="fill1"');
       expect(svg).toContain('fill="url(#fill1)"');
+      expect(svg).toContain(
+        `spreadMethod="${method}" color-interpolation="${space}"`,
+      );
     }
     expect(start).toContain("matrix(1 0 0 1 0 0)");
     expect(start).toContain('offset="0" stop-color="#ff0000"');
@@ -3146,7 +3197,7 @@ it.each([0x10, 0x12])(
 it("gives a morph stroke a separate radial gradient at either width", () => {
   const tag = morphShape(84, {
     paint: morphGradient(0x10),
-    strokePaint: morphGradient(0x12),
+    strokePaint: morphGradient(0x12, { spread: 2, interpolation: 1 }),
   });
   const parsed = decode(swfMovie([tag]));
   if (!parsed.ok) throw new Error(parsed.error.message);
@@ -3154,7 +3205,12 @@ it("gives a morph stroke a separate radial gradient at either width", () => {
   expect(pair).toHaveLength(2);
   for (const [i, shape] of pair.entries()) {
     const svg = shape.bytes.toString();
-    expect(svg).toContain('<radialGradient id="stroke1"');
+    expect(svg).toMatch(
+      /<radialGradient id="stroke1"[^>]*spreadMethod="repeat" color-interpolation="linearRGB"/u,
+    );
+    expect(svg).toMatch(
+      /<linearGradient id="fill1"[^>]*spreadMethod="pad" color-interpolation="sRGB"/u,
+    );
     expect(svg).toContain(
       `stroke="url(#stroke1)" stroke-width="${i ? 60 : 40}"`,
     );
@@ -3163,6 +3219,9 @@ it("gives a morph stroke a separate radial gradient at either width", () => {
 });
 
 it.each([
+  [{ paint: morphGradient(0x10, { spread: 3 }) }, "malformed"],
+  [{ paint: morphGradient(0x12, { interpolation: 2 }) }, "malformed"],
+  [{ strokePaint: morphGradient(0x12, { interpolation: 3 }) }, "malformed"],
   [{ paint: morphGradient(0x10, { count: 0 }) }, "malformed"],
   [{ paint: morphGradient(0x12, { count: 9 }) }, "malformed"],
   [{ paint: morphGradient(0x10, { first: 240 }) }, "malformed"],

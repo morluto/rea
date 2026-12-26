@@ -68,6 +68,16 @@ hand-written code never sets `LITBASE`. Processor extensions and
 calling-convention compatibility remain specific to the selected Ghidra
 language; family recognition alone does not establish them.
 
+Xtensa code, such as an ESP32's, repeats short stretches with a `loop`, `loopgtz`
+or `loopnez` instruction instead of a jump back. Ghidra 12.2 shows such a stretch
+without the repeat ([Ghidra issue 9027](https://github.com/NationalSecurityAgency/ghidra/issues/9027)).
+After a fresh import's analysis, REA connects the end of a loop to its start, so
+pseudocode, basic blocks and references show the repeat. A session limitation gives
+the counts. REA leaves a loop alone when its body does not decode in one piece, changes
+the loop's own registers, or ends in an instruction that Ghidra would leave another way.
+Assemblers write the second kind for bodies over 256 bytes. In existing-project mode REA
+changes nothing. A result for a function with such a loop names it.
+
 Retained process diagnostics can report termination by `SIGKILL`; the signal alone
 cannot establish an OOM kill. REA gives neutral recovery guidance and preserves the
 signal. Confirm resource causes from process output or host/container records;
@@ -81,10 +91,28 @@ exact file offset) use
 available. They preserve the active request's
 `failure_output`, target/profile identity and runtime/log coordinates, while
 omitting cumulative launcher stdout/stderr and launch-support output. Startup,
-process, protocol and other remote failures retain full session diagnostics.
+process, protocol and other remote failures retain bounded session diagnostics.
 The Ghidra client still owns its bounded cumulative output; this projection does
 not clear it or alter session readiness. Log paths refer to the owned ephemeral
 runtime and are removed by normal cleanup.
+
+To keep logs after cleanup, set `REA_GHIDRA_DIAGNOSTICS_DIR` to the absolute path
+of an existing directory before starting REA. Each Ghidra run creates a
+subdirectory. Failures, including rejected requests, report its path in
+`diagnostics_export_path`.
+
+After shutdown, `manifest.json` lists the status of each file. REA records
+`stdout.log` and `stderr.log` beyond the in-memory limit and marks those streams
+`complete`, `incomplete` or `error`. REA copies `ghidra.log` and `script.log` after
+the process stops. A `captured` log contains the available bytes. Whether Ghidra
+produced every message remains unknown. An absent source is `unavailable`.
+
+REA redacts transport credentials. Logs may include target paths and other
+diagnostic data. You own the exports and decide when to delete them. REA reports
+export failures and still cleans up the runtime. It publishes a new manifest
+without replacing an existing file. Use a directory on a filesystem that
+supports hard links. If publication fails, the logs can remain without a new
+manifest.
 
 Provider selection and profile identity follow
 [MCP contracts](../reference/mcp-contracts.md#identity-and-discovery). One deep

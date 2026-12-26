@@ -110,6 +110,16 @@ header, the module name and the stored segments leave coverage `unknown` too;
 the limitation gives their count, the number of ranges and the first file
 offset.
 
+Nonzero bytes in a reserved header field also leave coverage `unknown`, and the
+limitation names the field's offset and size. The reserved ranges are `0x08`
+(4 bytes) and `0x6c` (28 bytes) for NSO, and `0x64` (4 bytes) for NRO. The first
+word of an NRO and the 8 bytes at `0x08` are not checked, because homebrew
+stores its entry branch and the text `HOMEBREW` there.
+
+From system version 23.0.0, an NRO can record an additional header at the
+offset stored in `0x3c`. REA does not read that header or decompress segments
+that it describes, so coverage is `unknown` and the limitation gives the offset.
+
 ## Truncated and malformed files
 
 A missing magic refuses the file as malformed. A file with the magic, or one

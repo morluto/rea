@@ -1,8 +1,7 @@
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
+import { drafts, validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { packetFieldsSchema } from "../domain/captures/packetCapture.js";
 import { swiftStringLiteralSchema } from "../domain/native/swiftStringLiteral.js";
 import { applicationVersionComparisonResultSchema } from "../domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
@@ -164,25 +163,24 @@ const cases: readonly {
   },
 ];
 
-describe.each(["draft-2020-12", "draft-07"] as const)(
-  "tuple JSON Schema parity in %s",
-  (target) => {
-    describe.each(["input", "output"] as const)("%s projection", (io) => {
-      it.each(cases)("preserves $name", ({ schema, samples }) => {
-        const projected = z.toJSONSchema(schema, { io, target });
-        const ajv = validatorFor(target, { validateFormats: false });
-        expect(ajv.validateSchema(projected)).toBe(true);
-        const validate = ajv.compile(projected);
-        for (const { value, valid } of samples) {
-          expect(schema.safeParse(value).success, JSON.stringify(value)).toBe(
-            valid,
-          );
-          expect(validate(value), JSON.stringify(value)).toBe(valid);
-        }
-      });
+it.each(cases)("validates $name at runtime", ({ schema, samples }) => {
+  for (const { value, valid } of samples)
+    expect(schema.safeParse(value).success, JSON.stringify(value)).toBe(valid);
+});
+
+describe.each(drafts)("tuple JSON Schema parity in %s", (target) => {
+  const ajv = validatorFor(target, { validateFormats: false });
+  describe.each(["input", "output"] as const)("%s projection", (io) => {
+    it.each(cases)("preserves $name", ({ schema, samples }) => {
+      const projected = z.toJSONSchema(schema, { io, target });
+      expect(ajv.validateSchema(projected)).toBe(true);
+      const validate = ajv.compile(projected);
+      for (const { value, valid } of samples) {
+        expect(validate(value), JSON.stringify(value)).toBe(valid);
+      }
     });
-  },
-);
+  });
+});
 
 describe("fixed tuple element guidance in advertised projections", () => {
   const tuplesIn = (schema: unknown): Record<string, unknown>[] => {
@@ -204,7 +202,7 @@ describe("fixed tuple element guidance in advertised projections", () => {
     return found;
   };
 
-  it.each(["draft-2020-12", "draft-07"] as const)(
+  it.each(drafts)(
     "keeps literal item guidance in full %s projections",
     (target) => {
       const full = z.toJSONSchema(relationshipCoverageSchema, {
@@ -213,6 +211,7 @@ describe("fixed tuple element guidance in advertised projections", () => {
       });
       const tupleSchemas = tuplesIn(full);
       expect(tupleSchemas).toHaveLength(6);
+      const ajv = validatorFor(target);
       for (const tuple of tupleSchemas) {
         expect(tuple).toMatchObject({
           type: "array",
@@ -223,7 +222,6 @@ describe("fixed tuple element guidance in advertised projections", () => {
           .array(z.object({ const: z.string() }))
           .parse(tuple.prefixItems ?? tuple.items);
         const rest = tuple.prefixItems ? tuple.items : tuple.additionalItems;
-        const ajv = validatorFor(target);
         const validateItem = ajv.compile(
           z.record(z.string(), z.unknown()).parse(rest),
         );
@@ -235,7 +233,7 @@ describe("fixed tuple element guidance in advertised projections", () => {
     },
   );
 
-  it.each(["draft-2020-12", "draft-07"] as const)(
+  it.each(drafts)(
     "advertises every position as one element enum in the portable %s dialect",
     (target) => {
       const { schema } = projectToAdvertisedDialect(
@@ -254,8 +252,7 @@ describe("fixed tuple element guidance in advertised projections", () => {
           inputSchema: schema,
         }).filter(({ rule }) => rule !== "input-depth"),
       ).toEqual([]);
-      const ajv = new Ajv2020({ strict: false });
-      const validate = ajv.compile(schema);
+      const validate = validatorFor().compile(schema);
       for (const limited_directions of directions)
         expect(
           validate({

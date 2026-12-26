@@ -1,34 +1,25 @@
 import { z } from "zod";
 
 import {
-  isToolFamilyId,
-  TOOL_FAMILY_IDS,
-  type ToolFamilyId,
+  isToolSelectionId,
+  TOOL_SELECTION_IDS,
 } from "../contracts/toolFamilyIds.js";
 import { optionalSettingParser } from "./optionalSetting.js";
 
-export const toolFamiliesConstraint = `REA_MCP_TOOL_FAMILIES must be a non-empty comma-separated subset of the tool family ids: ${TOOL_FAMILY_IDS.join(", ")}.`;
-
-const toolFamilyIdSchema = z.enum(TOOL_FAMILY_IDS);
-
-export const mcpToolFamiliesSchema = z
-  .string()
-  .transform((value) => [
+export const toolFamiliesConstraint = `REA_MCP_TOOL_FAMILIES must be a non-empty comma-separated list. Choose from ${TOOL_SELECTION_IDS.join(", ")}.`;
+export const mcpToolFamiliesSchema = z.string().transform((value, context) => {
+  const ids = [
     ...new Set(
       value
         .split(",")
-        .map((family) => family.trim())
-        .filter((family) => family !== ""),
+        .map((id) => id.trim())
+        .filter((id) => id !== ""),
     ),
-  ])
-  .refine(
-    (families) => families.length > 0 && families.every(isToolFamilyId),
-    toolFamiliesConstraint,
-  )
-  .transform((families): ToolFamilyId[] =>
-    families.map((family) => toolFamilyIdSchema.parse(family)),
-  );
-
+  ];
+  if (ids.length > 0 && ids.every(isToolSelectionId)) return ids;
+  context.addIssue({ code: "custom", message: toolFamiliesConstraint });
+  return z.NEVER;
+});
 export type McpToolFamilies = z.infer<typeof mcpToolFamiliesSchema>;
 
 export const parseMcpToolFamilies = optionalSettingParser(
