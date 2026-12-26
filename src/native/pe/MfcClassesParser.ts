@@ -114,10 +114,15 @@ const isRootClass = (
   { pointerBytes }: PeSectionBytes,
 ): boolean => name === "CObject" && objectSize === pointerBytes;
 
-const importedSlot = (stub: PeCodeStub): number | null =>
-  stub.kind === "indirect-jump" || stub.kind === "returns-loaded"
-    ? stub.slotRva
-    : null;
+const mayUseImport = ({ kind }: PeCodeStub): boolean =>
+  kind === "indirect-jump" || kind === "returns-loaded";
+
+const importedSlot = (imports: Imports, stub: PeCodeStub): number | null => {
+  const imported =
+    (stub.kind === "indirect-jump" && isImportSlot(imports, stub.slotRva)) ||
+    (stub.kind === "returns-loaded" && imports.slots.has(stub.slotRva));
+  return imported ? stub.slotRva : null;
+};
 
 const resolveBase = (
   image: MfcImage,
@@ -139,11 +144,9 @@ const resolveBase = (
     return isRootClass(candidate, image.sections)
       ? { base: { kind: "root" }, link: "getter" }
       : unknown;
-  const iatRva = importedSlot(getter);
+  const iatRva = importedSlot(imports, getter);
   if (iatRva !== null)
-    return isImportSlot(imports, iatRva)
-      ? { base: { kind: "import", iatRva }, link: "getter" }
-      : unknown;
+    return { base: { kind: "import", iatRva }, link: "getter" };
   return getter.kind === "returns-address" && candidates.has(getter.rva)
     ? { base: { kind: "record", rva: getter.rva }, link: "getter" }
     : unknown;
@@ -415,7 +418,7 @@ export const parseMfcClassesFromHandle = async (
       ({ baseRva }) =>
         baseRva !== null &&
         sections.executable(baseRva) &&
-        importedSlot(image.stub(baseRva)) !== null,
+        mayUseImport(image.stub(baseRva)),
     ) ||
     [...vftables.values()].some((found) =>
       found.some((vftable) => serializeStub(vftable)?.kind === "indirect-jump"),

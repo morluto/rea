@@ -364,6 +364,20 @@ it("keeps an imported base without a name when the import table is damaged", asy
   });
 });
 
+it("leaves a loaded base unknown when the import table is damaged", async () => {
+  const image = buildMfcImage([
+    { name: "CDoc", base: { ordinal: 5, loaded: true }, vftables: [{}] },
+  ]);
+  image.bytes.writeUInt32LE(0x7ffffff0, 0x98 + 112 + 8);
+  expect(await inspectBytes(image.bytes)).toMatchObject({
+    ok: true,
+    value: {
+      coverage: { status: "partial", unresolved_bases: 1 },
+      classes: [{ name: "CDoc", base: { kind: "unknown" } }],
+    },
+  });
+});
+
 it("leaves a base unknown when its getter loads something other than an import", async () => {
   const image = buildMfcImage([
     { name: "CDoc", base: { ordinal: 5, loaded: true }, vftables: [{}] },
