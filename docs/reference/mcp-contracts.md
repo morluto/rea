@@ -3057,6 +3057,11 @@ selected families and link to [workflow scopes](#choosing-families-for-common-wo
 Use that mapping to identify missing families even when guidance tools are
 outside the scope. A family filter says nothing about provider availability.
 
+Include `session` before starting work if you need to list Unknowns or export
+an Evidence bundle. A scoped session can record Unknowns even when those tools
+are disabled. Restarting to add `session` loses unsaved Evidence and Unknown
+history. An Evidence ID alone cannot restore either after a restart.
+
 Out-of-scope tools stay registered but disabled. `tools/list` omits their
 names and schemas. A direct call returns the SDK's `Tool ... disabled`
 invalid-params error with the excluded family and a setup command. Ask the
