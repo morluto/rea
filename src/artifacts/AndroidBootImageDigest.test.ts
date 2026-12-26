@@ -69,6 +69,39 @@ it.each([
   },
 );
 
+const AOSP_MKBOOTIMG = {
+  source:
+    "https://android.googlesource.com/platform/system/tools/mkbootimg/+/d2bb0af5ba6d3198a3e99529c97eda1be0b5a093/mkbootimg.py",
+  ids: [
+    [
+      { version: 0 },
+      "67040739065eeda6799f700c6607c2888fee51ad000000000000000000000000",
+    ],
+    [
+      { version: 1, second: SECOND },
+      "c8ce059409d5d2ab3ea67c3b110a764de2d86028000000000000000000000000",
+    ],
+    [
+      { version: 2, second: SECOND, recoveryDtbo: DTBO, dtb: DTB },
+      "8ff6e91c2114343f818bf420b17496e45170ed66000000000000000000000000",
+    ],
+  ],
+} as const;
+
+it.each(AOSP_MKBOOTIMG.ids)(
+  `accepts the id that ${AOSP_MKBOOTIMG.source} --id printed for %o`,
+  async (options, id) => {
+    const headerDigest = Buffer.from(id, "hex");
+    const matching = await scan({ ...options, headerDigest });
+    expect(matching.coverage.status).toBe("complete");
+    const damaged = await scan({ ...options, headerDigest }, 2048);
+    expect(damaged.coverage.status).toBe("unknown");
+    expect(damaged.limitations.join(" ")).toContain(
+      "does not match the sha1 digest",
+    );
+  },
+);
+
 it("makes no digest claim when the header stores none", async () => {
   const snapshot = await scan({ version: 0 });
   expect(snapshot.coverage.status).toBe("complete");
