@@ -172,10 +172,12 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       onStateChange("failed");
       if (artifactReadCancelledBy(cause, signal))
         throw cancellationFailure(signal.reason);
-      if (!(
-        cause instanceof BinaryFormatFailure ||
-        cause instanceof BinaryResourceFailure
-      ))
+      if (
+        !(
+          cause instanceof BinaryFormatFailure ||
+          cause instanceof BinaryResourceFailure
+        )
+      )
         throw cause;
       await member.verify((verifySignal) => this.verifyCarrier(verifySignal));
       throw malformedArtifactFor("nso", "NSO")(
@@ -442,6 +444,10 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const header = parsed.value;
     const limitations = reservedHeaderLimitations(header);
+    if (header.unknownFlags !== 0)
+      limitations.push(
+        `NRO flags set unknown bits 0x${header.unknownFlags.toString(16)}; they are reported but not interpreted.`,
+      );
     if (header.additionalHeaderOffset !== 0)
       limitations.push(
         `The NRO header records an additional header at byte offset ${String(header.additionalHeaderOffset)}; REA does not interpret it or any compression it describes.`,
@@ -617,7 +623,7 @@ const executableReport = (
     format: header.format,
     version: header.version,
     flags: header.flags,
-    unknown_flags: header.format === "nso" ? header.unknownFlags : 0,
+    unknown_flags: header.unknownFlags,
     module_id: header.moduleId,
     bss_size: header.bssSize,
     mod0_offset: observed.mod0_offset,
