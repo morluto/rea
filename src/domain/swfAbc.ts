@@ -247,6 +247,7 @@ const readMethod = (
   });
   const name = input.index(pools.strings);
   const flags = input.byte();
+  if (flags & 0x20) throw new ScriptStop("malformed", input.offset - 1);
   let argument_array: Decoded["methods"][number]["argument_array"];
   if (flags & 1) argument_array = "arguments";
   if (flags & 4) argument_array = "rest";
