@@ -6,6 +6,7 @@ import {
   artifactManifestId,
 } from "../artifactIdentity.js";
 import { afterEach, expect, it, vi } from "vitest";
+import * as canonicalOrdering from "../canonicalOrdering.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../contracts/artifactComparisonExample.js";
 import {
   artifactInventoryResultSchema,
@@ -165,12 +166,27 @@ it("fits sorted archive members to the page budget and resumes without losing ro
     limit: members.length / 4,
     offset: 0,
   };
+  const rank = vi.spyOn(canonicalOrdering, "sortedPrefix");
   const first = page(source, request);
   expect(first.byte_limited).toBe(true);
   expect(first.coverage).toMatchObject({
     next_offset: first.items.length,
     total: members.length,
   });
+  const covered = page(source, {
+    ...request,
+    offset: 1,
+    limit: 1,
+    fields: ["logical_path"],
+  });
+  expect(covered.items).toMatchObject([
+    { logical_path: members.at(-2)!.logical_path },
+  ]);
+  expect(covered.coverage).toMatchObject({
+    next_offset: 2,
+    total: members.length,
+  });
+  expect(rank).toHaveBeenCalledOnce();
   const second = page(source, {
     ...request,
     offset: first.coverage.next_offset,
@@ -191,6 +207,26 @@ it("fits sorted archive members to the page budget and resumes without losing ro
       "occurrence_id" in row ? row.occurrence_id : undefined,
     ),
   ).toEqual(members.toReversed().map((member) => member.occurrence_id));
+
+  const smaller = members[4]!;
+  const larger = members[9]!;
+  const selected = {
+    ...request,
+    logical_paths: [larger.logical_path, smaller.logical_path],
+    fields: ["logical_path"],
+    limit: 1,
+  };
+  for (const [order_by, expected] of [
+    [request.order_by, larger],
+    [{ field: "compressed_size", direction: "descending" }, smaller],
+    [request.order_by, larger],
+    [{ field: "declared_size", direction: "ascending" }, smaller],
+  ] as const) {
+    expect(page(source, { ...selected, order_by })).toMatchObject({
+      items: [{ logical_path: expected.logical_path }],
+      coverage: { total: 2, next_offset: 1 },
+    });
+  }
 
   for (const [direction, indices] of [
     ["ascending", [42, 222, 0, 1]],
