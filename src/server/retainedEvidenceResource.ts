@@ -12,11 +12,12 @@ import {
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { nodeStringCeilingRecovery } from "../config/mcpResponseBudget.js";
 import type { Evidence } from "../domain/evidence.js";
+import { isImmutableJsonSnapshot } from "../domain/immutableJson.js";
 import { jsonParts } from "../domain/jsonSerialization.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import { MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS } from "../domain/analysisView/evidenceJsonView.js";
 import type { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
-import { fitsMcpRecoveryArguments } from "./mcpRecoveryAdmission.js";
+import { fitsMcpInputLimit } from "./mcpRecoveryAdmission.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -57,15 +58,14 @@ const pagingArguments = retainedEvidencePagingCall("").arguments;
 export const canPageRetainedEvidence = (
   tools: RetainedRecoveryTools,
 ): boolean =>
-  tools.page &&
-  fitsMcpRecoveryArguments(pagingArguments, tools.maximumInputElements);
+  tools.page && fitsMcpInputLimit(pagingArguments, tools.maximumInputElements);
 
 export const retainedEvidenceRecovery = (
   evidenceId: string,
   tools: RetainedRecoveryTools = DEFAULT_RETAINED_RECOVERY_TOOLS,
 ) => {
   if (canPageRetainedEvidence(tools)) {
-    const canSetPageLimit = fitsMcpRecoveryArguments(
+    const canSetPageLimit = fitsMcpInputLimit(
       { ...pagingArguments, view: { ...pagingArguments.view, limit: 1 } },
       tools.maximumInputElements,
     );
@@ -92,17 +92,29 @@ export const retainedEvidenceRecovery = (
   };
 };
 
+const retainedReadSizes = new WeakMap<
+  Evidence,
+  { readonly bytes: number; readonly codeUnits: number }
+>();
+
 function* measureRetainedEvidenceRead(
   evidence: Evidence,
   budgetBytes: number,
   stringLimit: number,
   parts?: string[],
 ): Generator<void, "receive-buffer" | "string-length" | undefined> {
+  const known = retainedReadSizes.get(evidence);
+  const fits =
+    known !== undefined &&
+    known.bytes <= budgetBytes &&
+    known.codeUnits <= stringLimit;
+  if (fits && parts === undefined) return undefined;
+  const yieldBytes = fits ? READ_YIELD_BYTES / 2 : READ_YIELD_BYTES;
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
-  let nextYield = bytes + READ_YIELD_BYTES;
+  let nextYield = bytes + yieldBytes;
   for (const part of jsonParts(evidence)) {
-    if (part.includes('"') || part.includes("\\")) {
+    if (!fits && (part.includes('"') || part.includes("\\"))) {
       const escaped = JSON.stringify(part);
       bytes += Buffer.byteLength(escaped, "utf8") - 2;
       codeUnits += escaped.length - 2;
@@ -114,10 +126,12 @@ function* measureRetainedEvidenceRead(
     if (bytes > budgetBytes) return "receive-buffer";
     parts?.push(part);
     if (bytes >= nextYield) {
-      nextYield = bytes + READ_YIELD_BYTES;
+      nextYield = bytes + yieldBytes;
       yield;
     }
   }
+  if (!fits && isImmutableJsonSnapshot(evidence))
+    retainedReadSizes.set(evidence, { bytes, codeUnits });
   return undefined;
 }
 

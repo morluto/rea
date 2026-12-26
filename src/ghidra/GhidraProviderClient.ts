@@ -818,6 +818,9 @@ export const createGhidraProviderClient = (input: {
   )
     return checkpointSaveWait;
   const client = clientFactory({
+    ...(config.ghidraDiagnosticsDir === undefined
+      ? {}
+      : { diagnosticsDir: config.ghidraDiagnosticsDir }),
     cancelGrace,
     ...(checkpoint.data === undefined
       ? {}
