@@ -18,7 +18,7 @@ interface SectionIndexLayout {
 }
 
 interface SectionIndexFailure {
-  readonly kind: "malformed" | "unsupported";
+  readonly kind: "malformed" | "truncated" | "unsupported";
   readonly message: string;
 }
 
@@ -89,7 +89,7 @@ const EXTENDED_UNAVAILABLE_ERR: Result<ElfSymbolSection, SectionIndexFailure> =
 const EXTENDED_TRUNCATED_ERR: Result<ElfSymbolSection, SectionIndexFailure> =
   Object.freeze(
     err<SectionIndexFailure>({
-      kind: "malformed",
+      kind: "truncated",
       message: "extended symbol section-index entry is truncated",
     }),
   );

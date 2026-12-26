@@ -65,6 +65,24 @@ it("keeps raw special indices distinct from ordinary and extended sections", () 
   expect(readElfSymbolSectionReference(2, 1, 2, true).ok).toBe(false);
 });
 
+it("classifies a short extended section-index entry as truncated", () => {
+  expect(
+    readElfSymbolSectionReference(
+      ELF_SHN_XINDEX,
+      1,
+      70000,
+      true,
+      new Uint8Array(7),
+    ),
+  ).toEqual({
+    ok: false,
+    error: {
+      kind: "truncated",
+      message: "extended symbol section-index entry is truncated",
+    },
+  });
+});
+
 it("does not invent a section when the companion entry is missing or invalid", () => {
   expect(readElfSymbolSectionReference(ELF_SHN_XINDEX, 1, 70000, true).ok).toBe(
     false,
