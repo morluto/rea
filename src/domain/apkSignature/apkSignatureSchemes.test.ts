@@ -320,3 +320,22 @@ describe("APK proof-of-rotation lineage", () => {
     }
   });
 });
+
+it.each([0x20, 0x100, 0x80000000])(
+  "preserves undefined capability flag bits 0x%s in a lineage node",
+  (flags) => {
+    const node = lp([
+      ...lp([...lp([1, 2]), ...u32(0x0103)]),
+      ...u32(flags),
+      ...u32(0x0103),
+      ...lp([1]),
+    ]);
+    const decoded = decodeRotationLineage(
+      Uint8Array.from([...u32(1), ...node]),
+      "v3",
+    );
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(decoded.value.map((value) => value.flags)).toEqual([flags]);
+  },
+);

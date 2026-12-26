@@ -91,6 +91,7 @@ it.each(["ordinary", "oversized-singleton"] as const)(
                 lineage: subjects.map((subject) => ({
                   certificate: makeCert(subject),
                   flags: 1,
+                  unknown_flags: 0,
                   capabilities: {
                     installed_data: true,
                     shared_uid: false,

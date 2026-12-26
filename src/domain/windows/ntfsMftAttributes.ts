@@ -319,14 +319,24 @@ type DecodedAttribute = {
   readonly listIssue: AttributeIssue | null;
 };
 
+type AttributeReadError = AttributeIssue & { readonly recoverable?: true };
+
 const readAttribute = (
   reader: BinaryReader,
   type: number,
   fileOffset: number,
   detail: boolean,
-): Result<DecodedAttribute, AttributeIssue> => {
-  const malformed = (message: string): Result<never, AttributeIssue> =>
-    err({ kind: "malformed", fileOffset, message });
+): Result<DecodedAttribute, AttributeReadError> => {
+  const malformed = (
+    message: string,
+    recoverable = false,
+  ): Result<never, AttributeReadError> =>
+    err({
+      kind: "malformed",
+      fileOffset,
+      message,
+      ...(recoverable ? { recoverable: true } : {}),
+    });
   const attribute = reader.bytes;
   const form = attribute[8];
   const headerBytes = form === 0 ? 24 : 64;
@@ -343,6 +353,18 @@ const readAttribute = (
     return malformed("Attribute name is outside its declared extent");
   const nameEnd = nameBytes === 0 ? headerBytes : nameOffset + nameBytes;
   const flags = reader.u16(12);
+  const reservedFlags = flags & ~(0x00ff | 0x4000 | 0x8000) & 0xffff;
+  if (reservedFlags !== 0)
+    return malformed(
+      `NTFS attribute flags 0x${flags.toString(16).padStart(4, "0")} set reserved bits`,
+      true,
+    );
+  const compressionMethod = flags & 0x00ff;
+  if (compressionMethod !== 0 && compressionMethod !== 1)
+    return malformed(
+      `NTFS attribute flags 0x${flags.toString(16).padStart(4, "0")} use an unsupported compression method`,
+      true,
+    );
   const common = detail
     ? {
         fileOffset,
@@ -507,8 +529,12 @@ const walkMftAttributes = (
       details !== undefined,
     );
     if (!decoded.ok) {
-      attributeIssue ??= decoded.error;
-      break;
+      const { recoverable, ...issue } = decoded.error;
+      attributeIssue ??= issue;
+      if (!recoverable) break;
+      hasList ||= type === 0x20;
+      cursor += length;
+      continue;
     }
     const { attribute, fileName, listIssue } = decoded.value;
     if (listIssue !== null) attributeIssue ??= listIssue;
