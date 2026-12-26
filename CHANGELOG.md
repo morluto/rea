@@ -3280,6 +3280,8 @@
 
 - Report Cutter's fixed descriptor discovery cap and confirm when it blocked a command before dispatch. [#14234](https://github.com/morluto/rea/issues/14234).
 
+- Report the fixed JavaScript recovery input limit and tell callers how to narrow their input selection. [#19312](https://github.com/morluto/rea/pull/19312). Thanks @rekcilyssup.
+
 - Import the selected slice of universal Mach-O binaries in Ghidra and report file offsets in the original container. [#6392](https://github.com/morluto/rea/pull/6392). Thanks @cpruijsen.
 
 - Trace arm64 dylib loads using the process platform. When platform metadata is missing and the supported slice rankings disagree, report the load as undetermined. [#11839](https://github.com/morluto/rea/pull/11839). Thanks @djrk935.

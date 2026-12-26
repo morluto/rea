@@ -434,6 +434,13 @@
       "reason": "Bounds the serialized static facts one checkpoint may transfer from a JavaScript analysis worker. It is a resource policy awaiting a caller control."
     }
   },
+  "src/javascript/recovery/RecoveryFiles.ts": {
+    "\"The JavaScript recovery total input allowance\"": {
+      "class": "pending",
+      "issue": 14234,
+      "reason": "The Wakaru recovery total input allowance (RECOVERY_LIMITS.inputBytes) is a fixed producer budget with no runtime override."
+    }
+  },
   "src/jvm/VineflowerFailure.ts": {
     "\"The Vineflower version-output capture allowance\"": {
       "class": "protocol",
