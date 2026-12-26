@@ -47,6 +47,13 @@ describe("one addressed Intel HEX program", () => {
         error: { kind: "missing-reset", resetWord: 0x18000001 },
       });
   });
+  it("says where content after the end record begins", () => {
+    expect(plan(lines)).not.toHaveProperty("value.trailingLine");
+    expect(plan([...lines, "", ...lines])).toMatchObject({
+      ok: true,
+      value: { resetAddress: 0x18000000, trailingLine: 7 },
+    });
+  });
   it("does not let a four-byte instruction consume the start of the vector table", () => {
     const before = [
       linear,

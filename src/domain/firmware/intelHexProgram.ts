@@ -47,6 +47,7 @@ export interface IntelHexProgram {
   readonly irq0?: ReturnType<typeof inspectIrq0>;
   readonly regions: readonly ProgramRegion[];
   readonly decodedBytes: number;
+  readonly trailingLine?: number;
 }
 
 export type IntelHexProgramRefusal =
@@ -215,6 +216,9 @@ export const planIntelHexProgram = (
     ...observed,
     resetAddress,
     decodedBytes: image.metadata.data_bytes,
+    ...(image.trailingLine === null
+      ? {}
+      : { trailingLine: image.trailingLine }),
     regions: regions.map((region, ordinal) => ({
       ordinal,
       start: region.start,

@@ -320,6 +320,22 @@ it.each<[string, (observation: NativeLoadImageObservation) => void]>([
   });
 });
 
+it("says that content after the end record was not read", () => {
+  const unread = (source = carrier) => {
+    const { target, measured } = fixture(source);
+    const result = attestGhidraIntelHexLoadImage(target, measured);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.value.status).toBe("verified");
+    return result.value.limitations.filter((line) =>
+      line.includes("after its end record"),
+    );
+  };
+  expect(unread()).toEqual([]);
+  expect(unread(Buffer.concat([carrier, Buffer.from("\n"), carrier]))).toEqual([
+    expect.stringMatching(/from line \d+ on\. REA read only/u),
+  ]);
+});
+
 it("records offset disclosure as a mismatch without retaining the packed offset", () => {
   const { target, measured } = fixture();
   measured.mappings[0]!.file_offset = 123456;

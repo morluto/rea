@@ -5,6 +5,7 @@ import {
   type GhidraMainEntryHint,
   type GhidraProjection,
 } from "./GhidraSessionErrorProjection.js";
+import { unreadIntelHexContent } from "./GhidraIntelHexLoadImage.js";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import { bindProcessInspectionCancellations } from "../providers/OwnedCommandCleanup.js";
 import {
@@ -749,6 +750,7 @@ export const createGhidraProviderClient = (input: {
     ...(target.format === "intel-hex-program"
       ? [
           "Intel HEX records place the initialized bytes. Gaps remain unmapped. Use memory addresses and original record lines. The packed import has no original file offsets. Writable executable memory is an analysis policy. The file does not declare permissions.",
+          ...unreadIntelHexContent(target.intelHex),
           ...GHIDRA_VARIANT_LIMITATIONS[target.intelHex.selection.variant],
         ]
       : []),

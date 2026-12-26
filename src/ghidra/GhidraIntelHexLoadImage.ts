@@ -61,6 +61,15 @@ const mappingFacts = ({
   executable,
 });
 
+export const unreadIntelHexContent = ({
+  trailingLine,
+}: Pick<IntelHexTarget["intelHex"], "trailingLine">): readonly string[] =>
+  trailingLine === undefined
+    ? []
+    : [
+        `The file holds more after its end record, from line ${String(trailingLine)} on. REA read only the program before it.`,
+      ];
+
 const irq0Guidance = ({
   selection,
   resetAddress,
@@ -251,6 +260,7 @@ export const attestGhidraIntelHexLoadImage = (
     observations: withoutGhidraIntelHexFileOffsets(observations),
     checks,
     limitations: [
+      ...unreadIntelHexContent(program),
       ...declaredStartGuidance(program),
       verified
         ? `The selected table stores Reset as ${resetVector}. The low bit indicates Thumb mode. To inspect startup code, use analyze_function with procedure ${entry} (entry.address).`
