@@ -16,6 +16,7 @@ import {
   createGoSplitElfFixture,
   createGoOverlappingElfFixture,
   GO_MODULE_TEXT,
+  setGoElfLoadFileSize,
   setGoMachOSectionSize,
   setGoMachOSegmentFileSize,
   setGoPeVirtualSize,
@@ -268,6 +269,17 @@ it("reads inline build strings past the Mach-O build-info section but not past i
     ...expectedBuildStringLocations(fixture),
   });
   setGoMachOSegmentFileSize(
+    fixture.bytes,
+    fixture.moduleOffset + fixture.moduleBytes.length - 1,
+  );
+  await expect(readBuildInfo(fixture.bytes)).rejects.toThrow(
+    /range is truncated/u,
+  );
+});
+
+it("does not read an inline build string past its ELF load", async () => {
+  const fixture = createGoBinaryFixture();
+  setGoElfLoadFileSize(
     fixture.bytes,
     fixture.moduleOffset + fixture.moduleBytes.length - 1,
   );
