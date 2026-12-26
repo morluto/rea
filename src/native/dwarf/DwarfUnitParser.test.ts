@@ -95,7 +95,7 @@ it("keeps a unit with a reserved zero abbreviation tag incomplete", () => {
     issues: [
       {
         code: "abbrev_malformed",
-        detail: "Abbreviation tag 0 is reserved for padding",
+        detail: "Abbreviation tag must be nonzero",
       },
     ],
   });
