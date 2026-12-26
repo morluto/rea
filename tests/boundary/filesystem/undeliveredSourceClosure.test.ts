@@ -627,9 +627,16 @@ it("annotates inline delivery and saves its sources only when requested", async 
   expect(records).toEqual(expect.arrayContaining([held, observation]));
 });
 
-it.each(["interrupt", "cleanup-failure", "interrupt-cleanup-failure"] as const)(
-  "states the sources a production direct analysis never captured: %s",
-  async (scenario) => {
+it.each([
+  { scenario: "interrupt", requested: false },
+  { scenario: "cleanup-failure", requested: false },
+  { scenario: "interrupt-cleanup-failure", requested: false },
+  { scenario: "interrupt", requested: true },
+  { scenario: "cleanup-failure", requested: true },
+  { scenario: "interrupt-cleanup-failure", requested: true },
+] as const)(
+  "keeps held sources distinct from missing records on $scenario with bundle requested=$requested",
+  async ({ scenario, requested }) => {
     const workflow = await composedWorkflowFixture();
     const controller = new AbortController();
     const close = workflow.session.close.bind(workflow.session);
@@ -653,11 +660,12 @@ it.each(["interrupt", "cleanup-failure", "interrupt-cleanup-failure"] as const)(
       workflow.path,
       "binary_overview",
       {},
-      { signal: controller.signal },
+      { signal: controller.signal, includeEvidenceSources: requested },
     );
+    const publication = { ...delivery(root), signal: controller.signal };
     const { value: output } = await publishCliAnalysisEvidence(complete, {
-      ...delivery(root),
-      signal: controller.signal,
+      ...publication,
+      evidenceOutput: requested ? publication.evidenceOutput : undefined,
     });
     const failure = output as {
       code: string;
@@ -670,65 +678,34 @@ it.each(["interrupt", "cleanup-failure", "interrupt-cleanup-failure"] as const)(
       failure.details.partial_observation,
     ).evidence_links;
     expect(links.length).toBeGreaterThan(0);
-    expect(closureOf(output)).toMatchObject({
-      publication: "not_published",
-      complete: false,
-      records: [],
-      omitted_count: links.length,
-      omitted: links.map((evidence_id) => ({
-        evidence_id,
-        reason: "not_captured",
-      })),
-    });
-    expect(await readdir(root)).toEqual([]);
-  },
-);
-
-it.each(["interrupt", "cleanup-failure"] as const)(
-  "preserves captured sources when direct finalization fails: %s",
-  async (scenario) => {
-    const workflow = await composedWorkflowFixture();
-    const controller = new AbortController();
-    const close = workflow.session.close.bind(workflow.session);
-    workflow.session.close = async () => {
-      workflow.session.close = close;
-      if (scenario === "interrupt") controller.abort();
-      const closed = await close();
-      if (scenario === "interrupt" || !closed.ok) return closed;
-      return err(
-        new ProviderCleanupError(
-          "fixture",
-          ["owned-root"],
-          { reason: "controlled session close failure" },
-          { operation: "close_binary" },
-        ),
+    const captured = complete.sourceEvidence ?? [];
+    expect(captured.map((record) => record.evidence_id).sort()).toEqual(
+      [...links].sort(),
+    );
+    for (const record of captured)
+      expect(workflow.closedRecords()).toContainEqual(record);
+    if (!requested) {
+      expect(output).not.toHaveProperty("details.diagnostics.evidence_bundle");
+      expect(await readdir(root)).toEqual([]);
+      const detached = await publishCliAnalysisEvidence(
+        { ...complete, sourceEvidence: [] },
+        publication,
       );
-    };
-    const root = await createTestTempDirectory("rea-closure-direct-captured-");
-    const complete = await runDirectAnalysis(
-      workflow.dependencies,
-      workflow.path,
-      "binary_overview",
-      {},
-      { signal: controller.signal, includeEvidenceSources: true },
-    );
-    const { value: output } = await publishCliAnalysisEvidence(complete, {
-      ...delivery(root),
-      signal: controller.signal,
-    });
-    const failure = output as {
-      code: string;
-      details: { partial_observation: unknown };
-    };
-    expect(failure.code).toBe(
-      scenario === "interrupt" ? "cancelled" : "cleanup_incomplete",
-    );
-    const links = parseEvidence(
-      failure.details.partial_observation,
-    ).evidence_links;
-    expect(links.length).toBeGreaterThan(0);
+      expect(closureOf(detached.value)).toMatchObject({
+        publication: "not_published",
+        complete: false,
+        records: [],
+        omitted_count: links.length,
+        omitted: links.map((evidence_id) => ({
+          evidence_id,
+          reason: "not_captured",
+        })),
+      });
+      expect(await readdir(root)).toEqual([]);
+      return;
+    }
     if (scenario === "cleanup-failure") {
-      const path = join(root, "evidence.json");
+      const path = publication.evidenceOutput;
       expect(output).toMatchObject({
         details: { diagnostics: { evidence_bundle: { path } } },
       });

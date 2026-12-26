@@ -384,19 +384,41 @@ const runAnalysis = async (
   let sourceEvidence: readonly Evidence[] | undefined;
   const captureSources = (
     evidence: Evidence,
-    supplied: readonly Evidence[] = [],
+    supplied?: readonly Evidence[],
   ): Result<null, AnalysisError> => {
-    if (!options.includeEvidenceSources) return ok(null);
-    const records = indexEvidenceById(supplied);
+    if (evidence.evidence_links.length === 0) {
+      if (options.includeEvidenceSources) sourceEvidence = [];
+      return ok(null);
+    }
+    const records =
+      supplied === undefined ? undefined : indexEvidenceById(supplied);
     const collected = collectInvestigationEvidenceClosure(
       {
         evidenceForAnalysis: (id) =>
-          records.get(id) ?? session.evidenceForAnalysis(id),
+          records?.get(id) ?? session.evidenceForAnalysis(id),
       },
       evidence.evidence_links,
     );
     sourceEvidence = collected.records;
-    return collected.result;
+    return options.includeEvidenceSources ? collected.result : ok(null);
+  };
+  const directExecution = (
+    execution: Result<AnalysisExecution, AnalysisError>,
+  ): Result<Evidence, AnalysisError> => {
+    if (!execution.ok) return execution;
+    const evidence = withEvidenceCallerInputPath(
+      createAnalysisExecutionEvidence(
+        tool,
+        evidenceParameters,
+        execution.value,
+        "observed",
+      ),
+      path,
+    );
+    const captured = captureSources(evidence, execution.value.sourceEvidence);
+    return captured.ok
+      ? ok(evidence)
+      : err(captured.error.retainPartialObservation(evidence));
   };
   const execute = async (): Promise<Result<Evidence, AnalysisError>> => {
     const inspectDirectory =
@@ -421,20 +443,7 @@ const runAnalysis = async (
             session.resourceScope,
           ),
       );
-      if (!execution.ok) return execution;
-      const evidence = withEvidenceCallerInputPath(
-        createAnalysisExecutionEvidence(
-          tool,
-          evidenceParameters,
-          execution.value,
-          "observed",
-        ),
-        path,
-      );
-      const captured = captureSources(evidence, execution.value.sourceEvidence);
-      if (!captured.ok)
-        return err(captured.error.retainPartialObservation(evidence));
-      return ok(evidence);
+      return directExecution(execution);
     }
     let isDirectory = false;
     if (BUNDLE_RESOURCE_OPERATIONS.has(tool)) {
@@ -445,18 +454,8 @@ const runAnalysis = async (
     if (BUNDLE_RESOURCE_OPERATIONS.has(tool) && isDirectory) {
       const opened = await session.openBundleResources(path, { signal });
       if (!opened.ok) return opened;
-      const execution = await session.execute(tool, arguments_, { signal });
-      if (!execution.ok) return execution;
-      return ok(
-        withEvidenceCallerInputPath(
-          createAnalysisExecutionEvidence(
-            tool,
-            evidenceParameters,
-            execution.value,
-            "observed",
-          ),
-          path,
-        ),
+      return directExecution(
+        await session.execute(tool, arguments_, { signal }),
       );
     }
     const prepared = await prepareSnapshot({
@@ -545,18 +544,7 @@ const runAnalysis = async (
       saveSnapshot: snapshotPath !== undefined,
       ...(options.progress === undefined ? {} : { progress: options.progress }),
     });
-    if (!executed.ok) {
-      if (options.includeEvidenceSources) {
-        const partial = recognizeEvidence(executed.error.partialObservation);
-        if (!partial.ok) executed.error.retainSecondaryFailure(partial.error);
-        else if (partial.value !== undefined) {
-          const captured = captureSources(partial.value);
-          if (!captured.ok)
-            executed.error.retainSecondaryFailure(captured.error);
-        }
-      }
-      return executed;
-    }
+    if (!executed.ok) return executed;
     const { cachePolicy } = executed.value;
     const evidence = withEvidenceCallerInputPath(executed.value.evidence, path);
     const captured = captureSources(evidence);
@@ -620,11 +608,6 @@ const runAnalysis = async (
         if (!released || published?.path === undefined)
           return err(written.error.retainPartialObservation(evidence));
       }
-      if (sourceEvidence === undefined && evidence.evidence_links.length > 0)
-        sourceEvidence = collectInvestigationEvidenceClosure(
-          session,
-          evidence.evidence_links,
-        ).records;
     }
     return ok(evidence);
   };
@@ -635,6 +618,20 @@ const runAnalysis = async (
     session,
     async () => {
       const result = await execute();
+      if (
+        !result.ok &&
+        sourceEvidence === undefined &&
+        result.error.partialObservation !== undefined
+      ) {
+        const partial = recognizeEvidence(result.error.partialObservation);
+        if (!partial.ok) {
+          if (options.includeEvidenceSources)
+            result.error.retainSecondaryFailure(partial.error);
+        } else if (partial.value !== undefined) {
+          const captured = captureSources(partial.value);
+          if (!captured.ok) result.error.retainSecondaryFailure(captured.error);
+        }
+      }
       if (
         !result.ok &&
         result.error.sourcePublicationRecovery?.completed.kind ===

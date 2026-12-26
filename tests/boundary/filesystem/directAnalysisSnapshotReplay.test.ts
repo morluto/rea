@@ -2489,6 +2489,52 @@ it("replays source-bearing direct analysis only while snapshot source Evidence i
   ).toBe(true);
 });
 
+it.each(["complete", undefined] as const)(
+  "distinguishes held and missing sources on a fresh run with detail %s",
+  async (detail) => {
+    const fixture = await createSnapshotReplayFixture(
+      "rea-direct-fresh-sources-",
+    );
+    const operation = "procedure_pseudo_code";
+    const provider = fixture.createProvider({
+      supportedOperations: [operation],
+      sourceEvidence: true,
+      sourceMissingLink: true,
+    });
+    const result = await runDirectAnalysis(
+      fixture.dependencies(provider),
+      fixture.path,
+      operation,
+      { procedure: "0x1000", document: "fixture" },
+      {},
+    );
+    if (!result.ok) throw result.error;
+    const [held] = result.value.evidence_links;
+    expect(held).toBeDefined();
+    const { value } = await publishCliAnalysisEvidence(result, {
+      operation,
+      signal: new AbortController().signal,
+      detail,
+      evidenceOutput: undefined,
+    });
+    expect(value).toMatchObject({
+      evidence_id: result.value.evidence_id,
+      source_closure: {
+        publication: "not_published",
+        complete: false,
+        omitted: [
+          { evidence_id: held, reason: "not_inlined" },
+          { evidence_id: `ev_${"0".repeat(64)}`, reason: "not_captured" },
+        ],
+        records: [],
+        recovery: expect.stringContaining("--evidence_output"),
+      },
+    });
+    expect(result).not.toHaveProperty("snapshotAvailable");
+    expect(fixture.starts).toHaveLength(1);
+  },
+);
+
 it("preserves captured sources when a transitive source is missing", async () => {
   const fixture = await createSnapshotReplayFixture(
     "rea-direct-partial-source-",
