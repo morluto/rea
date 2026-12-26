@@ -796,6 +796,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String call0 = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA Xtensa calling convention", null);
         if (call0 != null) result.add("xtensa_calling_convention", JsonParser.parseString(call0));
+        String xtensaLoops = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getString(ReaGhidraXtensaLoops.REPORT_KEY, null);
+        if (xtensaLoops != null) result.add("xtensa_hardware_loops", JsonParser.parseString(xtensaLoops));
         String riscvCallingConvention = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA RISC-V calling convention", null);
         if (riscvCallingConvention != null) result.add("riscv_calling_convention", JsonParser.parseString(riscvCallingConvention));
@@ -2425,7 +2428,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             flow.addProperty("kind", type.isCall() ? "call" : type.isJump() ? "jump" : decodedReturn ? "return" : type.isTerminal() ? "terminal" : "fallthrough");
             flow.addProperty("conditional", type.isConditional());
             flow.addProperty("computed", type.isComputed());
-            if (!type.isComputed()) for (Address target : instruction.getFlows()) destinations.add(canonicalAddress(target));
+            Address[] direct = type.isComputed() ? instruction.getDefaultFlows() : instruction.getFlows();
+            for (Address target : direct) destinations.add(canonicalAddress(target));
             for (Reference reference : instruction.getReferencesFrom()) references.add(instructionReference(reference));
             for (int index = 0; index < instruction.getNumOperands(); index++) {
                 JsonObject operand = new JsonObject();
@@ -6944,12 +6948,26 @@ public final class ReaGhidraBridge extends HeadlessScript {
             "x86".equalsIgnoreCase(currentProgram.getLanguage().getProcessor().toString());
     }
 
+    private boolean isXtensaProgram() {
+        return "Xtensa".equals(currentProgram.getLanguage().getProcessor().toString());
+    }
+
+    private static String hardwareLoopLimitation(Instruction instruction) {
+        return ReaGhidraXtensaLoops.lacksRepeat(instruction)
+            ? "The hardware loop at " + canonicalAddress(instruction.getAddress()) +
+                " can repeat the instructions that follow it. This analysis does not connect its end to its " +
+                "start, so pseudocode shows that code without the repeat and can leave other code out. " +
+                "Read the instructions from that address."
+            : null;
+    }
+
     private final class FunctionBoundaryLimitations {
         private final Function function;
         private final ExportMetadataBudget budget;
         private boolean budgetExhausted;
         private final boolean checkLoaderRelocations = !loaderInitializedRelocations.isEmpty();
         private final boolean checkBorlandSeh = isX86_32Program();
+        private final boolean checkHardwareLoops = isXtensaProgram();
         private final List<String> limitations = new ArrayList<>();
         private boolean inferredNoReturnCall;
         private final Set<Address> observedLoaderRelocations = new HashSet<>();
@@ -6995,6 +7013,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                         continue;
                     if (!retain(loaderInitializedRelocationLimitation(relocation))) return;
                 }
+            }
+            if (checkHardwareLoops) {
+                String loop = hardwareLoopLimitation(instruction);
+                if (loop != null && !retain(loop)) return;
             }
             if (checkBorlandSeh) {
                 if (beforePrevious != null && previous != null) {

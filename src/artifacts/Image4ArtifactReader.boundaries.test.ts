@@ -1,8 +1,9 @@
 import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
+import { openRegularFile } from "../filesystem/RegularFile.js";
 import {
   IMAGE4_MAX_DEPTH,
   IMAGE4_MAX_ELEMENTS,
@@ -144,3 +145,92 @@ it("stops an indefinite value that is not bounded by the nested parse", async ()
     manifest: null,
   });
 });
+
+it.each([
+  {
+    label: "prefix read",
+    bytes: () => im4p(),
+    failOnCall: 1,
+    partialBytes: 4,
+    expectNonZeroOffset: false,
+  },
+  {
+    label: "follow-up header read",
+    bytes: () => im4p(),
+    failOnCall: 2,
+    partialBytes: 1,
+    expectNonZeroOffset: false,
+  },
+  {
+    label: "non-zero offset child read",
+    bytes: () => im4p({ payload: Buffer.alloc(IMAGE4_MAX_NESTED_BYTES + 16) }),
+    failOnCall: 3,
+    partialBytes: 1,
+    expectNonZeroOffset: true,
+  },
+])(
+  "classifies a short $label inside the admitted size as read-coverage integrity",
+  async ({ bytes, failOnCall, partialBytes, expectNonZeroOffset }) => {
+    const path = await createTestTempFile(
+      "rea-img4-short-read-",
+      "image.im4p",
+      bytes(),
+    );
+    const admitted = await openRegularFile(path, { symlinks: "reject" });
+    const reader = new Image4ArtifactReader(path, admitted);
+    const originalRead = admitted.handle.read.bind(admitted.handle);
+    let calls = 0;
+    let injectedOffset: number | null | undefined;
+    let injectedLength: number | undefined;
+    const readSpy = vi
+      .spyOn(admitted.handle, "read")
+      .mockImplementation((async (
+        buffer: NodeJS.ArrayBufferView,
+        offset: number,
+        length: number,
+        position: number | null,
+      ) => {
+        calls += 1;
+        if (calls === failOnCall) {
+          injectedOffset = position;
+          injectedLength = length;
+          return originalRead(
+            buffer,
+            offset,
+            Math.min(partialBytes, length),
+            position,
+          );
+        }
+        if (calls > failOnCall) {
+          return { bytesRead: 0, buffer };
+        }
+        return originalRead(buffer, offset, length, position);
+      }) as typeof admitted.handle.read);
+    let failure: unknown;
+    try {
+      failure = await collectEntriesWithCoverage(reader).then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+    } finally {
+      readSpy.mockRestore();
+      await reader.close();
+      await admitted.handle.close();
+    }
+    expect(admitted.handle.fd).toBe(-1);
+    expect(typeof injectedOffset).toBe("number");
+    if (expectNonZeroOffset) {
+      expect(injectedOffset).toBeGreaterThan(0);
+    } else {
+      expect(injectedOffset).toBe(0);
+    }
+    expect(injectedLength).toBeGreaterThan(partialBytes);
+    expect(failure).toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+      message: expect.stringContaining(
+        `byte offset ${String(injectedOffset)} returned ${String(partialBytes)} ${partialBytes === 1 ? "byte" : "bytes"} instead of ${String(injectedLength)}`,
+      ),
+    });
+  },
+);
