@@ -1469,6 +1469,8 @@
 
 - Keep home showcase and percent controls usable when translations fail to load. [#21383](https://github.com/morluto/rea/pull/21383). Thanks @2SinceJuly.
 
+- Keep Windows shortcut blocks with unterminated fixed strings as raw Evidence and mark the report partial. [#10385](https://github.com/morluto/rea/pull/10385). Thanks @wnzai.
+
 - Report a Windows shortcut cut inside its 20-byte HeaderSize and CLSID signature as truncated. Thanks @Plastic-time.
 
 - Stop reporting the random node of a version-1 UUID in a Windows shortcut as a network card address. `mac` is now null for such a UUID. [#24593](https://github.com/morluto/rea/pull/24593). Thanks @Plastic-time.

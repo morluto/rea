@@ -205,24 +205,26 @@ const hotKey = (raw: number): WindowsShortcut["header"]["hotkey"] => {
   };
 };
 
-const latin1Z = (bytes: Buffer): string => {
-  const end = bytes.indexOf(0);
-  return bytes.subarray(0, end === -1 ? bytes.length : end).toString("latin1");
-};
+type ShortcutEncoding = "latin1" | "utf16le";
 
-const utf16TerminatorOf = (bytes: Buffer): number => {
+const terminatorOf = (bytes: Buffer, encoding: ShortcutEncoding): number => {
+  if (encoding === "latin1") return bytes.indexOf(0);
   for (let index = 0; index + 1 < bytes.length; index += 2) {
     if (bytes[index] === 0 && bytes[index + 1] === 0) return index;
   }
   return -1;
 };
 
-const utf16Z = (bytes: Buffer): string => {
-  const end = utf16TerminatorOf(bytes);
-  return bytes
-    .subarray(0, end === -1 ? bytes.length - (bytes.length % 2) : end)
-    .toString("utf16le");
+const terminatedString = (
+  bytes: Buffer,
+  encoding: ShortcutEncoding,
+): string | null => {
+  const end = terminatorOf(bytes, encoding);
+  return end === -1 ? null : bytes.toString(encoding, 0, end);
 };
+
+const shellItemName = (bytes: Buffer, encoding: ShortcutEncoding): string =>
+  terminatedString(bytes, encoding) ?? bytes.toString(encoding);
 
 const uuidV1 = (
   reader: BinaryReader,
@@ -599,7 +601,7 @@ const decodeIdListItem = (
     };
   }
   if (typeByte === 0x2f && data.length >= 2) {
-    const name = latin1Z(data.subarray(1));
+    const name = shellItemName(data.subarray(1), "latin1");
     if (name.length === 0) return raw();
     return {
       kind: "volume",
@@ -610,9 +612,10 @@ const decodeIdListItem = (
     };
   }
   if ((typeByte & 0x70) === 0x30 && data.length >= 14) {
-    const nameBytes = data.subarray(12);
-    const name =
-      (typeByte & 0x04) !== 0 ? utf16Z(nameBytes) : latin1Z(nameBytes);
+    const name = shellItemName(
+      data.subarray(12),
+      (typeByte & 0x04) !== 0 ? "utf16le" : "latin1",
+    );
     if (name.length === 0 || /[\u0001-\u001f]/u.test(name)) return raw();
     return {
       kind: "file_entry",
@@ -674,7 +677,7 @@ const fits = (bytes: Buffer, offset: number, size: number): boolean =>
   offset <= bytes.length &&
   size <= bytes.length - offset;
 
-const linkInfoStringReader = (encoding: "latin1" | "utf16le") => {
+const linkInfoStringReader = (encoding: ShortcutEncoding) => {
   const unicode = encoding === "utf16le";
   const label = unicode ? "Unicode" : "ANSI";
   return (
@@ -696,7 +699,7 @@ const linkInfoStringReader = (encoding: "latin1" | "utf16le") => {
       return null;
     }
     const slice = view.subarray(offset);
-    const end = unicode ? utf16TerminatorOf(slice) : slice.indexOf(0);
+    const end = terminatorOf(slice, encoding);
     if (end === -1) {
       note(
         walk,
@@ -709,7 +712,7 @@ const linkInfoStringReader = (encoding: "latin1" | "utf16le") => {
       return null;
     }
     charge(walk, end);
-    return slice.subarray(0, end).toString(encoding);
+    return slice.toString(encoding, 0, end);
   };
 };
 
@@ -1028,21 +1031,53 @@ const parseStringField = (
   }
 };
 
+const ENVIRONMENT_ANSI_BYTES = 260;
+const ENVIRONMENT_PAYLOAD_BYTES = ENVIRONMENT_ANSI_BYTES + 520;
+
 const FIXED_EXTRA_PAYLOAD_BYTES: Readonly<Partial<Record<number, number>>> = {
-  0xa0000001: 780,
+  0xa0000001: ENVIRONMENT_PAYLOAD_BYTES,
   0xa0000003: 88,
   0xa0000004: 4,
   0xa0000005: 8,
-  0xa0000007: 780,
+  0xa0000007: ENVIRONMENT_PAYLOAD_BYTES,
   0xa000000b: 20,
 };
 
-const environmentTargets = (
+const rawExtra = (payload: Buffer) => ({
+  kind: "raw" as const,
+  bytes: payload.length,
+  sha256: sha256Hex(payload),
+});
+
+const decodeEnvironment = (
   payload: Buffer,
-): { target_ansi: string; target_unicode: string } => {
+  walk: Walk,
+  offset: number,
+  isTarget: boolean,
+): WindowsShortcutExtraDataBlock["decoded"] => {
+  const ansi = terminatedString(
+    payload.subarray(0, ENVIRONMENT_ANSI_BYTES),
+    "latin1",
+  );
+  const unicode = terminatedString(
+    payload.subarray(ENVIRONMENT_ANSI_BYTES),
+    "utf16le",
+  );
+  if (ansi === null || unicode === null) {
+    walk.pathUncertainty.environment ||= isTarget;
+    note(
+      walk,
+      "malformed_structure",
+      offset + 8 + (ansi === null ? 0 : ENVIRONMENT_ANSI_BYTES),
+      "Environment ExtraData fixed string is not NUL-terminated",
+    );
+    return rawExtra(payload);
+  }
+  charge(walk, ansi.length + unicode.length * 2);
   return {
-    target_ansi: latin1Z(payload.subarray(0, 260)),
-    target_unicode: utf16Z(payload.subarray(260, 780)),
+    kind: isTarget ? "environment_variable" : "icon_environment",
+    target_ansi: ansi,
+    target_unicode: unicode,
   };
 };
 
@@ -1063,18 +1098,10 @@ const decodeExtra = (
       offset,
       `${extraSignatureName(signature)} requires a ${expectedBytes + 8}-byte block, got ${payload.length + 8} bytes`,
     );
-    return { kind: "raw", bytes: payload.length, sha256: sha256Hex(payload) };
+    return rawExtra(payload);
   }
   if (isEnvironmentTarget || signature === 0xa0000007) {
-    const targets = environmentTargets(payload);
-    charge(
-      walk,
-      targets.target_ansi.length + targets.target_unicode.length * 2,
-    );
-    return {
-      kind: isEnvironmentTarget ? "environment_variable" : "icon_environment",
-      ...targets,
-    };
+    return decodeEnvironment(payload, walk, offset, isEnvironmentTarget);
   }
   if (signature === 0xa0000003) {
     const length = reader.u32(0);
@@ -1086,9 +1113,18 @@ const decodeExtra = (
         offset,
         `TrackerDataBlock header is unsupported (Length 0x${length.toString(16)}, Version ${String(version)})`,
       );
-      return { kind: "raw", bytes: payload.length, sha256: sha256Hex(payload) };
+      return rawExtra(payload);
     }
-    const machine = latin1Z(payload.subarray(8, 24));
+    const machine = terminatedString(payload.subarray(8, 24), "latin1");
+    if (machine === null) {
+      note(
+        walk,
+        "malformed_structure",
+        offset + 16,
+        "TrackerDataBlock machine ID is not NUL-terminated",
+      );
+      return rawExtra(payload);
+    }
     charge(walk, machine.length);
     const droid0 = formatWindowsGuid(reader, 24);
     const droid1 = formatWindowsGuid(reader, 40);
