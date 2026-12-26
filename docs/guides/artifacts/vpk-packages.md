@@ -3,7 +3,9 @@
 `inspect-artifact` and `extract-artifact` read a Valve package (VPK) offline,
 such as `pak01_dir.vpk`. The file name does not matter. Recognition reads the
 signature `0x55AA1234` and a version of 1 or 2. Other versions, such as the one
-Respawn games use, stay unrecognized.
+Respawn games use, stay unrecognized. When the file ends inside the header or
+the directory tree it declares, a filesystem image or other format found in the
+same file takes precedence; otherwise the file is read as a cut package.
 
 ## What is read
 

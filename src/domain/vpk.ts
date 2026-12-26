@@ -32,10 +32,8 @@ const versionOf = (prefix: Uint8Array): number | undefined => {
   return reader.u32(0) === VPK_SIGNATURE ? reader.u32(4) : undefined;
 };
 
-export const hasVpkHeader = (prefix: Uint8Array): boolean => {
-  const version = versionOf(prefix);
-  return version === 1 || version === 2;
-};
+const headerBytesOf = (version: 1 | 2): number =>
+  version === 1 ? VPK_V1_HEADER_BYTES : VPK_V2_HEADER_BYTES;
 
 export interface VpkHeader {
   readonly version: 1 | 2;
@@ -61,7 +59,7 @@ export const parseVpkHeader = (
       `VPK version ${hex(version)} is not 1 or 2.`,
       { offset: 4, field: "version" },
     );
-  const headerBytes = version === 1 ? VPK_V1_HEADER_BYTES : VPK_V2_HEADER_BYTES;
+  const headerBytes = headerBytesOf(version);
   if (prefix.length < headerBytes)
     throw truncatedInput(
       VPK_FORMAT,
@@ -108,6 +106,18 @@ export const vpkTreeTruncation = (
           },
         },
       );
+
+export const observeVpkHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): { readonly state: "complete" | "incomplete" } | undefined => {
+  const version = versionOf(prefix);
+  if (version !== 1 && version !== 2) return undefined;
+  return prefix.length >= headerBytesOf(version) &&
+    vpkTreeTruncation(parseVpkHeader(prefix, fileSize), fileSize) === undefined
+    ? { state: "complete" }
+    : { state: "incomplete" };
+};
 
 export const vpkSizeLimitation = (
   { version, headerBytes, treeBytes, sections }: VpkHeader,

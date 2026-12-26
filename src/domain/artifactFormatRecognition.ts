@@ -33,7 +33,7 @@ import {
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { recognizeUf2 } from "./firmware/uf2.js";
 import { observeGodotPckHeader } from "./godotPckFormat.js";
-import { hasVpkHeader } from "./vpk.js";
+import { observeVpkHeader } from "./vpk.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
@@ -280,7 +280,13 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "godot-pck" }
       : { state: "signature", format: "godot-pck" };
   },
-  when("vpk", hasVpkHeader),
+  ({ prefix, fileSize }) => {
+    const header = observeVpkHeader(prefix, fileSize);
+    if (header === undefined) return undefined;
+    return header.state === "complete"
+      ? { state: "recognized", format: "vpk" }
+      : { state: "signature", format: "vpk" };
+  },
   ({ prefix, fileSize }) => {
     const header = observeUnityFsHeader(prefix, fileSize);
     if (header === undefined) return undefined;

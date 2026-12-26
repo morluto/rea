@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { recognizeArtifactFormat } from "./artifactFormatRecognition.js";
+import { buildErofsImage } from "../../tests/fixtures/erofsImage.js";
+import { buildExt4Image } from "../../tests/fixtures/ext4Image.js";
+import {
+  recognizeArtifactFormat,
+  recognizeBoundedArtifactFormat,
+} from "./artifactFormatRecognition.js";
+import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { parseVpkHeader, vpkEntries, type VpkEntry } from "./vpk.js";
 import {
   VPK_FIXTURE_ENTRIES,
@@ -33,6 +39,18 @@ const recognize = (bytes: Buffer) =>
     fileSize: bytes.length,
     espFlashLayout: false,
   });
+
+const recognizedFormats = (image: Buffer) => {
+  const input = {
+    prefix: image.subarray(0, 4096),
+    fileSize: image.length,
+    iso9660Descriptor: image.subarray(32768, 32775),
+  };
+  return [
+    recognizeArtifactFormat({ ...input, espFlashLayout: false })?.format,
+    recognizeBoundedArtifactFormat({ ...input, xmlPlistSignature: false }),
+  ];
+};
 
 const one = (entry: Partial<VpkFixtureEntry>): Buffer =>
   vpk([{ extension: "txt", directory: "d", name: "n", ...entry }]);
@@ -177,4 +195,41 @@ describe("VPK directory", () => {
     });
     expect(recognize(vpk([], { version: 0x0003_0002 }))).toBeUndefined();
   });
+
+  it.each([
+    ["ext4", () => buildExt4Image([]).bytes],
+    ["erofs", () => buildErofsImage([]).bytes],
+    ["iso9660", () => buildIso9660Image().bytes],
+  ] as const)(
+    "recognizes %s behind a header whose tree does not fit the file",
+    (format, build) => {
+      const image = build();
+      expect(recognizedFormats(image)).toEqual([format, format]);
+      for (const [version, headerBytes] of [
+        [1, 12],
+        [2, 28],
+      ] as const) {
+        vpk([], { version }).copy(image, 0, 0, headerBytes);
+        const available = image.length - headerBytes;
+        for (const treeBytes of [available + 1, 0xffff_fff0]) {
+          image.writeUInt32LE(treeBytes, 8);
+          expect(recognizedFormats(image)).toEqual([format, format]);
+        }
+        image.writeUInt32LE(available, 8);
+        expect(recognizedFormats(image)).toEqual(["vpk", "vpk"]);
+      }
+    },
+  );
+
+  it.each([1, 2])(
+    "recognizes a cut version %i package that holds no other format",
+    (version) => {
+      const image = vpk(VPK_FIXTURE_ENTRIES, { version });
+      for (const bytes of [8, 11, 20, 60])
+        expect(
+          recognizedFormats(image.subarray(0, bytes)),
+          String(bytes),
+        ).toEqual(["vpk", "vpk"]);
+    },
+  );
 });
