@@ -2,6 +2,7 @@ import type { Writable } from "node:stream";
 
 import {
   cliCompletionShell,
+  isCliOutputSwitch,
   isProjectScopedAmpRegistration,
   parseCliGlobalArguments,
   type CliGlobalArguments,
@@ -54,8 +55,7 @@ const canUseRecordedPage = (global: CliGlobalArguments): boolean => {
   if (flags.has("--llms"))
     return (
       [...flags].every(
-        (flag) =>
-          flag === "--llms" || flag === "--json" || flag === "--token-count",
+        (flag) => flag === "--llms" || isCliOutputSwitch(flag),
       ) &&
       outputValues.every(
         ({ flag }) =>

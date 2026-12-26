@@ -4,7 +4,7 @@ import {
   CLI_BUILTIN_FLAGS,
   CLI_COMPLETION_SHELLS,
   cliCompletionShell,
-  OUTPUT_SWITCHES,
+  isCliOutputSwitch,
   VALUED_OUTPUT_FLAGS,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
@@ -273,7 +273,7 @@ export const createCliCompletions = (
       if (
         CLI_BUILTIN_FLAGS.has(flag) &&
         flag !== "--schema" &&
-        !OUTPUT_SWITCHES.has(flag)
+        !isCliOutputSwitch(flag)
       )
         return false;
     if (!readCliOutputArguments(global).validation.ok) return false;

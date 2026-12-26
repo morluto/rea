@@ -311,6 +311,11 @@ const ROOT_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
   },
   { label: "--llms", arguments: ["--llms"], assertOutput: assertRootIndex },
   {
+    label: "root index with output switches",
+    arguments: ["--no-retain", "--llms", "--timings=false"],
+    assertOutput: assertRootIndex,
+  },
+  {
     label: "JSON index",
     arguments: ["--llms", "--json"],
     assertOutput: (stdout) => {
@@ -436,6 +441,17 @@ const SCOPED_INDEX_CASES: readonly LazyDiscoveryCase[] = [
       const rows = llmsCommandRows(stdout);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toContain("`rea list-cutter-sessions`");
+    },
+  },
+  {
+    label: "scoped index with output switches",
+    arguments: ["analyze", "--llms", "--json", "--full-output", "--timings"],
+    assertOutput: (stdout) => {
+      expect(JSON.parse(stdout)).toEqual({
+        version: "incur.v1",
+        commands: [{ name: "analyze", description: expect.any(String) }],
+        globals: expect.any(Object),
+      });
     },
   },
   {
