@@ -42,6 +42,7 @@ import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 const BOOTSTRAP_RUNTIME = "webpack-bootstrap";
 
 interface BootstrapExternals {
+  readonly replacedKeys: ReadonlySet<string>;
   readonly loaderProven: boolean;
   readonly loaderBindingIds: ReadonlySet<string>;
   readonly interopGetterBindingIds: ReadonlySet<string>;
@@ -569,6 +570,7 @@ const proveBootstrapExternals = (
       );
   }
   return {
+    replacedKeys: integrity.replacedKeys,
     loaderProven: integrity.contained && integrity.cachedKeys?.size !== 0,
     loaderBindingIds,
     ...canonicalWebpackRuntimeHelpers(loaderBindingIds, bootstrap.body, state),

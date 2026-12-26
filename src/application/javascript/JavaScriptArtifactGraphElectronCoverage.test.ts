@@ -124,10 +124,10 @@ describe("Electron semantic coverage", () => {
       `3:(e,t,n)=>{t.set=(id,key,value)=>{n.c[id][key]=value}}},c={};` +
       `function n(t){var r=c[t];if(void 0!==r)return r.exports;var o=c[t]={exports:{}};return m[t](o,o.exports,n),o.exports}` +
       `n.c=c;${patch}n(2)})();`;
-    const entry = await analyzedEntry(bundle("n(3);"), "main.cjs");
-    const { unproven, browserWindows, limitations, ipc } = graphForEntries([
-      entry,
-    ]);
+    const { unproven, browserWindows, limitations, ipc } = await graphFor(
+      bundle("n(3);"),
+      "main.cjs",
+    );
     expect(browserWindows).toBe(0);
     expect(ipc).toMatchObject({ operations: 0, main_handlers: 0 });
     expect(unproven).toEqual({
@@ -138,12 +138,16 @@ describe("Electron semantic coverage", () => {
     });
     expect(limitations.join(" ")).toContain("Conditional Electron findings");
     expect(limitations).not.toContain(EMPTY_COVERAGE);
-    const proven = graphForEntries([
-      await analyzedEntry(
-        bundle("").replace("n.c[id][key]=value", "return id"),
-        "main.cjs",
-      ),
-    ]);
+    const replaced = await graphFor(bundle("n.c[1]={exports:{}};"), "main.cjs");
+    expect(replaced).toMatchObject({
+      browserWindows: 0,
+      ipc: { operations: 0, main_handlers: 0 },
+      unproven: undefined,
+    });
+    const proven = await graphFor(
+      bundle("").replace("n.c[id][key]=value", "return id"),
+      "main.cjs",
+    );
     expect(proven).toMatchObject({
       browserWindows: 1,
       ipc: { operations: 2, main_handlers: 2 },

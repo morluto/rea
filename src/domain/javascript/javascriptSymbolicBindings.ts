@@ -2674,7 +2674,8 @@ export class JavaScriptSymbolicBindings {
       }
       if (loaderId) values.set(loaderId, { kind: "loader", modules });
       this.#environments.set(factory, environment);
-      modules.set(moduleKey, namespace);
+      if (!proof?.replacedKeys.has(moduleKey))
+        modules.set(moduleKey, namespace);
     }
     this.#bootstrapTables.push({ tableAliases, modules });
   }
