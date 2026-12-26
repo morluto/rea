@@ -32,6 +32,7 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { OwnedProviderProcessSpawnOptions } from "../process/ProviderProcess.js";
 import type { BinaryNinjaHeadlessLauncher } from "./BinaryNinjaHeadlessBridgeProcess.js";
 import type { AvailableBinaryNinjaHeadlessInstallation } from "./BinaryNinjaHeadlessInstallation.js";
+import { BINARY_NINJA_HEADLESS_LIMITATIONS } from "./BinaryNinjaHeadlessProviderCapabilities.js";
 import {
   BINARY_NINJA_BRIDGE_ENVIRONMENT,
   BinaryNinjaHeadlessSessionClient,
@@ -200,6 +201,32 @@ describe("Binary Ninja headless inventories", () => {
     }
   });
 
+  it.each([
+    [{ pattern: "run" }, ["Run", "App::Run()", "_ZN3App3RunEv"]],
+    [
+      { pattern: "^_ZN", mode: "regex", case_sensitive: true },
+      ["_ZN3App3RunEv"],
+    ],
+    [{ pattern: "main|::run", mode: "regex" }, ["App::Run()"]],
+  ] as const)(
+    "keeps the primary name and reports matched aliases for %o",
+    async (query, aliases) => {
+      const client = createClient(await createTarget(), "aliases");
+      try {
+        const match = unwrap(await client.execute("search_procedures", query));
+        expect(match.result).toEqual([
+          expect.objectContaining({
+            address: "0x140001000",
+            value: "main",
+            matched_aliases: aliases,
+          }),
+        ]);
+      } finally {
+        expect(await client.close()).toMatchObject({ ok: true });
+      }
+    },
+  );
+
   it("lists and searches procedures and strings with typed rows", async () => {
     const target = await createTarget();
     const client = createClient(target);
@@ -280,6 +307,10 @@ describe("Binary Ninja headless inventories", () => {
       expect(literal.result).toEqual([
         expect.objectContaining({ value: "main" }),
       ]);
+      expect(literal.result).not.toHaveProperty("[0].matched_aliases");
+      expect(literal.limitations).toContainEqual(
+        expect.stringMatching(/search.*short.*full.*raw/iu),
+      );
     } finally {
       expect(await client.close()).toMatchObject({ ok: true });
     }
@@ -366,6 +397,7 @@ describe("Binary Ninja headless function observations", () => {
         }),
       );
       expect(window.result).toMatchObject({
+        limitations: [expect.stringContaining("disassembly")],
         procedure: {
           address: "0x140001000",
           body: { available: true, non_contiguous: true, total_bytes: 80 },
@@ -407,6 +439,16 @@ describe("Binary Ninja headless function observations", () => {
       );
       const parsed = functionDossierSchema.parse(dossier.result);
       expect(parsed.procedure.signature).toBe("int32_t main()");
+      expect(parsed.limitations).toContainEqual(
+        expect.stringContaining("Pseudo C"),
+      );
+      for (const shared of BINARY_NINJA_HEADLESS_LIMITATIONS) {
+        expect(dossier.limitations).toContain(shared);
+        expect(parsed.limitations).not.toContain(shared);
+      }
+      for (const limitation of dossier.limitations)
+        if (!BINARY_NINJA_HEADLESS_LIMITATIONS.includes(limitation))
+          expect(parsed.limitations).toContain(limitation);
       expect(parsed.procedure.locals).toEqual([
         {
           description: "int32_t var_18",
@@ -461,6 +503,10 @@ describe("Binary Ninja headless function observations", () => {
         status: "unknown",
         limited_directions: ["callers", "callees"],
       });
+      if (dossier.relationshipCoverage?.status === "unknown")
+        expect(parsed.limitations).toContain(
+          dossier.relationshipCoverage.reason,
+        );
     } finally {
       expect(await client.close()).toMatchObject({ ok: true });
     }

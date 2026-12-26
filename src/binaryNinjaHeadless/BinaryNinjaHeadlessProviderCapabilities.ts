@@ -39,27 +39,32 @@ export const isBinaryNinjaHeadlessOperation = (
 ): operation is BinaryNinjaHeadlessOperation => operationSet.has(operation);
 
 export const BINARY_NINJA_HEADLESS_LIMITATIONS = Object.freeze([
-  "Provider version identifies the REA Binary Ninja headless adapter. The Binary Ninja core version is observed when the owned interpreter starts and is reported in raw results and health output, not committed in the analysis profile.",
-  "REA starts an owned headless Binary Ninja Python interpreter with user plugins, repository plugins and user settings disabled, loads the admitted file read-only after verifying its Raw view digest, and waits for default auto-analysis. No Binary Ninja database is created or saved.",
-  "Results are live observations of that owned analysis and are never replayed from analysis snapshots.",
-  "Caller cancellation and the startup deadline stop the owned interpreter; the next request starts a fresh load and analysis.",
-  "Binary Ninja requires a license edition that permits headless use. REA neither checks nor changes licensing; an engine that refuses headless use fails closed with its own error.",
+  "The profile identifies the adapter version. Raw results and health report the startup core version.",
+  "REA verifies the Raw digest before default read-only analysis in its own Python process. User settings, user plugins and repository plugins are disabled. No database is created or saved.",
+  "Live results only. REA never replays snapshots.",
+  "Cancellation or startup timeout stops the interpreter. The next request reloads and reanalyzes.",
+  "The engine enforces headless licensing. REA neither checks nor changes the license and reports refusals.",
 ]);
 
 const PSEUDO_C_LIMITATION =
-  "Pseudocode is Binary Ninja's Pseudo C language representation of the function, not original source and not text-equivalent to other providers.";
+  "Binary Ninja Pseudo C reconstructs code. It can differ from source and other decompilers.";
 const STRING_LIMITATION =
-  "Strings are Binary Ninja's detected string references with its reported string type and byte length; undefined or packed literals may be absent, and an empty search does not establish that text is absent from the artifact.";
-const NAME_LIMITATION =
-  "Names match exactly against Binary Ninja short, full and raw symbol names; sub_ default names are reported with default symbol source. Thunk targets are derived only when a thunk has exactly one callee.";
+  "Detected strings include engine type and byte length. Missing matches cannot rule out packed or untyped text.";
+const SYMBOL_LIMITATION =
+  "Generated sub_ symbols have default source. Thunk targets require one callee.";
+const NAME_LIMITATION = `Exact selectors accept short, full and raw names. ${SYMBOL_LIMITATION}`;
+const SEARCH_LIMITATION = `Search checks primary, short, full and raw names. ${SYMBOL_LIMITATION}`;
 
 export const binaryNinjaHeadlessLimitationsFor = (
   operation: string,
+  scope: "observation" | "result" = "observation",
 ): readonly string[] => {
-  const common = [...BINARY_NINJA_HEADLESS_LIMITATIONS];
+  const common =
+    scope === "observation" ? BINARY_NINJA_HEADLESS_LIMITATIONS : [];
   switch (operation) {
-    case "list_procedures":
     case "search_procedures":
+      return [...common, SEARCH_LIMITATION];
+    case "list_procedures":
     case "procedure_address":
       return [...common, NAME_LIMITATION];
     case "list_strings":
@@ -99,8 +104,8 @@ export const binaryNinjaHeadlessLimitationsFor = (
         PSEUDO_C_LIMITATION,
         NAME_LIMITATION,
         STRING_LIMITATION,
-        "Incoming references are observed at the function entry and basic-block starts; references into instruction interiors are not enumerated. Reference edges carry Binary Ninja's code, call or data category but no typed reference flags.",
-        "Basic-block end addresses are inclusive; successors are the block's outgoing edge targets.",
+        "Incoming references cover entry and block starts only. Edges distinguish code, call and data without typed flags.",
+        "Block ends are inclusive. Successors are outgoing edge targets.",
       ];
     default:
       return common;

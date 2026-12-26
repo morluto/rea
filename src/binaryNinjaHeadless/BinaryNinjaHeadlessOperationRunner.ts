@@ -12,6 +12,8 @@ import {
 import {
   analysisSearchPredicate,
   analysisSearchQuerySchema,
+  matchProcedureNames,
+  type AnalysisSearchQuery,
 } from "../domain/analysisSearch.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { EvidenceLocation } from "../domain/evidence.js";
@@ -38,6 +40,7 @@ import {
   projectFunctionDossier,
   projectInstructionWindow,
   projectProcedureRow,
+  type BinaryNinjaBridgeFunctionIdentity,
   type BinaryNinjaBridgeFunctionResult,
 } from "./BinaryNinjaHeadlessProtocolValues.js";
 import {
@@ -45,6 +48,9 @@ import {
   binaryNinjaHeadlessLimitationsFor,
   type BinaryNinjaHeadlessOperation,
 } from "./BinaryNinjaHeadlessProviderCapabilities.js";
+
+const procedureAliases = ({ symbol }: BinaryNinjaBridgeFunctionIdentity) =>
+  symbol === null ? [] : [symbol.short_name, symbol.full_name, symbol.raw_name];
 
 export interface BinaryNinjaOperationOutcome {
   readonly result: JsonValue;
@@ -280,17 +286,34 @@ export class BinaryNinjaHeadlessOperationRunner {
     signal: AbortSignal | undefined,
   ): Promise<BinaryNinjaOperationOutcome> {
     const raw = await this.bridge.request("functions", {}, signal);
-    const items = z
-      .array(bridgeFunctionIdentitySchema)
-      .parse(raw)
-      .map(projectProcedureRow);
-    return {
-      result:
-        operation === "list_procedures"
-          ? items
-          : await this.#search(operation, parameters, items, signal),
-      rawResult: raw,
-    };
+    const rows = z.array(bridgeFunctionIdentitySchema).parse(raw);
+    if (operation === "list_procedures")
+      return { result: rows.map(projectProcedureRow), rawResult: raw };
+
+    const query = analysisSearchQuerySchema.parse(parameters);
+    let matches: (name: string) => boolean;
+    if (query.mode === "literal") matches = analysisSearchPredicate(query);
+    else {
+      const names = new Set<string>();
+      for (const row of rows) {
+        names.add(row.name);
+        for (const alias of procedureAliases(row)) names.add(alias);
+      }
+      const values = [...names];
+      const indices = await this.#matchRegex(operation, query, values, signal);
+      const accepted = new Set(indices.map((index) => values[index]!));
+      matches = (name) => accepted.has(name);
+    }
+    const result = [];
+    for (const row of rows) {
+      const found = matchProcedureNames(
+        projectProcedureRow(row),
+        procedureAliases(row),
+        matches,
+      );
+      if (found !== undefined) result.push(found);
+    }
+    return { result, rawResult: raw };
   }
 
   async #strings(
@@ -314,7 +337,7 @@ export class BinaryNinjaHeadlessOperationRunner {
       result:
         operation === "list_strings"
           ? items
-          : await this.#search(operation, parameters, items, signal),
+          : await this.#searchStrings(parameters, items, signal),
       rawResult: raw,
       limitations:
         undecodable === 0
@@ -410,7 +433,7 @@ export class BinaryNinjaHeadlessOperationRunner {
               ? result.assembly.map(formatInstruction).join("\n")
               : projectInstructionWindow(
                   result,
-                  binaryNinjaHeadlessLimitationsFor(operation),
+                  binaryNinjaHeadlessLimitationsFor(operation, "result"),
                 ),
         };
       }
@@ -443,7 +466,10 @@ export class BinaryNinjaHeadlessOperationRunner {
           functionDossierFacets,
           bridgeFunctionResultSchema,
         );
-        const limitations = binaryNinjaHeadlessLimitationsFor(operation);
+        const limitations = binaryNinjaHeadlessLimitationsFor(
+          operation,
+          "result",
+        );
         const coverage = combineFunctionRelationshipCoverage(
           callerCoverage(),
           calleeCoverage(result),
@@ -468,8 +494,7 @@ export class BinaryNinjaHeadlessOperationRunner {
     }
   }
 
-  async #search<T extends { readonly value: string }>(
-    operation: "search_procedures" | "search_strings",
+  async #searchStrings<T extends { readonly value: string }>(
     parameters: Readonly<Record<string, JsonValue>>,
     items: readonly T[],
     signal: AbortSignal | undefined,
@@ -479,16 +504,31 @@ export class BinaryNinjaHeadlessOperationRunner {
       const matches = analysisSearchPredicate(query);
       return items.filter(({ value }) => matches(value));
     }
+    const indices = await this.#matchRegex(
+      "search_strings",
+      query,
+      items.map(({ value }) => value),
+      signal,
+    );
+    return indices.map((index) => items[index]!);
+  }
+
+  async #matchRegex(
+    operation: "search_procedures" | "search_strings",
+    query: AnalysisSearchQuery,
+    values: string[],
+    signal: AbortSignal | undefined,
+  ) {
     const matched = await matchRegexValues({
       operation,
       pattern: query.pattern,
       caseSensitive: query.case_sensitive,
-      values: items.map(({ value }) => value),
+      values,
       signal,
       deadline: this.regexOptions.regexMatchingDeadline,
       heapRequest: this.regexOptions.regexWorkerHeapRequest,
     });
     if (!matched.ok) throw matched.error;
-    return matched.value.map((index) => items[index]!);
+    return matched.value;
   }
 }
