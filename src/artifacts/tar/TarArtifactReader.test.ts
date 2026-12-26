@@ -583,6 +583,32 @@ describe.each([
     ]);
   });
 
+  it.each([
+    { type: "g", record: "24 GNU.volume.label=été\n" },
+    { type: "x", record: "32 GNU.volume.filename=café.bin\n" },
+  ])(
+    "reads past a non-UTF-8 GNU volume record: $record",
+    async ({ type, record }) => {
+      const data = Buffer.from(record, "latin1");
+      expect(data).toHaveLength(Number.parseInt(record, 10));
+      const result = await read(
+        build([
+          { name: "PaxHeader", type, data },
+          { name: "first.txt", data: "a" },
+          { name: "second.txt", data: "b" },
+        ]),
+      );
+      expect(result.entries.map(({ path }) => path)).toEqual([
+        "first.txt",
+        "second.txt",
+      ]);
+      expect(result.metadata).toMatchObject({ end_state: "end-marker" });
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
   it("omits typeflag D as a vendor record outside GNU headers", async () => {
     const result = await read(
       build([

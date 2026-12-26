@@ -386,7 +386,11 @@ const PAX_BINARY_KEYWORDS = new Set([
   "GNU.sparse.name",
 ]);
 
-const PAX_DUMP_DIRECTORY_KEYWORD = "GNU.dumpdir";
+const PAX_UNINTERPRETED_KEYWORDS = new Set([
+  "GNU.dumpdir",
+  "GNU.volume.filename",
+  "GNU.volume.label",
+]);
 
 const SCHILY_XATTR_PREFIX = "SCHILY.xattr.";
 
@@ -413,18 +417,15 @@ export const parsePaxRecords = (
       isStrictUtf8(key)
     )
       return;
-    if (keyword === PAX_DUMP_DIRECTORY_KEYWORD) {
-      records.set(keyword, bufferView(value).toString("latin1"));
-      return;
-    }
     const utf8 = isStrictUtf8(value);
-    if (!utf8 && !PAX_BINARY_KEYWORDS.has(keyword)) {
+    const uninterpreted = PAX_UNINTERPRETED_KEYWORDS.has(keyword);
+    if (!utf8 && !uninterpreted && !PAX_BINARY_KEYWORDS.has(keyword)) {
       invalidValue = true;
       return;
     }
     const text = bufferView(value).toString(utf8 ? "utf8" : "latin1");
     records.set(keyword, text);
-    if (utf8) latin1.delete(keyword);
+    if (utf8 || uninterpreted) latin1.delete(keyword);
     else latin1.add(keyword);
     if (keyword === "hdrcharset") binary = text === "BINARY";
   });
