@@ -3,7 +3,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { cliAnalysisFailure } from "../../src/cliLogging.js";
+import {
+  cliAnalysisFailure,
+  cliFailureFromDocument,
+} from "../../src/cliLogging.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { AnalysisInputError } from "../../src/domain/analysisErrorCore.js";
 import {
@@ -12,7 +15,7 @@ import {
 } from "../../src/cli/analysisEvidenceDelivery.js";
 import { createEvidence } from "../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
-import { err, ok } from "../../src/domain/result.js";
+import { ok } from "../../src/domain/result.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 vi.mock("node:v8", () => ({
@@ -44,12 +47,15 @@ it("keeps the original failure when a labelled result needs no delivery changes"
 
 it("keeps an unstructured command failure through Evidence delivery", async () => {
   const failure = { error: "The command did not complete" };
-  const output = await publishCliAnalysisEvidence(err(failure), {
-    operation: "fixture",
-    signal: new AbortController().signal,
-    detail: "complete",
-    evidenceOutput: undefined,
-  });
+  const output = await publishCliEvidenceOutcome(
+    cliFailureFromDocument(failure),
+    {
+      operation: "fixture",
+      signal: new AbortController().signal,
+      detail: "complete",
+      evidenceOutput: undefined,
+    },
+  );
   expect(output.failure).toEqual({ kind: "command" });
   expect(output.value).toBe(failure);
 });

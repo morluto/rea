@@ -9,7 +9,8 @@ import {
   inspectAnalysisView,
   summarizeOverBudgetEvidence,
 } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { cliAnalysisFailure } from "../../../src/cliLogging.js";
+import { publishCliEvidenceOutcome } from "../../../src/cli/analysisEvidenceDelivery.js";
 import {
   cliDeliveredEvidence,
   withCliResultControls,
@@ -28,7 +29,6 @@ import {
 } from "../../../src/domain/analysisResourceLimits.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
-import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { retainedEvidenceUri } from "../../../src/server/retainedEvidenceResource.js";
@@ -516,13 +516,10 @@ it.each(["partial observation", "failure report"] as const)(
 it("delivers an over-budget partial observation as its summary on the CLI, with the bundle or the rerun arguments", async () => {
   const large = await entropyEvidence(1024 * 1024);
   const publish = (partial: Evidence, evidenceOutput?: string) =>
-    publishCliAnalysisEvidence(
-      {
-        ok: false,
-        error: projectAnalysisError(
-          stoppedWith(partial, "inspect_byte_entropy"),
-        ) as unknown as JsonValue,
-      },
+    publishCliEvidenceOutcome(
+      cliAnalysisFailure(
+        projectAnalysisError(stoppedWith(partial, "inspect_byte_entropy")),
+      ),
       {
         operation: "inspect_byte_entropy",
         signal: new AbortController().signal,
@@ -601,13 +598,10 @@ it("keeps the paging call when a summarized partial's bundle commits but its cle
   let failure: Failure;
   try {
     failure = (
-      await publishCliAnalysisEvidence(
-        {
-          ok: false,
-          error: projectAnalysisError(
-            stoppedWith(large, "inspect_byte_entropy"),
-          ) as unknown as JsonValue,
-        },
+      await publishCliEvidenceOutcome(
+        cliAnalysisFailure(
+          projectAnalysisError(stoppedWith(large, "inspect_byte_entropy")),
+        ),
         {
           operation: "inspect_byte_entropy",
           signal: new AbortController().signal,
