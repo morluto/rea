@@ -2992,6 +2992,8 @@
 
 - Reduce path collision analysis overhead in large artifact inventories.
 
+- Skip case folding where an artifact path has no sibling spellings.
+
 - Preserve build paths from large Go linker argument lists in release-exposure audits. [#19805](https://github.com/morluto/rea/pull/19805). Thanks @ShuaixinHuang01.
 
 - Skip cancelled APK signature requests at queue handoff so the next live request can use the scan slot. [#19461](https://github.com/morluto/rea/pull/19461). Thanks @ShuaixinHuang.
