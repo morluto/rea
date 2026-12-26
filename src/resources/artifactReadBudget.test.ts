@@ -69,13 +69,23 @@ it("leaves other reader limits to their own projection", () => {
 });
 
 it("admits a buffered read against the allowance without reading or charging it", async () => {
-  const before = underlyingReads.length;
+  const reads: number[] = [];
+  const handle = {
+    sha256: "a".repeat(64),
+    size: 1 << 20,
+    prefix: Buffer.alloc(4096),
+    readRange: async (_offset: number, length: number) => {
+      reads.push(length);
+      return Buffer.alloc(length);
+    },
+  };
   const budgeted = budgetArtifactReads(
     handle,
     maxFileBytesReadBudget(4196, 1 << 29),
   );
   expect(() => budgeted.admit?.(101)).toThrow(ArtifactReaderFailure);
   expect(() => budgeted.admit?.(100)).not.toThrow();
+  expect(reads).toEqual([]);
   await expect(budgeted.readRange(0, 100)).resolves.toHaveLength(100);
-  expect(underlyingReads.length).toBe(before + 1);
+  expect(reads).toEqual([100]);
 });
