@@ -246,12 +246,8 @@ function timingVerifier({ api, branch, events, now, repository }) {
 
 async function verifyTimingRuns({ pages, limit, ...source }) {
   const { eligible, accepted, verify } = timingVerifier(source);
-  const recentSchedules = async (direct) =>
-    limit > 1 && direct.length >= limit
-      ? (await listRuns(source, "event=schedule", RECENT_SCHEDULES))
-          .filter((run) => run?.event === "schedule")
-          .map(normalizeWorkflowRun)
-      : [];
+  const recentSchedules =
+    limit > 1 ? listRuns(source, "event=schedule", RECENT_SCHEDULES) : [];
   const candidates = [];
   const successful = new Map();
   const acceptListed = async (artifacts) => {
@@ -267,7 +263,11 @@ async function verifyTimingRuns({ pages, limit, ...source }) {
       Math.max(0, MAX_CANDIDATES - candidates.length),
     );
     const scheduled =
-      candidates.length === 0 ? await recentSchedules(direct) : [];
+      candidates.length === 0
+        ? (await recentSchedules)
+            .filter((run) => run?.event === "schedule")
+            .map(normalizeWorkflowRun)
+        : [];
     candidates.push(...page);
     const scheduledRun = (artifact) =>
       scheduled.find((entry) => eligible(entry, artifact));

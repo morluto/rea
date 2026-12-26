@@ -1409,11 +1409,14 @@ only. Failed, cancelled, or missing selected shards still fail the required gate
 and aggregate coverage thresholds remain enforced in full qualification.
 A complete shard merge on a default-branch push, schedule, or manual run can
 publish timing history. Fast runs publish `test-timings-fast` and full runs
-publish `test-timings-full`. The build job accepts only verified artifacts from
-successful default-branch CI runs that match its tier. It lists one page of
-matching artifacts and checks up to five producer runs individually. When
-eligible artifacts remain, it can check them against up to three pages of
-successful CI runs within the shared 20-second lookup budget. Complete fast
+publish `test-timings-full`. The build job verifies the artifact's tier, repository,
+default branch, workflow, commit and age. For complete suites, it looks up the
+12 most recent scheduled runs while listing artifacts. Selected fast runs skip
+the schedule lookup. It checks up to five candidates using matching scheduled
+runs or individual run lookups. A failed, cancelled or timed-out run also needs
+proof that its portable job passed the shard gate and published the artifact
+during that attempt. The job can search additional artifact pages and up to
+three pages of successful runs within the shared 20-second budget. Complete fast
 and full suites use each file's median duration from up to three verified
 reports for their tier. Selected fast runs use one report. A tier with no
 qualifying artifact leaves history unset. Timing weights come from Vitest module
