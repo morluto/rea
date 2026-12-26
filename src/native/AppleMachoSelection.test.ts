@@ -116,6 +116,34 @@ it("preserves the selected layout's truncation diagnosis when a segment lacks it
   );
 });
 
+it.each([
+  [64, 0, "segment_command", 0, 64, 72],
+  [72, 1, "section_table", 72, 0, 80],
+  [80, 2, "section_table", 72, 8, 160],
+] as const)(
+  "bounds a %i-byte segment within its command in a universal image",
+  (size, count, field, relative, availableBytes, requiredBytes) => {
+    const command = Buffer.alloc(size);
+    command.writeUInt32LE(LC.SEGMENT_64, 0);
+    command.writeUInt32LE(size, 4);
+    if (size >= 72) command.writeUInt32LE(count, 64);
+    const thin = machoImage({ cpu: CPU.arm64, commands: [command] });
+    const fat = Buffer.from(fatImage([{ cpu: CPU.arm64, bytes: thin }]));
+    const slice = fatSliceRange(fat, 0);
+    expect(() => layoutFor(fat, "arm64", slice)).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "macho",
+          field,
+          offset: slice.offset + 32 + relative,
+          extent: { availableBytes, requiredBytes },
+        }),
+      }),
+    );
+  },
+);
+
 const registerThinCpuFamilyControls = (): void => {
   it.each([
     { cpu: CPU.x86_64, architecture: "arm64" },
