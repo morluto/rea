@@ -2,10 +2,11 @@ import { importVerifierSource } from "./verifier-source-loader.mjs";
 
 let implementation;
 
-export async function createOwnedMcpStdioTransport({
-  gracefulInputCloseMs = 2000,
-  ...options
-}) {
+/** @param {(chunk: unknown) => void} [onStderr] */
+export async function createOwnedMcpStdioTransport(
+  { gracefulInputCloseMs = 2000, ...options },
+  onStderr,
+) {
   implementation ??= importVerifierSource(
     new URL("../../src/process/OwnedMcpStdioTransport.ts", import.meta.url)
       .href,
@@ -19,5 +20,6 @@ export async function createOwnedMcpStdioTransport({
     gracefulInputCloseMs,
     maxDiagnosticBytes: 64 * 1024,
     diagnosticRetention: "tail",
+    ...(onStderr === undefined ? {} : { onStderr }),
   });
 }

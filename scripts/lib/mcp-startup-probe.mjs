@@ -1,27 +1,33 @@
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+import { StringDecoder } from "node:string_decoder";
 
 import { Client, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { mcpPhaseBudgetRecovery } from "../../dist/config/mcpStartupBudgets.js";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "./owned-mcp-stdio.mjs";
 
 const RSS_SAMPLE_INTERVAL_MS = 10;
 const MAXIMUM_PROFILE_BUFFER_BYTES = 2 * 1_024 * 1_024;
 const MAXIMUM_PROFILE_MODULES = 10_000;
 
-function withStartupClient(
+async function withStartupClient(
   { name, command, args, environment, onStderr },
   probe,
 ) {
-  const transport = new StdioClientTransport({
-    command,
-    args,
-    env: environment,
-    stderr: "pipe",
-  });
-  transport.stderr?.setEncoding("utf8").on("data", onStderr);
+  const transport = await createOwnedMcpStdioTransport(
+    {
+      command,
+      arguments: args,
+      hostEnvironment: getDefaultEnvironment(),
+      env: environment,
+      expectedCommand: null,
+      sweepTokenOwnedProcesses: true,
+    },
+    onStderr,
+  );
   const client = completeEvidenceClient(new Client({ name, version: "1.0.0" }));
   return withVerifierCleanup(
     () => probe(client, transport),
@@ -35,17 +41,8 @@ export async function measureMcpStartup({
   environment,
   policy,
 }) {
-  let stderr = "";
   return withStartupClient(
-    {
-      name: "package-startup-probe",
-      command,
-      args,
-      environment,
-      onStderr(text) {
-        stderr = boundedAppend(stderr, text);
-      },
-    },
+    { name: "package-startup-probe", command, args, environment },
     async (client, transport) => {
       const rss = createLinuxRssSampler(() => transport.pid);
       const startedAt = performance.now();
@@ -82,6 +79,7 @@ export async function measureMcpStartup({
         return measurement;
       } catch (cause) {
         const detail = cause instanceof Error ? cause.message : String(cause);
+        const stderr = transport.diagnostics()?.stderr ?? "";
         throw new Error(
           `packaged MCP startup probe failed: ${detail}${stderr.length === 0 ? "" : `\n${stderr}`}`,
           { cause },
@@ -102,13 +100,17 @@ export async function profileMcpModuleLoading({
   packageName,
 }) {
   const profile = createEsmModuleProfileCollector(packageName);
+  const decoder = new StringDecoder("utf8");
   return withStartupClient(
     {
       name: "package-module-profile",
       command,
       args,
       environment: { ...environment, NODE_DEBUG: "esm" },
-      onStderr: (chunk) => profile.append(chunk),
+      onStderr(chunk) {
+        if (typeof chunk === "string") profile.append(chunk);
+        else if (Buffer.isBuffer(chunk)) profile.append(decoder.write(chunk));
+      },
     },
     async (client, transport) => {
       await withPhaseBudget(policy.doctor, () =>
@@ -329,6 +331,3 @@ const assertStartupBudgets = (measurement, policy) => {
 
 const elapsed = (startedAt, completedAt) =>
   Math.round((completedAt - startedAt) * 100) / 100;
-
-const boundedAppend = (current, chunk) =>
-  `${current}${chunk}`.slice(-64 * 1_024);

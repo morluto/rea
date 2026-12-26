@@ -1,8 +1,30 @@
 import { writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
+import { setTimeout } from "node:timers/promises";
 
 const mode = process.env.REA_MCP_PROBE_MODE ?? "serve";
+
+if (process.env.REA_MCP_PROBE_SPLIT_DIAGNOSTIC === "1") {
+  const run = process.env.REA_PROCESS_RUN_ID;
+  if (run === undefined || run === "fixture-unowned") {
+    throw new Error("Expected an owned MCP probe launch");
+  }
+  const diagnostic = Buffer.from(
+    "ESM 1: Storing file:///opt/node_modules/fixture-package/café.mjs\n",
+  );
+  const split = diagnostic.indexOf(0xc3) + 1;
+  process.stderr.write(diagnostic.subarray(0, split));
+  await setTimeout(10);
+  await new Promise((resolve) =>
+    process.stderr.write(diagnostic.subarray(split), resolve),
+  );
+  if (mode === "serve") {
+    await new Promise((resolve) =>
+      process.stderr.write("unrelated diagnostic\n".repeat(4096), resolve),
+    );
+  }
+}
 
 if (mode === "fail") {
   console.error("unrelated probe failure");

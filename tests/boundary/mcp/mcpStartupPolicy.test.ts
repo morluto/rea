@@ -4,10 +4,8 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setInterval } from "node:timers/promises";
 import { performance } from "node:perf_hooks";
-import { PassThrough } from "node:stream";
 
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { settledCause } from "../../support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -118,49 +116,31 @@ const probePolicy = (
   });
 };
 
-it("preserves a split UTF-8 path in module profiles and startup failures", async () => {
-  const diagnostic = Buffer.from(
-    "ESM 1: Storing file:///opt/node_modules/fixture-package/café.mjs\n",
-  );
-  const split = diagnostic.indexOf(0xc3) + 1;
-  let repeatDiagnostic = true;
-  const start = StdioClientTransport.prototype.start;
-  const transportStart = vi
-    .spyOn(StdioClientTransport.prototype, "start")
-    .mockImplementation(function (this: StdioClientTransport) {
-      const stderr = this.stderr;
-      if (!(stderr instanceof PassThrough)) {
-        throw new Error("Expected the startup probe's piped stderr");
-      }
-      stderr.write(diagnostic.subarray(0, split));
-      stderr.write(diagnostic.subarray(split));
-      if (repeatDiagnostic) stderr.write(diagnostic);
-      return start.call(this);
-    });
+it("preserves split UTF-8 stderr through the owned startup probe", async () => {
+  const probe = {
+    command: process.execPath,
+    args: [probeChild],
+    policy: probePolicy(),
+  };
+  const environment = {
+    ...process.env,
+    REA_PROCESS_RUN_ID: "fixture-unowned",
+    REA_MCP_PROBE_SPLIT_DIAGNOSTIC: "1",
+  };
+  const profile = await profileMcpModuleLoading({
+    ...probe,
+    environment: { ...environment, REA_MCP_PROBE_MODE: "serve" },
+    packageName: "fixture-package",
+  });
+  expect(profile.unique_package_modules).toBe(1);
+  expect(profile.truncated).toBe(false);
 
-  try {
-    const profile = await profileMcpModuleLoading({
-      command: process.execPath,
-      args: [probeChild],
-      environment: { ...process.env, REA_MCP_PROBE_MODE: "serve" },
-      policy: probePolicy(),
-      packageName: "fixture-package",
-    });
-    expect(profile.unique_package_modules).toBe(1);
-    expect(profile.truncated).toBe(false);
-
-    repeatDiagnostic = false;
-    await expect(
-      measureMcpStartup({
-        command: process.execPath,
-        args: [probeChild],
-        environment: { ...process.env, REA_MCP_PROBE_MODE: "fail" },
-        policy: probePolicy(),
-      }),
-    ).rejects.toThrow("file:///opt/node_modules/fixture-package/café.mjs");
-  } finally {
-    transportStart.mockRestore();
-  }
+  await expect(
+    measureMcpStartup({
+      ...probe,
+      environment: { ...environment, REA_MCP_PROBE_MODE: "fail" },
+    }),
+  ).rejects.toThrow("file:///opt/node_modules/fixture-package/café.mjs");
 });
 
 describe.each([
@@ -173,9 +153,15 @@ describe.each([
       const primary = new Error("connection failed");
       const clientFailure = new Error("client cleanup failed");
       const transportFailure = new Error("transport cleanup failed");
-      const connect = vi.spyOn(Client.prototype, "connect");
-      if (outcome === "failure") connect.mockRejectedValueOnce(primary);
-      else connect.mockResolvedValueOnce(undefined);
+      const transportClose = vi.fn().mockRejectedValue(transportFailure);
+      const connect = vi
+        .spyOn(Client.prototype, "connect")
+        .mockImplementationOnce((transport) => {
+          transport.close = transportClose;
+          return outcome === "failure"
+            ? Promise.reject(primary)
+            : Promise.resolve();
+        });
       const list = vi
         .spyOn(Client.prototype, "listTools")
         .mockResolvedValue({ tools: [] });
@@ -186,9 +172,6 @@ describe.each([
         clientClose.mockImplementationOnce(() => {
           throw clientFailure;
         });
-      const transportClose = vi
-        .spyOn(StdioClientTransport.prototype, "close")
-        .mockRejectedValue(transportFailure);
       try {
         const failure = await settledCause(
           run({
