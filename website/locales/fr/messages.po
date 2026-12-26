@@ -61,7 +61,7 @@ msgstr "Par N0zoM1z0 · 10 octobre 2026"
 #: website/public/blog/index.html:328
 #: website/public/blog/reverse-engineering-models/index.html:979
 #: website/public/blog/touhou-reconstruction/index.html:1143
-#: website/public/contributors/index.html:2904
+#: website/public/contributors/index.html:2908
 #: website/public/examples/dino-lab/index.html:539
 #: website/public/faq/index.html:803
 #: website/public/first-investigation/index.html:598
@@ -9967,17 +9967,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "Haut de page"
 
-#: website/public/assets/main.js:319
+#: website/public/assets/main.js:323
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "Copier la section au format Markdown"
 
-#: website/public/assets/main.js:346
+#: website/public/assets/main.js:350
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "Copier manuellement"
 
-#: website/public/assets/main.js:121 website/public/assets/main.js:331
+#: website/public/assets/main.js:121 website/public/assets/main.js:335
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Copié"
@@ -14396,6 +14396,11 @@ msgstr ""
 "Listez ses fonctions et ses chaînes, puis expliquez la partie qui traite les"
 " entrées de l'utilisateur, avec des références au code."
 
+#: website/public/contributors/index.html:283
+msgctxt "page:contributors/index.html"
+msgid "Data last updated:"
+msgstr "Dernière mise à jour des données :"
+
 #: website/public/contributors/index.html:134
 msgctxt "page:contributors/index.html"
 msgid "Skip to content"
@@ -14448,7 +14453,7 @@ msgctxt "page:contributors/index.html"
 msgid "Find a contributor"
 msgstr "Rechercher un contributeur"
 
-#: website/public/contributors/index.html:2863
+#: website/public/contributors/index.html:2867
 msgctxt "page:contributors/index.html"
 msgid "No matching contributors. Try another username."
 msgstr "Aucun contributeur trouvé. Essayez un autre nom d'utilisateur."
@@ -14471,12 +14476,12 @@ msgctxt "page:contributors/index.html"
 msgid "GitHub username"
 msgstr "Nom d'utilisateur GitHub"
 
-#: website/public/contributors/index.html:2904
+#: website/public/contributors/index.html:2908
 msgctxt "page:contributors/index.html"
 msgid "Back to top"
 msgstr "Haut de page"
 
-#: website/public/assets/contributors.js:26
+#: website/public/assets/contributors.js:34
 #, python-brace-format
 msgctxt "runtime"
 msgid "Contributors: {count}"
@@ -15505,7 +15510,7 @@ msgstr ""
 #: website/public/blog/index.html:302
 #: website/public/blog/reverse-engineering-models/index.html:953
 #: website/public/blog/touhou-reconstruction/index.html:1117
-#: website/public/contributors/index.html:2878
+#: website/public/contributors/index.html:2882
 #: website/public/examples/dino-lab/index.html:513
 #: website/public/faq/index.html:777
 #: website/public/first-investigation/index.html:572
@@ -15536,7 +15541,7 @@ msgstr ""
 #: website/public/blog/index.html:305
 #: website/public/blog/reverse-engineering-models/index.html:956
 #: website/public/blog/touhou-reconstruction/index.html:1120
-#: website/public/contributors/index.html:2881
+#: website/public/contributors/index.html:2885
 #: website/public/examples/dino-lab/index.html:516
 #: website/public/faq/index.html:780
 #: website/public/first-investigation/index.html:575
@@ -15565,7 +15570,7 @@ msgstr "Produit"
 #: website/public/blog/index.html:307
 #: website/public/blog/reverse-engineering-models/index.html:958
 #: website/public/blog/touhou-reconstruction/index.html:1122
-#: website/public/contributors/index.html:2883
+#: website/public/contributors/index.html:2887
 #: website/public/examples/dino-lab/index.html:518
 #: website/public/faq/index.html:782
 #: website/public/first-investigation/index.html:577
@@ -15595,7 +15600,7 @@ msgstr "{ph0}Démarrer{ph1}"
 #: website/public/blog/index.html:308
 #: website/public/blog/reverse-engineering-models/index.html:959
 #: website/public/blog/touhou-reconstruction/index.html:1123
-#: website/public/contributors/index.html:2884
+#: website/public/contributors/index.html:2888
 #: website/public/examples/dino-lab/index.html:519
 #: website/public/faq/index.html:783
 #: website/public/first-investigation/index.html:578
@@ -15625,7 +15630,7 @@ msgstr "{ph0}Guides{ph1}"
 #: website/public/blog/index.html:309
 #: website/public/blog/reverse-engineering-models/index.html:960
 #: website/public/blog/touhou-reconstruction/index.html:1124
-#: website/public/contributors/index.html:2885
+#: website/public/contributors/index.html:2889
 #: website/public/examples/dino-lab/index.html:520
 #: website/public/faq/index.html:784
 #: website/public/first-investigation/index.html:579
@@ -15655,7 +15660,7 @@ msgstr "{ph0}Études de cas{ph1}"
 #: website/public/blog/index.html:311
 #: website/public/blog/reverse-engineering-models/index.html:962
 #: website/public/blog/touhou-reconstruction/index.html:1126
-#: website/public/contributors/index.html:2887
+#: website/public/contributors/index.html:2891
 #: website/public/examples/dino-lab/index.html:522
 #: website/public/faq/index.html:786
 #: website/public/first-investigation/index.html:581
@@ -15683,7 +15688,7 @@ msgstr "{ph0}Documentation{ph1}"
 #: website/public/blog/index.html:315
 #: website/public/blog/reverse-engineering-models/index.html:966
 #: website/public/blog/touhou-reconstruction/index.html:1130
-#: website/public/contributors/index.html:2891
+#: website/public/contributors/index.html:2895
 #: website/public/examples/dino-lab/index.html:526
 #: website/public/faq/index.html:790
 #: website/public/first-investigation/index.html:585
@@ -15712,7 +15717,7 @@ msgstr "Communauté"
 #: website/public/blog/index.html:319
 #: website/public/blog/reverse-engineering-models/index.html:970
 #: website/public/blog/touhou-reconstruction/index.html:1134
-#: website/public/contributors/index.html:2895
+#: website/public/contributors/index.html:2899
 #: website/public/examples/dino-lab/index.html:530
 #: website/public/faq/index.html:794
 #: website/public/first-investigation/index.html:589
@@ -15742,7 +15747,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/blog/index.html:320
 #: website/public/blog/reverse-engineering-models/index.html:971
 #: website/public/blog/touhou-reconstruction/index.html:1135
-#: website/public/contributors/index.html:2896
+#: website/public/contributors/index.html:2900
 #: website/public/examples/dino-lab/index.html:531
 #: website/public/faq/index.html:795
 #: website/public/first-investigation/index.html:590
@@ -15772,7 +15777,7 @@ msgstr "{ph0}Contributeurs{ph1}"
 #: website/public/blog/index.html:324
 #: website/public/blog/reverse-engineering-models/index.html:975
 #: website/public/blog/touhou-reconstruction/index.html:1139
-#: website/public/contributors/index.html:2900
+#: website/public/contributors/index.html:2904
 #: website/public/examples/dino-lab/index.html:535
 #: website/public/faq/index.html:799
 #: website/public/first-investigation/index.html:594
@@ -18634,17 +18639,17 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Rechercher dans les guides"
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:110
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Aucun guide trouvé"
 
-#: website/public/assets/guide-search.js:112
+#: website/public/assets/guide-search.js:117
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Recherche dans les guides indisponible"
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:105
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"

@@ -96,9 +96,10 @@ def checked_contributors(data):
     """Validate the public snapshot once, before rendering or replacing it."""
     if not isinstance(data, dict) or data.get("repository") != "morluto/rea":
         raise ValueError("Contributors must come from morluto/rea")
-    if not isinstance(data.get("updated"), str):
+    updated = data.get("updated")
+    if not isinstance(updated, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", updated):
         raise ValueError("Contributors need an ISO update date")
-    date.fromisoformat(data["updated"])
+    date.fromisoformat(updated)
     revision = data.get("revision")
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Contributors need the source commit SHA")
@@ -172,7 +173,7 @@ def contributor_block(root):
         )
     template = root / "website/templates/contributors.html.tmpl"
     return indent(Template(template.read_text(encoding="utf-8")).substitute(
-        cards="\n".join(cards),
+        cards="\n".join(cards), updated=data["updated"],
     ), "        ")
 
 

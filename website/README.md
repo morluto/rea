@@ -238,7 +238,8 @@ works on localized editions and when previewing under `/rea/`.
 `public/contributors/people.json` is a dated snapshot of the repository's public
 commit authors and co-authors on `main`. Profiles appear in descending commit
 order, with ties sorted by username. The website and README avatar grid use the
-same snapshot. Usernames and profile links work without images or JavaScript.
+same snapshot. The directory shows the snapshot date, not the current date.
+Usernames, profile links and the date work without images or JavaScript.
 
 Refresh the snapshot with GitHub CLI available, then regenerate the marked
 `website:contributors` region from `templates/contributors.html.tmpl`:
