@@ -111,21 +111,30 @@ const rangeEntropy = async (
   return entropyFromCounts(counts, length);
 };
 
+const continueProbing = (
+  { offset, parameter }: NonNullable<RawInventoryStreams["stopped"]>,
+  windowStart: number,
+): string =>
+  offset === windowStart
+    ? `The stream at offset ${String(offset)} needs more than ${parameter}, so repeating this call stops there again: raise ${parameter}, or skip that stream with offset ${String(offset + 1)}.`
+    : `Continue with offset ${String(offset)}, where ${parameter} ran out.`;
+
 const nextProbes = ({
   identity,
   candidates,
   ranges,
   nextOffset,
-  windowEnd,
+  window,
   stopped,
 }: {
   readonly identity: RawInventoryIdentity;
   readonly candidates: readonly RawInventoryCandidate[];
   readonly ranges: readonly RawInventoryRange[];
   readonly nextOffset: number | null;
-  readonly windowEnd: number;
+  readonly window: FileWindow;
   readonly stopped: RawInventoryStreams["stopped"];
 }): RawInventoryProbe[] => {
+  const windowEnd = window.offset + window.length;
   const probes: RawInventoryProbe[] = [];
   if (identity.verdict === "recognised")
     probes.push({
@@ -173,7 +182,7 @@ const nextProbes = ({
       operation: OPERATION,
       range: { offset: stopped.offset, length: windowEnd - stopped.offset },
       requires_copy: false,
-      rationale: `Continue stream probing where ${stopped.parameter} ran out; raise it if the stream there needs more.`,
+      rationale: continueProbing(stopped, window.offset),
     });
   return probes;
 };
@@ -200,6 +209,7 @@ const probingReport = (
 const probingLimitations = (
   budgets: ProbeBudgets,
   { stopped, candidates, disabled }: RawInventoryStreams,
+  windowStart: number,
 ): string[] => [
   ...(disabled
     ? [
@@ -211,7 +221,7 @@ const probingLimitations = (
   ...(stopped === null
     ? []
     : [
-        `Stream probing stopped at offset ${String(stopped.offset)} when ${stopped.parameter} (${String(budgets[stopped.parameter])} bytes) ran out: zlib was not searched from there and later gzip and zstd candidates are not_probed; continue with offset ${String(stopped.offset)}, and raise ${stopped.parameter} if the stream there needs more.`,
+        `Stream probing stopped at offset ${String(stopped.offset)} when ${stopped.parameter} (${String(budgets[stopped.parameter])} bytes) ran out: zlib was not searched from there and later gzip and zstd candidates are not_probed. ${continueProbing(stopped, windowStart)}`,
       ]),
   ...(candidates.some((candidate) => candidate.probe === "header_limit")
     ? [
@@ -234,7 +244,7 @@ const inventoryLimitations = (
   ...(nextOffset === null
     ? []
     : [
-        `The scan stopped at the cap of ${String(MAX_RAW_INVENTORY_CANDIDATES)} candidates, at offset ${String(nextOffset)}; continue with offset ${String(nextOffset)}.`,
+        `The scan stopped at the cap of ${String(MAX_RAW_INVENTORY_CANDIDATES)} candidates, at offset ${String(nextOffset)}, and probing covers only the bytes before it; continue with offset ${String(nextOffset)}.`,
       ]),
   ...(minimumZeroRun === INITIAL_ZERO_RUN_BYTES
     ? []
@@ -335,11 +345,11 @@ const beginInventory = (
           candidates,
           ranges,
           nextOffset,
-          windowEnd: window.offset + window.length,
+          window,
           stopped,
         }),
         limitations: [
-          ...probingLimitations(budgets, streams!),
+          ...probingLimitations(budgets, streams!, window.offset),
           ...inventoryLimitations(window, { nextOffset, minimumZeroRun }),
         ],
       };

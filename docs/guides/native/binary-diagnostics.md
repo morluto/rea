@@ -639,8 +639,14 @@ produce, shared by the whole call. `0` in either turns probing off. Probing runs
 in offset order. When a budget runs out the call still succeeds with
 `probing.status: "partial"`: `probing.next_offset` is where to continue,
 `probing.limit` names the parameter, and later gzip and zstd candidates have
-`probe: "not_probed"`. Continue with `offset` set to `probing.next_offset`, and
-raise the named parameter if the one stream there needs more:
+`probe: "not_probed"`. Continue with `offset` set to `probing.next_offset`. If
+that is the `offset` the call started from, one stream needs more than the whole
+budget and the same call would stop there again: raise the named parameter, or
+add 1 to `offset` to skip that stream. `probing` covers only the `examined`
+range, so its status can be `complete` while `examined.next_offset` still has
+candidates to list.
+
+To raise the budget:
 
 ```sh
 rea inspect-raw-inventory ./blob.bin --offset 252786587 --max-probe-encoded-bytes 1073741824 --json

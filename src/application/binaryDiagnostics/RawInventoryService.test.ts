@@ -289,6 +289,27 @@ it.each([
   },
 );
 
+it("offers a way past a stream larger than the whole budget", async () => {
+  const large = gzipSync(rawFiller(20_000));
+  const small = deflateSync("after the large stream");
+  const bytes = Buffer.concat([large, small]);
+  const limits = { max_probe_decoded_bytes: 10_000 };
+  const stuck = await inspect(bytes, limits);
+  expect(stuck.probing.next_offset).toBe(0);
+  const advice = expect.stringMatching(
+    /raise max_probe_decoded_bytes, or skip that stream with offset 1\./,
+  );
+  expect(stuck.limitations).toContainEqual(advice);
+  expect(stuck.next_probes).toContainEqual(
+    expect.objectContaining({ rationale: advice }),
+  );
+  const skipped = await inspect(bytes, { ...limits, offset: 1 });
+  expect(skipped.probing).toEqual(PROBED);
+  expect(skipped.candidates).toEqual([
+    decoded("zlib", large.length, small, 22),
+  ]);
+});
+
 it("charges rejected zlib headers to the encoded budget", async () => {
   const report = await inspect(Buffer.alloc(64 * 1024, "789c", "hex"), {
     max_probe_encoded_bytes: 100_000,
@@ -360,6 +381,9 @@ it("counts zlib streams toward the candidate cap", async () => {
     status: "partial",
     next_offset: next,
   });
+  expect(first.limitations).toContainEqual(
+    expect.stringContaining("probing covers only the bytes before it"),
+  );
   const second = await inspect(bytes, { offset: next });
   expect(second.examined.next_offset).toBeNull();
   expect(
