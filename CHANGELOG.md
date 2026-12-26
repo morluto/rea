@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep Joliet directory trees readable and report unknown coverage when a volume descriptor has nonzero bytes after its escape sequence. [#25365](https://github.com/morluto/rea/pull/25365). Thanks @XiaoBinGan.
+
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
 
 - Warn MCP clients at startup when their scope prevents listing Unknowns and exporting Evidence bundles. Restarting to add `session` loses unsaved history. [#8682](https://github.com/morluto/rea/issues/8682).
