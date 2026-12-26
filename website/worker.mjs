@@ -131,6 +131,10 @@ async function fetchSidecar(env, request) {
 const multipartRanges = (response) =>
   response?.status === 206 && mediaType(response) === "multipart/byteranges";
 
+const rangeHidesType = (response) =>
+  response?.status === 206 &&
+  (!mediaType(response) || multipartRanges(response));
+
 async function lookupMarkdown(env, markdown, request, useMarkdown) {
   const candidate = await fetchSidecar(
     env,
@@ -140,7 +144,7 @@ async function lookupMarkdown(env, markdown, request, useMarkdown) {
   );
   const metadata =
     useMarkdown &&
-    ([304, 412, 416].includes(candidate?.status) || multipartRanges(candidate))
+    ([304, 412, 416].includes(candidate?.status) || rangeHidesType(candidate))
       ? await fetchSidecar(env, new Request(markdown, { method: "HEAD" }))
       : candidate;
   if (metadata !== candidate) await discard(metadata);
@@ -186,7 +190,7 @@ export default {
     const original = await env.ASSETS.fetch(probe);
     if (
       !probeChanged &&
-      (multipartRanges(original) || [412, 416].includes(original.status))
+      (rangeHidesType(original) || [412, 416].includes(original.status))
     )
       return varyOnAccept(new Response(original.body, original));
     const originalType = mediaType(original);
