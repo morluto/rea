@@ -320,3 +320,70 @@ it("preserves the exact caller reason when inspection is already aborted", async
   expect(result.error.cause).toBe(reason);
   expect(calls).toBe(0);
 });
+
+it("enforces include_index_terms presence on returned schema indexes", async () => {
+  const indexWithoutTerms = {
+    name: "idx_items",
+    table: "items",
+    sql: null,
+    root_page: 3,
+  };
+  const indexWithTerms = {
+    ...indexWithoutTerms,
+    terms: [
+      {
+        seqno: 0,
+        cid: 0,
+        name: "team",
+        desc: false,
+        collation: "BINARY",
+        key: true,
+      },
+    ],
+  };
+
+  const missingTerms = new SqliteDatabaseService({
+    inspect: async () =>
+      ok(
+        execution({
+          ...fixture(),
+          schema: { ...fixture().schema, indexes: [indexWithoutTerms] },
+        }),
+      ),
+  });
+  expect(
+    await missingTerms.inspect({
+      path: "/selected.db",
+      include_index_terms: true,
+    }),
+  ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+
+  const unexpectedTerms = new SqliteDatabaseService({
+    inspect: async () =>
+      ok(
+        execution({
+          ...fixture(),
+          schema: { ...fixture().schema, indexes: [indexWithTerms] },
+        }),
+      ),
+  });
+  expect(
+    await unexpectedTerms.inspect({ path: "/selected.db" }),
+  ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+
+  const matched = new SqliteDatabaseService({
+    inspect: async () =>
+      ok(
+        execution({
+          ...fixture(),
+          schema: { ...fixture().schema, indexes: [indexWithTerms] },
+        }),
+      ),
+  });
+  expect(
+    await matched.inspect({
+      path: "/selected.db",
+      include_index_terms: true,
+    }),
+  ).toMatchObject({ ok: true });
+});

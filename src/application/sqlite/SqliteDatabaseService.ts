@@ -50,6 +50,11 @@ const matchesSelectedDatabase = (
     (input.worker_timeout_ms ?? DEFAULT_SQLITE_WORKER_TIMEOUT_MS) &&
   (report.wal === null || report.wal.path === `${input.path}-wal`) &&
   report.schema.scope === sqliteSchemaScope(input) &&
+  report.schema.indexes.every((index) =>
+    input.include_index_terms === true
+      ? index.terms !== undefined
+      : index.terms === undefined,
+  ) &&
   (report.schema.scope !== "selected_table" ||
     (input.table !== undefined &&
       matchesSelectedSchema(report.schema, input.table))) &&

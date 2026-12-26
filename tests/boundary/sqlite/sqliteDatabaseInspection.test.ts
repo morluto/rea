@@ -1410,3 +1410,105 @@ describe("SQLite lenient text decoder isolation across cells", () => {
     },
   );
 });
+
+it("omits index terms by default and returns ordered pragma_index_xinfo terms when opted in", async () => {
+  const path = await createDatabase(`
+    CREATE TABLE items(team TEXT, key TEXT, note TEXT, UNIQUE(team, key));
+    CREATE INDEX items_expr ON items(lower(note) COLLATE NOCASE DESC, team);
+    CREATE TABLE other(code TEXT UNIQUE);
+  `);
+
+  const defaultResult = inspectFixture(path, { schema_scope: "database" });
+  expect(defaultResult.schema.indexes.length).toBeGreaterThanOrEqual(3);
+  for (const index of defaultResult.schema.indexes) {
+    expect(index.terms).toBeUndefined();
+    expect("terms" in index).toBe(false);
+  }
+
+  const expanded = inspectFixture(path, {
+    schema_scope: "database",
+    include_index_terms: true,
+  });
+  const autoUnique = expanded.schema.indexes.find(
+    (index) => index.table === "items" && index.sql === null,
+  );
+  expect(autoUnique).toBeDefined();
+  expect(autoUnique?.terms).toEqual([
+    {
+      seqno: 0,
+      cid: 0,
+      name: "team",
+      desc: false,
+      collation: "BINARY",
+      key: true,
+    },
+    {
+      seqno: 1,
+      cid: 1,
+      name: "key",
+      desc: false,
+      collation: "BINARY",
+      key: true,
+    },
+    {
+      seqno: 2,
+      cid: -1,
+      name: null,
+      desc: false,
+      collation: "BINARY",
+      key: false,
+    },
+  ]);
+
+  const exprIndex = expanded.schema.indexes.find(
+    (index) => index.name === "items_expr",
+  );
+  expect(exprIndex?.terms).toEqual([
+    {
+      seqno: 0,
+      cid: -2,
+      name: null,
+      desc: true,
+      collation: "NOCASE",
+      key: true,
+    },
+    {
+      seqno: 1,
+      cid: 0,
+      name: "team",
+      desc: false,
+      collation: "BINARY",
+      key: true,
+    },
+    {
+      seqno: 2,
+      cid: -1,
+      name: null,
+      desc: false,
+      collation: "BINARY",
+      key: false,
+    },
+  ]);
+
+  const selected = inspectFixture(path, {
+    table: "items",
+    schema_scope: "selected_table",
+    include_index_terms: true,
+  });
+  expect(selected.schema.indexes.every((index) => index.table === "items")).toBe(
+    true,
+  );
+  expect(
+    selected.schema.indexes.every((index) => Array.isArray(index.terms)),
+  ).toBe(true);
+
+  const inventory = inspectFixture(path, {
+    schema_scope: "inventory",
+    include_index_terms: true,
+  });
+  expect(inventory.schema.indexes).toHaveLength(expanded.schema.indexes.length);
+  for (const index of inventory.schema.indexes) {
+    expect(index.sql).toBeUndefined();
+    expect(Array.isArray(index.terms)).toBe(true);
+  }
+});
