@@ -284,7 +284,7 @@ it("does not read an inline build string past its ELF load", async () => {
     fixture.moduleOffset + fixture.moduleBytes.length - 1,
   );
   await expect(readBuildInfo(fixture.bytes)).rejects.toThrow(
-    /range is truncated/u,
+    /string range is not file mapped/u,
   );
 });
 
