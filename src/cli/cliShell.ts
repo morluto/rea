@@ -1,3 +1,4 @@
+import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 import type { FridaInstrumentationPort } from "../ports/frida/FridaInstrumentationPort.js";
@@ -14,7 +15,7 @@ import type {
 import type { CliResultOutput } from "./cliResultOutput.js";
 import { parseRegisteredCliArguments } from "./argvParser.js";
 import { runCliCommand } from "./runCliCommand.js";
-import { completionHelpNote, createCliCompletions } from "./completions.js";
+import { createCliCompletions } from "./completions.js";
 import { serveDiscovery } from "./discovery.js";
 import {
   isMcpRegistrationCommand,
@@ -32,6 +33,7 @@ export interface CliShellOptions {
   readonly selectedEnvironment: Readonly<Record<string, string | undefined>>;
   readonly savedDefaults?: ReadonlySet<string> | undefined;
   readonly registrations: readonly LoadedCliCommandRegistration[];
+  readonly rootCommands?: readonly RecordedCliRootCommand[] | undefined;
   readonly createAnalysis?: (
     environment: Readonly<Record<string, string | undefined>>,
   ) => DirectAnalysis;
@@ -92,7 +94,11 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
     variables: environment,
     platform: HOST_PLATFORM.platform,
   };
-  const completions = createCliCompletions(cli, environment);
+  const completions = createCliCompletions(
+    cli,
+    environment,
+    options.rootCommands,
+  );
   function serve(
     arguments_: readonly string[] = process.argv.slice(2),
     serveOptions?: CliServeOptions,
@@ -114,7 +120,7 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
       );
     const stdoutIsTerminal =
       options.resultOutput?.isTerminal ?? process.stdout.isTTY === true;
-    const result = reportUnknownMcpSubcommand(
+    return reportUnknownMcpSubcommand(
       cli.name,
       global,
       serveOptions ?? {},
@@ -123,26 +129,19 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
       ? Promise.resolve()
       : (serveDiscovery(
           cli,
-          global.arguments,
+          global,
           serveOptions ?? {},
           updateEnvironment,
           stdoutIsTerminal,
-          global,
+          options.rootCommands,
         ) ??
-        runCliCommand(
-          cli,
-          global,
-          serveOptions ?? {},
-          updateEnvironment,
-          options.resultOutput,
-        ));
-    const note = completionHelpNote(global);
-    if (note === undefined) return result;
-    return result.then(() => {
-      const write =
-        serveOptions?.stdout ?? ((text: string) => process.stdout.write(text));
-      write(`\n${note}`);
-    });
+          runCliCommand(
+            cli,
+            global,
+            serveOptions ?? {},
+            updateEnvironment,
+            options.resultOutput,
+          ));
   }
   return cli;
 };

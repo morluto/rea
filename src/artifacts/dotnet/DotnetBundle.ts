@@ -1,4 +1,5 @@
-import type { FileHandle } from "node:fs/promises";
+import type { ByteSource } from "../../domain/byteSource.js";
+import { readExactArtifactSource } from "../ArtifactFileRange.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import {
   DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
@@ -6,7 +7,6 @@ import {
 } from "../../domain/artifactReaderLimits.js";
 
 import {
-  readArtifactFileChunks,
   ArtifactPathRegistry,
   normalizeArtifactPath,
   ArtifactReaderFailure,
@@ -37,14 +37,19 @@ export interface DotnetBundle {
   readonly minorVersion: number;
   readonly headerOffset: number;
   readonly manifestEnd: number;
+  readonly interiorGaps: readonly DotnetBundleGap[];
   readonly files: readonly DotnetBundleFile[];
 }
 
+interface DotnetBundleGap {
+  readonly offset: number;
+  readonly size: number;
+}
+
 export const findDotnetBundleHeader = async (
-  handle: FileHandle,
-  size: number,
+  source: ByteSource,
   signal?: AbortSignal,
-  markerSearchEnd = size,
+  markerSearchEnd = source.size,
 ): Promise<number | undefined> => {
   abortIfNeeded(signal);
   if (markerSearchEnd === 0) return undefined;
@@ -65,18 +70,26 @@ export const findDotnetBundleHeader = async (
       const offset = (
         reader ?? new BinaryReader(bytes, true, "dotnet-bundle")
       ).word(index - 8, 64);
-      if (offset === 0n || size < 12 || offset > BigInt(size - 12)) return null;
+      if (
+        offset === 0n ||
+        source.size < 12 ||
+        offset > BigInt(source.size - 12)
+      )
+        return null;
       return Number(offset);
     }
     return undefined;
   };
-  for await (const value of readArtifactFileChunks(handle, {
-    end: markerSearchEnd - 1,
-    signal,
-  })) {
-    abortIfNeeded(signal);
-    const chunk: Buffer = value;
-    if (chunk.length === 0) continue;
+  const chunkSize = 64 * 1024;
+  for (let start = 0; start < markerSearchEnd; start += chunkSize) {
+    const chunk = await readExactArtifactSource(
+      "dotnet-bundle",
+      source,
+      start,
+      Math.min(chunkSize, markerSearchEnd - start),
+      markerSearchEnd,
+      signal,
+    );
     if (tailLen > 0) {
       const headLen = Math.min(SEAM_CARRY, chunk.length);
       chunk.copy(seam, tailLen, 0, headLen);
@@ -90,34 +103,21 @@ export const findDotnetBundleHeader = async (
     const chunkResult = checkMatches(chunk, undefined);
     if (chunkResult !== undefined)
       return chunkResult === null ? undefined : chunkResult;
-    // A complete marker already examined must not be examined again.
     if (chunk.length >= SEAM_CARRY) {
-      chunk.copy(seam, 0, chunk.length - SEAM_CARRY, chunk.length);
+      chunk.copy(seam, 0, chunk.length - SEAM_CARRY);
       tailLen = SEAM_CARRY;
-    } else {
-      const total = tailLen + chunk.length;
-      if (total <= SEAM_CARRY) {
-        chunk.copy(seam, tailLen);
-        tailLen = total;
-      } else {
-        const drop = total - SEAM_CARRY;
-        seam.copyWithin(0, drop, tailLen);
-        chunk.copy(seam, tailLen - drop);
-        tailLen = SEAM_CARRY;
-      }
     }
   }
   return undefined;
 };
 
 export const readDotnetBundle = async (
-  handle: FileHandle,
-  size: number,
+  source: ByteSource,
   headerOffset: number,
   signal?: AbortSignal,
   limits: DotnetBundleReaderLimits = DEFAULT_DOTNET_BUNDLE_READER_LIMITS,
 ): Promise<DotnetBundle> => {
-  const cursor = new BundleCursor(handle, size, headerOffset, limits, signal);
+  const cursor = new BundleCursor(source, headerOffset, limits, signal);
   const majorVersion = await cursor.readNumber("u32");
   const minorVersion = await cursor.readNumber("u32");
   if (![1, 2, 6].includes(majorVersion) || minorVersion !== 0)
@@ -215,12 +215,18 @@ export const readDotnetBundle = async (
   const ranges = files
     .filter((file) => file.storedSize > 0)
     .toSorted((a, b) => a.offset - b.offset);
-  let end = 0;
+  const interiorGaps: DotnetBundleGap[] = [];
+  let end = ranges[0]?.offset ?? headerOffset;
+  const gapUntil = (offset: number): void => {
+    if (offset > end) interiorGaps.push({ offset: end, size: offset - end });
+  };
   for (const file of ranges) {
     if (file.offset < end)
       fail(`Overlapping .NET bundle entries: ${file.path}`);
+    gapUntil(file.offset);
     end = file.offset + file.storedSize;
   }
+  gapUntil(headerOffset);
   for (const item of configuration) {
     if (item.offset === 0 && item.size === 0) continue;
     if (
@@ -239,6 +245,7 @@ export const readDotnetBundle = async (
     minorVersion,
     headerOffset,
     manifestEnd: cursor.position,
+    interiorGaps,
     files,
   };
 };
@@ -249,8 +256,7 @@ class BundleCursor {
   #cacheOffset = 0;
 
   constructor(
-    private readonly handle: FileHandle,
-    private readonly size: number,
+    private readonly source: ByteSource,
     private readonly start: number,
     private readonly limits: DotnetBundleReaderLimits,
     private readonly signal?: AbortSignal,
@@ -263,7 +269,7 @@ class BundleCursor {
   }
 
   get remainingBytes(): number {
-    return this.size - this.#position;
+    return this.source.size - this.#position;
   }
 
   #requireRemaining(length: number): number {
@@ -295,31 +301,18 @@ class BundleCursor {
     const cached = this.#position - this.#cacheOffset;
     if (cached < 0 || cached + length > this.#cache.bytes.length) {
       const cacheOffset = this.#position;
-      const bytes = Buffer.alloc(
+      const bytes = await readExactArtifactSource(
+        "dotnet-bundle",
+        this.source,
+        cacheOffset,
         Math.min(
           Math.max(length, 64 * 1024),
           remaining,
           this.limits.metadata_bytes - consumed,
         ),
+        this.source.size,
+        this.signal,
       );
-      let read = 0;
-      while (read < bytes.length) {
-        abortIfNeeded(this.signal);
-        const reply = await this.handle.read(
-          bytes,
-          read,
-          bytes.length - read,
-          cacheOffset + read,
-        );
-        abortIfNeeded(this.signal);
-        if (reply.bytesRead === 0)
-          throw new ArtifactReaderFailure(
-            "integrity",
-            ".NET bundle manifest ended before the measured file size",
-            { integrityCheck: "read-coverage" },
-          );
-        read += reply.bytesRead;
-      }
       this.#cache = new BinaryReader(bytes, true, "dotnet-bundle");
       this.#cacheOffset = cacheOffset;
     }

@@ -2022,3 +2022,78 @@ it("charges TextBudget for scanned and retained Android ident strings", async ()
     parse(sharedScanImage, { ...defaults, max_file_bytes: 259 }),
   ).rejects.toMatchObject(noteTextLimit(259));
 });
+
+it.each([
+  [3, 8],
+  [9, 16],
+])(
+  "reports a %i-byte GNU property cut inside its note, excluding note padding",
+  (size, requiredBytes) => {
+    const desc = Buffer.alloc(size);
+    if (size >= 8) desc.writeUInt32LE(1, 4);
+    const note = elfNote("GNU", 5, desc, true, 8);
+    const steps = readGnuPropertyWordsSteps(
+      note.length,
+      true,
+      [{ offset: 0, size: note.length, alignment: 8 }],
+      1,
+      8,
+    );
+    expect(() => {
+      let next = steps.next();
+      while (!next.done)
+        next = steps.next(
+          note.subarray(
+            next.value.offset,
+            next.value.offset + next.value.length,
+          ),
+        );
+    }).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "elf",
+          field: "gnu_property",
+          offset: 16,
+          extent: { availableBytes: size, requiredBytes },
+        }),
+      }),
+    );
+  },
+);
+
+it.each(["program", "section"] as const)(
+  "refuses a short %s note read ending at a valid note boundary",
+  async (ownership) => {
+    const first = gnuAbiTagNote();
+    const notes = Buffer.concat([first, gnuBuildIdNote()]);
+    const bytes = elfNoteFixture({ ownership, notes });
+    const start = bytes.indexOf(notes);
+    const source = bufferByteSource(bytes, 64);
+    const short = {
+      ...source,
+      readRange: async (offset: number, length: number) =>
+        offset === start && length === notes.length
+          ? first
+          : source.readRange(offset, length),
+    };
+    const failure = { reason: "integrity", integrityCheck: "read-coverage" };
+    await expect(
+      parseElfNotesFromHandle(
+        short,
+        { path: defaults.path, sha256: "ab".repeat(32), bytes: bytes.length },
+        defaults,
+        async () => {},
+      ),
+    ).rejects.toMatchObject(failure);
+    await expect(
+      readElfBuildIdsFromHandle(
+        short,
+        defaults,
+        64,
+        async (request) => decodeElfSectionNameRequest(request),
+        async () => {},
+      ),
+    ).rejects.toMatchObject(failure);
+  },
+);

@@ -1,7 +1,10 @@
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  observeOutcome,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import {
   withArtifactFileHandle,
   bindArtifactFileCleanup,
@@ -47,31 +50,37 @@ const leaseOwner = (
   lease,
 });
 
-it("waits for admitted operations and shares concurrent close", async () => {
+it("waits for an admitted operation after cancellation and shares concurrent close", async () => {
   const scope = new ArtifactResourceScope();
   const admitted = phaseGate();
   const order: string[] = [];
+  const controller = new AbortController();
   const operation = scope.run(async () => {
     await admitted.hold();
     order.push("operation finished");
-  });
+  }, controller.signal);
+  const result = observeOutcome(operation);
   scope.addCloseHook(async () => {
     order.push("scope closed");
   });
   try {
     await admitted.reached(operation, "scope admission");
+    controller.abort(new Error("cancel admitted owner"));
     const close = Promise.all([scope.close(), scope.close()]);
     await expect(scope.run(async () => undefined)).rejects.toMatchObject({
       reason: "unavailable",
       message: expect.stringContaining("closed"),
     });
     admitted.release();
-    await Promise.all([operation, close]);
+    await Promise.all([
+      expect(result).resolves.toEqual({ ok: true, value: undefined }),
+      close,
+    ]);
     expect(order).toEqual(["operation finished", "scope closed"]);
   } finally {
     admitted.release();
     try {
-      await operation;
+      await result;
     } finally {
       await scope.close();
     }
@@ -937,93 +946,57 @@ it.each(["artifact", "domain"] as const)(
   },
 );
 
-it("tracks diagnostic work outside admission and joins it before a cleanup retry", async () => {
-  const scope = new ArtifactResourceScope();
-  let earlierReleased = false;
-  scope.retain(
-    leaseOwner("earlier", {
-      release: async () => {
-        if (!earlierReleased) throw new Error("earlier close denied");
-      },
-    }),
-  );
-  const tracked = phaseGate();
-  let lateReleases = 0;
-  const sample = scope.track(async () => {
-    await tracked.hold();
+it.each(["before", "during"] as const)(
+  "joins diagnostic work started %s cleanup retry and releases its late owner",
+  async (timing) => {
+    const scope = new ArtifactResourceScope();
+    const earlier = phaseGate();
+    const tracked = phaseGate();
+    let sampling = false;
+    let lateReleases = 0;
     scope.retain(
-      leaseOwner("sampled", {
-        release: async () => {
-          lateReleases += 1;
+      leaseOwner("earlier", {
+        async release() {
+          if (timing === "during") await earlier.hold();
+          else if (!sampling) throw new Error("earlier close denied");
         },
       }),
     );
-    return "sample";
-  });
-  try {
-    await tracked.reached(sample, "tracked work");
-    earlierReleased = true;
     let retried = false;
-    const retry = scope.retryCleanup().then(() => {
-      retried = true;
-    });
-    await Promise.resolve();
-    expect(retried).toBe(false);
-    tracked.release();
-    await expect(sample).resolves.toBe("sample");
-    await retry;
-    expect(lateReleases).toBe(1);
-    expect(scope.cleanupResources).toEqual([]);
-  } finally {
-    earlierReleased = true;
-    tracked.release();
-    await scope.close();
-  }
-});
-
-it("joins diagnostic work admitted while a cleanup retry releases an earlier owner", async () => {
-  const scope = new ArtifactResourceScope();
-  const earlierRelease = phaseGate();
-  scope.retain(
-    leaseOwner("earlier", {
-      release: async () => {
-        await earlierRelease.hold();
-      },
-    }),
-  );
-  let lateReleases = 0;
-  const tracked = phaseGate();
-  let retried = false;
-  const retry = scope.retryCleanup().then(() => {
-    retried = true;
-  });
-  let sample: Promise<string> | undefined;
-  try {
-    await earlierRelease.reached(retry, "earlier release");
-    sample = scope.track(async () => {
-      await tracked.hold();
-      scope.retain(
-        leaseOwner("sampled", {
-          release: async () => {
-            lateReleases += 1;
-          },
-        }),
-      );
-      return "sample";
-    });
-    await tracked.reached(sample, "tracked work");
-    earlierRelease.release();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(retried).toBe(false);
-    tracked.release();
-    await expect(sample).resolves.toBe("sample");
-    await retry;
-    expect(lateReleases).toBe(1);
-    expect(scope.hasPending).toBe(false);
-  } finally {
-    earlierRelease.release();
-    tracked.release();
-    await Promise.allSettled(sample === undefined ? [retry] : [retry, sample]);
-    await scope.close();
-  }
-});
+    const retryCleanup = () =>
+      scope.retryCleanup().then(() => {
+        retried = true;
+      });
+    const retry = timing === "during" ? retryCleanup() : undefined;
+    try {
+      if (retry) await earlier.reached(retry, "earlier release");
+      const sample = scope.track(async () => {
+        sampling = true;
+        await tracked.hold();
+        scope.retain(
+          leaseOwner("sampled", {
+            async release() {
+              lateReleases++;
+            },
+          }),
+        );
+        return "sample";
+      });
+      await tracked.reached(sample, "tracked work");
+      const cleanup = retry ?? retryCleanup();
+      earlier.release();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(retried).toBe(false);
+      tracked.release();
+      await expect(sample).resolves.toBe("sample");
+      await cleanup;
+      expect(lateReleases).toBe(1);
+      expect(scope.hasPending).toBe(false);
+      expect(scope.cleanupResources).toEqual([]);
+    } finally {
+      earlier.release();
+      tracked.release();
+      await scope.close();
+    }
+  },
+);

@@ -1,5 +1,4 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import pino from "pino";
 import { expect, it, onTestFinished } from "vitest";
 import {
@@ -17,7 +16,7 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
 import { recordsWorkflowSession } from "../../fixtures/workflowSession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 const provider = { id: "fixture", name: "Fixture", version: "1" };
 const source = createEvidence(unknownTarget("not-observed"), provider, {
   operation: "health",
@@ -83,17 +82,14 @@ it.each([
         withAdmittedAnalysis: withAdmittedAnalysis({ kind: "fixed", analysis }),
       },
     );
-    const client = new Client(
-      { name: "batch-overflow-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "batch-overflow-test",
+      version: "1",
+    });
     onTestFinished(async () => {
       await client.close();
       await server.close();
     });
-    const [ct, st] = InMemoryTransport.createLinkedPair();
-    await server.connect(st);
-    await client.connect(ct);
     const response = await client.callTool({
       name: "batch_decompile",
       arguments: { addresses: ["example"] },

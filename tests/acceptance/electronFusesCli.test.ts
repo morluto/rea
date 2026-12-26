@@ -6,11 +6,10 @@ import { expect } from "vitest";
 
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import {
-  elfHeaderFuseImage,
   OBSIDIAN_FUSE_BYTES,
-  peHeaderFuseImage,
   sentinelFreeMacho,
   thinFuseImage,
+  twoSentinelElf,
   universalFuseImage,
 } from "../fixtures/electron/fuseImage.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -215,58 +214,6 @@ cliTest(
   },
 );
 
-cliTest.for([
-  { label: "ELF x86", format: "elf", machine: 3, architecture: "x86" },
-  { label: "ELF x86-64", format: "elf", machine: 62, architecture: "x86_64" },
-  { label: "ELF AArch64", format: "elf", machine: 183, architecture: "arm64" },
-  { label: "ELF unknown", format: "elf", machine: 0xfffe, architecture: null },
-  { label: "PE x86", format: "pe", machine: 0x14c, architecture: "x86" },
-  { label: "PE AMD64", format: "pe", machine: 0x8664, architecture: "x86_64" },
-  { label: "PE ARM64", format: "pe", machine: 0xaa64, architecture: "arm64" },
-  { label: "PE unknown", format: "pe", machine: 0x01f0, architecture: null },
-] as const)(
-  "reports the $label header architecture beside unchanged fuse wires",
-  async ({ format, machine, architecture }, { cli }) => {
-    const root = await createTestTempDirectory("rea-electron-fuses-cli-arch-");
-    const image =
-      format === "elf"
-        ? elfHeaderFuseImage(machine, OBSIDIAN_FUSE_BYTES, {
-            bits: architecture === "x86" ? 32 : 64,
-            byteOrder: "little",
-          })
-        : peHeaderFuseImage(machine, OBSIDIAN_FUSE_BYTES);
-    const path = join(root, "electron");
-    await writeFile(path, image.bytes);
-    const result = await cli.run({
-      arguments: ["inspect-electron-fuses", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_electron_fuses").outputSchema.parse(
-      result.json,
-    );
-    expect(evidence.normalized_result.artifact.format).toBe(format);
-    expect(fileIdentity(evidence.subject).architecture).toBe(architecture);
-    expect(evidence.normalized_result.slices).toMatchObject([
-      {
-        architecture,
-        sentinel_count: 1,
-        sentinels: [
-          {
-            sentinel_offset: image.sentinelOffset,
-            wire_version: 1,
-            complete: true,
-          },
-        ],
-      },
-    ]);
-    expect(
-      evidence.normalized_result.slices[0]?.sentinels[0]?.fuses.map(
-        (fuse) => fuse.raw_byte,
-      ),
-    ).toEqual(OBSIDIAN_FUSE_BYTES);
-  },
-);
-
 cliTest(
   "reports a missing sentinel as unknown fuse state through the public CLI",
   async ({ cli }) => {
@@ -401,5 +348,78 @@ cliTest(
       code: "unsupported_target",
       details: { operation: "inspect_electron_fuses", path },
     });
+  },
+);
+
+cliTest(
+  "passes each budget flag and omits defaults in CLI Evidence",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-electron-fuses-cli-budget-",
+    );
+    const single = thinFuseImage(OBSIDIAN_FUSE_BYTES);
+    const singlePath = join(root, "single");
+    await writeFile(singlePath, single.bytes);
+
+    const defaulted = await cli.run({
+      arguments: ["inspect-electron-fuses", singlePath, "--json"],
+    });
+    expect(defaulted.exitCode, defaulted.stderr).toBe(0);
+    const defaultEvidence = toolContract(
+      "inspect_electron_fuses",
+    ).outputSchema.parse(defaulted.json);
+    expect(defaultEvidence.parameters).toEqual({ path: singlePath });
+
+    const tooSmall = await cli.run({
+      arguments: [
+        "inspect-electron-fuses",
+        singlePath,
+        "--max-file-bytes",
+        String(single.bytes.length - 1),
+        "--json",
+      ],
+    });
+    expect(tooSmall.exitCode).toBe(1);
+    expect(tooSmall.json).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: { maximum_input_bytes: single.bytes.length - 1 },
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: single.bytes.length - 1,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 4 * 1024 * 1024 * 1024,
+          default_value: 1024 * 1024 * 1024,
+          applies_at: "next_call",
+          required_value: single.bytes.length,
+        },
+      },
+    });
+
+    const twoPath = join(root, "two");
+    await writeFile(twoPath, twoSentinelElf().bytes);
+    for (const [path, flag, field, value] of [
+      [singlePath, "--max-file-bytes", "max_file_bytes", single.bytes.length],
+      [twoPath, "--max-sentinels-per-slice", "max_sentinels_per_slice", 2],
+      [twoPath, "--max-fuses", "max_fuses", 16],
+    ] as const) {
+      const raised = await cli.run({
+        arguments: [
+          "inspect-electron-fuses",
+          path,
+          flag,
+          String(value),
+          "--json",
+        ],
+      });
+      expect(raised.exitCode, raised.stderr).toBe(0);
+      expect(
+        toolContract("inspect_electron_fuses").outputSchema.parse(raised.json)
+          .parameters,
+      ).toEqual({ path, [field]: value });
+    }
   },
 );

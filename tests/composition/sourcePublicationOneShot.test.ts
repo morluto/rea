@@ -1,3 +1,4 @@
+import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { expect, it, vi } from "vitest";
 import { writeFile } from "node:fs/promises";
@@ -67,7 +68,7 @@ it.each(["inspect_macho", "inspect_managed_members"] as const)(
     if (!success.ok) throw new Error(JSON.stringify(success.error));
     const refused = await run(20000);
     if (refused.ok) throw new Error("Expected source admission failure");
-    expect(refused.error).toMatchObject({
+    expect(projectCliAnalysisResult(refused)).toMatchObject({
       details: {
         completed_observation: {
           evidence: {
@@ -126,7 +127,7 @@ it("keeps caller spelling on a raw observation when a source ID is malformed", a
   );
   expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected source failure");
-  expect(result.error).toMatchObject({
+  expect(projectCliAnalysisResult(result)).toMatchObject({
     code: "evidence_integrity_mismatch",
     details: {
       completed_observation: {
@@ -222,7 +223,8 @@ it.each([
       },
     );
     if (result.ok) throw new Error("Expected source failure");
-    expect(result.error).toMatchObject({
+    const document = projectCliAnalysisResult(result);
+    expect(document).toMatchObject({
       code: closeFails ? "cleanup_incomplete" : "resource_constraint",
       details: {
         partial_observation: {
@@ -260,12 +262,12 @@ it.each([
       ),
     ).toBe(cancelled);
     if (cancelled)
-      expect(result.error).toMatchObject({
+      expect(document).toMatchObject({
         details: {
           secondary_failures: [expect.objectContaining({ code: "cancelled" })],
         },
       });
-    else expect(result.error).not.toHaveProperty("details.secondary_failures");
+    else expect(document).not.toHaveProperty("details.secondary_failures");
     expect(session.activeTarget() !== undefined).toBe(closeFails);
   } finally {
     close.mockRestore();
@@ -334,7 +336,7 @@ it.each([false, true])(
       );
       expect(result.ok).toBe(false);
       if (result.ok) throw new Error("Expected admission failure");
-      expect(result.error).toMatchObject({
+      expect(projectCliAnalysisResult(result)).toMatchObject({
         code: closeFails ? "cleanup_incomplete" : "resource_constraint",
         details: {
           completed_observation_omitted: {

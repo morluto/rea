@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import pino from "pino";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -35,7 +36,7 @@ describe.each(["direct", "routed"])("%s inline JSON admission", (kind) => {
       };
       const handle = async (input: unknown) => {
         received.push(input);
-        return {};
+        return new CliOutcome({});
       };
       if (kind === "direct")
         registerContractCommand(
@@ -71,11 +72,21 @@ describe.each(["direct", "routed"])("%s inline JSON admission", (kind) => {
             parseJson.mock.calls.filter(([value]) => value === text),
           ).toHaveLength(1);
         }
-        await expect(
-          run({ args: {}, options: parse({ query: "{" }) }),
-        ).resolves.toMatchObject({
+        const failure = await run({ args: {}, options: parse({ query: "{" }) });
+        expect(failure).toMatchObject({
           code: "invalid_request",
+          details: {
+            issues: [
+              {
+                path: ["query"],
+                reason: "invalid_format",
+                expected: "JSON",
+                message: "query must be JSON",
+              },
+            ],
+          },
         });
+        expect(failure).not.toHaveProperty("input_path");
         expect(received).toHaveLength(2);
       } finally {
         parseJson.mockRestore();

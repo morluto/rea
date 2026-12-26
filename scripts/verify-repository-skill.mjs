@@ -13,8 +13,7 @@ import {
   runSettledConcurrent,
 } from "./lib/verify-package-core.mjs";
 
-const lockedSkillsCli = async (commands, root, workspace) => {
-  const tool = join(workspace, "skills-cli");
+const installSkillsCli = async (commands, root, tool) => {
   await mkdir(tool, { recursive: true });
   for (const file of ["package.json", "package-lock.json"])
     await cp(join(root, "scripts/verify-tools/skills", file), join(tool, file));
@@ -22,29 +21,9 @@ const lockedSkillsCli = async (commands, root, workspace) => {
     ["ci", "--prefer-offline", "--ignore-scripts", "--no-audit", "--no-fund"],
     { cwd: tool, timeout: 120_000 },
   );
-  const installed = join(tool, "node_modules/skills");
-  const manifest = JSON.parse(
-    await readFile(join(installed, "package.json"), "utf8"),
-  );
-  return {
-    version: manifest.version,
-    entry: join(installed, manifest.bin.skills),
-  };
 };
 
-export async function verifyRepositorySkill({ root, workspace, commands }) {
-  const snapshot = join(workspace, "repository");
-  const consumer = join(workspace, "skill-consumer");
-  const home = join(workspace, "skill-consumer-home");
-  const tracked = (
-    await commands.exec(
-      "git",
-      ["ls-files", "--cached", "--format=%(objectmode) %(path)", "-z"],
-      { cwd: root },
-    )
-  ).stdout
-    .split("\0")
-    .filter(Boolean);
+async function copySnapshot({ root, snapshot, consumer, home, tracked }) {
   const directories = new Set();
   const filesToCopy = [];
   for (const entry of tracked) {
@@ -73,11 +52,36 @@ export async function verifyRepositorySkill({ root, workspace, commands }) {
   );
   if (await pathExists(join(snapshot, "skills")))
     throw new Error("repository skill check must run without generated skills");
-  const { version: skillsVersion, entry } = await lockedSkillsCli(
-    commands,
-    root,
-    workspace,
+}
+
+export async function verifyRepositorySkill({ root, workspace, commands }) {
+  const snapshot = join(workspace, "repository");
+  const consumer = join(workspace, "skill-consumer");
+  const home = join(workspace, "skill-consumer-home");
+  const tracked = (
+    await commands.exec(
+      "git",
+      ["ls-files", "--cached", "--format=%(objectmode) %(path)", "-z"],
+      { cwd: root },
+    )
+  ).stdout
+    .split("\0")
+    .filter(Boolean);
+  const tool = join(workspace, "skills-cli");
+  await runSettledConcurrent(
+    [
+      () => copySnapshot({ root, snapshot, consumer, home, tracked }),
+      () => installSkillsCli(commands, root, tool),
+    ],
+    2,
+    (prepare) => prepare(),
   );
+  const installed = join(tool, "node_modules/skills");
+  const manifest = JSON.parse(
+    await readFile(join(installed, "package.json"), "utf8"),
+  );
+  const skillsVersion = manifest.version;
+  const entry = join(installed, manifest.bin.skills);
   await commands.exec(
     process.execPath,
     [

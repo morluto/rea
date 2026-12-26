@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { assert, expect, it } from "vitest";
 import { failedInspectionDescriptor } from "../../../tests/fixtures/processInspectionCleanup.js";
 import { processScenarioSchema } from "../../domain/process/processScenario.js";
 import { emptyProcessCapture } from "../../domain/process/processCapture.fixture.js";
@@ -23,46 +23,63 @@ const before = {
 const scenario = processScenarioSchema.parse({
   executable: "/inert/selected-executable",
 });
-const prepare = (
+const cases = (["inspector", "baseline"] as const).flatMap((stage) =>
+  [false, true].map((batch) => ({ stage, batch })),
+);
+const prepareFailure = async (
   failure: unknown,
   stage: "inspector" | "baseline",
-  resources: ProcessCaptureResourceScope,
-  signal?: AbortSignal,
+  cancelAtBaseline?: AbortController,
 ) => {
-  const allocate = vi.fn(async () => "/fixture/allocated-root");
-  const snapshot = vi.fn(async () => before);
-  const remove = vi.fn(async () => undefined);
-  const result = prepareProcessCapture(
+  const resources = new ProcessCaptureResourceScope();
+  const root = "/fixture/allocated-root";
+  const events: string[] = [];
+  const observed: unknown = await prepareProcessCapture(
     scenario,
-    signal,
-    snapshot,
+    cancelAtBaseline?.signal,
+    async () => {
+      events.push("snapshot");
+      return before;
+    },
     {
       prepareOwnershipInspector: async () => {
         if (stage === "inspector") throw failure;
       },
-      createTemporaryRoot: allocate,
+      createTemporaryRoot: async () => {
+        events.push("allocate");
+        return root;
+      },
       captureOwnershipBaseline: async () => {
+        cancelAtBaseline?.abort("later cancellation");
         throw failure;
       },
-      cleanup: remove,
+      cleanup: async (path) => {
+        events.push(`remove ${path}`);
+      },
     },
     resources,
   ).catch((cause: unknown) => cause);
-  return { result, allocate, snapshot, remove };
+  assert.instanceOf(observed, ProcessCaptureError);
+  const checkRoot = () =>
+    expect(events).toEqual(
+      stage === "inspector" ? [] : ["allocate", "snapshot", `remove ${root}`],
+    );
+  checkRoot();
+  return { observed, resources, checkRoot };
 };
 
-it.each(
-  (["inspector", "baseline"] as const).flatMap((stage) =>
-    [false, true].map((batch) => ({ stage, batch })),
-  ),
-)(
+it.each(cases)(
   "projects producer-owned cancellation at $stage (batch: $batch)",
   async ({ stage, batch }) => {
     const reason = { caller: "exact cancellation value" };
     const cancellation = new ProcessOwnershipInspectionCancelled(reason);
     const failure = batch
       ? new ProcessOwnershipIdentityBatchFailure(
-          [{ pid: 42, requestIndex: 0, cause: cancellation }],
+          [42, 43].map((pid, requestIndex) => ({
+            pid,
+            requestIndex,
+            cause: cancellation,
+          })),
           new Map([
             [
               41,
@@ -71,12 +88,7 @@ it.each(
           ]),
         )
       : cancellation;
-    const resources = new ProcessCaptureResourceScope();
-    const work = prepare(failure, stage, resources);
-    const observed = await work.result;
-    expect(observed).toBeInstanceOf(ProcessCaptureError);
-    if (!(observed instanceof ProcessCaptureError))
-      throw new Error("Expected normalized capture cancellation");
+    const { observed, resources } = await prepareFailure(failure, stage);
     expect(observed.reason).toBe("cancelled");
     expect(observed.cause).toBe(reason);
     expect(projectAnalysisError(observed)).toMatchObject({ code: "cancelled" });
@@ -87,11 +99,8 @@ it.each(
     if (batch)
       expect(primary.diagnostics).toMatchObject({
         retained_observation_count: 1,
-        rejected_request_count: 1,
+        rejected_request_count: 2,
       });
-    expect(work.allocate).toHaveBeenCalledTimes(stage === "inspector" ? 0 : 1);
-    expect(work.snapshot).toHaveBeenCalledTimes(stage === "inspector" ? 0 : 1);
-    expect(work.remove).toHaveBeenCalledTimes(stage === "inspector" ? 0 : 1);
     if (stage === "baseline")
       expect(observed.partialObservation).toMatchObject({
         observations: {
@@ -104,11 +113,7 @@ it.each(
   },
 );
 
-it.each(
-  (["inspector", "baseline"] as const).flatMap((stage) =>
-    [false, true].map((batch) => ({ stage, batch })),
-  ),
-)(
+it.each(cases)(
   "retains physical inspection descriptor failure at $stage (batch: $batch)",
   async ({ stage, batch }) => {
     const file = await failedInspectionDescriptor();
@@ -131,12 +136,10 @@ it.each(
           ]),
         )
       : file.failure;
-    const resources = new ProcessCaptureResourceScope();
-    const work = prepare(failure, stage, resources);
-    const observed = await work.result;
-    expect(observed).toBeInstanceOf(ProcessCaptureError);
-    if (!(observed instanceof ProcessCaptureError))
-      throw new Error("Expected retained inspection failure");
+    const { observed, resources, checkRoot } = await prepareFailure(
+      failure,
+      stage,
+    );
     const primary = primaryAnalysisError(observed);
     expect(primary.cause).toBe(failure);
     expect(observed.reason).toBe("capture_failed");
@@ -153,37 +156,22 @@ it.each(
     expect(file.handle.fd).not.toBe(-1);
     file.allow();
     await resources.close();
+    checkRoot();
     expect(file.handle.fd).toBe(-1);
     expect(observed.cleanupIncomplete).toBe(false);
     expect(projectAnalysisError(observed)).toMatchObject({
       code: "process_capture_failed",
     });
-    expect(work.allocate).toHaveBeenCalledTimes(stage === "inspector" ? 0 : 1);
-    expect(work.remove).toHaveBeenCalledTimes(stage === "inspector" ? 0 : 1);
   },
 );
 
 it("preserves a physical AbortError while a later caller cancellation is present", async () => {
   const failure = new DOMException("physical inspection failure", "AbortError");
-  const controller = new AbortController();
-  const resources = new ProcessCaptureResourceScope();
-  const observed: unknown = await prepareProcessCapture(
-    scenario,
-    controller.signal,
-    async () => before,
-    {
-      createTemporaryRoot: async () => "/fixture/allocated-root",
-      captureOwnershipBaseline: async () => {
-        controller.abort("later cancellation");
-        throw failure;
-      },
-      cleanup: async () => undefined,
-    },
-    resources,
-  ).catch((cause: unknown) => cause);
-  expect(observed).toBeInstanceOf(ProcessCaptureError);
-  if (!(observed instanceof ProcessCaptureError))
-    throw new Error("Expected physical capture failure");
+  const { observed, resources } = await prepareFailure(
+    failure,
+    "baseline",
+    new AbortController(),
+  );
   expect(observed.reason).toBe("capture_failed");
   expect(observed.cause).toBe(failure);
   await resources.close();

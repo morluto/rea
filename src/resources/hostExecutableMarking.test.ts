@@ -1,15 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { hostExecutableMarking } from "./hostExecutableMarking.js";
 
-const file = (mode: number) => ({
+const file = (mode: number | bigint) => ({
   mode,
   isFile: () => true,
-  isSymbolicLink: () => false,
 });
-const directory = (mode: number) => ({
+const directory = (mode: number | bigint) => ({
   mode,
   isFile: () => false,
-  isSymbolicLink: () => false,
 });
 describe("hostExecutableMarking", () => {
   it("marks Windows launchable files by extension because NTFS has no execute bit", () => {
@@ -38,30 +36,27 @@ describe("hostExecutableMarking", () => {
   });
 
   it("keeps POSIX permission bits authoritative regardless of extension", () => {
-    expect(hostExecutableMarking("/scratch/tool", file(0o755), "linux")).toBe(
-      true,
-    );
-    expect(
-      hostExecutableMarking("/scratch/whoami.exe", file(0o644), "darwin"),
-    ).toBe(false);
+    for (const mode of [0o755, 0o100010n])
+      expect(hostExecutableMarking("/scratch/tool", file(mode), "linux")).toBe(
+        true,
+      );
+    for (const mode of [0o644, 0o100644n])
+      expect(
+        hostExecutableMarking("/scratch/whoami.exe", file(mode), "darwin"),
+      ).toBe(false);
   });
 
   it("never marks a POSIX directory or symlink executable from its mode bits", () => {
     const symlink = {
       mode: 0o120777,
       isFile: () => false,
-      isSymbolicLink: () => true,
     };
     for (const platform of ["linux", "darwin"] as const) {
       expect(
         hostExecutableMarking("/scratch/app", directory(0o755), platform),
       ).toBe(false);
       expect(
-        hostExecutableMarking(
-          "/scratch/app",
-          { ...directory(0o755), mode: 0o40755n },
-          platform,
-        ),
+        hostExecutableMarking("/scratch/app", directory(0o40755n), platform),
       ).toBe(false);
       expect(hostExecutableMarking("/scratch/link", symlink, platform)).toBe(
         false,

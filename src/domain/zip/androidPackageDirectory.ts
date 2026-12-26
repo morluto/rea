@@ -1,14 +1,16 @@
 import { BinaryReader } from "../binaryContainer.js";
 import type { AndroidZipProbe, PositionalRead } from "../zipPackageFormat.js";
 import {
-  ZIP_CLASSIC_DIRECTORY_LIMITS,
   ZIP_EOCD_BYTES,
   ZIP_MAX_COMMENT_BYTES,
+  zipEndHasClassicDirectoryFields,
   zipEndOfCentralDirectoryCandidates,
-  zipEndUsesSingleVolume,
   type ZipEndOfCentralDirectory,
 } from "../zipEndOfCentralDirectory.js";
-import { ZIP_CENTRAL_HEADER } from "./zipCentralHeader.js";
+import {
+  ZIP_CENTRAL_HEADER,
+  readZipCentralExtent,
+} from "./zipCentralHeader.js";
 
 export const ANDROID_ZIP_DIRECTORY_PROBE_BYTES = 8 * 1024 * 1024;
 
@@ -59,16 +61,7 @@ const directoryDeclaresAndroidPackage = async (
   read: PositionalRead,
   probe: AndroidZipProbe,
 ): Promise<boolean | undefined> => {
-  const limits = ZIP_CLASSIC_DIRECTORY_LIMITS;
-  if (
-    !zipEndUsesSingleVolume(candidate) ||
-    candidate.entriesOnDisk === limits.count ||
-    candidate.totalEntries === limits.count ||
-    candidate.directorySize === limits.size ||
-    candidate.directoryOffset === limits.offset ||
-    candidate.entriesOnDisk !== candidate.totalEntries
-  )
-    return undefined;
+  if (!zipEndHasClassicDirectoryFields(candidate)) return undefined;
   const { directorySize, entriesOnDisk, directoryOffset } = candidate;
   const eocd = tailStart + candidate.offset;
   if (!Number.isSafeInteger(eocd) || directorySize > eocd) return undefined;
@@ -95,24 +88,13 @@ const directoryDeclaresAndroidPackage = async (
   let at = 0;
   let seen = 0;
   while (at < directorySize) {
-    if (at + headerBytes > bytes.length || seen >= entriesOnDisk)
-      return undefined;
-    if (reader.u32(at) !== ZIP_CENTRAL_HEADER.signature) return undefined;
-    const nameLength = reader.u16(at + ZIP_CENTRAL_HEADER.nameBytesOffset);
-    const extraLength = reader.u16(at + ZIP_CENTRAL_HEADER.extraBytesOffset);
-    const commentLength = reader.u16(
-      at + ZIP_CENTRAL_HEADER.commentBytesOffset,
-    );
-    const next = at + headerBytes + nameLength + extraLength + commentLength;
-    if (!Number.isSafeInteger(next) || next < at || next > directorySize)
-      return undefined;
-    const nameEnd = at + headerBytes + nameLength;
+    if (seen >= entriesOnDisk) return undefined;
+    const extent = readZipCentralExtent(reader, at, directorySize);
+    if (!extent.ok) return undefined;
+    const { name, extra, next } = extent.value;
     if (
-      nameEnd <= bytes.length &&
-      isRootAndroidPackageEntryName(
-        bytes.subarray(at + headerBytes, nameEnd),
-        probe,
-      )
+      extra <= bytes.length &&
+      isRootAndroidPackageEntryName(bytes.subarray(name, extra), probe)
     )
       return true;
     if (next > bytes.length) return undefined;

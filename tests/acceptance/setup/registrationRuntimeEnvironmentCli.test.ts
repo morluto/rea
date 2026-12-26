@@ -8,7 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import { beforeAll, beforeEach, expect } from "vitest";
 import { Scalar, stringify } from "yaml";
 import { z } from "zod";
 
@@ -29,15 +29,28 @@ beforeAll(async () => {
   home = (await createTestWorkspace("rea-registration-runtime-")).root;
 });
 
-beforeEach(async () => {
+const clearExcept = async (
+  directory: string,
+  kept: readonly string[],
+): Promise<void> => {
+  const [head, ...rest] = kept;
   await Promise.all(
-    (await readdir(home)).map((entry) =>
-      rm(join(home, entry), { recursive: true, force: true }),
+    (await readdir(directory)).map((entry) =>
+      entry !== head
+        ? rm(join(directory, entry), { recursive: true, force: true })
+        : rest.length > 0
+          ? clearExcept(join(directory, entry), rest)
+          : undefined,
     ),
   );
+};
+
+beforeEach(async () => {
+  await clearExcept(home, [".rea", "cache", "native"]);
 });
 
-afterAll(async () => {
+cliTest.afterAll(async ({ cliCommandSession }) => {
+  await cliCommandSession.close();
   if (home !== "") await removeTestWorkspace(home);
 });
 
@@ -268,6 +281,7 @@ const scenarios = [
     path: ".cursor/mcp.json",
     setting: "HOPPER_LOADER_ARGS_JSON",
     invalid: { HOPPER_LOADER_ARGS_JSON: "{" },
+    startupExitCode: 1,
     repaired: { HOPPER_LOADER_ARGS_JSON: '["", "--loader", "Mach-O"]' },
   },
   {
@@ -276,6 +290,7 @@ const scenarios = [
     path: ".dsh/cordis.patch.yml",
     setting: "REA_GHIDRA_COMPILER_SPEC_ID",
     invalid: { REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp" },
+    startupExitCode: 0,
     repaired: {
       REA_GHIDRA_COMPILER_SPEC_ID: "borlandcpp",
       REA_GHIDRA_LANGUAGE_ID: "x86:LE:32:default",
@@ -438,7 +453,7 @@ cliTest.for([
 
 for (const scenario of scenarios)
   cliTest(
-    `setup and doctor reject ${scenario.client} overrides rejected by MCP startup`,
+    `setup and doctor reject ${scenario.client} overrides reported by MCP startup`,
     async ({ cli }) => {
       const config = join(home, scenario.path);
       await mkdir(dirname(config), { recursive: true });
@@ -484,7 +499,7 @@ for (const scenario of scenarios)
         cwd: home,
         environment: { ...environment, ...scenario.invalid },
       });
-      expect(startup.exitCode).toBe(1);
+      expect(startup.exitCode).toBe(scenario.startupExitCode);
       expect(startup.stderr).toContain(scenario.setting);
       expect(startup.stdout).toBe("");
       const run = (args: readonly string[]) =>

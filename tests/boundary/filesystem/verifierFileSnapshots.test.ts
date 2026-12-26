@@ -33,6 +33,41 @@ const snapshotCommands = (root: string) =>
     workspace: { path: root, close: async () => {} },
   });
 
+async function writeSkillsTool(root: string) {
+  const tool = join(root, "scripts", "verify-tools", "skills");
+  await mkdir(tool, { recursive: true });
+  for (const name of ["package.json", "package-lock.json"])
+    await writeFile(join(tool, name), "{}");
+}
+
+it("reports both a missing tracked file and a failed Skills CLI install", async () => {
+  const root = await createTestTempDirectory("rea-skill-source-");
+  const workspace = await createTestTempDirectory("rea-skill-workspace-");
+  await writeSkillsTool(root);
+
+  const installFailure = new Error("Skills install failed");
+  await expect(
+    verifyRepositorySkill({
+      root,
+      workspace,
+      commands: {
+        exec: async () => ({ stdout: "100644 missing.txt\0" }),
+        execNpm: async () => {
+          throw installFailure;
+        },
+      },
+    }),
+  ).rejects.toMatchObject({
+    errors: expect.arrayContaining([
+      expect.objectContaining({
+        code: "ENOENT",
+        path: join(root, "missing.txt"),
+      }),
+      installFailure,
+    ]),
+  });
+});
+
 it.skipIf(process.platform === "win32")(
   "copies tracked working-tree bytes and preserves a dirty relative symlink",
   async () => {
@@ -42,11 +77,8 @@ it.skipIf(process.platform === "win32")(
     );
     const file = join(root, "tracked file");
     const link = join(root, "tracked link");
-    const tool = join(root, "scripts", "verify-tools", "skills");
     await workflowGit(root, ["init", "--quiet", "--template="]);
-    await mkdir(tool, { recursive: true });
-    for (const name of ["package.json", "package-lock.json"])
-      await writeFile(join(tool, name), "{}");
+    await writeSkillsTool(root);
     await writeFile(file, "staged bytes");
     await chmod(file, 0o755);
     await writeFile(link, "staged regular file");

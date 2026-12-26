@@ -7,7 +7,14 @@ import { createFunctionCoordinateContext } from "../domain/native/functionCoordi
 import type { JsonValue } from "../domain/jsonValue.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
-import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import type {
+  BinaryTarget,
+  MachODebugCompanion,
+} from "../domain/binaryTargetTypes.js";
+import {
+  machODebugCompanionCommitmentSchema,
+  type MachODebugCompanionCommitment,
+} from "../domain/machoDebugCompanion.js";
 import { cancelledBy, unsupportedTarget } from "../domain/analysisErrorCore.js";
 import { resolveGhidraComImport } from "./GhidraComImport.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -20,6 +27,7 @@ import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
 import {
   isLegacyMipsAdmission,
+  ghidraMipsAnalysisThreads,
   ghidraMipsProfileParameters,
   ghidraMipsLanguageOverride,
   isGhidraMipsGnuFloatTarget,
@@ -28,7 +36,10 @@ import {
   ghidraRiscvLanguageOverride,
   ghidraRiscvProfileParameters,
 } from "./GhidraRiscvProfile.js";
-import { ghidraXtensaProfileParameters } from "./GhidraXtensaProfile.js";
+import {
+  ghidraXtensaLanguageUnsupportedReason,
+  ghidraXtensaProfileParameters,
+} from "./GhidraXtensaProfile.js";
 import {
   ghidraPowerPcLanguage,
   ghidraPowerPcProfileParameters,
@@ -168,8 +179,24 @@ export const resolveGhidraAnalysisProfile = async (
     : null;
   if (pspExtension !== null && !pspExtension.ok) return pspExtension;
   const provider = { ...identity, version: installation.providerVersion };
-  const createProfile = (parameters: Readonly<Record<string, JsonValue>>) =>
-    createGhidraProfile(provider, parameters, target);
+  const createProfile = (parameters: Readonly<Record<string, JsonValue>>) => {
+    const threads = ghidraMipsAnalysisThreads(
+      target,
+      {
+        platform: installation.platform,
+        languageId: parameters.language_id,
+      },
+      analysis.analyzerOptions,
+    );
+    return createGhidraProfile(
+      provider,
+      {
+        ...parameters,
+        ...(threads === undefined ? {} : { analysis_threads: threads }),
+      },
+      target,
+    );
+  };
   const analyzerParameters = ghidraAnalyzerParameters(analysis);
   if (target.format === "gamecube-dol") {
     const reason = ghidraDolLanguageUnsupportedReason(languageOverride);
@@ -249,6 +276,19 @@ export const resolveGhidraAnalysisProfile = async (
   const dosCom = target.format === "dos-com";
   const dos = dosMz || dosCom;
   const pinnedLanguage = ghidraPinnedLanguage(target);
+  const xtensaLanguageReason = ghidraXtensaLanguageUnsupportedReason(
+    target,
+    languageOverride?.languageId,
+  );
+  if (xtensaLanguageReason !== null && languageOverride !== undefined)
+    return err(
+      languageOverrideConflict(languageOverride, xtensaLanguageReason, {
+        languageId: "Xtensa:LE:32:default",
+        ...(languageOverride.compilerSpecId === undefined
+          ? {}
+          : { compilerSpecId: languageOverride.compilerSpecId }),
+      }),
+    );
   const callerMaySelectLegacyMipsLanguage =
     target.architecture === "mips" && isLegacyMipsAdmission(target);
   if (
@@ -286,6 +326,7 @@ export const resolveGhidraAnalysisProfile = async (
         ),
       ),
     );
+  const debugCompanion = ghidraTargetDebugCompanion(target);
   const comImport = dosCom
     ? await resolveGhidraComImport(target, resources, signal)
     : undefined;
@@ -314,6 +355,15 @@ export const resolveGhidraAnalysisProfile = async (
         available_architectures: [
           ...(target.availableArchitectures ?? []),
         ].sort(),
+        ...(debugCompanion !== undefined
+          ? {
+              debug_companion: {
+                source_path: debugCompanion.sourcePath,
+                uuid: debugCompanion.uuid,
+                member_sha256: debugCompanion.memberSha256,
+              },
+            }
+          : {}),
         import_mode: "ephemeral-source-immutable",
         ...(installation.platform === "win32" &&
         target.format === "pe" &&
@@ -398,6 +448,27 @@ export const resolveGhidraAnalysisProfile = async (
     }),
   );
 };
+
+export const ghidraTargetDebugCompanion = (
+  target: BinaryTarget,
+): MachODebugCompanion | undefined =>
+  target.format === "mach-o" || target.format === "mach-o-universal"
+    ? target.debugCompanion
+    : undefined;
+
+export const ghidraDebugCompanionCommitmentSchema =
+  machODebugCompanionCommitmentSchema;
+export type GhidraDebugCompanionCommitment = MachODebugCompanionCommitment;
+
+export const sameGhidraDebugCompanion = (
+  committed: GhidraDebugCompanionCommitment | undefined,
+  companion: MachODebugCompanion | undefined,
+): boolean =>
+  committed === undefined || companion === undefined
+    ? committed === companion
+    : committed.source_path === companion.sourcePath &&
+      committed.uuid === companion.uuid &&
+      committed.member_sha256 === companion.memberSha256;
 
 export const ghidraProfileLanguageOverride = (
   parameters: Readonly<Record<string, unknown>>,

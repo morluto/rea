@@ -8,9 +8,9 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptPath } from "../../support/cli/javascriptApplication.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "reports JSON availability for imported package manifests through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "reports JSON availability for imported package manifests",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-package-json-imports-");
     const files = {
       "main.cjs": [
@@ -34,7 +34,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     expect(nativeRequire("./non-object/package.json")).toEqual([]);
     expect(nativeRequire("./data.json")).toEqual([]);
 
-    const { graph } = await analyzeJavaScriptPath(surface, cli, root);
+    const { graph } = await analyzeJavaScriptPath("stdio MCP", cli, root);
     const imports = graph.edges.filter(
       ({ properties }) => properties.module_link_kind === "require",
     );

@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   captureProcessScenarioFile,
-  projectProcessCliInputCleanupError,
   PROCESS_UNEXPECTED_FAILURE_REMEDIATION,
 } from "../../../src/application/process/ProcessCli.js";
 import { compareProcessCaptureFiles } from "../../support/cli/processComparisonCli.js";
@@ -16,7 +15,7 @@ import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/proce
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
-import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { EvidenceFileError } from "../../../src/domain/evidenceErrors.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
@@ -29,14 +28,23 @@ import { holdFirstFileRead } from "../../support/holdFirstFileRead.js";
 import { failFileReadAfterAbort } from "../../support/failFileReadAfterAbort.js";
 import { JsonInputPhysicalReadFailure } from "../../../src/application/JsonInputFile.js";
 
-const inputCleanupFailure = (cause: unknown): unknown => {
-  expect(cause).toBeInstanceOf(ProviderAdapterError);
-  const error = cause as ProviderAdapterError;
-  const output = analysisCliErrorEnvelopeSchema.parse(
-    projectProcessCliInputCleanupError(error),
+const captureOutput = async (
+  ...args: Parameters<typeof captureProcessScenarioFile>
+) => {
+  const result = await captureProcessScenarioFile(...args);
+  return result.ok ? result.value : projectAnalysisError(result.error);
+};
+
+const inputCleanupFailure = (
+  result: Awaited<ReturnType<typeof captureProcessScenarioFile>>,
+): unknown => {
+  if (result.ok) throw new Error("Expected input cleanup to fail");
+  expect(result.error).toBeInstanceOf(ProviderAdapterError);
+  const output = analysisErrorProjectionSchema.parse(
+    projectAnalysisError(result.error),
   );
   expect(output).toMatchObject({ details: { cleanup: "incomplete" } });
-  return error.cause;
+  return result.error.cause;
 };
 
 const mockDryRunHostAdmission = (): void => {
@@ -49,52 +57,39 @@ const mockDryRunHostAdmission = (): void => {
 };
 
 describe("process CLI error projection", () => {
-  it.each([
-    {
-      operation: "capture_process_scenario",
-      execute: (path: string) => captureProcessScenarioFile(path),
-    },
-  ] as const)(
-    "projects an unexpected $operation failure canonically",
-    async ({ operation, execute }) => {
-      const failure = new Error("SECRET internal failure /private/path");
-      const read = vi
-        .spyOn(jsonFiles, "readJsonFile")
-        .mockImplementation(async () => {
-          throw failure;
-        });
+  it("projects an unexpected capture failure canonically", async () => {
+    const operation = "capture_process_scenario";
+    const failure = new Error("SECRET internal failure /private/path");
+    const read = vi
+      .spyOn(jsonFiles, "readJsonFile")
+      .mockImplementation(async () => {
+        throw failure;
+      });
 
-      try {
-        const projected = await execute("/selected/input.json");
-        expect(
-          analysisCliErrorEnvelopeSchema.safeParse(projected).success,
-        ).toBe(true);
-        expect(projected).toMatchObject({
-          error: "Process command failed",
-          code: "execution_failure",
-          category: "execution_failure",
-          retryable: false,
-          message:
-            "Process command could not complete: SECRET internal failure /private/path",
-          details: {
-            operation,
-            provider_id: PROCESS_PROVIDER.id,
-            diagnostics: { phase: "process_cli" },
-          },
-        });
-        expect(JSON.stringify(projected)).not.toContain("stack");
-        const { error: _label, ...projection } =
-          analysisCliErrorEnvelopeSchema.parse(projected);
-        const action =
-          analysisErrorProjectionSchema.parse(projection).remediation.action;
-        expect(action).not.toContain("SECRET");
-        expect(action).not.toMatch(/\bretry\b/iu);
-        expect(action).toBe(PROCESS_UNEXPECTED_FAILURE_REMEDIATION);
-      } finally {
-        read.mockRestore();
-      }
-    },
-  );
+    try {
+      const projected = await captureOutput("/selected/input.json");
+      expect(projected).toMatchObject({
+        code: "execution_failure",
+        category: "execution_failure",
+        retryable: false,
+        message:
+          "Process command could not complete: SECRET internal failure /private/path",
+        details: {
+          operation,
+          provider_id: PROCESS_PROVIDER.id,
+          diagnostics: { phase: "process_cli" },
+        },
+      });
+      expect(JSON.stringify(projected)).not.toContain("stack");
+      const action =
+        analysisErrorProjectionSchema.parse(projected).remediation.action;
+      expect(action).not.toContain("SECRET");
+      expect(action).not.toMatch(/\bretry\b/iu);
+      expect(action).toBe(PROCESS_UNEXPECTED_FAILURE_REMEDIATION);
+    } finally {
+      read.mockRestore();
+    }
+  });
 });
 
 describe("process CLI file cancellation", () => {
@@ -103,13 +98,12 @@ describe("process CLI file cancellation", () => {
     const controller = new AbortController();
     controller.abort();
     expect(
-      await captureProcessScenarioFile(
+      await captureOutput(
         join(root, "missing-scenario.json"),
         process.env,
         controller.signal,
       ),
     ).toMatchObject({
-      error: "Process command failed",
       code: "cancelled",
       category: "cancelled",
       details: { operation: "capture_process_scenario" },
@@ -127,16 +121,11 @@ describe("process CLI file cancellation", () => {
     onTestFinished(reader.release);
     const controller = new AbortController();
     try {
-      const pending = captureProcessScenarioFile(
-        targetPath,
-        process.env,
-        controller.signal,
-      );
+      const pending = captureOutput(targetPath, process.env, controller.signal);
       await reader.reached(pending, "first file read");
       controller.abort();
       reader.release();
       expect(await pending).toMatchObject({
-        error: "Process command failed",
         code: "cancelled",
         category: "cancelled",
       });
@@ -183,7 +172,7 @@ it.each(
     );
     try {
       expect(
-        await captureProcessScenarioFile(path, process.env, controller.signal),
+        await captureOutput(path, process.env, controller.signal),
       ).toMatchObject({
         code: "execution_failure",
         category: "execution_failure",
@@ -212,7 +201,7 @@ it("keeps a physical read primary when its cause is also the abort reason", asyn
   await failFileReadAfterAbort(path, controller, physical, physical);
   try {
     expect(
-      await captureProcessScenarioFile(path, process.env, controller.signal),
+      await captureOutput(path, process.env, controller.signal),
     ).toMatchObject({
       code: "execution_failure",
       category: "execution_failure",
@@ -241,15 +230,14 @@ describe("process CLI input diagnostics", () => {
       .mockResolvedValue(err(ioFailure));
 
     try {
-      const result = await captureProcessScenarioFile(path);
+      const result = await captureOutput(path);
       expect(result).toMatchObject({
-        error: "Process command failed",
         code: "execution_failure",
         category: "execution_failure",
         retryable: false,
         details: { operation: "read", reason: "io", path },
       });
-      expect(analysisCliErrorEnvelopeSchema.safeParse(result).success).toBe(
+      expect(analysisErrorProjectionSchema.safeParse(result).success).toBe(
         true,
       );
     } finally {
@@ -273,11 +261,8 @@ describe("process CLI input diagnostics", () => {
       ]),
     );
 
-    const missing = await captureProcessScenarioFile(
-      join(root, "missing.json"),
-    );
+    const missing = await captureOutput(join(root, "missing.json"));
     expect(missing).toMatchObject({
-      error: "Process command failed",
       code: "invalid_request",
       category: "invalid_input",
       retryable: false,
@@ -298,13 +283,10 @@ describe("process CLI input diagnostics", () => {
         ],
       },
     });
-    expect(analysisCliErrorEnvelopeSchema.safeParse(missing).success).toBe(
-      true,
-    );
+    expect(analysisErrorProjectionSchema.safeParse(missing).success).toBe(true);
 
-    const invalidJson = await captureProcessScenarioFile(malformed);
+    const invalidJson = await captureOutput(malformed);
     expect(invalidJson).toMatchObject({
-      error: "Process command failed",
       code: "invalid_request",
       category: "invalid_input",
       message: expect.stringContaining(malformed),
@@ -317,11 +299,11 @@ describe("process CLI input diagnostics", () => {
         issues: [inputFileIssue("invalid-json")],
       },
     });
-    expect(analysisCliErrorEnvelopeSchema.safeParse(invalidJson).success).toBe(
+    expect(analysisErrorProjectionSchema.safeParse(invalidJson).success).toBe(
       true,
     );
 
-    const invalidUtf8Json = await captureProcessScenarioFile(invalidUtf8);
+    const invalidUtf8Json = await captureOutput(invalidUtf8);
     expect(invalidUtf8Json).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
@@ -332,11 +314,10 @@ describe("process CLI input diagnostics", () => {
       },
     });
     expect(
-      analysisCliErrorEnvelopeSchema.safeParse(invalidUtf8Json).success,
+      analysisErrorProjectionSchema.safeParse(invalidUtf8Json).success,
     ).toBe(true);
 
-    expect(await captureProcessScenarioFile(invalid)).toMatchObject({
-      error: "Process command failed",
+    expect(await captureOutput(invalid)).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       message: expect.stringMatching(/input.*invalid/iu),
@@ -390,7 +371,7 @@ describe("process CLI final cleanup cancellation", () => {
           if (cancel) controller.abort(reason);
         });
       try {
-        const result = await captureProcessScenarioFile(
+        const result = await captureOutput(
           path,
           process.env,
           controller.signal,
@@ -404,7 +385,6 @@ describe("process CLI final cleanup cancellation", () => {
         }
         expect(controller.signal.reason).toBe(reason);
         expect(result).toMatchObject({
-          error: "Process command failed",
           code: kind === "invalid-scenario" ? "invalid_request" : "cancelled",
         });
         if (kind !== "invalid-scenario")
@@ -438,7 +418,7 @@ describe("process CLI file cleanup", () => {
         throw new Error("transient close refusal");
       });
     try {
-      expect(await captureProcessScenarioFile(path)).toMatchObject({
+      expect(await captureOutput(path)).toMatchObject({
         code: "invalid_request",
       });
       expect(close).toHaveBeenCalledTimes(2);
@@ -467,12 +447,10 @@ describe("process CLI file cleanup", () => {
         });
       let failure: unknown;
       try {
-        try {
-          const signal = cancelDuringClose ? controller.signal : undefined;
-          await captureProcessScenarioFile(path, process.env, signal);
-        } catch (cause: unknown) {
-          failure = inputCleanupFailure(cause);
-        }
+        const signal = cancelDuringClose ? controller.signal : undefined;
+        failure = inputCleanupFailure(
+          await captureProcessScenarioFile(path, process.env, signal),
+        );
         expect(failure).toBeInstanceOf(ArtifactReaderFailure);
         if (!(failure instanceof ArtifactReaderFailure))
           throw new Error("Expected the retained file handle owner");
@@ -578,9 +556,8 @@ describe("process CLI UTF-8 input diagnostics", () => {
       "scenario.json",
     );
     await writeFile(path, '\uFEFF{"executable":"/bin/echo"}');
-    const result = await captureProcessScenarioFile(path);
+    const result = await captureOutput(path);
     expect(result).toMatchObject({
-      error: "Process command failed",
       code: "invalid_request",
       category: "invalid_input",
       message: expect.stringMatching(
@@ -659,26 +636,23 @@ it.each([
         await realScopeClose.call(this);
       });
     let failure: unknown;
-    let returned: unknown;
     try {
-      try {
-        returned = await captureProcessScenarioFile(
-          path,
-          process.env,
-          controller.signal,
-        );
-      } catch (cause) {
-        failure = inputCleanupFailure(cause);
-      }
+      const result = await captureProcessScenarioFile(
+        path,
+        process.env,
+        controller.signal,
+      );
       expect(primary).toMatchObject({ _tag: "AnalysisInputError" });
       if (!cleanupFails) {
-        expect(returned).toMatchObject({
+        if (result.ok) throw new Error("Expected an input refusal");
+        expect(result.error).toBe(primary);
+        expect(projectAnalysisError(result.error)).toMatchObject({
           code: "invalid_request",
           details: { issues: [{ path: ["working_directory"] }] },
         });
-        expect(failure).toBeUndefined();
         return;
       }
+      failure = inputCleanupFailure(result);
       expect(failure).toBeInstanceOf(ArtifactReaderFailure);
       if (!(failure instanceof ArtifactReaderFailure))
         throw new Error("Expected retained input cleanup failure");
@@ -741,23 +715,21 @@ it.each(["plan", "invalid"] as const)(
         this.retain({ kind: "file-handle", resource: path, handle: owner });
         await realScopeClose.call(this);
       });
-    let thrown: unknown;
+    let retained: unknown;
     try {
-      try {
-        await captureProcessScenarioFile(path, process.env, controller.signal);
-      } catch (cause) {
-        thrown = inputCleanupFailure(cause);
-      }
-      expect(thrown).toBeInstanceOf(ArtifactReaderFailure);
-      if (!(thrown instanceof ArtifactReaderFailure))
+      retained = inputCleanupFailure(
+        await captureProcessScenarioFile(path, process.env, controller.signal),
+      );
+      expect(retained).toBeInstanceOf(ArtifactReaderFailure);
+      if (!(retained instanceof ArtifactReaderFailure))
         throw new Error("expected retained cleanup");
       if (kind === "plan")
-        expect(thrown.partialObservation).toMatchObject({
+        expect(retained.partialObservation).toMatchObject({
           operation: "capture_process_scenario",
           predicate_type: "rea.process-scenario-plan",
         });
       const seen = new Set<unknown>();
-      const pending: unknown[] = [thrown];
+      const pending: unknown[] = [retained];
       while (pending.length > 0) {
         const value = pending.pop();
         if (seen.has(value)) continue;
@@ -768,12 +740,12 @@ it.each(["plan", "invalid"] as const)(
           pending.push(...value.secondaryFailures);
       }
       expect(seen.has(reason)).toBe(true);
-      expect(thrown.cleanupLeases).toHaveLength(1);
+      expect(retained.cleanupLeases).toHaveLength(1);
     } finally {
       scopeClose.mockRestore();
       fileClose.mockRestore();
-      if (thrown instanceof ArtifactReaderFailure)
-        for (const lease of thrown.cleanupLeases ?? []) await lease.release();
+      if (retained instanceof ArtifactReaderFailure)
+        for (const lease of retained.cleanupLeases ?? []) await lease.release();
       await owner.close();
     }
   },
@@ -822,11 +794,7 @@ it("retains both prior process and input cleanup authority", async () => {
     });
   let failure: unknown;
   try {
-    try {
-      await captureProcessScenarioFile(path);
-    } catch (cause) {
-      failure = inputCleanupFailure(cause);
-    }
+    failure = inputCleanupFailure(await captureProcessScenarioFile(path));
     expect(failure).toBeInstanceOf(ArtifactReaderFailure);
     if (!(failure instanceof ArtifactReaderFailure))
       throw new Error("missing failure");
@@ -874,11 +842,7 @@ it("retains prior error and late cancellation with successful cleanup", async ()
       await close.call(this);
     });
   try {
-    const result = await captureProcessScenarioFile(
-      path,
-      process.env,
-      controller.signal,
-    );
+    const result = await captureOutput(path, process.env, controller.signal);
     expect(result).toMatchObject({ code: "invalid_request" });
     expect(primary).toBeDefined();
     expect(
@@ -940,11 +904,7 @@ it("retains independent process and input owners after mixed cleanup failure", a
     });
   let failure: unknown;
   try {
-    try {
-      await captureProcessScenarioFile(path);
-    } catch (cause) {
-      failure = inputCleanupFailure(cause);
-    }
+    failure = inputCleanupFailure(await captureProcessScenarioFile(path));
     expect(failure).toBeInstanceOf(ArtifactReaderFailure);
     if (!(failure instanceof ArtifactReaderFailure))
       throw new Error("missing failure");
@@ -1005,7 +965,7 @@ it.each(["completed", "failed"] as const)(
           : err(primary);
       });
     try {
-      const result = await captureProcessScenarioFile(path);
+      const result = await captureOutput(path);
       expect(attempts).toBe(2);
       expect(processLease.released).toBe(true);
       if (outcome === "completed")
@@ -1054,7 +1014,7 @@ it("closes the actual process owner when capture Evidence assembly throws", asyn
       throw physical;
     });
   try {
-    const result = await captureProcessScenarioFile(path);
+    const result = await captureOutput(path);
     expect(result).toMatchObject({
       code: "execution_failure",
       message: expect.stringContaining(physical.message),
@@ -1127,11 +1087,9 @@ it("keeps unknown primary cleanup coverage when late cancellation wraps mixed ow
     });
   let failure: unknown;
   try {
-    try {
-      await captureProcessScenarioFile(path, process.env, controller.signal);
-    } catch (cause) {
-      failure = inputCleanupFailure(cause);
-    }
+    failure = inputCleanupFailure(
+      await captureProcessScenarioFile(path, process.env, controller.signal),
+    );
     expect(failure).toBeInstanceOf(ArtifactReaderFailure);
     if (!(failure instanceof ArtifactReaderFailure))
       throw new Error("missing failure");

@@ -51,8 +51,8 @@ bytes were not searched.
   that boundary using the bytes consumed by gzip, so literal marker bytes
   inside the member do not end it.
 - Every non-blank line of the inflated text is a `#` comment,
-  `# CONFIG_X is not set`, or `CONFIG_X=value`, and the text is valid UTF-8
-  with no control bytes other than tab, CR, and LF.
+  `# CONFIG_X is not set`, or `CONFIG_X=value`, where the value can be empty,
+  and the text is valid UTF-8 with no control bytes other than tab, CR, and LF.
 
 If the searched bytes end with `IKCFG_ST` followed by only the first gzip
 magic byte (`1f`), the reader reports `config.status: "incomplete"`,
@@ -93,12 +93,19 @@ Each entry has a `name`, a `kind`, and a `value`:
 | `y`, `m`  | `CONFIG_X=y`, `CONFIG_X=m` | `y` or `m`                |
 | `number`  | Kconfig integer or hex     | the text as written       |
 | `string`  | `CONFIG_X="..."`           | decoded text (`\"`, `\\`) |
+| `empty`   | `CONFIG_X=`                | an empty string           |
 | `not_set` | `# CONFIG_X is not set`    | `null`                    |
 
 Kconfig can write hexadecimal values without a `0x` prefix. REA preserves
 the spelling and leaves the numeric base unresolved when the value alone
 cannot establish it. Banner text and configuration values are target-derived
 and untrusted.
+
+Before Linux 6.8, Kconfig could
+[write nothing after the `=`](https://github.com/torvalds/linux/blob/v6.6/scripts/kconfig/symbol.c#L347-L353)
+of an integer or hexadecimal option when no default, user value or range
+supplied one. This occurs in vendor kernels. An `empty` entry does not mean
+zero or disabled, and it does not say which of the two types the option has.
 
 ## Identify the configuration before filtering
 

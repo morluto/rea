@@ -168,8 +168,11 @@ export class ArtifactEmbeddedFormatProbes {
       return this.#facts.dotnetBundleHeaderOffset ?? undefined;
     const packaged = await this.pyInstaller();
     const header = await findDotnetBundleHeader(
-      this.source.handle,
-      this.source.initial.size,
+      artifactFileByteSource(
+        this.source.handle,
+        this.source.initial.size,
+        this.signal,
+      ),
       this.signal,
       packaged?.archiveStart ?? this.source.initial.size,
     );

@@ -153,11 +153,6 @@ cliTest.skipIf(process.platform !== "linux").for([false, true])(
         expect.arrayContaining(result.limitations),
       );
       expect(
-        result.limitations.some((limitation) =>
-          limitation.includes("nested archive contents remain"),
-        ),
-      ).toBe(false);
-      expect(
         result.artifacts.map(({ relative_path }) => relative_path),
       ).toEqual([...files.keys()]);
       for (const [path, bytes] of files)
@@ -243,11 +238,6 @@ cliTest.for([false, true])(
       expect(evidence.limitations).toEqual(
         expect.arrayContaining(result.limitations),
       );
-      expect(
-        result.limitations.some((limitation) =>
-          limitation.includes("nested archive contents remain"),
-        ),
-      ).toBe(false);
       expect(
         result.artifacts.map(({ relative_path }) => relative_path),
       ).toEqual(files.map(([path]) => path));

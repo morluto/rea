@@ -5,10 +5,8 @@ import {
   literalRequestConstructorUrl,
 } from "./javascriptNetworkRequests.js";
 import * as t from "@babel/types";
-import {
-  intrinsicPrototypeMemberMayHaveChanged,
-  isIntrinsicKeyedCollectionLookup,
-} from "./javascriptSemanticIntrinsicInstances.js";
+import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticEffectLog.js";
+import { isIntrinsicKeyedCollectionLookup } from "./javascriptSemanticIntrinsicInstances.js";
 import {
   traverseJavaScriptAst,
   traverseJavaScriptValueAst,
@@ -175,7 +173,14 @@ export const inspectCall = (
         ? worker
         : undefined;
     const moduleUrl =
-      script === undefined ? undefined : moduleUrlSpecifier(script, bindings);
+      script === undefined
+        ? undefined
+        : moduleUrlSpecifier(
+            script,
+            workerConstructor === "node"
+              ? (url) => context.pathIntrinsics?.(url, "source-url") === true
+              : globalSourceUrl(bindings),
+          );
     const anchoredPath =
       workerConstructor === "node" &&
       script !== undefined &&
@@ -200,7 +205,7 @@ export const inspectCall = (
     addReference(context, {
       node,
       kind: "service-worker",
-      specifier: moduleUrlSpecifier(node, bindings),
+      specifier: moduleUrlSpecifier(node, globalSourceUrl(bindings)),
     });
   if (context.workletModuleLoad?.(node) === true) {
     const argument = argumentNode(node.arguments[0]);
@@ -222,7 +227,7 @@ export const inspectCall = (
       {
         node,
         kind: "worklet",
-        specifier: moduleUrlSpecifier(node, bindings),
+        specifier: moduleUrlSpecifier(node, globalSourceUrl(bindings)),
       },
       url ?? node,
     );
@@ -291,20 +296,23 @@ export const inspectCall = (
   }
 };
 
+const globalSourceUrl =
+  (bindings: JavaScriptSemanticAnalysisState) =>
+  (url: t.NewExpression): boolean =>
+    isUnmodifiedGlobalReference(
+      unwrapJavaScriptExpression(url.callee).node,
+      bindings,
+      "URL",
+    ) && isUnmodifiedImportMetaUrl(argumentNode(url.arguments[1]), bindings);
+
 const moduleUrlSpecifier = (
   call: JavaScriptCallLike,
-  bindings: JavaScriptSemanticAnalysisState,
+  isSourceUrl: (url: t.NewExpression) => boolean,
 ): string | undefined => {
   const argumentExpression = argumentNode(call.arguments[0]);
   if (argumentExpression === undefined) return undefined;
   const node = unwrapJavaScriptExpression(argumentExpression).node;
-  if (!t.isNewExpression(node)) return undefined;
-  const callee = unwrapJavaScriptExpression(node.callee).node;
-  if (
-    !isUnmodifiedGlobalReference(callee, bindings, "URL") ||
-    !isUnmodifiedImportMetaUrl(argumentNode(node.arguments[1]), bindings)
-  )
-    return undefined;
+  if (!t.isNewExpression(node) || !isSourceUrl(node)) return undefined;
   const specifier = stringValue(node.arguments[0]);
   if (specifier === undefined) return undefined;
   const pathname = stripQueryAndFragment(specifier);
@@ -357,7 +365,10 @@ const workerConstructorKind = (
     t.isMemberExpression(node) &&
     semanticStaticPropertyName(node.property, node.computed) === "Worker";
   const root = unwrapJavaScriptExpression(member ? node.object : node).node;
-  if (!t.isIdentifier(root)) return undefined;
+  const provenNodeWorker = (): boolean =>
+    context.nodeBuiltinExport?.(node, "Worker", ["worker_threads"]) === true;
+  if (!t.isIdentifier(root))
+    return member && provenNodeWorker() ? "node" : undefined;
   const browserGlobal = member
     ? ["globalThis", "window", "self"].includes(root.name)
     : root.name === "Worker";
@@ -375,8 +386,7 @@ const workerConstructorKind = (
       ? origin.importedPath.length === 0
       : origin.importedPath.length === 1 &&
         origin.importedPath[0] === "Worker")) ||
-    (binding !== undefined &&
-      context.nodeBuiltinExport?.(node, "Worker", ["worker_threads"]) === true)
+    (binding !== undefined && provenNodeWorker())
     ? "node"
     : undefined;
 };

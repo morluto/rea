@@ -40,6 +40,7 @@ export interface DfuSeElement {
 }
 
 export interface DfuSeImage {
+  readonly complete: boolean;
   readonly metadata: DfuSeMetadata;
   readonly elements: readonly DfuSeElement[];
   readonly limitations: readonly string[];
@@ -112,6 +113,14 @@ export const createDfuSeDecoder = (
 ): Result<RegionDecoder<DfuSeImage>, RegionDecodeFailure> =>
   regionFileSizeLimit(fileBytes, DFUSE_MAX_FILE_BYTES) ??
   ok(createBufferedRegionDecoder(fileBytes, parseDfuSe));
+
+const firstNonzeroOffset = (
+  bytes: Uint8Array,
+  baseOffset: number,
+): number | undefined => {
+  const index = bytes.findIndex((byte) => byte !== 0);
+  return index === -1 ? undefined : baseOffset + index;
+};
 
 const malformedAt = (
   offset: number,
@@ -194,6 +203,8 @@ const parseDfuSe = (
       computed_crc: computedCrc,
     },
     elements,
+    complete:
+      walk.firstNameTail === undefined && walk.firstUnnamedName === undefined,
     limitations: [
       ...(overlaps.count === 0
         ? []
@@ -205,6 +216,16 @@ const parseDfuSe = (
         : [
             `DfuSe declarations without bytes have no entry: ${named(walk.unlisted, walk.unlistedCount)}.`,
           ]),
+      ...(walk.firstNameTail === undefined
+        ? []
+        : [
+            `Nonzero data after a DfuSe target name terminator starts at file offset ${String(walk.firstNameTail)}.`,
+          ]),
+      ...(walk.firstUnnamedName === undefined
+        ? []
+        : [
+            `Nonzero data in an unnamed DfuSe target name field starts at file offset ${String(walk.firstUnnamedName)}.`,
+          ]),
     ],
   });
 };
@@ -212,6 +233,8 @@ const parseDfuSe = (
 class TargetWalk {
   readonly elements: DfuSeElement[] = [];
   readonly unlisted: string[] = [];
+  firstNameTail: number | undefined;
+  firstUnnamedName: number | undefined;
   unlistedCount = 0;
   elementCount = 0;
   emptyElements = 0;
@@ -250,13 +273,8 @@ class TargetWalk {
       alternateSetting: bytes[offset + 6] ?? 0,
       targetName:
         readUint32(bytes, offset + 7) === 0
-          ? null
-          : latin1UntilNul(
-              bytes.subarray(
-                offset + TARGET_NAME_OFFSET,
-                offset + TARGET_NAME_OFFSET + TARGET_NAME_BYTES,
-              ),
-            ),
+          ? this.#unnamedTargetName(offset + TARGET_NAME_OFFSET)
+          : this.#targetName(offset + TARGET_NAME_OFFSET),
     };
     if (declaredElements === 0)
       this.#unlisted(
@@ -329,18 +347,32 @@ class TargetWalk {
     return ok(dataOffset + size);
   }
 
+  #targetName(start: number): string {
+    const field = this.bytes.subarray(start, start + TARGET_NAME_BYTES);
+    const end = field.indexOf(0);
+    if (end < 0) return String.fromCharCode(...field);
+    if (this.firstNameTail === undefined)
+      this.firstNameTail = firstNonzeroOffset(
+        field.subarray(end + 1),
+        start + end + 1,
+      );
+    return String.fromCharCode(...field.subarray(0, end));
+  }
+
+  #unnamedTargetName(start: number): null {
+    if (this.firstUnnamedName === undefined)
+      this.firstUnnamedName = firstNonzeroOffset(
+        this.bytes.subarray(start, start + TARGET_NAME_BYTES),
+        start,
+      );
+    return null;
+  }
+
   #unlisted(describe: () => string): void {
     this.unlistedCount += 1;
     if (this.unlisted.length < NAMED_ELEMENTS) this.unlisted.push(describe());
   }
 }
-
-const latin1UntilNul = (field: Uint8Array): string => {
-  const end = field.indexOf(0);
-  return String.fromCharCode(
-    ...field.subarray(0, end < 0 ? field.length : end),
-  );
-};
 
 const elementText = (element: DfuSeElement): string =>
   `target ${String(element.targetIndex)} element ${String(element.elementIndex)} (${hex32(element.address)}-${hex32(element.address + element.bytes.length - 1)})`;

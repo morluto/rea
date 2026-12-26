@@ -48,7 +48,7 @@ Every `AnalysisTargetFailureError` reports:
 - `failure_kind`: the kind.
 - `format`: the format whose owner established the failure, such as `elf`, `macho` or `pe-cli`.
 - `reason`: the owner's description, for people.
-- `offset` and `field`: where the failure is, when the owner knows.
+- `offset` and `field`: where the failure is, when the owner knows. An `offset_space` of `"decompressed"` locates the offset in decoded bytes.
 - `partial_observation`: the file's size and SHA-256, when the operation hashed the file before it refused it.
 
 Some kinds add facts:

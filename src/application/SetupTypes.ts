@@ -1,3 +1,4 @@
+import type { McpToolPackId } from "../contracts/mcpToolPacks.js";
 import type { HostPlatform } from "../platform/HostPlatform.js";
 import type { SetupNextStep } from "./SetupNextStep.js";
 import type { ClientConfigurationWriteProblem } from "./ClientConfigurationPublication.js";
@@ -122,7 +123,9 @@ export interface SetupHost extends HostPlatform {
     signal?: AbortSignal,
   ): Promise<SetupHopperInstallResult>;
   close?(): Promise<AnalysisError | undefined>;
-  detectedClients(): Promise<readonly SetupClient[]>;
+  detectedClients(
+    clients: readonly SetupClient[],
+  ): Promise<readonly SetupClient[]>;
   supportedClients(): Promise<readonly SetupClient[]>;
   configureClient(
     client: SetupClient,
@@ -229,6 +232,7 @@ export interface SetupAction {
   readonly backupPath?: string;
   readonly networkOrigins?: readonly string[];
   readonly commands?: readonly string[];
+  readonly toolFamilies?: string;
   readonly integrity?: string;
   readonly prerequisite?: string;
 }
@@ -243,6 +247,10 @@ export interface SetupOptions {
   readonly skillClientIds?: readonly string[];
   readonly installSkill?: boolean;
   readonly toolFamilies?: string;
+  readonly toolPack?: McpToolPackId | "choose";
+  readonly chooseToolPack?: (
+    signal?: AbortSignal,
+  ) => Promise<McpToolPackId | "keep" | "cancel">;
   readonly toolCatalogProfile?: McpToolCatalogProfile;
   readonly readinessScope?: DoctorScope;
   readonly dryRun?: boolean;

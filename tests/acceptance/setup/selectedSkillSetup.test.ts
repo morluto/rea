@@ -202,6 +202,7 @@ cliTest(
 
 cliTest.for([
   ["--tool-families", "session"],
+  ["--tool-pack", "web"],
   ["--tool-catalog-profile", "hot-cold"],
 ] as const)(
   "--skill %s keeps a registered client in scope",

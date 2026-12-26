@@ -122,6 +122,27 @@ const bamlElementSchema = z.strictObject({
   content: z.array(z.string()),
 });
 
+const bamlBindingSchema = z.strictObject({
+  element: count,
+  property: z.string().nullable(),
+  kind: z.enum(["Binding", "TemplateBinding"]),
+  path: z.string().nullable(),
+  element_name: z.string().exactOptional(),
+  mode: z.string().exactOptional(),
+  converter: z.string().exactOptional(),
+  relative_source: z.string().exactOptional(),
+});
+
+const bamlEventHandlerSchema = z.strictObject({
+  element: count,
+  element_type: z.string(),
+  element_name: z.string().nullable(),
+  connection_id: z.int().nullable(),
+  event: z.string(),
+  handler: z.string(),
+  class_name: z.string().nullable(),
+});
+
 export const bamlDocumentSchema = z.strictObject({
   artifact: artifactReportSourceSchema(count),
   format: z.strictObject({
@@ -151,14 +172,8 @@ export const bamlDocumentSchema = z.strictObject({
     }),
   ),
   elements: z.array(bamlElementSchema),
-  bindings: z.array(
-    z.strictObject({
-      element: count,
-      property: z.string().nullable(),
-      kind: z.enum(["Binding", "TemplateBinding"]),
-      path: z.string().nullable(),
-    }),
-  ),
+  bindings: z.array(bamlBindingSchema),
+  event_handlers: z.array(bamlEventHandlerSchema).exactOptional(),
   resource_references: z.array(
     z.strictObject({
       element: count,

@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import {
@@ -12,7 +13,7 @@ import { parse as parseYaml } from "yaml";
 
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
-import { logProjected } from "../../../src/cliLogging.js";
+import { cliFailureOutcome, logCliOutcome } from "../../../src/cliLogging.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { ArtifactOperationError } from "../../../src/domain/artifactOperationError.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -107,7 +108,7 @@ describe("CLI formatting stage admission", () => {
   it("captures thrown integrity failures without re-reading diagnostics during recovery", async () => {
     const previousExitCode = process.exitCode;
     try {
-      const value = await logProjected(silentLogger, "fixture", async () => {
+      const value = await logCliOutcome(silentLogger, "fixture", async () => {
         throw new ArtifactOperationError("inspect_artifact", "integrity", {
           logicalPath: "entry.js",
           declaredSha256: "a".repeat(64),
@@ -133,29 +134,31 @@ describe("CLI formatting stage admission", () => {
     }
   });
 
-  it("declines errors before a result or from a different failure class", async () => {
-    const output = createCliResultOutput(
-      parseCliOutputArguments([]),
-      new Writable({
-        write(_chunk, _encoding, done) {
-          done();
-        },
-      }),
-    );
-    expect(output).toBeDefined();
+  it("declines a string limit before the command has a result", async () => {
+    const { output } = captureResultOutput([]);
     expect(
       await output?.recoverFormattingFailure(
         new RangeError("Invalid string length"),
       ),
     ).toBe(false);
-    await output?.write({ result: "completed" }, metadata);
-    for (const cause of [
-      new Error("Invalid string length"),
-      new RangeError("Maximum call stack size exceeded"),
-      new Error("operation failed"),
-    ])
-      expect(await output?.recoverFormattingFailure(cause)).toBe(false);
-    expect(output?.handled).toBe(true);
+  });
+
+  it.each([
+    new Error("Invalid string length"),
+    new RangeError("Maximum call stack size exceeded"),
+    new Error("operation failed"),
+    Object.assign(new Error("Cannot create a Buffer"), {
+      code: "ERR_BUFFER_TOO_LARGE",
+    }),
+    new RangeError("Invalid array length"),
+  ])("preserves unrelated formatting failures (%s)", async (cause) => {
+    const { output, text } = captureResultOutput(["--format", "md"]);
+    if (output === undefined) throw new Error("Missing output owner");
+    await expect(
+      output.write(formattingFailureValue(cause), metadata),
+    ).rejects.toBe(cause);
+    expect(text()).toBe("");
+    expect(output.handled).toBe(false);
   });
 
   it("keeps command RangeErrors distinct from post-result formatting capacity failures", async () => {
@@ -170,16 +173,9 @@ describe("CLI formatting stage admission", () => {
         throw new RangeError("Invalid string length");
       },
     });
-    let text = "";
-    let status = 0;
-    await cli.serve(["fixture"], {
-      stdout: (part) => {
-        text += part;
-      },
-      exit: (code) => {
-        status = code;
-      },
-    });
+    const { stdout: text, exitCode: status } = await serveInProcessCli(cli, [
+      "fixture",
+    ]);
     expect(status).toBe(1);
     expect(text).toContain("UNKNOWN");
     expect(text).not.toContain("resource_constraint");
@@ -188,23 +184,28 @@ describe("CLI formatting stage admission", () => {
 });
 
 describe("CLI formatting recovery outcomes", () => {
-  it("formats a recovered Markdown result through the CLI Markdown owner", async () => {
-    const cause = new RangeError("Invalid string length");
+  it.each([
+    new RangeError("Invalid string length"),
+    Object.assign(
+      new Error("Cannot create a string longer than 0x1fffffe8 characters"),
+      { code: "ERR_STRING_TOO_LONG" },
+    ),
+  ])("formats a recovered Markdown result for %s", async (cause) => {
     const { output, text: readOutput } = captureResultOutput([
       "--format",
       "md",
     ]);
-    const value = new Proxy(
-      {},
-      {
-        ownKeys: () => {
-          throw cause;
-        },
-      },
+    expect(await output?.write(formattingFailureValue(cause), metadata)).toBe(
+      true,
     );
-
-    expect(await output?.write(value, { ...metadata })).toBe(true);
-    expect(output?.error).toMatchObject({ code: "resource_constraint" });
+    expect(output?.error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        resource: "memory",
+        reported_limits: { format: "md", formatted_characters: null },
+      },
+    });
     const text = readOutput();
     expect(text).toContain("resource_constraint");
     expect(text).toContain("original result was not written");
@@ -246,7 +247,14 @@ describe("CLI formatting recovery outcomes", () => {
   ] as const)(
     "classifies TOON $code staging exhaustion",
     async ({ code, retryable }) => {
-      const cause = Object.assign(new Error("TOON staging failed"), { code });
+      let reads = 0;
+      const cause = Object.defineProperty(
+        new Error("TOON staging failed"),
+        "code",
+        {
+          get: () => (++reads === 1 ? code : undefined),
+        },
+      );
       const { output } = captureResultOutput(["--format", "toon"]);
       if (output === undefined) throw new Error("Missing output owner");
 
@@ -261,6 +269,7 @@ describe("CLI formatting recovery outcomes", () => {
           reported_limits: { system_code: code },
         },
       });
+      expect(reads).toBe(1);
     },
   );
 
@@ -268,14 +277,16 @@ describe("CLI formatting recovery outcomes", () => {
     const { output, text: readOutput } = captureResultOutput([]);
     const previousExitCode = process.exitCode;
     try {
-      const value = await logProjected(silentLogger, "fixture", async () => ({
-        code: "target_unavailable",
-        category: "unavailable",
-        message: "The operation did not complete.",
-        retryable: false,
-        remediation: { action: "Check the selected path." },
-        details: { partial_observation: { text: "captured" } },
-      }));
+      const value = await logCliOutcome(silentLogger, "fixture", async () =>
+        cliFailureOutcome({
+          code: "target_unavailable",
+          category: "unavailable",
+          message: "The operation did not complete.",
+          retryable: false,
+          remediation: { action: "Check the selected path." },
+          details: { partial_observation: { text: "captured" } },
+        }),
+      );
       Object.defineProperty(value.value as object, "details", {
         get() {
           throw new RangeError("Invalid string length");
@@ -333,14 +344,16 @@ describe("CLI formatting capacity recovery for each presentation", () => {
   const oversizedFailure = async () => {
     const previousExitCode = process.exitCode;
     try {
-      const value = await logProjected(silentLogger, "fixture", async () => ({
-        code: "target_unavailable",
-        category: "unavailable",
-        message: "The operation did not complete.",
-        retryable: false,
-        remediation: { action: "Check the selected path." },
-        details: {},
-      }));
+      const value = await logCliOutcome(silentLogger, "fixture", async () =>
+        cliFailureOutcome({
+          code: "target_unavailable",
+          category: "unavailable",
+          message: "The operation did not complete.",
+          retryable: false,
+          remediation: { action: "Check the selected path." },
+          details: {},
+        }),
+      );
       Object.defineProperty(value.value as object, "details", {
         get() {
           throw new RangeError("Invalid string length");

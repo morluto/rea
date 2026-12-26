@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { NativeAotParserLimits } from "./nativeAotPe.js";
-import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
+import {
+  AnalysisResourceConstraintError,
+  AnalysisInputError,
+} from "../analysisErrorCore.js";
+import { projectAnalysisError } from "../analysisErrorProjection.js";
 import {
   DEFAULT_NATIVE_AOT_PARSER_LIMITS,
   NATIVE_AOT_BASE_WORK_UNITS,
   NATIVE_AOT_MAX_REPORT_BYTES,
   NATIVE_AOT_MAX_SOURCE_BYTES,
   nativeAotParserLimitsFor,
+  nativeAotSnapshotOverCapacity,
   parseNativeAotPe,
 } from "./nativeAotPe.js";
 import {
@@ -111,35 +116,86 @@ it.each([8, 1024, 1272])(
 );
 
 describe("NativeAOT parser report admission", () => {
-  it("never returns an over-budget report from early exits", () => {
+  it("distinguishes a fixed report refusal from temporary capacity", () => {
     const bytes = nativeAotPeFixture();
     const sha = nativeAotPeDigest(bytes);
-    const expectReportBudget = (run: () => void): void => {
+    const nonPe = Buffer.from("not a PE image");
+    const expectReportBudget = (
+      run: () => unknown,
+      maximum: number,
+      code: string,
+    ) => {
       let caught: unknown;
       try {
         run();
       } catch (cause: unknown) {
         caught = cause;
       }
-      expect(caught).toMatchObject({
-        _tag: "AnalysisResourceConstraintError",
-        resource: "capacity",
+      if (!(caught instanceof AnalysisResourceConstraintError))
+        throw new Error("Expected report allowance refusal", { cause: caught });
+      expect(projectAnalysisError(caught)).toMatchObject({
+        code: "resource_constraint",
         retryable: false,
-        diagnostics: { code: "report_budget_too_small" },
-        reportedLimits: { maximum_summary_bytes: 0 },
+        retry_class: "never",
+        details: {
+          resource: "capacity",
+          reason: code,
+          diagnostics: { code },
+          reported_limits: { maximum_summary_bytes: maximum },
+          refusal: {
+            kind: "fixed_ceiling",
+            operation: "parse_native_aot_pe",
+            allowance_kind: "report",
+            limit: maximum,
+            unit: "bytes",
+          },
+        },
+        remediation: {
+          action: expect.stringContaining("fixed report allowance"),
+        },
       });
     };
-    expectReportBudget(() => {
-      parseNativeAotPe(bytes, sha, 0, undefined, {
-        sourceBytes: bytes.length - 1,
-        workUnits: 1024,
-        workingMemoryBytes: 1024,
-      });
-    });
-    const nonPe = Buffer.from("not a PE image");
-    expectReportBudget(() => {
-      parseNativeAotPe(nonPe, nativeAotPeDigest(nonPe), 0);
-    });
+    expectReportBudget(
+      () =>
+        parseNativeAotPe(bytes, sha, 0, undefined, {
+          sourceBytes: bytes.length - 1,
+          workUnits: 1024,
+          workingMemoryBytes: 1024,
+        }),
+      0,
+      "report_budget_too_small",
+    );
+    expectReportBudget(
+      () => parseNativeAotPe(nonPe, nativeAotPeDigest(nonPe), 0),
+      0,
+      "report_budget_too_small",
+    );
+    expectReportBudget(
+      () => parseNativeAotPe(bytes, sha, 1),
+      1,
+      "summary_exceeds_budget",
+    );
+  });
+
+  it("applies the same report admission to a snapshot without captured bytes", () => {
+    const bytes = nativeAotPeFixture();
+    const sha = nativeAotPeDigest(bytes);
+    const limits = {
+      ...DEFAULT_NATIVE_AOT_PARSER_LIMITS,
+      sourceBytes: bytes.length - 1,
+    };
+    const snapshot = (limit: number) =>
+      nativeAotSnapshotOverCapacity(sha, bytes.length, limit, limits);
+    const parsed = (limit: number) =>
+      parseNativeAotPe(bytes, sha, limit, undefined, limits);
+    for (const read of [snapshot, parsed]) {
+      for (const invalid of [-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])
+        expect(() => read(invalid)).toThrow(AnalysisInputError);
+      expect(() => read(0)).toThrow(AnalysisResourceConstraintError);
+    }
+    const fallback = snapshot(REPORT_BUDGET);
+    expect(fallback.summary).toEqual(parsed(REPORT_BUDGET).summary);
+    expect(fallback.readTypeDetail("0x1", REPORT_BUDGET)).toBeUndefined();
   });
 
   it("does not claim a missing RTR header when signature coverage hits the work limit", () => {

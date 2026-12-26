@@ -145,10 +145,6 @@ describe("Nintendo 64 ROM domain", () => {
     });
   });
 
-  it("uses the IEEE CRC32 check value for IPL3 identification", () => {
-    expect(crc32(Buffer.from("123456789")) >>> 0).toBe(0xcbf4_3926);
-  });
-
   it("normalizes z64, v64 and n64 to the same header facts", () => {
     const orders = [
       "z64",

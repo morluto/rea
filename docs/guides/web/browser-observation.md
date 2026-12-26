@@ -40,7 +40,7 @@ authority are validated independently before selection and connection.
   `{"kind":"retained-evidence","evidence_id":...}` in `compare_web_captures`
   instead of resending it; either the summary's or the complete record's ID
   works.
-- `analyze_web_bundle` / `rea analyze-web-bundle` parses selected script artifacts without execution and derives chunk edges, route and endpoint candidates, vendor fingerprints, static WebMCP declarations, and optionally source-map/original-source evidence.
+- `analyze_web_bundle` / `rea analyze-web-bundle` parses page script artifacts without execution and derives chunk edges, route and endpoint candidates, vendor fingerprints, static WebMCP declarations, and optionally source-map/original-source evidence. Its analysis and completeness cover page scripts only. Worker target selection belongs to `inspect_web_page`; worker source and runtime evidence can be inspected and exported but is not included in static bundle analysis.
   When looking for request URLs, check both `normalized_result.observations.endpoints`
   and `normalized_result.inferences`. For example, in an uncalled function
   with a `client` parameter, `fetch("/native")` puts `/native` in the first
@@ -54,6 +54,9 @@ authority are validated independently before selection and connection.
   A `worker_import` chunk edge records a literal argument to an ambient
   `importScripts()` call. The edge describes recovered source syntax. Whether
   the call ran in a classic worker remains a runtime question.
+  A chunk edge `specifier` keeps the written text without URL username/password
+  userinfo. When the userinfo cannot be cut from the written text, an absolute
+  URL is recorded in its parsed form and any other edge is omitted.
 - `observe_web_session` / `rea observe-web-session` arms an observation window of the requested duration for an external user action and records ordered reload, SPA navigation, redirect, failure, lifecycle, and target-termination metadata.
 - `discover_webmcp_tools` / `rea discover-webmcp-tools` uses the experimental CDP WebMCP domain to return observed in-scope registrations and their complete observed `input_schema` declaration and canonical `input_schema_sha256` digest inline. Declarations are untrusted JSON data, including declared types, required fields, enums, examples and reference URLs. REA does not resolve schema references. An omitted optional `inputSchema` is a valid parameterless registration, represented by null schema and digest. Registrations with the same name and URL in distinct observed frames retain separate identities. `tool_key` includes the observed frame ID; it is not a stable identity across navigation or browser sessions. Same-frame registration updates replace that owner only, and removal leaves other owners intact. Declared `readOnly`, `untrustedContent`, `consequential`, and `autosubmit` annotation hints are reported per registration: `true`/`false` are declared values, `null` means the declaration did not provide the hint in that capture, and a missing `consequential` key means the observed annotation was invalid, so the hint was not recorded. Consult discovery completeness and exclusions to distinguish these cases. Malformed annotation values or registration stacks retain the registration with incomplete coverage and an `invalid_protocol_value` exclusion. Other malformed protocol payloads can fail discovery explicitly. REA never exposes `WebMCP.invokeTool`.
 
@@ -99,14 +102,12 @@ event from that domain or its successful enable acknowledgment. The capture's
 lifecycle start is earlier and does not establish domain readiness. Events
 received before the enable reply remain part of the observation.
 
-Worker output is a final target-inventory snapshot. `attached` describes any
-debugging client, not an REA-owned observing session. The selected page-session
-collector does not collect worker-session requests, console events, or scripts,
-and workers that disappeared before the snapshot may be missing; worker
-coverage is therefore attach-limited. Missing ownership metadata is reported as
-`unattributed_target` with unavailable worker attribution, separately
-from a proven foreign owner excluded as `out_of_target_scope`. A shared origin
-alone establishes neither relationship.
+Worker coverage is attach-limited. With a browser-level CDP connection,
+`inspect_web_page` collects requests, console events and scripts from worker
+sessions in scope. `attached` in the target inventory can refer to any debugging
+client. Missing ownership metadata is recorded as `unattributed_target`, and
+a proven foreign owner as `out_of_target_scope`. See [Worker observations](#worker-observations)
+for ownership, explicit selection and direct page transport coverage.
 
 Passive comparison keeps lookup identity, cross-capture correspondence, content
 evidence, and inventory coverage separate:
@@ -123,7 +124,8 @@ evidence, and inventory coverage separate:
 
 To compare two complete `inspect-web-page --detail complete --json`
 replies offline, wrap each normalized result in an `inspection` field.
-Unlike a browser scenario, a bare page inspection returns `invalid_request`.
+Unlike a browser scenario, a bare page inspection returns `invalid_request`
+with a `missing_argument` issue for each side's `inspection` field.
 
 ```sh
 jq -e '{inspection: .normalized_result}' before.json > before-page.json &&
@@ -299,6 +301,11 @@ missing elements, local repair, unchanged regions and click/keyboard transitions
 through public CLI/MCP comparisons at desktop/mobile sizes and device scale 2.
 
 ### Decoder admission
+
+`compare_web_screenshots` compares static PNGs. An animated PNG (APNG)
+can have a default image that never appears in the animation. The comparison
+returns an unsupported-target error for APNG. Export the frame you want
+to compare as a static PNG.
 
 `compare_web_screenshots` admits both PNGs against a 256 MiB estimated
 working-memory budget before inflating either image. This is a processing
@@ -821,7 +828,10 @@ Workers without either relationship are withheld with an `unattributed_target`
 exclusion and `workers` in `unavailable_sections`: a same-origin URL does not
 establish which page owns a worker. A supplied relationship to another target or
 frame remains `out_of_target_scope`. Missing ownership also remains unknown when
-the worker URL is empty; withheld target details are not returned.
+the worker URL is empty. A worker whose URL is outside the origin scope, such as
+a browser extension's `chrome-extension://` service worker, is excluded for
+that URL even without either relationship, because no owner would make it
+retainable. Withheld target details are not returned.
 
 ## Completeness and limits
 
@@ -931,7 +941,7 @@ rejects it as unknown; other command rejections retain their reported failure.
 
 Network and console coverage starts only after REA attaches and enables the relevant CDP domains. `prior_activity_available` is always `false`; absence from these arrays is not evidence that an event never occurred. Scripts are different: scripts the page parsed before REA attached are still reported under `scripts`. A page that loaded before attach can therefore list its scripts while `network.requests` lacks the requests that fetched them. If CDP reuses a request ID without supplying redirect metadata, REA retains the predecessor observation and marks network coverage incomplete.
 
-Source maps are not fetched by inspection. Bundle analysis fetches them only when `fetch_source_maps` is selected, with exact-origin redirect checks and no credentials, cookies, or referrer. Each fetch operation uses `source_map_fetch_timeout_ms` (default 30000) and a default 64 MiB aggregate streamed-response budget across redirects. Select `source_map_limits.fetch_bytes` to change byte admission for the next call. After response cleanup completes, a fetch overrun is an item limitation, not a thrown analysis timeout. Pending or failed response cleanup instead returns an error retaining its owner. A deadline or byte-limit failure remains explicitly unavailable and makes bundle completeness partial. Source-map decoding defaults to 64 MiB for raw resolved identities and 32 MiB for aggregate inline evidence; `source_map_limits.fetch_bytes` and `source_map_limits.output_bytes` own those independent admissions. Failed maps preserve their failure context when it fits; if another context cannot fit, collection stops with the full requested count, the returned processed count, and an explicit unknown-results limitation. Retained mappings and original sources are returned inline. See [source-location limits](web-source-location.md) for the structural decoder bounds. Original source artifacts with `.ts`, `.tsx`, `.mts`, or `.cts` suffixes carry `text/typescript`; other source names retain `text/javascript`.
+Source maps are not fetched by inspection. Bundle analysis fetches them only when `fetch_source_maps` is selected, with exact-origin redirect checks and no credentials, cookies, or referrer. A script that declares its map inline (`sourceMappingURL=data:…`) needs no fetch: passive inventory reports its `source_map_url` as `data:` without the encoded map, bundle analysis decodes the declaration locally under the same `source_map_limits`, original sources resolve against the script URL, and the item reports `declared_url: "data:"` and `effective_url: null` with an `inline-data-url-bytes` response identity when one is retained. Each fetch operation uses `source_map_fetch_timeout_ms` (default 30000) and a default 64 MiB aggregate streamed-response budget across redirects. Select `source_map_limits.fetch_bytes` to change byte admission for the next call. After response cleanup completes, a fetch overrun is an item limitation, not a thrown analysis timeout. Pending or failed response cleanup instead returns an error retaining its owner. A deadline or byte-limit failure remains explicitly unavailable and makes bundle completeness partial. Source-map decoding defaults to 64 MiB for raw resolved identities and 32 MiB for aggregate inline evidence; `source_map_limits.fetch_bytes` and `source_map_limits.output_bytes` own those independent admissions. Failed maps preserve their failure context when it fits; if another context cannot fit, collection stops with the full requested count, the returned processed count, and an explicit unknown-results limitation. Retained mappings and original sources are returned inline. See [source-location limits](web-source-location.md) for the structural decoder bounds. Original source artifacts with `.ts`, `.tsx`, `.mts`, or `.cts` suffixes carry `text/typescript`; other source names retain `text/javascript`.
 
 When a fetched URL exceeds the output budget and its unread response cannot
 close, the resource error retains the response cleanup owner and reports the
@@ -946,6 +956,9 @@ ledger's reasons and counts for declarations rejected before download. No
 disallowed URL details are retained or fetched. `requested` and `processed`
 count the admitted fetch requests; exclusions are counted separately. Excluded
 declarations make the collection unavailable, or partial when maps were retained.
+Each exclusion reason is its own `source_maps` unknown with no
+`affected_script_keys`, because the capture keeps only counts. Fetched maps that
+were not fully retained are a separate unknown that names their scripts.
 An empty collection with no declarations remains `not_requested`.
 
 If the caller cancels while later source maps are being fetched, the failure's
@@ -982,3 +995,78 @@ it cannot replace the operation diagnostic.
 This feature is not a browser sandbox or network containment mechanism. The attached page and browser continue running with their existing privileges and may make external requests independently of REA. CDP gives deep access to the selected browser profile, so use a dedicated profile, include only origins you intend to inspect, and treat other same-user processes as outside this boundary.
 
 Response metadata normalizes a `Referrer-Policy` fallback list to its last recognized nonempty policy, including mixed-case tokens. Unknown policy names are skipped; malformed token syntax and lists without a recognized policy remain `null`. This reports the response's declared policy, not the effective policy of a document or an inferred browser default.
+
+## Worker observations
+
+`inspect_web_page` observes related dedicated workers and Service Workers without
+pausing or executing target code. `workers[].observation` records the observed
+page relationship, worker-scoped execution contexts and script IDs, lifecycle
+transitions, network requests, console events, WebSocket connections/frames and
+capture completeness. Console text and WebSocket shapes follow the same explicit
+selection as page events; older captures may omit these worker event arrays.
+Selected script sources
+carry the same self-verifying UTF-8 artifacts as page scripts.
+Worker scripts retain the producer's nullable length alongside their hash and
+language; historical captures may omit length. A reported non-JavaScript
+language, including WebAssembly, retains its metadata but is excluded from
+JavaScript source capture and static JavaScript matching.
+
+Chrome's page-session attachment proves a dedicated-worker relationship;
+related iframe sessions also arm worker attachment within the selected origins.
+Service Worker `controlledClients` proves a client relationship through the page,
+an owned iframe or a page-owned dedicated worker. An opener or frame relationship can identify a Worker for the page inventory.
+The default result omits targets with no established relationship and records
+the reason in the Worker completeness counts.
+Service Worker version events retain `controls_page`; the ownership field records
+the relationship observed during capture. Once that client relationship ends,
+further activity is excluded unless the worker was explicitly selected.
+Shared workers may serve multiple pages: their URL never establishes an owner.
+To observe one explicitly, supply its known target ID:
+
+```json
+{
+  "name": "inspect_web_page",
+  "arguments": {
+    "cdp_endpoint": "http://127.0.0.1:9222",
+    "target_id": "PAGE_ID",
+    "worker_target_ids": ["SHARED_WORKER_ID"],
+    "include_script_sources": true,
+    "observation_ms": 2000
+  }
+}
+```
+
+The CLI equivalent adds `--worker-target-ids SHARED_WORKER_ID`.
+
+Worker runtime attachment requires a browser-level CDP WebSocket. With a direct
+page transport, REA retains available worker inventory and explicit selections,
+but reports worker scripts and network requests as unavailable with a transport
+limitation. It does not issue browser attachment commands on that page socket.
+Explicit selection retains unknown page ownership and still enforces the allowed
+origin boundary. The first observation progress notification is emitted after
+the page and initial worker observers are armed; external actions can follow it.
+
+Only the observation window is covered. Loaded source is not execution coverage;
+registration alone is not cache delivery. `network.requests[].response_source`
+preserves the browser's actual Service Worker/disk-cache response flags and
+Service Worker response-source classification, with absent fields left unknown.
+Redirect records retain the same facts independently of the final response.
+Worker response bodies are not fetched. When JSON shapes are requested, retained
+request shapes remain available and unfetched JSON response shapes are explicitly
+unavailable in each worker's completeness ledger.
+Script exports retain these ledgers and worker limitations in `worker_coverage`,
+keyed by target ID, including workers that supplied no scripts. Older captures
+without a worker observation use `completeness: null`; their coverage is unknown.
+Passive capture comparisons include worker scripts by observed target/script ID;
+incomplete worker discovery or script coverage cannot prove additions or removals.
+Workers omitted for unknown page ownership contribute to the aggregate coverage
+counts. Runtime matching uses the retained observations.
+Worker requests are scoped to that worker; request IDs must not be joined across
+worker sessions. Worker attachments and domains are released on completion,
+failure and cancellation; REA does not terminate workers or the user-owned page.
+Worker capture uses the existing runtime limits (8 MiB observed event metadata,
+32 MiB retained source), with an explicit failure rather than silent truncation.
+Worker source reads are serialized across sessions. A worker that detaches during
+setup retains unavailable coverage for domains that were not enabled. Runtime
+reconciliation checks explicit worker selection against the recorded target IDs
+and preserves attachment limits in worker node and relationship coverage.

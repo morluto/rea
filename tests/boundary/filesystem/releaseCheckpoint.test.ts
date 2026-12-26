@@ -111,6 +111,8 @@ async function metadata(
 interface ReleaseSeed {
   readonly directory: string;
   readonly releasedSha: string;
+  readonly ancestryDirectory: string;
+  defaultAncestry?: ReturnType<typeof commitAncestry>;
 }
 
 const seedWorkspaces: TestWorkspace[] = [];
@@ -124,7 +126,7 @@ const releaseSeed = (versioning?: string): Promise<ReleaseSeed> => {
   const pending = (async (): Promise<ReleaseSeed> => {
     const workspace = await createTestWorkspace("rea-release-checkpoint-seed-");
     seedWorkspaces.push(workspace);
-    const directory = workspace.path(key);
+    const directory = workspace.path("baseline");
     await mkdir(directory, { recursive: true });
     await git(directory, ["init", "--initial-branch=main"]);
     await metadata(directory, "4.0.0", "Initial release", versioning);
@@ -149,14 +151,23 @@ const releaseSeed = (versioning?: string): Promise<ReleaseSeed> => {
       await git(directory, ["cat-file", "-t", "refs/tags/rea-agents-5.0.0"]),
     ).toBe("commit");
     await git(directory, ["switch", "main"]);
-    return { directory, releasedSha };
+    return {
+      directory,
+      releasedSha,
+      ancestryDirectory: workspace.path("ancestry"),
+    };
   })();
   seedPromises.set(key, pending);
   return pending;
 };
 
 afterAll(async () => {
-  await Promise.allSettled(seedPromises.values());
+  await Promise.allSettled(
+    Array.from(
+      seedPromises.values(),
+      async (seed) => (await seed).defaultAncestry,
+    ),
+  );
   const cleanup = await Promise.allSettled(
     seedWorkspaces.map(({ root }) => removeTestWorkspace(root)),
   );
@@ -170,15 +181,15 @@ afterAll(async () => {
     );
 });
 
-async function fixture(
-  subject = "fix(contracts)!: require absolute paths (#948)",
-  footer = "",
-  options: { mergePullRequest?: boolean; versioning?: string } = {},
+const defaultSubject = "fix(contracts)!: require absolute paths (#948)";
+
+async function commitAncestry(
+  directory: string,
+  subject: string,
+  footer: string,
+  mergePullRequest = false,
 ) {
-  const seed = await releaseSeed(options.versioning);
-  const directory = await createTestTempDirectory("rea-release-ancestry-");
-  cpSync(seed.directory, directory, { recursive: true, dereference: true });
-  if (options.mergePullRequest) {
+  if (mergePullRequest) {
     await git(directory, ["switch", "-c", "change/contracts"]);
   }
   await writeFile(
@@ -191,7 +202,7 @@ async function fixture(
     ["commit", "-m", subject, "-m", footer],
     "2026-01-02T00:00:00Z",
   );
-  if (options.mergePullRequest) {
+  if (mergePullRequest) {
     await git(directory, ["switch", "main"]);
     await git(
       directory,
@@ -216,10 +227,34 @@ async function fixture(
     "chore: sync published baseline",
   ]);
   const sourceSha = await git(directory, ["rev-parse", "HEAD"]);
+  return { sourceSha, changedSha };
+}
+
+async function fixture(
+  subject = defaultSubject,
+  footer = "",
+  options: { mergePullRequest?: boolean; versioning?: string } = {},
+) {
+  const seed = await releaseSeed(options.versioning);
+  const directory = await createTestTempDirectory("rea-release-ancestry-");
+  const prepare = (target: string) => {
+    cpSync(seed.directory, target, { recursive: true, dereference: true });
+    return commitAncestry(target, subject, footer, options.mergePullRequest);
+  };
+  let ancestry;
+  if (subject === defaultSubject && !footer && !options.mergePullRequest) {
+    seed.defaultAncestry ??= prepare(seed.ancestryDirectory);
+    ancestry = await seed.defaultAncestry;
+    cpSync(seed.ancestryDirectory, directory, {
+      recursive: true,
+      dereference: true,
+    });
+  } else {
+    ancestry = await prepare(directory);
+  }
   return {
+    ...ancestry,
     directory,
-    sourceSha,
-    changedSha,
     releasedSha: seed.releasedSha,
     versioning: options.versioning,
   };

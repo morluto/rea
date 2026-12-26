@@ -9,6 +9,8 @@ import {
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -66,27 +68,25 @@ it.skipIf(process.platform === "win32")(
       "<plist><dict><key>CFBundleExecutable</key><string>Hopper</string><key>LSMinimumSystemVersion</key><string>13.0</string></dict></plist>";
     await writeFile(selected, plistSource);
     await symlink(selected, plist);
-    const host = systemMacHopperInstallHost(root, {}, async () => "15.0");
-    try {
-      await expect(resolveAppleBundleExecutable(app)).resolves.toEqual({
-        ok: true,
-        value: {
-          executable: await realpath(executable),
-          infoPlist: plist,
-          bundleExecutableSelection: {
-            canonical_path: app,
-            layout: "contents",
-            declared_executable: "Hopper",
-            info_plist_sha256: createHash("sha256")
-              .update(plistSource)
-              .digest("hex"),
-          },
+    const host = closedAfterTest(
+      systemMacHopperInstallHost(root, {}, async () => "15.0"),
+    );
+    await expect(resolveAppleBundleExecutable(app)).resolves.toEqual({
+      ok: true,
+      value: {
+        executable: await realpath(executable),
+        infoPlist: plist,
+        bundleExecutableSelection: {
+          canonical_path: app,
+          layout: "contents",
+          declared_executable: "Hopper",
+          info_plist_sha256: createHash("sha256")
+            .update(plistSource)
+            .digest("hex"),
         },
-      });
-      await expect(host.minimumSystemVersion(app)).resolves.toBe("13.0");
-    } finally {
-      await host.close();
-    }
+      },
+    });
+    await expect(host.minimumSystemVersion(app)).resolves.toBe("13.0");
   },
 );
 

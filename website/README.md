@@ -36,12 +36,25 @@ npm ci --omit=dev --ignore-scripts
 python3 scripts/website.py serve
 ```
 
+When changing a Python dependency, edit `website/requirements.in` and regenerate
+the hash-pinned lockfile used by the website workflows.
+
+```sh
+uv pip compile --python-version 3.12 --universal --generate-hashes \
+  --only-binary :all: website/requirements.in -o website/requirements.txt
+```
+
 Open <http://127.0.0.1:4173/>. Refresh the browser after editing a file.
 After editing source HTML or a catalog, run `python3 scripts/prepare-website.py`
 to rebuild the preview. On startup, `serve` runs `sync` before preparing the
 site. This can rewrite shared regions in `website/public/`. To review drift
 without changing source files, run `python3 scripts/website.py sync --check`
 before starting the server.
+
+To reopen a preview of an existing `website/_site` without rebuilding, run
+`python3 scripts/website.py serve --reuse-build`. This serves the previous
+build, not any newer source edits. To test the GitHub Pages prefix, add
+`--base-path /rea/` and open <http://127.0.0.1:4173/rea/>.
 Keep the virtual environment active when preparing assets. CairoSVG needs the
 native Cairo library; the sharing card uses DejaVu Sans. On Debian or Ubuntu,
 install them with `sudo apt-get install libcairo2 fonts-dejavu-core`. On an
@@ -211,6 +224,14 @@ describe its recorded investigation; update them only when repeating that work.
 
 Navigation and assets use relative paths, so the same files work at the local
 root and a GitHub Pages project path such as `/rea/`.
+
+### Link to a filtered contributor directory
+
+Add `?contributor=USERNAME` to a Contributors page URL to open the directory
+with that search applied. For example, use
+<https://rea.tools/contributors/?contributor=vincentkoc>. The shared filter is kept when switching the page language.
+Visitors can edit or clear the filter without changing the link. The query
+works on localized editions and when previewing under `/rea/`.
 
 ### Update contributors
 

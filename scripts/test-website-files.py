@@ -1495,15 +1495,14 @@ class WebsiteEditionAttributeChecks(unittest.TestCase):
         root = Path("project")
         page = root / "website/public/index.html"
         language = {"code": "fr", "dir": "ltr"}
-        metadata = SimpleNamespace(titles=["Guide"], descriptions=["Description"])
-        head = '<head><meta property="og:title" content="Guide"><meta property="og:url" content="https://rea.tools/"></head>'
+        head = '<head><title>Guide</title><meta property="og:title" content="Guide"><meta property="og:url" content="https://rea.tools/"></head>'
 
         def render(source):
-            return I18N.rewrite_edition_tags(root, page, source, language, metadata=metadata)
+            return I18N.rewrite_edition_tags(root, page, source, language, translated=True)
 
         cases = [
             ('<html lang=en>' + head + '<body></body></html>', '<html lang="fr" dir="ltr">'),
-            ('<html lang="en"><head><meta property="og:title" content=Guide></head><body></body></html>',
+            ('<html lang="en"><head><title>Guide</title><meta property="og:title" content=Guide></head><body></body></html>',
              '<meta property="og:title" content="Guide">'),
             ('<html lang="en">' + head + '<body><a href=guide.html>Guide</a></body></html>',
              '<a href="../guide.html">Guide</a>'),

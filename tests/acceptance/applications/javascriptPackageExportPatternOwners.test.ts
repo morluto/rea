@@ -45,13 +45,9 @@ const cases = [
     nodeAllowed: false,
   },
 ] as const;
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    cases.map((test) => ({ ...test, surface })),
-  ),
-)(
-  "retains $name dependency ownership through $surface",
-  async ({ surface, exports, status, possibleOwner, nodeAllowed }, { cli }) => {
+cliTest.for(cases)(
+  "retains $name dependency ownership",
+  async ({ exports, status, possibleOwner, nodeAllowed }, { cli }) => {
     const root = await createTestTempDirectory("rea-exports-pattern-owner-");
     await writeFixtureFiles(root, {
       "a/package.json": JSON.stringify({ main: "main.cjs" }),
@@ -75,7 +71,7 @@ cliTest.for(
         ? { path: expect.stringContaining("/node_modules/fixture/window.cjs") }
         : { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" },
     );
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root, {
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
       sourcePaths: [
         "a/package.json",
         "a/main.cjs",

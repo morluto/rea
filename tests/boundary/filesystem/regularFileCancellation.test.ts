@@ -1,7 +1,7 @@
 import type { FileHandle } from "node:fs/promises";
 import { open, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import {
   withRegularFile,
@@ -22,6 +22,18 @@ import {
   withOwnedRegularFile,
 } from "../../../src/filesystem/OwnedRegularFile.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const inputFile = async (
+  bytes: string | Buffer = "fixture bytes",
+): Promise<string> => {
+  const root = await createTestTempDirectory("rea-regular-file-");
+  const path = join(root, "input.txt");
+  await writeFile(path, bytes);
+  return path;
+};
 
 it.each(
   (["completed", "failed"] as const).flatMap((outcome) =>
@@ -30,61 +42,53 @@ it.each(
 )(
   "keeps one lease after a $outcome read cancelled on close attempt $abortAttempt",
   async ({ outcome, abortAttempt }) => {
-    const root = await createTestTempDirectory("rea-file-lease-handoff-");
-    const path = join(root, "input.txt");
-    await writeFile(path, "completed bytes");
-    const resources = new ArtifactResourceScope();
+    const path = await inputFile("completed bytes");
+    const resources = closedAfterTest(new ArtifactResourceScope());
     const controller = new AbortController();
     const reason = { caller: "cancel during final close" };
     const primary = new Error("physical read refused");
     const nativeClose = OwnedFileHandle.prototype.close;
     let denied = true;
     const owners: OwnedFileHandle[] = [];
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
+    vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
+      async function (this: OwnedFileHandle) {
         owners.push(this);
         if (owners.length === abortAttempt) controller.abort(reason);
         if (denied) throw new Error("controlled close denial");
         await nativeClose.call(this);
-      });
-    try {
-      const failure: unknown = await withRegularFile(
-        path,
-        async (handle) => {
-          if (outcome === "failed") throw primary;
-          return handle.readFile();
-        },
-        { resources, signal: controller.signal },
-      ).catch((cause: unknown) => cause);
-      if (!(failure instanceof RetainedRegularFileCleanupFailure))
-        throw new Error("Expected exact retained cleanup capability");
-      expect(failure.outcome).toEqual(
-        outcome === "completed"
-          ? { kind: "completed", value: Buffer.from("completed bytes") }
-          : { kind: "failed", cause: primary },
-      );
-      expect(failure.completionCancellation).toEqual(
-        outcome === "completed" ? { reason } : undefined,
-      );
-      const error = new ProviderCleanupError("test", [path], {});
-      bindRegularFileCleanup(failure, error);
-      const retried = await retryRegularFileCleanup(failure, resources);
-      expect(retried.failure).toBe(failure);
-      expect(retried.cleanupLease).toBe(failure.cleanupLease);
-      expect(error.cleanupIncomplete).toBe(true);
-      denied = false;
-      await retryRegularFileCleanup(failure, resources);
-      expect(error.cleanupIncomplete).toBe(false);
-      await resources.close();
-      expect(owners).toHaveLength(4);
-      expect(owners.every((owner) => owner === failure.owner)).toBe(true);
-      expect(failure.owner.handle.fd).toBe(-1);
-    } finally {
-      denied = false;
-      await resources.close();
-      close.mockRestore();
-    }
+      },
+    );
+    const failure: unknown = await withRegularFile(
+      path,
+      async (handle) => {
+        if (outcome === "failed") throw primary;
+        return handle.readFile();
+      },
+      { resources, signal: controller.signal },
+    ).catch((cause: unknown) => cause);
+    if (!(failure instanceof RetainedRegularFileCleanupFailure))
+      throw new Error("Expected exact retained cleanup capability");
+    expect(failure.outcome).toEqual(
+      outcome === "completed"
+        ? { kind: "completed", value: Buffer.from("completed bytes") }
+        : { kind: "failed", cause: primary },
+    );
+    expect(failure.completionCancellation).toEqual(
+      outcome === "completed" ? { reason } : undefined,
+    );
+    const error = new ProviderCleanupError("test", [path], {});
+    bindRegularFileCleanup(failure, error);
+    const retried = await retryRegularFileCleanup(failure, resources);
+    expect(retried.failure).toBe(failure);
+    expect(retried.cleanupLease).toBe(failure.cleanupLease);
+    expect(error.cleanupIncomplete).toBe(true);
+    denied = false;
+    await retryRegularFileCleanup(failure, resources);
+    expect(error.cleanupIncomplete).toBe(false);
+    await resources.close();
+    expect(owners).toHaveLength(4);
+    expect(owners.every((owner) => owner === failure.owner)).toBe(true);
+    expect(failure.owner.handle.fd).toBe(-1);
   },
 );
 
@@ -103,10 +107,10 @@ it.each(
 )(
   "keeps a $kind caller reason opaque $stage with scope=$scoped, close retry=$retryClose",
   async ({ kind, stage, scoped, retryClose }) => {
-    const root = await createTestTempDirectory("rea-file-caller-reason-");
-    const path = join(root, "input.txt");
-    await writeFile(path, "fixture bytes");
-    const callerOwner = new OwnedFileHandle(await open(path, "r"));
+    const path = await inputFile();
+    const callerOwner = closedAfterTest(
+      new OwnedFileHandle(await open(path, "r")),
+    );
     const close = vi.spyOn(callerOwner, "close");
     const nestedReason = new Error("nested reason");
     const outcome = { kind: "completed", value: "caller-owned value" } as const;
@@ -126,7 +130,9 @@ it.each(
             });
     const controller = new AbortController();
     if (stage === "before admission") controller.abort(reason);
-    const resources = scoped ? new ArtifactResourceScope() : undefined;
+    const resources = scoped
+      ? closedAfterTest(new ArtifactResourceScope())
+      : undefined;
     let admitted: FileHandle | undefined;
     const read = vi.fn(async (handle: FileHandle) => {
       admitted = handle;
@@ -139,258 +145,160 @@ it.each(
       controller.signal.throwIfAborted();
       return "unexpected";
     });
-    try {
-      await expect(
-        withRegularFile(path, read, {
-          signal: controller.signal,
-          ...(resources === undefined ? {} : { resources }),
-        }),
-      ).rejects.toBe(reason);
-      expect(read).toHaveBeenCalledTimes(stage === "during read" ? 1 : 0);
-      if (admitted !== undefined) expect(admitted.fd).toBe(-1);
-      expect(close).not.toHaveBeenCalled();
-      expect(callerOwner.handle.fd).toBeGreaterThanOrEqual(0);
-      expect(resources?.hasPending ?? false).toBe(false);
-    } finally {
-      await resources?.close();
-      close.mockRestore();
-      await callerOwner.close();
-    }
+    await expect(
+      withRegularFile(path, read, {
+        signal: controller.signal,
+        ...(resources === undefined ? {} : { resources }),
+      }),
+    ).rejects.toBe(reason);
+    expect(read).toHaveBeenCalledTimes(stage === "during read" ? 1 : 0);
+    if (admitted !== undefined) expect(admitted.fd).toBe(-1);
+    expect(close).not.toHaveBeenCalled();
+    expect(callerOwner.handle.fd).toBeGreaterThanOrEqual(0);
+    expect(resources?.hasPending ?? false).toBe(false);
   },
 );
 
-it("preserves a cleanup-shaped physical read rejection without borrowing its owner", async () => {
-  const root = await createTestTempDirectory(
-    "rea-file-physical-cleanup-shape-",
-  );
-  const input = join(root, "input.txt");
-  const foreignPath = join(root, "foreign.txt");
-  await writeFile(input, "input");
-  await writeFile(foreignPath, "foreign owner bytes");
-  const foreignOwner = new OwnedFileHandle(await open(foreignPath, "r"));
-  const reason = new RegularFileCleanupFailure({
-    path: foreignPath,
-    owner: foreignOwner,
+const foreignCleanupFailure = async (): Promise<RegularFileCleanupFailure> => {
+  const path = await inputFile("foreign owner bytes");
+  return new RegularFileCleanupFailure({
+    path,
+    owner: closedAfterTest(new OwnedFileHandle(await open(path, "r"))),
     outcome: { kind: "completed", value: "foreign value" },
     cleanupCause: new Error("foreign cleanup failure"),
   });
+};
+
+const failReads = async (input: string, fail: () => never): Promise<void> => {
   const probe = await open(input, "r");
-  const inputIdentity = await probe.stat();
+  const { dev, ino } = await probe.stat();
   const prototype = probe.constructor.prototype as {
     read: (...arguments_: never[]) => Promise<unknown>;
   };
   await probe.close();
-  const originalRead = prototype.read;
-  prototype.read = async function (
-    this: typeof probe,
+  const nativeRead = prototype.read;
+  vi.spyOn(prototype, "read").mockImplementation(async function (
+    this: FileHandle,
     ...arguments_: never[]
-  ): Promise<unknown> {
+  ) {
     const state = await this.stat();
-    if (state.dev === inputIdentity.dev && state.ino === inputIdentity.ino)
-      throw reason;
-    return originalRead.apply(this, arguments_);
-  };
-  try {
-    await expect(readRegularFile(input)).rejects.toBe(reason);
-    expect(foreignOwner.handle.fd).toBeGreaterThanOrEqual(0);
-  } finally {
-    prototype.read = originalRead;
-    await foreignOwner.close();
-  }
+    if (state.dev === dev && state.ino === ino) fail();
+    return nativeRead.apply(this, arguments_);
+  });
+};
+
+it("preserves a cleanup-shaped physical read rejection without borrowing its owner", async () => {
+  const input = await inputFile();
+  const reason = await foreignCleanupFailure();
+  await failReads(input, () => {
+    throw reason;
+  });
+  await expect(readRegularFile(input)).rejects.toBe(reason);
+  expect(reason.owner.handle.fd).toBeGreaterThanOrEqual(0);
 });
 
 it("retries only the owned close when a cleanup-shaped physical read remains pending", async () => {
-  const root = await createTestTempDirectory(
-    "rea-file-physical-cleanup-retry-",
-  );
-  const input = join(root, "input.txt");
-  const foreignPath = join(root, "foreign.txt");
-  await writeFile(input, "input");
-  await writeFile(foreignPath, "foreign owner bytes");
-  const foreignOwner = new OwnedFileHandle(await open(foreignPath, "r"));
-  const reason = new RegularFileCleanupFailure({
-    path: foreignPath,
-    owner: foreignOwner,
-    outcome: { kind: "completed", value: "foreign value" },
-    cleanupCause: new Error("foreign cleanup failure"),
-  });
+  const input = await inputFile();
+  const reason = await foreignCleanupFailure();
   const controller = new AbortController();
-  const probe = await open(input, "r");
-  const inputIdentity = await probe.stat();
-  const fileHandlePrototype = probe.constructor.prototype as {
-    read: (...arguments_: never[]) => Promise<unknown>;
-  };
-  await probe.close();
-  const originalRead = fileHandlePrototype.read;
-  const ownerPrototype = OwnedFileHandle.prototype;
-  const originalClose = ownerPrototype.close;
-  let closeFailures = 0;
-  fileHandlePrototype.read = async function (
-    this: typeof probe,
-    ...arguments_: never[]
-  ): Promise<unknown> {
-    const state = await this.stat();
-    if (state.dev === inputIdentity.dev && state.ino === inputIdentity.ino) {
-      controller.abort(reason);
-      throw reason;
-    }
-    return originalRead.apply(this, arguments_);
-  };
-  ownerPrototype.close = async function (this: OwnedFileHandle): Promise<void> {
-    const state = await this.handle.stat();
-    if (state.dev === inputIdentity.dev && state.ino === inputIdentity.ino) {
-      closeFailures += 1;
-      if (closeFailures <= 2)
-        throw new Error(`owned close failure ${closeFailures}`);
-    }
-    return originalClose.call(this);
-  };
-  const resources = new ArtifactResourceScope();
-  try {
-    const failure = await readRegularFile(input, {
-      resources,
-      signal: controller.signal,
-    }).catch((cause: unknown) => cause);
-    expect(failure).toBeInstanceOf(RegularFileCleanupFailure);
-    if (!(failure instanceof RegularFileCleanupFailure))
-      throw new Error("Expected the opened input owner to remain retained");
-    expect(failure.outcome).toMatchObject({ kind: "failed", cause: reason });
-    expect(failure.operationFailure).toBeDefined();
+  await failReads(input, () => {
+    controller.abort(reason);
+    throw reason;
+  });
+  const close = vi
+    .spyOn(OwnedFileHandle.prototype, "close")
+    .mockRejectedValueOnce(new Error("owned close failure 1"))
+    .mockRejectedValueOnce(new Error("owned close failure 2"));
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const failure = await readRegularFile(input, {
+    resources,
+    signal: controller.signal,
+  }).catch((cause: unknown) => cause);
+  if (!(failure instanceof RegularFileCleanupFailure))
+    throw new Error("Expected the opened input owner to remain retained");
+  expect(failure.outcome).toMatchObject({ kind: "failed", cause: reason });
+  expect(failure.operationFailure).toBeDefined();
 
-    const retried = await retryRegularFileCleanupFailures(failure, resources);
-    expect(retried.primary).toBe(reason);
-    expect(retried.failures).toEqual([failure]);
-    expect(retried.cleanup).toBeUndefined();
-    expect(closeFailures).toBe(3);
-    expect(foreignOwner.handle.fd).toBeGreaterThanOrEqual(0);
-  } finally {
-    fileHandlePrototype.read = originalRead;
-    ownerPrototype.close = originalClose;
-    await resources.retryCleanup();
-    await foreignOwner.close();
-  }
+  const retried = await retryRegularFileCleanupFailures(failure, resources);
+  expect(retried.primary).toBe(reason);
+  expect(retried.failures).toEqual([failure]);
+  expect(retried.cleanup).toBeUndefined();
+  expect(close).toHaveBeenCalledTimes(3);
+  expect(close.mock.contexts.every((owner) => owner === failure.owner)).toBe(
+    true,
+  );
+  expect(failure.owner.handle.fd).toBe(-1);
+  expect(reason.owner.handle.fd).toBeGreaterThanOrEqual(0);
 });
 
 it("retains physical read provenance for an opted-in caller after close retry", async () => {
-  const root = await createTestTempDirectory(
-    "rea-file-physical-cleanup-recovered-",
-  );
-  const input = join(root, "input.txt");
-  const foreignPath = join(root, "foreign.txt");
-  await writeFile(input, "input");
-  await writeFile(foreignPath, "foreign owner bytes");
-  const foreignOwner = new OwnedFileHandle(await open(foreignPath, "r"));
-  const reason = new RegularFileCleanupFailure({
-    path: foreignPath,
-    owner: foreignOwner,
-    outcome: { kind: "completed", value: "foreign value" },
-    cleanupCause: new Error("foreign cleanup failure"),
-  });
+  const input = await inputFile();
+  const reason = await foreignCleanupFailure();
   const controller = new AbortController();
-  const probe = await open(input, "r");
-  const inputIdentity = await probe.stat();
-  const fileHandlePrototype = probe.constructor.prototype as {
-    read: (...arguments_: never[]) => Promise<unknown>;
-  };
-  await probe.close();
-  const originalRead = fileHandlePrototype.read;
-  const ownerPrototype = OwnedFileHandle.prototype;
-  const originalClose = ownerPrototype.close;
-  let closeFailures = 0;
-  let cancellationFactoryCalls = 0;
-  fileHandlePrototype.read = async function (
-    this: typeof probe,
-    ...arguments_: never[]
-  ): Promise<unknown> {
-    const state = await this.stat();
-    if (state.dev === inputIdentity.dev && state.ino === inputIdentity.ino) {
-      controller.abort(reason);
-      throw reason;
-    }
-    return originalRead.apply(this, arguments_);
-  };
-  ownerPrototype.close = async function (this: OwnedFileHandle): Promise<void> {
-    const state = await this.handle.stat();
-    if (state.dev === inputIdentity.dev && state.ino === inputIdentity.ino) {
-      closeFailures += 1;
-      if (closeFailures === 1) throw new Error("transient owned close failure");
-    }
-    return originalClose.call(this);
-  };
-  const resources = new ArtifactResourceScope();
-  try {
-    const failure = await readRegularFile(input, {
-      resources,
-      signal: controller.signal,
-      cancellationFailure: (abortReason) => {
-        cancellationFactoryCalls += 1;
-        return new Error("cancelled", { cause: abortReason });
-      },
-    }).catch((cause: unknown) => cause);
-    expect(failure).toBeInstanceOf(RegularFileReadFailure);
-    if (!(failure instanceof RegularFileReadFailure))
-      throw new Error("Expected the physical read failure marker");
-    expect(failure.operationCause).toBe(reason);
-    expect(cancellationFactoryCalls).toBe(0);
-    expect(closeFailures).toBe(2);
-    expect(resources.hasPending).toBe(false);
-    expect(foreignOwner.handle.fd).toBeGreaterThanOrEqual(0);
-  } finally {
-    fileHandlePrototype.read = originalRead;
-    ownerPrototype.close = originalClose;
-    await resources.retryCleanup();
-    await foreignOwner.close();
-  }
+  await failReads(input, () => {
+    controller.abort(reason);
+    throw reason;
+  });
+  const close = vi
+    .spyOn(OwnedFileHandle.prototype, "close")
+    .mockRejectedValueOnce(new Error("transient owned close failure"));
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const cancellationFailure = vi.fn(
+    (cause: unknown) => new Error("cancelled", { cause }),
+  );
+  const failure = await readRegularFile(input, {
+    resources,
+    signal: controller.signal,
+    cancellationFailure,
+  }).catch((cause: unknown) => cause);
+  if (!(failure instanceof RegularFileReadFailure))
+    throw new Error("Expected the physical read failure marker");
+  expect(failure.operationCause).toBe(reason);
+  expect(cancellationFailure).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(resources.hasPending).toBe(false);
+  expect(reason.owner.handle.fd).toBeGreaterThanOrEqual(0);
 });
 
 it.each([false, true])(
   "preserves a nested read cancellation with the same signal=%s",
   async (sameSignal) => {
-    const root = await createTestTempDirectory("rea-nested-file-cancel-");
-    const path = join(root, "input.txt");
     const bytes = Buffer.from("nested read bytes");
-    await writeFile(path, bytes);
+    const path = await inputFile(bytes);
     const outer = new AbortController();
     const inner = sameSignal ? outer : new AbortController();
     const reason = new Error("nested caller cancellation");
     let outerHandle: FileHandle | undefined;
     let innerHandle: FileHandle | undefined;
-    try {
-      const failure: unknown = await withRegularFile(
-        path,
-        async (handle) => {
-          outerHandle = handle;
-          return withOwnedRegularFile(
-            path,
-            { signal: inner.signal },
-            async ({ handle: nested }) => {
-              innerHandle = nested;
-              const value = await nested.readFile();
-              const close = nested.close.bind(nested);
-              vi.spyOn(nested, "close").mockImplementation(async () => {
-                await close();
-                inner.abort(reason);
-              });
-              return value;
-            },
-          );
-        },
-        { signal: outer.signal },
-      ).catch((cause: unknown) => cause);
-      expect(failure).toBeInstanceOf(RegularFileCancelled);
-      if (!(failure instanceof RegularFileCancelled))
-        throw new Error(
-          "Expected the nested operation's completed observations",
+    const failure: unknown = await withRegularFile(
+      path,
+      async (handle) => {
+        outerHandle = handle;
+        return withOwnedRegularFile(
+          path,
+          { signal: inner.signal },
+          async ({ handle: nested }) => {
+            innerHandle = nested;
+            const value = await nested.readFile();
+            const close = nested.close.bind(nested);
+            vi.spyOn(nested, "close").mockImplementation(async () => {
+              await close();
+              inner.abort(reason);
+            });
+            return value;
+          },
         );
-      expect(failure.path).toBe(path);
-      expect(failure.reason).toBe(reason);
-      expect(failure.outcome).toEqual({ kind: "completed", value: bytes });
-      expect(failure.owner.handle).toBe(innerHandle);
-      expect(outerHandle?.fd).toBe(-1);
-      expect(innerHandle?.fd).toBe(-1);
-    } finally {
-      vi.restoreAllMocks();
-    }
+      },
+      { signal: outer.signal },
+    ).catch((cause: unknown) => cause);
+    if (!(failure instanceof RegularFileCancelled))
+      throw new Error("Expected the nested operation's completed observations");
+    expect(failure.path).toBe(path);
+    expect(failure.reason).toBe(reason);
+    expect(failure.outcome).toEqual({ kind: "completed", value: bytes });
+    expect(failure.owner.handle).toBe(innerHandle);
+    expect(outerHandle?.fd).toBe(-1);
+    expect(innerHandle?.fd).toBe(-1);
   },
 );
 
@@ -401,135 +309,111 @@ it.each(
 )(
   "observes cancellation after $stage with scope=$scoped",
   async ({ stage, scoped }) => {
-    const root = await createTestTempDirectory("rea-file-finalization-");
-    const path = join(root, "input.txt");
     const bytes = Buffer.from("unchanged fixture bytes");
-    await writeFile(path, bytes);
+    const path = await inputFile(bytes);
     const controller = new AbortController();
     const reason = new Error("cancel during file finalization");
-    const resources = scoped ? new ArtifactResourceScope() : undefined;
+    const resources = scoped
+      ? closedAfterTest(new ArtifactResourceScope())
+      : undefined;
     let admitted: FileHandle | undefined;
-    try {
-      await expect(
-        withRegularFile(
-          path,
-          async (handle) => {
-            admitted = handle;
-            const value = await handle.readFile();
-            if (stage === "metadata") {
-              const stat = handle.stat.bind(handle);
-              vi.spyOn(handle, "stat").mockImplementation(async () => {
-                const metadata = await stat();
-                controller.abort(reason);
-                return metadata;
-              });
-            } else {
-              const close = handle.close.bind(handle);
-              vi.spyOn(handle, "close").mockImplementation(async () => {
-                await close();
-                controller.abort(reason);
-              });
-            }
-            return value;
-          },
-          { signal: controller.signal, ...(resources ? { resources } : {}) },
-        ),
-      ).rejects.toBe(reason);
-      expect(admitted?.fd).toBe(-1);
-      expect(resources?.hasPending ?? false).toBe(false);
-      await resources?.retryCleanup();
-      expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
-    } finally {
-      vi.restoreAllMocks();
-      await resources?.close();
-    }
+    await expect(
+      withRegularFile(
+        path,
+        async (handle) => {
+          admitted = handle;
+          const value = await handle.readFile();
+          if (stage === "metadata") {
+            const stat = handle.stat.bind(handle);
+            vi.spyOn(handle, "stat").mockImplementation(async () => {
+              const metadata = await stat();
+              controller.abort(reason);
+              return metadata;
+            });
+          } else {
+            const close = handle.close.bind(handle);
+            vi.spyOn(handle, "close").mockImplementation(async () => {
+              await close();
+              controller.abort(reason);
+            });
+          }
+          return value;
+        },
+        { signal: controller.signal, ...(resources ? { resources } : {}) },
+      ),
+    ).rejects.toBe(reason);
+    expect(admitted?.fd).toBe(-1);
+    expect(resources?.hasPending ?? false).toBe(false);
+    await resources?.retryCleanup();
+    expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
   },
 );
 
 it("observes cancellation during a recovered descriptor close", async () => {
-  const root = await createTestTempDirectory("rea-file-retry-cancel-");
-  const path = join(root, "input.txt");
-  await writeFile(path, "fixture bytes");
+  const path = await inputFile();
   const controller = new AbortController();
   const reason = new Error("cancel during close retry");
-  const resources = new ArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const nativeClose = OwnedFileHandle.prototype.close;
   let attempts = 0;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
+  vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
+    async function (this: OwnedFileHandle) {
       if (++attempts === 1) throw new Error("transient close failure");
       await nativeClose.call(this);
       controller.abort(reason);
-    });
-  try {
-    await expect(
-      withRegularFile(path, (handle) => handle.readFile(), {
-        signal: controller.signal,
-        resources,
-      }),
-    ).rejects.toBe(reason);
-    expect(attempts).toBe(2);
-    expect(resources.hasPending).toBe(false);
-    await resources.retryCleanup();
-  } finally {
-    close.mockRestore();
-    await resources.close();
-  }
+    },
+  );
+  await expect(
+    withRegularFile(path, (handle) => handle.readFile(), {
+      signal: controller.signal,
+      resources,
+    }),
+  ).rejects.toBe(reason);
+  expect(attempts).toBe(2);
+  expect(resources.hasPending).toBe(false);
+  await resources.retryCleanup();
 });
 
 it.each(["completed", "failed"] as const)(
   "retains the physical read outcome when close fails after cancellation: %s",
   async (outcome) => {
-    const root = await createTestTempDirectory("rea-file-close-cancel-");
-    const path = join(root, "input.txt");
-    await writeFile(path, "fixture bytes");
+    const path = await inputFile();
     const controller = new AbortController();
     const reason = new Error("cancel during failed close");
     const primary = new Error("existing read failure");
     const cleanupCause = new Error("injected close failure");
     const retained: OwnedFileHandle[] = [];
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementationOnce(async () => {
+    vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementationOnce(
+      async () => {
         controller.abort(reason);
         throw cleanupCause;
-      });
-    try {
-      let failure: unknown;
-      try {
-        await withOwnedRegularFile(
-          path,
-          {
-            signal: controller.signal,
-            retainFailedClose: (owner) => retained.push(owner),
-          },
-          async ({ handle }) => {
-            const bytes = await handle.readFile();
-            if (outcome === "failed") throw primary;
-            return bytes;
-          },
-        );
-      } catch (cause: unknown) {
-        failure = cause;
-      }
-      expect(failure).toBeInstanceOf(RegularFileCleanupFailure);
-      if (!(failure instanceof RegularFileCleanupFailure))
-        throw new Error("Expected the retained close owner");
-      expect(failure.outcome).toEqual(
-        outcome === "failed"
-          ? { kind: "failed", cause: primary }
-          : { kind: "completed", value: Buffer.from("fixture bytes") },
-      );
-      expect(controller.signal.reason).toBe(reason);
-      expect(failure.cleanupCause).toBe(cleanupCause);
-      expect(retained).toEqual([failure.owner]);
-      expect(failure.owner.handle.fd).toBeGreaterThanOrEqual(0);
-    } finally {
-      close.mockRestore();
-      await retained[0]?.close();
-    }
-    expect(retained[0]?.handle.fd).toBe(-1);
+      },
+    );
+    const failure: unknown = await withOwnedRegularFile(
+      path,
+      {
+        signal: controller.signal,
+        retainFailedClose: (owner) => retained.push(closedAfterTest(owner)),
+      },
+      async ({ handle }) => {
+        const bytes = await handle.readFile();
+        if (outcome === "failed") throw primary;
+        return bytes;
+      },
+    ).catch((cause: unknown) => cause);
+    if (!(failure instanceof RegularFileCleanupFailure))
+      throw new Error("Expected the retained close owner");
+    expect(failure.outcome).toEqual(
+      outcome === "failed"
+        ? { kind: "failed", cause: primary }
+        : { kind: "completed", value: Buffer.from("fixture bytes") },
+    );
+    expect(failure.cleanupCause).toBe(cleanupCause);
+    expect(retained).toHaveLength(1);
+    expect(retained[0]).toBe(failure.owner);
+    expect(failure.owner.handle.fd).toBeGreaterThanOrEqual(0);
+    await failure.owner.close();
+    expect(failure.owner.handle.fd).toBe(-1);
   },
 );
 
@@ -545,45 +429,35 @@ it.each(
 )(
   "projects the exact checkpoint reason after application cleanup retry fails=$retryFails ($reason)",
   async ({ reason, retryFails }) => {
-    const root = await createTestTempDirectory("rea-file-retry-reason-");
-    const path = join(root, "input.bin");
-    await writeFile(path, "file bytes");
+    const path = await inputFile("file bytes");
     const controller = new AbortController();
-    const resources = new ArtifactResourceScope();
+    const resources = closedAfterTest(new ArtifactResourceScope());
     const nativeClose = OwnedFileHandle.prototype.close;
     let allowClose = false;
-    const close = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementation(async function (this: OwnedFileHandle) {
+    vi.spyOn(OwnedFileHandle.prototype, "close").mockImplementation(
+      async function (this: OwnedFileHandle) {
         if (!allowClose) throw new Error("close unavailable");
         await nativeClose.call(this);
-      });
-    let failure: unknown;
-    try {
-      failure = await withRegularFile(
-        path,
-        async () => {
-          controller.abort(reason);
-          return "completed callback";
-        },
-        { signal: controller.signal },
-      ).catch((cause: unknown) => cause);
-      if (!(failure instanceof RegularFileCleanupFailure))
-        throw new Error("Missing checkpoint cleanup owner");
-      allowClose = !retryFails;
-      const retried = await retryRegularFileCleanup(failure, resources);
-      expect(retried.outcome.kind).toBe("failed");
-      if (retried.outcome.kind !== "failed")
-        throw new Error("Lost cancellation outcome");
-      expect(retried.outcome.cause).toBe(reason);
-      expect(retried.cleanup !== undefined).toBe(retryFails);
-      expect(resources.hasPending).toBe(retryFails);
-    } finally {
-      allowClose = true;
-      await resources.close();
-      if (failure instanceof RegularFileCleanupFailure)
-        await failure.owner.close();
-      close.mockRestore();
-    }
+      },
+    );
+    const failure: unknown = await withRegularFile(
+      path,
+      async () => {
+        controller.abort(reason);
+        return "completed callback";
+      },
+      { signal: controller.signal },
+    ).catch((cause: unknown) => cause);
+    if (!(failure instanceof RegularFileCleanupFailure))
+      throw new Error("Missing checkpoint cleanup owner");
+    closedAfterTest(failure.owner);
+    allowClose = !retryFails;
+    const retried = await retryRegularFileCleanup(failure, resources);
+    expect(retried.outcome.kind).toBe("failed");
+    if (retried.outcome.kind !== "failed")
+      throw new Error("Lost cancellation outcome");
+    expect(retried.outcome.cause).toBe(reason);
+    expect(retried.cleanup !== undefined).toBe(retryFails);
+    expect(resources.hasPending).toBe(retryFails);
   },
 );

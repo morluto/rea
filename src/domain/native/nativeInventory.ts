@@ -1,7 +1,10 @@
 import { NATIVE_INVENTORY_OPERATIONS } from "./nativeOperations.js";
 import { z } from "zod";
 import { nativeSymbolMetadataSchema } from "./nativeSymbol.js";
-import { analysisStringSchema } from "./nativeString.js";
+import {
+  analysisStringSchema,
+  nativeStringLayoutSchema,
+} from "./nativeString.js";
 
 export const addressedValueSchema = z.object({
   address: z.string(),
@@ -19,8 +22,10 @@ export const addressedValueSchema = z.object({
   string: z
     .object({
       encoding: z.string(),
+      encoding_status: z.enum(["observed", "inferred"]).exactOptional(),
       termination: z.enum(["missing", "present_or_not_required"]),
       byte_length: z.number().int().min(0),
+      layout: nativeStringLayoutSchema.exactOptional(),
     })
     .exactOptional(),
   matched_aliases: z

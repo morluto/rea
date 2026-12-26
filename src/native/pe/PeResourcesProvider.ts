@@ -51,7 +51,7 @@ export class PeResourcesProvider implements PeResourcesPort {
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
     try {
-      return await this.#resources.run(async () =>
+      const inspect = async () =>
         withStableArtifactHandle(
           input.path,
           PE_FILE_CEILING_BYTES,
@@ -90,8 +90,8 @@ export class PeResourcesProvider implements PeResourcesPort {
               throw artifactParseFailure(cause, options?.signal);
             }
           },
-        ),
-      );
+        );
+      return await this.#resources.run(inspect, options?.signal);
     } catch (cause) {
       return err(peResourcesFailure(cause, input, observed));
     }

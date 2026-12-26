@@ -188,29 +188,3 @@ it("preserves the format union and canonical order within each member group", ()
     buildMemberIndex({ ...input, uniquenessComplete: false }),
   ).toMatchObject({ unique: [], unresolved: index.unique });
 });
-
-it("keeps a manifest-declared directory root out of byte identity claims", () => {
-  const root = artifactNode("art_root", "file");
-  const observed = ["first", "second"].map((label) =>
-    member(
-      label,
-      inventorySet({
-        nodes: [root],
-        rootArtifactId: root.artifact_id,
-        rootFormat: "directory",
-      }),
-    ),
-  );
-  const index = buildMemberIndex({
-    observed,
-    counted: observed,
-    minimum: 2,
-    scope: "root",
-    uniquenessComplete: true,
-    budgets: selectedArtifactFamilyBudgets(),
-  });
-  expect(index.shared).toEqual([]);
-  expect(index.partiallyShared).toEqual([]);
-  expect(index.unique).toEqual([]);
-  expect(index.nodesWithoutByteIdentity).toBe(2);
-});

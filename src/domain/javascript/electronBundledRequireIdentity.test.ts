@@ -32,6 +32,20 @@ const expectUnresolved = (source: string) => {
   ).toEqual([]);
 };
 
+const expectUnproven = (source: string) => {
+  const electron = electronOf(source);
+  expect(electron.browser_windows).toMatchObject([
+    { preload_path: "./preload.js", loader_authority: "candidate" },
+  ]);
+  expect(
+    electron.ipc.filter(
+      ({ resolution_basis: basis }) => basis !== "wrapper-substitution",
+    ),
+  ).toMatchObject([
+    { channel: "get-connections", loader_authority: "candidate" },
+  ]);
+};
+
 it("does not claim Electron host identity from an unbound require in unknown context", () => {
   const analysis = analyzeUnknownHostSource(bootstrap(EXTERNAL, CONSUMER));
   expect(analysis.electron.browser_windows).toContainEqual(
@@ -45,21 +59,24 @@ it("does not claim Electron host identity from an unbound require in unknown con
 
 describe("Electron identity through Webpack externals", () => {
   it.each([
-    ["const key=45840;n.m[key]=local;", 0],
-    ["const key='45840';delete n.m[key];", 0],
-    ["n.m[runtimeKey]=local;", 0],
-    ["const key=45841;n.m[key]=local;", 1],
-    ["const key=flag?45841:'45842';n.m[key]=local;", 1],
-    ["const key=flag?45840:'45842';n.m[key]=local;", 0],
-    ["const key=flag?dynamicKey:'45842';n.m[key]=local;", 0],
-    ["const key=flag?'__proto__':'45842';n.m[key]=local;", 0],
+    ["const key=45840;n.m[key]=local;", []],
+    ["const key='45840';delete n.m[key];", []],
+    ["n.m[runtimeKey]=local;", ["candidate"]],
+    ["const key=45841;n.m[key]=local;", ["proven"]],
+    ["const key=flag?45841:'45842';n.m[key]=local;", ["proven"]],
+    ["const key=flag?45840:'45842';n.m[key]=local;", []],
+    ["const key=flag?dynamicKey:'45842';n.m[key]=local;", ["candidate"]],
+    ["const key=flag?'__proto__':'45842';n.m[key]=local;", ["candidate"]],
   ] as const)(
     "preserves only unmodified external slots after %s",
     (write, expected) => {
       expect(
-        electronOf(bootstrap(EXTERNAL, CONSUMER, `n.m=m;${write}n(100);`))
-          .browser_windows,
-      ).toHaveLength(expected);
+        electronOf(
+          bootstrap(EXTERNAL, CONSUMER, `n.m=m;${write}n(100);`),
+        ).browser_windows.map(
+          ({ loader_authority }) => loader_authority ?? "proven",
+        ),
+      ).toEqual(expected);
     },
   );
 
@@ -301,31 +318,6 @@ describe("Webpack loader alias bounds", () => {
     expect(analysis.electron.ipc).toEqual([]);
   });
 
-  it.each(["conditional", "projected"])(
-    "observes no runtime window after a %s alias replaces the getter",
-    (kind) => {
-      let windows = 0;
-      const source =
-        kind === "conditional"
-          ? getterSource(Array<string>(520).fill("flag?n:{}"))
-          : getterSource([], "if(flag)({slot:box}={slot:n});");
-      expect(() =>
-        runInNewContext(source, {
-          flag: true,
-          require: () => ({
-            BrowserWindow: class {
-              constructor() {
-                windows += 1;
-              }
-            },
-            ipcMain: { handle() {} },
-          }),
-        }),
-      ).toThrow(/is not a function/u);
-      expect(windows).toBe(0);
-    },
-  );
-
   it("keeps a limited loader-alias walk unknown", () => {
     const aliases = Array.from(
       { length: 520 },
@@ -418,12 +410,20 @@ describe("exhausted CommonJS delegate-write receiver selections", () => {
       expect(
         analysis.analysis_coverage.examination.semantic_resource_limits,
       ).toContain("alias-selections");
-      expect(analysis.electron.browser_windows).toHaveLength(expected);
+      const authority = expected === 1 ? undefined : "candidate";
       expect(
-        analysis.electron.ipc.filter(
-          ({ resolution_basis }) => resolution_basis !== "wrapper-substitution",
+        analysis.electron.browser_windows.map(
+          ({ loader_authority }) => loader_authority,
         ),
-      ).toHaveLength(expected);
+      ).toEqual([authority]);
+      expect(
+        analysis.electron.ipc
+          .filter(
+            ({ resolution_basis }) =>
+              resolution_basis !== "wrapper-substitution",
+          )
+          .map(({ loader_authority }) => loader_authority),
+      ).toEqual([authority]);
     },
   );
 });
@@ -460,10 +460,6 @@ describe("Webpack externals with a tampered runtime", () => {
         CONSUMER,
         "m[45840]=e=>{e.exports={BrowserWindow:class{}}};n(100);",
       ),
-    ],
-    [
-      "a table slot replaced through an alias",
-      bootstrap(EXTERNAL, CONSUMER, "const a=m;a[45840]=local;n(100);"),
     ],
     [
       "a slot replaced through the runtime exposure",
@@ -503,9 +499,9 @@ describe("Webpack externals with a tampered loader or module object", () => {
       "n.run=function(){this.i(runtimeChunks)};n.run();",
     ],
   ])(
-    "keeps an unknown chunk installation unresolved when %s",
+    "keeps Electron unproven after an unknown chunk installation is %s",
     (_name, invoke) => {
-      expectUnresolved(
+      expectUnproven(
         bootstrap(
           EXTERNAL,
           CONSUMER,
@@ -515,8 +511,14 @@ describe("Webpack externals with a tampered loader or module object", () => {
     },
   );
 
+  it("keeps Electron unproven after the host require is replaced", () => {
+    expectUnproven(
+      bootstrap(EXTERNAL, CONSUMER, "module.require=hook;n(100);"),
+    );
+  });
+
   it("does not treat a called assignment value as an unused installer", () => {
-    expectUnresolved(
+    expectUnproven(
       bootstrap(
         EXTERNAL,
         CONSUMER,
@@ -554,10 +556,6 @@ describe("Webpack externals with a tampered loader or module object", () => {
         "return m[t](o,o.exports,n),o.exports}",
         "m[t](o,o.exports,n);o.exports=local;return o.exports}",
       ),
-    ],
-    [
-      "an alias of the exposed table",
-      bootstrap(EXTERNAL, CONSUMER, "n.m=m;const a=n.m;a[45840]=local;n(100);"),
     ],
     [
       "a rewritten module key",
@@ -736,10 +734,13 @@ describe("Webpack identity through erased TypeScript syntax", () => {
     "const shape = { [m]: true }; n(100);",
     "const kind = typeof m; n(100);",
     "m.extra; n(100);",
+    "const a=m;a[45840]=local;n(100);",
+    "n.m=m;const a=n.m;a[45840]=local;n(100);",
+    "n.c=c;n.c[key].exports=local;n(100);",
   ])(
     "keeps an actual table reference outside the loader unproven: %s",
     (entry) => {
-      expectUnresolved(bootstrap(EXTERNAL, CONSUMER, entry));
+      expectUnproven(bootstrap(EXTERNAL, CONSUMER, entry));
     },
   );
 });
@@ -756,12 +757,27 @@ describe("Electron members destructured from a Webpack external binding", () => 
     ["a renamed pattern", "const{BrowserWindow:W}=s;new W"],
     ["a two-hop alias", "const w=s;const{BrowserWindow}=w;new BrowserWindow"],
     ["a plain alias", "const w=s;new w.BrowserWindow"],
+    ["a member read", "const W=s.BrowserWindow;new W"],
+    ["a member read of an alias", "const w=s;const W=w.BrowserWindow;new W"],
   ])("follows the window class through %s", (_name, consumer) => {
-    expect(
-      electronOf(
-        bootstrap(EXTERNAL, `const s=n(45840);${consumer}({${WINDOW}});`),
-      ).browser_windows,
-    ).toMatchObject([{ preload_path: "./p.js" }]);
+    const source = bootstrap(
+      EXTERNAL,
+      `const s=n(45840);${consumer}({${WINDOW}});`,
+    );
+    let windows = 0;
+    runInNewContext(source, {
+      require: () => ({
+        BrowserWindow: class {
+          constructor() {
+            windows += 1;
+          }
+        },
+      }),
+    });
+    expect(windows).toBe(1);
+    expect(electronOf(source).browser_windows).toMatchObject([
+      { preload_path: "./p.js" },
+    ]);
   });
 
   it.each([
@@ -772,6 +788,10 @@ describe("Electron members destructured from a Webpack external binding", () => 
     [
       "a guarded registration in a nested function",
       'const s=n(45840);const{app,ipcMain}=s;const init=()=>{if(!ipcMain||!app)return;ipcMain.on("chan",()=>{})};init();',
+    ],
+    [
+      "member reads in one var declaration",
+      'var s=n(45840),i=s.ipcMain;i.handle("chan",async()=>[]);',
     ],
   ])("follows destructured IPC through %s", (_name, consumer) => {
     expect(directIpc(bootstrap(EXTERNAL, consumer))).toMatchObject([
@@ -801,6 +821,23 @@ describe("Electron members destructured from a Webpack external binding", () => 
     [
       "a rebindable binding exposed to direct eval",
       "let s=n(45840);eval(code);const{BrowserWindow}=s;",
+    ],
+    [
+      "a member read of a reassigned external binding",
+      "let s=n(45840);s=other;const BrowserWindow=s.BrowserWindow;",
+    ],
+    [
+      "a member read of an overwritten class member",
+      "const s=n(45840);s.BrowserWindow=class{};const BrowserWindow=s.BrowserWindow;",
+    ],
+    ["a computed member read", "const s=n(45840);const BrowserWindow=s[key];"],
+    [
+      "a member read of a different table key",
+      "const s=n(45841);const BrowserWindow=s.BrowserWindow;",
+    ],
+    [
+      "a member read of an alias read before its source is initialized",
+      "var BrowserWindow=s.BrowserWindow;var s=n(45840);",
     ],
   ])("keeps %s unresolved", (_name, prefix) => {
     expect(

@@ -110,6 +110,39 @@ describe("macOS Hopper Python check", () => {
     });
   });
 
+  it.each([
+    `Error: Could not find key 'PythonPath' in domain '${BUNDLE}'.`,
+    `Error: Domain '${BUNDLE}' not found.`,
+  ])("treats current defaults wording as unset: %s", async (stderr) => {
+    const check = await inspectMacHopperPython(
+      fakeHost({ ...installed, pythonPath: commandFailure(stderr, 1) }),
+      LAUNCHER,
+    );
+
+    expect(check).toMatchObject({
+      ok: true,
+      details: { python_path: { state: "unset" } },
+    });
+  });
+
+  it("keeps a missing-key failure for another key unknown", async () => {
+    const check = await inspectMacHopperPython(
+      fakeHost({
+        ...installed,
+        pythonPath: commandFailure(
+          `Error: Could not find key 'OtherKey' in domain '${BUNDLE}'.`,
+          1,
+        ),
+      }),
+      LAUNCHER,
+    );
+
+    expect(check).toMatchObject({
+      ok: false,
+      details: { python_path: { state: "unknown" } },
+    });
+  });
+
   it("does not treat a compatible PythonPath image as proof that Hopper loads Python", async () => {
     const check = await inspectMacHopperPython(
       fakeHost({

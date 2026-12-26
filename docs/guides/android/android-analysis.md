@@ -379,7 +379,10 @@ instructions into field declarations, leaving an empty or incomplete method
 body. The selected method's disassembly preserves those instructions and retains
 the same source byte limit and explicit truncation reporting.
 
-## Apply an R8/ProGuard mapping
+<a id="apply-an-r8-proguard-mapping"></a>
+<a id="apply-an-r8proguard-mapping"></a>
+
+## Apply an R8 or ProGuard mapping
 
 Release builds shrunk by R8 or ProGuard rename classes and members. Select the
 build's `mapping.txt` with `mapping_path` on `inspect_android_class` or
@@ -463,8 +466,8 @@ renamed reserved word. Each symbol resolves as:
 - `unmapped`: no valid record matched the raw identity.
 - `unknown` with reason `projection-budget`: this claim did not fit the combined
   reply budget. The observed raw symbol remains present; `coverage.unknown`
-  counts these omissions. Inspect that specific class or method separately,
-  or consult the selected local mapping file for complete source records.
+  counts these omissions. Raise `mapping_limits.projection_bytes`, inspect that
+  specific class or method separately, or consult the selected local mapping file for complete source records.
 
 A line continues an inline frame stack when it repeats the previous line's
 minified range and obfuscated name and gives a single call-site line, such as
@@ -513,7 +516,9 @@ then `partial` with an unknown that says so, and a binding with no candidate is
 
 Independent `declarations`, `libraries`, `candidates` and `bindings` collections
 have stable IDs and source ordinals. Candidates retain APK/library digests,
-ABI, function addresses and file offsets. Table candidates also retain section,
+ABI, function addresses and file offsets. `export_count` counts the exports that JNI or JNA
+declarations can use. If a table scan reaches a limit, the library keeps its
+exports and the tables found before it, with partial coverage. Table candidates also retain section,
 table and entry identity plus all three name/signature/function pointer slots
 and their relocation sources. JNI exports follow the
 [UTF-16 escaping and short-before-long rules](https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html#resolving-native-method-names);
@@ -530,6 +535,45 @@ A static `JNINativeMethod` entry names no class. Attribute it uniquely only
 when exactly one declaration in the complete recorded native inventory has
 that `(name, descriptor)` pair. Multiple classes remain ambiguous after a
 class filter; a partial inventory cannot establish unique attribution.
+
+### JNA and UniFFI bindings
+
+Some apps call native code through [JNA](https://github.com/java-native-access/jna)
+instead of JNI. UniFFI generates such bindings for Rust libraries. JNA uses the
+method name as the export name, so these libraries have no `Java_*` exports.
+
+The same operation reads calls to `Native.register`, `Native.load` and
+`Native.loadLibrary` in the DEX code. `jna_registrations` lists each call site,
+the classes it binds and the library names that can reach it. REA follows
+registers, branches, `NativeLibrary.getInstance` and static helper methods in
+the same DEX file. A value from any other place, such as a parameter or a system
+property, is named in `other_name_sources`.
+
+The operation includes two kinds of JNA method:
+
+- `native` methods of a class passed to `Native.register`. They get no JNI
+  lookup, because JNA registers them.
+- methods of an interface that directly extends `com.sun.jna.Library`. Their
+  declarations have `declared_as: "jna-interface"`.
+
+A binding row for a JNA method has a `jna` field with the mapping and the library
+names. On Android, JNA loads the name `example` from `libexample.so`.
+
+| `status`    | Meaning for a JNA method                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `matched`   | One export has the method name, in a library that the class names                                |
+| `ambiguous` | Several exports have the method name                                                             |
+| `unmatched` | The named libraries were read completely and none exports the name                               |
+| `unknown`   | The library name is not known, the library is not in the APK, or its exports were not fully read |
+
+Candidates with `class_attribution: "jna-symbol-only"` match the export name
+only, because no library name was found. A match does not prove that the library
+is loaded. Function mappers and an `OPTIONS` field on the class can select other
+export names and are not read. Use
+[`inspect_uniffi_library`](../native/uniffi-libraries.md) to recover the
+interface that a matched UniFFI library exports.
+
+### Read the binding rows
 
 Each selected declaration has a row per selected/observed ABI. `matched` means
 candidate presence was observed; `ambiguous` means multiple observed targets
@@ -884,6 +928,13 @@ setup's derived [client tool timeout](../../getting-started/client-configuration
 this setting, so also raise the client timeout when selecting a longer
 deadline.
 
+If the bridge misses the 30-second handshake, REA reports
+`details.diagnostics.phase` as `startup_handshake` and
+`details.diagnostics.timeout_ms` as `30000`. No analysis call has been sent.
+Check the retained launcher output first. On Windows, a Java thread dump
+can show whether the JVM is still opening the copied `engine.jar` during
+initialization. The timeout alone does not establish why the bridge stalled.
+
 Decoded manifest and method text have a **1 MiB** upstream byte budget and report
 truncation. Class-name pages use indexed slices of up to 4,096 names without changing the
 complete, case-sensitive search contract. A protocol frame above **8 MiB**, or combined stdout/stderr above
@@ -891,23 +942,34 @@ complete, case-sensitive search contract. A protocol frame above **8 MiB**, or c
 as complete. These are memory-safety boundaries, not undocumented result caps.
 
 A selected R8/ProGuard mapping is re-read and SHA-256 checked on every call, up
-to **64 MiB**. The serialized provider keeps one successful parsed index, keyed
-by byte length and digest with fixed parser options. Identical bytes reuse that
-index; changed bytes are reparsed, missing files still fail, and each response
+to `mapping_limits.file_bytes` (**64 MiB** by default, at most 256 MiB). The
+serialized provider keeps one successful parsed index, keyed by byte length,
+digest, `index_bytes` and `projection_bytes`. Identical bytes under the same
+parse limits reuse that index; changed bytes or parse limits are reparsed, missing files still fail, and each response
 preserves the currently selected path. The index is released on provider idle
 retirement or close. Omitting `mapping_path` never applies the cached mapping.
 During replacement, the old index can coexist with the new parse until it
 succeeds; these transient allocations count toward process memory.
 
-Before retaining records, the parser admits an estimated **128 MiB** index
-representation and **8 MiB** of expanded mapped claims per residual class,
-including shared header facts. The index allowance accounts for strings and
+Before retaining records, the parser admits an estimated index representation of
+`mapping_limits.index_bytes` (**128 MiB** by default, at most 1 GiB) and expanded
+mapped claims per residual class, including shared header facts, of
+`mapping_limits.projection_bytes` (**8 MiB** by default, at most 64 MiB). The index allowance accounts for strings and
 containers; it is not a measured V8 heap cap. Parameter and metadata expansion
-is admitted before splitting or JSON decoding. These fixed resource bounds
-have no runtime override; refusal reports `resource_constraint`, the source
-line and mapping SHA-256. Ambiguous lookups count all candidates while keeping
-only the first eight in stable file order. A separate **8 MiB** combined claim
-budget applies to the actual query set, including outer and inner classes,
+is admitted before splitting or JSON decoding. A refusal reports
+`resource_constraint` and names the field in `details.limit`. File refusals add
+the measured size as `required_value`; parse refusals stop at the first excess
+and report the source line and mapping SHA-256 instead. Raise the named field on
+the next call:
+
+```sh
+rea inspect-android-class /path/Example.apk a.b --mapping-path /path/mapping.txt \
+  --mapping-limits '{"file_bytes":134217728,"index_bytes":536870912}' --json
+```
+
+`mapping_limits` without `mapping_path` is rejected. Ambiguous lookups count all candidates while keeping
+only the first eight in stable file order. A separate combined claim budget of
+the same `projection_bytes` applies to the actual query set, including outer and inner classes,
 before cloning the report. Claims that do not fit become explicit `unknown`
 entries; other admitted claims and all observed identities remain available.
 

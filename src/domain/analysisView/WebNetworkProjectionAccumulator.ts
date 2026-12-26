@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { Budget } from "../budget.js";
-import { fixedAllowanceOptions } from "../fixedAllowanceRemediation.js";
 import {
   AnalysisResourceConstraintError,
   unsupportedTarget,
@@ -22,6 +21,29 @@ import {
   type Reserve,
 } from "./webNetworkRouteTemplates.js";
 import { evidenceFileTarget } from "../evidence.js";
+import {
+  ANALYSIS_VIEW_PROJECTION_REQUEST,
+  webNetworkProjectionLimit,
+  type WebNetworkProjectionRequest,
+} from "./webNetworkProjectionBudget.js";
+
+export const webNetworkProjectionRefusal = (
+  request: WebNetworkProjectionRequest,
+  reason: string,
+  maximumBytes: number,
+  cause?: AnalysisError,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    request.operation,
+    "memory",
+    reason,
+    { output_bytes: maximumBytes },
+    {
+      retryable: false,
+      limit: webNetworkProjectionLimit(request.parameter, maximumBytes),
+      ...(cause === undefined ? {} : { cause }),
+    },
+  );
 
 export abstract class WebNetworkProjectionAccumulator {
   readonly #limitations = new Set<string>();
@@ -33,7 +55,7 @@ export abstract class WebNetworkProjectionAccumulator {
   protected constructor(
     readonly maximumBytes: number,
     private readonly budgetSubject: string,
-    private readonly operation = "inspect_analysis_view",
+    private readonly request = ANALYSIS_VIEW_PROJECTION_REQUEST,
   ) {
     this.#bytes = new Budget(maximumBytes);
     this.#retained = new Budget(maximumBytes);
@@ -77,16 +99,10 @@ export abstract class WebNetworkProjectionAccumulator {
 
   protected overBudget(): Result<never, AnalysisError> {
     return err(
-      new AnalysisResourceConstraintError(
-        this.operation,
-        "memory",
+      webNetworkProjectionRefusal(
+        this.request,
         `${this.budgetSubject} retained state and temporary work exceed the projection representation budget.`,
-        { output_bytes: this.maximumBytes },
-        fixedAllowanceOptions(
-          "The analysis-view projection allowance",
-          "parser",
-          { limit: this.maximumBytes, unit: "bytes" },
-        ),
+        this.maximumBytes,
       ),
     );
   }

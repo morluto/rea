@@ -9,9 +9,13 @@ import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "../../src/contracts/oci/ociImag
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
-import { writeOciImageLayoutFixture } from "../../src/oci/OciImageLayout.fixture.js";
+import {
+  putOciBlob,
+  serializeIndex,
+  writeOciImageLayoutFixture,
+} from "../../src/oci/OciImageLayout.fixture.js";
 import { OCI_IMAGE_LAYOUT_LIMITATIONS } from "../../src/oci/OciImageLayoutParser.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { isRecord } from "../../src/kernel/isRecord.js";
 import { createServer } from "../../src/server/createServer.js";
@@ -26,6 +30,8 @@ import { expectInspectionHints } from "../support/mcp/fileInspection.js";
 import { mcpTest, type TestMcp } from "../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../support/completeEvidenceByDefault.js";
 import { cliTest, createSharedCliRunner } from "../support/cli/cliFixture.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 const layoutContract = contractNamed(
   OCI_IMAGE_LAYOUT_TOOL_CONTRACTS,
@@ -43,7 +49,7 @@ cliTest(
   async ({ cli }) => {
     const path = await createTestTempDirectory("rea-oci-cli-");
     const { layerDigest } = await writeOciImageLayoutFixture(path);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const result = await cli.run({
       arguments: ["inspect-oci-image-layout", path, "--json"],
     });
@@ -97,11 +103,66 @@ cliTest(
 );
 
 cliTest(
+  "names the image an attached SBOM describes across CLI and MCP",
+  async ({ cli }) => {
+    const path = await createTestTempDirectory("rea-oci-cli-referrer-");
+    const written = await writeOciImageLayoutFixture(path);
+    const mediaType = "application/vnd.oci.image.manifest.v1+json";
+    const image = {
+      mediaType,
+      digest: written.manifestDigest,
+      size: written.manifestSize,
+    };
+    const sbom = JSON.stringify({
+      schemaVersion: 2,
+      mediaType,
+      artifactType: "application/spdx+json",
+      config: {
+        mediaType: "application/vnd.oci.empty.v1+json",
+        digest: await putOciBlob(path, "{}"),
+        size: 2,
+      },
+      layers: [],
+      subject: image,
+    });
+    const digest = await putOciBlob(path, sbom);
+    await writeFile(
+      join(path, "index.json"),
+      serializeIndex([image, { mediaType, digest, size: sbom.length }]),
+    );
+    const { call } = await sharedMcp();
+    const result = await cli.run({
+      arguments: ["inspect-oci-image-layout", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const reply = await call(operation, { path });
+    expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
+    expectCliMcpEvidenceParity(result.json, reply.structuredContent, path);
+    const { normalized_result: report } = completeLayoutEvidenceSchema.parse(
+      result.json,
+    );
+    expect(report.images).toHaveLength(2);
+    expect(report.images.find((row) => row.digest === digest)).toMatchObject({
+      architecture: null,
+      artifact_type: "application/spdx+json",
+      subject: {
+        media_type: mediaType,
+        digest: image.digest,
+        size: image.size,
+        present: true,
+      },
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.coverage.status).toBe("complete");
+  },
+);
+
+cliTest(
   "preserves include_env_values through CLI, MCP and retained views",
   async ({ cli }) => {
     const path = await createTestTempDirectory("rea-oci-cli-env-");
     await writeOciImageLayoutFixture(path);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const output = await cli.run({
       arguments: [
         "inspect-oci-image-layout",
