@@ -139,10 +139,21 @@ export const parseOutputFilter = (
     : ok(selections);
 };
 
-const hasRootKey = (value: unknown, key: string): boolean =>
-  Array.isArray(value)
-    ? value.some((item) => hasRootKey(item, key))
-    : typeof value === "object" && value !== null && Object.hasOwn(value, key);
+const hasRootKey = (value: unknown, key: string): boolean => {
+  const pending: Iterator<unknown>[] = [[value].values()];
+  const seen = new Set<unknown[]>();
+  while (pending.length > 0) {
+    const next = pending.at(-1)!.next();
+    if (next.done) pending.pop();
+    else if (Array.isArray(next.value)) {
+      if (seen.has(next.value)) continue;
+      seen.add(next.value);
+      pending.push(next.value.values());
+    } else if (isRecord(next.value) && Object.hasOwn(next.value, key))
+      return true;
+  }
+  return false;
+};
 
 export const resolveOutputFilter = (
   value: unknown,
@@ -160,6 +171,48 @@ export const resolveOutputFilter = (
 
 type FilterProjection = Result<unknown, string>;
 
+interface RowFrame {
+  source: unknown[];
+  index: number;
+  result?: unknown[];
+}
+
+export const mapArrayRows = (
+  source: unknown[],
+  project: (item: unknown) => FilterProjection,
+): FilterProjection => {
+  const ancestors = new Set([source]);
+  const frames: RowFrame[] = [{ source, index: 0 }];
+  const store = (frame: RowFrame, value: unknown) => {
+    if (value !== frame.source[frame.index]) {
+      frame.result ??= frame.source.slice();
+      frame.result[frame.index] = value;
+    }
+    frame.index++;
+  };
+  while (true) {
+    const frame = frames.at(-1)!;
+    if (frame.index === frame.source.length) {
+      const result = frame.result ?? frame.source;
+      frames.pop();
+      if (frames.length === 0) return ok(result);
+      ancestors.delete(frame.source);
+      store(frames.at(-1)!, result);
+      continue;
+    }
+    const item: unknown = frame.source[frame.index];
+    if (Array.isArray(item)) {
+      if (ancestors.has(item)) return err("Cannot filter a circular array.");
+      ancestors.add(item);
+      frames.push({ source: item, index: 0 });
+      continue;
+    }
+    const projected = project(item);
+    if (!projected.ok) return projected;
+    store(frame, projected.value);
+  }
+};
+
 export const applyCliOutputFilter = (
   value: unknown,
   paths: readonly OutputFilterPath[],
@@ -168,13 +221,9 @@ export const applyCliOutputFilter = (
   if (Array.isArray(value)) {
     if (paths.some((path) => path[0] !== undefined && !("key" in path[0])))
       return projectArraySlices(value, paths, "row");
-    const selected: unknown[] = [];
-    for (const item of value) {
-      const projection = applyCliOutputFilter(item, paths);
-      if (!projection.ok) return projection;
-      selected.push(projection.value);
-    }
-    return ok(selected);
+    return mapArrayRows(value, (item) =>
+      projectObjectPaths(item, paths, "root"),
+    );
   }
   return projectObjectPaths(value, paths, "root");
 };

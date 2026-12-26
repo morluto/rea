@@ -218,6 +218,25 @@ it("preserves exact whitespace keys in a multi-field filter", async () => {
   });
 });
 
+it("filters deeply nested row arrays without losing literal keys or positions", async () => {
+  const depth = 12000;
+  let rows: unknown = [{ name: "first", " id": 7, id: 8 }, { name: "last" }];
+  for (let level = 0; level < depth; level++) rows = [rows];
+  const nested = (text: string) => "[".repeat(depth) + text + "]".repeat(depth);
+  expect((await runFilteredCli(rows, "json", "[0]")).trim()).toBe(
+    nested('[{"name":"first"," id":7,"id":8},{"name":"last"}]'),
+  );
+  expect((await runFilteredCli(rows, "json", "name")).trim()).toBe(
+    nested('["first","last"]'),
+  );
+  expect((await runFilteredCli(rows, "jsonl", "id")).trim()).toBe(
+    "[".repeat(depth - 1) + "[8,null]" + "]".repeat(depth - 1),
+  );
+  expect((await runFilteredCli(rows, "json", "name, id")).trim()).toBe(
+    nested('[{" id":7,"name":"first"},{"name":"last"}]'),
+  );
+});
+
 it("keeps a literal selector when an array record owns the exact key", async () => {
   const value = [
     { setting: 1, source: "ordinary" },
