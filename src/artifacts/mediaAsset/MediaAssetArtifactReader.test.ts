@@ -15,7 +15,7 @@ import {
   MediaAssetArtifactReader,
   type MediaAssetFormat,
 } from "./MediaAssetArtifactReader.js";
-import { oggOpusLayout } from "./MediaAssetLayouts.js";
+import { oggOpusLayout, riffXma2Layout } from "./MediaAssetLayouts.js";
 import {
   bink2Fixture,
   oggOpusCommentFixture,
@@ -1140,6 +1140,33 @@ describe("RIFF chunks preceding the WAVE format", () => {
       ["chunks/2.fmt", fmt().subarray(8)],
       ["chunks/3.data", data],
     ]);
+  });
+
+  it("reads empty leading chunks without overlapping the next header", async () => {
+    const empty = Array.from({ length: 32 }, () =>
+      chunk("JUNK", Buffer.alloc(0)),
+    );
+    const bytes = riff([...empty, fmt()]);
+    const header = bytes.subarray(0, 12);
+    let totalRead = header.length;
+    const layout = await riffXma2Layout(
+      header,
+      bytes.length,
+      async (offset, length) => {
+        totalRead += length;
+        return bytes.subarray(offset, offset + length);
+      },
+      { region_count: empty.length + 1 },
+    );
+    expect(layout.metadata.format_tag).toBe(0x166);
+    expect(totalRead).toBeLessThanOrEqual(bytes.length);
+  });
+
+  it("refuses a wave list before fmt when selecting the reader directly", async () => {
+    const bytes = riff([chunk("LIST", Buffer.from("wavl")), fmt()]);
+    await expect(read("riff-xma2", bytes)).rejects.toThrow(
+      /audio data precedes/u,
+    );
   });
 
   it("only recognizes the first top-level WAVE format before audio data", () => {

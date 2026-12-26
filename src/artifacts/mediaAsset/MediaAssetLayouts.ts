@@ -729,20 +729,28 @@ export const riffXma2Layout = async (
   const limitations: string[] = [];
   while (at + 8 <= containerEnd) {
     admitMediaAssetRegions(chunks.length + 1, limits);
-    const headerBytes = await readRange(
-      at,
-      fmt ? 8 : Math.min(12, containerEnd - at),
-    );
+    const headerBytes = await readRange(at, 8);
     if (headerBytes === "truncated") {
       incompleteFraming = true;
       break;
     }
-    const { chunk, payloadEnd, alignedEnd, waveData } = readWaveChunkHeader(
+    const { chunk, payloadEnd, alignedEnd, hasListType } = readWaveChunkHeader(
       headerBytes,
       at,
     );
     const { id, offset: dataAt, length: size } = chunk;
-    if (fmt === undefined && waveData)
+    const listType =
+      fmt === undefined && hasListType && dataAt + 4 <= containerEnd
+        ? await readRange(dataAt, 4)
+        : undefined;
+    if (listType === "truncated") {
+      incompleteFraming = true;
+      break;
+    }
+    if (
+      fmt === undefined &&
+      (id === "data" || listType?.toString("latin1") === "wavl")
+    )
       throw malformed(
         "riff-xma2",
         "WAVE audio data precedes the fmt chunk",

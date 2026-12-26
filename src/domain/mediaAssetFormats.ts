@@ -82,11 +82,7 @@ export const readWaveChunkHeader = (header: Buffer, at: number) => {
     chunk: { id, offset, length },
     payloadEnd,
     alignedEnd: payloadEnd + (length & 1),
-    waveData:
-      id === "data" ||
-      (id === "LIST" &&
-        length >= 4 &&
-        header.toString("latin1", 8, 12) === "wavl"),
+    hasListType: id === "LIST" && length >= 4,
   };
 };
 
@@ -96,11 +92,16 @@ export const hasRiffXma2Header = (prefix: Uint8Array): boolean => {
   const end = Math.min(prefix.length, 8 + readUint32At(prefix, 4, true));
   const bytes = Buffer.from(prefix.buffer, prefix.byteOffset, end);
   for (let at = 12; at + 10 <= end;) {
-    const { chunk, alignedEnd, waveData } = readWaveChunkHeader(
-      bytes.subarray(at, at + 12),
+    const { chunk, alignedEnd, hasListType } = readWaveChunkHeader(
+      bytes.subarray(at, at + 8),
       at,
     );
-    if (waveData) return false;
+    if (
+      chunk.id === "data" ||
+      (hasListType &&
+        bytes.toString("latin1", chunk.offset, chunk.offset + 4) === "wavl")
+    )
+      return false;
     if (chunk.id === "fmt ")
       return (
         chunk.length >= 16 &&
