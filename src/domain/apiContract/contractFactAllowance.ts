@@ -1,8 +1,9 @@
-import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import {
   parameterBudgetLimit,
   type ParameterBudget,
 } from "../parameterBudget.js";
+import { decodeLimit } from "../parseFailure.js";
+import { parseLimitConstraint } from "../parseFailureAnalysisError.js";
 import {
   API_CONTRACT_FACT_BYTES,
   API_CONTRACT_OPERATION,
@@ -19,13 +20,16 @@ export const contractFactLimitFailure = (
   maxFactBytes: number,
   reason: string,
   reportedLimit: "representation_bytes" | "retained_fact_allowance",
-): AnalysisResourceConstraintError =>
-  new AnalysisResourceConstraintError(
+) =>
+  parseLimitConstraint(
     API_CONTRACT_OPERATION,
     "memory",
-    reason,
-    { [reportedLimit]: maxFactBytes },
+    decodeLimit("api-contract", reason, {
+      name: "max_fact_bytes",
+      maximum: maxFactBytes,
+    }),
     {
+      legacyMaximumKey: reportedLimit,
       limit: parameterBudgetLimit(
         "max_fact_bytes",
         API_CONTRACT_FACT_BYTES_BUDGET,
