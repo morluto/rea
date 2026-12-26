@@ -117,7 +117,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-beam-views-");
     const path = join(root, "app.beam");
     const localTable = erlangBeamChunksFixture([
-      // One row for start/2 at label 3, with function atom index 3.
       ["LocT", Buffer.concat([1, 3, 2, 3].map(uint32BE))],
     ]);
     const bytes = Buffer.concat([
