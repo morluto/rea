@@ -47,8 +47,11 @@ const select = (
   match: NativeSymbolMatch,
 ): NativeSymbolSelection | undefined => {
   const byAddress = new Map<string, string>();
-  for (const row of matches)
+  const hasSlot = matches.some((row) => row.import_role === "slot");
+  for (const row of matches) {
+    if (hasSlot && row.import_role === "placeholder") continue;
     if (!byAddress.has(row.address)) byAddress.set(row.address, row.value);
+  }
   if (byAddress.size === 0) return undefined;
   const candidates = [...byAddress]
     .map(([address, name]) => ({ address, name }))

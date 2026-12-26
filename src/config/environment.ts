@@ -89,9 +89,18 @@ const idaEnvironmentShape = {
     .optional(),
 };
 
+const binaryNinjaEnvironmentShape = {
+  REA_BINARY_NINJA_MCP_CONFIG: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "REA_BINARY_NINJA_MCP_CONFIG must be absolute")
+    .optional(),
+};
+
 const environmentSchema = z.object({
   ...ghidraEnvironmentShape,
   ...idaEnvironmentShape,
+  ...binaryNinjaEnvironmentShape,
   ...debuggerSessionLimitEnvironmentShape,
   REA_ANALYSIS_PROVIDER: analysisProviderSelectorSchema.default("auto"),
   REA_MCP_MAX_RESPONSE_BYTES: mcpResponseBudgetSchema.optional(),
@@ -321,12 +330,14 @@ export const parseEnvironment = (
   return parsed;
 };
 
-type ProviderEnvironmentId = "ghidra" | "ida";
+type ProviderEnvironmentId = "ghidra" | "ida" | "binary-ninja";
 
 const providerOwningSetting = (
   setting: string,
 ): ProviderEnvironmentId | undefined => {
   if (Object.hasOwn(ghidraEnvironmentShape, setting)) return "ghidra";
+  if (Object.hasOwn(binaryNinjaEnvironmentShape, setting))
+    return "binary-ninja";
   return Object.hasOwn(idaEnvironmentShape, setting) ? "ida" : undefined;
 };
 
