@@ -1766,13 +1766,40 @@ it("fails classification rather than treating an invalid Git comparison as a sco
 
 it.each([
   "scripts/lib/verifier-command-owner.mts",
-  "scripts/lib/verifier-fixture.mjs",
   "scripts/lib/verifier-source-loader.mjs",
 ])("retains runtime and AgentEnv coverage for %s", async (path) => {
   expect(await classifyPaths([path])).toMatchObject({
     agentenv: true,
     runtime: true,
   });
+});
+
+it.each([
+  [
+    "scripts/lib/verifier-fixture.mjs",
+    {
+      packet_capture: true,
+      signal_recording: true,
+      web_network: true,
+      runtime: true,
+      package: true,
+      agentenv: true,
+      go_binary: true,
+      android_cli_mcp: true,
+    },
+  ],
+  [
+    "scripts/lib/verifier-file-sha256.mjs",
+    {
+      packet_capture: true,
+      signal_recording: false,
+      web_network: true,
+      android_metadata: true,
+      android_cli_mcp: false,
+    },
+  ],
+] as const)("selects real capture checks for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
 });
 
 it.each([
@@ -1864,7 +1891,6 @@ it.each([
   ...scopeCases(
     { android_metadata: true, android_cli_mcp: false },
     "scripts/lib/fixture-download.mjs",
-    "scripts/lib/verifier-file-sha256.mjs",
     "tests/conformance/android/ReaJadxMetadataRegression.java",
   ),
   ...scopeCases(
