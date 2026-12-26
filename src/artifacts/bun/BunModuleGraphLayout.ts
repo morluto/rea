@@ -56,7 +56,12 @@ import {
   abortIfNeeded,
   artifactReaderLimitFailure,
 } from "../../resources/index.js";
+
 import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
+
+type ArtifactTruncationSite = NonNullable<
+  Parameters<typeof truncatedArtifact>[2]
+>;
 
 const BUN_TRAILER = Buffer.from("\n---- Bun! ----\n");
 const BUN_TRAILER_BYTES = BUN_TRAILER.length;
@@ -129,6 +134,7 @@ interface SectionWindow {
   readonly carrier: Exclude<BunCarrier, "appended-trailer">;
   readonly fileOffset: number;
   readonly available: number;
+  readonly declaredSize: number;
   readonly truncated: boolean;
   readonly loadCommandsFailure?: string;
 }
@@ -334,10 +340,14 @@ export const bunFormatFailure = malformedArtifactFor(
   "Bun standalone module graph",
 );
 
-const bunTruncatedFailure = (detail: string): ArtifactReaderFailure =>
+const bunTruncatedFailure = (
+  detail: string,
+  site?: ArtifactTruncationSite,
+): ArtifactReaderFailure =>
   truncatedArtifact(
     "bun-standalone",
     `Bun standalone module graph is truncated: ${detail}`,
+    site,
   );
 
 const presentFailure = (
@@ -351,10 +361,25 @@ const evaluateSection = async (
   const { input, signal, limits } = source;
   if (claim.truncated)
     return presentFailure(
-      bunTruncatedFailure("section extends past the end of the file"),
+      bunTruncatedFailure("section extends past the end of the file", {
+        offset: claim.fileOffset,
+        field: claim.carrier,
+        availableBytes:
+          claim.carrier === "pe-section"
+            ? Math.max(0, input.size - claim.fileOffset)
+            : claim.available,
+        requiredBytes: claim.declaredSize,
+      }),
     );
   if (claim.available < BUN_LENGTH_PREFIX_BYTES)
-    return presentFailure(bunTruncatedFailure("trailer is truncated"));
+    return presentFailure(
+      bunTruncatedFailure("trailer is truncated", {
+        offset: claim.fileOffset,
+        field: "length-prefix",
+        availableBytes: claim.available,
+        requiredBytes: BUN_LENGTH_PREFIX_BYTES,
+      }),
+    );
   const prefix = new BinaryReader(
     await readExact(input, claim.fileOffset, BUN_LENGTH_PREFIX_BYTES, signal),
     true,
@@ -384,8 +409,26 @@ const evaluateSection = async (
   if (
     payloadLength < BigInt(BUN_GRAPH_SUFFIX_BYTES) ||
     payloadLength > BigInt(claim.available - prefixBytes)
-  )
-    return presentFailure(bunTruncatedFailure("trailer is truncated"));
+  ) {
+    const maxSafePayload = BigInt(Number.MAX_SAFE_INTEGER - prefixBytes);
+    const site: ArtifactTruncationSite =
+      payloadLength > BigInt(claim.available - prefixBytes)
+        ? {
+            offset: claim.fileOffset,
+            field: claim.carrier,
+            availableBytes: claim.available,
+            ...(payloadLength <= maxSafePayload
+              ? { requiredBytes: prefixBytes + Number(payloadLength) }
+              : {}),
+          }
+        : {
+            offset: claim.fileOffset + prefixBytes,
+            field: "trailer",
+            availableBytes: Number(payloadLength),
+            requiredBytes: BUN_GRAPH_SUFFIX_BYTES,
+          };
+    return presentFailure(bunTruncatedFailure("trailer is truncated", site));
+  }
   const length = Number(payloadLength);
   const payloadOffset = claim.fileOffset + prefixBytes;
   if (prefixBytes === BUN_LENGTH_PREFIX_BYTES) {
@@ -421,10 +464,20 @@ const truncatedTrailerPrefixLength = (trailer: Buffer): number | undefined => {
 
 const truncatedTrailer = (
   trailer: Buffer | null,
-): BunStandaloneProbe | undefined =>
-  trailer !== null && truncatedTrailerPrefixLength(trailer) !== undefined
-    ? presentFailure(bunTruncatedFailure("trailer is truncated"))
-    : undefined;
+  fileSize: number,
+): BunStandaloneProbe | undefined => {
+  if (trailer === null) return undefined;
+  const kept = truncatedTrailerPrefixLength(trailer);
+  if (kept === undefined) return undefined;
+  return presentFailure(
+    bunTruncatedFailure("trailer is truncated", {
+      offset: fileSize - kept,
+      field: "trailer",
+      availableBytes: kept,
+      requiredBytes: BUN_TRAILER_BYTES,
+    }),
+  );
+};
 
 const evaluateAppendedTrailer = async (
   source: BunProbeSource,
@@ -453,19 +506,26 @@ const evaluateAppendedTrailer = async (
       signal,
     );
     return trailer.equals(BUN_TRAILER)
-      ? presentFailure(bunTruncatedFailure("trailer is truncated"))
-      : (truncatedTrailer(trailer) ?? { status: "absent" });
+      ? presentFailure(
+          bunTruncatedFailure("trailer is truncated", {
+            offset: 0,
+            field: "trailer",
+            availableBytes: fileSize,
+            requiredBytes: BUN_GRAPH_SUFFIX_BYTES,
+          }),
+        )
+      : (truncatedTrailer(trailer, fileSize) ?? { status: "absent" });
   }
   let graphEnd = fileSize;
   const tailTrailer = await readTrailer(graphEnd);
   let trailer = tailTrailer;
   if (!trailer?.equals(BUN_TRAILER)) {
     if (fileSize < BUN_GRAPH_SUFFIX_BYTES + 8)
-      return truncatedTrailer(tailTrailer) ?? { status: "absent" };
+      return truncatedTrailer(tailTrailer, fileSize) ?? { status: "absent" };
     graphEnd -= 8;
     trailer = await readTrailer(graphEnd);
     if (!trailer?.equals(BUN_TRAILER))
-      return truncatedTrailer(tailTrailer) ?? { status: "absent" };
+      return truncatedTrailer(tailTrailer, fileSize) ?? { status: "absent" };
     const length = await readExact(input, graphEnd, 8, signal);
     if (
       new BinaryReader(length, true, "bun-standalone").word(0, 64) !==
@@ -493,7 +553,16 @@ const evaluateAppendedTrailer = async (
   )
     return { status: "absent" };
   if (payloadStart < 0n)
-    return presentFailure(bunTruncatedFailure("trailer is truncated"));
+    return presentFailure(
+      bunTruncatedFailure("trailer is truncated", {
+        offset: 0,
+        field: "trailer",
+        availableBytes: graphEnd,
+        ...(payloadLength <= BigInt(Number.MAX_SAFE_INTEGER)
+          ? { requiredBytes: Number(payloadLength) }
+          : {}),
+      }),
+    );
   if (payloadLength > BigInt(limits.payload_bytes))
     return presentFailure(bunPayloadBytesLimit(payloadLength, limits));
   return {
@@ -787,6 +856,7 @@ const peClaims = async (
       carrier: "pe-section",
       fileOffset: section.offset,
       available: section.size,
+      declaredSize: section.raw_size,
       truncated: section.raw_size > 0 && !raw.file_backed,
     });
   }
@@ -912,13 +982,19 @@ const windowFor = (
       carrier,
       fileOffset,
       available: 0,
-      truncated: false,
+      declaredSize,
+      truncated:
+        carrier === "elf-section" &&
+        Number.isSafeInteger(fileOffset) &&
+        fileOffset >= 0 &&
+        declaredSize > 0,
     };
   const room = fileSize - fileOffset;
   return {
     carrier,
     fileOffset,
     available: Math.min(declaredSize, room),
+    declaredSize,
     truncated: declaredSize > room,
   };
 };

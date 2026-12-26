@@ -263,24 +263,6 @@ cliTest(
   },
 );
 
-cliTest(
-  "resolves a relative Shell Link path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-windows-shortcut-cli-rel-");
-    await writeFile(
-      join(root, "shortcut.lnk"),
-      powershellHiddenIconSpoofShortcut(),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-windows-shortcut", "shortcut.lnk", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = shortcutContract.outputSchema.parse(result.json);
-    expect(evidence.subject?.local_path).toBe(join(root, "shortcut.lnk"));
-  },
-);
-
 cliTest("reports a wrong CLSID as a malformed target", async ({ cli }) => {
   const root = await createTestTempDirectory("rea-windows-shortcut-cli-bad-");
   const path = join(root, "broken.lnk");

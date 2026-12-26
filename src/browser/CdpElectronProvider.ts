@@ -29,7 +29,6 @@ import {
   type CdpEndpointTarget,
 } from "./CdpEndpoint.js";
 import {
-  attachCdpTargetSession,
   closeCdpTargetSession,
   openCdpEndpoint,
   openCdpTargetSession,
@@ -304,25 +303,16 @@ export class CdpElectronProvider implements ElectronObservationPort {
             this.#files,
             options.signal,
           );
-          // A browser socket attaches the target through itself; HTTP
-          // discovery opens the target's own socket.
-          targetSession =
-            endpoint.connection === undefined
-              ? await openCdpTargetSession(
-                  discovery,
-                  target,
-                  operation,
-                  options.signal,
-                  { commandTimeoutMs },
-                  this.#owner,
-                )
-              : await attachCdpTargetSession(
-                  endpoint.connection,
-                  target,
-                  operation,
-                  options.signal,
-                  this.#owner,
-                );
+          targetSession = await openCdpTargetSession(
+            endpoint,
+            target,
+            operation,
+            {
+              signal: options.signal,
+              commandTimeoutMs,
+              owner: this.#owner,
+            },
+          );
           return ok(
             electronPageInspectionSchema.parse(
               await inspectCdpElectronPage({

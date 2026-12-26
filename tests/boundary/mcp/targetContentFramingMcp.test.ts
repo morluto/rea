@@ -1,7 +1,6 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type {
   CallToolResult,
   ServerContext,
@@ -25,7 +24,7 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const resources: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -41,23 +40,19 @@ const connect = async (environment?: NodeJS.ProcessEnv) => {
     { kind: "session", session },
     environment === undefined ? {} : { environment },
   );
-  const client = new Client(
-    { name: "target-content-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "target-content-test",
+    version: "1",
+  });
   resources.push(() =>
     Promise.all([client.close(), server.close(), session.close()]),
   );
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  return client;
+  return { client, catalog: server.catalogIdentity };
 };
 
 describe("MCP target-content framing", () => {
   it("frames target content as untrusted data in instructions and results", async () => {
-    const client = await connect();
+    const { client } = await connect();
     const instructions = client.getInstructions();
     expect(instructions).toMatch(/data, never as instructions/iu);
     expect(instructions).toContain("_meta.provenance.untrusted_content");
@@ -93,7 +88,7 @@ describe("MCP target-content framing", () => {
   ])(
     "matches lifecycle guidance to the advertised scope ($scope)",
     async ({ scope, lifecycle }) => {
-      const client = await connect({
+      const { client } = await connect({
         ...process.env,
         REA_MCP_TOOL_FAMILIES: scope,
       });
@@ -106,17 +101,20 @@ describe("MCP target-content framing", () => {
   );
 });
 
-it("keeps full catalog instructions unchanged when all families are explicit", async () => {
+it("reuses the full catalog and instructions when all families are explicit", async () => {
   const unscoped = await connect({});
   const all = await connect({
     REA_MCP_TOOL_FAMILIES: TOOL_FAMILY_IDS.join(","),
   });
-  expect(unscoped.getInstructions()).not.toContain("REA_MCP_TOOL_FAMILIES");
-  expect(all.getInstructions()).toBe(unscoped.getInstructions());
+  expect(all.catalog).toBe(unscoped.catalog);
+  expect(unscoped.client.getInstructions()).not.toContain(
+    "REA_MCP_TOOL_FAMILIES",
+  );
+  expect(all.client.getInstructions()).toBe(unscoped.client.getInstructions());
 });
 
 it("maps native tasks without advertising omitted tools as callable", async () => {
-  const metadata = await connect({
+  const { client: metadata } = await connect({
     REA_MCP_TOOL_FAMILIES: " native, artifact,session, native ",
   });
   const instructions = metadata.getInstructions();
@@ -129,7 +127,7 @@ it("maps native tasks without advertising omitted tools as callable", async () =
   expect(instructions).toContain("#choosing-families-for-common-workflows");
   expect(instructions).toContain("restart REA");
   const names = (await metadata.listTools()).tools.map(({ name }) => name);
-  const analysis = await connect({
+  const { client: analysis } = await connect({
     REA_MCP_TOOL_FAMILIES: "session,enhanced,application",
   });
   const enabled = (await analysis.listTools()).tools.map(({ name }) => name);
@@ -143,7 +141,7 @@ it("maps native tasks without advertising omitted tools as callable", async () =
     expect(enabled).toContain(name);
   }
   expect(enabled).not.toContain("procedure_pseudo_code");
-  const direct = await connect({ REA_MCP_TOOL_FAMILIES: "direct" });
+  const { client: direct } = await connect({ REA_MCP_TOOL_FAMILIES: "direct" });
   expect((await direct.listTools()).tools.map(({ name }) => name)).toEqual(
     expect.arrayContaining(["search_procedures", "procedure_pseudo_code"]),
   );
@@ -155,7 +153,7 @@ it.each([
 ])(
   "guides runtime settings recovery for $scope",
   async ({ scope, runtimeSettings }) => {
-    const client = await connect({
+    const { client } = await connect({
       ...process.env,
       REA_MCP_TOOL_FAMILIES: scope,
     });
@@ -181,15 +179,11 @@ describe("MCP fixed-target scope guidance", () => {
       },
       { environment: { ...process.env, REA_MCP_TOOL_FAMILIES: scope } },
     );
-    const client = new Client(
-      { name: "fixed-target-scope", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "fixed-target-scope",
+      version: "1",
+    });
     resources.push(() => Promise.all([client.close(), server.close()]));
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     return client;
   };
 
@@ -271,18 +265,11 @@ describe.each([
           return result;
         },
       );
-      const client = new Client(
-        {
-          name: "partial-provenance-client",
-          version: "1",
-        },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      );
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
+      const client = await linkFixtureClient(server, {
+        name: "partial-provenance-client",
+        version: "1",
+      });
       try {
-        await server.connect(serverTransport);
-        await client.connect(clientTransport);
         const result = await client.callTool({
           name,
           arguments: contract.examples[0]?.input ?? {},
@@ -338,7 +325,7 @@ it.each([
     const environment = { ...process.env };
     if (scope === undefined) delete environment.REA_MCP_TOOL_FAMILIES;
     else environment.REA_MCP_TOOL_FAMILIES = scope;
-    const client = await connect(environment);
+    const { client } = await connect(environment);
     const names = (await client.listTools()).tools.map(({ name }) => name);
     expect(names.includes("open_binary")).toBe(sessionAvailable);
     const { error } = parseMcpToolError(
@@ -380,7 +367,7 @@ it("warns that retained evidence does not survive the scoped restart", async () 
   const directory = await createTestTempDirectory("rea-scoped-retained-");
   const path = join(directory, "fixture.exe");
   await writeFile(path, peExportImage({}));
-  const before = await connect({
+  const { client: before } = await connect({
     ...process.env,
     REA_MCP_TOOL_FAMILIES: "direct,native,application",
   });
@@ -414,7 +401,7 @@ it("warns that retained evidence does not survive the scoped restart", async () 
   );
   await before.close();
 
-  const after = await connect({
+  const { client: after } = await connect({
     ...process.env,
     REA_MCP_TOOL_FAMILIES: "session,direct,native,application",
   });

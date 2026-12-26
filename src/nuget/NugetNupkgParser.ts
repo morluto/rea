@@ -1,5 +1,4 @@
 import { addAbortListener } from "node:events";
-import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   malformedInput,
@@ -13,14 +12,15 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
   RandomAccessZipReader,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
   Zip64TailReader,
   zipEntryPath,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipReaderListingCoverage,
+  zipListingRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -481,8 +481,9 @@ export const parseNugetNupkg = async (
       NUGET_NUPKG_FORMAT,
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );
+  const zipSource = new RandomAccessZipReader(source, artifact.path);
   const reader = new ZipReader(
-    new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
+    new Zip64TailReader(zipSource),
     ZIP_READER_OPTIONS,
   );
   const readLocalRange = (at: number, length: number): Promise<Uint8Array> =>
@@ -522,18 +523,21 @@ export const parseNugetNupkg = async (
         entries.push(entry);
       }
     } catch (cause: unknown) {
+      await checkZipPackageShortfall(
+        cause,
+        zipSource,
+        NUGET_NUPKG_FORMAT,
+        input.max_entries,
+        signal,
+      );
       return wrapZipFailure(cause);
     }
     assertArtifactReadActive(signal);
-    const directoryOffset = reader.directoryOffset;
-    const listing = zipListingCoverage(
-      directoryOffset === undefined
-        ? undefined
-        : await accountZipMemberRegion(
-            entries.map(zipLocalRecord),
-            directoryOffset,
-            readLocalRange,
-          ),
+    const listing = await zipReaderListingCoverage(
+      reader,
+      entries.map(zipListingRecord),
+      source.size,
+      readLocalRange,
     );
     limitations.push(...listing.limitations);
     const files: { entry: FileEntry; name: string }[] = [];

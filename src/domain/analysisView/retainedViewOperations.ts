@@ -38,6 +38,7 @@ const sharedResultParents = {
   inspect_deb_package: AGENT_BUDGET,
   inspect_sqlite_database: AGENT_BUDGET,
   inspect_nuget_nupkg: AGENT_BUDGET,
+  inspect_squirrel_package: AGENT_BUDGET,
   inspect_python_wheel: AGENT_BUDGET,
   inspect_vsix_package: AGENT_BUDGET,
   inspect_baml: AGENT_BUDGET,
@@ -55,7 +56,6 @@ const sharedResultParents = {
   inspect_native_exports: AGENT_BUDGET,
   inspect_pe_imports: AGENT_BUDGET,
   inspect_pe_resources: AGENT_BUDGET,
-  inspect_squirrel_package: AGENT_BUDGET,
   inspect_elf_dependencies: AGENT_BUDGET,
   inspect_binary_layout: AGENT_BUDGET,
   inspect_go_binary: AGENT_BUDGET,
@@ -94,6 +94,7 @@ const sharedResultParents = {
   },
   procedure_references: ANALYSIS_AGENT_BUDGET,
   inspect_evtx_archive: AGENT_BUDGET,
+  inspect_nettrace: AGENT_BUDGET,
   inspect_file_strings: AGENT_BUDGET,
 } as const satisfies Record<string, RetainedViewOperation>;
 
@@ -111,6 +112,7 @@ export const RETAINED_VIEW_OPERATIONS = {
   inspect_native_load_image: AGENT_BUDGET,
   inspect_rust_binary: AGENT_BUDGET,
   capture_browser_scenario: AGENT_BUDGET,
+  capture_native_ui_scenario: ANALYSIS_CONTRACT_DETAIL,
   inspect_apk_signature: CONTRACT_DETAIL,
   compare_artifacts: CONTRACT_DETAIL,
   compare_bundles: CONTRACT_DETAIL,

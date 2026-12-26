@@ -99,6 +99,7 @@ import type {
 import { errorMessage } from "../kernel/errorMessage.js";
 import { settleConcurrent } from "./settleConcurrent.js";
 import {
+  bunxCachePackageReference,
   hexDigits,
   npxCache,
   packageRunnerSegments,
@@ -855,8 +856,6 @@ const launcherInstallation = async (
 const PNPM_DLX_KEY_HEX_DIGITS = [64, 32] as const;
 const PNPM_DLX_PREPARE = /^[a-z0-9]+-[a-z0-9]+$/u;
 const YARN_DLX_TEMP = /^xfs-[0-9a-f]{8,9}$/u;
-const BUNX_CACHE_DIR = /^\.bunx-[0-9]+$/u;
-const BUNX_TEMP_DIR = /^bunx-[0-9]+-.+$/u;
 
 const packageRunnerBinRoot = (
   segments: readonly string[],
@@ -889,12 +888,6 @@ const yarnDlxCache = (segments: readonly string[], modules: number): boolean =>
   YARN_DLX_TEMP.test(segmentAt(segments, modules - 2) ?? "") &&
   /^dlx-[0-9]+$/u.test(segmentAt(segments, modules - 1) ?? "");
 
-const bunxCache = (segments: readonly string[], modules: number): boolean =>
-  BUNX_TEMP_DIR.test(segmentAt(segments, modules - 1) ?? "") ||
-  BUNX_TEMP_DIR.test(segmentAt(segments, modules - 2) ?? "") ||
-  BUNX_CACHE_DIR.test(segmentAt(segments, modules - 2) ?? "") ||
-  BUNX_CACHE_DIR.test(segmentAt(segments, modules - 3) ?? "");
-
 const packageRunnerCacheShim = (
   path: string,
   platform: NodeJS.Platform,
@@ -908,7 +901,7 @@ const packageRunnerCacheShim = (
     npxCache(segments, modules) ||
     pnpmDlxCache(segments, modules) ||
     yarnDlxCache(segments, modules) ||
-    bunxCache(segments, modules)
+    bunxCachePackageReference(segments, modules) !== undefined
   );
 };
 

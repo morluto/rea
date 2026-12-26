@@ -42,14 +42,12 @@ export const tarHeaderDialect = (
 export const isZeroBlock = (block: Uint8Array): boolean =>
   block.every((byte) => byte === 0);
 
+const tarChecksumField = (block: Uint8Array) =>
+  block.subarray(TAR_CHECKSUM_OFFSET, TAR_CHECKSUM_OFFSET + TAR_CHECKSUM_BYTES);
+
 export const tarHeaderChecksumMatches = (block: Uint8Array): boolean => {
   if (block.length < TAR_BLOCK_BYTES) return false;
-  const declared = parseTarNumber(
-    block.subarray(
-      TAR_CHECKSUM_OFFSET,
-      TAR_CHECKSUM_OFFSET + TAR_CHECKSUM_BYTES,
-    ),
-  );
+  const declared = parseTarNumber(tarChecksumField(block));
   if (declared === undefined) return false;
   let unsigned = TAR_CHECKSUM_BYTES * 0x20;
   let highBitBytes = 0;
@@ -127,19 +125,7 @@ export type TarHeaderParse =
   | { readonly state: "zero" }
   | { readonly state: "invalid"; readonly reason: string };
 
-export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
-  if (block.length !== TAR_BLOCK_BYTES)
-    return { state: "invalid", reason: "header block is incomplete" };
-  if (isZeroBlock(block)) return { state: "zero" };
-  const dialect = tarHeaderDialect(block);
-  if (dialect === undefined)
-    return {
-      state: "invalid",
-      reason:
-        "header has no ustar magic (pre-POSIX v7 headers are unsupported)",
-    };
-  if (!tarHeaderChecksumMatches(block))
-    return { state: "invalid", reason: "header checksum does not match" };
+const tarHeaderNumbers = (block: Uint8Array) => {
   const number = (offset: number, length: number) =>
     parseTarNumber(block.subarray(offset, offset + length));
   const mode = number(100, 8);
@@ -158,6 +144,25 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
     gid < 0n ||
     size < 0n
   )
+    return undefined;
+  return { mode: Number(mode & 0o7777n), uid, gid, size, mtime };
+};
+
+export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
+  if (block.length !== TAR_BLOCK_BYTES)
+    return { state: "invalid", reason: "header block is incomplete" };
+  if (isZeroBlock(block)) return { state: "zero" };
+  const dialect = tarHeaderDialect(block);
+  if (dialect === undefined)
+    return {
+      state: "invalid",
+      reason:
+        "header has no ustar magic (pre-POSIX v7 headers are unsupported)",
+    };
+  if (!tarHeaderChecksumMatches(block))
+    return { state: "invalid", reason: "header checksum does not match" };
+  const numbers = tarHeaderNumbers(block);
+  if (numbers === undefined)
     return { state: "invalid", reason: "header has a malformed numeric field" };
   const name = fieldBytes(block, 0, 100);
   const prefix = dialect === "ustar" ? fieldBytes(block, 345, 155) : undefined;
@@ -169,11 +174,7 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
         prefix === undefined || prefix.length === 0
           ? name
           : Buffer.concat([prefix, Buffer.from("/"), name]),
-      mode: Number(mode & 0o7777n),
-      uid,
-      gid,
-      size,
-      mtime,
+      ...numbers,
       typeflag: block[156]!,
       linkname: fieldBytes(block, 157, 100),
       uname: fieldBytes(block, 265, 32),
@@ -182,7 +183,7 @@ export const parseTarHeaderBlock = (block: Uint8Array): TarHeaderParse => {
   };
 };
 
-export const hasTarHeader = (prefix: Uint8Array): boolean =>
+const hasTarHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= TAR_BLOCK_BYTES &&
   parseTarHeaderBlock(prefix.subarray(0, TAR_BLOCK_BYTES)).state === "header";
 
@@ -265,26 +266,44 @@ export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
   }
 };
 
-const hasTarHeaderCutAfterMagic = (prefix: Uint8Array): boolean =>
-  prefix.length < TAR_BLOCK_BYTES && tarHeaderDialect(prefix) !== undefined;
+export const hasTarMarkerInShortFile = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  prefix.length === fileSize &&
+  fileSize < TAR_BLOCK_BYTES &&
+  tarHeaderDialect(prefix) !== undefined;
+
+export const hasTruncatedTarHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
+  if (!hasTarMarkerInShortFile(prefix, fileSize)) return false;
+  const checksum = tarChecksumField(prefix);
+  return (
+    checksum.some((byte) => byte !== 0 && byte !== 0x20) &&
+    parseTarNumber(checksum) !== undefined &&
+    tarHeaderNumbers(prefix) !== undefined
+  );
+};
 
 export const recognizeTarPrefix = (
   prefix: Uint8Array,
-  fileSize = prefix.length,
-): "none" | "gzip" | undefined =>
-  hasTarHeader(prefix) ||
-  (prefix.length === fileSize && hasTarHeaderCutAfterMagic(prefix))
-    ? "none"
-    : hasGzipTarPrefix(prefix)
-      ? "gzip"
+):
+  | { readonly state: "recognized"; readonly compression: "none" | "gzip" }
+  | { readonly state: "refused"; readonly reason: string }
+  | undefined => {
+  const block =
+    prefix.length >= TAR_BLOCK_BYTES && tarHeaderDialect(prefix) !== undefined
+      ? parseTarHeaderBlock(prefix.subarray(0, TAR_BLOCK_BYTES))
       : undefined;
-
-export const tarHeaderRefusal = (prefix: Uint8Array): string | undefined => {
-  if (prefix.length < TAR_BLOCK_BYTES) return undefined;
-  const block = prefix.subarray(0, TAR_BLOCK_BYTES);
-  if (tarHeaderDialect(block) === undefined) return undefined;
-  const parsed = parseTarHeaderBlock(block);
-  return parsed.state === "invalid" ? `tar first ${parsed.reason}` : undefined;
+  if (block?.state === "header")
+    return { state: "recognized", compression: "none" };
+  if (hasGzipTarPrefix(prefix))
+    return { state: "recognized", compression: "gzip" };
+  return block?.state === "invalid"
+    ? { state: "refused", reason: `tar first ${block.reason}` }
+    : undefined;
 };
 
 export const TAR_TYPEFLAGS = {

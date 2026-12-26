@@ -69,7 +69,9 @@ A PE with neither payload succeeds with `payload: null`, coverage `unknown`,
 and a limitation saying the installer layout is unknown. A `DATA/131` resource
 that is not a ZIP is not read as a bundle and is named in a limitation. An image
 whose section data runs past the end of the file fails as truncated rather than
-reporting part of an app.
+reporting part of an app, and so does a payload cut before its ZIP directory.
+ZIP offsets in those failures and in `limitations` count from the start of the
+payload, not of the file.
 
 ## Packages
 
@@ -84,8 +86,10 @@ for other names), and `identity` (`id`, `version`) from the `.nuspec`, read by t
 `electron` names an Electron app's `resources/app.asar` or unpacked
 `resources/app/` directory and its `package.json` when present; otherwise it is
 `null`. Each file, folder and delta part has a `path` with `/` separators and the
-`name` the package stores, which can use `\`. Artifact inventory and extraction
-use the stored name.
+`name` the package stores, which can use `\`. When a `.nupkg` is inventoried or
+extracted, a name that a Windows tool wrote with only `\` separators is listed
+with `/`, and `source_path` keeps the stored name. Members of a Setup bundle are
+listed under their stored names.
 
 For a delta package, `delta_parts` lists each `.bsdiff`, `.zsdiff`, `.diff`, and
 `.shasum` member with the app file it targets. The parts are listed, not applied.

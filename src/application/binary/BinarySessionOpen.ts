@@ -1,6 +1,10 @@
 import type { EspFlashSelection } from "../../domain/firmware/espFlashLocation.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { NativeLoadSelection } from "../../domain/rawBinary.js";
+import {
+  sameFunctionBounds,
+  type FunctionBoundsSelection,
+} from "../../domain/functionBounds.js";
 import { artifactTargetSelectedPath } from "../../domain/binaryTargetTypes.js";
 import type { AnalysisProviderSelector } from "../../domain/providerSelection.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
@@ -34,7 +38,9 @@ export interface BinarySessionOpenOptions {
   readonly signal?: AbortSignal;
   readonly targetKind?: BinaryTarget["kind"];
   readonly loadSelection?: NativeLoadSelection;
+  readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
   readonly snapshot?: AnalysisSnapshot;
   readonly loadSnapshot?: AnalysisSnapshotLoader;
   readonly providerId?: AnalysisProviderSelector;
@@ -87,7 +93,11 @@ export const resolveSessionOpen = async (
     ...(options.loadSelection === undefined
       ? {}
       : { loadSelection: options.loadSelection }),
+    ...(options.dsymPath === undefined ? {} : { dsymPath: options.dsymPath }),
     ...(options.espFlash === undefined ? {} : { espFlash: options.espFlash }),
+    ...(options.functionBounds === undefined
+      ? {}
+      : { functionBounds: options.functionBounds }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   });
   if (!parsed.ok) return parsed;
@@ -137,6 +147,7 @@ const sameSessionTarget = (
   current.path === target.path &&
   (current.sourcePath ?? current.path) === (target.sourcePath ?? target.path) &&
   artifactTargetSelectedPath(current) === artifactTargetSelectedPath(target) &&
+  sameFunctionBounds(current.functionBounds, target.functionBounds) &&
   snapshotMatchesTarget(snapshotTarget(current), target);
 
 interface ValidateSnapshotInput {

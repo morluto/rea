@@ -7,6 +7,7 @@ import { err, ok as javaProbeOk } from "../domain/result.js";
 import {
   parseGhidraJavaOutput,
   type GhidraJavaObservation,
+  type GhidraJavaProbeFailure,
 } from "./GhidraJavaProbe.js";
 import {
   chmod,
@@ -1168,6 +1169,42 @@ describe("Ghidra JDK version admission", () => {
     });
   });
 
+  it.each([undefined, "/usr/lib/jvm/jdk-25"])(
+    "asks for a retry rather than another JDK when the Java probe times out with JAVA_HOME %s",
+    async (javaHome) => {
+      const inspection = await inspectGhidraInstallation(
+        {
+          ...installationOptions("linux", "x64"),
+          ...(javaHome === undefined ? {} : { javaHome }),
+        },
+        host({
+          probeJava: () =>
+            err<GhidraJavaProbeFailure>({
+              _tag: "GhidraJavaProbeFailure",
+              code: "runtime_unavailable",
+              detail: "Java command timed out",
+              processErrorCode: "ETIMEDOUT",
+              timeoutMs: 15_000,
+            }),
+        }),
+      );
+      const java = inspection.checks.find(({ name }) => name === "java");
+      expect(java).toMatchObject({
+        status: "failed",
+        code: "runtime_unavailable",
+        remediation: expect.stringMatching(
+          /within 15 seconds.*Try again when it is less busy/u,
+        ),
+      });
+      expect(java).not.toMatchObject({
+        remediation: expect.stringContaining("JAVA_HOME"),
+      });
+      expect(ghidraInstallationDiagnostics(inspection)).toMatchObject({
+        java_probe_failure: { timeout_ms: 15_000 },
+      });
+    },
+  );
+
   it("accepts a lower Java minimum declared by the installation", async () => {
     expect(
       await inspectGhidraInstallation(
@@ -1816,18 +1853,14 @@ describe("Ghidra Java probe os.arch extraction", () => {
 
 it("enumerates installed opt aliases without requiring a Homebrew executable", async () => {
   const root = await createTestTempDirectory("rea-ghidra-opt-aliases-");
-  try {
-    await mkdir(join(root, "openjdk@21"));
-    await mkdir(join(root, "unrelated"));
-    const systemHost = systemGhidraInstallationHost();
-    expect(systemHost.directoryEntries?.(root).toSorted()).toEqual([
-      "openjdk@21",
-      "unrelated",
-    ]);
-    expect(systemHost.directoryEntries?.(join(root, "absent"))).toEqual([]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  await mkdir(join(root, "openjdk@21"));
+  await mkdir(join(root, "unrelated"));
+  const systemHost = systemGhidraInstallationHost();
+  expect(systemHost.directoryEntries?.(root).toSorted()).toEqual([
+    "openjdk@21",
+    "unrelated",
+  ]);
+  expect(systemHost.directoryEntries?.(join(root, "absent"))).toEqual([]);
 });
 
 it.each(["arm64", "x64"] as const)(

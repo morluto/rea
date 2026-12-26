@@ -3,6 +3,7 @@ import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 
+import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
 
 import {
@@ -100,6 +101,40 @@ it("relocates the bundle when constructed without a classification admission", a
   } finally {
     await reader.close();
   }
+});
+
+it("lists a bundle member written on Windows under its recorded name", async () => {
+  const name = "packages\\DemoApp-1.2.3-full.nupkg";
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add(name, new TextReader("synthetic package"), {
+    msDosCompatible: true,
+    versionMadeBy: 20,
+  });
+  const graph = await inventoryArtifact(
+    await write(
+      "DemoSetup.exe",
+      squirrelSetupImage(Buffer.from(await writer.close())),
+    ),
+  );
+  expect(
+    graph.occurrences
+      .slice(1)
+      .map((row) => [row.logical_path, row.source_path, row.hash_status]),
+  ).toEqual([[name, undefined, "verified"]]);
+});
+
+it("reports bytes after the bundle's ZIP directory as unaccounted", async () => {
+  const { bundle } = await squirrelBundle();
+  const graph = await inventoryArtifact(
+    await write(
+      "DemoSetup.exe",
+      squirrelSetupImage(Buffer.concat([bundle, Buffer.alloc(64, 0xaa)])),
+    ),
+  );
+  expect(graph.coverage.status).toBe("unknown");
+  expect(graph.limitations.join(" ")).toContain(
+    `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(bundle.length)}`,
+  );
 });
 
 it("never writes a hostile bundle member outside the output root", async () => {

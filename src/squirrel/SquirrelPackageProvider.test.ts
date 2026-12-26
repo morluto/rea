@@ -6,6 +6,8 @@ import { expect, it, vi } from "vitest";
 
 import { optionalZip64Archive } from "../../tests/fixtures/optionalZip64.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
+import { bufferByteSource } from "../domain/byteSource.js";
 import {
   inspectSquirrelPackageInputSchema,
   squirrelPackageSchema,
@@ -217,6 +219,43 @@ it("fails a Setup.exe truncated inside its bundle instead of reporting a partial
   expect(result.ok).toBe(false);
   if (result.ok) return;
   expect(result.error.message).toContain("the Setup.exe is truncated");
+});
+
+it.each([
+  ["resource", squirrelSetupImage],
+  ["overlay", appendedPackageImage],
+] as const)(
+  "distinguishes a cut %s payload from a missing ZIP directory",
+  async (_location, image) => {
+    await expectZipPackageShortfall("squirrel-package", (payload) => {
+      const bytes = image(Buffer.from(payload));
+      return parseSquirrelPackage(bufferByteSource(bytes), {
+        artifact: {
+          path: "/Setup.exe",
+          sha256: "0".repeat(64),
+          bytes: bytes.length,
+        },
+        input: inspectSquirrelPackageInputSchema.parse({ path: "/Setup.exe" }),
+        observeSibling: () =>
+          Promise.reject(new Error("A Setup payload has no sibling files")),
+      });
+    });
+  },
+);
+
+it("reports bytes after the bundle's ZIP directory as unaccounted", async () => {
+  const { bundle } = await squirrelBundle();
+  const report = reportOf(
+    await inspectFile(
+      "Setup.exe",
+      squirrelSetupImage(Buffer.concat([bundle, Buffer.alloc(64, 0xaa)])),
+    ),
+  );
+  expect(report.packages).toHaveLength(1);
+  expect(report.coverage.status).toBe("unknown");
+  expect(report.limitations.join(" ")).toContain(
+    `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(bundle.length)}`,
+  );
 });
 
 it("identifies an appended package as a Velopack Setup payload", async () => {

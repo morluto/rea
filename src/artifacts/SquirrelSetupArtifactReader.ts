@@ -103,16 +103,13 @@ export class SquirrelSetupArtifactReader implements ArtifactReader {
           "Selected file has no Squirrel DATA/131 bundle resource",
         );
       this.#payload = payload;
-      const zip = new ZipArtifactReader(
-        this.path,
-        "squirrel-setup",
-        undefined,
-        source,
-        this.expandedBytes,
-        this.memberCount,
-        undefined,
-        { offset: payload.offset, bytes: payload.bytes },
-      );
+      const zip = new ZipArtifactReader(this.path, "squirrel-setup", {
+        admitted: source,
+        region: { offset: payload.offset, bytes: payload.bytes },
+        expandedBytes: this.expandedBytes,
+        memberCount: this.memberCount,
+        memberNames: "recorded",
+      });
       this.#opened = zip;
       return zip;
     });

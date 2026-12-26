@@ -6,7 +6,7 @@ import {
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -33,7 +33,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { NativeFixtureRunner } from "../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createSessionMcpHarness, readInventory } from "./sessionMcpHarness.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 
@@ -324,15 +324,12 @@ const connectUnconfiguredSymbolFallback = async (
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const mcp = new Client(
+  const mcp = await connectFixtureClient(
+    server,
     { name: "native-dispatch-fallback", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
+    resources,
   );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(mcp, server, { close: () => session.close() });
-  await server.connect(serverTransport);
-  await mcp.connect(clientTransport);
+  resources.push({ close: () => session.close() });
   return mcp;
 };
 

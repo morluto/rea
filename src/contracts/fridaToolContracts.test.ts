@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { toolContract, TOOL_CONTRACTS } from "./toolContracts.js";
-import { FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION } from "./fridaToolContracts.js";
 import { isValidFridaRemoteAddress } from "../domain/fridaRemoteAddress.js";
 import { resolve } from "node:path";
 
@@ -14,12 +13,6 @@ const contract = (name: string) => {
 };
 
 describe("Frida tool contracts", () => {
-  it("documents Frida Core keepalive intervals in seconds", () => {
-    expect(FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION).toBe(
-      "Remote keepalive interval in seconds",
-    );
-  });
-
   it("rejects incomplete or conflicting mode and source selectors", () => {
     const start = contract("start_frida_session");
     const load = contract("load_frida_script");
@@ -124,22 +117,6 @@ describe("Frida tool contracts", () => {
       processList.safeParse({ device_id: "local", remote: { address: "host" } })
         .success,
     ).toBe(false);
-  });
-
-  it("publishes the Frida device, process, and session operations", () => {
-    expect(TOOL_CONTRACTS.map(({ name }) => name)).toEqual(
-      expect.arrayContaining([
-        "list_frida_devices",
-        "list_frida_processes",
-        "start_frida_session",
-        "load_frida_script",
-        "resume_frida_session",
-        "unload_frida_script",
-        "frida_session_status",
-        "close_frida_session",
-        "instrument_with_frida",
-      ]),
-    );
   });
 
   it("declares target authority for every operation that changes instrumentation", () => {

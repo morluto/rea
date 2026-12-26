@@ -1,6 +1,7 @@
 import { BinaryReader, bufferView } from "../binaryContainer.js";
 import { LC } from "./machoLoadCommandCodes.js";
 import { err, ok, type Result } from "../result.js";
+import type { TruncatedExtent } from "../targetFailure.js";
 import {
   machoLoadCommandAlignment,
   readMachoHeaderPrefixFacts,
@@ -33,18 +34,30 @@ export interface MachoHeaderDeclarations extends MachoLoadCommandTableHeader {
   readonly identity: { readonly cpuType: number; readonly cpuSubtype: number };
 }
 
-const truncatedHeader = (wide: boolean, headerSize: number, fileSize: number) =>
-  `truncated Mach-O header: a ${wide ? 64 : 32}-bit header needs ${headerSize} bytes; the file has ${fileSize}`;
+interface MachoHeaderTruncation {
+  readonly message: string;
+  readonly extent: TruncatedExtent;
+}
+
+const truncatedHeader = (
+  wide: boolean,
+  headerSize: number,
+  availableBytes: number,
+  fileSize: number,
+): MachoHeaderTruncation => ({
+  message: `truncated Mach-O header: a ${wide ? 64 : 32}-bit header needs ${headerSize} bytes; the file has ${fileSize}`,
+  extent: { availableBytes, requiredBytes: headerSize },
+});
 
 export const readMachoHeaderDeclarations = (
   bytes: Uint8Array,
   fileSize: number,
-): Result<MachoHeaderDeclarations | null, string> => {
+): Result<MachoHeaderDeclarations | null, MachoHeaderTruncation> => {
   const prefix = readMachoHeaderPrefixFacts(bytes);
   if (prefix.format === null) return ok(null);
   const { wide, headerSize, littleEndian } = prefix.format;
   if (bytes.byteLength < MACHO_COMMON_HEADER_BYTES || prefix.identity === null)
-    return err(truncatedHeader(wide, headerSize, fileSize));
+    return err(truncatedHeader(wide, headerSize, bytes.byteLength, fileSize));
   const reader = machoWordReader(bytes, littleEndian);
   const commandBytes = reader.u32(20);
   return ok({
@@ -62,12 +75,12 @@ export const readMachoHeaderDeclarations = (
 export const readMachoLoadCommandDeclarations = (
   bytes: Uint8Array,
   fileSize: number,
-): Result<MachoHeaderDeclarations | null, string> => {
+): Result<MachoHeaderDeclarations | null, MachoHeaderTruncation> => {
   const parsed = readMachoHeaderDeclarations(bytes, fileSize);
   if (!parsed.ok || parsed.value === null) return parsed;
   const { wide, headerSize } = parsed.value;
   if (bytes.byteLength < headerSize)
-    return err(truncatedHeader(wide, headerSize, fileSize));
+    return err(truncatedHeader(wide, headerSize, bytes.byteLength, fileSize));
   return parsed;
 };
 
@@ -100,7 +113,8 @@ export const readMachoLoadCommandTableHeader = (
   fileSize: number,
 ): Result<MachoHeaderDeclarations | null, string> => {
   const parsed = readMachoLoadCommandDeclarations(bytes, fileSize);
-  if (!parsed.ok || parsed.value === null) return parsed;
+  if (!parsed.ok) return err(parsed.error.message);
+  if (parsed.value === null) return parsed;
   const issue = machoCommandTableIssue(parsed.value, fileSize);
   return issue === null ? parsed : err(issue.message);
 };

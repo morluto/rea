@@ -40,21 +40,21 @@ import {
   locateSquirrelSetupPayload,
   SQUIRREL_SETUP_LIMITATIONS,
 } from "../domain/squirrel/squirrelSetupPayload.js";
-import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { parseNugetNupkg } from "../nuget/NugetNupkgParser.js";
 import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
   RandomAccessZipReader,
   Zip64TailReader,
+  checkZipPackageShortfall,
   isZipFileEntry,
   readBoundedZipMember,
   throwZipPackageFailure,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   zipEntryPath,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipReaderListingCoverage,
+  zipListingRecord,
   zipMemberSize,
   ZIP_READER_OPTIONS,
 } from "../resources/index.js";
@@ -558,12 +558,13 @@ const parsePackageFile = async (
 
 const listZip = async (
   reader: ZipReader<unknown>,
+  zipSource: RandomAccessZipReader,
   source: ByteSource,
   budget: EntryBudget,
   signal: AbortSignal | undefined,
 ): Promise<{
   entries: Entry[];
-  coverage: ReturnType<typeof zipListingCoverage>;
+  coverage: Awaited<ReturnType<typeof zipReaderListingCoverage>>;
 }> => {
   const entries: Entry[] = [];
   let retained = 0;
@@ -582,18 +583,21 @@ const listZip = async (
       entries.push(entry);
     }
   } catch (cause: unknown) {
+    await checkZipPackageShortfall(
+      cause,
+      zipSource,
+      SQUIRREL_PACKAGE_FORMAT,
+      SQUIRREL_PACKAGE_BUDGETS.max_entries.maximum,
+      signal,
+    );
     return wrapZipFailure(cause);
   }
   budget.charge(retained);
-  const directoryOffset = reader.directoryOffset;
-  const coverage = zipListingCoverage(
-    directoryOffset === undefined
-      ? undefined
-      : await accountZipMemberRegion(
-          entries.map(zipLocalRecord),
-          directoryOffset,
-          (at, length) => source.readRange(at, length),
-        ),
+  const coverage = await zipReaderListingCoverage(
+    reader,
+    entries.map(zipListingRecord),
+    source.size,
+    (at, length) => source.readRange(at, length),
   );
   return { entries, coverage };
 };
@@ -667,16 +671,21 @@ const parseSetup = async (
     windowSource(source, payload.offset, payload.bytes),
   );
   const payloadSha256 = await sha256Of(bundle, context.signal);
+  const zipSource = new RandomAccessZipReader(bundle, context.artifact.path);
   const reader = new ZipReader(
-    new Zip64TailReader(
-      new RandomAccessZipReader(bundle, context.artifact.path),
-    ),
+    new Zip64TailReader(zipSource),
     ZIP_READER_OPTIONS,
   );
   try {
     const budget = new EntryBudget(context.input.max_entries);
     const expansion = new ExpansionBudget(payload.bytes);
-    const listing = await listZip(reader, bundle, budget, context.signal);
+    const listing = await listZip(
+      reader,
+      zipSource,
+      bundle,
+      budget,
+      context.signal,
+    );
     limitations.push(...listing.coverage.limitations);
     const files = listing.entries.flatMap((entry) =>
       isZipFileEntry(entry) && zipLogicalPath(zipEntryPath(entry)) !== ""

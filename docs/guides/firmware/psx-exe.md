@@ -83,6 +83,9 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
   where the extra bytes begin; they are not part of `text.bin`.
 - The text size is not a multiple of 2048 bytes, the sector size the BIOS
   loader reads.
+- Reserved header bytes at offsets `0x38` through `0x4B` contain nonzero
+  values. The limitation gives their count and the first affected offset.
+  Any available `header.bin` and `text.bin` members remain readable.
 
 There is no fixed size ceiling. Only the header is parsed. Inventory still
 reads the stored members, including `text.bin`, to hash them.

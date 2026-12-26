@@ -25,7 +25,12 @@ const fixture = async () => {
       platform: process.platform,
     },
   };
-  return { client, configPath, systemPath: join(home, "system.json") };
+  return {
+    client,
+    configPath,
+    systemPath: join(home, "system.json"),
+    enablementPath: join(home, ".gemini", "mcp-server-enablement.json"),
+  };
 };
 
 it("keeps observed user absence until the caller reads a new configuration", async () => {
@@ -75,6 +80,65 @@ it("still reads independent system policy when the user file was absent", async 
   expect(await readClientPolicyBlock(client, absent.value)).toMatchObject({
     ok: false,
     error: { kind: "malformed", path: systemPath },
+  });
+});
+
+it.each([{ enabled: false }, { enabled: 0 }])(
+  "reports the user registration Gemini keeps disabled as %j",
+  async (state) => {
+    const { client, enablementPath } = await fixture();
+    await writeFile(enablementPath, JSON.stringify({ rea: state }));
+
+    const block = await readClientPolicyBlock(client, undefined);
+    expect(block).toMatchObject({
+      ok: true,
+      value: expect.stringContaining(enablementPath),
+    });
+    expect(block).toMatchObject({
+      value: expect.stringContaining("gemini mcp enable rea"),
+    });
+  },
+);
+
+it.each([
+  {},
+  { other: { enabled: false } },
+  { Rea: { enabled: false } },
+  { rea: { enabled: true } },
+  { rea: { enabled: null } },
+  { rea: {} },
+  { rea: null },
+])("accepts the server enablement state %j", async (state) => {
+  const { client, enablementPath } = await fixture();
+  await writeFile(enablementPath, JSON.stringify(state));
+
+  expect(await readClientPolicyBlock(client, undefined)).toEqual({
+    ok: true,
+    value: undefined,
+  });
+});
+
+it.each(["{ invalid", "[]", "null"])(
+  "rejects the server enablement file %j that stops Gemini loading MCP servers",
+  async (text) => {
+    const { client, enablementPath } = await fixture();
+    await writeFile(enablementPath, text);
+
+    expect(await readClientPolicyBlock(client, undefined)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed", path: enablementPath },
+    });
+  },
+);
+
+it("reports settings policy before the disabled server state", async () => {
+  const { client, systemPath, enablementPath } = await fixture();
+  await writeFile(systemPath, JSON.stringify({ mcp: { excluded: ["rea"] } }));
+  await writeFile(enablementPath, JSON.stringify({ rea: { enabled: false } }));
+
+  expect(await readClientPolicyBlock(client, undefined)).toMatchObject({
+    ok: true,
+    value: expect.stringContaining("mcp.excluded"),
   });
 });
 

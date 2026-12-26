@@ -130,6 +130,7 @@ const isWhitespace = (character: string | undefined): boolean =>
 export const createTextAddressLocator = (
   text: string,
   assembly: boolean,
+  architecture: string | null,
 ): ((tokenOffset: number) => TextAddressLocation) => {
   const empty = emptyAddressLocation();
   if (!assembly) return () => empty;
@@ -141,7 +142,11 @@ export const createTextAddressLocator = (
       lineStart = text.lastIndexOf("\n", tokenOffset - 1) + 1;
       const newline = text.indexOf("\n", tokenOffset);
       lineEnd = newline < 0 ? text.length : newline;
-      locations = parseAssemblyLine(text.slice(lineStart, lineEnd), lineStart);
+      locations = parseAssemblyLine(
+        text.slice(lineStart, lineEnd),
+        lineStart,
+        architecture,
+      );
     }
     return locations.get(tokenOffset) ?? empty;
   };
@@ -150,6 +155,7 @@ export const createTextAddressLocator = (
 const parseAssemblyLine = (
   line: string,
   lineStart: number,
+  architecture: string | null,
 ): Map<number, TextAddressLocation> => {
   const locations = new Map<number, TextAddressLocation>();
   const prefix = /^(\s*)(0x[0-9a-f]+):\s*/iu.exec(line);
@@ -158,7 +164,11 @@ const parseAssemblyLine = (
   const instructionAddress = parseAddress((prefix[2] ?? "").toLowerCase());
   const instructionStart = prefix[0].length;
   const instruction = line.slice(instructionStart);
-  const mnemonic = /^([a-z][a-z0-9_.]*)\b/iu.exec(instruction)?.[1];
+  const mnemonicPattern =
+    architecture === "mips"
+      ? /^(_?[a-z][a-z0-9_.]*)\b/iu
+      : /^([a-z][a-z0-9_.]*)\b/iu;
+  const mnemonic = mnemonicPattern.exec(instruction)?.[1];
   const lowerMnemonic = mnemonic?.toLowerCase() ?? "";
   const operandsStart =
     instructionStart + (mnemonic?.length ?? instruction.length);
