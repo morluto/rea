@@ -257,6 +257,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_binary_hardening", { path: nul }],
   ["inspect_python_pyc", { path: nul }],
   ["inspect_deb_package", { path: nul }],
+  ["inspect_npm_package", { path: nul }],
   ["inspect_nuget_nupkg", { path: nul }],
   ["inspect_python_wheel", { path: nul }],
   ["inspect_vsix_package", { path: nul }],

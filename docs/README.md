@@ -168,6 +168,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Python packaged applications](python-packaged-applications.md)
 - [Debian package inspection](deb-package.md)
 - [CPython pyc inspection](python-pyc.md)
+- [npm package inspection](guides/artifacts/npm-package.md)
 - [Python wheel inspection](guides/artifacts/python-wheel.md)
 - [Reconstruct source for one JVM class](guides/artifacts/jvm-selected-class.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)

@@ -126,6 +126,8 @@ import { NugetNupkgProvider } from "../../src/nuget/NugetNupkgProvider.js";
 import { NugetNupkgService } from "../../src/application/nuget/NugetNupkgService.js";
 import { nugetNupkgFixture } from "../../src/nuget/NugetNupkg.fixture.js";
 import { inspectNugetNupkgInputSchema } from "../../src/domain/nuget/nupkg.js";
+import { NpmPackageProvider } from "../../src/npm/NpmPackageProvider.js";
+import { inspectNpmPackageInputSchema } from "../../src/domain/npm/npmPackage.js";
 import { PythonWheelProvider } from "../../src/python/PythonWheelProvider.js";
 import { inspectPythonWheelInputSchema } from "../../src/domain/python/wheel.js";
 import { VsixPackageProvider } from "../../src/vsix/VsixPackageProvider.js";
@@ -1449,6 +1451,7 @@ const stableArtifactProviders = [
   ["Windows shortcut", () => new WindowsShortcutProvider()],
   ["native exports", () => new NativeExportsProvider()],
   ["Python pyc", () => new PythonPycProvider()],
+  ["npm package", () => new NpmPackageProvider()],
   ["NuGet nupkg", () => new NugetNupkgProvider()],
   ["Python wheel", () => new PythonWheelProvider()],
   ["Maven/Gradle metadata", () => new MavenGradleMetadataProvider()],
@@ -1468,6 +1471,11 @@ const inspectFileFailure = (
   if (provider instanceof MavenGradleMetadataProvider)
     return provider.inspect(
       inspectMavenGradleMetadataInputSchema.parse({ path }),
+      options,
+    );
+  if (provider instanceof NpmPackageProvider)
+    return provider.inspect(
+      inspectNpmPackageInputSchema.parse({ path }),
       options,
     );
   if (provider instanceof NugetNupkgProvider)

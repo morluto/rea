@@ -27,7 +27,6 @@ import {
   artifactReaderLimitFailure,
   artifactParseFailure,
   assertArtifactReadActive,
-  redundantSegmentsLimitation,
   withoutRedundantSegments,
 } from "../../resources/index.js";
 import {
@@ -75,9 +74,26 @@ export interface TarWalk {
   readonly firstNonzeroPadding: number | undefined;
   readonly trailingNonZeroBytes: number;
   readonly unreportedDumpLists: number;
+  readonly prefixedMembers: number;
   readonly streamBytes: number;
   readonly limitations: readonly string[];
 }
+
+export const tarWalkCoverageStatus = (
+  walk: Pick<
+    TarWalk,
+    | "endState"
+    | "firstNonzeroPadding"
+    | "trailingNonZeroBytes"
+    | "unreportedDumpLists"
+  >,
+): "complete" | "unknown" =>
+  walk.endState === "end-marker" &&
+  walk.firstNonzeroPadding === undefined &&
+  walk.trailingNonZeroBytes === 0 &&
+  walk.unreportedDumpLists === 0
+    ? "complete"
+    : "unknown";
 
 const decodeName = (
   bytes: Uint8Array,
@@ -682,8 +698,6 @@ export const walkTar = async (
     limitations.push(
       `${String(unreportedDumpLists)} GNU incremental folder list(s) are not reported; any renames or files left out as unchanged that they record are not named.`,
     );
-  if (prefixedMembers > 0)
-    limitations.push(redundantSegmentsLimitation("tar", prefixedMembers));
   return {
     members,
     omissions,
@@ -694,6 +708,7 @@ export const walkTar = async (
     firstNonzeroPadding,
     trailingNonZeroBytes,
     unreportedDumpLists,
+    prefixedMembers,
     streamBytes: stream.position,
     limitations,
   };

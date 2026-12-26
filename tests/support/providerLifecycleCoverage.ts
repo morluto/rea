@@ -1878,6 +1878,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "rea-npm-package": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/npmPackageMcp.test.ts",
+        "advertises inspect_npm_package and summarizes a package over the agent result budget",
+      ),
+    ),
+    SHARED_INSPECTION_CANCEL,
+  ),
   "rea-nuget-nupkg": inProcess(
     covered(
       test(

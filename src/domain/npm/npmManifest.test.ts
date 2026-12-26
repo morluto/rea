@@ -1,0 +1,143 @@
+import { expect, it } from "vitest";
+
+import {
+  decodeNpmManifest,
+  MAX_NPM_MANIFEST_JSON_VALUES,
+  npmDependencySource,
+  npmInstallScripts,
+  readNpmManifestFacts,
+} from "./npmManifest.js";
+
+it.each([
+  ["registry", ["", "*", "1.2.3", "^1.0.0", ">=1 <2 || 3", "latest", " 1.0 "]],
+  ["alias", ["npm:other@1", "NPM:@s/other@^2"]],
+  [
+    "git",
+    [
+      "user/repo",
+      "user/repo#semver:^1",
+      "github:user/repo",
+      "gist:abc123",
+      "git://example.com/u/r.git",
+      "git+ssh://git@example.com:u/r.git",
+      "git@github.com:u/r.git",
+    ],
+  ],
+  ["url", ["https://example.com/x.tgz", "HTTP://example.com/x"]],
+  [
+    "path",
+    ["file:../x", "../x", "~/x", "/x", "C:\\x", "x.tgz", "a/b/c", "@s/x"],
+  ],
+  ["other", ["workspace:*", "link:../x", "catalog:", "ftp://example.com/x"]],
+] as const)("classifies %s specs by their spelling", (source, specs) => {
+  expect(specs.map(npmDependencySource)).toEqual(specs.map(() => source));
+});
+
+const scripts = (record: Record<string, unknown>, hasBindingGyp = false) =>
+  npmInstallScripts(record, ".", hasBindingGyp).map(
+    ({ phase, command, source }) => [phase, command, source],
+  );
+
+it("lists only the commands npm runs when it installs a package", () => {
+  expect(
+    scripts({
+      scripts: {
+        postinstall: "node post.js",
+        prepare: "node prepare.js",
+        install: "",
+        PreInstall: "node case.js",
+        preinstall: ["node", "array.js"],
+      },
+    }),
+  ).toEqual([["postinstall", "node post.js", "package.json"]]);
+});
+
+it("adds the node-gyp build only while npm would start it", () => {
+  const build = ["install", "node-gyp rebuild", "binding.gyp"];
+  expect(scripts({}, true)).toEqual([build]);
+  expect(
+    scripts({ scripts: { install: "", postinstall: "node post.js" } }, true),
+  ).toEqual([build, ["postinstall", "node post.js", "package.json"]]);
+  expect(scripts({ gypfile: false }, true)).toEqual([]);
+  expect(scripts({ scripts: { preinstall: "node pre.js" } }, true)).toEqual([
+    ["preinstall", "node pre.js", "package.json"],
+  ]);
+});
+
+it("reads every bundleDependencies form npm accepts", () => {
+  const dependencies = { a: "1", b: "2" };
+  const bundled = (record: Record<string, unknown>) =>
+    readNpmManifestFacts({ dependencies, ...record }).bundleDependencies;
+  expect(bundled({ bundleDependencies: ["a", 1] })).toEqual(["a"]);
+  expect(bundled({ bundleDependencies: { b: "2" } })).toEqual(["b"]);
+  expect(bundled({ bundleDependencies: true })).toEqual(["a", "b"]);
+  expect(bundled({ bundledDependencies: ["b"] })).toEqual(["b"]);
+  expect(
+    bundled({ bundleDependencies: false, bundledDependencies: ["b"] }),
+  ).toEqual([]);
+});
+
+it("removes credentials from addresses and keeps malformed siblings apart", () => {
+  const facts = readNpmManifestFacts({
+    name: "demo",
+    version: 1,
+    dependencies: {
+      leaked: "git+https://user:token@example.com/r.git#v1",
+      plain: "https://example.com/x.tgz",
+      broken: { version: "1" },
+    },
+    optionalDependencies: ["left-pad"],
+    peerDependencies: null,
+    devDependencies: { mocha: "1", chai: "2" },
+  });
+  expect(facts).toMatchObject({
+    name: "demo",
+    version: null,
+    devDependencies: 2,
+    unreadFields: ["version", "optionalDependencies"],
+    unreadSpecs: 1,
+  });
+  expect(facts.dependencies).toEqual([
+    {
+      group: "dependencies",
+      name: "leaked",
+      spec: "git+https://example.com/r.git#v1",
+      credentials_redacted: true,
+      source: "git",
+    },
+    {
+      group: "dependencies",
+      name: "plain",
+      spec: "https://example.com/x.tgz",
+      source: "url",
+    },
+  ]);
+});
+
+it("decodes package.json as npm does and refuses what it cannot hold", () => {
+  const decode = (text: string, encoding: BufferEncoding = "utf8") =>
+    decodeNpmManifest(Buffer.from(text, encoding));
+  expect(decode('\ufeff{"name":"first","name":"last"}')).toEqual({
+    state: "decoded",
+    record: { name: "last" },
+    replacedBytes: false,
+  });
+  expect(decode('{"name":"caf\u00e9"}', "latin1")).toEqual({
+    state: "decoded",
+    record: { name: "caf\ufffd" },
+    replacedBytes: true,
+  });
+  for (const text of ["", "[]", "null", "{,}"])
+    expect(decode(text)).toEqual({
+      state: "unreadable",
+      reason: "not-a-json-object",
+    });
+  const values = (count: number) => `{"a":[${"0,".repeat(count - 1)}0]}`;
+  expect(decode(values(MAX_NPM_MANIFEST_JSON_VALUES - 3)).state).toBe(
+    "decoded",
+  );
+  expect(decode(values(MAX_NPM_MANIFEST_JSON_VALUES))).toEqual({
+    state: "unreadable",
+    reason: "too-many-values",
+  });
+});

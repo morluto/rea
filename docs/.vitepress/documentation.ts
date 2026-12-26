@@ -499,6 +499,11 @@ export const documentationSections = [
       guideAtRoute("Debian package inspection", "/deb-package"),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
       guideAtRoute(
+        "npm package inspection",
+        "/npm-package",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Python wheel inspection",
         "/python-wheel",
         "guides/artifacts/",

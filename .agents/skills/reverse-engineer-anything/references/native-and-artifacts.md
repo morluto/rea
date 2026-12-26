@@ -515,6 +515,23 @@ exports retain every arity and original atom index. CLI summary delivery require
 `--evidence_output`. Null table counts remain distinct from decoded empty tables. See
 [Erlang BEAM files](https://github.com/morluto/rea/blob/main/docs/erlang-beam.md).
 
+## npm packages
+
+Use `inspect_npm_package` for an explicit local npm tarball (`.tgz`) when the
+question concerns what the package runs during installation, which dependencies
+come from outside the npm registry, its identity, or its files. No
+`open_binary`, installation, script execution, or registry access is required.
+The CLI equivalent is `inspect-npm-package PATH`. Report every `install_scripts`
+row with its `location` and `source`: `binding.gyp` means npm starts a native
+build that no script declares, and a `node_modules/` location means the command
+belongs to a package bundled inside the tarball. An empty list covers this
+tarball only; dependencies that npm downloads can have install scripts of their
+own. When `manifest` is null or `coverage.status` is not `complete`, missing
+scripts are unknown, not absent. Registry metadata is not read and can differ
+from the tarball. To learn what a listed command does, get its file with
+`extract_artifact` and read it without running it. See
+[npm package inspection](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/npm-package.md).
+
 ## Python wheels
 
 Use `inspect_python_wheel` for an explicit local `.whl` when the question

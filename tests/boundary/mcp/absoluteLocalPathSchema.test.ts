@@ -255,6 +255,7 @@ const relativeInspectionPaths = [
   ["inspect_jvm_debug_metadata", "Example.class"],
   ["inspect_maven_gradle_metadata", "pom.xml"],
   ["inspect_native_initializers", "program"],
+  ["inspect_npm_package", "pkg.tgz"],
   ["inspect_nuget_nupkg", "pkg.nupkg"],
   ["inspect_provisioning_profile", "app.mobileprovision"],
   ["inspect_privacy_manifests", "App.ipa"],

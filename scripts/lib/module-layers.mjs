@@ -67,6 +67,7 @@ export const UNIT_LAYERS = Object.freeze(
       "kuna",
       "model",
       "native",
+      "npm",
       "nuget",
       "vsix",
       "objdump",
@@ -386,6 +387,7 @@ export const ENTRY_FILES = Object.freeze(
       nuget: ["NugetNupkgProvider.ts", "NugetNupkgProviderIdentity.ts"],
       vsix: ["VsixPackageProvider.ts", "VsixPackageProviderIdentity.ts"],
       objdump: ["ObjdumpCommand.ts", "ObjdumpProviderIdentity.ts"],
+      npm: ["NpmPackageProvider.ts", "NpmPackageProviderIdentity.ts"],
       oci: ["OciImageLayoutProvider.ts", "OciImageLayoutProviderIdentity.ts"],
       pcap: [
         "PcapConfiguration.ts",
@@ -443,6 +445,13 @@ export const PROVIDER_DEPENDENCIES = Object.freeze([
     files: Object.freeze(["UefiArtifactReader.ts", "UefiFormatProbe.ts"]),
     reason:
       "artifact inventory uses the UEFI provider's format admission and FV/FFS reader",
+  }),
+  Object.freeze({
+    from: "npm",
+    to: "artifacts",
+    files: Object.freeze(["tar/TarByteStream.ts", "tar/TarWalk.ts"]),
+    reason:
+      "npm package inspection reads its tarball with the artifact provider's bounded tar reader",
   }),
   Object.freeze({
     from: "inspector",

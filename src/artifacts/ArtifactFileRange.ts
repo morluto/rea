@@ -1,6 +1,9 @@
 import type { FileHandle } from "node:fs/promises";
 import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
-import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
+import {
+  readFileHandleRange,
+  type PositionedReader,
+} from "../filesystem/readFileHandleRange.js";
 import {
   assertArtifactReadLength,
   assertArtifactReadActive,
@@ -37,7 +40,7 @@ type ArtifactReadActivity = AbortSignal | (() => void);
 
 export const readArtifactFileBytes = async (
   format: string,
-  handle: Pick<FileHandle, "read">,
+  handle: PositionedReader,
   position: number,
   length: number,
   end: number,

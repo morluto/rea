@@ -20,6 +20,7 @@ import {
   assertArtifactReadActive,
   assertProducedEntry,
   copyArtifactEntry,
+  redundantSegmentsLimitation,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
@@ -35,7 +36,7 @@ import {
   TarStreamEnded,
   type TarByteStream,
 } from "./TarByteStream.js";
-import { walkTar, type TarMember } from "./TarWalk.js";
+import { tarWalkCoverageStatus, walkTar, type TarMember } from "./TarWalk.js";
 
 const CHUNK_BYTES = 64 * 1024;
 
@@ -256,17 +257,17 @@ export class TarArtifactReader implements ArtifactReader {
     });
     await this.#source.read(signal);
     this.#assertOpen(signal);
-    const complete =
-      walk.endState === "end-marker" &&
-      walk.firstNonzeroPadding === undefined &&
-      walk.trailingNonZeroBytes === 0 &&
-      walk.unreportedDumpLists === 0;
     this.#prepared = {
       entries,
       omissions: walk.omissions,
       coverage: {
-        status: complete ? "complete" : "unknown",
-        limitations: [...walk.limitations],
+        status: tarWalkCoverageStatus(walk),
+        limitations: [
+          ...walk.limitations,
+          ...(walk.prefixedMembers > 0
+            ? [redundantSegmentsLimitation("tar", walk.prefixedMembers)]
+            : []),
+        ],
       },
       metadata: {
         kind: "tar",

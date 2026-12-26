@@ -1,8 +1,8 @@
-import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 import { crc32, createInflateRaw, type InflateRaw } from "node:zlib";
 
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
+import type { PositionedReader } from "../../filesystem/readFileHandleRange.js";
 import { waitForAbortable } from "../../process/AbortablePromise.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
 import {
@@ -61,7 +61,7 @@ export class PlainTarStream implements TarByteStream {
   #headers: Buffer | undefined;
 
   constructor(
-    private readonly handle: Pick<FileHandle, "read">,
+    private readonly handle: PositionedReader,
     private readonly size: number,
   ) {}
 
@@ -173,7 +173,7 @@ export class GzipTarStream implements TarByteStream {
   #position = 0;
   #pending: Buffer = Buffer.alloc(0);
   #pendingOffset = 0;
-  readonly #handle: Pick<FileHandle, "read">;
+  readonly #handle: PositionedReader;
   readonly #size: number;
   #inflater: InflateRaw | undefined;
   #window: Buffer = Buffer.alloc(0);
@@ -186,7 +186,7 @@ export class GzipTarStream implements TarByteStream {
   readonly #closeSignal = new AbortController();
 
   constructor(
-    handle: Pick<FileHandle, "read">,
+    handle: PositionedReader,
     size: number,
     private readonly charge: (bytes: number) => void,
   ) {
