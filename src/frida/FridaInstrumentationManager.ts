@@ -12,7 +12,7 @@ import type {
 } from "frida";
 
 import type {
-  FridaDeviceObservation,
+  FridaDeviceInventory,
   FridaDeviceSelector,
   FridaInstrumentationPort,
   FridaProcessObservation,
@@ -58,6 +58,8 @@ import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { FifoQueue } from "../kernel/FifoQueue.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import { installedFridaBindingVersion } from "./fridaBindingVersion.js";
+import { queryFridaSystemParameters } from "./fridaSystemParameters.js";
 import {
   boundedRedactedString,
   buildCapturedObservation,
@@ -152,6 +154,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
   readonly #remoteQueues = new Map<string, Promise<void>>();
   readonly #deviceManagerLoader: () => Promise<DeviceManager>;
   #deviceManager: DeviceManager | undefined;
+  #bindingVersion: string | null = null;
   #deviceManagerLoading: Promise<DeviceManager> | undefined;
   #availabilityFailure: OptionalProviderLoadFailure | undefined;
   readonly #operations = new Set<Promise<unknown>>();
@@ -162,37 +165,49 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
     this.#deviceManager = options.deviceManager;
     this.#deviceManagerLoader =
       options.deviceManagerLoader ??
-      (async () => (await import("frida")).getDeviceManager());
+      (async () => {
+        const { getDeviceManager } = await import("frida");
+        this.#bindingVersion = await installedFridaBindingVersion();
+        return getDeviceManager();
+      });
   }
 
   availabilityFailure(): OptionalProviderLoadFailure | undefined {
     return this.#availabilityFailure;
   }
 
-  listDevices(remote?: FridaRemoteConnection) {
+  listDevices(selector: FridaDeviceSelector = {}) {
     return this.#withOperation("list_frida_devices", () =>
-      this.#listDevices(remote),
+      this.#listDevices(selector),
     );
   }
 
-  async #listDevices(remote?: FridaRemoteConnection): Promise<
-    Result<
-      {
-        readonly devices: readonly FridaDeviceObservation[];
-        readonly cleanupError: string | null;
-      },
-      AnalysisError
-    >
-  > {
+  async #listDevices(
+    selector: FridaDeviceSelector,
+  ): Promise<Result<FridaDeviceInventory, AnalysisError>> {
+    const { remote } = selector;
     let manager: DeviceManager | undefined;
     let remoteHeld = false;
     try {
       manager = await this.#getDeviceManager();
-      if (remote !== undefined) {
-        await this.#retainRemote(manager, remote);
-        remoteHeld = true;
-      }
-      const devices = await manager.enumerateDevices();
+      const selected =
+        remote === undefined && selector.deviceId === undefined
+          ? undefined
+          : await this.#selectDevice(manager, selector);
+      remoteHeld = remote !== undefined;
+      const devices = await Promise.all(
+        (await manager.enumerateDevices()).map(async (device) => ({
+          deviceId: device.id,
+          name: device.name,
+          type: device.type,
+          systemParameters:
+            device.type === "local" || device.id === selected?.id
+              ? await queryFridaSystemParameters(device, (cause) =>
+                  sanitizeError(cause, remote),
+                )
+              : ({ status: "not_queried" } as const),
+        })),
+      );
       let cleanupError: string | null = null;
       if (manager !== undefined && remoteHeld && remote !== undefined) {
         try {
@@ -203,11 +218,8 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
         }
       }
       return ok({
-        devices: devices.map((device) => ({
-          deviceId: device.id,
-          name: device.name,
-          type: device.type,
-        })),
+        bindingVersion: this.#bindingVersion,
+        devices,
         cleanupError,
       });
     } catch (cause: unknown) {
@@ -224,7 +236,9 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
         cause,
         remote,
         cleanupError,
-        remote === undefined ? undefined : { remote },
+        remote === undefined && selector.deviceId === undefined
+          ? undefined
+          : selector,
       );
       const reference =
         remote === undefined

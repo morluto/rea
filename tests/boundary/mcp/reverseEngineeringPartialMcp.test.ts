@@ -47,6 +47,7 @@ mcpTest(
   "keeps a non-Evidence partial with a caller-selected evidence_id inline over MCP",
   async ({ mcp }) => {
     const partial = {
+      binding_version: null,
       devices: [],
       cleanup_error: null,
       evidence_id: "caller-selected",

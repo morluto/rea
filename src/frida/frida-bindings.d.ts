@@ -62,6 +62,7 @@ declare module "frida" {
     readonly id: string;
     readonly name: string;
     readonly type: string;
+    querySystemParameters(): Promise<unknown>;
     enumerateProcesses(): Promise<Process[]>;
     getProcessByPid(pid: number): Promise<Process>;
     spawn(program: string, options?: SpawnOptions): Promise<number>;

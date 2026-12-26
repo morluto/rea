@@ -100,8 +100,10 @@ export const FRIDA_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "List Frida devices currently available to this host, optionally connecting to the caller-selected remote Frida endpoint. Remote authentication options are used for this call only and are never returned or recorded.",
-    inputSchema: z.strictObject({ remote: remoteConnection.optional() }),
+      "List Frida devices currently available to this host and the installed Frida binding version (null when unknown). system_parameters reports OS, platform, architecture and access level for this computer and for the one device_id or remote endpoint you select; other devices are not_queried because asking connects to them, which can pause a debug-stub target. Remote authentication options are used for this call only and are never returned or recorded.",
+    inputSchema: exclusiveDeviceSelector(deviceSelector).describe(
+      "Give at most one of device_id and remote. Either one connects to that device to read its system parameters.",
+    ),
     outputSchema: fridaDeviceListSchema,
     examples: [{ title: "List Frida devices", input: {} }],
   },

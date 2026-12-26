@@ -72,8 +72,14 @@ const createFridaTestProvider = (
     return {
       ok: true,
       value: {
+        bindingVersion: "17.31.1",
         devices: [
-          { deviceId: "remote-device", name: "target", type: "remote" },
+          {
+            deviceId: "remote-device",
+            name: "target",
+            type: "remote",
+            systemParameters: { status: "not_queried" },
+          },
         ],
         cleanupError: null,
       },
@@ -516,7 +522,15 @@ it("advertises Frida MCP schemas and keeps remote credentials out of results", a
       response.structuredContent,
     ),
   ).toEqual({
-    devices: [{ device_id: "remote-device", name: "target", type: "remote" }],
+    binding_version: "17.31.1",
+    devices: [
+      {
+        device_id: "remote-device",
+        name: "target",
+        type: "remote",
+        system_parameters: { status: "not_queried" },
+      },
+    ],
     cleanup_error: null,
   });
   expect(toolContract("start_frida_session").effects.mutatesTarget).toBe(true);

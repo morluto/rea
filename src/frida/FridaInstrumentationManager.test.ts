@@ -149,16 +149,35 @@ class FakeSession implements Session {
   }
 }
 
+const FIXTURE_PARAMETERS = {
+  os: { id: "linux", name: "Linux", version: "6.1", build: "fixture" },
+  platform: "linux",
+  arch: "x64",
+  access: "full",
+  name: "private-host-name",
+  udid: "private-udid",
+};
+
 class FakeDevice implements Device {
-  readonly id = "local";
   readonly name = "Local System";
-  readonly type = "local";
   readonly process = { pid: 512, name: "fixture" } satisfies Process;
   readonly session = new FakeSession();
   resumed: number[] = [];
   attachedTargets: Array<number | string> = [];
   resumeFailureCount = 0;
   readonly spawned: string[] = [];
+  systemParameterQueries = 0;
+  systemParameters: () => Promise<unknown> = async () => FIXTURE_PARAMETERS;
+
+  constructor(
+    readonly id = "local",
+    readonly type = "local",
+  ) {}
+
+  async querySystemParameters(): Promise<unknown> {
+    this.systemParameterQueries += 1;
+    return this.systemParameters();
+  }
 
   async enumerateProcesses(): Promise<Process[]> {
     return [this.process];
@@ -1296,7 +1315,7 @@ it("retains the selected device or credential-free remote address on discovery a
   const remote = { address: "127.0.0.1:27042", token: "secret-token" };
   for (const result of [
     await manager.listProcesses({ remote }),
-    await manager.listDevices(remote),
+    await manager.listDevices({ remote }),
     await manager.startSession({ mode: "attach", remote, pid: 512 }),
   ]) {
     expect(result.ok).toBe(false);
@@ -1350,6 +1369,94 @@ it("does not describe a connected device's enumeration failure as a connection f
   expect(projected.remediation.action).not.toContain("selected Frida server");
 });
 
+it("queries system parameters only for the local and selected devices", async () => {
+  const bindings = new FakeDeviceManager();
+  const usb = new FakeDevice("usb-phone", "usb");
+  const stub = new FakeDevice("barebone", "remote");
+  bindings.enumerateDevices = async () => [bindings.device, usb, stub];
+  bindings.getDeviceById = async () => usb;
+  usb.systemParameters = async () => ({
+    ...FIXTURE_PARAMETERS,
+    os: { id: "android", name: "Android" },
+    arch: "arm64",
+  });
+  const manager = new FridaInstrumentationManager({ deviceManager: bindings });
+
+  const unselected = await manager.listDevices();
+  if (!unselected.ok) throw unselected.error;
+  expect(unselected.value.bindingVersion).toBeNull();
+  expect(
+    unselected.value.devices.map((device) => device.systemParameters),
+  ).toEqual([
+    {
+      status: "observed",
+      os: { id: "linux", name: "Linux", version: "6.1" },
+      platform: "linux",
+      arch: "x64",
+      access: "full",
+    },
+    { status: "not_queried" },
+    { status: "not_queried" },
+  ]);
+
+  const selected = await manager.listDevices({ deviceId: "usb-phone" });
+  if (!selected.ok) throw selected.error;
+  expect(selected.value.devices[1]?.systemParameters).toMatchObject({
+    status: "observed",
+    os: { id: "android", name: "Android", version: null },
+    arch: "arm64",
+  });
+  expect(usb.systemParameterQueries).toBe(1);
+  expect(stub.systemParameterQueries).toBe(0);
+  expect(JSON.stringify(selected.value)).not.toContain("private-");
+});
+
+it("lists every device when a selected endpoint cannot report system parameters", async () => {
+  const bindings = new FakeDeviceManager();
+  const endpoint = new FakeDevice("socket@host", "remote");
+  const remote = { address: "host", token: "synthetic-secret-token" };
+  const removedWhenQueried: number[] = [];
+  bindings.enumerateDevices = async () => [bindings.device, endpoint];
+  bindings.addRemoteDevice = async () => endpoint;
+  endpoint.systemParameters = async () => {
+    removedWhenQueried.push(bindings.removedRemote.length);
+    throw new Error("refused for synthetic-secret-token");
+  };
+  bindings.device.systemParameters = async () => ({ os: "linux" });
+  const manager = new FridaInstrumentationManager({ deviceManager: bindings });
+
+  const listed = await manager.listDevices({ remote });
+  if (!listed.ok) throw listed.error;
+  expect(listed.value.devices.map((device) => device.systemParameters)).toEqual(
+    [
+      {
+        status: "unavailable",
+        reason: expect.stringContaining("unexpected system parameters"),
+      },
+      { status: "unavailable", reason: "refused for [redacted]" },
+    ],
+  );
+  expect(listed.value.cleanupError).toBeNull();
+  expect(removedWhenQueried).toEqual([0]);
+  expect(bindings.removedRemote).toEqual(["host"]);
+});
+
+it("reports a missing selected device instead of an incomplete listing", async () => {
+  const bindings = new FakeDeviceManager();
+  bindings.getDeviceById = async () => {
+    throw new Error("Device not found");
+  };
+  const manager = new FridaInstrumentationManager({ deviceManager: bindings });
+  const result = await manager.listDevices({ deviceId: "missing-device" });
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "provider_timeout",
+    details: { diagnostics: { device_id: "missing-device" } },
+  });
+  expect(bindings.device.systemParameterQueries).toBe(0);
+});
+
 it("clears current binding failure after recovery", async () => {
   const bindings = new FakeDeviceManager();
   let attempts = 0;
@@ -1388,8 +1495,7 @@ it("keeps remote option conflicts as actionable invalid input", async () => {
 
   const conflicting = [
     await manager.listDevices({
-      address: "127.0.0.1:27042",
-      token: "other-token",
+      remote: { address: "127.0.0.1:27042", token: "other-token" },
     }),
     await manager.listProcesses({
       remote: { address: "127.0.0.1:27042", token: "other-token" },
