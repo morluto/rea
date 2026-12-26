@@ -101,9 +101,6 @@ const calleesReply = bridgeFunctionResultSchema.pick({
   callees: true,
 });
 
-const isHexAddress = (value: unknown): value is string =>
-  typeof value === "string" && /^0x[0-9a-fA-F]+$/u.test(value);
-
 const canonicalAddress = (value: string): string =>
   `0x${BigInt(value).toString(16)}`;
 
@@ -179,12 +176,28 @@ export const parseBinaryNinjaHeadlessInput = (
       "missing_argument",
       "Headless Binary Ninja analysis requires an explicit 0x-prefixed address.",
     );
-  if (value.address !== undefined && !isHexAddress(value.address))
-    return issue(
-      "address",
-      "invalid_format",
-      "Binary Ninja addresses are 0x-prefixed hexadecimal.",
-    );
+  for (const key of ["address", "procedure"]) {
+    const selector = value[key];
+    if (selector === undefined) continue;
+    if (
+      typeof selector !== "string" ||
+      !/^0[xX][0-9a-fA-F]+$/u.test(selector) ||
+      (key === "address" && !selector.startsWith("0x"))
+    ) {
+      if (key === "procedure") continue;
+      return issue(
+        key,
+        "invalid_format",
+        "Binary Ninja addresses are 0x-prefixed hexadecimal.",
+      );
+    }
+    if (selector.slice(2).replace(/^0+/u, "").length > 16)
+      return issue(
+        key,
+        "invalid_value",
+        "Use a Binary Ninja address between 0x0 and 0xffffffffffffffff.",
+      );
+  }
   if (typeof value.procedure === "string" && value.procedure.length === 0)
     return issue(
       "procedure",

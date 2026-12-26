@@ -590,6 +590,45 @@ describe("Binary Ninja headless address observations", () => {
 });
 
 describe("Binary Ninja headless caller mistakes", () => {
+  it("rejects addresses that would wrap in the native API before startup", async () => {
+    const target = await createTarget();
+    let launches = 0;
+    const client = createClient(target, "normal", {
+      observe: () => {
+        launches += 1;
+      },
+    });
+    try {
+      for (const [operation, key, selector] of [
+        ["xrefs", "address", "0x10000000000001000"],
+        ["list_strings", "address", "0x10000000000000000"],
+        ["resolve_containing_procedure", "address", "0x00010000000000000000"],
+        ["procedure_address", "procedure", "0x10000000140001000"],
+        ["procedure_callers", "procedure", "0X10000000140001000"],
+        ["analyze_function", "procedure", "0x10000000000000000"],
+      ] as const) {
+        const error = expectFailure(
+          await client.execute(operation, { [key]: selector }),
+          AnalysisInputError,
+        );
+        expect(error.issues).toMatchObject([
+          { path: [key], reason: "invalid_value" },
+        ]);
+      }
+      expect(launches).toBe(0);
+      const maximum = unwrap(
+        await client.execute("xrefs", { address: "0x0000FFFFFFFFFFFFFFFF" }),
+      );
+      expect(maximum.locations).toContainEqual({
+        kind: "address",
+        address: "0xffffffffffffffff",
+      });
+      expect(launches).toBe(1);
+    } finally {
+      expect(await client.close()).toMatchObject({ ok: true });
+    }
+  });
+
   it("rejects unsupported operations and malformed input before startup", async () => {
     const target = await createTarget();
     const client = createClient(target);
