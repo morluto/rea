@@ -585,6 +585,30 @@ describe("Mach-O unwind refusals", () => {
     });
   });
 
+  it("states which header values the report leaves out", async () => {
+    const wide = await parseFixture(
+      {
+        common: Array.from({ length: 300 }, () => frame),
+        personalities: [0x3f00, 0x3f08, 0x3f10, 0x3f18, 0x3f20],
+        pages: simplePages,
+        end: 0x1200,
+      },
+      { kind: "pages" },
+    );
+    expect(wide.unwind_info.common_encodings).toMatchObject({ count: 300 });
+    expect(wide.unwind_info.common_encodings?.values).toHaveLength(256);
+    expect(wide.unwind_info.personalities).toMatchObject({ count: 5 });
+    expect(wide.unwind_info.personalities?.pointer_offsets).toHaveLength(3);
+    expect(wide.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("lists the first 256 of 300"),
+        expect.stringContaining("lists the first 3 of 5"),
+      ]),
+    );
+    const narrow = await parse(arm64UnwindImage(), { kind: "pages" });
+    expect(narrow.limitations.join(" ")).not.toMatch(/lists the first/u);
+  });
+
   it("measures the whole table before refusing max_entries", async () => {
     const required = 6 + 3 + 1;
     const failure = await refusal(arm64UnwindImage(), {

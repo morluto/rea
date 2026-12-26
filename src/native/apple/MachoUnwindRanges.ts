@@ -149,6 +149,26 @@ const describeHeader = (
   },
 });
 
+const headerLimitations = (
+  header: ReturnType<typeof describeHeader> | typeof NO_HEADER,
+): string[] => {
+  const limitations: string[] = [];
+  const encodings = header.common_encodings;
+  if (encodings?.values != null && encodings.values.length < encodings.count)
+    limitations.push(
+      `unwind_info.common_encodings.values lists the first ${String(encodings.values.length)} of ${String(encodings.count)} entries, because a compressed page names at most ${String(ADDRESSABLE_COMMON_ENCODINGS)} encodings.`,
+    );
+  const personalities = header.personalities;
+  if (
+    personalities !== null &&
+    personalities.pointer_offsets.length < personalities.count
+  )
+    limitations.push(
+      `unwind_info.personalities.pointer_offsets lists the first ${String(personalities.pointer_offsets.length)} of ${String(personalities.count)} entries, because an encoding's personality index names at most ${String(MAX_COMPACT_UNWIND_PERSONALITIES)}.`,
+    );
+  return limitations;
+};
+
 const NO_HEADER = {
   version: null,
   common_encodings: null,
@@ -362,6 +382,7 @@ export const parseMachoUnwindRangesFromHandle = async (
       ...(coverage.duplicate_sections > 0 ? [TEXT.duplicateSections] : []),
       ...(coverage.missing_text_anchor > 0 ? [TEXT.missingText] : []),
       ...(coverage.text_not_at_header > 0 ? [TEXT.textNotAtHeader] : []),
+      ...headerLimitations(header),
       ...selected.limitations,
     ],
   };
