@@ -1238,6 +1238,30 @@ it("keeps a dictionary whose keys match no value element", () => {
   });
 });
 
+it("reports a dictionary key that points back into its header as detached", () => {
+  const dictionary = knownType("System.Windows.ResourceDictionary");
+  const extension = knownType("System.Windows.Markup.StaticExtension");
+  const brush = knownType("System.Windows.Media.SolidColorBrush");
+  const keyEnd = baml.keyElementEnd();
+  const headerSize = baml.keyElementStart(extension, 0).length + keyEnd.length;
+  const report = decode(
+    bamlDocument(
+      baml.elementStart(dictionary),
+      baml.deferable(
+        baml.keyElementStart(extension, -headerSize),
+        keyEnd,
+        baml.elementStart(brush),
+        baml.elementEnd(),
+      ),
+      baml.elementEnd(),
+    ),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations[0]).toContain(
+    "1 dictionary key(s) match no value element: {x:Static}.",
+  );
+});
+
 it("does not resolve static resources in a dictionary whose keys are misplaced", () => {
   const dictionary = knownType("System.Windows.ResourceDictionary");
   const border = knownType("System.Windows.Controls.Border");

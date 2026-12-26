@@ -787,8 +787,6 @@ export const decodeBaml = (
       ].includes(type)
     ) {
       const values = new Map<number, KeyEntry>();
-      for (const entry of section.keys)
-        values.set(recordStart + entry.valuePosition, entry);
       section.values = values;
       if (section.keys.length > 0) {
         elementSections ??= openedElementSections(
@@ -798,12 +796,16 @@ export const decodeBaml = (
           limits.max_records,
         );
         const opened = elementSections;
+        for (const entry of section.keys) {
+          const at = recordStart + entry.valuePosition;
+          if (at >= recordStart && opened.get(at) === section.start)
+            values.set(at, entry);
+        }
         reportDetachedKeys(
           section,
-          section.keys.filter((entry) => {
-            const at = recordStart + entry.valuePosition;
-            return values.get(at) !== entry || opened.get(at) !== section.start;
-          }),
+          section.keys.filter(
+            (entry) => values.get(recordStart + entry.valuePosition) !== entry,
+          ),
         );
       }
     }
