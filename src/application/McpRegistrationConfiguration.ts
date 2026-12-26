@@ -180,12 +180,7 @@ export const prepareRegistration = async (
             `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${imported.value.path}, and that registration is not REA-owned, so registration did not shadow it with a native entry. Rename or remove that registration in ${imported.value.path}, then rerun. No settings were written.`,
           ),
         );
-      if (
-        (client.setupClient.claudeImportPaths ?? []).includes(
-          imported.value.path,
-        )
-      )
-        mimoImportEntry = imported.value.entry;
+      mimoImportEntry = imported.value.entry;
     }
   }
   const writeDocument = clientConfigurationForWrite(target.value, layers);

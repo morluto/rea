@@ -200,6 +200,7 @@ const mimoCodeImportForSetup = async (
   client: SetupClient,
   sources: readonly ClientConfigurationSource[],
   platform: NodeJS.Platform,
+  resources?: ArtifactResourceScope,
 ): Promise<Result<MimoCodeClaudeImport | undefined, string>> => {
   if (
     client.format !== "mimo_code" ||
@@ -216,6 +217,7 @@ const mimoCodeImportForSetup = async (
       process.cwd(),
       platform,
     ),
+    resources,
   );
   if (!imported.ok) {
     if (imported.error.cleanupFailure !== undefined)
@@ -229,12 +231,7 @@ const mimoCodeImportForSetup = async (
     return err(
       `MiMo Code imports the "${PRODUCT_IDENTITY.mcpServerKey}" registration from Claude Code settings in ${imported.value.path}, and that registration is not REA-owned, so setup did not shadow it with a native entry. Rename or remove that registration in ${imported.value.path}, then rerun setup.`,
     );
-  return ok(
-    imported.value !== undefined &&
-      (client.claudeImportPaths ?? []).includes(imported.value.path)
-      ? imported.value
-      : undefined,
-  );
+  return ok(imported.value);
 };
 
 const withMimoCodeImport = (
@@ -724,6 +721,7 @@ const readClientRefresh = async (
     client,
     files.value,
     platform,
+    resources,
   );
   const desiredResult = await clientConfigurationDesired(
     client,

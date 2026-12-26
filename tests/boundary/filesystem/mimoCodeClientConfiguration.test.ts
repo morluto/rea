@@ -244,6 +244,40 @@ it("uninstall removes the owned entry, preserves a user-managed one, and reports
   expect(retained.mcp).toHaveProperty("rea");
 });
 
+it("uninstall reports a project import that removal would expose", async () => {
+  const home = await createTestTempDirectory("rea-mimo-uninstall-project-");
+  const root = join(home, ".config", "mimocode");
+  const project = join(home, "project");
+  await mkdir(root, { recursive: true });
+  await mkdir(project, { recursive: true });
+  const target = join(root, "mimocode.jsonc");
+  await writeFile(
+    target,
+    JSON.stringify({
+      mcp: { rea: { type: "local", command, enabled: true } },
+    }),
+  );
+  const projectImport = join(project, ".claude.json");
+  await writeFile(
+    projectImport,
+    JSON.stringify({
+      mcpServers: { rea: { command: command[0], args: command.slice(1) } },
+    }),
+  );
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const exposed = await uninstallMimo(home);
+    expect(exposed?.status).toBe("failed");
+    expect(exposed?.detail).toContain(projectImport);
+  } finally {
+    cwd.mockRestore();
+  }
+  const retained = parseJsonc(await readFile(target, "utf8")) as {
+    mcp: Record<string, unknown>;
+  };
+  expect(retained.mcp).toHaveProperty("rea");
+});
+
 it("is selectable through rea mcp add as mimo-code", async () => {
   const home = await createTestTempDirectory("rea-mimo-add-");
   const selected = await resolveMcpRegistrationClients(
@@ -483,6 +517,87 @@ it("preserves owned import settings when setup and mcp add shadow it", async () 
     GHIDRA_INSTALL_DIR: "/opt/ghidra",
   });
   expect(candidate.mcp.rea.timeout).toBe(12345);
+});
+
+it("preserves owned project import settings when setup and mcp add shadow it", async () => {
+  const entry = {
+    command: command[0],
+    args: command.slice(1),
+    env: { GHIDRA_INSTALL_DIR: "/opt/ghidra" },
+    timeout: 12345,
+    disabled: true,
+  };
+  const home = await createTestTempDirectory("rea-mimo-owned-project-import-");
+  const project = join(home, "project");
+  await mkdir(project, { recursive: true });
+  await writeFile(
+    join(project, ".claude.json"),
+    JSON.stringify({ mcpServers: { rea: entry } }),
+  );
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    expect(await configureClientConfiguration(row, {}, command)).toMatchObject(
+      { status: "configured" },
+    );
+    const written = parseJsonc(await readFile(row.configPath, "utf8")) as {
+      mcp: { rea: Record<string, unknown> };
+    };
+    expect(written.mcp.rea.environment).toEqual({
+      GHIDRA_INSTALL_DIR: "/opt/ghidra",
+    });
+    expect(written.mcp.rea.timeout).toBe(12345);
+    expect(written.mcp.rea.enabled).toBe(true);
+  } finally {
+    cwd.mockRestore();
+  }
+
+  const addHome = await createTestTempDirectory(
+    "rea-mimo-owned-project-import-add-",
+  );
+  const addProject = join(addHome, "project");
+  await mkdir(addProject, { recursive: true });
+  await writeFile(
+    join(addProject, ".claude.json"),
+    JSON.stringify({ mcpServers: { rea: entry } }),
+  );
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: addProject,
+      home: addHome,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  const addCwd = vi.spyOn(process, "cwd").mockReturnValue(addProject);
+  let prepared;
+  try {
+    prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      platform,
+      {},
+    );
+  } finally {
+    addCwd.mockRestore();
+  }
+  if (!prepared.ok) throw prepared.error;
+  const candidate = parseJsonc(prepared.value.contents) as {
+    mcp: { rea: Record<string, unknown> };
+  };
+  expect(candidate.mcp.rea.environment).toEqual({
+    GHIDRA_INSTALL_DIR: "/opt/ghidra",
+  });
+  expect(candidate.mcp.rea.timeout).toBe(12345);
+  expect(candidate.mcp.rea.enabled).toBe(false);
 });
 
 it("writes the override file that loads last", async () => {
