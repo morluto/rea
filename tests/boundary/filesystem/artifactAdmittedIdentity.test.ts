@@ -18,6 +18,8 @@ import { join } from "node:path";
 import { createPackage } from "@electron/asar";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
 import {
   artifactExtractionResultSchema,
@@ -43,35 +45,33 @@ it.skipIf(process.platform === "win32").each(["zip", "asar"])(
       await writeFile(stored, await createSingleEntryZip("payload.txt"));
     }
     const selected = `${child}/../stored.${format}`;
-    const session = createTestBinarySession(new ArtifactProvider({}));
-    try {
-      const opened = await session.open(selected);
-      if (!opened.ok) throw opened.error;
-      await rmdir(child);
-      await writeFile(child, "now a regular file");
-      await expect(readFile(selected)).rejects.toMatchObject({
-        code: "ENOTDIR",
+    const session = closedAfterTest(
+      createTestBinarySession(new ArtifactProvider({})),
+    );
+    const opened = await session.open(selected);
+    if (!opened.ok) throw opened.error;
+    await rmdir(child);
+    await writeFile(child, "now a regular file");
+    await expect(readFile(selected)).rejects.toMatchObject({
+      code: "ENOTDIR",
+    });
+    for (const operation of [
+      "inventory_artifact",
+      "extract_artifact",
+    ] as const) {
+      const output = join(root, operation);
+      const result = await session.execute(
+        operation,
+        operation === "extract_artifact" ? { output_root: output } : {},
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          reason: "integrity",
+          integrityCheck: "admitted-identity",
+        },
       });
-      for (const operation of [
-        "inventory_artifact",
-        "extract_artifact",
-      ] as const) {
-        const output = join(root, operation);
-        const result = await session.execute(
-          operation,
-          operation === "extract_artifact" ? { output_root: output } : {},
-        );
-        expect(result).toMatchObject({
-          ok: false,
-          error: {
-            reason: "integrity",
-            integrityCheck: "admitted-identity",
-          },
-        });
-        await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
-      }
-    } finally {
-      await session.close();
+      await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     }
   },
 );
@@ -94,27 +94,25 @@ it.skipIf(process.platform === "win32")(
       join(root, "stored.zip"),
       "lexical sibling is not an archive",
     );
-    const session = createTestBinarySession(new ArtifactProvider({}));
-    try {
-      const opened = await session.open(`${link}/../stored.zip`);
-      if (!opened.ok) throw opened.error;
-      const inventory = await session.execute("inventory_artifact", {});
-      if (!inventory.ok) throw inventory.error;
-      expect(
-        artifactInventoryResultSchema.parse(inventory.value.result).manifest
-          .root_format,
-      ).toBe("zip");
-      const output = join(root, "output");
-      const extraction = await session.execute("extract_artifact", {
-        output_root: output,
-      });
-      if (!extraction.ok) throw extraction.error;
-      expect(await readFile(join(output, "payload.txt"), "utf8")).toBe(
-        "selected bytes",
-      );
-    } finally {
-      await session.close();
-    }
+    const session = closedAfterTest(
+      createTestBinarySession(new ArtifactProvider({})),
+    );
+    const opened = await session.open(`${link}/../stored.zip`);
+    if (!opened.ok) throw opened.error;
+    const inventory = await session.execute("inventory_artifact", {});
+    if (!inventory.ok) throw inventory.error;
+    expect(
+      artifactInventoryResultSchema.parse(inventory.value.result).manifest
+        .root_format,
+    ).toBe("zip");
+    const output = join(root, "output");
+    const extraction = await session.execute("extract_artifact", {
+      output_root: output,
+    });
+    if (!extraction.ok) throw extraction.error;
+    expect(await readFile(join(output, "payload.txt"), "utf8")).toBe(
+      "selected bytes",
+    );
   },
 );
 
@@ -215,32 +213,30 @@ it.skipIf(process.platform === "win32")(
     await writeFile(stored, bytes);
     await writeFile(other, bytes);
     await symlink(stored, selected);
-    const session = createTestBinarySession(new ArtifactProvider({}));
-    try {
-      const opened = await session.open(selected);
-      if (!opened.ok) throw opened.error;
-      await unlink(selected);
-      await symlink(other, selected);
-      for (const operation of [
-        "inventory_artifact",
-        "extract_artifact",
-      ] as const) {
-        const output = join(root, operation);
-        const result = await session.execute(
-          operation,
-          operation === "extract_artifact" ? { output_root: output } : {},
-        );
-        expect(result).toMatchObject({
-          ok: false,
-          error: {
-            reason: "integrity",
-            integrityCheck: "admitted-identity",
-          },
-        });
-        await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
-      }
-    } finally {
-      await session.close();
+    const session = closedAfterTest(
+      createTestBinarySession(new ArtifactProvider({})),
+    );
+    const opened = await session.open(selected);
+    if (!opened.ok) throw opened.error;
+    await unlink(selected);
+    await symlink(other, selected);
+    for (const operation of [
+      "inventory_artifact",
+      "extract_artifact",
+    ] as const) {
+      const output = join(root, operation);
+      const result = await session.execute(
+        operation,
+        operation === "extract_artifact" ? { output_root: output } : {},
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          reason: "integrity",
+          integrityCheck: "admitted-identity",
+        },
+      });
+      await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     }
   },
 );
@@ -251,21 +247,19 @@ it("rejects an admitted archive replaced by a directory", async () => {
   const zip = new ZipWriter(new Uint8ArrayWriter());
   await zip.add("payload.txt", new TextReader("original"));
   await writeFile(path, await zip.close());
-  const session = createTestBinarySession(new ArtifactProvider({}));
-  try {
-    const opened = await session.open(path);
-    if (!opened.ok) throw opened.error;
-    await unlink(path);
-    await mkdir(path);
-    await writeFile(join(path, "payload.txt"), "replacement directory");
-    const output = join(root, "output");
-    expect(
-      await session.execute("extract_artifact", { output_root: output }),
-    ).toMatchObject({ ok: false, error: { reason: "integrity" } });
-    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await session.close();
-  }
+  const session = closedAfterTest(
+    createTestBinarySession(new ArtifactProvider({})),
+  );
+  const opened = await session.open(path);
+  if (!opened.ok) throw opened.error;
+  await unlink(path);
+  await mkdir(path);
+  await writeFile(join(path, "payload.txt"), "replacement directory");
+  const output = join(root, "output");
+  expect(
+    await session.execute("extract_artifact", { output_root: output }),
+  ).toMatchObject({ ok: false, error: { reason: "integrity" } });
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("keeps app bundle aggregate inventories live when resources change", async () => {
@@ -282,36 +276,31 @@ it("keeps app bundle aggregate inventories live when resources change", async ()
   );
   const payload = join(app, "Contents", "payload.txt");
   await writeFile(payload, "first resource");
-  const session = createTestBinarySession(new ArtifactProvider({}));
-  try {
-    const opened = await session.open(app);
-    if (!opened.ok) throw opened.error;
-    const initial = await session.execute("inventory_artifact", {});
-    if (!initial.ok) throw initial.error;
-    await writeFile(payload, "second resource");
-    const current = await session.execute("inventory_artifact", {});
-    if (!current.ok) throw current.error;
-    expect(
-      artifactInventoryResultSchema.parse(current.value.result).manifest
-        .root_sha256,
-    ).not.toBe(
-      artifactInventoryResultSchema.parse(initial.value.result).manifest
-        .root_sha256,
-    );
-    const extracted = await session.execute("extract_artifact", {
-      output_root: join(root, "output"),
-    });
-    if (!extracted.ok) throw extracted.error;
-    const result = artifactExtractionResultSchema.parse(extracted.value.result);
-    expect(
-      await readFile(
-        join(result.output_root, "Contents", "payload.txt"),
-        "utf8",
-      ),
-    ).toBe("second resource");
-  } finally {
-    await session.close();
-  }
+  const session = closedAfterTest(
+    createTestBinarySession(new ArtifactProvider({})),
+  );
+  const opened = await session.open(app);
+  if (!opened.ok) throw opened.error;
+  const initial = await session.execute("inventory_artifact", {});
+  if (!initial.ok) throw initial.error;
+  await writeFile(payload, "second resource");
+  const current = await session.execute("inventory_artifact", {});
+  if (!current.ok) throw current.error;
+  expect(
+    artifactInventoryResultSchema.parse(current.value.result).manifest
+      .root_sha256,
+  ).not.toBe(
+    artifactInventoryResultSchema.parse(initial.value.result).manifest
+      .root_sha256,
+  );
+  const extracted = await session.execute("extract_artifact", {
+    output_root: join(root, "output"),
+  });
+  if (!extracted.ok) throw extracted.error;
+  const result = artifactExtractionResultSchema.parse(extracted.value.result);
+  expect(
+    await readFile(join(result.output_root, "Contents", "payload.txt"), "utf8"),
+  ).toBe("second resource");
 });
 
 it("checks embedded native packs before acceptance while preserving unsupported fast refusal", async () => {
@@ -332,31 +321,29 @@ it("checks embedded native packs before acceptance while preserving unsupported 
     );
   };
   await writePack("first");
-  const session = createTestBinarySession(new ArtifactProvider({}));
-  try {
-    const opened = await session.open(path);
-    if (!opened.ok) throw opened.error;
-    await writePack("second");
-    const output = join(root, "output");
-    expect(
-      await session.execute("extract_artifact", { output_root: output }),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        reason: "integrity",
-        integrityCheck: "admitted-identity",
-      },
-    });
-    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
-    await writeFile(path, "not a native pack");
-    expect(
-      await session.execute("extract_artifact", { output_root: output }),
-    ).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisTargetFailureError" },
-    });
-    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await session.close();
-  }
+  const session = closedAfterTest(
+    createTestBinarySession(new ArtifactProvider({})),
+  );
+  const opened = await session.open(path);
+  if (!opened.ok) throw opened.error;
+  await writePack("second");
+  const output = join(root, "output");
+  expect(
+    await session.execute("extract_artifact", { output_root: output }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      reason: "integrity",
+      integrityCheck: "admitted-identity",
+    },
+  });
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+  await writeFile(path, "not a native pack");
+  expect(
+    await session.execute("extract_artifact", { output_root: output }),
+  ).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisTargetFailureError" },
+  });
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
 });

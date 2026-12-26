@@ -15,6 +15,8 @@ import { Readable } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { createPackageWithOptions } from "@electron/asar";
 import { describe, expect, it, onTestFinished } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { scanArtifactInventory } from "../../fixtures/artifactInventory.js";
 import { AsarArtifactReader } from "../../../src/artifacts/AsarArtifactReader.js";
 import {
@@ -117,52 +119,50 @@ describe("ASAR entry streaming", () => {
       const archive = await createPackedFixture();
       let snapshotPath: string | undefined;
       let snapshotOpens = 0;
-      const reader = new AsarArtifactReader(archive, {
-        openFile: async (path, flags) => {
-          if (path !== archive) {
-            snapshotPath = path;
-            snapshotOpens += 1;
-          }
-          return openFile(path, flags);
-        },
-      });
+      const reader = closedAfterTest(
+        new AsarArtifactReader(archive, {
+          openFile: async (path, flags) => {
+            if (path !== archive) {
+              snapshotPath = path;
+              snapshotOpens += 1;
+            }
+            return openFile(path, flags);
+          },
+        }),
+      );
 
-      try {
-        const entries = await collectEntries(reader);
-        const entry = entries.find(({ path }) => path === "small.js");
-        if (entry === undefined) throw new Error("Expected packed ASAR member");
-        if (snapshotPath === undefined)
-          throw new Error("Expected snapshot acquisition");
-        const identity = await lstat(snapshotPath);
-        expect(snapshotOpens).toBe(1);
-        expect(await matchingDescriptorCount(identity)).toBe(1);
+      const entries = await collectEntries(reader);
+      const entry = entries.find(({ path }) => path === "small.js");
+      if (entry === undefined) throw new Error("Expected packed ASAR member");
+      if (snapshotPath === undefined)
+        throw new Error("Expected snapshot acquisition");
+      const identity = await lstat(snapshotPath);
+      expect(snapshotOpens).toBe(1);
+      expect(await matchingDescriptorCount(identity)).toBe(1);
 
-        const snapshot = await reader.openContainer();
-        await buffer(snapshot);
-        expect(snapshotOpens).toBe(1);
-        expect(await matchingDescriptorCount(identity)).toBe(1);
+      const snapshot = await reader.openContainer();
+      await buffer(snapshot);
+      expect(snapshotOpens).toBe(1);
+      expect(await matchingDescriptorCount(identity)).toBe(1);
 
-        const output = await reader.open(entry);
-        expect(snapshotOpens).toBe(1);
-        expect(await matchingDescriptorCount(identity)).toBe(1);
-        const closed = new Promise<void>((resolve) =>
-          output.once("close", resolve),
-        );
-        output.destroy();
-        await closed;
-        expect(output.destroyed).toBe(true);
-        expect(await matchingDescriptorCount(identity)).toBe(1);
+      const output = await reader.open(entry);
+      expect(snapshotOpens).toBe(1);
+      expect(await matchingDescriptorCount(identity)).toBe(1);
+      const closed = new Promise<void>((resolve) =>
+        output.once("close", resolve),
+      );
+      output.destroy();
+      await closed;
+      expect(output.destroyed).toBe(true);
+      expect(await matchingDescriptorCount(identity)).toBe(1);
 
-        const second = await reader.open(entry);
-        expect((await buffer(second)).toString("utf8")).toBe(packedContents);
-        expect(snapshotOpens).toBe(1);
-        expect(await matchingDescriptorCount(identity)).toBe(1);
+      const second = await reader.open(entry);
+      expect((await buffer(second)).toString("utf8")).toBe(packedContents);
+      expect(snapshotOpens).toBe(1);
+      expect(await matchingDescriptorCount(identity)).toBe(1);
 
-        await reader.close();
-        await waitForNoMatchingDescriptor(identity);
-      } finally {
-        await reader.close();
-      }
+      await reader.close();
+      await waitForNoMatchingDescriptor(identity);
     },
   );
 
@@ -171,54 +171,48 @@ describe("ASAR entry streaming", () => {
     const cancellation = new Error("cancel at snapshot handle acquisition");
     let controller: AbortController | undefined;
     let snapshotHandle: FileHandle | undefined;
-    const reader = new AsarArtifactReader(archive, {
-      openFile: async (path, flags) => {
-        const handle = await openFile(path, flags);
-        if (path !== archive && controller !== undefined) {
-          snapshotHandle = handle;
-          controller.abort(cancellation);
-        }
-        return handle;
-      },
-    });
-    try {
-      await reader.prepareContainer();
-      controller = new AbortController();
-      await expect(
-        reader.openContainer(controller.signal),
-      ).rejects.toMatchObject({
+    const reader = closedAfterTest(
+      new AsarArtifactReader(archive, {
+        openFile: async (path, flags) => {
+          const handle = await openFile(path, flags);
+          if (path !== archive && controller !== undefined) {
+            snapshotHandle = handle;
+            controller.abort(cancellation);
+          }
+          return handle;
+        },
+      }),
+    );
+    await reader.prepareContainer();
+    controller = new AbortController();
+    await expect(reader.openContainer(controller.signal)).rejects.toMatchObject(
+      {
         reason: "cancelled",
         cause: cancellation,
-      });
-      expect(snapshotHandle?.fd).toBe(-1);
-    } finally {
-      await reader.close();
-    }
+      },
+    );
+    expect(snapshotHandle?.fd).toBe(-1);
   });
 
   it.each(["missing", "replaced"] as const)(
     "reads captured empty and nonempty members when the original container is %s",
     async (change) => {
       const archive = await createPackedFixture();
-      const reader = new AsarArtifactReader(archive);
-      try {
-        const entries = await collectEntries(reader);
-        if (change === "missing") await rm(archive);
-        else await writeFile(archive, "replacement container");
+      const reader = closedAfterTest(new AsarArtifactReader(archive));
+      const entries = await collectEntries(reader);
+      if (change === "missing") await rm(archive);
+      else await writeFile(archive, "replacement container");
 
-        const observed = [];
-        for (const entry of entries)
-          observed.push([
-            entry.path,
-            (await buffer(await reader.open(entry))).toString("utf8"),
-          ]);
-        expect(observed).toEqual([
-          ["empty.js", ""],
-          ["small.js", packedContents],
+      const observed = [];
+      for (const entry of entries)
+        observed.push([
+          entry.path,
+          (await buffer(await reader.open(entry))).toString("utf8"),
         ]);
-      } finally {
-        await reader.close();
-      }
+      expect(observed).toEqual([
+        ["empty.js", ""],
+        ["small.js", packedContents],
+      ]);
     },
   );
 });
@@ -292,32 +286,28 @@ describe("ASAR entry producer identity", () => {
         ? join(`${archive}.unpacked`, "small.js")
         : archive;
       const identity = await lstat(selectedPath);
-      const reader = new AsarArtifactReader(archive);
+      const reader = closedAfterTest(new AsarArtifactReader(archive));
 
-      try {
-        const entries = await collectEntries(reader);
-        const entry = entries.find(({ path }) => path === "small.js");
-        if (entry === undefined) throw new Error("Expected ASAR file entry");
-        expect(entry.unpacked).toBe(unpacked);
-        expect(await matchingDescriptorCount(identity)).toBe(0);
-        if (entry.declaredSize === null)
-          throw new Error("Expected ASAR file size metadata");
+      const entries = await collectEntries(reader);
+      const entry = entries.find(({ path }) => path === "small.js");
+      if (entry === undefined) throw new Error("Expected ASAR file entry");
+      expect(entry.unpacked).toBe(unpacked);
+      expect(await matchingDescriptorCount(identity)).toBe(0);
+      if (entry.declaredSize === null)
+        throw new Error("Expected ASAR file size metadata");
 
-        for (const changedEntry of [
-          { ...entry, unpacked: !entry.unpacked },
-          { ...entry, path: `stale/${entry.path}` },
-          { ...entry, declaredSize: entry.declaredSize + 1 },
-        ])
-          await expect(reader.open(changedEntry)).rejects.toMatchObject({
-            name: "ArtifactReaderFailure",
-            reason: "integrity",
-            integrityCheck: "entry-metadata",
-            message: expect.stringContaining(entry.path),
-          });
-        await waitForNoMatchingDescriptor(identity);
-      } finally {
-        await reader.close();
-      }
+      for (const changedEntry of [
+        { ...entry, unpacked: !entry.unpacked },
+        { ...entry, path: `stale/${entry.path}` },
+        { ...entry, declaredSize: entry.declaredSize + 1 },
+      ])
+        await expect(reader.open(changedEntry)).rejects.toMatchObject({
+          name: "ArtifactReaderFailure",
+          reason: "integrity",
+          integrityCheck: "entry-metadata",
+          message: expect.stringContaining(entry.path),
+        });
+      await waitForNoMatchingDescriptor(identity);
     },
   );
 
@@ -333,46 +323,42 @@ describe("ASAR entry producer identity", () => {
       const memberContents = "module.exports = 1;\n";
       await mkdir(source);
       await writeFile(join(source, "small.js"), memberContents);
-      const reader = new AsarArtifactReader(archive);
+      const reader = closedAfterTest(new AsarArtifactReader(archive));
 
-      try {
-        await createPackageWithOptions(
-          source,
-          archive,
-          wasUnpacked ? { unpack: "small.js" } : {},
-        );
-        const firstEntries = await collectEntries(reader);
-        const retained = firstEntries.find(({ path }) => path === "small.js");
-        if (retained === undefined)
-          throw new Error("Expected first ASAR file entry");
-        const copiedRetained = {
-          ...retained,
-          limitations: [...retained.limitations],
-        };
+      await createPackageWithOptions(
+        source,
+        archive,
+        wasUnpacked ? { unpack: "small.js" } : {},
+      );
+      const firstEntries = await collectEntries(reader);
+      const retained = firstEntries.find(({ path }) => path === "small.js");
+      if (retained === undefined)
+        throw new Error("Expected first ASAR file entry");
+      const copiedRetained = {
+        ...retained,
+        limitations: [...retained.limitations],
+      };
 
-        await createPackageWithOptions(
-          source,
-          archive,
-          wasUnpacked ? {} : { unpack: "small.js" },
-        );
-        await reader.close();
-        const currentEntries = await collectEntries(reader);
-        const current = currentEntries.find(({ path }) => path === "small.js");
-        if (current === undefined)
-          throw new Error("Expected refreshed ASAR file entry");
-        expect(current.unpacked).toBe(!wasUnpacked);
+      await createPackageWithOptions(
+        source,
+        archive,
+        wasUnpacked ? {} : { unpack: "small.js" },
+      );
+      await reader.close();
+      const currentEntries = await collectEntries(reader);
+      const current = currentEntries.find(({ path }) => path === "small.js");
+      if (current === undefined)
+        throw new Error("Expected refreshed ASAR file entry");
+      expect(current.unpacked).toBe(!wasUnpacked);
 
-        await expect(reader.open(copiedRetained)).rejects.toMatchObject({
-          name: "ArtifactReaderFailure",
-          reason: "integrity",
-          integrityCheck: "entry-metadata",
-        });
-        expect((await buffer(await reader.open(current))).toString()).toBe(
-          memberContents,
-        );
-      } finally {
-        await reader.close();
-      }
+      await expect(reader.open(copiedRetained)).rejects.toMatchObject({
+        name: "ArtifactReaderFailure",
+        reason: "integrity",
+        integrityCheck: "entry-metadata",
+      });
+      expect((await buffer(await reader.open(current))).toString()).toBe(
+        memberContents,
+      );
     },
   );
 });
@@ -393,49 +379,47 @@ describe("ASAR read failures", () => {
         syscall: "close",
       });
       let closeCount = 0;
-      const reader = new AsarArtifactReader(archive, {
-        openUnpackedFile: async (path, flags) => {
-          const handle = await openFile(path, flags);
-          expect(await matchingDescriptorCount(identity)).toBeGreaterThan(0);
-          return {
-            get fd() {
-              return handle.fd;
-            },
-            async stat() {
-              throw ioError;
-            },
-            async close() {
-              closeCount += 1;
-              if (closeCount === 1) throw closeError;
-              await handle.close();
-            },
-            read: handle.read.bind(handle),
-          };
+      const reader = closedAfterTest(
+        new AsarArtifactReader(archive, {
+          openUnpackedFile: async (path, flags) => {
+            const handle = await openFile(path, flags);
+            expect(await matchingDescriptorCount(identity)).toBeGreaterThan(0);
+            return {
+              get fd() {
+                return handle.fd;
+              },
+              async stat() {
+                throw ioError;
+              },
+              async close() {
+                closeCount += 1;
+                if (closeCount === 1) throw closeError;
+                await handle.close();
+              },
+              read: handle.read.bind(handle),
+            };
+          },
+        }),
+      );
+
+      const entry = await unpackedMember(reader);
+
+      await expect(reader.open(entry)).rejects.toMatchObject({
+        name: "ArtifactReaderFailure",
+        reason: "io",
+        message: expect.stringContaining(
+          `Could not read ${entry.path} ASAR at ${archive}: device stat failed`,
+        ),
+        cause: {
+          reason: "io",
+          cause: { code: "EIO", errno: -5, syscall: "fstat" },
+        },
+        cleanup: {
+          resources: [unpackedPath],
+          reason: "device close failed",
         },
       });
-
-      try {
-        const entry = await unpackedMember(reader);
-
-        await expect(reader.open(entry)).rejects.toMatchObject({
-          name: "ArtifactReaderFailure",
-          reason: "io",
-          message: expect.stringContaining(
-            `Could not read ${entry.path} ASAR at ${archive}: device stat failed`,
-          ),
-          cause: {
-            reason: "io",
-            cause: { code: "EIO", errno: -5, syscall: "fstat" },
-          },
-          cleanup: {
-            resources: [unpackedPath],
-            reason: "device close failed",
-          },
-        });
-        await expectRetainedHandleRecovery(reader, identity, () => closeCount);
-      } finally {
-        await reader.close();
-      }
+      await expectRetainedHandleRecovery(reader, identity, () => closeCount);
     },
   );
 });
@@ -505,44 +489,40 @@ it.skipIf(process.platform === "win32")(
     const { archive, unpackedPath, identity } = await createUnpackedFixture();
     const controller = new AbortController();
     let closeCount = 0;
-    const reader = new AsarArtifactReader(archive, {
-      openUnpackedFile: async (path, flags) => {
-        const handle = await openFile(path, flags);
-        return {
-          get fd() {
-            return handle.fd;
-          },
-          async stat() {
-            const observed = await handle.stat();
-            controller.abort();
-            return observed;
-          },
-          async close() {
-            closeCount += 1;
-            if (closeCount === 1) throw new Error("first close failed");
-            await handle.close();
-          },
-          read: handle.read.bind(handle),
-        };
+    const reader = closedAfterTest(
+      new AsarArtifactReader(archive, {
+        openUnpackedFile: async (path, flags) => {
+          const handle = await openFile(path, flags);
+          return {
+            get fd() {
+              return handle.fd;
+            },
+            async stat() {
+              const observed = await handle.stat();
+              controller.abort();
+              return observed;
+            },
+            async close() {
+              closeCount += 1;
+              if (closeCount === 1) throw new Error("first close failed");
+              await handle.close();
+            },
+            read: handle.read.bind(handle),
+          };
+        },
+      }),
+    );
+
+    const entry = await unpackedMember(reader);
+
+    await expect(reader.open(entry, controller.signal)).rejects.toMatchObject({
+      reason: "cancelled",
+      cleanup: {
+        resources: [unpackedPath],
+        reason: "first close failed",
       },
     });
-
-    try {
-      const entry = await unpackedMember(reader);
-
-      await expect(reader.open(entry, controller.signal)).rejects.toMatchObject(
-        {
-          reason: "cancelled",
-          cleanup: {
-            resources: [unpackedPath],
-            reason: "first close failed",
-          },
-        },
-      );
-      await expectRetainedHandleRecovery(reader, identity, () => closeCount);
-    } finally {
-      await reader.close();
-    }
+    await expectRetainedHandleRecovery(reader, identity, () => closeCount);
   },
 );
 
@@ -552,46 +532,44 @@ it.skipIf(process.platform === "win32")(
     const { archive, unpackedPath, identity } = await createUnpackedFixture();
     const closeError = new Error("first close failed");
     let closeCount = 0;
-    const reader = new AsarArtifactReader(archive, {
-      openUnpackedFile: async (path, flags) => {
-        const handle = await openFile(path, flags);
-        return {
-          get fd() {
-            return handle.fd;
-          },
-          async stat() {
-            const observed = await handle.stat();
-            return Object.assign(Object.create(observed), {
-              ino: observed.ino + 1,
-            });
-          },
-          async close() {
-            closeCount += 1;
-            if (closeCount === 1) throw closeError;
-            await handle.close();
-          },
-          read: handle.read.bind(handle),
-        };
+    const reader = closedAfterTest(
+      new AsarArtifactReader(archive, {
+        openUnpackedFile: async (path, flags) => {
+          const handle = await openFile(path, flags);
+          return {
+            get fd() {
+              return handle.fd;
+            },
+            async stat() {
+              const observed = await handle.stat();
+              return Object.assign(Object.create(observed), {
+                ino: observed.ino + 1,
+              });
+            },
+            async close() {
+              closeCount += 1;
+              if (closeCount === 1) throw closeError;
+              await handle.close();
+            },
+            read: handle.read.bind(handle),
+          };
+        },
+      }),
+    );
+
+    const entry = await unpackedMember(reader);
+
+    await expect(reader.open(entry)).rejects.toMatchObject({
+      name: "ArtifactReaderFailure",
+      reason: "integrity",
+      integrityCheck: "unpacked-entry-identity",
+      message: expect.stringContaining(entry.path),
+      cleanup: {
+        resources: [unpackedPath],
+        reason: "first close failed",
       },
     });
-
-    try {
-      const entry = await unpackedMember(reader);
-
-      await expect(reader.open(entry)).rejects.toMatchObject({
-        name: "ArtifactReaderFailure",
-        reason: "integrity",
-        integrityCheck: "unpacked-entry-identity",
-        message: expect.stringContaining(entry.path),
-        cleanup: {
-          resources: [unpackedPath],
-          reason: "first close failed",
-        },
-      });
-      await expectRetainedHandleRecovery(reader, identity, () => closeCount);
-    } finally {
-      await reader.close();
-    }
+    await expectRetainedHandleRecovery(reader, identity, () => closeCount);
   },
 );
 
@@ -603,80 +581,78 @@ it.skipIf(process.platform === "win32")(
     const snapshotError = new Error("snapshot removal denied");
     let closeCount = 0;
     const snapshotPaths: string[] = [];
-    const reader = new AsarArtifactReader(archive, {
-      openUnpackedFile: async (path, flags) => {
-        const handle = await openFile(path, flags);
-        return {
-          get fd() {
-            return handle.fd;
-          },
-          async stat() {
-            throw Object.assign(new Error("device stat failed"), {
-              code: "EIO",
-              errno: -5,
-              syscall: "fstat",
-            });
-          },
-          async close() {
-            closeCount += 1;
-            if (closeCount < 3) throw closeError;
-            await handle.close();
-          },
-          read: handle.read.bind(handle),
-        };
-      },
-      removeSnapshot: async (path) => {
-        snapshotPaths.push(path);
-        if (snapshotPaths.length === 1) throw snapshotError;
-        await rm(path, { recursive: true, force: true });
+    const reader = closedAfterTest(
+      new AsarArtifactReader(archive, {
+        openUnpackedFile: async (path, flags) => {
+          const handle = await openFile(path, flags);
+          return {
+            get fd() {
+              return handle.fd;
+            },
+            async stat() {
+              throw Object.assign(new Error("device stat failed"), {
+                code: "EIO",
+                errno: -5,
+                syscall: "fstat",
+              });
+            },
+            async close() {
+              closeCount += 1;
+              if (closeCount < 3) throw closeError;
+              await handle.close();
+            },
+            read: handle.read.bind(handle),
+          };
+        },
+        removeSnapshot: async (path) => {
+          snapshotPaths.push(path);
+          if (snapshotPaths.length === 1) throw snapshotError;
+          await rm(path, { recursive: true, force: true });
+        },
+      }),
+    );
+
+    const entry = await unpackedMember(reader);
+
+    await expect(reader.open(entry)).rejects.toMatchObject({
+      reason: "io",
+      cleanup: { resources: [unpackedPath] },
+    });
+    expect(closeCount).toBe(1);
+
+    const cleanupFailure = await reader.close().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(cleanupFailure).toMatchObject({
+      cleanup: {
+        resources: [unpackedPath],
+        reason: expect.stringContaining("unpacked close denied"),
       },
     });
+    expect(closeCount).toBe(2);
+    expect(snapshotPaths).toEqual([]);
+    expect(await matchingDescriptorCount(identity)).toBeGreaterThan(0);
 
-    try {
-      const entry = await unpackedMember(reader);
+    await expect(reader.close()).rejects.toMatchObject({
+      message: snapshotError.message,
+      cleanup: { resources: [expect.any(String)] },
+    });
+    expect(closeCount).toBe(3);
+    await waitForNoMatchingDescriptor(identity);
+    const snapshotRoot = snapshotPaths[0];
+    if (snapshotRoot === undefined)
+      throw new Error("Expected owned ASAR snapshot root");
+    expect(snapshotPaths).toEqual([snapshotRoot]);
+    expect((await lstat(snapshotRoot)).isDirectory()).toBe(true);
 
-      await expect(reader.open(entry)).rejects.toMatchObject({
-        reason: "io",
-        cleanup: { resources: [unpackedPath] },
-      });
-      expect(closeCount).toBe(1);
-
-      const cleanupFailure = await reader.close().then(
-        () => undefined,
-        (cause: unknown) => cause,
-      );
-      expect(cleanupFailure).toMatchObject({
-        cleanup: {
-          resources: [unpackedPath],
-          reason: expect.stringContaining("unpacked close denied"),
-        },
-      });
-      expect(closeCount).toBe(2);
-      expect(snapshotPaths).toEqual([]);
-      expect(await matchingDescriptorCount(identity)).toBeGreaterThan(0);
-
-      await expect(reader.close()).rejects.toMatchObject({
-        message: snapshotError.message,
-        cleanup: { resources: [expect.any(String)] },
-      });
-      expect(closeCount).toBe(3);
-      await waitForNoMatchingDescriptor(identity);
-      const snapshotRoot = snapshotPaths[0];
-      if (snapshotRoot === undefined)
-        throw new Error("Expected owned ASAR snapshot root");
-      expect(snapshotPaths).toEqual([snapshotRoot]);
-      expect((await lstat(snapshotRoot)).isDirectory()).toBe(true);
-
-      await reader.close();
-      expect(closeCount).toBe(3);
-      expect(snapshotPaths).toEqual([snapshotRoot, snapshotRoot]);
-      await waitForNoMatchingDescriptor(identity);
-      await expect(lstat(snapshotRoot)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    } finally {
-      await reader.close();
-    }
+    await reader.close();
+    expect(closeCount).toBe(3);
+    expect(snapshotPaths).toEqual([snapshotRoot, snapshotRoot]);
+    await waitForNoMatchingDescriptor(identity);
+    await expect(lstat(snapshotRoot)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 
@@ -684,24 +660,20 @@ it.skipIf(process.platform === "win32")(
   "releases unpacked handles after stream completion and cancellation",
   async () => {
     const { archive, identity } = await createUnpackedFixture();
-    const reader = new AsarArtifactReader(archive);
+    const reader = closedAfterTest(new AsarArtifactReader(archive));
 
-    try {
-      const entry = await unpackedMember(reader);
-      expect((await buffer(await reader.open(entry))).toString()).toBe(
-        "module.exports = 1;\n",
-      );
-      await waitForNoMatchingDescriptor(identity);
+    const entry = await unpackedMember(reader);
+    expect((await buffer(await reader.open(entry))).toString()).toBe(
+      "module.exports = 1;\n",
+    );
+    await waitForNoMatchingDescriptor(identity);
 
-      const controller = new AbortController();
-      const output = await reader.open(entry, controller.signal);
-      const reading = buffer(output);
-      controller.abort();
-      await expect(reading).rejects.toMatchObject({ reason: "cancelled" });
-      await waitForNoMatchingDescriptor(identity);
-    } finally {
-      await reader.close();
-    }
+    const controller = new AbortController();
+    const output = await reader.open(entry, controller.signal);
+    const reading = buffer(output);
+    controller.abort();
+    await expect(reading).rejects.toMatchObject({ reason: "cancelled" });
+    await waitForNoMatchingDescriptor(identity);
   },
 );
 
@@ -802,35 +774,29 @@ describe("ASAR entry streaming", () => {
         await truncate(archive, header.length + memberBytes);
       }
 
-      const reader = new AsarArtifactReader(archive);
-      try {
-        const entries = await collectEntries(reader);
-        const entry = entries.find(({ path }) => path === "large.bin");
-        if (entry === undefined) throw new Error("Expected large ASAR member");
-        expect(entry.unpacked).toBe(unpacked);
+      const reader = closedAfterTest(new AsarArtifactReader(archive));
+      const entries = await collectEntries(reader);
+      const entry = entries.find(({ path }) => path === "large.bin");
+      if (entry === undefined) throw new Error("Expected large ASAR member");
+      expect(entry.unpacked).toBe(unpacked);
 
-        const stream = await reader.open(entry);
-        let largestChunkBytes = 0;
-        const measuredStream = Readable.from(
-          (async function* () {
-            for await (const chunk of stream) {
-              largestChunkBytes = Math.max(largestChunkBytes, chunk.byteLength);
-              yield chunk;
-            }
-          })(),
-        );
-        const observed = await hashReadable(measuredStream);
+      const stream = await reader.open(entry);
+      let largestChunkBytes = 0;
+      const measuredStream = Readable.from(
+        (async function* () {
+          for await (const chunk of stream) {
+            largestChunkBytes = Math.max(largestChunkBytes, chunk.byteLength);
+            yield chunk;
+          }
+        })(),
+      );
+      const observed = await hashReadable(measuredStream);
 
-        expect(largestChunkBytes).toBeLessThanOrEqual(
-          maximumObservedChunkBytes,
-        );
-        expect(observed).toMatchObject({
-          sha256: expectedSha256(),
-          bytes: memberBytes,
-        });
-      } finally {
-        await reader.close();
-      }
+      expect(largestChunkBytes).toBeLessThanOrEqual(maximumObservedChunkBytes);
+      expect(observed).toMatchObject({
+        sha256: expectedSha256(),
+        bytes: memberBytes,
+      });
     },
   );
 });

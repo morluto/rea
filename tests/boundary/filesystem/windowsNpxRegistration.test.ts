@@ -7,6 +7,8 @@ import {
   getDefaultEnvironment,
 } from "@modelcontextprotocol/client/stdio";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
@@ -246,38 +248,37 @@ it.skipIf(process.platform !== "win32")(
         `@echo unexpected>"${marker}"\r\n@exit /b 73\r\n`,
       );
     await writeFile(join(home, ".npmrc"), "registry=http://127.0.0.1:9/\n");
-    const transport = new StdioClientTransport({
-      command: registration.command,
-      args: registration.args,
-      cwd: home,
-      env: getDefaultEnvironment(),
-      stderr: "pipe",
-    });
-    const client = new Client(
-      {
-        name: "windows-direct-registration",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const transport = closedAfterTest(
+      new StdioClientTransport({
+        command: registration.command,
+        args: registration.args,
+        cwd: home,
+        env: getDefaultEnvironment(),
+        stderr: "pipe",
+      }),
     );
-    try {
-      await client.connect(transport);
-      expect(client.getServerVersion()?.version).toBe(
-        PRODUCT_IDENTITY.packageVersion,
-      );
-      const status = await client.callTool({
-        name: "binary_session",
-        arguments: {},
-      });
-      expect(status.isError).not.toBe(true);
-      expect(status.structuredContent).toMatchObject({
-        result: { open: false },
-      });
-      await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await client.close();
-      await transport.close();
-    }
+    const client = closedAfterTest(
+      new Client(
+        {
+          name: "windows-direct-registration",
+          version: "1",
+        },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      ),
+    );
+    await client.connect(transport);
+    expect(client.getServerVersion()?.version).toBe(
+      PRODUCT_IDENTITY.packageVersion,
+    );
+    const status = await client.callTool({
+      name: "binary_session",
+      arguments: {},
+    });
+    expect(status.isError).not.toBe(true);
+    expect(status.structuredContent).toMatchObject({
+      result: { open: false },
+    });
+    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 

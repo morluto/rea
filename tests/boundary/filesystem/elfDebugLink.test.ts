@@ -4,6 +4,8 @@ import { mkdir, open, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
 import {
   primaryAnalysisError,
@@ -79,64 +81,59 @@ describe("ELF debug-link stable filesystem boundary", () => {
     const image = elfDebugLinkFixture();
     await writeFile(path, image);
     await symlink(path, alias);
-    const service = createElfDebugLinkService();
-    try {
-      const missing = await service.inspect({
-        path,
-        candidate_path: join(root, "missing.debug"),
-      });
-      if (!missing.ok) throw missing.error;
-      const report = elfDebugLinkSchema.parse(missing.value.normalized_result);
-      expect(report.artifact).toEqual({
-        path,
-        sha256: sha256Of(image),
-        bytes: image.length,
-      });
-      expect(report.debuglink).toMatchObject({
-        status: "present",
-        filename: { text: FIXTURE_DEBUG_NAME },
-        crc32_hex: "12345678",
-      });
-      expect(report.build_id.hex).toBe(FIXTURE_BUILD_ID_HEX);
-      expect(report.lookup_paths).toContainEqual({
-        kind: "debug_subdirectory",
-        path: join(root, ".debug", FIXTURE_DEBUG_NAME),
-        trust: "observed-untrusted",
-      });
-      expect(report.limitations).toEqual(
-        expect.arrayContaining([
-          ELF_DEBUG_LINK_CANDIDATE_UNREADABLE_LIMITATION,
-          ELF_DEBUG_LINK_CANNOT_VERIFY_LIMITATION,
-        ]),
-      );
-      expect(report.candidate).toBeNull();
-      expect(report.verification).toEqual({
-        status: "cannot_verify",
+    const service = closedAfterTest(createElfDebugLinkService());
+    const missing = await service.inspect({
+      path,
+      candidate_path: join(root, "missing.debug"),
+    });
+    if (!missing.ok) throw missing.error;
+    const report = elfDebugLinkSchema.parse(missing.value.normalized_result);
+    expect(report.artifact).toEqual({
+      path,
+      sha256: sha256Of(image),
+      bytes: image.length,
+    });
+    expect(report.debuglink).toMatchObject({
+      status: "present",
+      filename: { text: FIXTURE_DEBUG_NAME },
+      crc32_hex: "12345678",
+    });
+    expect(report.build_id.hex).toBe(FIXTURE_BUILD_ID_HEX);
+    expect(report.lookup_paths).toContainEqual({
+      kind: "debug_subdirectory",
+      path: join(root, ".debug", FIXTURE_DEBUG_NAME),
+      trust: "observed-untrusted",
+    });
+    expect(report.limitations).toEqual(
+      expect.arrayContaining([
+        ELF_DEBUG_LINK_CANDIDATE_UNREADABLE_LIMITATION,
+        ELF_DEBUG_LINK_CANNOT_VERIFY_LIMITATION,
+      ]),
+    );
+    expect(report.candidate).toBeNull();
+    expect(report.verification).toEqual({
+      status: "cannot_verify",
+      reason: "candidate_unreadable",
+      crc32: {
+        status: "unavailable",
+        expected_hex: "12345678",
+        observed_hex: null,
         reason: "candidate_unreadable",
-        crc32: {
-          status: "unavailable",
-          expected_hex: "12345678",
-          observed_hex: null,
-          reason: "candidate_unreadable",
-        },
-        build_id: {
-          status: "unavailable",
-          binary_hex: FIXTURE_BUILD_ID_HEX,
-          candidate_hex: null,
-          reason: "candidate_unreadable",
-        },
+      },
+      build_id: {
+        status: "unavailable",
+        binary_hex: FIXTURE_BUILD_ID_HEX,
+        candidate_hex: null,
+        reason: "candidate_unreadable",
+      },
+    });
+    for (const candidate_path of [alias, "prog.debug"]) {
+      const refusal = await service.inspect({ path, candidate_path });
+      if (refusal.ok) throw new Error(`Expected refusal for ${candidate_path}`);
+      expect(refusal.error).toMatchObject({
+        _tag: "AnalysisInputError",
+        issues: [{ path: ["candidate_path"], reason: "invalid_format" }],
       });
-      for (const candidate_path of [alias, "prog.debug"]) {
-        const refusal = await service.inspect({ path, candidate_path });
-        if (refusal.ok)
-          throw new Error(`Expected refusal for ${candidate_path}`);
-        expect(refusal.error).toMatchObject({
-          _tag: "AnalysisInputError",
-          issues: [{ path: ["candidate_path"], reason: "invalid_format" }],
-        });
-      }
-    } finally {
-      await service.close();
     }
   });
 
@@ -148,48 +145,44 @@ describe("ELF debug-link stable filesystem boundary", () => {
       gnuBuildIdNote("bb".repeat(20), true),
     ]);
     await writeFile(path, elfDebugLinkFixture({ notes }));
-    const service = createElfDebugLinkService();
-    try {
-      const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
-      if (tooSmall.ok) throw new Error("Expected resource budget failure");
-      expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-      expect(projectAnalysisError(tooSmall.error).details).toMatchObject({
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_file_bytes",
-          effective_value: 64,
-          minimum: 64,
-          maximum: 536870912,
-          default_value: 67108864,
-        },
-      });
-      const tooMany = await service.inspect({ path, max_entries: 1 });
-      if (tooMany.ok) throw new Error("Expected entry budget failure");
-      if (!(tooMany.error instanceof AnalysisResourceConstraintError))
-        throw new Error("Expected entry budget failure");
-      expect(projectAnalysisError(tooMany.error).remediation.action).toBe(
-        "inspect_elf_debug_link reached its max_entries budget of 1. Pass a larger max_entries on the next inspect_elf_debug_link call (range 1..256), then retry.",
-      );
-      expect(tooMany.error.limit).toEqual({
+    const service = closedAfterTest(createElfDebugLinkService());
+    const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
+    if (tooSmall.ok) throw new Error("Expected resource budget failure");
+    expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
+    expect(projectAnalysisError(tooSmall.error).details).toMatchObject({
+      limit: {
         control_kind: "parameter",
-        parameter: "max_entries",
-        effective_value: 1,
-        unit: "count",
-        minimum: 1,
-        maximum: 256,
-        default_value: 128,
-        applies_at: "next_call",
-      });
-      expect((await service.inspect({ path, max_entries: 2 })).ok).toBe(true);
-      const cancelled = await service.inspect(
-        { path },
-        { signal: AbortSignal.abort() },
-      );
-      if (cancelled.ok) throw new Error("Expected cancellation");
-      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
-    } finally {
-      await service.close();
-    }
+        parameter: "max_file_bytes",
+        effective_value: 64,
+        minimum: 64,
+        maximum: 536870912,
+        default_value: 67108864,
+      },
+    });
+    const tooMany = await service.inspect({ path, max_entries: 1 });
+    if (tooMany.ok) throw new Error("Expected entry budget failure");
+    if (!(tooMany.error instanceof AnalysisResourceConstraintError))
+      throw new Error("Expected entry budget failure");
+    expect(projectAnalysisError(tooMany.error).remediation.action).toBe(
+      "inspect_elf_debug_link reached its max_entries budget of 1. Pass a larger max_entries on the next inspect_elf_debug_link call (range 1..256), then retry.",
+    );
+    expect(tooMany.error.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_entries",
+      effective_value: 1,
+      unit: "count",
+      minimum: 1,
+      maximum: 256,
+      default_value: 128,
+      applies_at: "next_call",
+    });
+    expect((await service.inspect({ path, max_entries: 2 })).ok).toBe(true);
+    const cancelled = await service.inspect(
+      { path },
+      { signal: AbortSignal.abort() },
+    );
+    if (cancelled.ok) throw new Error("Expected cancellation");
+    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   });
 });
 
@@ -201,28 +194,24 @@ it("does not open a conventional lookup path when no candidate is selected", asy
   await mkdir(join(root, ".debug"));
   await writeFile(decoy, elfDebugCandidateFixture());
 
-  const service = createElfDebugLinkService();
-  try {
-    vi.mocked(open).mockClear();
-    const result = await service.inspect({ path });
-    if (!result.ok) throw result.error;
-    const selectedPaths = vi
-      .mocked(open)
-      .mock.calls.map(([selected]) => selected);
-    expect(selectedPaths).toContain(path);
-    expect(selectedPaths).not.toContain(decoy);
-    const report = elfDebugLinkSchema.parse(result.value.normalized_result);
-    expect(report.lookup_paths).toContainEqual({
-      kind: "debug_subdirectory",
-      path: decoy,
-      trust: "observed-untrusted",
-    });
-    expect(report.verification).toBeNull();
-    expect(report.candidate).toBeNull();
-    expect(report.debuglink.status).toBe("present");
-  } finally {
-    await service.close();
-  }
+  const service = closedAfterTest(createElfDebugLinkService());
+  vi.mocked(open).mockClear();
+  const result = await service.inspect({ path });
+  if (!result.ok) throw result.error;
+  const selectedPaths = vi
+    .mocked(open)
+    .mock.calls.map(([selected]) => selected);
+  expect(selectedPaths).toContain(path);
+  expect(selectedPaths).not.toContain(decoy);
+  const report = elfDebugLinkSchema.parse(result.value.normalized_result);
+  expect(report.lookup_paths).toContainEqual({
+    kind: "debug_subdirectory",
+    path: decoy,
+    trust: "observed-untrusted",
+  });
+  expect(report.verification).toBeNull();
+  expect(report.candidate).toBeNull();
+  expect(report.debuglink.status).toBe("present");
 });
 
 it.each(["comparison", "descriptor close", "failed descriptor close"] as const)(
@@ -508,31 +497,27 @@ describe("ELF debug-link streamed candidate boundary", () => {
       }),
     );
     await writeFile(candidatePath, "123456789");
-    const service = createElfDebugLinkService();
-    try {
-      const result = await service.inspect({
-        path,
-        candidate_path: candidatePath,
-      });
-      if (!result.ok) throw result.error;
-      const report = elfDebugLinkSchema.parse(result.value.normalized_result);
-      expect(report.candidate).toMatchObject({
-        format: null,
-        byte_order: null,
-        debug_info: "not_elf",
-        symtab: "not_elf",
-      });
-      expect(report.verification).toMatchObject({
-        status: "matches",
-        crc32: { status: "match", observed_hex: "cbf43926" },
-        build_id: { status: "unavailable", reason: "candidate_not_elf" },
-      });
-      expect(report.limitations).toContain(
-        ELF_DEBUG_LINK_UNAVAILABLE_CHECK_LIMITATION,
-      );
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createElfDebugLinkService());
+    const result = await service.inspect({
+      path,
+      candidate_path: candidatePath,
+    });
+    if (!result.ok) throw result.error;
+    const report = elfDebugLinkSchema.parse(result.value.normalized_result);
+    expect(report.candidate).toMatchObject({
+      format: null,
+      byte_order: null,
+      debug_info: "not_elf",
+      symtab: "not_elf",
+    });
+    expect(report.verification).toMatchObject({
+      status: "matches",
+      crc32: { status: "match", observed_hex: "cbf43926" },
+      build_id: { status: "unavailable", reason: "candidate_not_elf" },
+    });
+    expect(report.limitations).toContain(
+      ELF_DEBUG_LINK_UNAVAILABLE_CHECK_LIMITATION,
+    );
   });
 
   it("streams a candidate larger than the image read budget", async () => {
@@ -548,44 +533,40 @@ describe("ELF debug-link streamed candidate boundary", () => {
     const candidatePath = join(root, FIXTURE_DEBUG_NAME);
     await writeFile(path, image);
     await writeFile(candidatePath, candidate);
-    const service = createElfDebugLinkService();
-    try {
-      const result = await service.inspect({
-        path,
-        candidate_path: candidatePath,
-        max_file_bytes: image.length,
-      });
-      if (!result.ok) throw result.error;
-      const report = elfDebugLinkSchema.parse(result.value.normalized_result);
-      expect(candidate.length).toBeGreaterThan(image.length);
-      expect(report.candidate).toMatchObject({
-        bytes: candidate.length,
-        format: "elf64",
-        byte_order: "little",
-        debug_info: "unknown",
-        symtab: "unknown",
-      });
-      expect(report.verification).toMatchObject({
-        status: "matches",
-        crc32: {
-          status: "match",
-          expected_hex: "5f6d3801",
-          observed_hex: "5f6d3801",
-        },
-        build_id: {
-          status: "unavailable",
-          reason: "candidate_build_id_unknown",
-        },
-      });
-      expect(report.limitations).toEqual(
-        expect.arrayContaining([
-          ELF_DEBUG_LINK_CANDIDATE_PREFIX_LIMITATION,
-          ELF_DEBUG_LINK_UNAVAILABLE_CHECK_LIMITATION,
-        ]),
-      );
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createElfDebugLinkService());
+    const result = await service.inspect({
+      path,
+      candidate_path: candidatePath,
+      max_file_bytes: image.length,
+    });
+    if (!result.ok) throw result.error;
+    const report = elfDebugLinkSchema.parse(result.value.normalized_result);
+    expect(candidate.length).toBeGreaterThan(image.length);
+    expect(report.candidate).toMatchObject({
+      bytes: candidate.length,
+      format: "elf64",
+      byte_order: "little",
+      debug_info: "unknown",
+      symtab: "unknown",
+    });
+    expect(report.verification).toMatchObject({
+      status: "matches",
+      crc32: {
+        status: "match",
+        expected_hex: "5f6d3801",
+        observed_hex: "5f6d3801",
+      },
+      build_id: {
+        status: "unavailable",
+        reason: "candidate_build_id_unknown",
+      },
+    });
+    expect(report.limitations).toEqual(
+      expect.arrayContaining([
+        ELF_DEBUG_LINK_CANDIDATE_PREFIX_LIMITATION,
+        ELF_DEBUG_LINK_UNAVAILABLE_CHECK_LIMITATION,
+      ]),
+    );
   });
 });
 
@@ -613,28 +594,24 @@ describe("ELF debug-link candidate degradation", () => {
       const candidatePath = join(root, FIXTURE_DEBUG_NAME);
       await writeFile(path, image);
       await writeFile(candidatePath, candidate);
-      const service = createElfDebugLinkService();
-      try {
-        const result = await service.inspect({
-          path,
-          candidate_path: candidatePath,
-        });
-        if (!result.ok) throw result.error;
-        const report = elfDebugLinkSchema.parse(result.value.normalized_result);
-        expect(report.candidate).toMatchObject({
-          format: null,
-          byte_order: null,
-          debug_info: "unknown",
-          symtab: "unknown",
-        });
-        expect(report.verification).toMatchObject({
-          status: "matches",
-          crc32: { status: "match" },
-          build_id: { status: "unavailable", reason },
-        });
-      } finally {
-        await service.close();
-      }
+      const service = closedAfterTest(createElfDebugLinkService());
+      const result = await service.inspect({
+        path,
+        candidate_path: candidatePath,
+      });
+      if (!result.ok) throw result.error;
+      const report = elfDebugLinkSchema.parse(result.value.normalized_result);
+      expect(report.candidate).toMatchObject({
+        format: null,
+        byte_order: null,
+        debug_info: "unknown",
+        symtab: "unknown",
+      });
+      expect(report.verification).toMatchObject({
+        status: "matches",
+        crc32: { status: "match" },
+        build_id: { status: "unavailable", reason },
+      });
     },
   );
 
@@ -659,43 +636,39 @@ describe("ELF debug-link candidate degradation", () => {
     const candidatePath = join(root, FIXTURE_DEBUG_NAME);
     await writeFile(path, image);
     await writeFile(candidatePath, candidate);
-    const service = createElfDebugLinkService();
-    try {
-      const result = await service.inspect({
-        path,
-        candidate_path: candidatePath,
-        max_entries: 1,
-      });
-      if (!result.ok) throw result.error;
-      const report = elfDebugLinkSchema.parse(result.value.normalized_result);
-      expect(report.build_id).toMatchObject({
-        status: "observed",
-        hex: FIXTURE_BUILD_ID_HEX,
-      });
-      expect(report.debuglink.status).toBe("present");
-      expect(report.candidate).toMatchObject({
-        format: "elf64",
-        debug_info: "present",
-        symtab: "absent",
-      });
-      expect(report.verification).toMatchObject({
-        status: "matches",
-        crc32: { status: "match" },
-        build_id: {
-          status: "unavailable",
-          binary_hex: FIXTURE_BUILD_ID_HEX,
-          candidate_hex: null,
-          reason: "candidate_build_id_unknown",
-        },
-      });
-      expect(report.limitations).toEqual(
-        expect.arrayContaining([
-          ELF_DEBUG_LINK_CANDIDATE_BUDGET_LIMITATION,
-          ELF_DEBUG_LINK_UNAVAILABLE_CHECK_LIMITATION,
-        ]),
-      );
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createElfDebugLinkService());
+    const result = await service.inspect({
+      path,
+      candidate_path: candidatePath,
+      max_entries: 1,
+    });
+    if (!result.ok) throw result.error;
+    const report = elfDebugLinkSchema.parse(result.value.normalized_result);
+    expect(report.build_id).toMatchObject({
+      status: "observed",
+      hex: FIXTURE_BUILD_ID_HEX,
+    });
+    expect(report.debuglink.status).toBe("present");
+    expect(report.candidate).toMatchObject({
+      format: "elf64",
+      debug_info: "present",
+      symtab: "absent",
+    });
+    expect(report.verification).toMatchObject({
+      status: "matches",
+      crc32: { status: "match" },
+      build_id: {
+        status: "unavailable",
+        binary_hex: FIXTURE_BUILD_ID_HEX,
+        candidate_hex: null,
+        reason: "candidate_build_id_unknown",
+      },
+    });
+    expect(report.limitations).toEqual(
+      expect.arrayContaining([
+        ELF_DEBUG_LINK_CANDIDATE_BUDGET_LIMITATION,
+        ELF_DEBUG_LINK_UNAVAILABLE_CHECK_LIMITATION,
+      ]),
+    );
   });
 });

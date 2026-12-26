@@ -9,6 +9,8 @@ import {
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { resolveMcpRegistrationClients } from "../../../src/application/McpRegistrationCatalog.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
@@ -183,31 +185,27 @@ it("reports workspace .agents/mcp_config.json in client status even without glob
 
 it("resolves Antigravity project registration target to .agents/mcp_config.json", async () => {
   const { home, projectDirectory } = await fixture();
-  const resources = new ArtifactResourceScope();
-  try {
-    const result = await resolveMcpRegistrationClients(
-      {
-        agents: ["antigravity"],
-        global: false,
-        cwd: projectDirectory,
-        home,
-        platform: process.platform,
-        environment: {},
-      },
-      resources,
-    );
-    if (!result.ok) throw result.error;
-    expect(result.value).toEqual([
-      expect.objectContaining({
-        id: "antigravity",
-        scope: "project",
-        format: "json",
-        configPath: join(projectDirectory, ".agents", "mcp_config.json"),
-      }),
-    ]);
-  } finally {
-    await resources.close();
-  }
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const result = await resolveMcpRegistrationClients(
+    {
+      agents: ["antigravity"],
+      global: false,
+      cwd: projectDirectory,
+      home,
+      platform: process.platform,
+      environment: {},
+    },
+    resources,
+  );
+  if (!result.ok) throw result.error;
+  expect(result.value).toEqual([
+    expect.objectContaining({
+      id: "antigravity",
+      scope: "project",
+      format: "json",
+      configPath: join(projectDirectory, ".agents", "mcp_config.json"),
+    }),
+  ]);
 });
 
 it("keeps workspace registration writes inside the selected directory", async () => {
@@ -218,71 +216,67 @@ it("keeps workspace registration writes inside the selected directory", async ()
   });
   const original = await readFile(client.configPath, "utf8");
   await symlink(dirname(client.configPath), dirname(project), "junction");
-  const resources = new ArtifactResourceScope();
-  try {
-    const targets = await resolveMcpRegistrationClients(
-      {
-        agents: ["antigravity"],
-        global: false,
-        cwd: projectDirectory,
-        home,
-        platform: process.platform,
-        environment: {},
-      },
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const targets = await resolveMcpRegistrationClients(
+    {
+      agents: ["antigravity"],
+      global: false,
+      cwd: projectDirectory,
+      home,
+      platform: process.platform,
+      environment: {},
+    },
+    resources,
+  );
+  if (!targets.ok) throw targets.error;
+  const target = targets.value[0];
+  if (target === undefined) throw new Error("missing Antigravity target");
+  const register = () =>
+    registerMcpClientOnHost(
+      target,
+      server(process.execPath),
+      undefined,
       resources,
     );
-    if (!targets.ok) throw targets.error;
-    const target = targets.value[0];
-    if (target === undefined) throw new Error("missing Antigravity target");
-    const register = () =>
-      registerMcpClientOnHost(
-        target,
-        server(process.execPath),
-        undefined,
-        resources,
-      );
-    expect(await register()).toMatchObject({
-      ok: false,
-      error: {
-        message: expect.stringContaining(
-          "outside the selected project directory",
-        ),
-      },
-    });
-    expect(await readFile(client.configPath, "utf8")).toBe(original);
-    await expect(
-      access(`${client.configPath}.rea.backup`),
-    ).rejects.toMatchObject({
+  expect(await register()).toMatchObject({
+    ok: false,
+    error: {
+      message: expect.stringContaining(
+        "outside the selected project directory",
+      ),
+    },
+  });
+  expect(await readFile(client.configPath, "utf8")).toBe(original);
+  await expect(access(`${client.configPath}.rea.backup`)).rejects.toMatchObject(
+    {
       code: "ENOENT",
-    });
-    await unlink(dirname(project));
-    const outside = join(root, "separate", "mcp_config.json");
-    await writeConfiguration(outside, {
-      mcpServers: { other: server("keep") },
-    });
-    const outsideOriginal = await readFile(outside, "utf8");
-    await symlink(dirname(outside), dirname(project), "junction");
-    expect(await register()).toMatchObject({
-      ok: false,
-      error: {
-        message: expect.stringContaining(
-          "outside the selected project directory",
-        ),
-      },
-    });
-    expect(await readFile(outside, "utf8")).toBe(outsideOriginal);
-    await expect(access(`${outside}.rea.backup`)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-    await unlink(dirname(project));
-    expect(await register()).toMatchObject({
-      ok: true,
-      value: { status: "configured" },
-    });
-    expect(await readFile(client.configPath, "utf8")).toBe(original);
-  } finally {
-    await resources.close();
-  }
+    },
+  );
+  await unlink(dirname(project));
+  const outside = join(root, "separate", "mcp_config.json");
+  await writeConfiguration(outside, {
+    mcpServers: { other: server("keep") },
+  });
+  const outsideOriginal = await readFile(outside, "utf8");
+  await symlink(dirname(outside), dirname(project), "junction");
+  expect(await register()).toMatchObject({
+    ok: false,
+    error: {
+      message: expect.stringContaining(
+        "outside the selected project directory",
+      ),
+    },
+  });
+  expect(await readFile(outside, "utf8")).toBe(outsideOriginal);
+  await expect(access(`${outside}.rea.backup`)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await unlink(dirname(project));
+  expect(await register()).toMatchObject({
+    ok: true,
+    value: { status: "configured" },
+  });
+  expect(await readFile(client.configPath, "utf8")).toBe(original);
 });
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(

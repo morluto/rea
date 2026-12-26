@@ -5,6 +5,8 @@ import { crc32 } from "node:zlib";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -72,16 +74,12 @@ it.each([
     await writer.add(sourcePath, new TextReader("target"));
     await writeFile(path, await writer.close());
 
-    const reader = new ZipArtifactReader(path, "zip");
-    try {
-      const entries: ArtifactEntry[] = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      expect(entries).toMatchObject([
-        { path: logicalPath, kind: "symlink", declaredSize: 6 },
-      ]);
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
+    const entries: ArtifactEntry[] = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    expect(entries).toMatchObject([
+      { path: logicalPath, kind: "symlink", declaredSize: 6 },
+    ]);
   },
 );
 
@@ -286,14 +284,10 @@ it("refuses a backslash name that needs a folder where a member is a file", asyn
 
 it("keeps recorded names for readers that look members up by exact name", async () => {
   const path = await writeHostZip(["c\\D.java", ".\\a\\b.txt"]);
-  const reader = new ZipArtifactReader(path, "zip");
-  try {
-    const paths: string[] = [];
-    for await (const entry of reader.entries()) paths.push(entry.path);
-    expect(paths).toEqual(["c\\D.java", ".\\a\\b.txt"]);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
+  const paths: string[] = [];
+  for await (const entry of reader.entries()) paths.push(entry.path);
+  expect(paths).toEqual(["c\\D.java", ".\\a\\b.txt"]);
 });
 
 const writeRawNameZip = async (

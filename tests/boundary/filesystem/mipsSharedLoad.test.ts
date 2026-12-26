@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { open, readFile } from "node:fs/promises";
 import { it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { readMipsElfMetadata } from "../../../src/application/MipsElfMetadata.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
@@ -405,18 +407,14 @@ it("does not equate complete dynamic REL coverage with coverage of another secti
 
 it("preserves the caller cancellation error during a bounded relocation scan", async () => {
   const target = await resolve(fixture(true, 8194));
-  const handle = await open(target.path, "r");
+  const handle = closedAfterTest(await open(target.path, "r"));
   const cancellation = new AnalysisCancelledError("open_binary");
   let checks = 0;
-  try {
-    await assert.rejects(
-      readMipsElfMetadata(handle, target.mips, () => {
-        checks += 1;
-        if (checks === 100) throw cancellation;
-      }),
-      (error) => error === cancellation,
-    );
-  } finally {
-    await handle.close();
-  }
+  await assert.rejects(
+    readMipsElfMetadata(handle, target.mips, () => {
+      checks += 1;
+      if (checks === 100) throw cancellation;
+    }),
+    (error) => error === cancellation,
+  );
 });
