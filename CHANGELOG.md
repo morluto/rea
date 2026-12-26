@@ -56,6 +56,8 @@
 
 - Find a known function in another build. `derive_byte_signature` (`rea derive-byte-signature`) builds a unique byte pattern with address bytes left open, ready for `search_bytes`. Ghidra only. [#4395](https://github.com/morluto/rea/issues/4395).
 
+- Read each part of an ELF or Mach-O string table once when `inspect_binary_hardening` looks for stack protector and fortify imports. Large libraries such as GTK 3 no longer run out of the default `max_file_bytes` allowance and fail. Thanks @ScriptKittenss.
+
 - Stop JavaScript application analysis during HTML parsing and script discovery when the client cancels, and retain observations from completed files.
 - Stop resolving a selected JavaScript application path after cancellation reaches any filesystem step. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop the JavaScript graph cache check when a request is cancelled after sealing its Evidence. The finished Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).

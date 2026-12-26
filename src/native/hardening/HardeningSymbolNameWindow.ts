@@ -3,6 +3,13 @@ import { MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES as MAX_NAME_BYTES } from "../../
 
 export const STREAM_WINDOW_BYTES = 65536;
 
+export const symbolNameReadOrder = (
+  nameOffsets: readonly number[],
+): Uint32Array =>
+  Uint32Array.from(nameOffsets.keys()).sort(
+    (left, right) => nameOffsets[left]! - nameOffsets[right]!,
+  );
+
 export class HardeningSymbolNameWindow {
   #start = 0;
   #bytes: Buffer = Buffer.alloc(0);

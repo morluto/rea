@@ -28,6 +28,7 @@ import { elfStringTableText } from "../../domain/elfStringTable.js";
 import {
   STREAM_WINDOW_BYTES,
   HardeningSymbolNameWindow,
+  symbolNameReadOrder,
 } from "./HardeningSymbolNameWindow.js";
 import {
   type BinaryHardeningImage,
@@ -620,10 +621,7 @@ const stackRow = async (
   let symReader = new BinaryReader(symChunk, true, "macho");
   let symChunkFirst = 0;
   let symChunkCount = 0;
-  const names = new HardeningSymbolNameWindow();
-  let scanned = 0;
-  let unterminated = false;
-  let found: BinaryHardeningRow | null = null;
+  const nameOffsets: number[] = [];
   for (let index = 0; index < nsyms; index += 1) {
     if (index < symChunkFirst || index >= symChunkFirst + symChunkCount) {
       const batch = Math.min(entriesPerChunk, nsyms - index);
@@ -645,13 +643,17 @@ const stackRow = async (
       (wide && symReader.u32(entry + 12) !== 0)
     )
       continue;
-    if (found !== null) {
-      if (nameOffset >= stringSize)
-        malformed("Mach-O symbol name offset is outside the string table");
-      continue;
-    }
     if (nameOffset >= stringSize)
       malformed("Mach-O symbol name offset is outside the string table");
+    nameOffsets.push(nameOffset);
+  }
+  const names = new HardeningSymbolNameWindow();
+  let scanned = 0;
+  let unterminated = false;
+  let found: BinaryHardeningRow | null = null;
+  let foundPosition = Number.POSITIVE_INFINITY;
+  for (const position of symbolNameReadOrder(nameOffsets)) {
+    const nameOffset = nameOffsets[position]!;
     const absPos = stringAt + nameOffset;
     const remaining = stringEnd - absPos;
     const observed =
@@ -665,7 +667,7 @@ const stackRow = async (
       malformed("Mach-O symbol name offset is outside the string table");
     scanned += observed.examinedBytes;
     if (scanned > MAX_BINARY_HARDENING_SYMBOL_SCAN_BYTES)
-      return unknownStackBudget();
+      return found ?? unknownStackBudget();
     if (observed.state === "truncated") {
       unterminated = true;
       continue;
@@ -677,16 +679,21 @@ const stackRow = async (
     )
       continue;
     const name = elfStringTableText(observed) ?? "";
-    if (name === "__stack_chk_fail" || name === "___stack_chk_fail")
+    if (
+      position < foundPosition &&
+      (name === "__stack_chk_fail" || name === "___stack_chk_fail")
+    ) {
+      foundPosition = position;
       found = row(
         "stack_protector",
         "enabled",
         `Undefined symbol ${name} is present.`,
         {
-          offset: stringAt + nameOffset,
+          offset: absPos,
           bytes: Buffer.byteLength(name),
         },
       );
+    }
   }
   if (found !== null) return found;
   if (unterminated)
