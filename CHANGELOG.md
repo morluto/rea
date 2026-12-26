@@ -332,6 +332,8 @@
 
 - Extract SWF JPEG images that carry stray end and start markers between their tables and frame header, together with their separate opacity data. The corrected JPEG shares the movie’s media allowance. [#24602](https://github.com/morluto/rea/pull/24602). Thanks @Plastic-time.
 
+- Report unsupported AVM1 source when a SWF file uses a push value or constant pool introduced by a later version. [#24751](https://github.com/morluto/rea/pull/24751). Thanks @XiaoBinGan.
+
 - Preserve the order of calls in ActionScript 2 array initializers. Show the calls in evaluation order and their results in array order. Read arrays of results that MTASC has already saved in function registers.
 
 - Show conditional expressions in ActionScript 2 when both branches produce a value without changing earlier operands.

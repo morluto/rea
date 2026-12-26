@@ -193,8 +193,6 @@ const readOperands = (
 ): ActionPool => {
   const size = body.length;
   const offset = source.offset;
-  if ((code === 0x96 && version < 4) || (code === 0x88 && version < 5))
-    throw new ScriptStop("unsupported", offset);
   const data = new BinaryReader(body, true, "swf");
   let at = 0;
   const invalid = (): never => {
@@ -280,7 +278,7 @@ const readOperands = (
     )
       throw new ScriptStop("unsupported", offset);
     source.emit(`gotoAndStop(${label.text});`);
-  } else if (code === 0x88) {
+  } else if (code === 0x88 && version >= 5) {
     if (size < 2) return invalid();
     const count = data.u16(0);
     at = 2;
@@ -295,7 +293,7 @@ const readOperands = (
       }
     }
     pool = { values, registerNames };
-  } else if (code === 0x96) {
+  } else if (code === 0x96 && version >= 4) {
     while (at < size) {
       readValue();
     }
