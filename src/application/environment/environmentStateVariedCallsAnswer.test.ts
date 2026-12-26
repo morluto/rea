@@ -68,6 +68,7 @@ describe("served writes whose calls send different members", () => {
         );
       };
       put(clear, { name: "Receipts" }, null);
+      put(set, { name: "Unassigned" }, null);
       put(set, { name: "Mail", ...sent }, owner);
     },
   );
