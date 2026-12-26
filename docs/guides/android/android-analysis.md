@@ -835,6 +835,12 @@ REA never writes to the original APK or launches target code.
 JNI scans reuse the analyzer process without loading the APK into the
 decompiler. They admit at most 64 MiB per DEX member and 256 MiB of DEX bytes,
 with a 4 MiB native-declaration JSON allowance before MCP string escaping.
+JNA interface ancestry is resolved across the examined root DEX members. A
+reference to a class with multiple definitions cannot identify which parent
+the child extends. When a parent is missing or ambiguous, DEX coverage is
+incomplete, or the estimated ancestry index reaches its 32 MiB allowance, the
+report marks unresolved declarations as unknown and retains independently
+observed native declarations.
 Native libraries are processed sequentially: one 64 MiB buffer, 256 MiB total
 selected read work, and a 16 MiB parsed-library-facts allowance. ZIP inventory
 and library counts also have explicit resource bounds. Unexamined occurrences

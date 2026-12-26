@@ -142,6 +142,7 @@
 - Tell callers to ask the JEB project owner to close the active project when the engine requires it before opening another project. [#15319](https://github.com/morluto/rea/issues/15319).
 
 - Link JNA and UniFFI bindings in Android apps to their native exports. `inspect_android_jni_bindings` reads which library each binding class passes to JNA and matches its methods by name, so Rust libraries without `Java_*` exports are covered. [#4447](https://github.com/morluto/rea/issues/4447).
+- Resolve inherited JNA interface declarations across root Android DEX members regardless of ZIP order. Missing or duplicate parent definitions leave ancestry unknown while directly observed declarations are retained. [#24643](https://github.com/morluto/rea/pull/24643).
 - Keep the exports of an Android native library when its JNI table scan reaches a limit. Before, large Rust libraries were reported as failed. [#4447](https://github.com/morluto/rea/issues/4447).
 - Preserve the measured Mach-O header and load-command byte counts in both buffered and positional binary image inspection.
 
