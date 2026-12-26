@@ -1978,6 +1978,23 @@ it.each([
       package: false,
     },
   ],
+  ...scopeCases(
+    {
+      code: true,
+      runtime: true,
+      browser: true,
+      agentenv: true,
+      go_binary: false,
+    },
+    "src/domain/analysisView/recordedExchangeBody.ts",
+    "src/domain/analysisView/recordedMediaType.ts",
+    "src/domain/analysisView/recordedResponseBody.ts",
+    "src/domain/analysisView/webNetworkRouteTemplates.ts",
+  ),
+  [
+    "src/application/FirmwareAnalysisService.ts",
+    { code: true, runtime: true, agentenv: false },
+  ],
   [
     "src/process/ownedDebuggerSession.ts",
     {
