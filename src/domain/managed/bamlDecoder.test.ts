@@ -1021,28 +1021,31 @@ it("reports a short MSBAML header as truncated", () => {
   });
 });
 
-it("reads TextWithConverter only when its converter type id is present", () => {
+it("requires the full suffix of each text record inside its declared size", () => {
   const element = (record: Buffer) =>
     bamlDocument(
       baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
       record,
       baml.elementEnd(),
     );
-  expect(failure(element(baml.textWithConverter("hi")))).toMatchObject({
-    kind: "malformed",
-    format: "baml",
-    field: "TextWithConverter",
-  });
-  expect(
-    decode(
-      element(
-        baml.textWithConverter(
-          "hi",
-          knownType("System.Windows.ThicknessConverter"),
-        ),
-      ),
-    ).elements[0]?.content,
-  ).toEqual(["hi"]);
+  for (const [field, record, required] of [
+    ["TextWithConverter", baml.textWithConverter, 2],
+    ["LiteralContent", baml.literalContent, 8],
+  ] as const) {
+    for (let width = 0; width < required; width += 1)
+      expect(failure(element(record("hi", Buffer.alloc(width))))).toMatchObject(
+        {
+          kind: "malformed",
+          format: "baml",
+          field,
+        },
+      );
+    expect(
+      decode(element(record("hi", Buffer.alloc(required)))).elements[0]
+        ?.content,
+    ).toEqual(["hi"]);
+  }
+  expect(decode(element(baml.text("hi"))).elements[0]?.content).toEqual(["hi"]);
 });
 
 it("stops at its record and element budgets", () => {
