@@ -14,10 +14,14 @@ fi
 if [[ "${1:-}" != --verify ]]; then
   export DEBIAN_FRONTEND=noninteractive
   pkg_options=(-y -o Dpkg::Options::=--force-confnew)
-  pkg update -y
-  pkg upgrade "${pkg_options[@]}"
-  pkg install "${pkg_options[@]}" nodejs-lts npm git x11-repo termux-exec
-  pkg install "${pkg_options[@]}" chromium
+  refresh_termux_index() {
+    printf '%s\n' 'deb https://packages.termux.dev/apt/termux-main stable main' > "$PREFIX/etc/apt/sources.list"
+    apt-get -o APT::Update::Error-Mode=any update
+  }
+  refresh_termux_index
+  apt-get "${pkg_options[@]}" dist-upgrade
+  refresh_termux_index
+  apt-get "${pkg_options[@]}" install nodejs-lts npm git termux-exec openjdk-21 procps
   "$PREFIX/bin/login" "$0" --verify
   exit
 fi
@@ -37,8 +41,25 @@ npm_bin=$(node scripts/ci/install-npm-toolchain.mjs "$report")
 export PATH="$npm_bin:$PATH"
 node --version
 npm --version
-dpkg-query -W nodejs-lts chromium termux-exec
+dpkg-query -W nodejs-lts termux-exec openjdk-21 procps
+[[ "$(command -v ps)" == "$PREFIX/bin/ps" ]]
+ps --version
 npm ci
-npm run build:termux
-unset PLAYWRIGHT_BROWSERS_PATH npm_config_playwright_browsers_path npm_package_config_playwright_browsers_path
-node scripts/verify/termux/browser.mjs
+printf '%s\n' 'Building the verifier-only unbundled Android runtime'
+node scripts/clean-build-output.mjs
+node --max-old-space-size=3072 node_modules/typescript-termux/lib/tsc.js --noCheck -p tsconfig.build.json
+node --import ./scripts/record-catalog-digests.mjs scripts/record-runtime-metadata.mjs
+node scripts/verify/termux/jadx-unbundled-runtime.mjs
+npm run artifacts:skills
+node scripts/verify/termux/jadx-host.mjs
+fixtures="$report/android-fixtures"
+mkdir -p "$fixtures"
+tar -xf "$report/android-fixtures.tar" -C "$fixtures"
+apk=$(node -p "require(\"./scripts/fixtures/android/apidemos.json\").filename")
+set -- "$fixtures"/jadx-headless-mcp-*-all.jar
+[[ "$#" == 1 && -f "$1" ]]
+chmod 400 "$fixtures/$apk" "$1"
+REA_ANDROID_TEST_APK="$fixtures/$apk" \
+  REA_JADX_MCP_JAR="$1" \
+  REA_ANDROID_REPORT="$report/jadx-report.json" \
+  node scripts/verify/android/analysis.mjs

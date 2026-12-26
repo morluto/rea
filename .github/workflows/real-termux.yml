@@ -1,12 +1,8 @@
-name: Real Termux browser verification
+name: Real Termux JADX ownership verification
+run-name: Verify the exact Termux pull request source
 
 on:
   workflow_dispatch:
-    inputs:
-      verify_jvm:
-        description: Check offline JVM class bytes through CLI and MCP instead of browser capture
-        type: boolean
-        default: false
 
 concurrency:
   group: real-termux-${{ github.ref }}
@@ -17,9 +13,7 @@ permissions:
 
 env:
   HUSKY: "0"
-  TURBO_TOKEN: "${{ (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')) && secrets.TURBO_TOKEN || '' }}"
-  TURBO_TEAM: ${{ vars.TURBO_TEAM }}
-  TURBO_CACHE: "${{ (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')) && 'local:rw,remote:rw' || 'local:rw,remote:r' }}"
+  REA_PR_SOURCE: 51e23fab4fbb3ad7021a46aa095b2e7b6416feab
 
 jobs:
   real-termux:
@@ -27,19 +21,34 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify contributor source and record the emulator harness revision
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = "$REA_PR_SOURCE"
+          git diff --quiet "$REA_PR_SOURCE" HEAD -- . \
+            ':(exclude).github/workflows/real-termux.yml' \
+            ':(exclude)scripts/verify/android/cli-cancellation.mjs' \
+            ':(exclude)scripts/verify/termux/emulator.sh' \
+            ':(exclude)scripts/verify/termux/in-app.sh' \
+            ':(exclude)scripts/verify/termux/jadx-host.mjs' \
+            ':(exclude)scripts/verify/termux/jadx-unbundled-runtime.mjs'
+          diagnostics="$RUNNER_TEMP/rea-termux/diagnostics"
+          mkdir -p "$diagnostics"
+          printf 'pr_source=%s\nharness=%s\nbuild=verifier-only unbundled Android runtime\n' \
+            "$REA_PR_SOURCE" "$(git rev-parse HEAD)" | tee "$diagnostics/source-revisions.txt"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: inputs.verify_jvm
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
-      - uses: ./.github/actions/npm-cache
-        if: inputs.verify_jvm
-      - name: Install dependencies
-        if: inputs.verify_jvm
-        run: npm ci
-      - name: Compile REA for the JVM check
-        if: inputs.verify_jvm
-        run: npm run build:cached
+      - name: Stage checksum-pinned JADX fixtures
+        shell: bash
+        run: |
+          fixtures="$RUNNER_TEMP/rea-termux/android-fixtures"
+          node scripts/fixtures/android/fetch.mjs "$fixtures"
+          tar -cf "$RUNNER_TEMP/rea-termux/android-fixtures.tar" -C "$fixtures" .
       - name: Download the pinned Termux app and verify its release checksum
         shell: bash
         run: |
@@ -58,9 +67,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run the selected check in the Termux app
-        env:
-          VERIFY_JVM: ${{ inputs.verify_jvm }}
+      - name: Build and verify JADX inside Termux
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 30
@@ -75,6 +82,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: termux-browser-diagnostics
+          name: termux-jadx-diagnostics
           path: ${{ runner.temp }}/rea-termux/diagnostics
-          if-no-files-found: warn
+          if-no-files-found: error
