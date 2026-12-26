@@ -45,6 +45,7 @@
 * **artifacts:** inventory Amiga Hunk executables and extract code hunks offline ([#14932](https://github.com/morluto/rea/issues/14932)) ([6ba5caa](https://github.com/morluto/rea/commit/6ba5caa5ca8b936e2594e7af62c8805e82d86dd3))
 * **artifacts:** inventory and extract Linux romfs filesystem images offline ([#15138](https://github.com/morluto/rea/issues/15138)) ([2b7c92e](https://github.com/morluto/rea/commit/2b7c92e2cdbaa4657c7ffdba06bd0d9e74775e6e))
 * **artifacts:** inventory Minecraft region files ([#24278](https://github.com/morluto/rea/issues/24278)) ([9f38e8f](https://github.com/morluto/rea/commit/9f38e8fc42d6e6b61ee8e56e4289617a66e11544))
+* **artifacts:** list and extract files in EROFS images ([3fa777e](https://github.com/morluto/rea/commit/3fa777e9263d83b0dd93ec00e9dc96d2fec531e5))
 * **artifacts:** list and extract files in ext4 images ([#24616](https://github.com/morluto/rea/issues/24616)) ([46360c0](https://github.com/morluto/rea/commit/46360c07e94c7287815b3947c9194eb9a2574ae0))
 * **artifacts:** preserve source ranges and timestamp text for Kubernetes audit stages ([#19309](https://github.com/morluto/rea/issues/19309)) ([c7cf0d3](https://github.com/morluto/rea/commit/c7cf0d32f34883623bb35e8324c5e213f855a4a4))
 * **artifacts:** propose shortcut inspection for directory members ([#22150](https://github.com/morluto/rea/issues/22150)) ([d346aca](https://github.com/morluto/rea/commit/d346aca22784d4515e54d946c059c962475552fc))
@@ -1103,6 +1104,7 @@
 * **environment:** respect recorded page size and offset aliases ([#23126](https://github.com/morluto/rea/issues/23126)) ([5821213](https://github.com/morluto/rea/commit/5821213e72a4018b97411f411f6e616ee3cff247))
 * **environment:** sort mixed list values consistently ([#22481](https://github.com/morluto/rea/issues/22481)) ([6655da8](https://github.com/morluto/rea/commit/6655da8529553ebd7bd9c029e0ff2f2d97b8c7b0))
 * **erlang-beam:** report truncated header and form extents ([#21185](https://github.com/morluto/rea/issues/21185)) ([7a05342](https://github.com/morluto/rea/commit/7a053429879f58afbddea7e1808c341c1aee0c61))
+* **erofs:** keep file data inside the filesystem and charge shared indexes ([7f5e7b9](https://github.com/morluto/rea/commit/7f5e7b9703be147597eab89fd2da5827264ac3c4))
 * **errors:** ask for a smaller value when a request exceeds the largest that fits ([#23951](https://github.com/morluto/rea/issues/23951)) ([31f8994](https://github.com/morluto/rea/commit/31f8994bde4221eb30ef1c4dd3c24aaf568016a3))
 * **errors:** ask for one argument set when the input completes several alternatives ([#18348](https://github.com/morluto/rea/issues/18348)) ([7b51c6e](https://github.com/morluto/rea/commit/7b51c6eda54f79c02dcad962a9803070a9b3dfc2))
 * **errors:** deliver partial observations without their undefined members ([d6a2a7c](https://github.com/morluto/rea/commit/d6a2a7c30d1fe993598f0a7a59af75df5ef1327b))
@@ -1340,6 +1342,7 @@
 * **javascript:** resolve retained application summaries in graph workflows ([#19418](https://github.com/morluto/rea/issues/19418)) ([5d175bd](https://github.com/morluto/rea/commit/5d175bd9c093602117dc4e248a2173eb85027432))
 * **javascript:** skip export bindings when selecting a verifier module seed ([#20647](https://github.com/morluto/rea/issues/20647)) ([90eece3](https://github.com/morluto/rea/commit/90eece3e4087977c60f9c45f0cf808ac7b260737))
 * **javascript:** stop cancelled artifact inventory indexing ([#22629](https://github.com/morluto/rea/issues/22629)) ([d4d33aa](https://github.com/morluto/rea/commit/d4d33aad706e5e089be288f6288f79ee6421c3d9))
+* **javascript:** stop cancelled Evidence cache admission ([#24735](https://github.com/morluto/rea/issues/24735)) ([bbad9b3](https://github.com/morluto/rea/commit/bbad9b370652e5b7665a7edb1c8aad286857093a))
 * **javascript:** stop cancelled path admission ([#24697](https://github.com/morluto/rea/issues/24697)) ([e1b8669](https://github.com/morluto/rea/commit/e1b8669543f377f7a54e04fb1a125c6178c1b246))
 * **javascript:** stop HTML analysis on cancellation ([#24284](https://github.com/morluto/rea/issues/24284)) ([d9275bb](https://github.com/morluto/rea/commit/d9275bb07c56cc7f8c455c56db4306556739dd26))
 * **javascript:** stop matching a removed source to another source's unchanged file ([#23881](https://github.com/morluto/rea/issues/23881)) ([06e0e03](https://github.com/morluto/rea/commit/06e0e03b64cc1291e6d9913881c5438da68766bc))
@@ -1506,6 +1509,7 @@
 * **mcp:** stop cancelled filtered extraction views ([#24679](https://github.com/morluto/rea/issues/24679)) ([b8ef050](https://github.com/morluto/rea/commit/b8ef050ba175a636808c35f6dabae5d369821032))
 * **mcp:** stop cancelled filtered inventory pages ([#24673](https://github.com/morluto/rea/issues/24673)) ([3eda15c](https://github.com/morluto/rea/commit/3eda15c684954d43af08d8f530f4217316f15382))
 * **mcp:** stop cancelled guidance bundle reads ([#24417](https://github.com/morluto/rea/issues/24417)) ([e437d4d](https://github.com/morluto/rea/commit/e437d4df61354687c87772acfc806644816da599))
+* **mcp:** stop cancelled known-metadata replies ([#24714](https://github.com/morluto/rea/issues/24714)) ([f8c18dd](https://github.com/morluto/rea/commit/f8c18dd485961fba83719cb100694225a7420d1c))
 * **mcp:** stop cancelled process comparison source validation ([#24529](https://github.com/morluto/rea/issues/24529)) ([7fbedbf](https://github.com/morluto/rea/commit/7fbedbf35b0a858ae01b2a64fe98075644425428))
 * **mcp:** stop cancelled process comparisons between captures ([7fbedbf](https://github.com/morluto/rea/commit/7fbedbf35b0a858ae01b2a64fe98075644425428))
 * **mcp:** stop cancelled ranked artifact inventory views ([#24639](https://github.com/morluto/rea/issues/24639)) ([1b907d6](https://github.com/morluto/rea/commit/1b907d6173ca09dbd650e496d99da0a3c0f6dc7b))
@@ -2684,6 +2688,7 @@
 * **zip:** report package files cut inside a fixed ZIP record as truncated ([#22067](https://github.com/morluto/rea/issues/22067)) ([89434b6](https://github.com/morluto/rea/commit/89434b6ba923a4951d39168b734498ddb1e1372c))
 * **zip:** report the byte shortfall in truncated end comments ([#24219](https://github.com/morluto/rea/issues/24219)) ([d34efc6](https://github.com/morluto/rea/commit/d34efc677a48889904f1976d97784ff3ec0686e3))
 * **zip:** report truncated records in wheels, NuGet packages and VSIX files ([#23503](https://github.com/morluto/rea/issues/23503)) ([cff5204](https://github.com/morluto/rea/commit/cff52045f907baceaaba49d530e0181a8ebd6a5b))
+* **zip:** require trailing entries to resolve their disk start ([#24725](https://github.com/morluto/rea/issues/24725)) ([89945e9](https://github.com/morluto/rea/commit/89945e94cf7ee615bcc88597e7b53e9d29994417))
 
 
 ### Performance Improvements
