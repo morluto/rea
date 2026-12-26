@@ -40,7 +40,7 @@ import {
   readBinaryNinjaCode,
 } from "./BinaryNinjaPaging.js";
 import {
-  BINARY_NINJA_XREF_LIMITATION,
+  binaryNinjaOperationLimitations,
   type BinaryNinjaOperation,
 } from "./BinaryNinjaProviderCapabilities.js";
 import {
@@ -816,7 +816,6 @@ export class BinaryNinjaOperationRunner {
       ))
         sources.add(binaryNinjaAddressSchema.parse(row.Callsite));
     this.referencesTruncated = true;
-    this.limitations.push(BINARY_NINJA_XREF_LIMITATION);
     return [...sources];
   }
 
@@ -853,6 +852,7 @@ export class BinaryNinjaOperationRunner {
     operation: BinaryNinjaOperation,
     parameters: Readonly<Record<string, JsonValue>>,
   ): Promise<JsonValue> {
+    this.limitations.push(...binaryNinjaOperationLimitations(operation));
     if (operation === "list_procedures" || operation === "search_procedures") {
       const items = (await this.functions()).map((fn) => ({
         address: fn.address,

@@ -166,10 +166,15 @@ describe("Binary Ninja provider", () => {
         }),
       });
       if (!config.ok) throw config.error;
-      const candidate = new BinaryNinjaProvider(
-        config.value,
-        () => new RecordingBinaryNinjaMcp(target, bytes),
-      );
+      const producer = new RecordingBinaryNinjaMcp(target, bytes);
+      producer.strings = [
+        {
+          address: "0x402000",
+          type: "AsciiString",
+          bytes: Buffer.from("REA_UTF8_"),
+        },
+      ];
+      const candidate = new BinaryNinjaProvider(config.value, () => producer);
       const session = new BinarySession(
         SessionProviderRouter.selectable(
           new AnalysisProviderRegistry([candidate]),
@@ -213,6 +218,21 @@ describe("Binary Ninja provider", () => {
         });
         const dossier = await analyze("analyze_function");
         const xrefs = await analyze("xrefs");
+        for (const [operation, input, expected] of [
+          ["list_strings", {}, [{ address: "0x402000", value: "REA_UTF8_" }]],
+          ["search_strings", { pattern: "é" }, []],
+        ] as const) {
+          const response = await session.execute(operation, input);
+          if (!response.ok) throw response.error;
+          expect(response.value.result).toEqual(expected);
+          const coverage = expect.stringContaining("ASCII prefix");
+          expect(response.value.limitations).toContainEqual(coverage);
+          expect(
+            candidate
+              .capabilities()
+              .find((entry) => entry.operation === operation)?.limitations,
+          ).toContainEqual(coverage);
+        }
         expect(instructions.result).toMatchObject({ limitations: [] });
         const { limitations } = functionDossierSchema.parse(dossier.result);
         expect(limitations).toEqual(

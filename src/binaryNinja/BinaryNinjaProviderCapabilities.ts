@@ -41,6 +41,17 @@ export const BINARY_NINJA_LIMITATIONS = Object.freeze([
 export const BINARY_NINJA_XREF_LIMITATION =
   "Binary Ninja MCP exposes code references only into function entries. References into other addresses include data references only; additional code references remain unknown.";
 
+export const binaryNinjaOperationLimitations = (
+  operation: BinaryNinjaOperation,
+): readonly string[] => {
+  if (operation === "xrefs") return [BINARY_NINJA_XREF_LIMITATION];
+  if (operation === "list_strings" || operation === "search_strings")
+    return [
+      "Binary Ninja may define only an ASCII prefix of a longer string. A missing match does not rule out text in the file.",
+    ];
+  return [];
+};
+
 export const binaryNinjaCapabilities = (
   config: Pick<AppConfig, "regexMatchingDeadline" | "regexWorkerHeapRequest">,
 ): readonly CapabilityDescriptor[] =>
@@ -61,7 +72,7 @@ export const binaryNinjaCapabilities = (
     },
     limitations: [
       ...BINARY_NINJA_LIMITATIONS,
-      ...(operation === "xrefs" ? [BINARY_NINJA_XREF_LIMITATION] : []),
+      ...binaryNinjaOperationLimitations(operation),
       ...(operation === "search_procedures" || operation === "search_strings"
         ? [
             launchRegexMatchingLimitation(
