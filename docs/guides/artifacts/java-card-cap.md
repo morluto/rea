@@ -39,6 +39,6 @@ The root's `format_metadata` (`kind: "java-card-cap"`) gives:
 The ZIP inventory still lists these components. For a Header or Applet CRC32
 failure, `--integrity-policy record-and-continue` keeps intact siblings
 available and records the failed component as unreadable when the directory is
-complete. Its bytes are unavailable for extraction.
+complete. Applet recovery requires a Header file listed in the same directory. Its bytes are unavailable for extraction.
 
 Method bytecode, the constant pool, imports and APDU handling are not decoded.

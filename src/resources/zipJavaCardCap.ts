@@ -19,7 +19,10 @@ import {
 
 const MAX_LISTED_COMPONENTS = 256;
 
-export type JavaCardIdentityComponent = "header" | "applet";
+export interface JavaCardIdentityComponent {
+  readonly kind: "header" | "applet";
+  readonly directory: string;
+}
 
 type ZipJavaCardComponent = {
   readonly entry: Entry;
@@ -47,7 +50,7 @@ export class ZipJavaCardComponents {
     if (kind === "header") this.#headers.push({ directory, entry });
     else if (kind === "applet") this.#applets.push({ directory, entry });
     else return undefined;
-    return kind;
+    return { kind, directory };
   }
 
   async observe(

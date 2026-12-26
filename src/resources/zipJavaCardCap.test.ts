@@ -180,6 +180,28 @@ it("still refuses a CRC mismatch in other ZIP member content", async () => {
   ).rejects.toThrow(/CRC32/i);
 });
 
+it.each([
+  ["no header", []],
+  [
+    "a header from another package",
+    [{ ...HEADER, name: "other/javacard/Header.cap" }],
+  ],
+] as const)(
+  "refuses a damaged applet when the ZIP has %s",
+  async (_name, other) => {
+    const path = await createTestTempFile(
+      "rea-java-card-",
+      "ordinary.zip",
+      zipArchive([{ ...APPLET, crc: 0 }, ...other]),
+    );
+    await expect(
+      scanCanonicalArtifactInventory(path, {
+        integrity: "record-and-continue",
+      }),
+    ).rejects.toThrow(/CRC32/i);
+  },
+);
+
 it("adds nothing to a ZIP without a Java Card header", async () => {
   expect(await observe([APPLET, { name: "Header.cap" }])).toBeUndefined();
 });
