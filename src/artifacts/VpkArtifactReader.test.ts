@@ -16,7 +16,10 @@ import {
   createTestTempDirectory,
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
-import { DEFAULT_VPK_READER_LIMITS } from "../domain/artifactReaderLimits.js";
+import {
+  DEFAULT_VPK_READER_LIMITS,
+  resolveArtifactReaderLimits,
+} from "../domain/artifactReaderLimits.js";
 import { VPK_FIXTURE_ENTRIES, vpk } from "../domain/vpk.fixture.js";
 import { ArtifactReaderFailure } from "../resources/index.js";
 import { VpkArtifactReader } from "./VpkArtifactReader.js";
@@ -410,6 +413,107 @@ describe("VPK reader", () => {
         }),
       }),
     ]);
+  });
+
+  it.each([
+    {
+      name: "in a complete tree",
+      image: () => vpk(),
+      limits: {},
+      requirement: { required_value: 44 },
+      limitations: ["artifact_limits.expanded_bytes"],
+    },
+    {
+      name: "after the entry limit",
+      image: () => vpk(),
+      limits: { entry_count: 2 },
+      requirement: { lower_bound: 31 },
+      limitations: [
+        "artifact_limits.vpk.entry_count",
+        "artifact_limits.expanded_bytes",
+      ],
+    },
+    {
+      name: "after a damaged record",
+      image: () =>
+        vpk([
+          ...LOCAL.slice(0, 2),
+          {
+            extension: "vmt",
+            directory: "materials",
+            name: "z",
+            terminator: 0,
+          },
+        ]),
+      limits: {},
+      requirement: { lower_bound: 31 },
+      limitations: [
+        "does not end with 0xffff",
+        "artifact_limits.expanded_bytes",
+      ],
+    },
+  ])(
+    "keeps the members within the byte allowance $name",
+    async ({ image, limits, requirement, limitations }) => {
+      const causes: unknown[] = [];
+      const result = await readArtifactEntries(
+        new VpkArtifactReader(
+          await write(image()),
+          undefined,
+          { ...DEFAULT_VPK_READER_LIMITS, ...limits },
+          13,
+        ),
+        (cause) => causes.push(cause),
+      );
+      expect([...result.contents]).toEqual([
+        ["scripts/items/readme.txt", Buffer.from("embedded text")],
+      ]);
+      expect(causes).toEqual([
+        expect.objectContaining({
+          reason: "limit",
+          readerLimit: expect.objectContaining({
+            parameter: "artifact_limits.expanded_bytes",
+            ...requirement,
+          }),
+        }),
+      ]);
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: limitations.map((text) => expect.stringContaining(text)),
+        },
+      ]);
+    },
+  );
+
+  it("keeps the package facts when the members exceed the byte allowance", async () => {
+    await expect(
+      inventoryArtifact(await write(vpk()), {
+        readerLimits: resolveArtifactReaderLimits({ expanded_bytes: 13 }),
+      }),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      partialObservation: {
+        normalized_result: {
+          coverage: { status: "unknown" },
+          occurrences: expect.arrayContaining([
+            expect.objectContaining({
+              format_metadata: expect.objectContaining({
+                kind: "vpk",
+                format_version: 2,
+                entry_count: 1,
+                archive_entry_count: 0,
+                archive_indexes: [],
+              }),
+            }),
+            expect.objectContaining({
+              logical_path: "scripts/items/readme.txt",
+              hash_status: "verified",
+            }),
+          ]),
+        },
+      },
+    });
   });
 
   it("refuses a small tree whose shared directory expands past the path limit", async () => {

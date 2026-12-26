@@ -7,17 +7,11 @@ export class StoredArtifactExpansion {
     if (size !== null) this.#bytes += BigInt(size);
   }
 
-  admit(
-    encodedBytes: number,
-    expandedBytes: number | undefined,
-    requirement: "exact" | "lower-bound" = "exact",
-  ) {
+  admit(encodedBytes: number, expandedBytes: number | undefined) {
     const budget = admitArtifactExpansion(
       this.#bytes,
       encodedBytes,
       expandedBytes,
-      "capacity",
-      requirement,
     );
     return { declaredBytes: Number(this.#bytes), budget };
   }

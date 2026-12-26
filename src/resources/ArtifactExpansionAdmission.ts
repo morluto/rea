@@ -46,10 +46,9 @@ export const admitArtifactExpansion = (
   encodedBytes: number,
   expandedBytes: number | undefined,
   boundary: ExpansionBoundary = "capacity",
-  requirement: ExpansionRequirement = "exact",
 ): number => {
   const budget = artifactExpansionBudgetBytes(encodedBytes, expandedBytes);
   if (declared > budget)
-    throw expansionRefusal(budget, declared, boundary, requirement);
+    throw expansionRefusal(budget, declared, boundary, "exact");
   return budget;
 };

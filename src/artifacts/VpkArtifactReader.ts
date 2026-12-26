@@ -27,9 +27,10 @@ import {
   ArtifactReaderFailure,
   artifactParseFailure,
   artifactReaderLimitFailure,
+  chargeArtifactExpansion,
+  createArtifactExpansionBudget,
   type ArtifactEntry,
 } from "../resources/index.js";
-import { StoredArtifactExpansion } from "./artifactExpansionAdmission.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import { artifactSegmentSource } from "./ArtifactSegmentStream.js";
 import type { ArtifactMemberLifecycle } from "./OwnedArtifactStream.js";
@@ -38,7 +39,10 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-type VpkArtifactEntry = ArtifactEntry & { readonly declaredSize: number };
+type VpkArtifactEntry = ArtifactEntry & {
+  readonly declaredSize: number;
+  readonly formatMetadata: VpkEntry["metadata"];
+};
 
 const treeStop = (
   cause: unknown,
@@ -134,15 +138,18 @@ export class VpkArtifactReader extends PositionalArtifactReader<
         header.headerBytes,
         Math.min(header.treeBytes, fileSize - header.headerBytes),
       );
-      const entries: VpkArtifactEntry[] = [];
-      const archives = new Set<number>();
-      let archiveEntries = 0;
+      const walked: VpkArtifactEntry[] = [];
       const paths = new ArtifactPathRegistry({
         group: "vpk",
         maxParts: this.limits.path_parts,
         maxNodes: this.limits.path_nodes,
       });
-      const expansion = new StoredArtifactExpansion();
+      const expansion = createArtifactExpansionBudget(
+        fileSize,
+        this.expandedBytes,
+      );
+      let storedBytes = 0;
+      let admitted = 0;
       const pathBytes = new Budget(this.limits.path_bytes);
       const parsed = vpkEntries(tree, header, (bytes) => {
         pathBytes.charge(bytes, () =>
@@ -156,58 +163,70 @@ export class VpkArtifactReader extends PositionalArtifactReader<
         );
       });
       let treeEnd: number | undefined;
-      let terminalFailure: ArtifactReaderFailure | undefined;
+      let treeFailure: ArtifactReaderFailure | undefined;
       try {
         let next = parsed.next();
         for (; !next.done; next = parsed.next()) {
-          if (next.value === "pause" || entries.length % 1024 === 0) {
+          if (next.value === "pause" || walked.length % 1024 === 0) {
             await setImmediate();
             this.assertOpen(signal);
           }
           if (next.value === "pause") continue;
-          if (entries.length >= this.limits.entry_count)
+          if (walked.length >= this.limits.entry_count)
             throw artifactReaderLimitFailure(
               "artifact_limits.vpk.entry_count",
               this.limits.entry_count,
               "count",
-              { lowerBound: entries.length + 1 },
+              { lowerBound: walked.length + 1 },
               "memory",
             );
           paths.reservePath(next.value.path);
-          const { metadata } = next.value;
-          if (
-            metadata.storage === "archive" &&
-            metadata.archive_index !== null
-          ) {
-            archiveEntries += 1;
-            archives.add(metadata.archive_index);
-          }
           const entry = this.#entry(next.value, header, fileSize);
-          if (!this.#unavailable.has(entry.adapterKey))
-            expansion.add(entry.declaredSize);
-          entries.push(entry);
+          const bytes = this.#unavailable.has(entry.adapterKey)
+            ? 0
+            : entry.declaredSize;
+          storedBytes += bytes;
+          if (admitted === walked.length && expansion.tryCharge(bytes))
+            admitted += 1;
+          walked.push(entry);
         }
         treeEnd = next.value;
       } catch (cause: unknown) {
-        terminalFailure = treeStop(cause, signal);
+        treeFailure = treeStop(cause, signal);
       }
-      expansion.admit(
-        fileSize,
-        this.expandedBytes,
-        terminalFailure === undefined ? "exact" : "lower-bound",
+      const expansionFailure = chargeArtifactExpansion(
+        expansion,
+        storedBytes - expansion.used,
+        "capacity",
+        treeFailure === undefined ? "exact" : "lower-bound",
       );
+      const terminalFailure = expansionFailure ?? treeFailure;
+      const entries = walked.slice(0, admitted);
+      const archives = entries.flatMap(
+        ({ formatMetadata: { storage, archive_index } }) =>
+          storage === "archive" && archive_index !== null
+            ? [archive_index]
+            : [],
+      );
+      const archiveIndexes = [...new Set(archives)].sort(
+        (left, right) => left - right,
+      );
+      const outside =
+        entries.filter(({ adapterKey }) => this.#unavailable.has(adapterKey))
+          .length - archives.length;
       const limitations = [
         vpkSizeLimitation(header, fileSize),
-        terminalFailure?.message,
+        treeFailure?.message,
+        expansionFailure?.message,
         treeEnd === undefined || treeEnd === header.treeBytes
           ? undefined
           : `The directory tree ends after ${String(treeEnd)} of its ${String(header.treeBytes)} declared bytes.`,
-        archiveEntries === 0
+        archives.length === 0
           ? undefined
-          : `${String(archiveEntries)} of ${String(entries.length)} members store bytes in ${String(archives.size)} numbered companion archives, which are not opened.`,
-        this.#unavailable.size === archiveEntries
+          : `${String(archives.length)} of ${String(entries.length)} members store bytes in ${String(archiveIndexes.length)} numbered companion archives, which are not opened.`,
+        outside === 0
           ? undefined
-          : `${String(this.#unavailable.size - archiveEntries)} members extend past the end of the data section or the file.`,
+          : `${String(outside)} members extend past the end of the data section or the file.`,
       ].filter((limitation) => limitation !== undefined);
       return {
         entries,
@@ -224,8 +243,8 @@ export class VpkArtifactReader extends PositionalArtifactReader<
           tree_bytes: header.treeBytes,
           sections: header.sections,
           entry_count: entries.length,
-          archive_entry_count: archiveEntries,
-          archive_indexes: [...archives].sort((left, right) => left - right),
+          archive_entry_count: archives.length,
+          archive_indexes: archiveIndexes,
         },
       };
     } catch (cause: unknown) {

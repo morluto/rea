@@ -50,6 +50,8 @@ Members stored in this file count toward `artifact_limits.expanded_bytes`.
 A refusal reports the total as `reader_limit.required_value`. If the read stopped
 partway through the tree, `reader_limit.lower_bound` counts only the members
 before that point.
+The failure keeps the header facts and the members, in tree order, that fit the
+allowance.
 
 ## Limitations
 
