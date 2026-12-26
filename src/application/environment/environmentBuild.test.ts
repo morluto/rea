@@ -274,6 +274,38 @@ describe("buildEnvironment naming and refusals", () => {
     });
   });
 
+  it("names its projection budget and builds within a raised one", async () => {
+    const root = await createTestTempDirectory("rea-environment-build-");
+    const plan = async (maxProjectionBytes: number) =>
+      buildEnvironment(
+        await buildInput(root, undefined, {
+          maxProjectionBytes,
+          dryRun: true,
+        }),
+      );
+    const refused = await plan(4096);
+    if (refused.ok) throw new Error("Expected a projection refusal");
+    expect(projectAnalysisError(refused.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        operation: "environment-build",
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_projection_bytes",
+          effective_value: 4096,
+          default_value: 100_663_296,
+          maximum: 1_073_741_824,
+        },
+      },
+    });
+
+    expect(await plan(1_073_741_824)).toMatchObject({
+      ok: true,
+      value: { status: "planned", state: { served: true } },
+    });
+  });
+
   it("refuses an occupied directory and leaves it as it was", async () => {
     const root = await createTestTempDirectory("rea-environment-build-busy-");
     const input = await buildInput(root);

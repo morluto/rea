@@ -301,6 +301,32 @@ describe("served collection history", () => {
 });
 
 describe("deriveEnvironmentState", () => {
+  it("derives within the projection budget the manifest selected", async () => {
+    const within = (max_projection_bytes: number) =>
+      deriveEnvironmentState(
+        {
+          ...source,
+          manifest: {
+            ...source.manifest,
+            view: { ...source.manifest.view, max_projection_bytes },
+          },
+        },
+        fixture.capture,
+      );
+    expect(await within(4096)).toMatchObject({
+      ok: false,
+      error: {
+        limit: {
+          parameter: "view.max_projection_bytes",
+          effective_value: 4096,
+        },
+      },
+    });
+    const derived = await within(1_073_741_824);
+    if (!derived.ok) throw derived.error;
+    expect(derived.value.entities).toEqual(state.entities);
+  });
+
   it("derives the state inspect-analysis-view projects from the capture with the manifest's rules, under the same Evidence id", async () => {
     const derived = await deriveEnvironmentState(source, fixture.capture);
     if (!derived.ok) throw derived.error;

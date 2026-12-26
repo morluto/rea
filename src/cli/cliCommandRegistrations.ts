@@ -180,12 +180,21 @@ export const CLI_COMMAND_REGISTRATIONS = {
       ),
   ),
   managed: withAnalysis(
-    () => import("./managedCommands.js"),
+    () => import("./managedInspectionCommands.js"),
     (module, context) =>
-      module.registerManagedCommands(
+      module.registerManagedInspectionCommands(
         context.cli,
         context.logger,
-        context.analysis,
+        context.analysis.runProviderAnalysis,
+      ),
+  ),
+  managedWorkflow: withAnalysis(
+    () => import("./managedCommands.js"),
+    (module, context) =>
+      module.registerManagedWorkflowCommands(
+        context.cli,
+        context.logger,
+        context.analysis.runManagedProviderEvidence,
       ),
   ),
   firmware: cliRegistrarWithEnvironment(
@@ -383,7 +392,7 @@ const CLI_FAMILY_REGISTRATIONS: {
     "artifactComparison",
     "appleBundleArtifact",
   ],
-  managed: ["managed"],
+  managed: ["managed", "managedWorkflow"],
   firmware: ["firmware"],
   uefi: ["uefi"],
   android: ["android"],
