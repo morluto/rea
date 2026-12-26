@@ -16,30 +16,23 @@ it("retains an uncertain stream acquisition and release as candidates", () => {
     const stream = fs.createReadStream("input", { start: -1 });
     stream.close();
   `);
-  expect(graph.relations).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        relation: "acquires",
-        resolution: "candidate",
-      }),
-      expect.objectContaining({
-        relation: "releases",
-        resolution: "candidate",
-      }),
-    ]),
-  );
-  expect(graph.unknowns).toEqual(
-    expect.arrayContaining([
+  const resource = graph.nodes.find((node) => node.kind === "resource");
+  expect(resource?.label).toBe("createReadStream");
+  for (const relation of ["acquires", "releases"] as const) {
+    const edge = graph.relations.find((item) => item.relation === relation);
+    expect(edge).toMatchObject({
+      target_node_id: resource?.node_id,
+      resolution: "candidate",
+    });
+    expect(graph.unknowns).toContainEqual(
       expect.objectContaining({
         family: "resource-lifecycle",
-        relation_kinds: ["acquires"],
+        relation_kinds: [relation],
+        node_id: edge?.source_node_id,
+        candidate_node_ids: [resource?.node_id],
       }),
-      expect.objectContaining({
-        family: "resource-lifecycle",
-        relation_kinds: ["releases"],
-      }),
-    ]),
-  );
+    );
+  }
 });
 
 it("keeps literal event links and dynamic event uncertainty", () => {
@@ -52,19 +45,20 @@ it("keeps literal event links and dynamic event uncertainty", () => {
       }
     `);
 
-  const relations = new Set(graph.relations.map(({ relation }) => relation));
-  for (const expected of [
-    "dispatches-candidate",
-    "registers-listener",
-    "removes-listener",
-  ] as const)
-    expect(relations.has(expected)).toBe(true);
-  expect(
-    graph.nodes.find(
-      ({ kind, properties }) =>
-        kind === "event" && properties.event_name === "ready",
-    ),
-  ).toBeDefined();
+  const ready = graph.nodes.find(
+    (node) => node.kind === "event" && node.properties.event_name === "ready",
+  );
+  if (!ready) throw new Error("Missing ready event");
+  expect(graph.relations).toContainEqual(
+    expect.objectContaining({
+      relation: "dispatches-candidate",
+      target_node_id: ready.node_id,
+    }),
+  );
+  for (const relation of ["registers-listener", "removes-listener"])
+    expect(graph.relations).toContainEqual(
+      expect.objectContaining({ relation, source_node_id: ready.node_id }),
+    );
   expect(
     graph.unknowns.some(
       ({ family, detail }) =>
@@ -154,25 +148,14 @@ it("keeps destructured request, spawn, and timer results as projections", () => 
       ({ properties }) => properties.projection_resolution === "complete",
     ),
   ).toBe(true);
-  expect(
-    graph.relations.find(
-      ({ relation, properties }) =>
-        relation === "consumed-by" && properties.method === "json",
-    ),
-  ).toMatchObject({ resolution: "candidate" });
-  expect(
-    graph.relations.find(({ relation }) => relation === "listens-exit"),
-  ).toMatchObject({ resolution: "candidate" });
-  expect(
-    graph.relations.find(({ relation }) => relation === "cancels-timer"),
-  ).toMatchObject({ resolution: "candidate" });
-  expect(
-    graph.relations.some(
-      ({ relation, resolution }) =>
-        ["consumed-by", "listens-exit", "cancels-timer"].includes(relation) &&
-        resolution === "resolved",
-    ),
-  ).toBe(false);
+  for (const kind of ["consumed-by", "listens-exit", "cancels-timer"]) {
+    const edges = graph.relations.filter((edge) => edge.relation === kind);
+    expect(new Set(edges.map((edge) => edge.resolution))).toEqual(
+      new Set(["candidate"]),
+    );
+    if (kind === "consumed-by")
+      expect(edges.map((edge) => edge.properties.method)).toContain("json");
+  }
 });
 
 it("does not alias nested call arguments to an outer assigned result", () => {
@@ -209,20 +192,20 @@ it("projects config precedence, request fields, and boundaries", () => {
       }
     `);
 
-  const relations = new Set(graph.relations.map(({ relation }) => relation));
-  for (const expected of [
-    "coerces",
-    "constructs-request",
-    "consumed-by",
-    "defaults",
-    "overrides",
-    "parses",
-    "reads-argv",
-    "reads-config",
-    "reads-environment",
-    "supplies-request-field",
-  ] as const)
-    expect(relations.has(expected)).toBe(true);
+  expect(graph.relations.map((edge) => edge.relation)).toEqual(
+    expect.arrayContaining([
+      "coerces",
+      "constructs-request",
+      "consumed-by",
+      "defaults",
+      "overrides",
+      "parses",
+      "reads-argv",
+      "reads-config",
+      "reads-environment",
+      "supplies-request-field",
+    ]),
+  );
   expect(
     graph.nodes.find(
       ({ kind, properties }) =>
@@ -232,19 +215,14 @@ it("projects config precedence, request fields, and boundaries", () => {
   expect(
     graph.nodes.filter(({ kind }) => kind === "boundary"),
   ).not.toHaveLength(0);
-  expect(
-    graph.coverage.families.find(({ family }) => family === "configuration"),
-  ).toMatchObject({ status: "partial" });
-  expect(
-    graph.coverage.families.find(({ family }) => family === "request"),
-  ).toMatchObject({ status: "partial" });
-  expect(
-    graph.coverage.families.find(({ family }) => family === "boundary"),
-  ).toMatchObject({ status: "partial" });
+  for (const name of ["configuration", "request", "boundary"])
+    expect(
+      graph.coverage.families.find((item) => item.family === name)?.status,
+    ).toBe("partial");
 });
 
 it("projects built-in resource acquisition and release", () => {
-  const graph = graphFor(`
+  const source = `
       import { open } from "node:fs/promises";
       import { connect } from "node:net";
       async function run(path) {
@@ -253,12 +231,41 @@ it("projects built-in resource acquisition and release", () => {
         await file.close();
         socket.end();
       }
-    `);
+    `;
 
-  const relations = new Set(graph.relations.map(({ relation }) => relation));
-  expect(relations.has("acquires")).toBe(true);
-  expect(relations.has("releases")).toBe(true);
-  expect(graph.nodes.filter(({ kind }) => kind === "resource")).toHaveLength(2);
+  const graph = graphFor(source);
+  const nodes = new Map(graph.nodes.map((node) => [node.node_id, node]));
+  expect(graph.nodes.filter((node) => node.kind === "resource")).toHaveLength(
+    2,
+  );
+  const lines = source.split("\n");
+  const links = graph.relations
+    .filter(
+      (edge) => edge.relation === "acquires" || edge.relation === "releases",
+    )
+    .map((edge) => {
+      const site = nodes.get(edge.source_node_id);
+      const range = site?.identity.source_range;
+      if (site?.kind !== "call-site" || !range)
+        throw new Error("Expected a located resource call");
+      const call = lines[range.start.line - 1]?.slice(
+        range.start.column,
+        range.end.column,
+      );
+      const target = nodes.get(edge.target_node_id);
+      expect(target?.kind).toBe("resource");
+      expect(edge.resolution).toBe("resolved");
+      return [call, edge.relation, target?.label];
+    });
+  expect(links).toHaveLength(4);
+  expect(links).toEqual(
+    expect.arrayContaining([
+      ["open(path)", "acquires", "open"],
+      ["connect({ port: 9000 })", "acquires", "connect"],
+      ["file.close()", "releases", "open"],
+      ["socket.end()", "releases", "connect"],
+    ]),
+  );
   expect(
     graph.coverage.families.find(
       ({ family }) => family === "resource-lifecycle",
@@ -278,33 +285,24 @@ it("links the read and write of each update to the same property slot", () => {
         kind === "property-slot" && properties.property_pointer === `/${path}`,
     );
     if (slot === undefined) throw new Error(`Expected the ${path} slot`);
-    const updates = graph.nodes.filter(
-      ({ properties }) =>
-        Array.isArray(properties.property_path) &&
-        properties.property_path[0] === path,
-    );
-    const read = updates.find(
-      ({ properties }) => properties.operation_kind === "read",
-    );
-    const write = updates.find(
-      ({ properties }) => properties.operation_kind === "write",
-    );
-    if (read === undefined || write === undefined)
-      throw new Error(`Expected both operations for ${path}`);
-    expect(graph.relations).toEqual(
-      expect.arrayContaining([
+    for (const [kind, relation] of [
+      ["read", "reads-property"],
+      ["write", "writes-property"],
+    ] as const) {
+      const operation = graph.nodes.find(
+        ({ properties }) =>
+          properties.operation_kind === kind &&
+          Array.isArray(properties.property_path) &&
+          properties.property_path[0] === path,
+      );
+      expect(graph.relations).toContainEqual(
         expect.objectContaining({
-          relation: "reads-property",
-          source_node_id: slot.node_id,
-          target_node_id: read.node_id,
+          relation,
+          source_node_id: kind === "read" ? slot.node_id : operation?.node_id,
+          target_node_id: kind === "write" ? slot.node_id : operation?.node_id,
         }),
-        expect.objectContaining({
-          relation: "writes-property",
-          source_node_id: write.node_id,
-          target_node_id: slot.node_id,
-        }),
-      ]),
-    );
+      );
+    }
   }
 });
 
@@ -335,27 +333,33 @@ it("projects literal seeds and static object flow", () => {
       const read = source.token;
     `);
 
-  const relations = new Set(graph.relations.map(({ relation }) => relation));
-  for (const expected of [
-    "destructures",
-    "reads-property",
-    "spreads",
-    "writes-property",
-  ] as const)
-    expect(relations.has(expected)).toBe(true);
+  expect(graph.relations.map((edge) => edge.relation)).toEqual(
+    expect.arrayContaining([
+      "destructures",
+      "reads-property",
+      "spreads",
+      "writes-property",
+    ]),
+  );
   expect(
     graph.nodes.find(
       ({ kind, properties }) =>
         kind === "property-slot" && properties.name === "token",
     ),
   ).toBeDefined();
-  const literal = queryJavaScriptSemanticGraph(
-    graph,
-    javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "literal", value: "TOKEN" },
-      direction: "forward-influence",
-    }),
-  );
+  const trace = (
+    seed:
+      | { kind: "literal"; value: string }
+      | { kind: "property"; name: string },
+  ) =>
+    queryJavaScriptSemanticGraph(
+      graph,
+      javaScriptSemanticQueryInputSchema.parse({
+        seed,
+        direction: "forward-influence",
+      }),
+    );
+  const literal = trace({ kind: "literal", value: "TOKEN" });
   expect(literal.status).toBe("ambiguous");
   const targetName = (targetId: string): string => {
     const target = graph.nodes.find(({ node_id }) => node_id === targetId);
@@ -385,13 +389,7 @@ it("projects literal seeds and static object flow", () => {
     "token",
   ]);
   expect(literal.summary.total_seed_matches).toBe(literalTargets.length);
-  const property = queryJavaScriptSemanticGraph(
-    graph,
-    javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "property", name: "token" },
-      direction: "forward-influence",
-    }),
-  );
+  const property = trace({ kind: "property", name: "token" });
   expect(property.status).toBe("ambiguous");
   expect(property.seed_node_ids.map(targetName).sort()).toEqual([
     "copy.token",
@@ -420,18 +418,13 @@ it("does not promote transformed return expressions to resolved aliases", () => 
     `);
   const returnNode = graph.nodes.find(({ kind }) => kind === "return-site");
   if (returnNode === undefined) throw new Error("Expected return site");
-  expect(
-    graph.relations.filter(
-      ({ relation, target_node_id }) =>
-        relation === "aliases" && target_node_id === returnNode.node_id,
-    ),
-  ).toEqual([]);
-  expect(
-    graph.relations.filter(
-      ({ relation, target_node_id }) =>
-        relation === "influences" && target_node_id === returnNode.node_id,
-    ),
-  ).toEqual([expect.objectContaining({ resolution: "resolved" })]);
+  const incoming = graph.relations.filter(
+    (edge) => edge.target_node_id === returnNode.node_id,
+  );
+  expect(incoming.filter((edge) => edge.relation === "aliases")).toEqual([]);
+  expect(incoming.filter((edge) => edge.relation === "influences")).toEqual([
+    expect.objectContaining({ resolution: "resolved" }),
+  ]);
   const output = graph.nodes.find(
     ({ kind, label }) => kind === "binding" && label === "output",
   );
