@@ -109,7 +109,6 @@ export const bridgeOverviewSchema = z.object({
   endianness: z.string(),
   analysis_state: z.string(),
   function_count: z.int().min(0),
-  string_count: z.int().min(0),
   segment_count: z.int().min(0),
   has_symbols: z.boolean(),
   relocatable: z.boolean(),
@@ -118,12 +117,16 @@ export const bridgeOverviewSchema = z.object({
 });
 export type BinaryNinjaBridgeOverview = z.infer<typeof bridgeOverviewSchema>;
 
-export const bridgeHealthSchema = z.object({
-  open: z.boolean(),
-  core_version: z.string(),
-  analysis_state: z.string().optional(),
-  path: z.string().optional(),
-});
+export const bridgeHealthSchema = z.discriminatedUnion("open", [
+  z.object({ open: z.literal(false), core_version: z.string() }),
+  z.object({
+    open: z.literal(true),
+    core_version: z.string(),
+    analysis_state: z.string().optional(),
+    path: z.string(),
+    string_count: z.int().min(0),
+  }),
+]);
 
 export const bridgeStringSchema = z.object({
   address: bridgeAddressSchema,

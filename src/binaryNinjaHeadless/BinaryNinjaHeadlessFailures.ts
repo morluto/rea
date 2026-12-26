@@ -31,7 +31,6 @@ const RECOVERY =
   "Check BINARY_NINJA_INSTALL_DIR, REA_BINARY_NINJA_PYTHON and the Binary Ninja license, then retry; see docs/providers/binary-ninja-headless.md.";
 
 interface StartupContext {
-  readonly deadline: ProviderStartupDeadline;
   readonly bridge: BinaryNinjaHeadlessBridgeProcess;
   readonly pythonPath: string;
 }
@@ -105,6 +104,7 @@ export const binaryNinjaFailureDialect = (
   operation: string,
   target: BinaryTarget,
   options?: ExecutionOptions,
+  deadline?: ProviderStartupDeadline,
   startup?: StartupContext,
 ): ProviderFailureDialect => {
   const capturedOutput = startup?.bridge.diagnostics();
@@ -121,8 +121,7 @@ export const binaryNinjaFailureDialect = (
         diagnostic === undefined
           ? startupContext
           : { capturedOutput: diagnostic };
-      if (startup !== undefined) {
-        const { deadline } = startup;
+      if (deadline !== undefined) {
         if (deadline.interruption === "timeout")
           return new AnalysisTimeoutError(operation, deadline.timeoutMs, {
             cause,
@@ -132,7 +131,10 @@ export const binaryNinjaFailureDialect = (
               undefined,
             ),
             ...context,
-            userMessage: `Binary Ninja did not finish importing its API, loading the target and completing analysis within ${String(deadline.timeoutMs)} ms.`,
+            userMessage:
+              startup === undefined
+                ? `Binary Ninja did not finish checking the open view within the ${String(deadline.timeoutMs)} ms readiness budget.`
+                : `Binary Ninja did not finish importing its API, loading the target and completing analysis within ${String(deadline.timeoutMs)} ms.`,
             remediationAction: `Use update_analysis_settings with setting binary-ninja-headless.startup_timeout_ms and action set above ${String(deadline.timeoutMs)}, or increase ${STARTUP_TIMEOUT_SETTING} for the next CLI invocation. Retry the operation.`,
           });
         if (deadline.interruption === "cancelled")

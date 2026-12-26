@@ -87,6 +87,7 @@ export interface BinaryNinjaHeadlessSessionClientOptions extends BinaryNinjaRege
 
 interface StartedBridge {
   readonly bridge: BinaryNinjaHeadlessBridgeProcess;
+  readonly startupTimeoutMs: number;
   readonly ready: BinaryNinjaBridgeReadyFrame;
   readonly overview: BinaryNinjaBridgeOverview;
   readonly runner: BinaryNinjaHeadlessOperationRunner;
@@ -160,18 +161,40 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
       if (!parsed.ok) return parsed;
       admitted = parsed.value;
     }
-    let started: StartedBridge | undefined;
+    const owned = this.#owned;
+    let started = owned?.bridge.failed ? undefined : owned?.started;
+    let deadline: ProviderStartupDeadline | undefined;
     try {
-      started = await this.#start(operation, options);
-      const outcome =
-        operation === "health"
-          ? await this.#health(started, options)
-          : await started.runner.run(operation, admitted, options);
+      if (owned !== undefined && started === undefined) {
+        const cleanup = await this.#retire(operation);
+        if (cleanup !== undefined) return err(cleanup);
+      }
+      if (started === undefined || operation === "health") {
+        deadline = new ProviderStartupDeadline(
+          started?.startupTimeoutMs ?? this.#options.startupTimeoutMs,
+          options?.signal,
+        );
+        try {
+          started ??= await this.#start(operation, deadline);
+          if (operation === "health") {
+            const health = await this.#health(started, deadline.signal);
+            return ok(this.#execution(operation, started, health));
+          }
+        } finally {
+          deadline.dispose();
+        }
+      }
+      const outcome = await started.runner.run(operation, admitted, options);
       return ok(this.#execution(operation, started, outcome));
     } catch (cause: unknown) {
       const failure = classifyProviderFailure(
         cause,
-        binaryNinjaFailureDialect(operation, this.#options.target, options),
+        binaryNinjaFailureDialect(
+          operation,
+          this.#options.target,
+          options,
+          operation === "health" ? deadline : undefined,
+        ),
       );
       return err(
         started !== undefined &&
@@ -237,10 +260,10 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
 
   async #health(
     started: StartedBridge,
-    options?: ExecutionOptions,
+    signal: AbortSignal,
   ): Promise<BinaryNinjaOperationOutcome> {
     const health = bridgeHealthSchema.parse(
-      await started.bridge.request("health", {}, options?.signal),
+      await started.bridge.request("health", {}, signal),
     );
     if (
       !health.open ||
@@ -258,7 +281,7 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
         path: this.#options.target.path,
         entry_point: started.overview.entry_point,
         function_count: started.overview.function_count,
-        string_count: started.overview.string_count,
+        string_count: health.string_count,
         load_and_analysis_ms: started.overview.load_and_analysis_ms ?? null,
       },
     };
@@ -266,22 +289,10 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
 
   async #start(
     operation: string,
-    options?: ExecutionOptions,
+    deadline: ProviderStartupDeadline,
   ): Promise<StartedBridge> {
-    const owned = this.#owned;
-    if (owned?.started !== undefined && !owned.bridge.failed)
-      return owned.started;
-    if (owned !== undefined) {
-      const cleanup = await this.#retire(operation);
-      if (cleanup !== undefined) throw cleanup;
-    }
-    const signal = options?.signal;
-    if (signal?.aborted) throw cancelledBy(operation, signal);
+    if (deadline.signal.aborted) throw cancelledBy(operation, deadline.signal);
     const { installation, target } = this.#options;
-    const deadline = new ProviderStartupDeadline(
-      this.#options.startupTimeoutMs,
-      signal,
-    );
     const bridge = new BinaryNinjaHeadlessBridgeProcess({
       command: installation.pythonPath,
       arguments: binaryNinjaBridgeArguments(
@@ -344,6 +355,7 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
       );
       const started = {
         bridge,
+        startupTimeoutMs: deadline.timeoutMs,
         ready,
         overview,
         runner: new BinaryNinjaHeadlessOperationRunner(bridge, target, {
@@ -356,15 +368,12 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
     } catch (cause: unknown) {
       const failure = classifyProviderFailure(
         cause,
-        binaryNinjaFailureDialect(operation, target, undefined, {
-          deadline,
+        binaryNinjaFailureDialect(operation, target, undefined, deadline, {
           bridge,
           pythonPath: installation.pythonPath,
         }),
       );
       throw await this.#retireFailed(operation, failure);
-    } finally {
-      deadline.dispose();
     }
   }
 

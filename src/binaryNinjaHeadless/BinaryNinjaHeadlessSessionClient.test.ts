@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  phaseArrival,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
@@ -188,6 +191,7 @@ describe("Binary Ninja headless inventories", () => {
           user_settings_disabled: true,
         },
         function_count: 2,
+        string_count: 2,
       });
       const documents = unwrap(await client.execute("list_documents", {}));
       expect(documents.result).toEqual([target.path]);
@@ -816,6 +820,65 @@ describe("Binary Ninja headless cancellation", () => {
       expect(await client.close()).toMatchObject({ ok: true });
     }
   });
+
+  it.each(["cold", "warm", "cancel"])(
+    "bounds the first health count and releases the interpreter (%s)",
+    async (mode) => {
+      const requested = phaseArrival();
+      const controller = new AbortController();
+      let launches = 0;
+      const client = createClient(await createTarget(), "normal", {
+        startupTimeoutMs: 1000,
+        launcher: async (options) => {
+          if (launches++ > 0) return fixtureLauncher("normal")(options);
+          const spawned = await fixtureLauncher("hang-health")(options);
+          spawned.process.stderr?.once("data", () => requested.arrive());
+          return spawned;
+        },
+      });
+      try {
+        if (mode !== "cold") unwrap(await client.execute("list_documents", {}));
+        const pending = client.execute(
+          "health",
+          {},
+          {
+            signal: AbortSignal.any([
+              controller.signal,
+              AbortSignal.timeout(4000),
+            ]),
+          },
+        );
+        await requested.reached(pending, "health count");
+        if (mode === "cancel") {
+          controller.abort();
+          expectFailure(await pending, AnalysisCancelledError);
+          expect(
+            unwrap(await client.execute("health", {})).result,
+          ).toMatchObject({
+            ready: true,
+            string_count: 2,
+          });
+          expect(launches).toBe(2);
+        } else {
+          const closing = client.close();
+          const failure = expectFailure(await pending, AnalysisTimeoutError);
+          expect(failure).toMatchObject({
+            operation: "health",
+            limit: {
+              setting: "binary-ninja-headless.startup_timeout_ms",
+              effective_value: 1000,
+            },
+          });
+          expect(await closing).toMatchObject({ ok: true });
+        }
+      } finally {
+        controller.abort();
+        expect(await client.close()).toMatchObject({ ok: true });
+      }
+      for (const child of children)
+        expect(child.exitCode ?? child.signalCode).not.toBeNull();
+    },
+  );
 
   it("times out startup under the configured deadline and names the setting", async () => {
     const target = await createTarget();

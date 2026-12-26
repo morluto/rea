@@ -555,6 +555,32 @@ class ServeTest(unittest.TestCase):
         _code, frames, _bn = run([OPEN], lambda path: FakeView(view_type="Mapped"))
         self.assertEqual(frames[1]["error"]["code"], "view_type_mismatch")
 
+    def test_string_count_is_lazy_and_belongs_to_the_open_view(self):
+        from unittest.mock import PropertyMock, patch
+
+        first = FakeView()
+        views = iter([first, FakeView()])
+        session = bridge.Session(make_fake_binaryninja(lambda path: next(views)))
+        session.budget = bridge.ReplyBudget(1024 * 1024)
+        strings = PropertyMock(return_value=first.strings)
+        with patch.object(FakeView, "strings", strings, create=True):
+            session.open(OPEN["params"])
+            self.assertEqual(len(session.functions()), 2)
+            strings.assert_not_called()
+            self.assertEqual(len(session.strings({"address": "0x3010"})), 1)
+            self.assertEqual(session.health()["string_count"], 2)
+            strings.assert_called_once_with()
+            session.close()
+
+            strings.reset_mock()
+            strings.return_value = []
+            session.open(OPEN["params"])
+            strings.assert_not_called()
+            self.assertEqual(session.health()["string_count"], 0)
+            self.assertEqual(session.health()["string_count"], 0)
+            strings.assert_called_once_with()
+            session.close()
+
     def test_requests_before_open_and_unknown_operations_fail_closed(self):
         _code, frames, _bn = run(
             [{"id": 1, "op": "functions"}, {"id": 2, "op": "bogus"}, "not an object", {"id": 4}]

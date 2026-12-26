@@ -14,7 +14,7 @@ Choose `binary-ninja-headless` to analyze a local executable from the CLI or REA
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `BINARY_NINJA_INSTALL_DIR`            | Absolute installation directory that contains `python/binaryninja/__init__.py`. When unset, REA probes the vendor default only: `C:\Program Files\Vector35\BinaryNinja` on Windows and `/Applications/Binary Ninja.app/Contents/Resources` on macOS. Linux hosts must set it. |
 | `REA_BINARY_NINJA_PYTHON`             | Absolute path of the Python 3 interpreter that runs the bridge. Required unless the Windows bundled interpreter exists. REA never searches `PATH`.                                                                                                                            |
-| `REA_BINARY_NINJA_STARTUP_TIMEOUT_MS` | Absolute deadline for interpreter start, API import, target load and auto-analysis together. Decimal integer from 1 to 2,147,483,647; the default is 180,000 ms.                                                                                                              |
+| `REA_BINARY_NINJA_STARTUP_TIMEOUT_MS` | Absolute deadline for interpreter start, API import, target load, auto-analysis and any initial health check together. Later health checks each use the timeout set at startup. Decimal integer from 1 to 2,147,483,647; the default is 180,000 ms.                           |
 | `REA_BINARY_NINJA_MAX_REPLY_BYTES`    | Maximum JSON reply size per operation. Defaults to 64 MiB. Change `binary-ninja-headless.max_reply_bytes` with `update_analysis_settings` for the next request, including on a running interpreter.                                                                           |
 
 Provider discovery checks the filesystem without starting an interpreter. `not_configured` means no installation was selected or found, `runtime_missing` that the directory exists without the Python API package, and `executable_missing` that no interpreter is available.
@@ -46,7 +46,7 @@ After startup, the bridge:
 
 1. loads the file with `binaryninja.load(path, update_analysis=False)`;
 2. hashes the Raw parent view in bounded reads and requires it to match the admitted SHA-256, and requires the resulting view type to match the admitted format (`PE`, `ELF` or `Mach-O`); a `Mapped` fallback view or different bytes fail closed before analysis;
-3. runs `update_analysis_and_wait()` and reports the view, architecture, platform, entry point and inventory counts;
+3. runs `update_analysis_and_wait()` and reports the view, architecture, platform, entry point and function count. Function queries skip the full string inventory. The first health check counts strings if an inventory has not already supplied the count.
 4. answers one request at a time over newline-delimited JSON on stdin/stdout, with Binary Ninja's own log redirected to stderr;
 5. closes the view on REA's close request and exits.
 

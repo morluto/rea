@@ -140,6 +140,7 @@ class Session:
         self.bn = bn
         self.budget = ReplyBudget(0)
         self.view: Any = None
+        self._string_count: Optional[int] = None
         self.path: Optional[str] = None
         self.raw_sha256: Optional[str] = None
         self.raw_length: Optional[int] = None
@@ -240,6 +241,7 @@ class Session:
         view = self.view
         view.file.close()
         self.view = None
+        self._string_count = None
         return {"closed": True}
 
     def require_view(self) -> Any:
@@ -265,7 +267,6 @@ class Session:
             "endianness": _enum_name(view.endianness),
             "analysis_state": _analysis_state_name(self.bn, info.state),
             "function_count": len(view.functions),
-            "string_count": len(view.strings),
             "segment_count": len(view.segments),
             "has_symbols": bool(view.has_symbols),
             "relocatable": bool(view.relocatable),
@@ -280,6 +281,9 @@ class Session:
         if self.view is not None:
             result["analysis_state"] = _analysis_state_name(self.bn, self.view.analysis_info.state)
             result["path"] = self.path
+            if self._string_count is None:
+                self._string_count = len(self.view.strings)
+            result["string_count"] = self._string_count
         return result
 
     def functions(self) -> List[Dict[str, Any]]:
@@ -295,7 +299,9 @@ class Session:
         address = params.get("address")
         selected = None if address is None else parse_address(address)
         items = []
-        for string in view.strings:
+        strings = view.strings
+        self._string_count = len(strings)
+        for string in strings:
             if selected is not None and string.start != selected:
                 continue
             self.budget.append(items, self._string(string))
