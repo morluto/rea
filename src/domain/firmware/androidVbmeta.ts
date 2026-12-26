@@ -861,6 +861,33 @@ const countDescriptorHeaders = (table: Buffer, start: number): number => {
   return count;
 };
 
+const descriptorPaddingNonZero = (tag: bigint, body: Buffer): boolean => {
+  let consumed: number;
+  switch (tag) {
+    case BigInt(AVB_DESCRIPTOR_TAG.PROPERTY):
+      consumed =
+        18 +
+        u64Safe(body, 0, "property key length") +
+        u64Safe(body, 8, "property value length");
+      break;
+    case BigInt(AVB_DESCRIPTOR_TAG.HASHTREE):
+      consumed = 164 + u32(body, 88) + u32(body, 92) + u32(body, 96);
+      break;
+    case BigInt(AVB_DESCRIPTOR_TAG.HASH):
+      consumed = 116 + u32(body, 40) + u32(body, 44) + u32(body, 48);
+      break;
+    case BigInt(AVB_DESCRIPTOR_TAG.KERNEL_CMDLINE):
+      consumed = 8 + u32(body, 4);
+      break;
+    case BigInt(AVB_DESCRIPTOR_TAG.CHAIN_PARTITION):
+      consumed = 76 + u32(body, 4) + u32(body, 8);
+      break;
+    default:
+      return false;
+  }
+  return nonzero(body.subarray(consumed));
+};
+
 const readDescriptor = (
   table: Buffer,
   cursor: number,
@@ -870,6 +897,7 @@ const readDescriptor = (
 ): {
   readonly descriptor: AndroidVbmetaDescriptor;
   readonly reservedNonZero: boolean;
+  readonly paddingNonZero: boolean;
   readonly next: number;
 } => {
   if (table.length - cursor < 16)
@@ -906,6 +934,7 @@ const readDescriptor = (
   const body = table.subarray(cursor + 16, cursor + 16 + following);
   return {
     ...parseDescriptor(tag, body, fileOffset + cursor),
+    paddingNonZero: descriptorPaddingNonZero(tag, body),
     next: cursor + 16 + following,
   };
 };
@@ -927,6 +956,7 @@ const walkDescriptors = (
   let unknownCount = 0;
   let cursor = 0;
   let reservedNonZero = false;
+  let paddingNonZero = false;
   let failure: AndroidVbmetaDescriptorFailure | null = null;
   while (cursor < table.length) {
     const read = caught(() =>
@@ -968,6 +998,7 @@ const walkDescriptors = (
       unknownTags.add(parsed.descriptor.tag);
     }
     reservedNonZero ||= parsed.reservedNonZero;
+    paddingNonZero ||= parsed.paddingNonZero;
     descriptors.push(parsed.descriptor);
     cursor = parsed.next;
   }
@@ -977,6 +1008,8 @@ const walkDescriptors = (
     limitations.push(unknownTagsLimitation(unknownCount, unknownTags));
   if (reservedNonZero)
     limitations.push("A descriptor reserved field contains non-zero bytes.");
+  if (paddingNonZero)
+    limitations.push("Descriptor padding contains non-zero bytes.");
   return { descriptors, children, limitations, failure };
 };
 

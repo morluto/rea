@@ -435,6 +435,33 @@ it("retains unknown algorithms, other majors, reserved bytes, and invalid text",
   });
 });
 
+it("reports nonzero descriptor padding as unknown coverage", () => {
+  const body = Buffer.alloc(20);
+  body.writeBigUInt64BE(1n, 0);
+  body.writeBigUInt64BE(1n, 8);
+  body.write("k", 16, "latin1");
+  body[17] = 0;
+  body.write("v", 18, "latin1");
+  body[19] = 0;
+  const padded = androidVbmetaDescriptor(AVB_DESCRIPTOR_TAG.PROPERTY, body);
+  padded[16 + body.length] = 1;
+  const image = parsed(buildAndroidVbmeta({ descriptorBytes: padded }));
+  expect(image.limitations).toContain(
+    "Descriptor padding contains non-zero bytes.",
+  );
+  const clean = parsed(
+    buildAndroidVbmeta({
+      descriptorBytes: androidVbmetaDescriptor(
+        AVB_DESCRIPTOR_TAG.PROPERTY,
+        body,
+      ),
+    }),
+  );
+  expect(clean.limitations).not.toContain(
+    "Descriptor padding contains non-zero bytes.",
+  );
+});
+
 it("admits a descriptor table past the default count when the caller raises it", () => {
   const bytes = androidVbmetaDescriptorCountOverflow();
   expect(bytes.length).toBe(65_856);
