@@ -239,6 +239,8 @@
 
 - Report available and required byte counts from the start of the missing ASAR Pickle prefix or declared header range.
 
+- Report a read-coverage integrity error if dynamic library discovery cannot read all four Mach-O magic bytes from a file known to contain them. Intact files shorter than four bytes are still skipped. [#25271](https://github.com/morluto/rea/pull/25271).
+
 - Report incomplete Mach-O hardening reads as integrity failures so a short import name read cannot hide stack protector evidence.
 
 - Report truncated Windows Prefetch signatures when the captured bytes identify the format. [#24376](https://github.com/morluto/rea/pull/24376). Thanks @XiaoBinGan.
