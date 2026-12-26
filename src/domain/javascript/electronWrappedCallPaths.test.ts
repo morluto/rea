@@ -2958,9 +2958,18 @@ it.each([
       }
       e.contextBridge.exposeInMainWorld("desktop", { read: make("FIRST", "SECOND") });
     `);
+    const literal = channel === null ? [] : [channel];
     expect(electron.call_paths?.map((path) => path.channel) ?? []).toEqual(
-      channel === null ? [] : [channel],
+      literal,
     );
+    expect(electron.ipc.flatMap((finding) => finding.channel ?? [])).toEqual(
+      literal,
+    );
+    expect(
+      electron.ipc
+        .filter((finding) => finding.channel === null)
+        .map((finding) => finding.channel_expression),
+    ).toEqual(expression === '"FALLBACK"' ? [] : [expression]);
   },
 );
 
