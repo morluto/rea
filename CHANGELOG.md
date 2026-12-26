@@ -1874,6 +1874,8 @@
 
 - Inspect original JVM debug metadata from a loose class or an explicitly selected JAR release through the CLI and MCP, with line positions, local scopes, signatures, and ranged access to opaque source extensions. Retain the selected member’s identity when JAR finalization fails or is cancelled. Apply the JVM's class-version rule to local-variable type tables. [#2377](https://github.com/morluto/rea/issues/2377). Thanks @FerroLx.
 
+- Report a generic JVM local's scope as malformed when a checked endpoint falls inside an instruction operand. The misaligned row remains visible in the debug metadata. [#2383](https://github.com/morluto/rea/issues/2383).
+
 - Preview hot/cold MCP tool names and descriptions with `load=false`, then load the selected tools by exact name.
 
 - Reuse completed per-source JavaScript analysis within an investigation scope, preserving input-specific facts and transfer budgets. Skip oversized cache entries before encoding and serialize cache writes with cleanup. Fit graph facts before parent retention admission while preserving source omissions, tied ceiling attribution, and independent cache entries. [#19315](https://github.com/morluto/rea/pull/19315). Thanks @xu91102. Retry cache storage creation after a temporary failure. [#19822](https://github.com/morluto/rea/pull/19822). Thanks @ShuaixinHuang.
