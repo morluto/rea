@@ -20,6 +20,12 @@ import {
 } from "../../../fixtures/model/model.js";
 import { pytorchZipFixture } from "../../../fixtures/model/pytorch.js";
 import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
+import {
+  ARM64_UNWIND,
+  arm64UnwindImage,
+  machoUnwindImage,
+  unwindInfoSection,
+} from "../../../../src/native/apple/MachoUnwindRanges.fixture.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
 import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
@@ -341,6 +347,32 @@ export default targetFailureReaders([
     operation,
     cases: [truncatedMzHeader, foreignElfHeader, machoObject],
   })),
+  {
+    operation: "inspect_macho_unwind_ranges",
+    cases: [
+      foreignElfHeader,
+      {
+        name: "macho-unwind-section-short",
+        kind: "truncated",
+        bytes: () => arm64UnwindImage({ sectionBytes: 20 }),
+        facts: {
+          format: "macho",
+          field: "unwind_info header",
+          available_bytes: 20,
+          required_bytes: 28,
+        },
+        identity: true,
+      },
+      {
+        name: "macho-unwind-version",
+        kind: "unsupported",
+        bytes: () =>
+          machoUnwindImage(unwindInfoSection({ ...ARM64_UNWIND, version: 2 })),
+        facts: { format: "macho", field: "version" },
+        identity: true,
+      },
+    ],
+  },
   {
     operation: "inspect_pe_overlay",
     cases: [
