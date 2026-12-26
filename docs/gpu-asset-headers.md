@@ -89,6 +89,10 @@ disagreement is reported as a fact, not a refusal:
 - KTX 1.1 pads each mip level to a four-byte boundary with zeros. Nonzero
   padding bytes are counted in a limitation with the first offset, and make
   coverage `unknown`. The level region still ends at its stored size.
+- KTX2 levels without supercompression must declare equal stored and
+  uncompressed lengths. BasisLZ levels must declare an uncompressed length
+  of zero. A mismatch makes coverage `unknown`. The reader keeps both
+  lengths and lists the stored bytes when they fit in the file.
 - KTX2 bytes inside the declared extent that belong to no declared region,
   and declared regions that overlap the header, level index or each other,
   are named in a limitation and make coverage `unknown`. The reader
