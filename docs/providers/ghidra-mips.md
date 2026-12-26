@@ -80,8 +80,8 @@ Program and section declarations must agree; duplicate, conflicting, truncated
 or out-of-file records are rejected. Stripped section tables and section-only
 records are supported. Extended table numbering is explicitly unsupported.
 A separate debug file from `objcopy --only-keep-debug` keeps the
-`PT_MIPS_ABIFLAGS` header without its bytes. Other readers can open such a file,
-but its ABI flags stay unknown and this Ghidra lane refuses it. Open the
+`PT_MIPS_ABIFLAGS` header without its bytes. `inspect-artifact` can open such a
+file, but its ABI flags stay unknown and this Ghidra lane refuses it. Open the
 original binary instead.
 GNU `SHT_GNU_ATTRIBUTES` sections are located by numeric section type; section
 names never control detection. REA validates the full declared file extent before

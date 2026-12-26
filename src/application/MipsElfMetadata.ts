@@ -273,11 +273,14 @@ export const readMipsElfMetadata = async (
         : { status: "unavailable", reason: shared.error };
     }
   }
-  if (record === undefined && absentRecordHeader !== undefined)
+  if (absentRecordHeader !== undefined) {
+    if (record !== undefined)
+      return err("conflicting MIPS program/section ABI declarations");
     limitations.push({
       kind: "unexamined_declarations",
       message: `MIPS program header ${absentRecordHeader} declares an ABI flags record that has no bytes in this file, as in a separate debug file. Its declarations remain unknown; the original binary holds them.`,
     });
+  }
   const shared =
     metadata.type === 3
       ? {
