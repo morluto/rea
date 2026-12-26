@@ -43,14 +43,14 @@ const flashMetadata = (md5: {
   undescribed: [],
 });
 
-const inventory = (
-  metadata: ReturnType<typeof flashMetadata>,
-): Record<string, unknown> => ({
+const inventory = (metadata: {
+  kind: "esp-flash-image" | "qualcomm-mbn";
+}): Record<string, unknown> => ({
   manifest: {
     manifest_id: `agm_${digest("b")}`,
     root_artifact_id: `art_${digest("a")}`,
     root_sha256: digest("c"),
-    root_format: "esp-flash-image",
+    root_format: metadata.kind,
     graph_sha256: digest("d"),
     node_count: 1,
     occurrence_count: 1,
@@ -76,7 +76,7 @@ const inventory = (
       logical_path: ".",
       entry_kind: "file",
       artifact_kind: "container",
-      artifact_format: "esp-flash-image",
+      artifact_format: metadata.kind,
       declared_size: 0,
       compressed_size: 0,
       executable: false,
@@ -167,4 +167,60 @@ it("compares SWF script headers independently of layout and inferred text", () =
       reconstruction: { status: "limited", offset: 0 },
     }),
   ).toEqual(formatMetadataDeclaration(init));
+});
+
+it("parses saved MBN Evidence without common metadata fields", () => {
+  const metadata = {
+    kind: "qualcomm-mbn" as const,
+    layout: "legacy",
+    header: {
+      version: 3,
+      header_bytes: 40,
+      image_id: 21,
+      image_source: 0,
+      image_source_name: null,
+      image_destination: 0,
+      image_size: 552,
+      code_size: 200,
+      signature_pointer: 200,
+      signature_size: 256,
+      certificate_chain_pointer: 456,
+      certificate_chain_size: 96,
+      metadata0_size: null,
+      qti_signature_size: null,
+      metadata1_size: null,
+      qti_certificate_chain_size: null,
+      ranges: {
+        header: { offset: 0, length: 40 },
+        code: { offset: 40, length: 200 },
+        signature: { offset: 240, length: 256 },
+        certificate_chain: { offset: 496, length: 96 },
+        qti_signature: null,
+        qti_certificate_chain: null,
+        metadata0: null,
+        metadata1: null,
+      },
+    },
+    elf: null,
+  };
+
+  expect(
+    artifactInventoryResultSchema.parse(inventory(metadata)).occurrences[0]
+      ?.format_metadata,
+  ).toStrictEqual(metadata);
+  for (const field of [
+    "image_id",
+    "image_size",
+    "signature_pointer",
+    "certificate_chain_pointer",
+  ]) {
+    const invalid = {
+      ...metadata,
+      header: { ...metadata.header, [field]: null },
+    };
+    expect(
+      artifactInventoryResultSchema.safeParse(inventory(invalid)).success,
+      field,
+    ).toBe(false);
+  }
 });

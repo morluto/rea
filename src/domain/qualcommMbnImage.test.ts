@@ -4,6 +4,7 @@ import {
   mbnElfImage,
   mbnElfWithHashSegment,
   mbnLegacyImage,
+  mbnV7HashSegment,
 } from "./qualcommMbnImage.fixture.js";
 import { recognizeArtifactFormat } from "./artifactFormatRecognition.js";
 import {
@@ -125,7 +126,9 @@ describe("legacy MBN headers", () => {
     if (inspection.kind !== "legacy") throw new Error("not legacy");
     expect(qualcommMbnInventoryCoverage(inspection)).toBe("unknown");
   });
+});
 
+describe("legacy MBN recognition", () => {
   it("rejects headers whose sizes or pointers disagree", () => {
     const sizes = Buffer.from(LEGACY);
     sizes.writeUInt32LE(9999, 16);
@@ -142,6 +145,14 @@ describe("legacy MBN headers", () => {
     withHeader.writeUInt32LE(552 + 40, 16);
     expect(hasQualcommMbnHeader(withHeader)).toBe(false);
     expect(inspectQualcommMbnImage(withHeader).kind).toBe("unrecognized");
+  });
+
+  it("does not claim a v7 header outside an ELF hash segment", () => {
+    const segment = mbnV7HashSegment();
+    for (const bytes of [segment.subarray(0, 8), segment]) {
+      expect(hasQualcommMbnHeader(bytes)).toBe(false);
+      expect(inspectQualcommMbnImage(bytes).kind).toBe("unrecognized");
+    }
   });
 
   it("does not claim a header whose code region is not in the file", () => {
