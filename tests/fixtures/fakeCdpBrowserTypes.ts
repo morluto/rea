@@ -93,6 +93,9 @@ export interface FakeOptions {
   readonly nullConsoleArgument?: boolean;
   readonly webMcpTools?: boolean;
   readonly webMcpStackTrace?: (origin: string) => JsonValue | undefined;
+  readonly webMcpConsequential?: JsonValue;
+  /** Primary tool's annotations payload; own-property presence selects it so explicit null reaches the provider. */
+  readonly webMcpAnnotations?: JsonValue;
   readonly webMcpFrameCount?: number;
   readonly webMcpChildLeavesScope?: boolean;
   readonly electronFileUrl?: string;
