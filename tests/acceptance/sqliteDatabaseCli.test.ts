@@ -892,3 +892,27 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     ).toHaveLength(5);
   },
 );
+
+cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
+  "reports a corrupt database through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-sqlite-corrupt-");
+    const path = join(root, "corrupt.db");
+    const header = Buffer.from("SQLite format 3\0");
+    await writeFile(path, Buffer.concat([header, Buffer.alloc(4096, 0xff)]));
+    const result = await cli.run(sqliteCliInput(path, "--json"));
+    expect(result.exitCode).toBe(1);
+    const call = await parityMcp.session.call();
+    const reply = await call("inspect_sqlite_database", { path });
+    for (const error of [result.json, parseMcpToolError(reply).error])
+      expect(error).toMatchObject({
+        code: "unsupported_target",
+        details: {
+          path,
+          failure_kind: "malformed",
+          format: "sqlite",
+          reason: expect.stringContaining("file is not a database"),
+        },
+      });
+  },
+);
