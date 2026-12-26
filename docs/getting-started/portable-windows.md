@@ -18,7 +18,7 @@ Run from PowerShell:
 .\rea.ps1 setup --client codex --dry-run --json
 ```
 
-Review the setup plan before applying it with `setup --client codex --yes`.
+Review the setup plan. If you approve it, run `.\rea.ps1 setup --client codex --yes` from the same directory.
 Setup changes the selected client's configuration and installs REA's skill.
 After setup, run `.\rea.ps1 doctor --client codex --skill --json` to check
 the bundled runtime, client registration, and installed skill offline.
