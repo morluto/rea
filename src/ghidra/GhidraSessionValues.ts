@@ -19,6 +19,7 @@ import {
 import {
   GHIDRA_SHARED_RETURN_HANDLING,
   GHIDRA_THUMB_REFERENCED_FUNCTIONS,
+  GHIDRA_THUMB_STEP_LIMITS,
 } from "./GhidraThumbFunctions.js";
 import {
   GHIDRA_XTENSA_CALL0_PROTOTYPE,
@@ -142,7 +143,12 @@ const sessionInfoSchema = z
         shared_returns: z.enum(GHIDRA_SHARED_RETURN_HANDLING),
         added: z.int().nonnegative(),
         switch_targets: z.int().nonnegative(),
-        finished: z.boolean(),
+        stopped_at: z
+          .strictObject({
+            limit: z.enum(GHIDRA_THUMB_STEP_LIMITS),
+            value: z.int().positive(),
+          })
+          .optional(),
       })
       .optional(),
     riscv_calling_convention: z

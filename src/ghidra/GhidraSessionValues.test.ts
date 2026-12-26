@@ -178,16 +178,22 @@ describe("Ghidra Thumb referenced function report", () => {
     shared_returns: "contiguous-functions",
     added: 5,
     switch_targets: 2,
-    finished: true,
   };
-  it("accepts the committed policy outcome", () => {
-    const parsed = parseGhidraSessionInfo(
-      { ...session(), thumb_referenced_functions: valid },
-      expected,
-    );
-    if (!parsed.ok) throw parsed.error;
-    expect(parsed.value.thumb_referenced_functions).toEqual(valid);
-  });
+  const stopped = {
+    ...valid,
+    stopped_at: { limit: "switch-seconds", value: 60 },
+  };
+  it.each([valid, stopped])(
+    "accepts the committed policy outcome",
+    (report) => {
+      const parsed = parseGhidraSessionInfo(
+        { ...session(), thumb_referenced_functions: report },
+        expected,
+      );
+      if (!parsed.ok) throw parsed.error;
+      expect(parsed.value.thumb_referenced_functions).toEqual(report);
+    },
+  );
   it.each([
     ["another policy", { ...valid, policy: "ilp32-prototype-v1" }],
     ["a negative count", { ...valid, added: -1 }],
@@ -196,9 +202,12 @@ describe("Ghidra Thumb referenced function report", () => {
       {
         policy: valid.policy,
         shared_returns: valid.shared_returns,
-        added: 5,
         switch_targets: 2,
       },
+    ],
+    [
+      "an unknown limit",
+      { ...valid, stopped_at: { limit: "seconds", value: 60 } },
     ],
     ["unknown jump handling", { ...valid, shared_returns: "none" }],
     ["an undeclared field", { ...valid, skipped: 0 }],

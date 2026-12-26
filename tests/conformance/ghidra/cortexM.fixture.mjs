@@ -148,11 +148,13 @@ done:
 
 const REFERENCED_FUNCTIONS_BASE = 0x08000000;
 const REFERENCED_FUNCTIONS_CODE =
-  "10b5054b1a68904700f034f80349bde8104000f02bb800bfb8000008dd0000080130" +
+  "10b5054b1a68904700f048f80349bde8104000f03fb800bfe00000080d0100080130" +
   "704710b500f002f8023010bd8000704701280ad801a353f820f08500000889000008" +
-  "07207047092070470020704710b5012806d8dfe800f00103012010bd022010bd0320" +
-  "10bd0320704710b5fff7deff10bd0020704761000008010000006500000802000000" +
-  "73000008030000009100000804000000a80000080020704700";
+  "07207047092070470020704701280dd801a353f820f000bfa9000008ad000008b500" +
+  "00080520704706207047042070470830704710b5012806d8dfe800f00103012010bd" +
+  "022010bd032010bd0320704710b5fff7caff10bd0020704761000008010000006500" +
+  "0008020000007300000803000000b9000008040000009100000805000000d0000008" +
+  "0020704700";
 
 export const referencedFunctionsFixture = () =>
   codeImage(
@@ -213,6 +215,29 @@ case_one:
 no_case:
   movs r0, #0
   bx lr
+  .p2align 2
+choose:
+  cmp r0, #1
+  bhi no_choice
+  adr r3, choices
+  ldr.w pc, [r3, r0, lsl #2]
+  .p2align 2
+choices:
+  .word choice_zero - image + 0x08000041
+  .word choice_one - image + 0x08000041
+  .word on_idle - image + 0x08000041
+choice_zero:
+  movs r0, #5
+  bx lr
+choice_one:
+  movs r0, #6
+  bx lr
+no_choice:
+  movs r0, #4
+  bx lr
+on_idle:
+  adds r0, #8
+  bx lr
 branching:
   push {r4, lr}
   cmp r0, #1
@@ -250,6 +275,8 @@ handlers:
   .word 3
   .word branching - image + 0x08000041
   .word 4
+  .word choose - image + 0x08000041
+  .word 5
   .word constant - image + 0x08000040
   .byte 0
 text:

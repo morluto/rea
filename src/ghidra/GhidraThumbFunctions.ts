@@ -25,12 +25,24 @@ export const ghidraThumbFunctionDiscovery = (
           variant === "armv6-m" ? "ghidra-default" : "contiguous-functions",
       };
 
+export const GHIDRA_THUMB_STEP_LIMITS = [
+  "rounds",
+  "code-addresses",
+  "switch-tables",
+  "switch-seconds",
+] as const;
+
+export interface GhidraThumbStepStop {
+  readonly limit: (typeof GHIDRA_THUMB_STEP_LIMITS)[number];
+  readonly value: number;
+}
+
 export interface GhidraThumbReferencedFunctionReport {
   readonly policy: typeof GHIDRA_THUMB_REFERENCED_FUNCTIONS;
   readonly shared_returns: GhidraSharedReturnHandling;
   readonly added: number;
   readonly switch_targets: number;
-  readonly finished: boolean;
+  readonly stopped_at?: GhidraThumbStepStop | undefined;
 }
 
 const SHARED_RETURN_ANALYZER = "Shared Return Calls";
@@ -79,6 +91,23 @@ export const ghidraThumbReferencedFunctionFailure = (
     : `The Ghidra session handled jumps between functions as ${report.shared_returns}, not as the committed ${expected}.`;
 };
 
+const NAME_MISSED_FUNCTIONS =
+  "To add a function that you know of, list its address in a seed file and set REA_GHIDRA_SEED_FILE.";
+
+const stopText = ({ limit, value }: GhidraThumbStepStop): string => {
+  const text = `The step stopped early, so there can be more functions: `;
+  switch (limit) {
+    case "rounds":
+      return `${text}it ran its ${value} rounds. ${NAME_MISSED_FUNCTIONS}`;
+    case "code-addresses":
+      return `${text}it looked at ${value} addresses, the most that it takes. ${NAME_MISSED_FUNCTIONS}`;
+    case "switch-tables":
+      return `${text}it looked at ${value} switch tables, the most that it takes. ${NAME_MISSED_FUNCTIONS}`;
+    case "switch-seconds":
+      return `${text}one switch table took longer than ${value} seconds. Raise "Analysis Decompiler Timeout (sec)" of the analyzer "Decompiler Switch Analysis" with REA_GHIDRA_ANALYZER_OPTIONS and open the file again.`;
+  }
+};
+
 export const ghidraThumbReferencedFunctionLimitations = (
   discovery: GhidraThumbFunctionDiscovery | undefined,
   report?: GhidraThumbReferencedFunctionReport,
@@ -94,6 +123,6 @@ export const ghidraThumbReferencedFunctionLimitations = (
         ...(report === undefined
           ? []
           : [
-              `After Ghidra's analysis, REA adds a function where data or an instruction holds an odd (Thumb) code address, the code there decodes and no function covers it. It looks only between two functions that decoded code calls, or the entry. It added ${report.added}, and Ghidra can find more from those. REA leaves out the switch cases it recognizes, which are code addresses in a table right after the instruction that jumps through it${report.switch_targets === 0 ? "" : ` (${report.switch_targets} here)`}. An added start has no other proof, so a few can be wrong. A function that nothing decoded points to can still be missing, such as one whose address is in compressed data.${report.finished ? "" : " REA stopped at one of its limits, so there can be more."}`,
+              `After Ghidra's analysis, REA adds a function where data or an instruction holds an odd (Thumb) code address, the code there decodes and no function covers it. It looks only between two functions that decoded code calls, or the entry. It added ${report.added}, and Ghidra can find more from those. REA leaves out the switch cases it recognizes, which are code addresses in a table right after the instruction that jumps through it${report.switch_targets === 0 ? "" : ` (${report.switch_targets} here)`}. An added start has no other proof, so a few can be wrong. A function that nothing decoded points to can still be missing, such as one whose address is in compressed data.${report.stopped_at === undefined ? "" : ` ${stopText(report.stopped_at)}`}`,
             ]),
       ];

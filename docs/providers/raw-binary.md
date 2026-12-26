@@ -209,9 +209,12 @@ address:
   skips that when you turn off `Decompiler Switch Analysis`, and uses its time limit.
 - **Values that end in `001`.** They are often plain numbers.
 
-REA looks at up to 65,536 addresses and 1,024 switch tables, and stops at the first
-table that reaches the time limit. It keeps the functions it has added, and the
-limitation says that there can be more. A function can also be missing when nothing decoded points to it. Some compilers,
+REA looks at up to 65,536 addresses and 1,024 switch tables in up to 16 rounds, and
+stops at the first table that reaches the time limit. It keeps the functions it has
+added, and the limitation names the limit that it reached and what helps: more time for
+the switch analyzer through `REA_GHIDRA_ANALYZER_OPTIONS`, or a
+[seed file](../getting-started/installation.md#ghidra-import-language-and-analysis-seeds)
+with the functions that you know of. A function can also be missing when nothing decoded points to it. Some compilers,
 such as IAR and Keil, compress the initial values of variables, and REA does not
 read pointers there.
 

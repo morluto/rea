@@ -726,10 +726,11 @@ installation and LLVM with Thumb targets and the Cortex-M55 CPU (`clang` and `ll
   Ghidra 12.1.4 does not follow the loop's exits, so for this image the lane
   requires the code after the loop to stay undisassembled, records both loop
   branches' flow, and checks that the results report the limitation;
-- an `armv7e-m` image with four functions that only a pointer reaches, two of
+- an `armv7e-m` image with six functions that only a pointer reaches, three of
   them with a switch, one that only a jump reaches, and two things that decode as
   code: text that an odd word points to, and a constant that an even word points
-  to. The function list must hold every function and nothing else, and no switch
+  to. One of the pointers comes right after the last case of a switch table. The
+  function list must hold every function and nothing else, and no switch
   case may be left over.
 
 LLVM assembles each fixture's annotated source to the same bytes and names each

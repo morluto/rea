@@ -12,7 +12,6 @@ const report = {
   shared_returns: "contiguous-functions" as const,
   added: 143,
   switch_targets: 4,
-  finished: true,
 };
 
 it.each(ARCHITECTURE_VARIANT_NAMES)(
@@ -122,10 +121,26 @@ it("says what the step added and left out", () => {
       switch_targets: 0,
     }),
   ).toEqual([expect.not.stringContaining("0 here")]);
+});
+
+it.each([
+  ["rounds", 16, /ran its 16 rounds.*REA_GHIDRA_SEED_FILE/u],
+  ["code-addresses", 65536, /65536 addresses.*REA_GHIDRA_SEED_FILE/u],
+  ["switch-tables", 1024, /1024 switch tables.*REA_GHIDRA_SEED_FILE/u],
+  [
+    "switch-seconds",
+    60,
+    /longer than 60 seconds.*Timeout \(sec\).*REA_GHIDRA_ANALYZER_OPTIONS/u,
+  ],
+] as const)("names the limit %s and what helps", (limit, value, text) => {
   expect(
-    ghidraThumbReferencedFunctionLimitations(thumb1, {
-      ...untouched,
-      finished: false,
-    }),
-  ).toEqual([expect.stringContaining("stopped at one of its limits")]);
+    ghidraThumbReferencedFunctionLimitations(
+      ghidraThumbFunctionDiscovery("armv6-m"),
+      {
+        ...report,
+        shared_returns: "ghidra-default",
+        stopped_at: { limit, value },
+      },
+    ),
+  ).toEqual([expect.stringMatching(text)]);
 });

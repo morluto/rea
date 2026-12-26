@@ -6796,7 +6796,6 @@ describe("Ghidra raw-binary launch", () => {
                 shared_returns: "contiguous-functions" as const,
                 added: 3,
                 switch_targets: 0,
-                finished: true,
               },
             }),
           ),

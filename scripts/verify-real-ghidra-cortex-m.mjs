@@ -190,8 +190,8 @@ try {
       bytes: referencedFunctionsFixture(),
       source: REFERENCED_FUNCTIONS_SOURCE,
       stackPointer: 0x20006000,
-      notDisassembled: [0x56],
-      functions: [0x40, 0x60, 0x64, 0x6e, 0x72, 0x90, 0xac, 0xb4],
+      notDisassembled: [0x56, 0x9a],
+      functions: [0x40, 0x60, 0x64, 0x6e, 0x72, 0x90, 0xb4, 0xb8, 0xd4, 0xdc],
       functionReport: /It added [1-9], (?!.*(?:\d here|stopped))/u,
     }),
   );

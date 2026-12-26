@@ -21,6 +21,7 @@ import ghidra.program.model.symbol.Reference;
 import ghidra.program.model.symbol.ReferenceManager;
 import ghidra.program.model.symbol.SourceType;
 import ghidra.util.exception.CancelledException;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.TreeSet;
@@ -67,7 +68,9 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
   private TreeSet<Address> tableJumps;
   private final Set<Address> triedJumps = new HashSet<>();
   private int candidatesLeft = MAX_CANDIDATES;
-  private boolean withinLimits = true;
+  private Set<Address> knownCases;
+  private String limit;
+  private int limitValue;
   private boolean decoded;
 
   @Override
@@ -103,12 +106,16 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
     int added = 0;
     int rounds = 0;
     boolean finished = false;
-    while (!finished && withinLimits && rounds < MAX_ROUNDS) {
+    while (!finished && limit == null) {
+      if (rounds == MAX_ROUNDS) {
+        stopAt("rounds", MAX_ROUNDS);
+        break;
+      }
       int created = addRound();
       if (created > 0 || decoded) analyzeChanges(currentProgram);
       boolean resolved = resolveSwitches();
       if (resolved) analyzeChanges(currentProgram);
-      finished = created == 0 && !decoded && !resolved && withinLimits;
+      finished = created == 0 && !decoded && !resolved && limit == null;
       added += created;
       rounds += 1;
     }
@@ -117,9 +124,20 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
     report.addProperty("shared_returns", sharedReturns());
     report.addProperty("added", added);
     report.addProperty("switch_targets", switchTargets.size());
-    report.addProperty("finished", finished);
+    if (limit != null) {
+      JsonObject stop = new JsonObject();
+      stop.addProperty("limit", limit);
+      stop.addProperty("value", limitValue);
+      report.add("stopped_at", stop);
+    }
     currentProgram.getOptions(Program.PROGRAM_INFO).setString(REPORT_KEY, report.toString());
     println("REA Thumb referenced functions: " + report + " rounds=" + rounds);
+  }
+
+  private void stopAt(String name, int value) {
+    if (limit != null) return;
+    limit = name;
+    limitValue = value;
   }
 
   private String sharedReturns() {
@@ -163,13 +181,13 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
         if (jump == null || function == null || jump.getFlows().length > 0
             || !triedJumps.add(location)) continue;
         if (triedJumps.size() > MAX_SWITCHES) {
-          withinLimits = false;
+          stopAt("switch-tables", MAX_SWITCHES);
           break;
         }
         if (decompiler == null) decompiler = openDecompiler();
         DecompileResults results = decompiler.decompileFunction(function, seconds, monitor);
         if (results.isTimedOut()) {
-          withinLimits = false;
+          stopAt("switch-seconds", seconds);
           break;
         }
         if (results.getHighFunction() == null) continue;
@@ -224,7 +242,7 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
     }
     if (switchTargets.size() > MAX_CANDIDATES) {
       candidates.clear();
-      withinLimits = false;
+      stopAt("code-addresses", MAX_CANDIDATES);
     } else candidates.removeAll(switchTargets);
   }
 
@@ -252,7 +270,9 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
     if (target == null || listing.getInstructionContaining(location) != null) return false;
     int jumpBytes = tableJumpBefore(window, at);
     if (jumpBytes > 0) addTableJump(location.subtract(jumpBytes));
-    if (jumpBytes == 0 && !inSwitchTable) {
+    boolean inTable = jumpBytes > 0
+        || inSwitchTable && (knownCases.isEmpty() || knownCases.contains(target));
+    if (!inTable) {
       addCandidate(value);
       return false;
     }
@@ -263,9 +283,10 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
 
   private void addTableJump(Address location) {
     Instruction jump = listing.getInstructionAt(location);
-    if (jump != null && jump.getFlows().length > 0) return;
+    knownCases = jump == null ? Set.of() : Set.copyOf(Arrays.asList(jump.getFlows()));
+    if (!knownCases.isEmpty()) return;
     if (tableJumps.size() < MAX_SWITCHES) tableJumps.add(location);
-    else withinLimits = false;
+    else stopAt("switch-tables", MAX_SWITCHES);
   }
 
   private void addCandidate(long pointer) {
@@ -273,7 +294,7 @@ public final class ReaGhidraThumbFunctions extends GhidraScript {
     if (target == null || (pointer & ROUND_NUMBER_MASK) == 1 || !isBetweenCalledFunctions(target)
         || !isUnclaimed(target) || candidates.contains(target)) return;
     if (candidatesLeft == 0) {
-      withinLimits = false;
+      stopAt("code-addresses", MAX_CANDIDATES);
       return;
     }
     candidatesLeft -= 1;
