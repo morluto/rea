@@ -177,6 +177,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   machoFunctionStarts: {
     cases: ["tests/acceptance/machoFunctionStartsCli.test.ts"],
   },
+  machoUnwindRanges: {
+    cases: ["tests/acceptance/machoUnwindRangesCli.test.ts"],
+  },
   peOverlay: { cases: ["tests/acceptance/peOverlayCli.test.ts"] },
   peResources: { cases: ["tests/acceptance/applications/peResources.test.ts"] },
   nugetNupkg: { cases: ["tests/acceptance/nugetNupkgCli.test.ts"] },
