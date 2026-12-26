@@ -241,147 +241,144 @@ describe("PDB modules and unread content", () => {
   });
 });
 
+const REFUSED_FILES: readonly [string, Buffer, string, string][] = [
+  ["foreign bytes", Buffer.alloc(64, 0x7f), "unrecognized", "magic"],
+  ["an empty file", Buffer.alloc(0), "unrecognized", "magic"],
+  [
+    "MSF 2.00",
+    Buffer.from(
+      "Microsoft C/C++ program database 2.00\r\n\x1aJG\0\0",
+      "latin1",
+    ),
+    "unsupported",
+    "magic",
+  ],
+  ["a Portable PDB", Buffer.from("BSJB\x01\0\x01\0"), "unsupported", "magic"],
+  ["a cut signature", pdbFile().subarray(0, 20), "truncated", "superblock"],
+  ["a cut superblock", pdbFile().subarray(0, 40), "truncated", "superblock"],
+  ["a cut file", pdbFile().subarray(0, 2048), "truncated", "NumBlocks"],
+  ["a wrong block size", withDword(32, 768), "malformed", "BlockSize"],
+  ["a large-page container", withDword(32, 8192), "unsupported", "BlockSize"],
+  ["a misplaced free map", withDword(36, 3), "malformed", "FreeBlockMapBlock"],
+  [
+    "an unaligned directory",
+    withDword(44, 41),
+    "malformed",
+    "NumDirectoryBytes",
+  ],
+  ["an empty directory", withDword(44, 0), "malformed", "NumDirectoryBytes"],
+  [
+    "a directory past its block map",
+    withDword(44, 512 * 128 + 4),
+    "malformed",
+    "NumDirectoryBytes",
+  ],
+  [
+    "a block map past the end",
+    withDword(52, 9999),
+    "malformed",
+    "BlockMapAddr",
+  ],
+  ["a reserved block map", withDword(52, 0), "malformed", "BlockMapAddr"],
+  [
+    "spare directory bytes",
+    pdbFile({ extraDirectoryBytes: 4 }),
+    "malformed",
+    "NumDirectoryBytes",
+  ],
+  [
+    "a stream block past the end",
+    pdbFile({ blockIndexes: [{ stream: 2, position: 0, block: 4000 }] }),
+    "malformed",
+    "stream[2]",
+  ],
+  [
+    "a stream on a free block map",
+    pdbFile({ blockIndexes: [{ stream: 2, position: 0, block: 2 }] }),
+    "malformed",
+    "stream[2]",
+  ],
+  [
+    "two streams sharing a block",
+    pdbFile({ blockIndexes: [{ stream: 2, position: 0, block: 3 }] }),
+    "malformed",
+    "stream[2]",
+  ],
+  [
+    "a stream larger than its block list",
+    pdbFile({ streamSizes: { 5: 512 * 100 } }),
+    "malformed",
+    "stream[5]",
+  ],
+  [
+    "a stream smaller than its block list",
+    pdbFile({ streamSizes: { 5: 100 } }),
+    "malformed",
+    "NumDirectoryBytes",
+  ],
+  [
+    "a short info stream",
+    withStream(1, Buffer.alloc(27)),
+    "malformed",
+    "stream[1]",
+  ],
+  ["a missing info stream", withStream(1, null), "malformed", "stream[1]"],
+  [
+    "an info stream without a GUID",
+    withStream(1, pdbInfoStream({ version: 19970604 })),
+    "unsupported",
+    "stream[1].Version",
+  ],
+  [
+    "a short DBI stream",
+    withStream(3, Buffer.alloc(63)),
+    "malformed",
+    "stream[3]",
+  ],
+  [
+    "a wrong DBI signature",
+    withDbi({ signature: 5 }),
+    "malformed",
+    "stream[3].VersionSignature",
+  ],
+  [
+    "an old DBI layout",
+    withDbi({ version: 19970606 }),
+    "unsupported",
+    "stream[3].VersionHeader",
+  ],
+  [
+    "DBI substreams that do not fill the stream",
+    withStream(3, Buffer.concat([dbiStream(), Buffer.alloc(4)])),
+    "malformed",
+    "stream[3]",
+  ],
+  [
+    "a partial module header",
+    withDbi({ moduleBytes: Buffer.alloc(32) }),
+    "malformed",
+    "module[0]",
+  ],
+  [
+    "an unterminated module name",
+    withDbi({
+      moduleBytes: Buffer.concat([Buffer.alloc(64), Buffer.from("main")]),
+    }),
+    "malformed",
+    "module[0].ModuleName",
+  ],
+  [
+    "an unterminated object name",
+    withDbi({
+      moduleBytes: Buffer.concat([Buffer.alloc(64), Buffer.from("m\0ab")]),
+    }),
+    "malformed",
+    "module[0].ObjFileName",
+  ],
+];
+
 describe("PDB refusals", () => {
-  it.each([
-    ["foreign bytes", Buffer.alloc(64, 0x7f), "unrecognized", "magic"],
-    ["an empty file", Buffer.alloc(0), "unrecognized", "magic"],
-    [
-      "MSF 2.00",
-      Buffer.from(
-        "Microsoft C/C++ program database 2.00\r\n\x1aJG\0\0",
-        "latin1",
-      ),
-      "unsupported",
-      "magic",
-    ],
-    ["a Portable PDB", Buffer.from("BSJB\x01\0\x01\0"), "unsupported", "magic"],
-    ["a cut signature", pdbFile().subarray(0, 20), "truncated", "superblock"],
-    ["a cut superblock", pdbFile().subarray(0, 40), "truncated", "superblock"],
-    ["a cut file", pdbFile().subarray(0, 2048), "truncated", "NumBlocks"],
-    ["a wrong block size", withDword(32, 768), "malformed", "BlockSize"],
-    ["a large-page container", withDword(32, 8192), "unsupported", "BlockSize"],
-    [
-      "a misplaced free map",
-      withDword(36, 3),
-      "malformed",
-      "FreeBlockMapBlock",
-    ],
-    [
-      "an unaligned directory",
-      withDword(44, 41),
-      "malformed",
-      "NumDirectoryBytes",
-    ],
-    ["an empty directory", withDword(44, 0), "malformed", "NumDirectoryBytes"],
-    [
-      "a directory past its block map",
-      withDword(44, 512 * 128 + 4),
-      "malformed",
-      "NumDirectoryBytes",
-    ],
-    [
-      "a block map past the end",
-      withDword(52, 9999),
-      "malformed",
-      "BlockMapAddr",
-    ],
-    ["a reserved block map", withDword(52, 0), "malformed", "BlockMapAddr"],
-    [
-      "spare directory bytes",
-      pdbFile({ extraDirectoryBytes: 4 }),
-      "malformed",
-      "NumDirectoryBytes",
-    ],
-    [
-      "a stream block past the end",
-      pdbFile({ blockIndexes: [{ stream: 2, position: 0, block: 4000 }] }),
-      "malformed",
-      "stream[2]",
-    ],
-    [
-      "a stream on a free block map",
-      pdbFile({ blockIndexes: [{ stream: 2, position: 0, block: 2 }] }),
-      "malformed",
-      "stream[2]",
-    ],
-    [
-      "two streams sharing a block",
-      pdbFile({ blockIndexes: [{ stream: 2, position: 0, block: 3 }] }),
-      "malformed",
-      "stream[2]",
-    ],
-    [
-      "a stream larger than its block list",
-      pdbFile({ streamSizes: { 5: 512 * 100 } }),
-      "malformed",
-      "stream[5]",
-    ],
-    [
-      "a stream smaller than its block list",
-      pdbFile({ streamSizes: { 5: 100 } }),
-      "malformed",
-      "NumDirectoryBytes",
-    ],
-    [
-      "a short info stream",
-      withStream(1, Buffer.alloc(27)),
-      "malformed",
-      "stream[1]",
-    ],
-    ["a missing info stream", withStream(1, null), "malformed", "stream[1]"],
-    [
-      "an info stream without a GUID",
-      withStream(1, pdbInfoStream({ version: 19970604 })),
-      "unsupported",
-      "stream[1].Version",
-    ],
-    [
-      "a short DBI stream",
-      withStream(3, Buffer.alloc(63)),
-      "malformed",
-      "stream[3]",
-    ],
-    [
-      "a wrong DBI signature",
-      withDbi({ signature: 5 }),
-      "malformed",
-      "stream[3].VersionSignature",
-    ],
-    [
-      "an old DBI layout",
-      withDbi({ version: 19970606 }),
-      "unsupported",
-      "stream[3].VersionHeader",
-    ],
-    [
-      "DBI substreams that do not fill the stream",
-      withStream(3, Buffer.concat([dbiStream(), Buffer.alloc(4)])),
-      "malformed",
-      "stream[3]",
-    ],
-    [
-      "a partial module header",
-      withDbi({ moduleBytes: Buffer.alloc(32) }),
-      "malformed",
-      "module[0]",
-    ],
-    [
-      "an unterminated module name",
-      withDbi({
-        moduleBytes: Buffer.concat([Buffer.alloc(64), Buffer.from("main")]),
-      }),
-      "malformed",
-      "module[0].ModuleName",
-    ],
-    [
-      "an unterminated object name",
-      withDbi({
-        moduleBytes: Buffer.concat([Buffer.alloc(64), Buffer.from("m\0ab")]),
-      }),
-      "malformed",
-      "module[0].ObjFileName",
-    ],
-  ])("refuses %s", async (_name, bytes, kind, field) => {
+  it.each(REFUSED_FILES)("refuses %s", async (_name, bytes, kind, field) => {
     const error = await refusal(bytes);
     expect(error).toMatchObject({
       _tag: "AnalysisTargetFailureError",
