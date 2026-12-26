@@ -237,6 +237,7 @@ export interface ArtifactReader {
     | "godot-pck"
     | "unityfs"
     | "wxapkg"
+    | "xnb"
     | "jimage"
     | "tar"
     | "ar"

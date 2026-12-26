@@ -230,6 +230,14 @@ export const wxapkgReaderLimitsSchema = z.strictObject({
 });
 export type WxapkgReaderLimits = z.output<typeof wxapkgReaderLimitsSchema>;
 
+export const DEFAULT_XNB_READER_LIMITS = {
+  manifest_bytes: 64 * 1024,
+};
+export const xnbReaderLimitsSchema = z.strictObject({
+  manifest_bytes: representedBytes,
+});
+export type XnbReaderLimits = z.output<typeof xnbReaderLimitsSchema>;
+
 export const DEFAULT_JIMAGE_READER_LIMITS = {
   index_bytes: 64 * 1024 * 1024,
   directory_bytes: 256 * 1024 * 1024,
@@ -548,6 +556,15 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `wxapkg admission; omitted fields use ${JSON.stringify(DEFAULT_WXAPKG_READER_LIMITS)}. Table bytes bound the member table read; directory bytes bound its retained representation.`,
     ),
+  xnb: z
+    .strictObject({
+      manifest_bytes:
+        xnbReaderLimitsSchema.shape.manifest_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `XNB type reader list admission; omitted fields use ${JSON.stringify(DEFAULT_XNB_READER_LIMITS)}. A longer list is reported as unread.`,
+    ),
   jimage: z
     .strictObject({
       index_bytes: jimageReaderLimitsSchema.shape.index_bytes.exactOptional(),
@@ -675,6 +692,7 @@ const readerLimitGroups = {
   android_dtbo: androidDtboReaderLimitsSchema,
   deno: denoReaderLimitsSchema,
   wxapkg: wxapkgReaderLimitsSchema,
+  xnb: xnbReaderLimitsSchema,
   jimage: jimageReaderLimitsSchema,
   zip: zipReaderLimitsSchema,
   ar: arReaderLimitsSchema,
@@ -706,6 +724,7 @@ export const artifactReaderLimitsSchema =
     dotnet_assembly: dotnetAssemblyReaderLimitsSchema.exactOptional(),
     dotnet_resources: dotnetResourcesReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
+    xnb: xnbReaderLimitsSchema.exactOptional(),
     ubi_image: ubiImageReaderLimitsSchema.exactOptional(),
     auditd_log: auditdLogReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema
@@ -774,6 +793,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.deno,
   },
   wxapkg: { ...DEFAULT_WXAPKG_READER_LIMITS, ...selected?.wxapkg },
+  xnb: { ...DEFAULT_XNB_READER_LIMITS, ...selected?.xnb },
   jimage: { ...DEFAULT_JIMAGE_READER_LIMITS, ...selected?.jimage },
   zip: {
     ...DEFAULT_ZIP_READER_LIMITS,

@@ -1,7 +1,10 @@
 import { sha256 } from "../../../support/sha256.js";
-import { artifactInventoryResultSchema } from "../../../../src/domain/artifactGraph.js";
+import {
+  artifactExtractionResultSchema,
+  artifactInventoryResultSchema,
+} from "../../../../src/domain/artifactGraph.js";
 import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysisResult.js";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
@@ -19,6 +22,7 @@ import {
   gbaRom,
 } from "../../../../src/domain/handheldRom.fixture.js";
 import { luaBytecodeChunk } from "../../../../src/domain/luaBytecode.fixture.js";
+import { XNB_FIXTURE_READER, xnb } from "../../../../src/domain/xnb.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
@@ -465,6 +469,20 @@ it.each([
     },
   },
   {
+    name: "an XNB asset",
+    file: "sprite.xnb",
+    bytes: () => xnb(),
+    format: "xnb",
+    members: {
+      ".": {
+        kind: "xnb",
+        type_readers: [{ name: XNB_FIXTURE_READER, version: 0 }, {}],
+      },
+      "payload.bin": { kind: "xnb-entry", role: "payload" },
+    },
+    complete: true,
+  },
+  {
     name: "a Game Boy Advance ROM",
     file: "game.gba",
     bytes: () => gbaRom(),
@@ -518,6 +536,54 @@ it.each([false, true])(
       );
   },
 );
+
+it.each([
+  ["an uncompressed", {}, 10, "complete"],
+  ["an LZX-compressed", { flags: 0x80 }, 14, "unknown"],
+  ["an LZ4-compressed", { flags: 0x40 }, 14, "unknown"],
+] as const)(
+  "extracts the stored payload of %s XNB asset through the public artifact route",
+  async (_, options, headerBytes, coverage) => {
+    const directory = await createTestTempDirectory("rea-xnb-extract-");
+    const image = xnb(options);
+    const path = await writeBytes("sprite.xnb", () => image)(directory);
+    const output = join(directory, "out");
+    const { normalized_result } = parseEvidence(
+      await runProviderAnalysis(path, "extract_artifact", {
+        output_root: output,
+      }).then(projectCliAnalysisResult),
+    );
+    const extraction = artifactExtractionResultSchema.parse(normalized_result);
+
+    expect(extraction.coverage.status).toBe(coverage);
+    expect(extraction.artifacts.map((row) => row.relative_path)).toEqual([
+      "payload.bin",
+    ]);
+    expect(
+      (await readFile(join(output, "payload.bin"))).equals(
+        image.subarray(headerBytes),
+      ),
+    ).toBe(true);
+  },
+);
+
+it("applies the caller's manifest limit when extracting an XNB asset", async () => {
+  const directory = await createTestTempDirectory("rea-xnb-limit-");
+  const path = await writeBytes("sprite.xnb", () => xnb())(directory);
+  const { normalized_result } = parseEvidence(
+    await runProviderAnalysis(path, "extract_artifact", {
+      output_root: join(directory, "out"),
+      artifact_limits: { xnb: { manifest_bytes: 16 } },
+    }).then(projectCliAnalysisResult),
+  );
+  const extraction = artifactExtractionResultSchema.parse(normalized_result);
+
+  expect(extraction.effective_limits?.xnb).toEqual({ manifest_bytes: 16 });
+  expect(extraction.coverage.status).toBe("unknown");
+  expect(extraction.limitations).toContainEqual(
+    expect.stringContaining("artifact_limits.xnb.manifest_bytes (16 bytes)"),
+  );
+});
 
 it("routes a bFLT executable's text segment to open_binary", async () => {
   const { format, probes } = await inspectBytes(

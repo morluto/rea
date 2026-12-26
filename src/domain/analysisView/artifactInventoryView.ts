@@ -66,6 +66,7 @@ import { androidOtaPayloadSummaryMetadataSchema } from "./androidOtaPayloadSumma
 import { androidVbmetaSummaryMetadataSchema } from "./androidVbmetaSummary.js";
 import { mcubootSummaryMetadataSchema } from "./mcubootSummary.js";
 import { ubiImageSummaryMetadataSchema } from "./ubiImageSummary.js";
+import { xnbSummaryMetadataSchema } from "./xnbSummary.js";
 import { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import {
   espFlashImageSummaryMetadataSchema,
@@ -217,6 +218,7 @@ export const artifactInventorySummarySchema = z.strictObject({
       androidVbmetaSummaryMetadataSchema,
       mcubootSummaryMetadataSchema,
       ubiImageSummaryMetadataSchema,
+      xnbSummaryMetadataSchema,
     ])
     .exactOptional(),
   available_counts: z.strictObject({
@@ -390,6 +392,7 @@ function* projectArtifactInventoryViewSteps(
     inventory.manifest.root_format === "godot-pck" ||
     inventory.manifest.root_format === "unityfs" ||
     inventory.manifest.root_format === "wxapkg" ||
+    inventory.manifest.root_format === "xnb" ||
     inventory.manifest.root_format === "jimage" ||
     inventory.manifest.root_format === "iso9660" ||
     inventory.manifest.root_format === "tar" ||

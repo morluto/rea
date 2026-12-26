@@ -94,6 +94,7 @@ import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { JimageArtifactReader } from "./JimageArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
+import { XnbArtifactReader } from "./XnbArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
 import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
 import type { DotnetAssemblyAdmission } from "./dotnet/DotnetAssemblyAdmission.js";
@@ -472,6 +473,18 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.wxapkg,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  xnb: container("xnb", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "XNB inventory reports the header and, for an uncompressed asset, the type readers it names. payload.bin is the stored payload. LZX and LZ4 payloads are not decompressed, and textures, fonts, sounds and other objects are not decoded.",
+    createReader: (path, options) =>
+      new XnbArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.xnb,
         options.readerLimits?.expanded_bytes,
       ),
   }),
