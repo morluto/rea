@@ -3861,6 +3861,8 @@
 
 - Batch nearby header reads when inventorying uncompressed tar archives and keep large payload skips positional. [#19585](https://github.com/morluto/rea/pull/19585).
 
+- Refuse SWF movies with empty SymbolClass names. [#20560](https://github.com/morluto/rea/pull/20560). Thanks @shengzhaowei.
+
 - Report a per-file tar extension with no following member as malformed in tar and Debian inventories, preserving entries already read. [#18373](https://github.com/morluto/rea/pull/18373). Thanks @Kazumi565.
 
 - Honor cancellation during provider startup and polling even when another abort listener stops event propagation. [#19598](https://github.com/morluto/rea/pull/19598). Thanks @ShuaixinHuang.
