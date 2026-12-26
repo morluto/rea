@@ -393,7 +393,8 @@ const projectInterruptibleResolvedView = async (
     view.kind === "summary" && parent.operation === "inspect_file_strings";
   const reportArraySummary =
     view.kind === "summary" &&
-    (parent.operation === "compare_source_to_bundle" ||
+    (parent.operation === "compare_bundles" ||
+      parent.operation === "compare_source_to_bundle" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);
   const scannedInventoryOccurrences =
     view.kind === "inventory" &&

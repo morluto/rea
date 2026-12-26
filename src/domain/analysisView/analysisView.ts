@@ -214,17 +214,19 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (
+    parent.operation === "compare_bundles" &&
+    (view.kind === "bundle-comparison" || view.kind === "summary")
+  ) {
+    const result = yield* projectBundleComparisonViewSteps(parent, view);
+    return () => result;
+  }
   switch (view.kind) {
     case "artifact-comparison":
       return yield* prepareArtifactComparisonProjector(parent, view);
     case "artifact-extraction": {
       if (parent.operation !== EXTRACT_ARTIFACT_OPERATION) return undefined;
       const result = yield* projectArtifactExtractionViewSteps(parent, view);
-      return () => result;
-    }
-    case "bundle-comparison": {
-      if (parent.operation !== "compare_bundles") return undefined;
-      const result = yield* projectBundleComparisonViewSteps(parent, view);
       return () => result;
     }
     case "file-strings": {
@@ -246,6 +248,7 @@ export function* prepareReportArrayProjector(
       return () => result;
     }
   }
+  return undefined;
 }
 
 const unsupportedParent = (
