@@ -11,6 +11,7 @@ import {
   observeOwnedProcessLineage,
 } from "./ProcessOwnershipObservation.js";
 import {
+  byPid,
   createOwnership,
   host,
   processRow,
@@ -30,12 +31,10 @@ const readableRunTokens: NonNullable<ProcessOwnershipHost["runTokens"]> = (
   members,
 ) =>
   Promise.resolve(
-    new Map(
-      members.map(({ pid }) => [
-        pid,
-        { state: "readable" as const, runId: ownership.runId },
-      ]),
-    ),
+    byPid(members, () => ({
+      state: "readable" as const,
+      runId: ownership.runId,
+    })),
   );
 
 const nativeRelationHost = (
@@ -46,20 +45,15 @@ const nativeRelationHost = (
   runTokens: readableRunTokens,
   processIdentities: (members) =>
     Promise.resolve(
-      new Map(
-        members.map((member) => [
-          member.pid,
-          {
-            state: "readable" as const,
-            identity: `start-${String(member.pid)}`,
-            relation: {
-              state: "observed" as const,
-              parentPid: member.pid === 100 ? 1 : 100,
-              processGroupId: member.pid === 100 ? 100 : 200,
-            },
-          },
-        ]),
-      ),
+      byPid(members, (member) => ({
+        state: "readable" as const,
+        identity: `start-${String(member.pid)}`,
+        relation: {
+          state: "observed" as const,
+          parentPid: member.pid === 100 ? 1 : 100,
+          processGroupId: member.pid === 100 ? 100 : 200,
+        },
+      })),
     ),
   signalGroup: vi.fn(),
 });
@@ -89,24 +83,19 @@ it("does not report a native zombie as a live owned group member", async () => {
     runTokens: readableRunTokens,
     processIdentities: (members) =>
       Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            {
-              state: "readable" as const,
-              identity: `start-${String(pid)}`,
-              lifecycle: {
-                state: "observed" as const,
-                lifecycle: "zombie" as const,
-              },
-              relation: {
-                state: "observed" as const,
-                parentPid: 1,
-                processGroupId: 100,
-              },
-            },
-          ]),
-        ),
+        byPid(members, ({ pid }) => ({
+          state: "readable" as const,
+          identity: `start-${String(pid)}`,
+          lifecycle: {
+            state: "observed" as const,
+            lifecycle: "zombie" as const,
+          },
+          relation: {
+            state: "observed" as const,
+            parentPid: 1,
+            processGroupId: 100,
+          },
+        })),
       ),
     signalGroup: vi.fn(),
   };
@@ -133,15 +122,10 @@ it("observes multiple groups from one process snapshot and token batch", async (
   const runTokens = vi.fn<NonNullable<ProcessOwnershipHost["runTokens"]>>(
     (members) =>
       Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            {
-              state: "readable" as const,
-              runId: pid === 200 ? "other-run" : ownership.runId,
-            },
-          ]),
-        ),
+        byPid(members, ({ pid }) => ({
+          state: "readable" as const,
+          runId: pid === 200 ? "other-run" : ownership.runId,
+        })),
       ),
   );
 
@@ -180,16 +164,13 @@ it("rechecks unavailable members individually before classifying their groups", 
   const runTokens = vi.fn<NonNullable<ProcessOwnershipHost["runTokens"]>>(
     (members) =>
       Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            pid === 101 || pid === 200
-              ? {
-                  state: "unavailable" as const,
-                  reason: `unreadable-${String(pid)}`,
-                }
-              : { state: "readable" as const, runId: ownership.runId },
-          ]),
+        byPid(members, ({ pid }) =>
+          pid === 101 || pid === 200
+            ? {
+                state: "unavailable" as const,
+                reason: `unreadable-${String(pid)}`,
+              }
+            : { state: "readable" as const, runId: ownership.runId },
         ),
       ),
   );
@@ -478,13 +459,10 @@ it.each([100, 101])(
       signalGroup: vi.fn(),
       runTokens: () =>
         Promise.resolve(
-          new Map(
-            processes.map(({ pid }) => [
-              pid,
-              pid === exitedPid
-                ? { state: "unavailable" as const, reason: "process exited" }
-                : { state: "readable" as const, runId: ownership.runId },
-            ]),
+          byPid(processes, ({ pid }) =>
+            pid === exitedPid
+              ? { state: "unavailable" as const, reason: "process exited" }
+              : { state: "readable" as const, runId: ownership.runId },
           ),
         ),
     };
@@ -519,24 +497,17 @@ it.each(["parent", "group"] as const)(
       environment: async () => ({}),
       runTokens: async (members) => {
         tokenRead = true;
-        return new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "readable" as const, runId: "run" },
-          ]),
-        );
+        return byPid(members, () => ({
+          state: "readable" as const,
+          runId: "run",
+        }));
       },
       processIdentities: async (members) =>
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            {
-              state: "readable" as const,
-              identity: "same-launcher-generation",
-              relation: currentRelation(),
-            },
-          ]),
-        ),
+        byPid(members, () => ({
+          state: "readable" as const,
+          identity: "same-launcher-generation",
+          relation: currentRelation(),
+        })),
       signalGroup: vi.fn(),
     };
     const result = await observeOwnedProcessLineage(
