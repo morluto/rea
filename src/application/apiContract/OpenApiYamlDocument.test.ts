@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { createTestArtifactResourceScope } from "../../../tests/fixtures/artifactResourceScope.js";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { apiContractSchema } from "../../domain/apiContract/apiContract.js";
 import { API_CONTRACT_ALIAS_EXPANSIONS_BUDGET } from "../../domain/apiContract/apiContractQuery.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
@@ -27,7 +28,7 @@ const importText = async (
   const root = await createTestTempDirectory("rea-api-contract-yaml-");
   const path = join(root, name);
   await writeFile(path, text);
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   return inspectApiContractEvidence(
     {
       path,
@@ -622,7 +623,7 @@ it("enforces the alias budget and replays the same document at the exact allowan
   const root = await createTestTempDirectory("rea-api-contract-yaml-alias-");
   const path = join(root, "alias-budget.yaml");
   await writeFile(path, doc);
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const refused = await inspectApiContractEvidence(
     {
       path,
@@ -670,7 +671,7 @@ it("keeps JSON Evidence identity independent of the YAML alias budget", async ()
   const root = await createTestTempDirectory("rea-api-contract-json-");
   const path = join(root, "contract.json");
   await writeFile(path, doc);
-  const resources = createTestArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const imported = await inspectApiContractEvidence(
     { path, detail: "complete" },
     resources,
