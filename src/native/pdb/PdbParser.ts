@@ -38,7 +38,10 @@ import {
   PDB_INFO_HEADER_BYTES,
   PDB_INFO_STREAM,
 } from "../../domain/pdb/pdbInfoStream.js";
-import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
+import {
+  decodeUtf8PreservingBomOrNull,
+  isStrictUtf8,
+} from "../../domain/strictUtf8.js";
 import {
   assertArtifactReadActive,
   readAdmittedRange,
@@ -52,9 +55,7 @@ const ID_STREAM = 4;
 const EMPTY = Buffer.alloc(0);
 
 const storedNameBytes = (bytes: Buffer): number =>
-  decodeUtf8PreservingBomOrNull(bytes) === null
-    ? bytes.length * 2
-    : bytes.length;
+  isStrictUtf8(bytes) ? bytes.length : bytes.length * 2;
 
 const storedName = (bytes: Buffer): PdbStoredName => {
   const text = decodeUtf8PreservingBomOrNull(bytes);
