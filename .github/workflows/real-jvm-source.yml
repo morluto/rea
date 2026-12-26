@@ -6,6 +6,7 @@ on:
       - .github/workflows/real-jvm-source.yml
       - scripts/lib/verifier-source-loader.mjs
       - scripts/verify-jvm.mjs
+      - .github/actions/windows-cross-compiler/action.yml
       - scripts/lib/owned-mcp-stdio.mjs
       - scripts/lib/mcp-verifier-results.mjs
       - scripts/lib/verifier-run.mjs

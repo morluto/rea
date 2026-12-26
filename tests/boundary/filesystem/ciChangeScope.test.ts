@@ -3181,7 +3181,7 @@ const stepRuns = z.object({
   ),
 });
 
-it("selects the JVM source workflow when its shared verifier helpers change", async () => {
+it("selects the JVM source workflow when its shared verification inputs change", async () => {
   const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
   const { pull_request } = z
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
@@ -3191,6 +3191,7 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   );
   expect(
     [
+      ".github/actions/windows-cross-compiler/action.yml",
       "scripts/lib/owned-mcp-stdio.mjs",
       "scripts/lib/mcp-verifier-results.mjs",
       "scripts/lib/complete-evidence.mjs",
@@ -3211,7 +3212,7 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   ).toBe(false);
 });
 
-it("selects native MCP registration for production CLI and stdio entry point changes", async () => {
+it("selects native MCP registration for Windows build and production entry point changes", async () => {
   const workflow = stepRuns.parse(
     await workflowFile("real-client-registration.yml"),
   );
@@ -3219,6 +3220,7 @@ it("selects native MCP registration for production CLI and stdio entry point cha
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
     .parse(workflow.on);
   for (const [path, expected] of [
+    [".github/actions/windows-cross-compiler/action.yml", true],
     ["src/cli.ts", true],
     ["src/cliOneShot.ts", true],
     ["src/main.ts", true],
