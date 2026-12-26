@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
@@ -61,142 +63,136 @@ const client = (): AnalysisClient => ({
 });
 
 it("states persistent-session limitations once in a record each result links", async () => {
-  const session = new BinarySession(
-    createTestProviderRouter(client),
-    new InvestigationRecords(),
-    undefined,
-    "reference",
+  const session = closedAfterTest(
+    new BinarySession(
+      createTestProviderRouter(client),
+      new InvestigationRecords(),
+      undefined,
+      "reference",
+    ),
   );
-  const server = createServer({ kind: "session", session });
-  const mcp = new Client(
-    { name: "session-limitations", version: "1" },
-    { jsonSchemaValidator: validation },
+  const server = closedAfterTest(createServer({ kind: "session", session }));
+  const mcp = closedAfterTest(
+    new Client(
+      { name: "session-limitations", version: "1" },
+      { jsonSchemaValidator: validation },
+    ),
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  try {
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
-    const opened = await mcp.callTool({
-      name: "open_binary",
-      arguments: { path: process.execPath },
+  await server.connect(serverTransport);
+  await mcp.connect(clientTransport);
+  const opened = await mcp.callTool({
+    name: "open_binary",
+    arguments: { path: process.execPath },
+  });
+  expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+  const read = async (address: string) => {
+    const response = await mcp.callTool({
+      name: "inspect_native_instruction",
+      arguments: { address },
     });
-    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
-    const read = async (address: string) => {
-      const response = await mcp.callTool({
-        name: "inspect_native_instruction",
-        arguments: { address },
-      });
-      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-      return parseEvidence(response.structuredContent);
-    };
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    return parseEvidence(response.structuredContent);
+  };
 
-    const first = await read("0x1000");
-    const second = await read("0x1004");
-    const [context] = first.evidence_links;
-    if (context === undefined) throw new Error("Missing session context link");
-    for (const result of [first, second]) {
-      expect(result.limitations).toHaveLength(2);
-      expect(result.limitations[0]).toBe(CALL);
-      expect(result.limitations[1]).toContain(context);
-      expect(result.limitations.join("\n")).not.toContain(SESSION[0]);
-      expect(result.evidence_links).toEqual([context]);
-    }
-
-    const bundle = await mcp.callTool({
-      name: "get_evidence_bundle",
-      arguments: { detail: "records", filters: { evidence_id: context } },
-    });
-    expect(bundle.isError, JSON.stringify(bundle.content)).not.toBe(true);
-    const delivered = JSON.stringify(bundle.structuredContent);
-    for (const entry of SESSION) expect(delivered).toContain(entry);
-
-    const path = join(
-      await createTestTempDirectory("rea-session-limitations-"),
-      "bundle.json",
-    );
-    const exported = await mcp.callTool({
-      name: "export_evidence_bundle",
-      arguments: { path },
-    });
-    expect(exported.isError, JSON.stringify(exported.content)).not.toBe(true);
-    const records = (
-      JSON.parse(await readFile(path, "utf8")) as { records: unknown[] }
-    ).records.map(parseEvidence);
-    expect(
-      records.find((record) => record.evidence_id === context)?.limitations,
-    ).toEqual(SESSION);
-  } finally {
-    await mcp.close();
-    await server.close();
-    await session.close();
+  const first = await read("0x1000");
+  const second = await read("0x1004");
+  const [context] = first.evidence_links;
+  if (context === undefined) throw new Error("Missing session context link");
+  for (const result of [first, second]) {
+    expect(result.limitations).toHaveLength(2);
+    expect(result.limitations[0]).toBe(CALL);
+    expect(result.limitations[1]).toContain(context);
+    expect(result.limitations.join("\n")).not.toContain(SESSION[0]);
+    expect(result.evidence_links).toEqual([context]);
   }
+
+  const bundle = await mcp.callTool({
+    name: "get_evidence_bundle",
+    arguments: { detail: "records", filters: { evidence_id: context } },
+  });
+  expect(bundle.isError, JSON.stringify(bundle.content)).not.toBe(true);
+  const delivered = JSON.stringify(bundle.structuredContent);
+  for (const entry of SESSION) expect(delivered).toContain(entry);
+
+  const path = join(
+    await createTestTempDirectory("rea-session-limitations-"),
+    "bundle.json",
+  );
+  const exported = await mcp.callTool({
+    name: "export_evidence_bundle",
+    arguments: { path },
+  });
+  expect(exported.isError, JSON.stringify(exported.content)).not.toBe(true);
+  const records = (
+    JSON.parse(await readFile(path, "utf8")) as { records: unknown[] }
+  ).records.map(parseEvidence);
+  expect(
+    records.find((record) => record.evidence_id === context)?.limitations,
+  ).toEqual(SESSION);
 });
 
 it("keeps shared limitations inline in a one-call session", async () => {
-  const session = new BinarySession(createTestProviderRouter(client));
-  try {
-    const opened = await session.open(process.execPath);
-    if (!opened.ok) throw opened.error;
-    const result = await session.execute("inspect_native_instruction", {
-      address: "0x1000",
-    });
-    if (!result.ok) throw result.error;
-    expect(result.value.limitations).toEqual([CALL, ...SESSION]);
-    expect(result.value.sourceEvidence).toBeUndefined();
-  } finally {
-    await session.close();
-  }
+  const session = closedAfterTest(
+    new BinarySession(createTestProviderRouter(client)),
+  );
+  const opened = await session.open(process.execPath);
+  if (!opened.ok) throw opened.error;
+  const result = await session.execute("inspect_native_instruction", {
+    address: "0x1000",
+  });
+  if (!result.ok) throw result.error;
+  expect(result.value.limitations).toEqual([CALL, ...SESSION]);
+  expect(result.value.sourceEvidence).toBeUndefined();
 });
 
 it("reuses the retained record and exports a snapshot that carries its linked context", async () => {
   const profile = createAnalysisProfile(provider, {
     fixture: "session-limitations",
   });
-  const session = new BinarySession(
-    createTestProviderRouter(client, {
-      resolveAnalysisProfile: () => Promise.resolve(ok({ profile })),
-    }),
-    new InvestigationRecords(),
-    undefined,
-    "reference",
+  const session = closedAfterTest(
+    new BinarySession(
+      createTestProviderRouter(client, {
+        resolveAnalysisProfile: () => Promise.resolve(ok({ profile })),
+      }),
+      new InvestigationRecords(),
+      undefined,
+      "reference",
+    ),
   );
-  try {
-    const opened = await session.open(process.execPath);
-    if (!opened.ok) throw opened.error;
-    const result = await session.execute("inspect_native_instruction", {
-      address: "0x1000",
-      document: "fixture",
-    });
-    if (!result.ok) throw result.error;
-    const context = result.value.sourceEvidence?.at(-1)?.evidence_id;
-    if (context === undefined) throw new Error("Missing session context");
-    const retained =
-      result.value.evidenceId === undefined
-        ? undefined
-        : session.evidenceForAnalysis(result.value.evidenceId);
-    expect(retained?.evidence_links).toEqual([context]);
-    const delivered = completedOperationEvidence(
-      "inspect_native_instruction",
-      { address: "0x1000", document: "fixture" },
-      result.value,
-      {
-        target: null,
-        evidenceById: (id) => session.evidenceForAnalysis(id),
-      },
-    );
-    if (!delivered.ok) throw delivered.error;
-    expect(delivered.value).toBe(retained);
-    const snapshot = session.exportAnalysisSnapshot();
-    if (!snapshot.ok) throw snapshot.error;
-    expect(
-      snapshot.value.evidence_bundle.records.find(
-        (record) => record.evidence_id === context,
-      )?.limitations,
-    ).toEqual(SESSION);
-  } finally {
-    await session.close();
-  }
+  const opened = await session.open(process.execPath);
+  if (!opened.ok) throw opened.error;
+  const result = await session.execute("inspect_native_instruction", {
+    address: "0x1000",
+    document: "fixture",
+  });
+  if (!result.ok) throw result.error;
+  const context = result.value.sourceEvidence?.at(-1)?.evidence_id;
+  if (context === undefined) throw new Error("Missing session context");
+  const retained =
+    result.value.evidenceId === undefined
+      ? undefined
+      : session.evidenceForAnalysis(result.value.evidenceId);
+  expect(retained?.evidence_links).toEqual([context]);
+  const delivered = completedOperationEvidence(
+    "inspect_native_instruction",
+    { address: "0x1000", document: "fixture" },
+    result.value,
+    {
+      target: null,
+      evidenceById: (id) => session.evidenceForAnalysis(id),
+    },
+  );
+  if (!delivered.ok) throw delivered.error;
+  expect(delivered.value).toBe(retained);
+  const snapshot = session.exportAnalysisSnapshot();
+  if (!snapshot.ok) throw snapshot.error;
+  expect(
+    snapshot.value.evidence_bundle.records.find(
+      (record) => record.evidence_id === context,
+    )?.limitations,
+  ).toEqual(SESSION);
 });
 
 it("writes the full session limitations into a decompile_all directory", async () => {
@@ -215,47 +211,45 @@ it("writes the full session limitations into a decompile_all directory", async (
       ),
     close: async () => ok(null),
   });
-  const session = new BinarySession(
-    createTestProviderRouter(exportClient),
-    new InvestigationRecords(),
-    undefined,
-    "reference",
+  const session = closedAfterTest(
+    new BinarySession(
+      createTestProviderRouter(exportClient),
+      new InvestigationRecords(),
+      undefined,
+      "reference",
+    ),
   );
-  const server = createServer({ kind: "session", session });
-  const mcp = new Client(
-    { name: "session-limitations-export", version: "1" },
-    { jsonSchemaValidator: validation },
+  const server = closedAfterTest(createServer({ kind: "session", session }));
+  const mcp = closedAfterTest(
+    new Client(
+      { name: "session-limitations-export", version: "1" },
+      { jsonSchemaValidator: validation },
+    ),
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  try {
-    await server.connect(serverTransport);
-    await mcp.connect(clientTransport);
-    const opened = await mcp.callTool({
-      name: "open_binary",
-      arguments: { path: process.execPath },
-    });
-    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
-    const output = join(
-      await createTestTempDirectory("rea-session-limitations-export-"),
-      "out",
-    );
-    const exported = await mcp.callTool({
-      name: "decompile_all",
-      arguments: { output_directory: output },
-    });
-    expect(exported.isError, JSON.stringify(exported.content)).not.toBe(true);
-    const index = JSON.parse(
-      await readFile(join(output, "decompile-index.json"), "utf8"),
-    ) as { functions: { limitations?: string[] }[] };
-    const recorded = index.functions[0]?.limitations ?? [];
-    expect(recorded).toEqual(expect.arrayContaining(SESSION));
-    expect(recorded.join("\n")).not.toContain("linked Evidence");
-    const file = await readFile(join(output, "functions", "0x1000.c"), "utf8");
-    for (const entry of SESSION) expect(file).toContain(entry);
-  } finally {
-    await mcp.close();
-    await server.close();
-    await session.close();
-  }
+  await server.connect(serverTransport);
+  await mcp.connect(clientTransport);
+  const opened = await mcp.callTool({
+    name: "open_binary",
+    arguments: { path: process.execPath },
+  });
+  expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+  const output = join(
+    await createTestTempDirectory("rea-session-limitations-export-"),
+    "out",
+  );
+  const exported = await mcp.callTool({
+    name: "decompile_all",
+    arguments: { output_directory: output },
+  });
+  expect(exported.isError, JSON.stringify(exported.content)).not.toBe(true);
+  const index = JSON.parse(
+    await readFile(join(output, "decompile-index.json"), "utf8"),
+  ) as { functions: { limitations?: string[] }[] };
+  const recorded = index.functions[0]?.limitations ?? [];
+  expect(recorded).toEqual(expect.arrayContaining(SESSION));
+  expect(recorded.join("\n")).not.toContain("linked Evidence");
+  const file = await readFile(join(output, "functions", "0x1000.c"), "utf8");
+  for (const entry of SESSION) expect(file).toContain(entry);
 });

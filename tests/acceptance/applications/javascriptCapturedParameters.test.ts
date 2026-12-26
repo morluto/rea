@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { verifyJavaScriptReturnShapes } from "../../fixtures/javascriptReturnShapes.js";
@@ -479,26 +481,22 @@ cliTest(
       },
       changes: [expect.objectContaining({ path: "/value", status: "unknown" })],
     });
-    const harness = await createApplicationMcpHarness();
-    try {
-      const reply = await harness.client.callTool({
-        name: "compare_javascript_export_shapes",
-        arguments: input,
-      });
-      expect(reply.isError).not.toBe(true);
-      expect(parseEvidence(reply.structuredContent)).toEqual(comparison);
-      const retained = await harness.client.callTool({
-        name: "compare_javascript_export_shapes",
-        arguments: {
-          ...input,
-          left: { kind: "retained-evidence", evidence_id: left.evidence_id },
-          right: { kind: "retained-evidence", evidence_id: right.evidence_id },
-        },
-      });
-      expect(retained.isError).not.toBe(true);
-      expect(parseEvidence(retained.structuredContent)).toEqual(comparison);
-    } finally {
-      await harness.close();
-    }
+    const harness = closedAfterTest(await createApplicationMcpHarness());
+    const reply = await harness.client.callTool({
+      name: "compare_javascript_export_shapes",
+      arguments: input,
+    });
+    expect(reply.isError).not.toBe(true);
+    expect(parseEvidence(reply.structuredContent)).toEqual(comparison);
+    const retained = await harness.client.callTool({
+      name: "compare_javascript_export_shapes",
+      arguments: {
+        ...input,
+        left: { kind: "retained-evidence", evidence_id: left.evidence_id },
+        right: { kind: "retained-evidence", evidence_id: right.evidence_id },
+      },
+    });
+    expect(retained.isError).not.toBe(true);
+    expect(parseEvidence(retained.structuredContent)).toEqual(comparison);
   },
 );

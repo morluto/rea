@@ -8,6 +8,8 @@ import {
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 import { z } from "zod";
 
@@ -245,20 +247,16 @@ it.each([
 ] as const)(
   "does not retain or offer a %s reference after shutdown admission closes",
   async (_, delivery) => {
-    const test = await fixture(delivery);
-    try {
-      test.session.beginShutdown();
-      const reply = await test.client.callTool(invalidRequest);
-      const projected = parseMcpToolError(reply).error;
-      expect(projected.code).toBe("cancelled");
-      expect(projected.details).not.toHaveProperty(
-        "reported_limits.evidence_reference",
-      );
-      expect(projected.details).not.toHaveProperty("failure_delivery");
-      expect(test.session.exportEvidenceBundle().records).toEqual([]);
-    } finally {
-      await test.close();
-    }
+    const test = closedAfterTest(await fixture(delivery));
+    test.session.beginShutdown();
+    const reply = await test.client.callTool(invalidRequest);
+    const projected = parseMcpToolError(reply).error;
+    expect(projected.code).toBe("cancelled");
+    expect(projected.details).not.toHaveProperty(
+      "reported_limits.evidence_reference",
+    );
+    expect(projected.details).not.toHaveProperty("failure_delivery");
+    expect(test.session.exportEvidenceBundle().records).toEqual([]);
   },
 );
 
@@ -439,29 +437,24 @@ it.each(["handler throws", "output fails validation"] as const)(
         return { content: [], structuredContent: { accepted: false } };
       },
     );
-    const test = await fixture.connect();
+    const test = closedAfterTest(await fixture.connect());
     const root = await createTestTempDirectory("rea-sdk-error-publication-");
     const path = join(root, "saved.json");
-    try {
-      const reply = await test.client
-        .callTool({ name: "fixture_publication", arguments: {} })
-        .then(
-          (result) => result,
-          (cause: unknown) => cause,
-        );
-      if (reply instanceof Error)
-        expect(reply.message.length).toBeGreaterThan(0);
-      else expect(reply).toMatchObject({ isError: true });
-      const reset = await test.client.callTool({
-        name: "reset_investigation",
-        arguments: { save_path: path },
-      });
-      expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
-      expect((await readBundle(path)).records).toContainEqual(record);
-      expect(test.session.exportEvidenceBundle().records).toEqual([]);
-    } finally {
-      await test.close();
-    }
+    const reply = await test.client
+      .callTool({ name: "fixture_publication", arguments: {} })
+      .then(
+        (result) => result,
+        (cause: unknown) => cause,
+      );
+    if (reply instanceof Error) expect(reply.message.length).toBeGreaterThan(0);
+    else expect(reply).toMatchObject({ isError: true });
+    const reset = await test.client.callTool({
+      name: "reset_investigation",
+      arguments: { save_path: path },
+    });
+    expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
+    expect((await readBundle(path)).records).toContainEqual(record);
+    expect(test.session.exportEvidenceBundle().records).toEqual([]);
   },
 );
 

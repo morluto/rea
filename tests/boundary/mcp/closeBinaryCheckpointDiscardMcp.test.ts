@@ -3,6 +3,8 @@ import { dirname, join } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import {
   retainCloseOutcome,
@@ -265,39 +267,33 @@ it("reports a GhidraProvider close's discard through its deferred client, on suc
     ok(null),
     ok(discarded),
   ];
-  const harness = await connectGhidraMcp(
-    "close-binary-ghidra-discard",
-    undefined,
-    {
+  const harness = closedAfterTest(
+    await connectGhidraMcp("close-binary-ghidra-discard", undefined, {
       close: () => Promise.resolve(closes.shift() ?? ok(null)),
-    },
+    }),
   );
   const call = (name: string, arguments_: Record<string, unknown>) =>
     harness.mcp.callTool({
       name,
       arguments: arguments_,
     }) as Promise<CallToolResult>;
-  try {
-    expect(
-      (await call("address_name", { address: "0x401000" })).isError,
-    ).not.toBe(true);
-    const failed = await call("close_binary", {});
-    expect(failed.isError).toBe(true);
-    expect(
-      parseMcpToolError(failed).error.details?.partial_observation,
-    ).toEqual(discarded);
-    expect((await call("close_binary", {})).structuredContent).toEqual({
-      result: null,
-    });
+  expect(
+    (await call("address_name", { address: "0x401000" })).isError,
+  ).not.toBe(true);
+  const failed = await call("close_binary", {});
+  expect(failed.isError).toBe(true);
+  expect(parseMcpToolError(failed).error.details?.partial_observation).toEqual(
+    discarded,
+  );
+  expect((await call("close_binary", {})).structuredContent).toEqual({
+    result: null,
+  });
 
-    await call("open_binary", { path: process.execPath });
-    await call("address_name", { address: "0x401000" });
-    const closed = await call("close_binary", {});
-    expect(
-      toolContract("close_binary").outputSchema.parse(closed.structuredContent)
-        .result,
-    ).toEqual(discarded);
-  } finally {
-    await harness.close();
-  }
+  await call("open_binary", { path: process.execPath });
+  await call("address_name", { address: "0x401000" });
+  const closed = await call("close_binary", {});
+  expect(
+    toolContract("close_binary").outputSchema.parse(closed.structuredContent)
+      .result,
+  ).toEqual(discarded);
 });

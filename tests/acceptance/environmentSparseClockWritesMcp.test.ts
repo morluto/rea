@@ -3,6 +3,8 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { expect } from "vitest";
+
+import { closedAfterTest } from "../support/closedAfterTest.js";
 import { z } from "zod";
 import { jsonObjectSchema } from "../../src/domain/jsonValue.js";
 import {
@@ -134,15 +136,13 @@ for (const [mode, appended] of [
         "--port",
         "0",
       ]);
-      const client = new Client(
-        { name: "sparse-clock-writes", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
+      const client = closedAfterTest(
+        new Client(
+          { name: "sparse-clock-writes", version: "1" },
+          { jsonSchemaValidator: createMcpSchemaValidation() },
+        ),
       );
-      try {
-        await client.connect(new StreamableHTTPClientTransport(started.url));
-        await checkCreatedItems(client, appended);
-      } finally {
-        await client.close();
-      }
+      await client.connect(new StreamableHTTPClientTransport(started.url));
+      await checkCreatedItems(client, appended);
     },
   );

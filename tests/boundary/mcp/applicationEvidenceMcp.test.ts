@@ -4,6 +4,8 @@ import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
 
@@ -361,13 +363,9 @@ async function assertRejectedSpoofedEvidence(client: Client): Promise<void> {
 
 describe("application workflow MCP parity", () => {
   it("traces and compares authenticated graph Evidence in the session", async () => {
-    const harness = await createApplicationMcpHarness();
-    try {
-      await runInlineWorkflowScenarios(harness);
-      await assertRejectedEvidenceReferences(harness.client, harness.session);
-      await assertRejectedSpoofedEvidence(harness.client);
-    } finally {
-      await harness.close();
-    }
+    const harness = closedAfterTest(await createApplicationMcpHarness());
+    await runInlineWorkflowScenarios(harness);
+    await assertRejectedEvidenceReferences(harness.client, harness.session);
+    await assertRejectedSpoofedEvidence(harness.client);
   });
 });

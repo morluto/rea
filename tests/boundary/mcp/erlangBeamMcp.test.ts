@@ -12,6 +12,8 @@ import {
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -154,7 +156,7 @@ mcpTest(
   "refuses BEAM summary before file access without retention and still delivers complete output",
   async ({ mcp }) => {
     const root = await createTestTempDirectory("rea-beam-no-retention-");
-    const service = new BeamService(new BeamProvider());
+    const service = closedAfterTest(new BeamService(new BeamProvider()));
     const server = new EvidenceMcpServer(
       { name: "beam-no-retention", version: "1" },
       {},
@@ -167,35 +169,31 @@ mcpTest(
       { logger: pino({ enabled: false }) },
     );
     const client = await mcp.connect(server);
-    try {
-      for (const delivery of [
-        { detail: "summary" },
-        { detail: "summary", view: { kind: "beam", collection: "exports" } },
-      ]) {
-        const reply = await client.callTool({
-          name: "inspect_erlang_beam",
-          arguments: { path: join(root, "does-not-exist.beam"), ...delivery },
-        });
-        expect(reply.isError).toBe(true);
-        expect(parseMcpToolError(reply).error).toMatchObject({
-          code: "capability_unavailable",
-          details: { operation: "inspect_erlang_beam" },
-        });
-      }
-      const path = join(root, "complete.beam");
-      await writeFile(path, erlangBeamFixture("without_retention"));
-      const complete = await client.callTool({
+    for (const delivery of [
+      { detail: "summary" },
+      { detail: "summary", view: { kind: "beam", collection: "exports" } },
+    ]) {
+      const reply = await client.callTool({
         name: "inspect_erlang_beam",
-        arguments: { path },
+        arguments: { path: join(root, "does-not-exist.beam"), ...delivery },
       });
-      expect(complete.isError).not.toBe(true);
-      expect(
-        completeBeamEvidenceSchema.parse(complete.structuredContent)
-          .normalized_result,
-      ).toMatchObject({ module: "without_retention", atom_encoding: "utf8" });
-    } finally {
-      await service.close();
+      expect(reply.isError).toBe(true);
+      expect(parseMcpToolError(reply).error).toMatchObject({
+        code: "capability_unavailable",
+        details: { operation: "inspect_erlang_beam" },
+      });
     }
+    const path = join(root, "complete.beam");
+    await writeFile(path, erlangBeamFixture("without_retention"));
+    const complete = await client.callTool({
+      name: "inspect_erlang_beam",
+      arguments: { path },
+    });
+    expect(complete.isError).not.toBe(true);
+    expect(
+      completeBeamEvidenceSchema.parse(complete.structuredContent)
+        .normalized_result,
+    ).toMatchObject({ module: "without_retention", atom_encoding: "utf8" });
   },
 );
 

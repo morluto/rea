@@ -1,6 +1,8 @@
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 import { EnhancedTools } from "../../../src/application/EnhancedTools.js";
 import { SUPPORTED_GHIDRA_VERSION } from "../../../src/ghidra/GhidraReleasePolicy.js";
@@ -74,9 +76,8 @@ it.each([
         cfg: { available: true },
       },
     });
-    const harness = await connectGhidraMcp(
-      "ghidra-empty-dossier-coverage",
-      (operation) => {
+    const harness = closedAfterTest(
+      await connectGhidraMcp("ghidra-empty-dossier-coverage", (operation) => {
         if (operation !== "analyze_function")
           throw new Error(`Unexpected operation: ${operation}`);
         return Promise.resolve(
@@ -88,57 +89,53 @@ it.each([
               : { relationship_coverage: coverage }),
           }),
         );
-      },
+      }),
     );
-    try {
-      const analyzed = await harness.mcp.callTool({
-        name: "analyze_function",
-        arguments: { procedure: dossier.procedure.address, detail: "complete" },
-      });
-      expect(analyzed.isError).not.toBe(true);
-      const evidence = sessionEvidence(
-        harness.session,
-        analyzed.structuredContent,
-      );
-      expect(evidence.relationship_coverage).toEqual(coverage ?? null);
-      expect(evidence.normalized_result).toEqual(dossier);
-      const reply = await harness.mcp.callTool({
-        name: "compare_functions",
-        arguments: { left: evidence, right: evidence },
-      });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      const comparison = functionComparisonResultSchema.parse(
-        sessionEvidence(harness.session, reply.structuredContent)
-          .normalized_result,
-      );
-      expect(
-        Object.fromEntries(
-          comparison.dimensions.map(({ dimension, status }) => [
-            dimension,
-            status,
-          ]),
-        ),
-      ).toEqual({
-        identity: "unchanged",
-        pseudocode: pseudocodeAvailable ? "unchanged" : "unknown",
-        assembly: "unchanged",
-        comments: "unchanged",
-        calls: reportsCoverage ? "unchanged" : "unknown",
-        references: "unchanged",
-        strings_names: "unchanged",
-        cfg: "unchanged",
-      });
-      const reobserved = await harness.session.execute(
-        "analyze_function",
-        evidence.parameters,
-      );
-      if (!reobserved.ok) throw reobserved.error;
-      expect(reobserved.value.result).toEqual(dossier);
-      expect(reobserved.value.relationshipCoverage).toEqual(coverage);
-      expect(harness.calls).toEqual(["analyze_function", "analyze_function"]);
-    } finally {
-      await harness.close();
-    }
+    const analyzed = await harness.mcp.callTool({
+      name: "analyze_function",
+      arguments: { procedure: dossier.procedure.address, detail: "complete" },
+    });
+    expect(analyzed.isError).not.toBe(true);
+    const evidence = sessionEvidence(
+      harness.session,
+      analyzed.structuredContent,
+    );
+    expect(evidence.relationship_coverage).toEqual(coverage ?? null);
+    expect(evidence.normalized_result).toEqual(dossier);
+    const reply = await harness.mcp.callTool({
+      name: "compare_functions",
+      arguments: { left: evidence, right: evidence },
+    });
+    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+    const comparison = functionComparisonResultSchema.parse(
+      sessionEvidence(harness.session, reply.structuredContent)
+        .normalized_result,
+    );
+    expect(
+      Object.fromEntries(
+        comparison.dimensions.map(({ dimension, status }) => [
+          dimension,
+          status,
+        ]),
+      ),
+    ).toEqual({
+      identity: "unchanged",
+      pseudocode: pseudocodeAvailable ? "unchanged" : "unknown",
+      assembly: "unchanged",
+      comments: "unchanged",
+      calls: reportsCoverage ? "unchanged" : "unknown",
+      references: "unchanged",
+      strings_names: "unchanged",
+      cfg: "unchanged",
+    });
+    const reobserved = await harness.session.execute(
+      "analyze_function",
+      evidence.parameters,
+    );
+    if (!reobserved.ok) throw reobserved.error;
+    expect(reobserved.value.result).toEqual(dossier);
+    expect(reobserved.value.relationshipCoverage).toEqual(coverage);
+    expect(harness.calls).toEqual(["analyze_function", "analyze_function"]);
   },
 );
 
@@ -178,105 +175,90 @@ it("retains terminal-call qualifications across live dossiers and snapshot-backe
     ["procedure_callers", [identity.address]],
     ["analyze_function", jsonValueSchema.parse(dossier)],
   ]);
-  const harness = await connectGhidraMcp(
-    "ghidra-terminal-call-evidence",
-    (operation) => {
+  const harness = closedAfterTest(
+    await connectGhidraMcp("ghidra-terminal-call-evidence", (operation) => {
       if (!isGhidraFunctionOperation(operation))
         throw new Error(`Unexpected operation: ${operation}`);
       const value = values.get(operation);
       if (value === undefined)
         throw new Error(`Unexpected operation: ${operation}`);
       return Promise.resolve(ok({ value, limitations: [limitation] }));
-    },
+    }),
   );
-  try {
-    for (const [name, value] of values) {
-      const request = {
-        name,
-        arguments:
-          name === "analyze_function"
-            ? { procedure: identity.address, detail: "complete" }
-            : { procedure: identity.address, document: "fixture" },
-      };
-      const reply = await harness.mcp.callTool(request);
-      expect(reply.isError, `${name}: ${JSON.stringify(reply)}`).not.toBe(true);
-      const evidence = sessionEvidence(
-        harness.session,
-        reply.structuredContent,
+  for (const [name, value] of values) {
+    const request = {
+      name,
+      arguments:
+        name === "analyze_function"
+          ? { procedure: identity.address, detail: "complete" }
+          : { procedure: identity.address, document: "fixture" },
+    };
+    const reply = await harness.mcp.callTool(request);
+    expect(reply.isError, `${name}: ${JSON.stringify(reply)}`).not.toBe(true);
+    const evidence = sessionEvidence(harness.session, reply.structuredContent);
+    expect(evidence.normalized_result, name).toEqual(value);
+    expect(evidence.raw_result, name).toBeNull();
+    expect(evidence.limitations, name).toContain(limitation);
+    expect(evidence.analysis_profile?.parameters).toMatchObject({
+      producer: ghidraProducerIdentity(),
+    });
+    const replay = await harness.session.execute(name, evidence.parameters);
+    if (!replay.ok) throw replay.error;
+    expect(replay.value.result, name).toEqual(value);
+    expect(replay.value.limitations, name).toContain(limitation);
+    const snapshotLimitation = expect.stringMatching(
+      /snapshot.*did not re.run the provider/iu,
+    );
+    if (name === "analyze_function")
+      expect(replay.value.limitations, name).not.toContainEqual(
+        snapshotLimitation,
       );
-      expect(evidence.normalized_result, name).toEqual(value);
-      expect(evidence.raw_result, name).toBeNull();
-      expect(evidence.limitations, name).toContain(limitation);
-      expect(evidence.analysis_profile?.parameters).toMatchObject({
-        producer: ghidraProducerIdentity(),
-      });
-      const replay = await harness.session.execute(name, evidence.parameters);
-      if (!replay.ok) throw replay.error;
-      expect(replay.value.result, name).toEqual(value);
-      expect(replay.value.limitations, name).toContain(limitation);
-      const snapshotLimitation = expect.stringMatching(
-        /snapshot.*did not re.run the provider/iu,
-      );
-      if (name === "analyze_function")
-        expect(replay.value.limitations, name).not.toContainEqual(
-          snapshotLimitation,
-        );
-      else
-        expect(replay.value.limitations, name).toContainEqual(
-          snapshotLimitation,
-        );
-    }
-    expect(harness.calls).toEqual([...values.keys(), "analyze_function"]);
-  } finally {
-    await harness.close();
+    else
+      expect(replay.value.limitations, name).toContainEqual(snapshotLimitation);
   }
+  expect(harness.calls).toEqual([...values.keys(), "analyze_function"]);
 });
 
 it("retains handler-region limitations on incoming and outgoing reference Evidence", async () => {
   const limitation =
     "Ghidra Listing shows a Borland/Delphi-style SEH frame registration at 0x40108f (push 0x4010c0 followed by fs-segment stack chaining); handler 0x4010c0 lies outside this procedure's body, so callees, strings, and cross-references may omit the handler region.";
   const procedure = ghidraFunctionIdentity();
-  const harness = await connectGhidraMcp(
-    "ghidra-seh-reference-evidence",
-    (operation, input) => {
-      if (operation !== "procedure_references")
-        throw new Error(`Unexpected operation: ${operation}`);
-      return Promise.resolve(
-        ok({
-          value: jsonValueSchema.parse({
-            procedure,
-            direction: input.direction ?? "outgoing",
-            references: [],
-            reference_kinds_available: true,
-            unresolved_calls: [],
+  const harness = closedAfterTest(
+    await connectGhidraMcp(
+      "ghidra-seh-reference-evidence",
+      (operation, input) => {
+        if (operation !== "procedure_references")
+          throw new Error(`Unexpected operation: ${operation}`);
+        return Promise.resolve(
+          ok({
+            value: jsonValueSchema.parse({
+              procedure,
+              direction: input.direction ?? "outgoing",
+              references: [],
+              reference_kinds_available: true,
+              unresolved_calls: [],
+            }),
+            limitations: [limitation],
           }),
-          limitations: [limitation],
-        }),
-      );
-    },
+        );
+      },
+    ),
   );
-  try {
-    for (const direction of ["incoming", "outgoing"] as const) {
-      const reply = await harness.mcp.callTool({
-        name: "procedure_references",
-        arguments: { procedure: procedure.address, direction },
-      });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      const evidence = sessionEvidence(
-        harness.session,
-        reply.structuredContent,
-      );
-      expect(evidence.normalized_result).toMatchObject({ direction });
-      expect(evidence.raw_result).toBeNull();
-      expect(evidence.limitations).toContain(limitation);
-    }
-    expect(harness.calls).toEqual([
-      "procedure_references",
-      "procedure_references",
-    ]);
-  } finally {
-    await harness.close();
+  for (const direction of ["incoming", "outgoing"] as const) {
+    const reply = await harness.mcp.callTool({
+      name: "procedure_references",
+      arguments: { procedure: procedure.address, direction },
+    });
+    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+    const evidence = sessionEvidence(harness.session, reply.structuredContent);
+    expect(evidence.normalized_result).toMatchObject({ direction });
+    expect(evidence.raw_result).toBeNull();
+    expect(evidence.limitations).toContain(limitation);
   }
+  expect(harness.calls).toEqual([
+    "procedure_references",
+    "procedure_references",
+  ]);
 });
 
 it("rejects contradictory annotation readback across the provider and MCP boundaries", async () => {
@@ -297,43 +279,41 @@ it("rejects contradictory annotation readback across the provider and MCP bounda
   };
   const original = { annotations, dossier, effects };
   let output = jsonValueSchema.parse(original);
-  const harness = await connectGhidraMcp("ghidra-malformed-annotation", () =>
-    Promise.resolve(ok(output)),
+  const harness = closedAfterTest(
+    await connectGhidraMcp("ghidra-malformed-annotation", () =>
+      Promise.resolve(ok(output)),
+    ),
   );
-  try {
-    const accepted = await harness.mcp.callTool({
+  const accepted = await harness.mcp.callTool({
+    name: "annotate_native_function",
+    arguments: {
+      procedure: annotations.address,
+      inline_comment: "Finding",
+    },
+  });
+  expect(accepted.isError).not.toBe(true);
+  expect(accepted.structuredContent).toMatchObject({
+    normalized_result: { annotations },
+  });
+  for (const value of [
+    { ...original, annotations: { ...annotations, name: "different" } },
+    { ...original, annotations: { ...annotations, address: "0x9999" } },
+    { ...original, effects: { ...effects, source_bytes_modified: true } },
+    { ...original, effects: { ...effects, persists_after_close: true } },
+    { ...original, dossier: { ...dossier, native_value_flow: null } },
+  ]) {
+    output = jsonValueSchema.parse(value);
+    const reply = await harness.mcp.callTool({
       name: "annotate_native_function",
       arguments: {
         procedure: annotations.address,
         inline_comment: "Finding",
       },
     });
-    expect(accepted.isError).not.toBe(true);
-    expect(accepted.structuredContent).toMatchObject({
-      normalized_result: { annotations },
+    expect(reply.isError).toBe(true);
+    expect(parseMcpToolError(reply)).toMatchObject({
+      error: { code: "unreadable_output" },
     });
-    for (const value of [
-      { ...original, annotations: { ...annotations, name: "different" } },
-      { ...original, annotations: { ...annotations, address: "0x9999" } },
-      { ...original, effects: { ...effects, source_bytes_modified: true } },
-      { ...original, effects: { ...effects, persists_after_close: true } },
-      { ...original, dossier: { ...dossier, native_value_flow: null } },
-    ]) {
-      output = jsonValueSchema.parse(value);
-      const reply = await harness.mcp.callTool({
-        name: "annotate_native_function",
-        arguments: {
-          procedure: annotations.address,
-          inline_comment: "Finding",
-        },
-      });
-      expect(reply.isError).toBe(true);
-      expect(parseMcpToolError(reply)).toMatchObject({
-        error: { code: "unreadable_output" },
-      });
-    }
-  } finally {
-    await harness.close();
   }
 });
 
@@ -625,152 +605,148 @@ const expectOverviewSourceEvidence = (
 
 describe("Ghidra MCP evidence parity", () => {
   it("preserves provider evidence, composed parity, and capability routing", async () => {
-    const harness = await connectGhidraMcp("ghidra-parity");
+    const harness = closedAfterTest(await connectGhidraMcp("ghidra-parity"));
     const { mcp, session } = harness;
-    try {
-      const listed = sessionEvidence(
-        session,
-        (
-          await mcp.callTool({
-            name: "list_procedures",
-            arguments: {},
-          })
-        ).structuredContent,
-      );
-      expect(listed).toMatchObject({
-        operation: "list_procedures",
-        provider: {
-          id: "ghidra",
-          name: "Ghidra",
-          version: SUPPORTED_GHIDRA_VERSION,
+    const listed = sessionEvidence(
+      session,
+      (
+        await mcp.callTool({
+          name: "list_procedures",
+          arguments: {},
+        })
+      ).structuredContent,
+    );
+    expect(listed).toMatchObject({
+      operation: "list_procedures",
+      provider: {
+        id: "ghidra",
+        name: "Ghidra",
+        version: SUPPORTED_GHIDRA_VERSION,
+      },
+      analysis_profile: {
+        provider: { id: "ghidra", version: SUPPORTED_GHIDRA_VERSION },
+        parameters: {
+          import_mode: "ephemeral-source-immutable",
+          annotation_policy: "atomic-function-entry-metadata",
+          analyzer_preset: "ghidra-default",
         },
-        analysis_profile: {
-          provider: { id: "ghidra", version: SUPPORTED_GHIDRA_VERSION },
-          parameters: {
-            import_mode: "ephemeral-source-immutable",
-            annotation_policy: "atomic-function-entry-metadata",
-            analyzer_preset: "ghidra-default",
+      },
+      normalized_result: [
+        {
+          address: "0x401000",
+          value: "fixture_main",
+          procedure: {
+            external: false,
+            thunk: false,
+            thunk_target: null,
           },
         },
-        normalized_result: [
+      ],
+    });
+
+    const beforeOverview = harness.calls.length;
+    const mcpOverview = sessionEvidence(
+      session,
+      (
+        await mcp.callTool({
+          name: "binary_overview",
+          arguments: {},
+        })
+      ).structuredContent,
+    );
+    const directOverview = await new EnhancedTools(session).execute(
+      "binary_overview",
+      {},
+    );
+    if (!directOverview.ok) throw directOverview.error;
+    expect(harness.calls.slice(beforeOverview)).toEqual([
+      "read_binary_inventory_summary",
+    ]);
+    expect(mcpOverview.normalized_result).toEqual(directOverview.value);
+    expect(mcpOverview).toMatchObject({
+      provider: { id: "rea-workflow" },
+      confidence: "derived",
+      normalized_result: {
+        document: "fixture",
+        segment_count: 1,
+        procedure_count: 1,
+        string_count: 2,
+        segments: [{ name: ".text", length: 256 }],
+      },
+    });
+
+    expectOverviewSourceEvidence(session, mcpOverview.evidence_links);
+
+    const pseudocode = sessionEvidence(
+      session,
+      (
+        await mcp.callTool({
+          name: "procedure_pseudo_code",
+          arguments: { procedure: "fixture_main" },
+        })
+      ).structuredContent,
+    );
+    expect(pseudocode).toMatchObject({
+      operation: "procedure_pseudo_code",
+      provider: { id: "ghidra", version: SUPPORTED_GHIDRA_VERSION },
+      normalized_result: expect.stringContaining("return 42"),
+      limitations: expect.arrayContaining([
+        expect.stringMatching(/not text.equivalent to Hopper/iu),
+      ]),
+    });
+
+    const analyzed = sessionEvidence(
+      session,
+      (
+        await mcp.callTool({
+          name: "analyze_function",
+          arguments: { procedure: "fixture_main", detail: "complete" },
+        })
+      ).structuredContent,
+    );
+    expect(analyzed).toMatchObject({
+      operation: "analyze_function",
+      provider: { id: "ghidra", version: SUPPORTED_GHIDRA_VERSION },
+      normalized_result: {
+        procedure: {
+          address: "0x401000",
+          name: "fixture_main",
+          classification: {
+            external: false,
+            thunk: false,
+            provenance: "ghidra-function-manager",
+          },
+        },
+        pseudocode: "int fixture_main(void) { return 42; }",
+        outgoing_references: [
           {
-            address: "0x401000",
-            value: "fixture_main",
-            procedure: {
-              external: false,
-              thunk: false,
-              thunk_target: null,
-            },
+            kind: { available: true, provenance: "ghidra-reference-manager" },
           },
         ],
-      });
-
-      const beforeOverview = harness.calls.length;
-      const mcpOverview = sessionEvidence(
-        session,
-        (
-          await mcp.callTool({
-            name: "binary_overview",
-            arguments: {},
-          })
-        ).structuredContent,
-      );
-      const directOverview = await new EnhancedTools(session).execute(
-        "binary_overview",
-        {},
-      );
-      if (!directOverview.ok) throw directOverview.error;
-      expect(harness.calls.slice(beforeOverview)).toEqual([
-        "read_binary_inventory_summary",
-      ]);
-      expect(mcpOverview.normalized_result).toEqual(directOverview.value);
-      expect(mcpOverview).toMatchObject({
-        provider: { id: "rea-workflow" },
-        confidence: "derived",
-        normalized_result: {
-          document: "fixture",
-          segment_count: 1,
-          procedure_count: 1,
-          string_count: 2,
-          segments: [{ name: ".text", length: 256 }],
-        },
-      });
-
-      expectOverviewSourceEvidence(session, mcpOverview.evidence_links);
-
-      const pseudocode = sessionEvidence(
-        session,
-        (
-          await mcp.callTool({
-            name: "procedure_pseudo_code",
-            arguments: { procedure: "fixture_main" },
-          })
-        ).structuredContent,
-      );
-      expect(pseudocode).toMatchObject({
-        operation: "procedure_pseudo_code",
-        provider: { id: "ghidra", version: SUPPORTED_GHIDRA_VERSION },
-        normalized_result: expect.stringContaining("return 42"),
-        limitations: expect.arrayContaining([
-          expect.stringMatching(/not text.equivalent to Hopper/iu),
-        ]),
-      });
-
-      const analyzed = sessionEvidence(
-        session,
-        (
-          await mcp.callTool({
-            name: "analyze_function",
-            arguments: { procedure: "fixture_main", detail: "complete" },
-          })
-        ).structuredContent,
-      );
-      expect(analyzed).toMatchObject({
-        operation: "analyze_function",
-        provider: { id: "ghidra", version: SUPPORTED_GHIDRA_VERSION },
-        normalized_result: {
-          procedure: {
-            address: "0x401000",
-            name: "fixture_main",
-            classification: {
-              external: false,
-              thunk: false,
-              provenance: "ghidra-function-manager",
-            },
-          },
-          pseudocode: "int fixture_main(void) { return 42; }",
-          outgoing_references: [
-            {
-              kind: { available: true, provenance: "ghidra-reference-manager" },
-            },
-          ],
-          limitations: functionDossierSchema.parse(ghidraFunctionDossier())
-            .limitations,
-        },
-        limitations: expect.arrayContaining([
-          expect.stringMatching(/auto.analysis.*complete/iu),
-          expect.stringMatching(/original executable bytes.*unchanged/iu),
-        ]),
-      });
-      for (const limitation of sessionLimitationsFor("analyze_function")) {
-        expect(analyzed.limitations).toContain(limitation);
-      }
-      expect(
-        functionDossierSchema.parse(analyzed.normalized_result).limitations,
-      ).toEqual(
-        expect.arrayContaining([
-          expect.stringMatching(/indirect flows without target addresses/iu),
-          expect.stringMatching(/not original source.*Hopper.equivalent/iu),
-        ]),
-      );
-      const directAnalyzed = await new EnhancedTools(session).executeValidated({
-        name: "analyze_function",
-        input: { procedure: "fixture_main" },
-      });
-      if (!directAnalyzed.ok) throw directAnalyzed.error;
-      expect(analyzed.normalized_result).toEqual(directAnalyzed.value);
-    } finally {
-      await harness.close();
+        limitations: functionDossierSchema.parse(ghidraFunctionDossier())
+          .limitations,
+      },
+      limitations: expect.arrayContaining([
+        expect.stringMatching(/auto.analysis.*complete/iu),
+        expect.stringMatching(/original executable bytes.*unchanged/iu),
+      ]),
+    });
+    for (const limitation of sessionLimitationsFor("analyze_function")) {
+      expect(analyzed.limitations).toContain(limitation);
     }
+    expect(
+      functionDossierSchema.parse(analyzed.normalized_result).limitations,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/indirect flows without target addresses/iu),
+        expect.stringMatching(/not original source.*Hopper.equivalent/iu),
+      ]),
+    );
+    const directAnalyzed = await new EnhancedTools(session).executeValidated({
+      name: "analyze_function",
+      input: { procedure: "fixture_main" },
+    });
+    if (!directAnalyzed.ok) throw directAnalyzed.error;
+    expect(analyzed.normalized_result).toEqual(directAnalyzed.value);
   });
 });

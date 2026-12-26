@@ -8,6 +8,8 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { ok } from "../../../src/domain/result.js";
 import { z } from "zod";
 import { afterAll, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { inspectAnalysisViewInputSchema } from "../../../src/domain/analysisView/analysisViewRequest.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
@@ -23,136 +25,134 @@ const validation = createMcpSchemaValidation();
 afterAll(() => validation.clear());
 
 it("delivers native primitive and graph summaries with exact retained parents and SDK-validated context pages", async () => {
-  const harness = await connectGhidraMcp("native-observation-views");
-  try {
-    const definitions = new Map(
-      (await harness.mcp.listTools()).tools.map((tool) => [tool.name, tool]),
+  const harness = closedAfterTest(
+    await connectGhidraMcp("native-observation-views"),
+  );
+  const definitions = new Map(
+    (await harness.mcp.listTools()).tools.map((tool) => [tool.name, tool]),
+  );
+  const call = async (name: string, input: Record<string, unknown>) => {
+    const tool = definitions.get(name);
+    if (tool === undefined) throw new Error("Missing named contract");
+    const result = await harness.mcp.callTool(
+      { name, arguments: input },
+      { toolDefinition: withCanonicalOutputSchema(tool) },
     );
-    const call = async (name: string, input: Record<string, unknown>) => {
-      const tool = definitions.get(name);
-      if (tool === undefined) throw new Error("Missing named contract");
-      const result = await harness.mcp.callTool(
-        { name, arguments: input },
-        { toolDefinition: withCanonicalOutputSchema(tool) },
-      );
-      expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
-      return parseEvidence(result.structuredContent);
-    };
-    const viewSchemas = await advertisedMcpToolSchemas(
-      harness.mcp,
-      "inspect_analysis_view",
-      validation.assertions,
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+    return parseEvidence(result.structuredContent);
+  };
+  const viewSchemas = await advertisedMcpToolSchemas(
+    harness.mcp,
+    "inspect_analysis_view",
+    validation.assertions,
+  );
+  for (const operation of [
+    ...NATIVE_PRIMITIVE_OBSERVATION_OPERATIONS,
+    "get_call_graph",
+  ] as const) {
+    const input =
+      operation === "get_call_graph"
+        ? { address: "fixture_main" }
+        : operation === "resolve_containing_procedure"
+          ? { address: "0x401001" }
+          : { procedure: "fixture_main" };
+    const complete = await call(operation, input);
+    const summary = await call(operation, { ...input, detail: "summary" });
+    expect(complete.operation).toBe(operation);
+    expect(complete.parameters).not.toHaveProperty("detail");
+    expect(summary.normalized_result).toMatchObject({
+      kind: "summary",
+      parent_operation: operation,
+      parent_evidence_id: complete.evidence_id,
+      source_parameters: complete.parameters,
+      source_provider: complete.provider,
+    });
+    expect(harness.session.evidenceById(complete.evidence_id)).toEqual(
+      complete,
     );
-    for (const operation of [
-      ...NATIVE_PRIMITIVE_OBSERVATION_OPERATIONS,
-      "get_call_graph",
-    ] as const) {
-      const input =
-        operation === "get_call_graph"
-          ? { address: "fixture_main" }
-          : operation === "resolve_containing_procedure"
-            ? { address: "0x401001" }
-            : { procedure: "fixture_main" };
-      const complete = await call(operation, input);
-      const summary = await call(operation, { ...input, detail: "summary" });
-      expect(complete.operation).toBe(operation);
-      expect(complete.parameters).not.toHaveProperty("detail");
-      expect(summary.normalized_result).toMatchObject({
-        kind: "summary",
-        parent_operation: operation,
-        parent_evidence_id: complete.evidence_id,
-        source_parameters: complete.parameters,
-        source_provider: complete.provider,
-      });
-      expect(harness.session.evidenceById(complete.evidence_id)).toEqual(
-        complete,
-      );
-      const calls = harness.calls.length;
-      const source = {
-        kind: "retained-evidence",
-        evidence_id: complete.evidence_id,
-      };
-      const page = await call("inspect_analysis_view", {
-        source,
-        view: { kind: "native-observation", offset: 0, limit: 1 },
-      });
-      const parsed = analysisViewResultSchema.parse(page.normalized_result);
-      expect(parsed).toMatchObject({
-        kind: "native-observation",
-        parent_evidence_id: complete.evidence_id,
-      });
-      for (const facet of [
-        "overview",
-        "analysis-profile",
-        "limitations",
-        "result-limitations",
-      ]) {
-        const context = await call("inspect_analysis_view", {
-          source,
-          view: { kind: "native-context", facet, offset: 0, limit: 1 },
-        });
-        expect(context.relationship_coverage).toEqual(
-          complete.relationship_coverage,
-        );
-        expect(context.normalized_result).toMatchObject({
-          kind: "native-context",
-          facet,
-          parent_evidence_id: complete.evidence_id,
-        });
-      }
-      expect(harness.calls).toHaveLength(calls);
-      const invalid = {
-        source,
-        view: { kind: "native-context", facet: "unknown" },
-      };
-      expect(inspectAnalysisViewInputSchema.safeParse(invalid).success).toBe(
-        false,
-      );
-      const rejected = await harness.mcp.callTool(
-        { name: "inspect_analysis_view", arguments: invalid },
-        { toolDefinition: viewSchemas.toolDefinition },
-      );
-      expect(rejected.isError).toBe(true);
-    }
-    const references = await call("xrefs", { address: "0x401000" });
+    const calls = harness.calls.length;
     const source = {
       kind: "retained-evidence",
-      evidence_id: references.evidence_id,
+      evidence_id: complete.evidence_id,
     };
-    const before = harness.calls.length;
     const page = await call("inspect_analysis_view", {
       source,
       view: { kind: "native-observation", offset: 0, limit: 1 },
     });
-    expect(page.normalized_result).toMatchObject({
-      parent_evidence_id: references.evidence_id,
-      parent_operation: "xrefs",
-      items: {
-        type: "addresses",
-        rows: [{ source_index: 0, address: "0x401001" }],
-      },
-      coverage: { total: 1, exhausted: true },
+    const parsed = analysisViewResultSchema.parse(page.normalized_result);
+    expect(parsed).toMatchObject({
+      kind: "native-observation",
+      parent_evidence_id: complete.evidence_id,
     });
-    expect(
-      analysisViewResultSchema.parse(page.normalized_result).unknowns,
-    ).toEqual(
-      expect.arrayContaining([
-        expect.stringMatching(
-          /source addresses only.*reference kinds or provenance.*complete parent Evidence/iu,
-        ),
-      ]),
-    );
-    const caveats = await call("inspect_analysis_view", {
+    for (const facet of [
+      "overview",
+      "analysis-profile",
+      "limitations",
+      "result-limitations",
+    ]) {
+      const context = await call("inspect_analysis_view", {
+        source,
+        view: { kind: "native-context", facet, offset: 0, limit: 1 },
+      });
+      expect(context.relationship_coverage).toEqual(
+        complete.relationship_coverage,
+      );
+      expect(context.normalized_result).toMatchObject({
+        kind: "native-context",
+        facet,
+        parent_evidence_id: complete.evidence_id,
+      });
+    }
+    expect(harness.calls).toHaveLength(calls);
+    const invalid = {
       source,
-      view: { kind: "native-context", facet: "limitations" },
-    });
-    expect(caveats.normalized_result).toMatchObject({
-      parent_operation: "xrefs",
-    });
-    expect(harness.calls).toHaveLength(before);
-  } finally {
-    await harness.close();
+      view: { kind: "native-context", facet: "unknown" },
+    };
+    expect(inspectAnalysisViewInputSchema.safeParse(invalid).success).toBe(
+      false,
+    );
+    const rejected = await harness.mcp.callTool(
+      { name: "inspect_analysis_view", arguments: invalid },
+      { toolDefinition: viewSchemas.toolDefinition },
+    );
+    expect(rejected.isError).toBe(true);
   }
+  const references = await call("xrefs", { address: "0x401000" });
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: references.evidence_id,
+  };
+  const before = harness.calls.length;
+  const page = await call("inspect_analysis_view", {
+    source,
+    view: { kind: "native-observation", offset: 0, limit: 1 },
+  });
+  expect(page.normalized_result).toMatchObject({
+    parent_evidence_id: references.evidence_id,
+    parent_operation: "xrefs",
+    items: {
+      type: "addresses",
+      rows: [{ source_index: 0, address: "0x401001" }],
+    },
+    coverage: { total: 1, exhausted: true },
+  });
+  expect(
+    analysisViewResultSchema.parse(page.normalized_result).unknowns,
+  ).toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(
+        /source addresses only.*reference kinds or provenance.*complete parent Evidence/iu,
+      ),
+    ]),
+  );
+  const caveats = await call("inspect_analysis_view", {
+    source,
+    view: { kind: "native-context", facet: "limitations" },
+  });
+  expect(caveats.normalized_result).toMatchObject({
+    parent_operation: "xrefs",
+  });
+  expect(harness.calls).toHaveLength(before);
 });
 
 it("follows native overflow continuations through MCP without repeating provider work", async () => {

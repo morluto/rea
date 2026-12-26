@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -41,66 +43,65 @@ it.each([
       }),
       records,
     );
-    const harness = await createApplicationMcpHarness({
-      session,
-      serverOptions: {
-        environment: { ...process.env, REA_MCP_OUTPUT_SCHEMA_PROFILE: profile },
-      },
-    });
-    try {
-      const reply = await harness.client.callTool({
-        name: "compare_functions",
-        arguments: input,
-      });
-      expect(reply.isError).toBe(true);
-      const error = parseMcpToolError(reply).error;
-      analysisErrorProjectionSchema.parse(error);
-      expect(error).toMatchObject({
-        code: "resource_constraint",
-        details: { operation: "record_unknown", resource: "capacity" },
-      });
-      const partial = error.details?.partial_observation;
-      if (preexisting) {
-        expect(partial).toEqual({
-          kind: "retained-evidence",
-          evidence_id: computed.value.evidence.evidence_id,
-        });
-      } else {
-        expect(partial).toMatchObject({
-          kind: "unretained-evidence",
-          evidence: {
-            evidence_id: computed.value.evidence.evidence_id,
-            operation: "compare_functions",
+    const harness = closedAfterTest(
+      await createApplicationMcpHarness({
+        session,
+        serverOptions: {
+          environment: {
+            ...process.env,
+            REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
           },
-        });
-        const authenticated = safeParseEvidence(
-          (partial as { evidence: unknown }).evidence,
-        );
-        if (!authenticated.ok) throw authenticated.error;
-        expect(authenticated.value).toEqual(computed.value.evidence);
-      }
-      expect(session.hasEvidence(computed.value.evidence.evidence_id)).toBe(
-        preexisting,
-      );
-      expect(session.hasEvidence(input.left.evidence_id)).toBe(true);
-      expect(session.hasEvidence(input.right.evidence_id)).toBe(true);
-      expect(records.statistics().unknownRevisions).toBe(0);
-      const bundle = await harness.client.callTool({
-        name: "get_evidence_bundle",
-        arguments: { detail: "complete" },
+        },
+      }),
+    );
+    const reply = await harness.client.callTool({
+      name: "compare_functions",
+      arguments: input,
+    });
+    expect(reply.isError).toBe(true);
+    const error = parseMcpToolError(reply).error;
+    analysisErrorProjectionSchema.parse(error);
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      details: { operation: "record_unknown", resource: "capacity" },
+    });
+    const partial = error.details?.partial_observation;
+    if (preexisting) {
+      expect(partial).toEqual({
+        kind: "retained-evidence",
+        evidence_id: computed.value.evidence.evidence_id,
       });
-      expect(bundle.isError).not.toBe(true);
-      const result = toolContract("get_evidence_bundle").outputSchema.parse(
-        bundle.structuredContent,
+    } else {
+      expect(partial).toMatchObject({
+        kind: "unretained-evidence",
+        evidence: {
+          evidence_id: computed.value.evidence.evidence_id,
+          operation: "compare_functions",
+        },
+      });
+      const authenticated = safeParseEvidence(
+        (partial as { evidence: unknown }).evidence,
       );
-      const ids = parseEvidenceBundle(result.result).records.map(
-        ({ evidence_id }) => evidence_id,
-      );
-      expect(ids.includes(computed.value.evidence.evidence_id)).toBe(
-        preexisting,
-      );
-    } finally {
-      await harness.close();
+      if (!authenticated.ok) throw authenticated.error;
+      expect(authenticated.value).toEqual(computed.value.evidence);
     }
+    expect(session.hasEvidence(computed.value.evidence.evidence_id)).toBe(
+      preexisting,
+    );
+    expect(session.hasEvidence(input.left.evidence_id)).toBe(true);
+    expect(session.hasEvidence(input.right.evidence_id)).toBe(true);
+    expect(records.statistics().unknownRevisions).toBe(0);
+    const bundle = await harness.client.callTool({
+      name: "get_evidence_bundle",
+      arguments: { detail: "complete" },
+    });
+    expect(bundle.isError).not.toBe(true);
+    const result = toolContract("get_evidence_bundle").outputSchema.parse(
+      bundle.structuredContent,
+    );
+    const ids = parseEvidenceBundle(result.result).records.map(
+      ({ evidence_id }) => evidence_id,
+    );
+    expect(ids.includes(computed.value.evidence.evidence_id)).toBe(preexisting);
   },
 );
