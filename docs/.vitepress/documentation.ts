@@ -126,6 +126,11 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute(
+        "Mach-O compact unwind function ranges",
+        "/macho-unwind-ranges",
+        "guides/native/",
+      ),
+      guideAtRoute(
         "Linux kernel build config",
         "/kernel-build-config",
         "guides/native/",
