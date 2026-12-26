@@ -35,6 +35,7 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import { buildErofsImage } from "../fixtures/erofsImage.js";
 import { buildExt4Image } from "../fixtures/ext4Image.js";
 import { buildGodotPck } from "../fixtures/godotPck.js";
+import { buildRcc } from "../fixtures/qtResources.js";
 import { buildJimage } from "../fixtures/jimage.js";
 import { buildWxapkg } from "../fixtures/wxapkg.js";
 import { workspaceCliTest as test } from "../support/cli/workspaceCliFixture.js";
@@ -142,6 +143,19 @@ const readers: readonly ReaderCase[] = [
     lower: { godot: { directory_bytes: 1 } },
     raised: { godot: { directory_bytes: 4096 } },
     parameter: "artifact_limits.godot.directory_bytes",
+    value: 1,
+  },
+  {
+    format: "qt-rcc",
+    expansionBytes: 12,
+    create: () =>
+      buildRcc([
+        { path: "app/Main.qml", data: "Item {}", compression: "zstd" },
+        { path: "app/note", data: "hello" },
+      ]),
+    lower: { qt_rcc: { directory_bytes: 1 } },
+    raised: { qt_rcc: { directory_bytes: 4096 } },
+    parameter: "artifact_limits.qt_rcc.directory_bytes",
     value: 1,
   },
   {

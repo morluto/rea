@@ -1,6 +1,7 @@
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import type { AsarAdmission } from "./AsarArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
+import type { QtResourceAdmission } from "./QtResourceLocation.js";
 import type { NodeSeaAdmission } from "./nodeSea/NodeSeaAdmission.js";
 import type { PyInstallerAdmission } from "./pyinstaller/PyInstallerAdmission.js";
 import type { BunStandaloneAdmission } from "./bun/BunStandaloneAdmission.js";
@@ -12,6 +13,7 @@ import type { EspFlashAdmission } from "./EspFlashImageArtifactReader.js";
 export type ArtifactFormatAdmission =
   | AsarAdmission
   | GodotPckAdmission
+  | QtResourceAdmission
   | NodeSeaAdmission
   | PyInstallerAdmission
   | DotnetBundleAdmission

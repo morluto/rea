@@ -167,6 +167,7 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
+      guideAtRoute("Qt resources", "/qt-resources", "guides/native/"),
       guideAtRoute(
         "Amiga Hunk executables",
         "/amiga-hunk-executables",

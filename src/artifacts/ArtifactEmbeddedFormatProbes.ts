@@ -26,6 +26,8 @@ import {
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { ArtifactReaderFailure, abortIfNeeded } from "../resources/index.js";
 import { locateGodotPck, type GodotPckLocation } from "./GodotPckLocation.js";
+import type { QtResourceCollection } from "../domain/qtResourceFormat.js";
+import { locateEmbeddedQtResources } from "./QtResourceLocation.js";
 import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import {
   locateNodeSea,
@@ -50,6 +52,7 @@ export interface ArtifactEmbeddedFormatProbeFacts {
   readonly bunStandalone?: BunStandaloneProbe;
   readonly denoStandalone?: DenoStandaloneProbe;
   readonly godotPck?: GodotPckLocation | null;
+  readonly qtResources?: readonly QtResourceCollection[];
   readonly nodeSea?: NodeSeaLocation | null;
   readonly nodeSeaRecognitionFailure?: ArtifactReaderFailure;
   readonly dotnetBundleHeaderOffset?: number | null;
@@ -83,6 +86,7 @@ export class ArtifactEmbeddedFormatProbes {
     if (previous !== undefined && !reusable) {
       const {
         bunStandalone: _bun,
+        qtResources: _qt,
         nodeSea: _sea,
         nodeSeaRecognitionFailure: _seaLimit,
         ...facts
@@ -110,6 +114,22 @@ export class ArtifactEmbeddedFormatProbes {
     );
     this.#facts = { ...this.#facts, godotPck: location ?? null };
     return location;
+  }
+
+  async qtResources(): Promise<readonly QtResourceCollection[]> {
+    abortIfNeeded(this.signal);
+    if (this.#facts.qtResources !== undefined) return this.#facts.qtResources;
+    const qtResources = await locateEmbeddedQtResources(
+      artifactFileByteSource(
+        this.source.handle,
+        this.source.initial.size,
+        this.signal,
+      ),
+      this.limits.qt_rcc,
+      this.signal,
+    );
+    this.#facts = { ...this.#facts, qtResources };
+    return qtResources;
   }
 
   async nodeSea(): Promise<NodeSeaLocation | undefined> {

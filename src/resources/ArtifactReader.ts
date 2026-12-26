@@ -234,6 +234,7 @@ export interface ArtifactReader {
     | "n64-rom"
     | "psx-exe"
     | "godot-pck"
+    | "qt-rcc"
     | "unityfs"
     | "wxapkg"
     | "jimage"

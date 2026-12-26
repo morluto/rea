@@ -723,6 +723,8 @@ const requireExtractableFormat = async (
           ((format === "elf" || format === "pe" || format === "mach-o") &&
             (await hasExecutablePack(probes))) ||
           (format === "pe" && (await hasEmbeddedManagedResources(probes))) ||
+          ((format === "elf" || format === "pe" || format === "mach-o") &&
+            (await probes.qtResources()).length > 0) ||
           (format === "elf" &&
             (await locatesQualcommMbnHashSegment(
               (offset, length) =>

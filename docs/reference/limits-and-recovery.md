@@ -1087,10 +1087,11 @@ occurrence count, and total SymbolClass payload bytes.
 [`artifact_limits.ext4`](../guides/firmware/ext4-images.md#limits) bounds the
 directory records, directory bytes, path bytes and block-map bytes read from an
 ext2, ext3 or ext4 image. [`artifact_limits.erofs`](../guides/firmware/erofs-images.md#limits)
-does the same for an EROFS image.
+does the same for an EROFS image. [`artifact_limits.qt_rcc`](../guides/native/qt-resources.md#limits)
+bounds the entries, table bytes and path bytes of Qt resources.
 
 `artifact_limits.expanded_bytes` selects aggregate plaintext work for ZIP, Bun,
-SEA, PCK, ISO 9660, ext4, EROFS, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
+SEA, PCK, Qt resources, ISO 9660, ext4, EROFS, Deno, wxapkg, Java runtime images, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO
@@ -1118,7 +1119,7 @@ inflating output, such as tar, reports `boundary: memory`. Both use the
 same `artifact_limits.expanded_bytes` setting. Use `reader_limit` to
 distinguish an exact retry size from a lower bound.
 
-The Bun standalone, Node.js SEA, Deno standalone, wxapkg, ISO 9660, ext4 and EROFS readers
+The Bun standalone, Node.js SEA, Deno standalone, wxapkg, ISO 9660, ext4, EROFS and Qt resource readers
 count the declared bytes of readable members before returning entries. ISO 9660
 counts files in every directory of the selected tree and skips interleaved
 contents it cannot read. Two entries that share a stored range both count.

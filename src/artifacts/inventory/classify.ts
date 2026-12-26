@@ -764,6 +764,14 @@ const classifyRootFormat = async (
           rootNativeFacts,
         };
     }
+    if (embedded === undefined && format !== "mach-o-universal") {
+      const collections = await embeddedProbes.qtResources();
+      if (collections.length > 0)
+        return {
+          admission: { kind: "qt-rcc", source, collections },
+          rootNativeFacts,
+        };
+    }
   }
   if (
     format === "asar" &&

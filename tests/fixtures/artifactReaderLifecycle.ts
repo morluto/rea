@@ -175,7 +175,9 @@ const validationCases = ({ image, createReader }: LifecycleFixture): void => {
       let closing: Promise<void> | undefined;
       try {
         const [entry] = await collectEntries(reader);
-        const memberEnd = BigInt(entry!.byteOffset! + entry!.declaredSize!);
+        const memberEnd = BigInt(
+          entry!.byteOffset! + (entry!.byteLength ?? entry!.declaredSize!),
+        );
         let memberReadComplete = false;
         reads.mockImplementation((async (...args: unknown[]) => {
           const result = (await Reflect.apply(

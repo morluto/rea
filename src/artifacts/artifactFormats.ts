@@ -47,6 +47,8 @@ import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
+import { QtResourceArtifactReader } from "./QtResourceArtifactReader.js";
+import type { QtResourceAdmission } from "./QtResourceLocation.js";
 import { HeaderOnlyArtifactReader } from "./HeaderOnlyArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
 import {
@@ -173,6 +175,10 @@ function admittedAs(
   kind: "godot-pck",
   options: ArtifactReaderConstruction,
 ): GodotPckAdmission | ReturnType<typeof sourceOf>;
+function admittedAs(
+  kind: "qt-rcc",
+  options: ArtifactReaderConstruction,
+): QtResourceAdmission | ReturnType<typeof sourceOf>;
 function admittedAs(
   kind: "pyinstaller",
   options: ArtifactReaderConstruction,
@@ -452,6 +458,18 @@ const NON_ZIP_FORMATS = {
         path,
         admittedAs("godot-pck", options),
         options.readerLimits?.godot,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "qt-rcc": container("qt-rcc", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Qt resource inventory lists the files that a Qt program can open under :/ paths. Resources in separate .rcc files, plugins and other libraries are not followed, and compiled QML is not decoded.",
+    createReader: (path, options) =>
+      new QtResourceArtifactReader(
+        path,
+        admittedAs("qt-rcc", options),
+        options.readerLimits?.qt_rcc,
         options.readerLimits?.expanded_bytes,
       ),
   }),
