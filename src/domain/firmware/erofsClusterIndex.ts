@@ -72,7 +72,15 @@ export const readErofsClusterMap = async (
   );
   const advice = header.u16(4);
   const algorithms = header.u8(6);
-  const wholeFilePacked = (header.u8(7) & 0x80) !== 0;
+  const clusterFlags = header.u8(7);
+  const reservedClusterFlags = clusterFlags & 0x70;
+  if (reservedClusterFlags !== 0)
+    throw erofsMalformed(
+      `inode ${String(inode.number)} compression header sets reserved cluster flags 0x${reservedClusterFlags.toString(16)}`,
+      offset + 7,
+      "h_clusterbits",
+    );
+  const wholeFilePacked = (clusterFlags & 0x80) !== 0;
   if (
     !wholeFilePacked &&
     inode.layout === EROFS_LAYOUT.compressedFull &&
@@ -84,7 +92,7 @@ export const readErofsClusterMap = async (
       "h_advise",
     );
   const fragmentTail = (advice & ADVICE.fragmentTail) !== 0;
-  const clusterBits = blockBits + (header.u8(7) & 0x0f);
+  const clusterBits = blockBits + (clusterFlags & 0x0f);
   if (
     inode.layout === EROFS_LAYOUT.compressedCompact &&
     !wholeFilePacked &&

@@ -664,6 +664,32 @@ describe("damaged and incomplete images", () => {
     expectImageContent(image.contents.get("build.prop"), text);
   });
 
+  it("reports reserved compression cluster flags and keeps other files", async () => {
+    const data = repeated("a", 9000);
+    const fixture = buildErofsImage([
+      { path: "before", data: text },
+      {
+        path: "file",
+        data,
+        storage: {
+          kind: "compressed",
+          index: "full",
+          pieces: [lz4("a", data.length)],
+        },
+      },
+    ]);
+    const control = await listing(fixture.bytes);
+    expect(control.coverage?.status).toBe("complete");
+    const header = Math.ceil((fixture.inodeOffset.get("file")! + 32) / 8) * 8;
+    fixture.bytes[header + 7]! |= 0x10;
+    const image = await listing(fixture.bytes);
+    expect(image.contents.get("file")).toMatch(
+      /compression header sets reserved cluster flags 0x10/u,
+    );
+    expectImageContent(image.contents.get("before"), text);
+    expect(image.coverage?.status).toBe("unknown");
+  });
+
   it("refuses features it cannot read and names them", async () => {
     const { bytes } = buildErofsImage(tree, {
       incompatible: EROFS_FEATURE.wideAddresses | (1 << 20),
