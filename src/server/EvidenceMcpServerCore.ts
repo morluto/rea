@@ -1,6 +1,7 @@
 import { isInputRequiredResult } from "@modelcontextprotocol/server";
 import {
-  isToolFamilyAdvertised,
+  isToolAdvertised,
+  toolSelectionId,
   type ToolFamilyId,
 } from "../contracts/toolFamilyIds.js";
 import type { AnalysisSettings } from "../application/AnalysisSettings.js";
@@ -615,8 +616,9 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
   }
 
   advertisesTool(name: string): boolean {
-    return isToolFamilyAdvertised(
+    return isToolAdvertised(
       this.advertisedToolFamilies,
+      name,
       this.toolScope?.familyForTool(name),
     );
   }
@@ -664,8 +666,13 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     const selected = this.advertisedToolFamilies;
     return family !== undefined &&
       selected !== undefined &&
-      !this.advertisesFamily(family)
-      ? { kind: "excluded", family, selected }
+      !isToolAdvertised(selected, name, family)
+      ? {
+          kind: "excluded",
+          family,
+          selected,
+          selector: toolSelectionId(name, family),
+        }
       : undefined;
   }
 
