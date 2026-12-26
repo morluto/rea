@@ -1860,6 +1860,7 @@
 * **swf:** follow local register zero and MTASC writes in SWF 6 ([#24307](https://github.com/morluto/rea/issues/24307)) ([3e82436](https://github.com/morluto/rea/commit/3e82436547561207d4b2373faa7255617a40d5dc))
 * **swf:** follow loop tests after guarded ActionScript returns ([#24217](https://github.com/morluto/rea/issues/24217)) ([b366ec4](https://github.com/morluto/rea/commit/b366ec4f96430b9f46f6b74b01d93b44feac0f4d))
 * **swf:** follow nested return jumps emitted by Haxe ([#24214](https://github.com/morluto/rea/issues/24214)) ([34d82c0](https://github.com/morluto/rea/commit/34d82c0c5a142ebc94525f4b7484eab6a2bafd7a))
+* **swf:** honor minimum movie versions for image tags ([#24727](https://github.com/morluto/rea/issues/24727)) ([d5806f4](https://github.com/morluto/rea/commit/d5806f4dd26e7381c053af24c58a653e12c9f29e))
 * **swf:** ignore AVM2 local debug records during reconstruction ([#23768](https://github.com/morluto/rea/issues/23768)) ([c2b2258](https://github.com/morluto/rea/commit/c2b2258ffc792af7488ebe2557a8cba8acb48fb3))
 * **swf:** keep AVM2 methods that declare both array flags ([#23828](https://github.com/morluto/rea/issues/23828)) ([95c5f37](https://github.com/morluto/rea/commit/95c5f374af1e89bfcb198afa03e6bd7d1dbe9c74))
 * **swf:** keep catch returns across AVM2 debug records ([#23858](https://github.com/morluto/rea/issues/23858)) ([1c4c8c5](https://github.com/morluto/rea/commit/1c4c8c5f45066761aa0862f596b01892ca4056fa))
