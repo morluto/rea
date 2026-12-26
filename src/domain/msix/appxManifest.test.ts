@@ -151,7 +151,7 @@ describe("parseAppxManifest", () => {
     const unclosed = parseAppxManifest("<Package>");
     expect(unclosed.ok).toBe(false);
     if (!unclosed.ok) {
-      expect(unclosed.error.message).toMatch(/not valid XML/i);
+      expect(unclosed.error.message).toMatch(/XML is not well-formed/i);
     }
 
     const withDoctype = parseAppxManifest(
@@ -159,7 +159,7 @@ describe("parseAppxManifest", () => {
     );
     expect(withDoctype.ok).toBe(false);
     if (!withDoctype.ok) {
-      expect(withDoctype.error.message).toMatch(/not valid XML/i);
+      expect(withDoctype.error.message).toMatch(/XML document types are unsupported/i);
     }
   });
 
