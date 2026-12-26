@@ -325,6 +325,42 @@ describe("arsc malformed extents", () => {
       expect(xml).toContain("highdr");
     });
   });
+
+  it("enforces output_bytes before expanding large raw config tails", async () => {
+    const bytes = buildArsc({
+      types: [
+        {
+          name: "string",
+          config: { size: 2048 },
+          entries: [{ name: "k", typed: [0x10, 1] }],
+        },
+      ],
+    });
+    const type = bytes.indexOf(Buffer.from([0x01, 0x02, 0x14, 0x08]));
+    expect(type).toBeGreaterThan(0);
+    bytes.fill(0xab, type + 20 + 60, type + 20 + 2048);
+    const path = await writeDocument(bytes);
+    const reader = new ArscArtifactReader(path, undefined, {
+      file_bytes: 64 * 1024 * 1024,
+      packages: 256,
+      strings: 0x100000,
+      string_bytes: 64 * 1024 * 1024,
+      entries: 0x100000,
+      output_bytes: 512,
+    });
+    try {
+      await expect(list(reader)).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: expect.objectContaining({
+          parameter: "artifact_limits.arsc.output_bytes",
+          effective_value: 512,
+          unit: "bytes",
+        }),
+      });
+    } finally {
+      await reader.close();
+    }
+  });
 });
 
 describe("arsc entry layouts", () => {

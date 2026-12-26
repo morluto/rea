@@ -231,7 +231,8 @@ const renderExtendedConfig = (
   base: number,
   size: number,
   parts: string[],
-): void => {
+  maxBytes: number,
+): boolean => {
   const before = parts.length;
   if (size >= 40) {
     const script = readFixedAscii(bytes, base + 36, 4);
@@ -283,18 +284,29 @@ const renderExtendedConfig = (
               : size >= 40
                 ? 40
                 : 36;
-  if (size > tailStart && hasNonZeroBytes(bytes, base + tailStart, base + size))
-    parts.push(
-      `raw${tailStart}-${hexSlice(bytes, base + tailStart, base + size)}`,
-    );
+  if (
+    size > tailStart &&
+    hasNonZeroBytes(bytes, base + tailStart, base + size)
+  ) {
+    let used = 0;
+    for (let i = 0; i < parts.length; i++)
+      used += parts[i]!.length + (i === 0 ? 0 : 1);
+    const tag = `raw${tailStart}-`;
+    const needed =
+      used + (parts.length > 0 ? 1 : 0) + tag.length + (size - tailStart) * 2;
+    if (needed > maxBytes) return false;
+    parts.push(`${tag}${hexSlice(bytes, base + tailStart, base + size)}`);
+  }
   if (parts.length === before) parts.push(`fields${size}`);
+  return true;
 };
 
 const renderConfig = (
   reader: BinaryReader,
   base: number,
   size: number,
-): string => {
+  maxBytes: number,
+): string | undefined => {
   const parts: string[] = [];
   if (size >= 8) {
     const mcc = reader.u16(base + 4);
@@ -384,8 +396,17 @@ const renderConfig = (
     if (widthDp !== 0) parts.push(`w${widthDp}dp`);
     if (heightDp !== 0) parts.push(`h${heightDp}dp`);
   }
-  if (size > 36) renderExtendedConfig(reader.bytes, base, size, parts);
-  return parts.length === 0 ? "default" : parts.join("-");
+  if (
+    size > 36 &&
+    !renderExtendedConfig(reader.bytes, base, size, parts, maxBytes)
+  )
+    return undefined;
+  let total = 0;
+  for (let i = 0; i < parts.length; i++)
+    total += parts[i]!.length + (i === 0 ? 0 : 1);
+  if (parts.length === 0) return 7 <= maxBytes ? "default" : undefined;
+  if (total > maxBytes) return undefined;
+  return parts.join("-");
 };
 
 class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
@@ -596,9 +617,38 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
         return formatFailure(
           `type ${typeId} has no name in the package type pool`,
         );
-      const config = renderConfig(reader, base + 20, configSize);
+      const typePrefix = `    <type id="${hexRef(typeId + typeIdOffset)}" name="`;
+      const fixedTypeBytes =
+        typePrefix.length +
+        escapedAttrByteLength(typeName) +
+        '" config="'.length +
+        '">\n'.length;
+      if (fixedTypeBytes > outputBudget.remaining)
+        return arscLimitFailure(
+          "output_bytes",
+          limits.outputBytes,
+          "bytes",
+          "capacity",
+          `projected output exceeds the ${limits.outputBytes}-byte bound. ` +
+            arscRecovery("output_bytes"),
+        );
+      const config = renderConfig(
+        reader,
+        base + 20,
+        configSize,
+        outputBudget.remaining - fixedTypeBytes,
+      );
+      if (config === undefined)
+        return arscLimitFailure(
+          "output_bytes",
+          limits.outputBytes,
+          "bytes",
+          "capacity",
+          `projected output exceeds the ${limits.outputBytes}-byte bound. ` +
+            arscRecovery("output_bytes"),
+        );
       const failing = emitXml([
-        `    <type id="${hexRef(typeId + typeIdOffset)}" name="`,
+        typePrefix,
         { attr: typeName },
         `" config="`,
         { attr: config },
