@@ -252,6 +252,8 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_kernel_build_config", { path: nul }],
   ["inspect_pe_load_config", { path: nul }],
   ["inspect_pe_overlay", { path: nul }],
+  ["inspect_pdb", { path: nul }],
+  ["inspect_pdb", { path: "/tmp/app.pdb", pe_path: nul }],
   ["audit_release_exposure", { path: nul }],
   ["inspect_binary_hardening", { path: nul }],
   ["inspect_python_pyc", { path: nul }],

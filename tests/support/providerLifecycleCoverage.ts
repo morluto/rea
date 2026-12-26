@@ -1712,6 +1712,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-pdb": inProcess(
+    covered(
+      test(
+        "tests/acceptance/pdbCli.test.ts",
+        "matches a PDB to its image and lists modules identically over CLI and MCP",
+      ),
+    ),
+    SHARED_INSPECTION_CANCEL,
+  ),
   "rea-pe-certificates": inProcess(
     covered(
       test(

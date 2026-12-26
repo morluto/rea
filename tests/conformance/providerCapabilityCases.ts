@@ -170,6 +170,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   packetCapture: { cases: ["tests/boundary/mcp/packetCaptureMcp.test.ts"] },
   pcap: { cases: ["tests/acceptance/pcapCredentialErrorsCliMcp.test.ts"] },
+  pdb: { cases: ["tests/acceptance/pdbCli.test.ts"] },
   peCertificates: { cases: ["tests/acceptance/peCertificatesCli.test.ts"] },
   peImports: { cases: ["tests/acceptance/peImportsCli.test.ts"] },
   peLoadConfig: { cases: ["tests/acceptance/peLoadConfigCli.test.ts"] },

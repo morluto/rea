@@ -6,11 +6,13 @@ import { inspectMavenGradleMetadataInputSchema } from "../../src/domain/java/mav
 import { mavenPomFixture } from "../../src/java/MavenGradleMetadata.fixture.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { PeLoadConfigProvider } from "../../src/native/pe/PeLoadConfigProvider.js";
+import { PdbProvider } from "../../src/native/pdb/PdbProvider.js";
 import { PeOverlayProvider } from "../../src/native/pe/PeOverlayProvider.js";
 import { createArtifactAnalysisResources } from "../../src/providers/artifactResourceFailure.js";
 import { ReleaseExposureReader } from "../../src/artifacts/ReleaseExposureReader.js";
 import { BinaryHardeningProvider } from "../../src/native/hardening/BinaryHardeningProvider.js";
 import { inspectPeLoadConfigInputSchema } from "../../src/domain/native/peLoadConfig.js";
+import { inspectPdbInputSchema } from "../../src/domain/native/pdb.js";
 import { inspectPeOverlayInputSchema } from "../../src/domain/native/peOverlay.js";
 import { inspectBinaryHardeningInputSchema } from "../../src/domain/native/binaryHardening.js";
 import { open, utimes, writeFile, type FileHandle } from "node:fs/promises";
@@ -1443,6 +1445,7 @@ const stableArtifactProviders = [
   ["PE certificates", () => new PeCertificatesProvider()],
   ["PE load configuration", () => new PeLoadConfigProvider()],
   ["PE overlay", () => new PeOverlayProvider()],
+  ["PDB", () => new PdbProvider()],
   ["release exposure", () => new ReleaseExposureReader()],
   ["binary hardening", () => new BinaryHardeningProvider()],
   ["PE imports", () => new PeImportsProvider()],
@@ -1551,6 +1554,8 @@ const inspectFileFailure = (
       inspectPeLoadConfigInputSchema.parse({ path }),
       options,
     );
+  if (provider instanceof PdbProvider)
+    return provider.inspect(inspectPdbInputSchema.parse({ path }), options);
   if (provider instanceof PeOverlayProvider)
     return provider.inspect(
       inspectPeOverlayInputSchema.parse({ path }),
