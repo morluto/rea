@@ -623,6 +623,16 @@ describe("Mach-O unwind refusals", () => {
     expect(fits.coverage.total_functions).toBe(6);
   });
 
+  it("refuses an __unwind_info section above max_structure_bytes before reading it", async () => {
+    const failure = await refusal(arm64UnwindImage(), {
+      max_structure_bytes: 64,
+    });
+    expect(failure).toBeInstanceOf(BinaryResourceFailure);
+    expect(failure).toMatchObject({
+      failure: { limit: { name: "max_structure_bytes", maximum: 64 } },
+    });
+  });
+
   it("stops on cancellation between batches of entries", async () => {
     const functions = Array.from(
       { length: 1500 },

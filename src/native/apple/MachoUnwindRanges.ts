@@ -9,6 +9,7 @@ import { requireSelectedNativeImageFromReader } from "../../domain/apple/machoSl
 import {
   BinaryFormatFailure,
   BinaryReader,
+  requireBinaryTableBudget,
 } from "../../domain/binaryContainer.js";
 import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
 import {
@@ -97,6 +98,7 @@ const readUnwindSection = async (
   source: ByteSource,
   section: MachoSection,
   littleEndian: boolean,
+  structureBytes: number | undefined,
 ): Promise<UnwindTable> => {
   const { offset, size } = section.declared_range;
   if (!section.on_disk && size > 0n) {
@@ -109,6 +111,7 @@ const readUnwindSection = async (
       { format: "macho", field: "__unwind_info" },
     );
   }
+  requireBinaryTableBudget(size, "__unwind_info", structureBytes);
   const start = Number(offset);
   const bytes = Number(size);
   await requirePlaintext(source, start, bytes);
@@ -240,6 +243,7 @@ const decodeUnwindInfo = async (
     source,
     unwind,
     image.byte_order === "little",
+    input.max_structure_bytes,
   );
   const personalityOffsets = readUnwindWords(
     table.section,
