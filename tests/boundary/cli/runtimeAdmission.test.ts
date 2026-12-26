@@ -30,6 +30,18 @@ describe("satisfiesNodeRange", () => {
     expect(satisfiesNodeRange(range, "26.12.0")).toBe(false);
   });
 
+  it("ignores valid build metadata when comparing a stable release", () => {
+    const range = "^22.23.4 || ^24.22.1 || >=26.12.1";
+    expect(satisfiesNodeRange(range, "22.23.4+vendor-7.01")).toBe(true);
+    expect(satisfiesNodeRange(range, "24.22.1+build.5")).toBe(true);
+    expect(satisfiesNodeRange(range, "26.12.1+vendor")).toBe(true);
+    expect(satisfiesNodeRange(range, "24.22.0+build.5")).toBe(false);
+    expect(satisfiesNodeRange(range, "25.0.0+vendor")).toBe(false);
+    expect(satisfiesNodeRange(range, "24.22.1-rc.1+vendor")).toBe(false);
+    expect(satisfiesNodeRange(range, "24.22.1+")).toBe(false);
+    expect(satisfiesNodeRange(range, "24.22.1+vendor..1")).toBe(false);
+  });
+
   it("rejects prerelease and non-release spellings", () => {
     expect(satisfiesNodeRange("^22.23.4", "22.23.4-rc.1")).toBe(false);
     expect(satisfiesNodeRange(">=22.23.4", "22.23.4-rc.1")).toBe(false);
