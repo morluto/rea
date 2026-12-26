@@ -119,7 +119,7 @@ const probePolicy = (
   });
 };
 
-it("preserves a split UTF-8 path in module profiles and startup failures", async () => {
+it("counts a module once across split and intact UTF-8 writes", async () => {
   const diagnostic = Buffer.from(
     "ESM 1: Storing file:///opt/node_modules/fixture-package/café.mjs\n",
   );
@@ -144,24 +144,36 @@ it("preserves a split UTF-8 path in module profiles and startup failures", async
     });
     expect(profile.unique_package_modules).toBe(1);
     expect(profile.truncated).toBe(false);
-
-    await expect(
-      measureMcpStartup({
-        command: process.execPath,
-        args: [
-          "-e",
-          `const path = Buffer.from("${diagnostic.toString("hex")}","hex");
-          process.stderr.write(Buffer.alloc(70_000, 120));
-          process.stderr.write(path.subarray(0, ${String(split)}));
-          setImmediate(() => process.stderr.end(path.subarray(${String(split)})));`,
-        ],
-        environment: {},
-        policy: probePolicy(),
-      }),
-    ).rejects.toThrow("file:///opt/node_modules/fixture-package/café.mjs");
   } finally {
     factory.mockRestore();
   }
+});
+
+it("counts early module lines and keeps late diagnostics from owned probe children", async () => {
+  const probe = {
+    command: process.execPath,
+    args: [probeChild],
+    policy: probePolicy(),
+  };
+  const environment = {
+    ...process.env,
+    REA_PROCESS_RUN_ID: "fixture-unowned",
+    REA_MCP_PROBE_SPLIT_DIAGNOSTIC: "1",
+  };
+  const profile = await profileMcpModuleLoading({
+    ...probe,
+    environment: { ...environment, REA_MCP_PROBE_MODE: "serve" },
+    packageName: "fixture-package",
+  });
+  expect(profile.unique_package_modules).toBe(1);
+  expect(profile.truncated).toBe(false);
+
+  await expect(
+    measureMcpStartup({
+      ...probe,
+      environment: { ...environment, REA_MCP_PROBE_MODE: "fail" },
+    }),
+  ).rejects.toThrow("file:///opt/node_modules/fixture-package/café.mjs");
 });
 
 describe.each([
