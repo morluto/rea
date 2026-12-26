@@ -320,3 +320,24 @@ describe("APK proof-of-rotation lineage", () => {
     }
   });
 });
+
+it.each([0x20, 0x100, 0x80000000])(
+  "rejects undefined capability flag bits 0x%s in a lineage node",
+  (flags) => {
+    const node = lp([
+      ...lp([...lp([1, 2]), ...u32(0x0103)]),
+      ...u32(flags),
+      ...u32(0x0103),
+      ...lp([1]),
+    ]);
+    expect(
+      decodeRotationLineage(Uint8Array.from([...u32(1), ...node]), "v3"),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        kind: "malformed-signer",
+        detail: "lineage node flags contain undefined capability bits",
+      },
+    });
+  },
+);
