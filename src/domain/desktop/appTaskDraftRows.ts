@@ -161,6 +161,37 @@ const appendRowCounts = (
   }
 };
 
+const insertedRowCounter = (
+  { suggestions, limit }: { suggestions: Suggestion[]; limit: number },
+  tableLocation: { file: string; table: string },
+  old: TableView,
+  table: TableView,
+) => {
+  const insertedConditions = new Set<string>();
+  const countInsert = (where: Record<string, JsonValue>, aggregate = false) => {
+    if (suggestions.length >= limit || Object.keys(where).length === 0) return;
+    const key = JSON.stringify(where);
+    if (insertedConditions.has(key)) return;
+    insertedConditions.add(key);
+    const previous = countTaskRows(old.columns, old.rows, where);
+    const count = countTaskRows(table.columns, table.rows, where);
+    if (aggregate && previous === 0 && count === 1) return;
+    appendCountChange(
+      suggestions,
+      { ...tableLocation, where },
+      previous,
+      count,
+    );
+  };
+  return (where: Record<string, JsonValue>, keys: ReadonlySet<string>) => {
+    countInsert(where);
+    const fields = Object.entries(where);
+    const payload = fields.filter(([column]) => !keys.has(column));
+    if (payload.length < fields.length)
+      countInsert(Object.fromEntries(payload), true);
+  };
+};
+
 export const rowSuggestions = (
   file: string,
   baseline: Version,
@@ -208,7 +239,12 @@ export const rowSuggestions = (
     const currentKeys = new Set(table.key);
     const priorKeys = new Set(old.key);
     const seenBefore = priorColumnValues(old, priorPositions);
-    const insertedConditions = new Set<string>();
+    const countInserted = insertedRowCounter(
+      { suggestions, limit },
+      tableLocation,
+      old,
+      table,
+    );
     for (const [id, row] of newRows.keyed) {
       if (suggestions.length >= limit) return suggestions;
       const previous = oldRows.keyed.get(id);
@@ -222,16 +258,7 @@ export const rowSuggestions = (
               priorKeys.has(column) &&
               seenBefore(column, value)),
         );
-        if (Object.keys(where).length === 0) continue;
-        const key = JSON.stringify(where);
-        if (insertedConditions.has(key)) continue;
-        insertedConditions.add(key);
-        appendCountChange(
-          suggestions,
-          { ...tableLocation, where },
-          countTaskRows(old.columns, old.rows, where),
-          countTaskRows(table.columns, table.rows, where),
-        );
+        countInserted(where, currentKeys);
         continue;
       }
       const where = rowWhere(

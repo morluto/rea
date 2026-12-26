@@ -271,6 +271,35 @@ describe("new SQLite links", () => {
     });
   });
 
+  it("counts shared content when a replacement and an insert reuse it", () => {
+    const notes = (...rows: JsonValue[][]) =>
+      database({
+        notes: {
+          columns: ["parent", "id", "body"],
+          primary_key: ["parent", "id"],
+          rows,
+          truncated: false,
+        },
+      });
+    const kept = [2, 20, "beta"];
+    const before = notes([1, 10, "alpha"], kept);
+    const replay = (id: number, body: string, parent = 2) =>
+      notes([1, id, body], kept, [parent, 40, "alpha"]);
+    const checks = draft(before, replay(30, "alpha"))?.suggested ?? [];
+    const accepts = (view: JsonValue) =>
+      passing(FILE, view, checks, "sqlite").every(Boolean);
+    expect(accepts(replay(50, "alpha"))).toBe(true);
+    expect(accepts(replay(50, "wrong"))).toBe(false);
+    expect(accepts(replay(50, "alpha", 1))).toBe(false);
+    expect(checks).toContainEqual({
+      kind: "row_count",
+      file: FILE,
+      table: "notes",
+      where: { body: "alpha" },
+      equals: 2,
+    });
+  });
+
   it("accepts a regenerated part while counting only the selected playlist", () => {
     const checks = draft(playlists(), playlists([1, 30]))?.suggested ?? [];
     expect(passing(FILE, playlists([1, 40]), checks, "sqlite")).toEqual([

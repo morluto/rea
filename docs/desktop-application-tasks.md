@@ -157,6 +157,8 @@ operation `describe_desktop_application_task` and predicate type
   in the same key column at the seed. For example, adding a track used in
   another playlist to an existing playlist checks the new pair of playlist
   and track IDs, so adding the wrong track cannot pass on row count alone.
+  When a replacement and an insert share content, a count across keys also
+  checks how many rows retain that content.
   An XML file,
   and the JSON, key file and XML views of a zip archive's entries, gain checks
   by [selectors](#pointers-and-selectors) and never through an element by
