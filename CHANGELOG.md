@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep CSV and TSV rows and fields intact when a reader treats unquoted `#` as a comment marker to skip the metadata line.
+
 - Capture the screen of Android devices with several displays when `screencap` prints a warning before the PNG. `limitations` notes the notice and `raw_result.screencap_notice` holds its full text.
 
 - Run real JVM source verification when its fixture, cleanup, complete Evidence, or Windows process ownership helper changes. [#740](https://github.com/morluto/rea/issues/740).

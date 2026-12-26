@@ -328,6 +328,29 @@ it.each(["csv", "tsv"] as const)(
 );
 
 it.each(["csv", "tsv"] as const)(
+  "quotes hash signs in %s headers and data for readers that skip metadata as a comment",
+  async (format) => {
+    const rows = [
+      { "#symbol": "#include", path: "source.c#L5" },
+      { "#symbol": "main", path: "source.c" },
+    ];
+    const output = await runFilteredCli({ rows }, format, "rows", [
+      "#symbol",
+      "path",
+    ]);
+    const delimiter = format === "csv" ? "," : "\t";
+    const [metadata, ...records] = output.split(/\r?\n/u);
+    expect(metadata).toMatch(/^# rea-delimited-v1 /u);
+    expect(records).toEqual([
+      `"#symbol"${delimiter}path`,
+      `"#include"${delimiter}"source.c#L5"`,
+      `main${delimiter}source.c`,
+      "",
+    ]);
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
   "keeps single empty cells as records in %s exports",
   async (format) => {
     const rows = [
