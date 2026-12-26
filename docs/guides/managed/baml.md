@@ -100,6 +100,16 @@ limitation. An ID used before its
 declaration stays visible as `#type7` or similar, and coverage is then
 `partial`. Unbalanced scopes also make coverage `partial`.
 
+A dictionary key can match no value element. The .NET Framework 4 XAML compiler
+writes such keys when `MergedDictionaries` holds an inline dictionary with a
+style that has no `x:Key`, or that names its `TargetType` before `x:Key`. It
+repeats the style's type key in the outer dictionary and moves the positions of
+the other keys there. WPF loads the document, but looks up the wrong value or
+none. REA assigns keys by their stored positions, lists the keys that match no
+element in a limitation and marks coverage `partial`. Static resource
+references in that dictionary are stored per key, so REA shows them as
+`#staticResource0` or similar instead of a name.
+
 A missing `class_name` can reflect record order. For example, run
 `rea inspect-baml view.baml --detail complete --json` on a document
 with no explicit `x:Class` whose root uses type ID 7. Compare the
@@ -135,9 +145,8 @@ The per-call budgets are:
   a declared name again for every record that uses it.
 
 A malformed or truncated stream fails without partial success. This
-includes a property scope outside an element, deferred content past its
-section, and a dictionary key whose value position does not start an
-element. A reader version other than 0.96 and an exhausted budget also fail
+includes a property scope outside an element and deferred content past its
+section. A reader version other than 0.96 and an exhausted budget also fail
 without partial success. A budget failure names the
 parameter to raise.
 

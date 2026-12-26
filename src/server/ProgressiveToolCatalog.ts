@@ -289,7 +289,7 @@ export class ProgressiveToolCatalog {
       );
       if (prepared === undefined) throw signal.reason;
       encoded = prepared;
-      await dispatchQueuedInterrupts();
+      if (!encoded.ok) await dispatchQueuedInterrupts();
       signal.throwIfAborted();
     } while (loadedCount !== this.projectedLoadedCount(loading));
     if (!encoded.ok)

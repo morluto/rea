@@ -150,6 +150,19 @@ it("preserves line breaks around long indented YAML fields", async () => {
   expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
 });
 
+it.each(["--- next section", "..."])(
+  "keeps %s inside a long YAML scalar after field selection",
+  async (suffix) => {
+    const text = `${"Sample report ".repeat(5)}truncated ${suffix}`;
+    const result = await runFilteredCli({ text }, "yaml", "text");
+    for (const yaml of [result, renderCliDocument(text, "yaml", false)]) {
+      const documents = parseAllDocuments(yaml);
+      expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+      expect(documents.map((doc) => doc.toJSON())).toEqual([text]);
+    }
+  },
+);
+
 it("preserves a leading byte order mark in the first YAML key", async () => {
   const value = { "\ufeffname": "file", name: "other" };
   const result = await runFilteredCli(value, "yaml");
