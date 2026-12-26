@@ -246,6 +246,18 @@ separate functions. Leaf functions have no entry, so a missing entry is not
 absence. Compare provider addresses minus `image_base` with the RVAs. See
 [PE x64 exception-directory function ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-unwind-ranges.md).
 
+## MFC classes and saved-file formats
+
+Use `inspect_mfc_classes` for an explicit local PE image when the question is
+which C++ classes an MFC program has, or which code reads and writes its document
+files. The CLI equivalent is `inspect-mfc-classes PATH`. Start with
+`kind: "serializable"`, then analyze each `serialize` address with the selected
+deep-analysis provider after adding `image_base` to the RVA. A document class can
+also save data in `Serialize` without a schema number, so check classes whose
+`serialize_shared_by` is `0` too. Treat an `ambiguous` or `other-types` vftable
+link as candidates, not as the class's own functions. See
+[MFC classes](https://github.com/morluto/rea/blob/main/docs/guides/native/mfc-classes.md).
+
 ## Mach-O function starts and data in code
 
 Use `inspect_macho_function_starts` for an explicit local thin Mach-O, or one

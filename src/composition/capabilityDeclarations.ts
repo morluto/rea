@@ -58,6 +58,7 @@ import {
   PE_IMPORTS_PROVIDER,
   PE_LOAD_CONFIG_PROVIDER,
   PE_UNWIND_RANGES_PROVIDER,
+  MFC_CLASSES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
   UNIFFI_LIBRARY_PROVIDER,
@@ -535,6 +536,7 @@ export const CAPABILITY_DECLARATIONS = {
     PE_LOAD_CONFIG_PROVIDER,
     "inspect_pe_load_config",
   ),
+  mfcClasses: singleOperation(MFC_CLASSES_PROVIDER, "inspect_mfc_classes"),
   peUnwindRanges: singleOperation(
     PE_UNWIND_RANGES_PROVIDER,
     "inspect_pe_unwind_ranges",

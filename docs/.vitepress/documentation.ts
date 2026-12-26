@@ -166,6 +166,7 @@ export const documentationSections = [
         "/pe-unwind-ranges",
         "guides/native/",
       ),
+      guideAtRoute("MFC classes", "/mfc-classes", "guides/native/"),
       guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
       guideAtRoute(
         "Amiga Hunk executables",

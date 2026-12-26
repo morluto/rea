@@ -261,6 +261,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_vsix_package", { path: nul }],
   ["inspect_baml", { path: nul }],
   ["inspect_uniffi_library", { path: nul }],
+  ["inspect_mfc_classes", { path: nul }],
   ["recover_protobuf_descriptors", { path: nul }],
   ["inventory_managed_features", { path: nul }],
   ["inspect_oci_image_layout", { path: nul }],

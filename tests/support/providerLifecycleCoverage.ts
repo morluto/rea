@@ -1757,6 +1757,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-mfc-classes": inProcess(
+    covered(
+      test(
+        "tests/acceptance/mfcClassesCli.test.ts",
+        "lists MFC classes identically over CLI and MCP",
+      ),
+    ),
+    SHARED_INSPECTION_CANCEL,
+  ),
   "rea-pe-unwind-ranges": inProcess(
     covered(
       test(

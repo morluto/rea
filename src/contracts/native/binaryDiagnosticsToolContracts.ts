@@ -1,4 +1,8 @@
 import {
+  inspectMfcClassesInputSchema,
+  mfcClassesSchema,
+} from "../../domain/native/mfcClasses.js";
+import {
   DELPHI_MAP_OPERATION,
   delphiMapSchema,
   inspectDelphiMapInputSchema,
@@ -383,6 +387,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Count primary x64 function entries and chained fragments",
         input: { path: "/artifacts/program.exe", limit: 0 },
+      },
+    ],
+  },
+  {
+    name: "inspect_mfc_classes",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_mfc_classes", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "List the MFC runtime classes (CRuntimeClass) in an x86, x64 or ARM64 PE image, statically or DLL-linked, with or without RTTI: name, object size, schema number, CreateObject, base class, vftables and the Serialize(CArchive&) address. Use kind serializable to find the classes that define a program's saved-file format, then analyze each Serialize address. A vftable is tied to its class when RTTI names it (exact) or it is the only one (single); otherwise all candidates are listed. Bases imported from the MFC DLL by ordinal have no name. No execution or disassembler.",
+    inputSchema: inspectMfcClassesInputSchema,
+    outputSchema: evidenceResultOf(mfcClassesSchema),
+    examples: [
+      {
+        title: "Find the classes that a program can save to a file",
+        input: { path: "/artifacts/program.exe", kind: "serializable" },
       },
     ],
   },

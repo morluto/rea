@@ -658,6 +658,7 @@ const ABSOLUTE_PATH_FIELDS = [
   "inspect_macho_function_starts path",
   "inspect_managed_artifact path",
   "inspect_maven_gradle_metadata path",
+  "inspect_mfc_classes path",
   "inspect_nuget_nupkg path",
   "inspect_oci_image_layout path",
   "inspect_playwright_trace path",
