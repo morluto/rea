@@ -1,7 +1,7 @@
 import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { createHash } from "node:crypto";
-import { writeFile, unlink } from "node:fs/promises";
+import { readFile, writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { INSPECT_MODEL_ARTIFACT_CONTRACT } from "../../src/contracts/model/modelToolContracts.js";
@@ -107,6 +107,7 @@ cliTest(
       modelArtifactSummaryViewResultSchema,
     );
     expect(summary.summary.shard_index).toEqual(facts);
+    expect((await readFile(path)).equals(bytes)).toBe(true);
     await unlink(path);
     const page = parseModelView(
       await call("inspect_analysis_view", {
@@ -575,6 +576,7 @@ cliTest(
       expect(directView.parent_evidence_id).toBe(
         parseEvidence(complete.structuredContent).evidence_id,
       );
+      expect((await readFile(path)).equals(fixture.bytes)).toBe(true);
       await unlink(path);
       await assertHistoricalModelPages(
         call,
