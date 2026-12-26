@@ -84,6 +84,51 @@ cliTest(
 );
 
 cliTest(
+  "validates the batch inputs before dispatching individual tool calls",
+  async ({ cli }) => {
+    for (const [path, values] of [
+      ["calls", [""]],
+      ["target", ["-", "--target", ""]],
+      ["out", ["-", "--out", ""]],
+      ["snapshot", ["-", "--snapshot", ""]],
+      ["provider", ["-", "--provider", ""]],
+      ["timeoutMs", ["-", "--timeout-ms", "0"]],
+      ["timeoutMs", ["-", "--timeout-ms", "2147483648"]],
+    ] as const) {
+      const failure = await cli.run({
+        arguments: ["--format", "jsonl", "batch", ...values],
+        input: "not JSON",
+      });
+      expect(failure.exitCode).toBe(1);
+      expect(failure.json).toMatchObject({
+        type: "error",
+        result: {
+          code: "VALIDATION_ERROR",
+          fieldErrors: expect.arrayContaining([
+            expect.objectContaining({ path }),
+          ]),
+        },
+      });
+    }
+    const valid = await cli.run({
+      arguments: [
+        "batch",
+        "-",
+        "--timeout-ms",
+        "2147483647",
+        "--provider",
+        "auto",
+      ],
+      input: JSON.stringify([list]),
+    });
+    expect(valid.exitCode).toBe(0);
+    expect(lines(valid.stdout)).toMatchObject([
+      { id: list.id, tool: list.tool, status: "ok" },
+    ]);
+  },
+);
+
+cliTest(
   "rejects incompatible global output controls before reading stdin",
   async ({ cli }) => {
     for (const controls of [
