@@ -3,6 +3,8 @@ import { promiseHooks } from "node:v8";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { z } from "zod";
 
 import { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
@@ -10,28 +12,27 @@ import { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
 it.each([false, true])(
   "preserves context-only callbacks with HTTP tracking enabled=%s",
   async (tracking) => {
-    const server = new RequestTrackingMcpServer({
-      name: "context-only",
-      version: "1",
-    });
+    const server = closedAfterTest(
+      new RequestTrackingMcpServer({
+        name: "context-only",
+        version: "1",
+      }),
+    );
     if (tracking) server.enableRequestTracking();
     server.registerTool("context", {}, (context) => ({
       content: [{ type: "text", text: String(context.mcpReq.signal.aborted) }],
     }));
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "context-client", version: "1" });
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      expect((await client.callTool({ name: "context" })).content).toEqual([
-        { type: "text", text: "false" },
-      ]);
-      expect(await server.drainRequests(0)).toBe(true);
-    } finally {
-      await client.close();
-      await server.close();
-    }
+    const client = closedAfterTest(
+      new Client({ name: "context-client", version: "1" }),
+    );
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    expect((await client.callTool({ name: "context" })).content).toEqual([
+      { type: "text", text: "false" },
+    ]);
+    expect(await server.drainRequests(0)).toBe(true);
   },
 );
 
@@ -160,21 +161,19 @@ it("retires timed-out drains without releasing the active request", async () => 
 });
 
 it("wakes all active drains when the last tracked handler rejects", async () => {
-  const server = new RequestTrackingMcpServer({
-    name: "parallel-drains",
-    version: "1",
-  });
+  const server = closedAfterTest(
+    new RequestTrackingMcpServer({
+      name: "parallel-drains",
+      version: "1",
+    }),
+  );
   server.enableRequestTracking();
   const failure = new Error("handler failed");
-  try {
-    const request = server.runRequest(undefined, () => {
-      throw failure;
-    });
-    const first = server.drainRequests();
-    const second = server.drainRequests(1000);
-    await expect(request).rejects.toBe(failure);
-    await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
-  } finally {
-    await server.close();
-  }
+  const request = server.runRequest(undefined, () => {
+    throw failure;
+  });
+  const first = server.drainRequests();
+  const second = server.drainRequests(1000);
+  await expect(request).rejects.toBe(failure);
+  await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
 });

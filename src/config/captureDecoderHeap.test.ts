@@ -4,6 +4,8 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { NodeCaptureAdapter } from "../browser/history/NodeCaptureAdapter.js";
 import { HistoricalCaptureDecoder } from "../browser/history/HistoricalCaptureDecoder.js";
 import { decodeHarCapture } from "../browser/history/HarCapture.js";
@@ -156,56 +158,54 @@ it("reports the heap the selected adapter launches when decoder environment diff
     capture_path: capturePath,
     format: "har",
   });
-  const decoder = new HistoricalCaptureDecoder(
-    [launched, other],
-    process.platform === "win32" && process.env.SystemRoot !== undefined
-      ? { SystemRoot: process.env.SystemRoot }
-      : {},
+  const decoder = closedAfterTest(
+    new HistoricalCaptureDecoder(
+      [launched, other],
+      process.platform === "win32" && process.env.SystemRoot !== undefined
+        ? { SystemRoot: process.env.SystemRoot }
+        : {},
+    ),
   );
-  try {
-    vi.spyOn(launched, "command").mockImplementation(async (requestPath) => {
-      const runtimePath = join(requestPath, "..");
-      await writeFile(
-        join(runtimePath, "reply.json"),
-        JSON.stringify({ ok: true, value: decodeHarCapture(text, []) }),
-      );
-      return {
-        command: process.execPath,
-        arguments: ["-e", "process.exit(0)"],
-      };
-    });
-    const reported = await decoder.inspect(input);
-    if (!reported.ok)
-      throw new Error(projectAnalysisError(reported.error).message);
-    const limitations = reported.value.limitations.join("\n");
-    expect(limitations).toMatch(
-      /REA_CAPTURE_DECODER_OLD_GENERATION_MIB.*256 MiB.*source setting/iu,
+  vi.spyOn(launched, "command").mockImplementation(async (requestPath) => {
+    const runtimePath = join(requestPath, "..");
+    await writeFile(
+      join(runtimePath, "reply.json"),
+      JSON.stringify({ ok: true, value: decodeHarCapture(text, []) }),
     );
+    return {
+      command: process.execPath,
+      arguments: ["-e", "process.exit(0)"],
+    };
+  });
+  const reported = await decoder.inspect(input);
+  if (!reported.ok)
+    throw new Error(projectAnalysisError(reported.error).message);
+  const limitations = reported.value.limitations.join("\n");
+  expect(limitations).toMatch(
+    /REA_CAPTURE_DECODER_OLD_GENERATION_MIB.*256 MiB.*source setting/iu,
+  );
 
-    vi.spyOn(launched, "command").mockRejectedValue(heapExhaustion());
-    const exhausted = await decoder.inspect(input);
-    if (exhausted.ok) throw new Error("Heap exhaustion must fail inspection");
-    const projected = projectAnalysisError(exhausted.error);
-    expect(projected.code).toBe("resource_constraint");
-    expect(projected.remediation.action).toContain(
-      "REA_CAPTURE_DECODER_OLD_GENERATION_MIB",
-    );
-    expect(projected.remediation.action).toContain("--max-old-space-size=256");
-    if (process.versions.bun === undefined)
-      expect(projected.details).toMatchObject({
-        limit: {
-          setting: "capture.decoder_old_generation_mib",
-          effective_value: 256,
-          source: "setting",
-        },
-        reported_limits: {
-          old_generation_heap_mib: 256,
-          old_generation_heap_source: "setting",
-        },
-      });
-  } finally {
-    await decoder.close();
-  }
+  vi.spyOn(launched, "command").mockRejectedValue(heapExhaustion());
+  const exhausted = await decoder.inspect(input);
+  if (exhausted.ok) throw new Error("Heap exhaustion must fail inspection");
+  const projected = projectAnalysisError(exhausted.error);
+  expect(projected.code).toBe("resource_constraint");
+  expect(projected.remediation.action).toContain(
+    "REA_CAPTURE_DECODER_OLD_GENERATION_MIB",
+  );
+  expect(projected.remediation.action).toContain("--max-old-space-size=256");
+  if (process.versions.bun === undefined)
+    expect(projected.details).toMatchObject({
+      limit: {
+        setting: "capture.decoder_old_generation_mib",
+        effective_value: 256,
+        source: "setting",
+      },
+      reported_limits: {
+        old_generation_heap_mib: 256,
+        old_generation_heap_source: "setting",
+      },
+    });
 });
 
 it("registers CLI commands when the capture decoder heap setting is invalid", async () => {
