@@ -163,10 +163,11 @@ const equalBytes = (a: Uint8Array, b: Uint8Array): boolean =>
   a.length === b.length && Buffer.compare(a, b) === 0;
 
 const versionNumber = (tlv: Asn1BerNode | undefined, what: string): number => {
-  const version = expectTag(tlv, TAG.integer, what);
-  if (version.content.length !== 1 || (version.content[0]! & 0x80) !== 0)
+  const { content } = expectTag(tlv, TAG.integer, what);
+  const value = content[0];
+  if (content.length !== 1 || value === undefined || value > 0x7f)
     throw malformed(`${what} is not a nonnegative single-octet integer`);
-  return version.content[0]!;
+  return value;
 };
 
 const integerIdentityContents = (bytes: Uint8Array): Uint8Array => {
@@ -430,7 +431,7 @@ const decode = (bytes: Uint8Array): CmsSignedData => {
   const version = versionNumber(fields[0], "SignedData version");
   if (version !== 1 && version !== 3 && version !== 4 && version !== 5)
     throw malformed(
-      `SignedData version ${String(version)} is not a CMS syntax version`,
+      `SignedData version ${String(version)} is outside the supported set`,
     );
   expectTag(fields[1], TAG.set, "digestAlgorithms");
   const encapContentInfo = expectTag(

@@ -61,60 +61,104 @@ it.each([
   },
 );
 
-describe("v1 signature block (PKCS#7 SignedData)", () => {
-  it.each([0, 2, 6])(
-    "rejects SignedData version %i outside the CMS syntax versions",
+describe("CMS version fields", () => {
+  const issuer = signerInfo({ names: LEAF_CERTIFICATE });
+  const blockWithVersion = (versionBytes: Uint8Array) =>
+    signedDataBlock({
+      versionBytes,
+      certificates: [LEAF_CERTIFICATE],
+      signerInfos: [issuer],
+    });
+
+  it.each([1, 3, 4, 5])(
+    "recognizes SignedData version %i at the version field",
     (version) => {
       expect(
-        errorOf(
-          signedDataBlock({
-            version,
-            certificates: [LEAF_CERTIFICATE],
-            signerInfos: [signerInfo({ names: LEAF_CERTIFICATE })],
-          }),
-        ),
-      ).toMatchObject({ kind: "malformed-pkcs7" });
+        decoded(blockWithVersion(Uint8Array.of(version))).signerInfos,
+      ).toMatchObject([
+        { identifiedBy: "issuer-and-serial", certificateIndex: 0 },
+      ]);
     },
   );
 
-  it.each([0, 2, 4])("rejects SignerInfo version %i", (version) => {
+  it.each([0, 2, 6])("rejects unsupported SignedData version %i", (version) => {
+    expect(errorOf(blockWithVersion(Uint8Array.of(version)))).toEqual({
+      kind: "malformed-pkcs7",
+      detail: `SignedData version ${String(version)} is outside the supported set`,
+    });
+  });
+
+  it.each(
+    [[], [0xff], [0, 1], [1, 0], [3, 0]].map((bytes) => ({
+      bytes: Uint8Array.from(bytes),
+    })),
+  )("rejects invalid version bytes $bytes in either field", ({ bytes }) => {
+    const second = signerInfo({ names: LEAF_CERTIFICATE, versionBytes: bytes });
+    const mixed = signedDataBlock({
+      certificates: [LEAF_CERTIFICATE],
+      signerInfos: [issuer, second],
+    });
+    expect(errorOf(blockWithVersion(bytes))).toEqual({
+      kind: "malformed-pkcs7",
+      detail: "SignedData version is not a nonnegative single-octet integer",
+    });
+    expect(errorOf(mixed)).toEqual({
+      kind: "malformed-pkcs7",
+      detail: "signerInfo 1 version is not a nonnegative single-octet integer",
+    });
+  });
+
+  it.each([0, 2, 3, 4])("rejects issuer-and-serial version %i", (version) => {
+    const info = signerInfo({
+      names: LEAF_CERTIFICATE,
+      versionBytes: Uint8Array.of(version),
+    });
     expect(
       errorOf(
         signedDataBlock({
           certificates: [LEAF_CERTIFICATE],
-          signerInfos: [signerInfo({ names: LEAF_CERTIFICATE, version })],
+          signerInfos: [info],
         }),
       ),
-    ).toMatchObject({ kind: "malformed-pkcs7" });
+    ).toEqual({
+      kind: "malformed-pkcs7",
+      detail: `signerInfo 0 version ${String(version)} does not match its issuer-and-serial identifier`,
+    });
   });
 
-  it("requires SignerInfo version to match its signer identifier", () => {
-    const keyId = Uint8Array.from(Array(20).fill(1));
-    const certificate = withSubjectKeyIdentifiers(LEAF_CERTIFICATE, keyId);
-    expect(
-      errorOf(
+  it.each(
+    [
+      tlv(0x80, LEAF_KEY_IDENTIFIER),
+      tlv(0xa0, tlv(0x04, LEAF_KEY_IDENTIFIER)),
+    ].map((identifier) => ({ identifier })),
+  )(
+    "requires version 3 for a subject-key identifier $identifier",
+    ({ identifier }) => {
+      const keyBlock = (version: number) =>
         signedDataBlock({
-          certificates: [certificate],
-          signerInfos: [signerInfo({ names: LEAF_CERTIFICATE, version: 3 })],
-        }),
-      ),
-    ).toMatchObject({ kind: "malformed-pkcs7" });
-    expect(
-      errorOf(
-        signedDataBlock({
-          certificates: [certificate],
+          versionBytes: Uint8Array.of(3),
+          certificates: [LEAF_CERTIFICATE],
           signerInfos: [
             signerInfo({
               names: LEAF_CERTIFICATE,
-              identifier: tlv(0x80, keyId),
-              version: 1,
+              identifier,
+              versionBytes: Uint8Array.of(version),
             }),
           ],
-        }),
-      ),
-    ).toMatchObject({ kind: "malformed-pkcs7" });
-  });
+        });
+      expect(decoded(keyBlock(3)).signerInfos).toMatchObject([
+        { identifiedBy: "subject-key-identifier", certificateIndex: 0 },
+      ]);
+      expect(errorOf(keyBlock(1))).toEqual({
+        kind: "malformed-pkcs7",
+        detail:
+          "signerInfo 0 version 1 does not match its subject-key identifier",
+      });
+    },
+  );
+});
 
+describe("v1 signature block (PKCS#7 SignedData)", () => {
   it("names the leaf an OpenSSL SignerInfo identifies by issuer and serial", () => {
     const block = decoded(OPENSSL_BLOCK_ISSUER_SERIAL);
     expect(block.certificates.map(sha256)).toEqual([LEAF_SHA256, ROOT_SHA256]);
