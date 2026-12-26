@@ -125,7 +125,7 @@ import {
 } from "./mediaAssetFormats.js";
 import { jimageByteOrder } from "./jimageFormat.js";
 import { hasWxapkgEncryptedMagic, hasWxapkgMagic } from "./wxapkgFormat.js";
-import { hasXnbHeader } from "./xnb.js";
+import { hasXnbHeader, xnbDeclaresFileSize } from "./xnb.js";
 import { swfSignature, truncatedSwfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
@@ -293,7 +293,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasWxapkgEncryptedMagic(prefix, fileSize) || hasWxapkgMagic(prefix)
       ? { state: "recognized", format: "wxapkg" }
       : undefined,
-  when("xnb", hasXnbHeader),
+  ({ prefix, fileSize }) => {
+    if (!hasXnbHeader(prefix)) return undefined;
+    return xnbDeclaresFileSize(prefix, fileSize)
+      ? { state: "recognized", format: "xnb" }
+      : { state: "signature", format: "xnb" };
+  },
   ({ prefix }) =>
     jimageByteOrder(prefix) === undefined
       ? undefined

@@ -24,6 +24,13 @@ export const hasXnbHeader = (prefix: Uint8Array): boolean => {
   );
 };
 
+export const xnbDeclaresFileSize = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  prefix.length >= XNB_HEADER_BYTES &&
+  BinaryReader.fromView(prefix, true, XNB_FORMAT).u32(6) === fileSize;
+
 export interface XnbHeader {
   readonly headerBytes: number;
   readonly facts: Pick<

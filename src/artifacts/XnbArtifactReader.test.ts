@@ -188,4 +188,14 @@ describe("XNB reader", () => {
     expect(recognize(xnb({ version: 6 }))).toBeUndefined();
     expect(recognize(xnb({ platform: " " }))).toBeUndefined();
   });
+
+  it("recognizes an asset of the declared size without an ISO 9660 read", () => {
+    const image = xnb({ afterReaders: Buffer.alloc(0x9000) });
+    expect(
+      recognizeArtifactFormat({
+        prefix: image.subarray(0, 4096),
+        fileSize: image.length,
+      }),
+    ).toMatchObject({ state: "recognized", format: "xnb" });
+  });
 });

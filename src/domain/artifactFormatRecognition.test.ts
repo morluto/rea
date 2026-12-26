@@ -56,6 +56,7 @@ import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
 import { amigaLoadFile, amigaObjectFile } from "./amigaHunk.fixture.js";
+import { xnb } from "./xnb.fixture.js";
 import {
   interleaveMegaDriveSmd,
   megaDriveRom,
@@ -792,6 +793,13 @@ it.each([
       bytes.writeUInt32LE(bytes.length + 1, 0x18);
     },
     fallback: recognizedFormat("nro"),
+  },
+  {
+    label: "an XNB header that declares another file size",
+    prepare: (bytes: Buffer) => {
+      xnb().copy(bytes);
+    },
+    fallback: recognizedFormat("xnb"),
   },
   {
     label: "an NSO signature without stored segments",

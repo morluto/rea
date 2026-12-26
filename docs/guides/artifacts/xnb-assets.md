@@ -3,6 +3,8 @@
 `inspect-artifact` and `extract-artifact` read a compiled XNA or MonoGame
 content asset (XNB) offline. The file name does not matter. Recognition needs
 the bytes `XNB`, a letter or digit for the platform, and format version 4 or 5.
+When the declared size differs from the file size, a stronger match for another
+format, such as an ISO 9660 image, comes first.
 
 ## What the root reports
 
