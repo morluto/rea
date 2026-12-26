@@ -160,6 +160,16 @@ it("reads a negative 32-bit integer", () => {
   expect(parsed.value).toEqual([["n", [0, -1, 1]]]);
 });
 
+it("reports a string body cut short as malformed", () => {
+  expect(readMarshalSubset(bytes("5b010000007301000000"))).toMatchObject({
+    ok: false,
+    error: {
+      reason: "malformed",
+      message: expect.stringContaining("PYZ marshal value is truncated"),
+    },
+  });
+});
+
 it("rejects a marshal type outside the subset", () => {
   const parsed = readMarshalSubset(Buffer.from([0x4e]));
   expect(parsed.ok).toBe(false);

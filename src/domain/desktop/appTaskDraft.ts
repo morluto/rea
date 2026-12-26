@@ -94,11 +94,32 @@ const draftVersion = (version: Version, withView: boolean) => {
 
 const linesOf = (version: Version) => textViewLines(version.view);
 
-const lineCounts = (baseline: readonly string[], final: readonly string[]) => {
-  const before = countValues(baseline);
-  return [...countValues(final)]
-    .filter(([line, n]) => (before.get(line) ?? n) !== n)
+const sharedLineCounts = (
+  before: ReadonlyMap<string, number>,
+  after: ReadonlyMap<string, number>,
+) =>
+  [...after]
+    .filter(([line, n]) => before.has(line) && before.get(line) !== n)
     .map(([line, n]) => ({ line, baseline: before.get(line) ?? 0, final: n }));
+
+const wholeLineChecks = (
+  file: string,
+  lines: readonly string[],
+  counts: ReadonlyMap<string, number> | undefined,
+  slots: number,
+): Suggestion[] => {
+  const present: string[] = [];
+  const checks: Suggestion[] = [];
+  const countSlots = lines.length <= slots ? slots : slots - 1;
+  for (const line of lines) {
+    const equals = counts?.get(line) ?? 0;
+    if (equals > 1 && /\p{L}/u.test(line) && checks.length < countSlots)
+      checks.push({ kind: "line_count", file, exact: line, equals });
+    else present.push(line);
+  }
+  if (present.length > 0)
+    checks.unshift({ kind: "lines_present", file, lines: present });
+  return checks;
 };
 
 const textSuggestions = (
@@ -106,13 +127,12 @@ const textSuggestions = (
   baseline: Version,
   final: Version,
 ): FileDraft => {
-  const baselineLines = linesOf(baseline);
-  const beforeLines = baseline.present ? baselineLines : [];
+  const beforeLines = baseline.present ? linesOf(baseline) : [];
   const afterLines = linesOf(final);
-  const before = new Set(beforeLines);
-  const after = new Set(afterLines);
-  const added = [...after].filter((line) => !before.has(line));
-  const gone = [...before].filter((line) => !after.has(line));
+  const before = countValues(beforeLines);
+  const after = countValues(afterLines);
+  const added = [...after.keys()].filter((line) => !before.has(line));
+  const gone = [...before.keys()].filter((line) => !after.has(line));
   const suggestions: Suggestion[] = [];
   const truncated = [baseline, final].some(
     (version) => isRecord(version.view) && version.view.truncated === true,
@@ -124,7 +144,7 @@ const textSuggestions = (
           { before: beforeLines, after: afterLines },
           { added, counted: !truncated },
         )
-      : { checks: [], notes: [] };
+      : { wholeLines: [], checks: [], notes: [] };
   suggestions.push(...gained.checks);
   const formatNotes = readAsTextNotes(file, afterLines);
   const unreadableAttributes = gained.notes.find(
@@ -146,12 +166,21 @@ const textSuggestions = (
   if (!truncated) {
     if (gone.length > 0 && gone.length <= MAX_SUGGESTIONS)
       suggestions.push({ kind: "lines_absent", file, lines: gone });
-    for (const { line, final: n } of lineCounts(
-      baselineLines,
-      afterLines,
-    ).filter(({ line }) => /\p{L}/u.test(line)))
+    for (const { line, final: n } of sharedLineCounts(before, after).filter(
+      ({ line }) => /\p{L}/u.test(line),
+    ))
       suggestions.push({ kind: "line_count", file, exact: line, equals: n });
   }
+  const slots =
+    MAX_SUGGESTIONS - suggestions.length - (baseline.present ? 0 : 1);
+  suggestions.unshift(
+    ...wholeLineChecks(
+      file,
+      gained.wholeLines,
+      truncated ? undefined : after,
+      slots,
+    ),
+  );
   return {
     ...NO_VALUES,
     suggested: suggestions,
@@ -328,7 +357,10 @@ const suggestedChecks = (
       : !baseline.present
         ? { suggested: [], ...NO_VALUES, ...presenceOnly(baseline, final) }
         : final.format === "sqlite"
-          ? { suggested: rowSuggestions(file, baseline, final), ...NO_VALUES }
+          ? {
+              suggested: rowSuggestions(file, baseline, final, MAX_SUGGESTIONS),
+              ...NO_VALUES,
+            }
           : valueSuggestions(file, baseline, final, document);
   // generation-cap: suggested checks an author picks among
   const suggested = content.suggested.slice(0, MAX_SUGGESTIONS);
@@ -375,7 +407,10 @@ const netChange = (baseline: Version, final: Version) => {
     ...difference,
     added: [...new Set(difference.added)],
     removed: [...new Set(difference.removed)],
-    line_counts: lineCounts(linesOf(baseline), linesOf(final)).slice(0, 100),
+    line_counts: sharedLineCounts(
+      countValues(linesOf(baseline)),
+      countValues(linesOf(final)),
+    ).slice(0, 100),
   };
 };
 

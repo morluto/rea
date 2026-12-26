@@ -102,7 +102,11 @@ const tinyBody = (il: readonly number[]) => {
     bytes,
     managedPeFixtureTarget(bytes),
   );
-  return { body: inspection.methods[0]?.body, coverage: inspection.coverage };
+  return {
+    body: inspection.methods[0]?.body,
+    coverage: inspection.coverage,
+    userStrings: inspection.user_strings,
+  };
 };
 
 it.each([0x20, 0x30])(
@@ -461,7 +465,7 @@ describe("managed CIL prefix completion", () => {
     "retains decoded evidence but rejects a terminal %s prefix",
     (_label, prefix, prefixCount) => {
       const il = Buffer.from([0x00, ...prefix]);
-      const { body, coverage } = tinyBody([...il]);
+      const { body, coverage, userStrings } = tinyBody([...il]);
       expect(body).toMatchObject({
         status: "malformed",
         il_size: il.length,
@@ -472,6 +476,7 @@ describe("managed CIL prefix completion", () => {
         issue: "CIL prefix chain at IL offset 1 has no following instruction",
       });
       expect(coverage.state).toBe("partial");
+      expect(userStrings?.state).toBe("partial");
     },
   );
 
@@ -521,7 +526,7 @@ describe("managed CIL prefix completion", () => {
   });
 
   it("keeps a completed prefix chain present with its fingerprint", () => {
-    const { body, coverage } = tinyBody([
+    const { body, coverage, userStrings } = tinyBody([
       0xfe, 0x12, 1, 0xfe, 0x13, 0x4a, 0x2a,
     ]);
     expect(body).toMatchObject({
@@ -531,6 +536,7 @@ describe("managed CIL prefix completion", () => {
       issue: null,
     });
     expect(coverage.state).toBe("complete");
+    expect(userStrings?.state).toBe("complete");
   });
 });
 
