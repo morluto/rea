@@ -538,7 +538,7 @@ describe("independent script publication failure", () => {
         if (
           String(args[0]).startsWith(input.output_directory) &&
           typeof args[1] === "number" &&
-          (args[1] & constants.O_WRONLY) !== 0
+          (args[1] & constants.O_EXCL) !== 0
         )
           vi.spyOn(handle, "write").mockImplementation(async () => {
             controller.abort(

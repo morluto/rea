@@ -1113,6 +1113,8 @@
 - Mark created, deleted, unreadable, format-change and binary desktop state
   changes incomplete instead of reporting them complete with zero counts.
 
+- Avoid reopening each extracted file to verify its contents. REA reads back the synced bytes through the same file handle and still checks the file identity and digest before publication. [#8410](https://github.com/morluto/rea/issues/8410), [#14503](https://github.com/morluto/rea/pull/14503). Thanks @shengzhaowei.
+
 - Refuse to publish extraction output with an in-flight write or a file whose write failed. Rollback keeps ownership until cleanup finishes. [#22083](https://github.com/morluto/rea/pull/22083). Thanks @PCTEJA.
 
 - Document how to find extracted RIFF chunks by filename and byte range, including when an incomplete chunk appears only in metadata. [#22305](https://github.com/morluto/rea/pull/22305). Thanks @2SinceJuly.

@@ -2,8 +2,13 @@ import { AppleIpsProvider } from "../../src/native/apple/AppleIpsProvider.js";
 import { inspectAppleIpsInputSchema } from "../../src/domain/native/appleIps.js";
 import { appleIpsBytes } from "../fixtures/binaryDiagnostics/appleIps.js";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { access, mkdir, writeFile, type FileHandle } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  readFile,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { createPackageWithOptions } from "@electron/asar";
 import { Readable } from "node:stream";
@@ -19,6 +24,7 @@ const fault = vi.hoisted(() => ({
   abortAfterRead: false,
   abortAtFinalIdentity: false,
   readFinished: false,
+  afterSync: undefined as (() => Promise<void>) | undefined,
   onRead: undefined as (() => Promise<void>) | undefined,
   opened: [] as FileHandle[],
 }));
@@ -40,14 +46,16 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     },
     open: async (...args: Parameters<typeof original.open>) => {
       const handle = await original.open(...args);
-      const flags = args[1];
-      if (
-        args[0] !== fault.path ||
-        typeof flags !== "number" ||
-        (flags & (constants.O_WRONLY | constants.O_RDWR)) !== 0
-      )
-        return handle;
+      if (args[0] !== fault.path) return handle;
       fault.opened.push(handle);
+      const afterSync = fault.afterSync;
+      if (afterSync !== undefined) {
+        const sync = handle.sync.bind(handle);
+        handle.sync = async () => {
+          await sync();
+          await afterSync();
+        };
+      }
       const read = handle.read.bind(handle);
       handle.read = (async (...readArgs: unknown[]) => {
         if (fault.failure !== undefined) {
@@ -85,6 +93,7 @@ beforeEach(() => {
   fault.abortAtFinalIdentity = false;
   fault.readFinished = false;
   fault.onRead = undefined;
+  fault.afterSync = undefined;
   fault.opened = [];
 });
 afterEach(async () => {
@@ -103,6 +112,7 @@ const fixture = async () => {
   return {
     tree,
     controller,
+    bytes,
     write: () =>
       tree.write(
         "file.bin",
@@ -115,6 +125,41 @@ const fixture = async () => {
       ),
   };
 };
+
+it("verifies the synced output without reopening the file", async () => {
+  const { tree, write, bytes } = await fixture();
+  const written = await write();
+  expect(written).toEqual({
+    relativePath: "file.bin",
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    bytesWritten: bytes.length,
+  });
+  expect(fault.readFinished).toBe(true);
+  expect(fault.opened.map((handle) => handle.fd)).toEqual([-1]);
+  await tree.commit();
+  expect((await readFile(fault.path)).equals(bytes)).toBe(true);
+});
+
+it("refuses publication when synced bytes are replaced in place", async () => {
+  const { tree, write, bytes } = await fixture();
+  fault.afterSync = () =>
+    writeFile(fault.path, Buffer.alloc(bytes.length, 0x41));
+  await expect(write()).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "output-readback",
+  });
+  await expect(tree.commit()).rejects.toMatchObject({
+    integrityCheck: "output-lifecycle",
+  });
+  expect(await tree.rollback()).toEqual({
+    status: "complete",
+    residualPaths: [],
+  });
+  expect(fault.opened.map((handle) => handle.fd)).toEqual([-1]);
+  await expect(access(tree.outputRoot)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
 
 it("preserves a readback IO failure when cancellation arrives in the same read completion", async () => {
   const { tree, write } = await fixture();
