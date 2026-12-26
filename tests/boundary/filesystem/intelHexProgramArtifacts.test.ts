@@ -136,7 +136,8 @@ it("reports what stopped the reader: its limit on record runs", async () => {
   expect(error).toMatchObject({
     _tag: "AnalysisResourceConstraintError",
     resource: "capacity",
-    reportedLimits: { boundary: "capacity", input_path: path },
+    reason: expect.stringContaining(path),
+    reportedLimits: { boundary: "record_runs", maximum: HEX_RECORD_MAX_RUNS },
     fixedAllowance: { limit: HEX_RECORD_MAX_RUNS, unit: "record_runs" },
   });
   expect(projectAnalysisError(error)).toMatchObject({

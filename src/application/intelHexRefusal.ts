@@ -1,10 +1,12 @@
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import type { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { BinaryTargetError } from "../domain/configurationErrors.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import {
   HEX_RECORD_MAX_FILE_BYTES,
   HEX_RECORD_MAX_RUNS,
 } from "../domain/firmware/hexRecords.js";
+import { decodeLimit } from "../domain/parseFailure.js";
+import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import type { IntelHexReadFailure } from "../domain/firmware/intelHexProgramReader.js";
 import type { IntelHexProgramRefusal } from "../domain/firmware/intelHexProgram.js";
 import type { RegionDecodeFailure } from "../domain/firmware/regionDecoder.js";
@@ -33,17 +35,23 @@ const explanation = (failure: IntelHexProgramRefusal): string => {
   }
 };
 
-const READER_ALLOWANCES = {
-  "file-size": fixedAllowanceOptions(
-    "The Intel HEX reader's file size limit",
-    "input",
-    { limit: HEX_RECORD_MAX_FILE_BYTES, unit: "bytes" },
-  ),
-  capacity: fixedAllowanceOptions(
-    "The Intel HEX reader's limit on separate record runs",
-    "input",
-    { limit: HEX_RECORD_MAX_RUNS, unit: "record_runs" },
-  ),
+const READER_LIMITS = {
+  "file-size": {
+    limit: { name: "file_bytes", maximum: HEX_RECORD_MAX_FILE_BYTES },
+    recovery: fixedAllowanceOptions(
+      "The Intel HEX reader's file size limit",
+      "input",
+      { limit: HEX_RECORD_MAX_FILE_BYTES, unit: "bytes" },
+    ),
+  },
+  capacity: {
+    limit: { name: "record_runs", maximum: HEX_RECORD_MAX_RUNS },
+    recovery: fixedAllowanceOptions(
+      "The Intel HEX reader's limit on separate record runs",
+      "input",
+      { limit: HEX_RECORD_MAX_RUNS, unit: "record_runs" },
+    ),
+  },
 } as const;
 
 const decodeError = (
@@ -55,13 +63,13 @@ const decodeError = (
       constraint: "file_format_rejected",
       diagnostics: { format: "intel-hex", failure: failure.kind },
     });
-  const boundary = failure.boundary === "capacity" ? "capacity" : "file-size";
-  return new AnalysisResourceConstraintError(
+  const resource = failure.boundary === "capacity" ? "capacity" : "file-size";
+  const { limit, recovery } = READER_LIMITS[resource];
+  return parseLimitConstraint(
     "open_binary",
-    boundary,
-    failure.message,
-    { boundary, input_path: path },
-    READER_ALLOWANCES[boundary],
+    resource,
+    decodeLimit("intel-hex", failure.message, limit),
+    { path, ...recovery },
   );
 };
 
