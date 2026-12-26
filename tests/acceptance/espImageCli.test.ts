@@ -337,3 +337,34 @@ cliTest(
     }
   },
 );
+
+cliTest(
+  "keeps ESP address overlap in the packaged MCP inventory summary",
+  async () => {
+    const root = await createTestTempDirectory("rea-esp-overlap-");
+    const path = join(root, "app.bin");
+    await writeFile(
+      path,
+      espImage({
+        chipId: 0,
+        hashAppended: false,
+        segments: [
+          { address: 0x3ffb_0200, data: Buffer.alloc(12, 7) },
+          { address: 0x3ffb_0208, data: Buffer.alloc(8, 8) },
+        ],
+      }),
+    );
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "session,artifact,application",
+    });
+    expect((await call("open_binary", { path })).isError).not.toBe(true);
+    try {
+      const summary = await inspectInventorySummary(call);
+      expect(summary.limitations).toContain(
+        ESP_IMAGE_LIMITATIONS.addressOverlap(0, 1, 0x3ffb_0208),
+      );
+    } finally {
+      expect((await call("close_binary", {})).isError).not.toBe(true);
+    }
+  },
+);

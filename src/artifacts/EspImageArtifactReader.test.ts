@@ -177,6 +177,10 @@ it("extracts both segments that declare overlapping addresses", async () => {
     { address: 0x3ffb_0208, data: Buffer.alloc(8, 8) },
   ];
   const inputPath = await writeImage(espImage({ chipId: 0, segments }));
+  const overlap = ESP_IMAGE_LIMITATIONS.addressOverlap(0, 1, 0x3ffb_0208);
+  const inventory = await scanCanonicalArtifactInventory(inputPath);
+  expect(inventory.coverage.status).toBe("complete");
+  expect(inventory.limitations).toContain(overlap);
   const extracted = await extractArtifact({
     inputPath,
     inputFormat: "esp-image",
@@ -185,9 +189,7 @@ it("extracts both segments that declare overlapping addresses", async () => {
     integrityPolicy: "fail",
     resourceScope: closedAfterTest(new ArtifactResourceScope()),
   });
-  expect(extracted.limitations).toContainEqual(
-    ESP_IMAGE_LIMITATIONS.addressOverlap(0, 1, 0x3ffb_0208),
-  );
+  expect(extracted.limitations).toContain(overlap);
   for (const [index, { data }] of segments.entries()) {
     const file = join(extracted.output_root, `segment-0${String(index)}.bin`);
     expect((await readFile(file)).equals(data)).toBe(true);

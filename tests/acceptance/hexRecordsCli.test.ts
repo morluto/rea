@@ -68,6 +68,19 @@ const cases = [
       "0x08000100-0x08000103.bin": Buffer.from("deadbeef", "hex"),
     },
   },
+  {
+    encoding: "srec",
+    name: "firmware.s37",
+    text: "S309FEDCBA98DEADBEEF92\nS705FEDCBA98CE\n",
+    root: {
+      variant: "S37",
+      start_address: 0xfedc_ba98,
+      start_address_record: "S7",
+    },
+    regions: {
+      "0xfedcba98-0xfedcba9b.bin": Buffer.from("deadbeef", "hex"),
+    },
+  },
 ] as const;
 
 cliTest.for(cases)(
