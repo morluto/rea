@@ -229,6 +229,29 @@ function* assembleEvidenceBundle(
     checkpoint,
   );
   const artifacts = new Map<string, EvidenceBundle["artifacts"][number]>();
+  const latestByDigest = new Map<string, EvidenceBundle["artifacts"][number]>();
+  const addArtifact = (record: Evidence): void => {
+    const file = evidenceFileTarget(record);
+    if (file === undefined) return;
+    const { sha256, format, architecture } = file;
+    const previous = latestByDigest.get(sha256);
+    if (
+      previous !== undefined &&
+      previous.format === format &&
+      previous.architecture === architecture
+    )
+      return;
+    const declaration = { digest: { sha256 }, format, architecture };
+    const known =
+      previous !== undefined &&
+      typeof format === "string" &&
+      (architecture === null || typeof architecture === "string")
+        ? artifacts.get(JSON.stringify(declaration))
+        : undefined;
+    const artifact = known ?? artifactManifestSchema.parse(declaration);
+    latestByDigest.set(sha256, artifact);
+    if (known === undefined) artifacts.set(JSON.stringify(artifact), artifact);
+  };
   const providers = new Map<string, EvidenceBundle["providers"][number]>();
   const environments = new Map<
     string,
@@ -238,15 +261,7 @@ function* assembleEvidenceBundle(
   const captures: EvidenceBundle["captures"] = [];
   for (const record of sortedRecords) {
     if (checkpoint?.()) yield;
-    const file = evidenceFileTarget(record);
-    if (file !== undefined) {
-      const artifact = artifactManifestSchema.parse({
-        digest: { sha256: file.sha256 },
-        format: file.format,
-        architecture: file.architecture,
-      });
-      artifacts.set(JSON.stringify(artifact), artifact);
-    }
+    addArtifact(record);
     providers.set(JSON.stringify(record.provider), record.provider);
     if (record.environment !== null)
       environments.set(JSON.stringify(record.environment), record.environment);
