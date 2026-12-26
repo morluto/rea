@@ -101,8 +101,6 @@ it.each([
   ["REA_GHIDRA_SEED_FILE", "/tmp/seeds.json"],
   ["REA_GHIDRA_LANGUAGE_ID", "x86:LE:64:default"],
   ["REA_GHIDRA_NATIVEAOT_JAR", "/tmp/extension.jar"],
-  ["REA_GHIDRA_DISABLED_ANALYZERS", "Stack"],
-  ["REA_GHIDRA_ANALYZER_OPTIONS", '{"Stack":{"Create Local Variables":false}}'],
 ])(
   "refuses %s with checkpoints rather than silently dropping the selected input",
   (setting, value) => {
@@ -117,6 +115,27 @@ it.each([
     });
   },
 );
+
+it("allows Ghidra checkpoints to be combined with analyzer overrides", () => {
+  const result = parseConfig({
+    REA_GHIDRA_CHECKPOINT_DIR: "/tmp/checkpoints",
+    REA_GHIDRA_DISABLED_ANALYZERS: "Create Address Tables",
+    REA_GHIDRA_ANALYZER_OPTIONS:
+      '{"Non-Returning Functions - Discovered":{"Repair Flow Damage":false}}',
+  });
+  if (!result.ok) throw result.error;
+  expect(result.value.ghidraCheckpointDirectory).toBe("/tmp/checkpoints");
+  expect(result.value.ghidraDisabledAnalyzers).toEqual([
+    "Create Address Tables",
+  ]);
+  expect(result.value.ghidraAnalyzerOptions).toEqual([
+    {
+      analyzer: "Non-Returning Functions - Discovered",
+      option: "Repair Flow Damage",
+      value: false,
+    },
+  ]);
+});
 
 it("reports a configuration failure for a NUL in Hopper loader arguments", () => {
   const result = parseConfig({

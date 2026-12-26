@@ -1501,9 +1501,11 @@ Program is retained:
   (`REA_GHIDRA_CHECKPOINT_DIR`) save completed analysis automatically for supported
   stock native ELF, PE and Mach-O imports on Linux/macOS. Initial analysis must
   finish once; later invocations restore the saved Program without auto-analysis.
-  This mode excludes analysis overrides. For customized analysis, reuse a project
-  already analyzed with the desired settings rather than discarding those choices
-  to enable checkpoints.
+  Analyzer overrides (`REA_GHIDRA_DISABLED_ANALYZERS` and
+  `REA_GHIDRA_ANALYZER_OPTIONS`) can be combined with checkpoints and key each
+  checkpoint separately. Language, seed, NativeAOT and existing-project overrides
+  remain excluded; for those, reuse a project already analyzed with the desired
+  settings.
 - [An existing Ghidra project](#reuse-an-existing-ghidra-project)
   (`REA_GHIDRA_PROJECT_PATH`, with `REA_GHIDRA_PROGRAM_NAME` when needed) reuses a
   Program already analyzed and saved in Ghidra. REA opens a private copy without
@@ -1719,12 +1721,14 @@ remains ephemeral. Packed Program import, checksums, and saving consume disk and
 time proportional to Program size; saving runs once after first analysis and
 again only when the Program changes.
 
-This initial mode supports stock native ELF, PE and Mach-O imports on POSIX.
-Windows, special pinned-loader profiles, committed ELF image bases (the MIPS32
-shared-image lane), caller-selected `.gpr` projects, language/analyzer
-overrides, analysis seeds and extra analysis extensions are not admitted with
-this setting; unset it to use their existing workflows.
-The checkpoint directory must be private to the current user.
+This mode supports stock native ELF, PE and Mach-O imports on Linux and macOS.
+The initial import honors disabled analyzers and analyzer options. A different
+analyzer configuration selects a different checkpoint.
+
+Unset `REA_GHIDRA_CHECKPOINT_DIR` for Windows, special pinned-loader profiles,
+committed ELF image bases (the MIPS32 shared-image lane), caller-selected
+`.gpr` projects, language overrides, analysis seeds, and extra analysis
+extensions. The checkpoint directory must be private to the current user.
 
 REA analysis snapshots remain separate immutable query results. Initial analysis
 has a stable generation bound to the target and analysis profile: publishing its
@@ -1968,9 +1972,12 @@ options, sorted by analyzer and then option, in
 `analysis_options.analyzer_options`, and `analyzer_preset` gains
 `+analyzer-options`, so analysis with different options never shares a profile
 or cache entry. A session whose reported options differ from the committed
-profile fails to open. Like disabled analyzers, these options apply only to a
-fresh import: they cannot be combined with `REA_GHIDRA_PROJECT_PATH` or
-`REA_GHIDRA_CHECKPOINT_DIR`, and changing them requires restarting the server.
+profile fails to open. Like disabled analyzers, these options apply during a
+fresh import. With checkpoints, changing the options selects a separate saved
+Program. REA restores a saved Program without running its analyzers again.
+For `REA_GHIDRA_PROJECT_PATH`, choose a project already analyzed with the desired
+settings and omit `REA_GHIDRA_ANALYZER_OPTIONS`. Restart the server after changing
+these settings.
 
 Ghidra's Objective-C Message Analyzer can log
 `Required Objective-C data type not found in data type manager` /

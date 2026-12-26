@@ -5948,6 +5948,259 @@ describe("the checkpoint save wait launch control", () => {
         "configuration_invalid",
       );
   });
+
+  it("keys Ghidra checkpoints separately when combined with analyzer overrides", async () => {
+    const root = await createTestTempDirectory("rea-checkpoint-overrides-");
+    const target = executableTarget("elf", "x86_64");
+    const resolveFor = async (environment: Record<string, string>) => {
+      const ghidra = provider(
+        installationHost(),
+        () => ({
+          start: async () => ok(sessionInfo()),
+          callTool: async () => ok([]),
+          close: async () => ok(null),
+        }),
+        { REA_GHIDRA_CHECKPOINT_DIR: root, ...environment },
+      );
+      onTestFinished(async () => {
+        await ghidra.closeOwnedResources();
+      });
+      const resolved = await ghidra.resolveAnalysisProfile(target);
+      if (!resolved.ok || resolved.value.profile === null)
+        throw new Error("Expected Ghidra analysis profile");
+      return resolved.value.profile.parameters.owned_checkpoint as {
+        key: string;
+        base_profile_digest: string;
+        directory: string;
+      };
+    };
+    const stock = await resolveFor({});
+    const disabled = await resolveFor({
+      REA_GHIDRA_DISABLED_ANALYZERS: "Create Address Tables",
+    });
+    const optioned = await resolveFor({
+      REA_GHIDRA_ANALYZER_OPTIONS:
+        '{"Non-Returning Functions - Discovered":{"Repair Flow Damage":false}}',
+    });
+    const sameDisabled = await resolveFor({
+      REA_GHIDRA_DISABLED_ANALYZERS: "Create Address Tables",
+    });
+    expect(disabled.key).not.toBe(stock.key);
+    expect(optioned.key).not.toBe(stock.key);
+    expect(disabled.key).not.toBe(optioned.key);
+    expect(sameDisabled.key).toBe(disabled.key);
+    expect(sameDisabled.base_profile_digest).toBe(disabled.base_profile_digest);
+    expect(sameDisabled.directory).toBe(disabled.directory);
+  });
+
+  it("saves on cold import and restores on warm reopen with nonempty analyzer overrides", async () => {
+    const root = await createTestTempDirectory("rea-checkpoint-cold-warm-");
+    const checkpointDir = join(root, "checkpoints");
+    await mkdir(checkpointDir, { recursive: true });
+    const binaryPath = join(root, "sample.elf");
+    const bytes = elf(2, 1, 62);
+    await writeFile(binaryPath, bytes);
+    const target: BinaryTarget = {
+      ...executableTarget("elf", "x86_64"),
+      path: binaryPath,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
+    const env = {
+      REA_GHIDRA_CHECKPOINT_DIR: checkpointDir,
+      REA_GHIDRA_DISABLED_ANALYZERS: "Create Address Tables",
+      REA_GHIDRA_ANALYZER_OPTIONS:
+        '{"Non-Returning Functions - Discovered":{"Repair Flow Damage":false}}',
+    };
+    const bridgePath = join(root, "bridge.cjs");
+    await writeFile(
+      bridgePath,
+      [
+        'const fs = require("node:fs");',
+        'const net = require("node:net");',
+        'const descriptor = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));',
+        `const capabilities = ${JSON.stringify([...GHIDRA_SESSION_CAPABILITIES])};`,
+        "const server = net.createServer((socket) => {",
+        '  let buffer = "";',
+        '  socket.setEncoding("utf8");',
+        '  socket.on("data", (chunk) => {',
+        "    buffer += chunk;",
+        '    let newline = buffer.indexOf("\\n");',
+        "    while (newline !== -1) {",
+        "      const line = buffer.slice(0, newline).trim();",
+        "      buffer = buffer.slice(newline + 1);",
+        "      if (line.length > 0) {",
+        "        const req = JSON.parse(line);",
+        "        if (req.token !== descriptor.token) {",
+        "          socket.destroy();",
+        "          return;",
+        "        }",
+        '        if (req.method === "ping") {',
+        "          socket.write(JSON.stringify({",
+        "            id: req.id, ok: true,",
+        "            result: {",
+        '              name: "REA Ghidra bridge",',
+        "              run_id: descriptor.run_id,",
+        "              profile_digest: descriptor.profile_digest,",
+        '              provider: { id: "ghidra", version: "12.2" },',
+        "              read_only: false,",
+        "              analysis_complete: true,",
+        "              analysis_timed_out: false,",
+        "              capabilities,",
+        "              disabled_analyzers: {",
+        '                format: "rea-ghidra-disabled-analyzers-v1",',
+        '                analyzers: [{ name: "Create Address Tables", status: "disabled" }],',
+        "              },",
+        "              analyzer_options: {",
+        '                format: "rea-ghidra-analyzer-options-v1",',
+        "                options: [{",
+        '                  analyzer: "Non-Returning Functions - Discovered",',
+        '                  option: "Repair Flow Damage",',
+        "                  value: false,",
+        '                  status: "applied",',
+        '                  type: "BOOLEAN_TYPE",',
+        '                  effective: "false",',
+        "                }],",
+        "              },",
+        "              target: {",
+        '                name: "sample.elf",',
+        '                language_id: "x86:LE:64:default",',
+        '                compiler_spec_id: "gcc",',
+        '                image_base: "0x1000",',
+        '                default_address_space: "ram",',
+        "                sha256: descriptor.target_sha256,",
+        "              },",
+        "            },",
+        '          }) + "\\n");',
+        '        } else if (req.method === "checkpoint_program") {',
+        '          fs.writeFileSync(req.params.path, "mock-gzf-checkpoint");',
+        "          socket.write(JSON.stringify({",
+        "            id: req.id, ok: true,",
+        "            result: { saved: true, path: req.params.path },",
+        '          }) + "\\n");',
+        '        } else if (req.method === "shutdown") {',
+        "          socket.write(JSON.stringify({",
+        "            id: req.id, ok: true,",
+        "            result: { shutdown: true, project_ephemeral: true },",
+        '          }) + "\\n");',
+        "          server.close(() => process.exit(0));",
+        "        }",
+        "      }",
+        '      newline = buffer.indexOf("\\n");',
+        "    }",
+        "  });",
+        "});",
+        "server.listen(descriptor.endpoint_path);",
+      ].join("\n"),
+    );
+    const launches: Array<readonly string[]> = [];
+    const openAndCheckHealth = async () => {
+      const ghidra = provider(
+        {
+          ...installationHost(),
+          readText: () =>
+            "application.version=12.2\napplication.release.name=PUBLIC\napplication.java.min=21\n",
+        },
+        (options) => {
+          if (!(options.launcher instanceof GhidraHeadlessLauncher))
+            throw new Error("Expected the production headless launcher");
+          return new GhidraClient({
+            ...options,
+            launcher: new GhidraHeadlessLauncher({
+              ...options.launcher.options,
+              javaLaunch: async (launchOptions) => {
+                launches.push([...launchOptions.arguments]);
+                const descriptorPath = launchOptions.arguments.at(-1);
+                if (descriptorPath === undefined)
+                  throw new Error("Missing session descriptor argument");
+                return {
+                  command: process.execPath,
+                  arguments: [bridgePath, descriptorPath],
+                  environment: {},
+                };
+              },
+            }),
+          });
+        },
+        env,
+      );
+      onTestFinished(async () => {
+        await ghidra.closeOwnedResources();
+      });
+      const resolved = await ghidra.resolveAnalysisProfile(target);
+      if (!resolved.ok || resolved.value.profile === null)
+        throw new Error("Expected Ghidra analysis profile");
+      const client = ghidra.createClient(target, resolved.value.profile);
+      try {
+        const health = await client.execute("health", {});
+        if (!health.ok) throw health.error;
+        return health.value;
+      } finally {
+        await client.close();
+      }
+    };
+
+    const cold = await openAndCheckHealth();
+    expect(cold.limitations).toContain(
+      "Created the initial owned Ghidra Program from the executable and saved its analysis checkpoint; metadata edits are saved on normal close.",
+    );
+    expect(cold.analysisProfile?.parameters).toMatchObject({
+      analyzer_preset:
+        "ghidra-default+disabled:Create Address Tables+analyzer-options",
+      analysis_options: {
+        disabled_analyzers: ["Create Address Tables"],
+        analyzer_options: [
+          {
+            analyzer: "Non-Returning Functions - Discovered",
+            option: "Repair Flow Damage",
+            value: false,
+          },
+        ],
+      },
+    });
+    expect(
+      launches[0]?.some((arg) => arg.endsWith("restored-program.gzf")),
+    ).toBe(false);
+    expect(
+      launches[0]?.some((arg) => arg.includes("disabled-analyzers.txt")),
+    ).toBe(true);
+    expect(
+      launches[0]?.some((arg) => arg.includes("analyzer-options.json")),
+    ).toBe(true);
+
+    const warm = await openAndCheckHealth();
+    expect(
+      warm.limitations.some((line) =>
+        /^Restored owned Program .* \(SHA-256 [a-f0-9]{64}\); auto-analysis was not rerun\.$/u.test(
+          line,
+        ),
+      ),
+    ).toBe(true);
+    expect(warm.analysisProfile?.parameters).toMatchObject({
+      analyzer_preset:
+        "ghidra-default+disabled:Create Address Tables+analyzer-options",
+      analysis_options: {
+        disabled_analyzers: ["Create Address Tables"],
+        analyzer_options: [
+          {
+            analyzer: "Non-Returning Functions - Discovered",
+            option: "Repair Flow Damage",
+            value: false,
+          },
+        ],
+      },
+    });
+    const coldCheckpoint = cold.analysisProfile?.parameters.owned_checkpoint as
+      | { key: string; base_profile_digest: string }
+      | undefined;
+    expect(coldCheckpoint).toBeDefined();
+    expect(warm.analysisProfile?.parameters.owned_checkpoint).toMatchObject({
+      key: coldCheckpoint?.key,
+      base_profile_digest: coldCheckpoint?.base_profile_digest,
+    });
+    expect(
+      launches[1]?.some((arg) => arg.endsWith("restored-program.gzf")),
+    ).toBe(true);
+  });
 });
 
 const startFailure = async (
