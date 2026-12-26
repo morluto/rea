@@ -1125,3 +1125,55 @@ it("tallies duplicate LINKEDIT commands without an object per command", async ()
   });
   expect(report.limitations).toContain(TEXT.duplicateStarts);
 });
+
+it.each([
+  ["function_starts", 0x4000, 11],
+  ["data_in_code", 0x4200, 24],
+] as const)(
+  "rejects an in-bounds short read of the %s table instead of counting it as truncation",
+  async (_table, tableOffset, tableSize) => {
+    const bytes = arm64FunctionStartsImage();
+    const input = inspectMachoFunctionStartsInputSchema.parse({
+      path: "/artifacts/program",
+    });
+    const artifact = { path: input.path, sha256: SHA, bytes: bytes.length };
+    const control = await parseMachoFunctionStartsFromHandle(
+      {
+        sha256: SHA,
+        size: bytes.length,
+        readRange: async (offset, length) =>
+          bytes.subarray(offset, offset + length),
+      },
+      artifact,
+      input,
+    );
+    expect(control.coverage).toMatchObject({
+      status: "complete",
+      total_starts: 3,
+      total_data_in_code: 3,
+      ...quiet,
+    });
+    let shortened = false;
+    await expect(
+      parseMachoFunctionStartsFromHandle(
+        {
+          sha256: SHA,
+          size: bytes.length,
+          readRange: async (offset, length) => {
+            if (offset === tableOffset && length === tableSize) {
+              shortened = true;
+              return bytes.subarray(offset, offset + length - 1);
+            }
+            return bytes.subarray(offset, offset + length);
+          },
+        },
+        artifact,
+        input,
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+    expect(shortened).toBe(true);
+  },
+);
