@@ -164,6 +164,10 @@ export class ZigbeeOtaArtifactReader extends PositionalArtifactReader<ZigbeeOtaM
       limitations.push(
         `The OTA header declares ${String(header.unparsedHeaderBytes)} byte(s) beyond the fields its field control names; they are not interpreted.`,
       );
+    if (header.headerStringRemainderOffset !== null)
+      limitations.push(
+        `The OTA header string field holds nonzero bytes after its first NUL, starting at file offset ${String(header.headerStringRemainderOffset)}; they are not part of header_string.`,
+      );
     if (header.unknownFieldControl !== 0)
       limitations.push(
         `The OTA header field control sets reserved bit(s) 0x${header.unknownFieldControl.toString(16).padStart(4, "0")}; the fields they may add are not interpreted.`,
@@ -247,7 +251,9 @@ export class ZigbeeOtaArtifactReader extends PositionalArtifactReader<ZigbeeOtaM
       entries,
       coverage: {
         status:
-          trailingBytes > 0 || header.unparsedHeaderBytes > 0
+          trailingBytes > 0 ||
+          header.unparsedHeaderBytes > 0 ||
+          header.headerStringRemainderOffset !== null
             ? "unknown"
             : "complete",
         limitations,
@@ -376,6 +382,10 @@ export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaM
       limitations.push(
         `The Matter OTA header carries context tag(s) ${header.unknownTags.join(", ")} that REA does not interpret.`,
       );
+    if (header.nonContextFieldCount > 0)
+      limitations.push(
+        `The Matter OTA header carries ${String(header.nonContextFieldCount)} field(s) without a context tag that REA does not interpret.`,
+      );
     const trailingBytes = initial.size - prefix.totalSize;
     if (trailingBytes > 0)
       limitations.push(
@@ -422,6 +432,7 @@ export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaM
       computed_digest: computedDigest,
       digest_status: digestStatus,
       unknown_header_tags: [...header.unknownTags],
+      non_context_header_fields: header.nonContextFieldCount,
       trailing_bytes: trailingBytes,
     };
     return {
@@ -430,7 +441,8 @@ export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaM
         status:
           digestStatus === "invalid" ||
           trailingBytes > 0 ||
-          header.unknownTags.length > 0
+          header.unknownTags.length > 0 ||
+          header.nonContextFieldCount > 0
             ? "unknown"
             : "complete",
         limitations,

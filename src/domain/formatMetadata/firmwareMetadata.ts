@@ -875,6 +875,7 @@ export const matterOtaMetadataSchema = z.strictObject({
     .nullable(),
   digest_status: z.enum(["valid", "invalid", "unsupported-algorithm"]),
   unknown_header_tags: z.array(uint8),
+  non_context_header_fields: offset,
   trailing_bytes: offset,
 });
 export type MatterOtaMetadata = z.infer<typeof matterOtaMetadataSchema>;

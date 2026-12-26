@@ -141,9 +141,22 @@ it("bounds inline Zigbee sub-elements and records trailing bytes as unknown cove
   }
 });
 
-it("reports undecoded Zigbee header bytes as unknown coverage", async () => {
+it.each([
+  {
+    label: "header bytes past the known fields",
+    options: { extraHeaderBytes: 3 },
+    metadata: { header_string: "REA test OTA", unparsed_header_bytes: 3 },
+    limitation: "declares 3 byte(s) beyond",
+  },
+  {
+    label: "bytes after the header string",
+    options: { headerString: "REA\0\0hidden" },
+    metadata: { header_string: "REA", unparsed_header_bytes: 0 },
+    limitation: "starting at file offset 25",
+  },
+])("reports Zigbee $label as unknown coverage", async (row) => {
   const reader = new ZigbeeOtaArtifactReader(
-    await writeOta("extended.ota", buildZigbeeOtaFile({ extraHeaderBytes: 3 })),
+    await writeOta("extended.ota", buildZigbeeOtaFile(row.options)),
   );
   try {
     const { entries, coverage } = await collectEntriesWithCoverage(reader);
@@ -151,10 +164,10 @@ it("reports undecoded Zigbee header bytes as unknown coverage", async () => {
     expect(coverage).toEqual([
       {
         status: "unknown",
-        limitations: [expect.stringContaining("declares 3 byte(s) beyond")],
+        limitations: [expect.stringContaining(row.limitation)],
       },
     ]);
-    expect(reader.formatMetadata()).toMatchObject({ unparsed_header_bytes: 3 });
+    expect(reader.formatMetadata()).toMatchObject(row.metadata);
   } finally {
     await reader.close();
   }
@@ -328,11 +341,24 @@ it.each(
   },
 );
 
-it("reports undecoded Matter header tags as unknown coverage", async () => {
+it.each([
+  {
+    label: "unknown context tags",
+    field: { tag: 12, uint: 1 },
+    metadata: { unknown_header_tags: [12], non_context_header_fields: 0 },
+    limitation: "context tag(s) 12",
+  },
+  {
+    label: "profile-tagged fields",
+    field: { tag: 0, raw: Buffer.from([0x44, 1, 0, 7]) },
+    metadata: { unknown_header_tags: [], non_context_header_fields: 1 },
+    limitation: "1 field(s) without a context tag",
+  },
+])("reports Matter $label as unknown coverage", async (row) => {
   const reader = new MatterOtaArtifactReader(
     await writeOta(
       "extended.ota",
-      buildMatterOtaImage({ extraFields: [{ tag: 12, uint: 1 }] }),
+      buildMatterOtaImage({ extraFields: [row.field] }),
     ),
   );
   try {
@@ -341,12 +367,12 @@ it("reports undecoded Matter header tags as unknown coverage", async () => {
     expect(coverage).toEqual([
       {
         status: "unknown",
-        limitations: [expect.stringContaining("context tag(s) 12")],
+        limitations: [expect.stringContaining(row.limitation)],
       },
     ]);
     expect(reader.formatMetadata()).toMatchObject({
       digest_status: "valid",
-      unknown_header_tags: [12],
+      ...row.metadata,
     });
   } finally {
     await reader.close();

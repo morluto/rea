@@ -61,6 +61,7 @@ export interface MatterOtaHeader {
   readonly imageDigestType: number;
   readonly imageDigest: Buffer;
   readonly unknownTags: readonly number[];
+  readonly nonContextFieldCount: number;
 }
 
 const hex = (value: number, digits: number): string =>
@@ -157,10 +158,15 @@ const tlvSigned = (view: BinaryReader, offset: number, width: number): bigint =>
             : view.i32(offset),
       );
 
+interface MatterOtaHeaderFields {
+  readonly byContextTag: ReadonlyMap<number, TlvValue>;
+  readonly nonContextFieldCount: number;
+}
+
 const readTlvStructure = (
   header: Buffer,
   base: number,
-): Result<Map<number, TlvValue>, MatterOtaParseError> => {
+): Result<MatterOtaHeaderFields, MatterOtaParseError> => {
   const fail = (offset: number, detail: string, field = "header_tlv") =>
     err(
       malformedInput(
@@ -176,6 +182,7 @@ const readTlvStructure = (
       "Matter OTA header does not start with an anonymous TLV structure",
     );
   const fields = new Map<number, TlvValue>();
+  let nonContextFieldCount = 0;
   let cursor = 1;
   let depth = 1;
   while (depth > 0) {
@@ -202,6 +209,7 @@ const readTlvStructure = (
       depth === 1 && tagControl === CONTEXT_TAG_CONTROL
         ? view.u8(cursor)
         : null;
+    if (depth === 1 && contextTag === null) nonContextFieldCount += 1;
     cursor += tagBytes;
     let value: TlvValue = { kind: "other" };
     if (type <= 0x07) {
@@ -273,7 +281,7 @@ const readTlvStructure = (
       cursor,
       `${String(header.length - cursor)} byte(s) follow the header TLV structure inside the declared header size`,
     );
-  return ok(fields);
+  return ok({ byContextTag: fields, nonContextFieldCount });
 };
 
 export const parseMatterOtaHeader = (
@@ -282,7 +290,7 @@ export const parseMatterOtaHeader = (
 ): Result<MatterOtaHeader, MatterOtaParseError> => {
   const parsed = readTlvStructure(header, base);
   if (!parsed.ok) return parsed;
-  const fields = parsed.value;
+  const { byContextTag: fields, nonContextFieldCount } = parsed.value;
   const missing = (tag: number, name: string) =>
     err(
       malformedInput(
@@ -354,5 +362,6 @@ export const parseMatterOtaHeader = (
     unknownTags: [...fields.keys()]
       .filter((tag) => tag > 9)
       .sort((a, b) => a - b),
+    nonContextFieldCount,
   });
 };

@@ -141,6 +141,26 @@ describe("Matter OTA domain parser", () => {
     });
   });
 
+  it.each([
+    { label: "an anonymous", raw: [0x04, 7] },
+    { label: "a common-profile", raw: [0x44, 1, 0, 7] },
+    { label: "an implicit-profile", raw: [0x84, 1, 0, 7] },
+    { label: "a fully qualified", raw: [0xc4, 0xf1, 0xff, 1, 0, 1, 0, 7] },
+    { label: "a common-profile container", raw: [0x55, 1, 0, 0x04, 7, 0x18] },
+  ])("counts $label header field once", ({ raw }) => {
+    expect(
+      parseMatterOtaHeader(
+        encodeMatterOtaHeaderTlv([
+          ...required,
+          { tag: 0, raw: Buffer.from(raw) },
+        ]),
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: { vendorId: 0xfff1, unknownTags: [], nonContextFieldCount: 1 },
+    });
+  });
+
   it("refuses prefixes that are short, misidentified or larger than their file", () => {
     expect(parseMatterOtaPrefix(Buffer.alloc(8))).toMatchObject({
       ok: false,

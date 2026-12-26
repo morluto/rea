@@ -15,6 +15,8 @@ export const ZIGBEE_OTA_INLINE_SUB_ELEMENT_LIMIT = 128;
 export const ZIGBEE_OTA_INVENTORY_SCOPE =
   "Zigbee OTA inventory parses the little-endian 0x0BEEF11E OTA header and its tag/length sub-elements, and exposes each sub-element's value as an entry. The upgrade image is vendor-defined and is not decoded, decrypted or executed; ECDSA signatures and certificates are located, not verified.";
 
+const HEADER_STRING_OFFSET = 20;
+const HEADER_STRING_BYTES = 32;
 const FIELD_CONTROL_SECURITY_CREDENTIAL = 0x0001;
 const FIELD_CONTROL_DEVICE_SPECIFIC = 0x0002;
 const FIELD_CONTROL_HARDWARE_VERSIONS = 0x0004;
@@ -73,6 +75,7 @@ export interface ZigbeeOtaHeader {
   readonly stackVersion: number;
   readonly stackVersionName: string | null;
   readonly headerString: string;
+  readonly headerStringRemainderOffset: number | null;
   readonly totalImageSize: number;
   readonly securityCredentialVersion: number | null;
   readonly securityCredentialVersionName: string | null;
@@ -166,8 +169,15 @@ export const parseZigbeeOtaHeader = (
         { offset: 52, field: "total_image_size" },
       ),
     );
-  const stringBytes = reader.bytes.subarray(20, 52);
+  const stringBytes = reader.bytes.subarray(
+    HEADER_STRING_OFFSET,
+    HEADER_STRING_OFFSET + HEADER_STRING_BYTES,
+  );
   const nul = stringBytes.indexOf(0);
+  const remainder =
+    nul === -1
+      ? -1
+      : stringBytes.findIndex((byte, index) => index > nul && byte !== 0);
   const headerString = Buffer.from(
     nul === -1 ? stringBytes : stringBytes.subarray(0, nul),
   ).toString("latin1");
@@ -208,6 +218,8 @@ export const parseZigbeeOtaHeader = (
     stackVersion,
     stackVersionName: STACK_VERSION_NAMES[stackVersion] ?? null,
     headerString,
+    headerStringRemainderOffset:
+      remainder === -1 ? null : HEADER_STRING_OFFSET + remainder,
     totalImageSize,
     securityCredentialVersion,
     securityCredentialVersionName:

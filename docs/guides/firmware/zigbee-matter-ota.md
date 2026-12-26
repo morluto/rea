@@ -47,8 +47,9 @@ example `0-upgrade-image.bin`, `1-ecdsa-signature-suite-1.bin` or
 length header. Tags 0x0001 to 0x0006 (signatures, certificates, integrity code
 and picture data) are located but not checked.
 
-Header bytes beyond the known fields and bytes after `total_image_size` are not
-interpreted. Either one makes coverage `unknown` and adds a limitation.
+Header bytes beyond the known fields, nonzero bytes after the first NUL of the
+header string and bytes after `total_image_size` are not interpreted. Any of
+them makes coverage `unknown` and adds a limitation.
 
 The format bounds no sub-element count, so
 `artifact_limits.zigbee_ota.sub_element_count` bounds the sub-elements walked
@@ -72,6 +73,7 @@ Root `format_metadata` has kind `matter-ota`:
 | `image_digest_type`, `image_digest_algorithm`                        | IANA hash algorithm ID and its name when REA knows it                                           |
 | `image_digest`, `computed_digest`, `digest_status`                   | Declared digest, REA's digest of the payload, and `valid`, `invalid` or `unsupported-algorithm` |
 | `unknown_header_tags`                                                | Header context tags beyond the ten the format defines                                           |
+| `non_context_header_fields`                                          | Count of header fields that carry no context tag                                                |
 | `trailing_bytes`                                                     | Bytes after `total_size`                                                                        |
 
 The header is Matter TLV. REA requires an anonymous structure with the required
@@ -92,9 +94,9 @@ digests. Under `record-and-continue` it is an `integrity_contradictions` record
 of the root (logical path `.`) in inventory and extraction, with `algorithm`,
 `declared_digest` and `observed_digest`; `limitations` also states it and
 coverage becomes `unknown`. An unknown digest type leaves the
-digest unchecked, with a limitation. Unknown header tags and bytes after
-`total_size` are not interpreted; either one makes coverage `unknown` and adds
-a limitation.
+digest unchecked, with a limitation. Unknown header tags, header fields without
+a context tag and bytes after `total_size` are not interpreted; any of them
+makes coverage `unknown` and adds a limitation.
 
 ## Where to go next
 

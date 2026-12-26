@@ -54,6 +54,7 @@ describe("Zigbee OTA domain parser", () => {
         stackVersion: 2,
         stackVersionName: "zigbee-pro",
         headerString: "Example dimmer",
+        headerStringRemainderOffset: null,
         totalImageSize: 69 + 6 + 18,
         securityCredentialVersion: 2,
         securityCredentialVersionName: "se-2.0",
