@@ -88,6 +88,24 @@ describe("CMS version fields", () => {
     });
   });
 
+  it("rejects a digestAlgorithms member that is not an AlgorithmIdentifier", () => {
+    const block = Buffer.from(
+      signedDataBlock({
+        certificates: [LEAF_CERTIFICATE],
+        signerInfos: [issuer],
+      }),
+    );
+    const digestAlgorithms = block.indexOf(
+      Buffer.from([0x31, 0x0d, 0x30, 0x0b, 0x06, 0x09]),
+    );
+    expect(digestAlgorithms).toBeGreaterThanOrEqual(0);
+    block[digestAlgorithms + 2] = 0x02;
+    expect(errorOf(block)).toEqual({
+      kind: "malformed-pkcs7",
+      detail: "digestAlgorithm 0 has tag 0x2, expected 0x30",
+    });
+  });
+
   it.each(
     [[], [0xff], [0, 1], [1, 0], [3, 0]].map((bytes) => ({
       bytes: Uint8Array.from(bytes),
