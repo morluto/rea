@@ -7,7 +7,9 @@ import {
 } from "../contracts/catalog/catalogDiscovery.js";
 import { EvidenceMcpServerCore } from "./EvidenceMcpServerCore.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
+import * as jsonSerialization from "../domain/jsonSerialization.js";
 import { parseMcpToolError } from "../../tests/fixtures/mcpToolError.js";
+import { observeToolCall } from "../../tests/support/mcpToolCallObserver.js";
 
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
@@ -49,14 +51,8 @@ const connect = async (
     },
   );
   const forbidden = vi.fn();
-  for (const name of [
-    "binary_session",
-    "alpha_sqlite",
-    "beta_sqlite",
-    "excluded_sqlite",
-    ...bulkNames,
-  ]) {
-    const registration = server.registerTool(
+  const register = (name: string) =>
+    server.registerTool(
       name,
       {
         description: `${name} SQLite database inspection`,
@@ -71,8 +67,11 @@ const connect = async (
         return { content: [] };
       },
     );
-    if (name === "excluded_sqlite") registration.disable();
-  }
+  const session = register("binary_session");
+  const alpha = register("alpha_sqlite");
+  register("beta_sqlite");
+  register("excluded_sqlite").disable();
+  for (const name of bulkNames) register(name);
   for (const extra of extraTools) {
     server.registerTool(
       extra.name,
@@ -94,7 +93,16 @@ const connect = async (
   client.setNotificationHandler("notifications/tools/list_changed", changed);
   const discover = (args: Record<string, unknown>) =>
     client.callTool({ name: "discover_tools", arguments: args });
-  return { server, client, changed, discover, forbidden, bulkNames };
+  return {
+    server,
+    client,
+    changed,
+    discover,
+    forbidden,
+    bulkNames,
+    session,
+    alpha,
+  };
 };
 
 it("bounds both discovery refusals, then loads the same inventory in fitting pages", async () => {
@@ -302,6 +310,146 @@ it("accepts its own advertised name like an already-loaded tool", async () => {
   expect(f.changed).toHaveBeenCalledTimes(1);
 });
 
+it("keeps cold tools hidden when their discovery load is cancelled", async () => {
+  const { client, alpha, changed, discover } = await connect();
+  const initial = await client.listTools();
+  const request = {
+    name: "discover_tools",
+    arguments: { names: ["alpha_sqlite", "beta_sqlite"] },
+  };
+  const controller = new AbortController();
+  const reason = new Error("stop after projecting the first cold tool schema");
+  const schema = alpha.inputSchema?.["~standard"].jsonSchema;
+  if (schema === undefined) throw new Error("Missing cold tool input schema");
+  const project = schema.input.bind(schema);
+  const projected = vi
+    .spyOn(schema, "input")
+    .mockImplementationOnce((options) => {
+      const result = project(options);
+      queueMicrotask(() => controller.abort(reason));
+      return result;
+    });
+  const observed = observeToolCall(request.name, { kind: "none" });
+  try {
+    await expect(
+      client.callTool(request, { signal: controller.signal }),
+    ).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    const serverSide = new Promise<never>(() => undefined);
+    await observed.cancelled(serverSide, "catalog load cancellation");
+    await observed.settled(serverSide, "cancelled catalog discovery");
+    expect(projected).toHaveBeenCalledTimes(1);
+    const after = await client.listTools();
+    expect({
+      visible: after.tools.map(({ name }) => name).sort(),
+      notifications: changed.mock.calls.length,
+    }).toEqual({
+      visible: initial.tools.map(({ name }) => name).sort(),
+      notifications: 0,
+    });
+    expect(after).toEqual(initial);
+    expect(observed.replies).toEqual([]);
+  } finally {
+    controller.abort();
+    observed.restore();
+    projected.mockRestore();
+  }
+
+  const retried = await discover(request.arguments);
+  expect(retried.isError, JSON.stringify(retried.content)).not.toBe(true);
+  const page = DISCOVER_TOOLS.outputSchema.parse(retried.structuredContent);
+  const advertised = (await client.listTools()).tools;
+  expect(page.loaded_count).toBe(advertised.length);
+  expect(page.loaded_count).toBe(initial.tools.length + 2);
+  expect(page.tools.map(({ name }) => name)).toEqual(request.arguments.names);
+  for (const tool of page.tools)
+    expect(
+      advertised.find(({ name }) => name === tool.name)?.inputSchema,
+    ).toEqual(tool.input_schema);
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+it("keeps cold tools hidden when discovery is cancelled during reply encoding", async () => {
+  const { client, alpha, changed, discover } = await connect();
+  const initial = await client.listTools();
+  const request = {
+    name: "discover_tools",
+    arguments: { names: ["alpha_sqlite"] },
+  };
+  const controller = new AbortController();
+  const reason = new Error("stop during discovery reply encoding");
+  const serialize = jsonSerialization.jsonParts;
+  let discoveryEncodes = 0;
+  const serialization = vi
+    .spyOn(jsonSerialization, "jsonParts")
+    .mockImplementation((value) => {
+      if (
+        typeof value === "object" &&
+        value !== null &&
+        "profile" in value &&
+        value.profile === "hot-cold" &&
+        ++discoveryEncodes === 1
+      )
+        setImmediate(() => controller.abort(reason));
+      return serialize(value);
+    });
+  const observed = observeToolCall(request.name, { kind: "none" });
+  try {
+    const outcome: unknown = await client
+      .callTool(request, { signal: controller.signal })
+      .catch((cause: unknown) => cause);
+    expect(alpha.enabled).toBe(false);
+    expect(outcome).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    const serverSide = new Promise<never>(() => undefined);
+    await observed.cancelled(serverSide, "discovery encoding cancellation");
+    await observed.settled(serverSide, "cancelled discovery encoding");
+    expect(discoveryEncodes).toBe(1);
+    expect(await client.listTools()).toEqual(initial);
+    expect(changed).not.toHaveBeenCalled();
+    expect(observed.replies).toEqual([]);
+  } finally {
+    controller.abort();
+    observed.restore();
+    serialization.mockRestore();
+  }
+
+  const retried = await discover(request.arguments);
+  expect(
+    DISCOVER_TOOLS.outputSchema.parse(retried.structuredContent),
+  ).toMatchObject({
+    loaded_count: initial.tools.length + 1,
+    tools: [{ name: "alpha_sqlite" }],
+  });
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+it("reports current loaded totals when discovery loads overlap", async () => {
+  const { client, changed, discover } = await connect();
+  const initial = await client.listTools();
+  const responses = await Promise.all([
+    discover({ names: ["alpha_sqlite"] }),
+    discover({ names: ["beta_sqlite"] }),
+  ]);
+  const totals = responses.map((response) => {
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    return DISCOVER_TOOLS.outputSchema.parse(response.structuredContent)
+      .loaded_count;
+  });
+  expect(totals.sort((a, b) => a - b)).toEqual([
+    initial.tools.length + 1,
+    initial.tools.length + 2,
+  ]);
+  expect((await client.listTools()).tools).toHaveLength(
+    initial.tools.length + 2,
+  );
+  expect(changed).toHaveBeenCalledTimes(2);
+});
+
 it("rejects every malformed discovery without changing visibility", async () => {
   const f = await connect();
   const initial = await f.client.listTools();
@@ -421,6 +569,12 @@ it("tells a caller that names an unloaded in-scope tool the one call that loads 
     throw new Error(`expected ${name} to fail`);
   };
 
+  const description = f.session.description;
+  const descriptionRead = vi.fn(() => description);
+  Object.defineProperty(f.session, "description", {
+    get: descriptionRead,
+    configurable: true,
+  });
   const unloaded = await fail("alpha_sqlite");
   expect(unloaded).toContain(
     'MCP tool alpha_sqlite is in scope but not loaded on this connection. Call discover_tools with names: ["alpha_sqlite"] to load it',
@@ -428,6 +582,9 @@ it("tells a caller that names an unloaded in-scope tool the one call that loads 
   const excluded = await fail("excluded_sqlite");
   expect(excluded).toContain("disabled");
   expect(excluded).not.toContain("discover_tools");
+  expect(descriptionRead).not.toHaveBeenCalled();
+  expect(await fail("binary-session")).toContain("binary_session");
+  expect(descriptionRead).toHaveBeenCalled();
 
   await f.discover({ names: ["alpha_sqlite"] });
   await expect(
@@ -491,3 +648,41 @@ it("truncates a discovery description on a whole Unicode character boundary", as
   expect(description).toBe(prefix);
   expect(description).not.toMatch(/[\uD800-\uDFFF]/u);
 });
+
+it.each(["INSPECT-ARTIFACT", "inspect_artifact"])(
+  "ranks the exact name first for %s without loading a preview",
+  async (query) => {
+    const f = await connect({
+      extraTools: [
+        {
+          name: "a_related",
+          description: "See inspect-artifact or inspect_artifact for details.",
+        },
+        {
+          name: "batch_inspect_artifact",
+          description: "Inventory several files.",
+        },
+        { name: "inspect_artifact", description: "Inventory a local file." },
+      ],
+    });
+    const preview = await f.discover({
+      query,
+      limit: 1,
+      load: false,
+    });
+    const page = DISCOVER_TOOLS.outputSchema.parse(preview.structuredContent);
+    expect(page.tools.map(({ name }) => name)).toEqual(["inspect_artifact"]);
+    expect(page.total_matches).toBe(3);
+    const next = DISCOVER_TOOLS.outputSchema.parse(
+      (await f.discover({ query, offset: 1, limit: 2, load: false }))
+        .structuredContent,
+    );
+    expect(next.tools.map((tool) => tool.name)).toEqual([
+      "batch_inspect_artifact",
+      "a_related",
+    ]);
+    expect(f.changed).not.toHaveBeenCalled();
+    const exact = await f.discover({ names: ["inspect-artifact"] });
+    expect(exact.isError).toBe(true);
+  },
+);

@@ -103,8 +103,7 @@ const PROVIDER_VERSION = "12.2";
 const TARGET_SHA256 = createHash("sha256")
   .update(readFileSync(fixturePath))
   .digest("hex");
-const HOST_TRANSPORT: GhidraTransportKind =
-  process.platform === "win32" ? "authenticated-loopback-tcp" : "unix-socket";
+const HOST_TRANSPORT = GhidraTransport.defaultGhidraTransport(process.platform);
 
 const preExitedProcessLauncher = (options: {
   readonly output: string;
@@ -1272,6 +1271,28 @@ describe("GhidraClient", () => {
     expect(value.slice(-4)).toBe("xxxx");
   });
 
+  it.each([
+    ["success", 1],
+    ["malformed", 0],
+  ] as const)(
+    "reports a %s start ready %i times",
+    async (mode, expectedCalls) => {
+      const launcher = new FixtureLauncher(mode);
+      const onReady = vi.fn(async (_signal: AbortSignal) => {});
+      const client = clientFor({
+        launch: async (session) => {
+          const launched = await launcher.launch(session);
+          return launched.ok ? ok({ ...launched.value, onReady }) : launched;
+        },
+      });
+      const started = await client.start();
+      expect(started.ok).toBe(expectedCalls === 1);
+      expect(onReady).toHaveBeenCalledTimes(expectedCalls);
+      for (const [signal] of onReady.mock.calls)
+        expect(signal).toBeInstanceOf(AbortSignal);
+    },
+  );
+
   it("completes the same authenticated handshake over loopback TCP", async () => {
     const launcher = new FixtureLauncher();
     const client = clientFor(launcher, {
@@ -1420,6 +1441,9 @@ it.skipIf(process.platform === "win32")(
       if (socketRoot === undefined)
         throw new Error("Expected a separate socket root");
       await expectRemoved(launcher.runtimeRoots[0]);
+      expect(first.error.cleanupFailure?.cleanupResources).toEqual([
+        socketRoot.path,
+      ]);
       await expect(access(socketRoot.path)).resolves.toBeUndefined();
       const retry = await client.start();
       if (retry.ok) throw new Error("Restart lost the retained socket root");
@@ -1434,6 +1458,7 @@ it.skipIf(process.platform === "win32")(
         ok: true,
         value: null,
       });
+      expect(first.error.cleanupFailure?.cleanupResources).toEqual([]);
       await expect(access(socketRoot.path)).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -1892,7 +1917,7 @@ describe("GhidraClient runtime removal failures", () => {
       const path = result.error.diagnostics.diagnostics_export_path;
       if (typeof path !== "string")
         throw new Error("Missing diagnostic export path");
-      await writeFile(join(path, "manifest.json.tmp"), "occupied");
+      await writeFile(join(path, "manifest.json"), "occupied");
       const runtimeRoot = launcher.runtimeRoots[0] ?? "";
       await chmod(runtimeRoot, 0o500);
       try {
@@ -1919,7 +1944,8 @@ describe("GhidraClient cleanup and diagnostics", () => {
   it("makes double close idempotent and releases its process runtime", async () => {
     const launcher = new FixtureLauncher();
     const client = clientFor(launcher);
-    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    const started = await client.start();
+    if (!started.ok) throw started.error;
 
     await Promise.all([client.close(), client.close()]);
     await client.close();
@@ -3062,7 +3088,7 @@ it("reports export failure after closing the process and removing the runtime", 
   const path = result.error.diagnostics.diagnostics_export_path;
   if (typeof path !== "string")
     throw new Error("Missing diagnostic export path");
-  await writeFile(join(path, "manifest.json.tmp"), "occupied");
+  await writeFile(join(path, "manifest.json"), "occupied");
   const closed = await client.close();
   expect(closed).toMatchObject({
     ok: false,
@@ -3072,6 +3098,10 @@ it("reports export failure after closing the process and removing the runtime", 
     code: "ENOENT",
   });
   expect(launcher.processes[0]?.exitCode).not.toBeNull();
+  expect(await readFile(join(path, "manifest.json"), "utf8")).toBe("occupied");
+  await expect(access(join(path, "manifest.json.tmp"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   expect((await client.close()).ok).toBe(true);
 });
 

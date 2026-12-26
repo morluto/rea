@@ -1,5 +1,4 @@
-import { toolPackForFamily } from "../contracts/mcpToolPacks.js";
-import type { ToolFamilyId } from "../contracts/toolFamilyIds.js";
+import { cliCommandFor } from "../contracts/cliCommandNames.js";
 import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 
 export interface AdvertisedToolDescriptor {
@@ -10,14 +9,12 @@ export interface AdvertisedToolDescriptor {
 export interface AdvertisedToolCatalog {
   readonly tools: readonly AdvertisedToolDescriptor[];
   readonly discoveryAvailable: boolean;
-  readonly unloadedTools?: ReadonlySet<string>;
-  readonly excludedFamily?: ToolFamilyId;
 }
 
 export interface SearchableCatalogTool {
   readonly name: string;
-  readonly search: string;
-  readonly descriptionLead: string;
+  readonly spellings: readonly string[];
+  readonly description: string;
 }
 
 const MAX_UNKNOWN_TOOL_NAME_LENGTH = 128;
@@ -27,12 +24,12 @@ export const createSearchableCatalogTool = (
   name: string,
   description: string | undefined,
 ): SearchableCatalogTool => {
-  const descriptionLead = (description ?? "").trimStart().toLowerCase();
+  const normalized = name.toLowerCase();
+  const cli = cliCommandFor(normalized);
   return {
     name,
-    search:
-      `${name} ${name.replaceAll("_", " ")} ${descriptionLead}`.toLowerCase(),
-    descriptionLead,
+    spellings: cli === normalized ? [normalized] : [normalized, cli],
+    description: (description ?? "").trimStart().toLowerCase(),
   };
 };
 
@@ -46,33 +43,41 @@ export const rankCatalogToolMatches = (
     readonly name: string;
     readonly matchedWords: number;
     readonly nameScore: number;
+    readonly exactName: boolean;
     readonly leadMatch: number;
   }[] = [];
   for (const tool of tools) {
     let matchedWords = 0;
-    for (let i = 0; i < words.length; i += 1) {
-      if (tool.search.includes(words[i]!)) matchedWords += 1;
-    }
-    if (mode === "all") {
-      if (matchedWords !== words.length) continue;
-    } else if (matchedWords === 0) {
-      continue;
-    }
     let nameScore = 0;
-    for (let i = 0; i < words.length; i += 1) {
-      if (tool.name.includes(words[i]!)) nameScore += 1;
+    for (const word of words) {
+      if (tool.spellings.some((spelling) => spelling.includes(word))) {
+        nameScore += 1;
+        matchedWords += 1;
+      } else if (tool.description.includes(word)) {
+        matchedWords += 1;
+      }
     }
+    if (mode === "all" ? matchedWords !== words.length : matchedWords === 0)
+      continue;
+    const exactName = words.length === 1 && tool.spellings.includes(words[0]!);
     const leadMatch =
       preferDescriptionLead &&
       nameScore === 0 &&
-      words.some((word) => tool.descriptionLead.startsWith(word))
+      words.some((word) => tool.description.startsWith(word))
         ? 1
         : 0;
-    ranked.push({ name: tool.name, matchedWords, nameScore, leadMatch });
+    ranked.push({
+      name: tool.name,
+      matchedWords,
+      nameScore,
+      exactName,
+      leadMatch,
+    });
   }
   ranked.sort(
     (left, right) =>
       right.matchedWords - left.matchedWords ||
+      Number(right.exactName) - Number(left.exactName) ||
       right.nameScore - left.nameScore ||
       right.leadMatch - left.leadMatch ||
       compareUtf16Strings(left.name, right.name),
@@ -89,45 +94,30 @@ export const suggestAdvertisedTools = (
   const trimmed = requested.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_UNKNOWN_TOOL_NAME_LENGTH)
     return [];
-  const words = [
-    ...new Set(
-      trimmed
-        .toLowerCase()
-        .split(/[\s_-]+/u)
-        .filter(Boolean),
-    ),
-  ];
+  const normalized = trimmed.toLowerCase();
+  const words = [...new Set(normalized.split(/[\s_-]+/u).filter(Boolean))];
   if (words.length === 0) return [];
 
   const seen = new Set<string>();
   const searchable: SearchableCatalogTool[] = [];
+  const exact: string[] = [];
   for (const candidate of candidates) {
     if (seen.has(candidate.name)) continue;
     seen.add(candidate.name);
-    searchable.push(
-      createSearchableCatalogTool(candidate.name, candidate.description),
+    const tool = createSearchableCatalogTool(
+      candidate.name,
+      candidate.description,
     );
+    if (tool.spellings.includes(normalized)) exact.push(tool.name);
+    searchable.push(tool);
   }
+  if (exact.length > 0) return exact.sort(compareUtf16Strings).slice(0, limit);
 
   const allMatches = rankCatalogToolMatches(searchable, words, "all", true);
   if (allMatches.length > 0) return allMatches.slice(0, limit);
   if (words.length <= 1) return [];
   return rankCatalogToolMatches(searchable, words, "any", true).slice(0, limit);
 };
-
-export const formatDisabledMcpToolMessage = (
-  requested: string,
-  catalog: AdvertisedToolCatalog,
-): string | undefined => {
-  if (catalog.unloadedTools?.has(requested) === true)
-    return formatUnloadedMcpToolMessage(requested);
-  const family = catalog.excludedFamily;
-  if (family === undefined) return undefined;
-  return `Tool ${requested} disabled. This connection excludes the ${family} family. Ask the user before changing the tool selection. Add ${family} to their existing --tool-families list, or replace the selection with npx rea-agents@latest setup --client <id> --tool-pack ${toolPackForFamily(family)}. Save needed Evidence and restart the client.`;
-};
-
-const formatUnloadedMcpToolMessage = (requested: string): string =>
-  `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with names: [${JSON.stringify(requested)}] to load it and read its input schema, then call it again.`;
 
 export const formatUnknownMcpToolMessage = (
   requested: string,

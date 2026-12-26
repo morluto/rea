@@ -14,8 +14,9 @@ const entries = await Promise.all([
   import("./cliResources.js"),
   import("./cliResultOutput.js"),
 ]);
-const { facts } = entries[0];
-process.stdout.write(JSON.stringify(facts !== undefined && entries.every((entry) => entry.facts === facts)));`;
+const { facts, entryUrl } = entries[0];
+const shared = facts !== undefined && entries.every((entry) => entry.facts === facts);
+process.stdout.write(JSON.stringify({ shared, entryUrl }));`;
 
 describe("CLI and MCP runtime bundles", () => {
   workspaceCliTest(
@@ -26,6 +27,7 @@ describe("CLI and MCP runtime bundles", () => {
       await workspace.mkdir("dist/cli");
       await workspace.mkdir("bridge");
       await workspace.mkdir("node_modules/external-probe");
+      const entryLocation = "export const entryUrl = import.meta.url;";
       const files = {
         "package.json": JSON.stringify({
           type: "module",
@@ -43,12 +45,14 @@ describe("CLI and MCP runtime bundles", () => {
         "dist/provider/probe λ.js": `
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import imported from 'external-probe';
 globalThis.effects ??= [];
 globalThis.effects.push('provider');
 export const facts = {
   url: import.meta.url,
   resource: readFileSync(new URL('../../bridge/resource.txt', import.meta.url), 'utf8'),
   external: createRequire(import.meta.url)('external-probe'),
+  imported,
   worker: import.meta.resolve('#javascript-analysis-worker')
 };`,
         "dist/lazy.js": `
@@ -58,7 +62,11 @@ export const lazyUrl = import.meta.url;`,
           'process.stdout.write("worker-entry");',
         "dist/generatedPackageMetadata.js":
           'export const generatedPackageMetadata = { version: "1.0.0" };',
-        "dist/cli.js": 'export { facts, run } from "./main.js";',
+        "dist/cli-location.js": entryLocation,
+        "dist/mcp-location.js": entryLocation,
+        "dist/cli.js": `
+export { entryUrl } from "./cli-location.js";
+export { facts, run } from "./main.js";`,
         "dist/cliBuiltinArguments.js": "export {};\n",
         "dist/cliOneShot.js": 'export { facts } from "./provider/probe λ.js";',
         "dist/cli/cliResources.js":
@@ -67,6 +75,7 @@ export const lazyUrl = import.meta.url;`,
           'export { facts } from "../provider/probe λ.js";',
         "dist/mcpDoctor.js": 'export { run } from "./main.js";',
         "dist/main.js": `
+export { entryUrl } from './mcp-location.js';
 import { facts } from './provider/probe λ.js';
 import { generatedPackageMetadata } from './generatedPackageMetadata.js';
 export { facts };
@@ -110,10 +119,15 @@ export const run = async () => {
         ["--input-type=module", "--eval", checkSharedCliState],
         { cwd: join(workspace.root, "dist/cli-runtime") },
       );
-      expect(identity).toMatchObject({ exitCode: 0, stdout: "true" });
+      expect(identity.exitCode, identity.stderr).toBe(0);
+      expect(JSON.parse(identity.stdout)).toEqual({
+        shared: true,
+        entryUrl: pathToFileURL(workspace.path("dist/cli-location.js")).href,
+      });
       expect(bundled).toMatchObject({
         resource: "bridge resource\n",
         external: "external",
+        imported: "external",
         beforeLazy: ["provider", "main"],
         afterLazy: ["provider", "main", "lazy"],
         workerOutput: "worker-entry",
@@ -129,8 +143,15 @@ export const run = async () => {
         "dist/generatedPackageMetadata.js",
         'export const generatedPackageMetadata = { version: "0.0.0" };',
       );
+      await workspace.write(
+        "node_modules/external-probe/index.cjs",
+        'module.exports = "replacement";',
+      );
       const previousRelease = await invoke("dist/main.js");
-      expect(previousRelease).toMatchObject({ version: "0.0.0" });
+      expect(previousRelease).toMatchObject({
+        version: "0.0.0",
+        imported: "replacement",
+      });
       expect(await invoke("dist/mcp/main.js")).toEqual(previousRelease);
       expect(await invoke("dist/cli-runtime/cli.js")).toEqual(previousRelease);
     },

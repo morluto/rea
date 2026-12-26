@@ -22,6 +22,12 @@ export const PE_RESOURCES_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const WINDOWS_MINIDUMP_PROVIDER = Object.freeze({
+  id: "rea-windows-minidump",
+  name: "REA Windows minidump parser",
+  version: "1",
+} as const);
+
 export const PE_CERTIFICATES_PROVIDER = Object.freeze({
   id: "rea-pe-certificates",
   name: "REA PE certificate parser",
@@ -64,6 +70,12 @@ export const DWARF_UNITS_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const DELPHI_MAP_PROVIDER = Object.freeze({
+  id: "rea-delphi-map",
+  name: "REA Delphi MAP parser",
+  version: "1",
+} as const);
+
 export const NATIVE_TOOLCHAIN_PROVIDER = Object.freeze({
   id: "rea-native-toolchain",
   name: "REA native toolchain marker search",
@@ -87,6 +99,13 @@ export const APPLE_IPS_PROVIDER = Object.freeze({
   name: "REA Apple IPS parser",
   version: "1",
 } as const);
+
+export const PROVISIONING_PROFILE_PROVIDER = Object.freeze({
+  id: "rea-provisioning-profile",
+  name: "REA Apple provisioning profile reader",
+  version: "1",
+} as const);
+
 export const KERNEL_MODULE_PROVIDER = Object.freeze({
   id: "rea-kernel-module",
   name: "REA kernel module parser",
@@ -273,8 +292,20 @@ export const FIRMWARE_VECTOR_TABLE_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const SOLIDITY_SOURCE_MAP_PROVIDER = Object.freeze({
+  id: "rea-solidity-source-map",
+  name: "REA offline Solidity source mapper",
+  version: "1",
+} as const);
+
 export const SOLIDITY_METADATA_BINDING_PROVIDER = Object.freeze({
   id: "rea-solidity-metadata",
   name: "REA offline Solidity metadata verifier",
+  version: "1",
+} as const);
+
+export const SOLIDITY_ABI_PAYLOAD_PROVIDER = Object.freeze({
+  id: "rea-solidity-abi-payload",
+  name: "REA offline Solidity ABI payload decoder",
   version: "1",
 } as const);

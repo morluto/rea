@@ -46,6 +46,24 @@ const clip = (all: number, ...actions: number[]) => [
 const handler = clip(3, ...record(3, [7, 0]));
 const movie = (bytes: number[]) => swfMovie([swfTag(26, Buffer.from(bytes))]);
 
+it.each([
+  { code: 26, minimum: 3, bytes: Buffer.of(2, 9, 0, 23, 0) },
+  { code: 70, minimum: 8, bytes: Buffer.of(2, 0, 9, 0, 23, 0) },
+  { code: 94, minimum: 19, bytes: Buffer.of(2, 0, 9, 0, 23, 0) },
+])(
+  "checks the version of placement tag $code without clip actions at SWF $minimum",
+  ({ code, minimum, bytes }) => {
+    const data = swfMovie([swfTag(code, bytes)]);
+    data[3] = minimum - 1;
+    expect(decode(data)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+    data[3] = minimum;
+    expect(decode(data)).toMatchObject({ ok: true });
+  },
+);
+
 it.each(["FWS", "CWS"])(
   "extracts separate load and key handlers from a sprite placement in %s",
   (signature) => {
@@ -247,6 +265,32 @@ it("leaves placements without the clip-actions flag alone", () => {
   expect(decode(movie([2, 4, 0, 23, 0]))).toMatchObject({
     ok: true,
     value: { scripts: [] },
+  });
+});
+
+it("reads a final handler when its SWF 6 terminator is only the lower zero half", () => {
+  const data = movie([
+    ...placement,
+    ...clip(3, ...record(3, [7, 0])).slice(0, -2),
+  ]);
+  data[3] = 15;
+  expect(decode(data)).toMatchObject({
+    ok: true,
+    value: {
+      scripts: [
+        {
+          metadata: {
+            clip: {
+              depth: 4,
+              character_id: 23,
+              event_flags: 3,
+              events: ["load", "enterFrame"],
+            },
+            reconstruction: { source: "stop();" },
+          },
+        },
+      ],
+    },
   });
 });
 

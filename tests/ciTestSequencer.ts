@@ -2,17 +2,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { BaseSequencer, type TestSpecification } from "vitest/node";
-import { z } from "zod";
-
-const reportSchema = z.object({
-  version: z.literal(1),
-  success: z.literal(true),
-  files: z.array(z.unknown()),
-});
-const fileSchema = z.object({
-  name: z.string(),
-  durationMs: z.number().finite().positive(),
-});
+import { isRecord } from "../src/kernel/isRecord.js";
 
 function testPath(root: string, name: string): string {
   const posixRoot = sep === "/" && root.startsWith("/");
@@ -44,14 +34,26 @@ export function parseTestDurations(
     if (error instanceof SyntaxError) return undefined;
     throw error;
   }
-  const report = reportSchema.safeParse(value);
-  if (!report.success) return undefined;
+  if (
+    !isRecord(value) ||
+    value.version !== 1 ||
+    value.success !== true ||
+    !Array.isArray(value.files)
+  )
+    return undefined;
 
   const durations = new Map<string, number>();
-  for (const value of report.data.files) {
-    const result = fileSchema.safeParse(value);
-    if (!result.success) continue;
-    const { name, durationMs } = result.data;
+  const files: readonly unknown[] = value.files;
+  for (const file of files) {
+    if (!isRecord(file)) continue;
+    const { name, durationMs } = file;
+    if (
+      typeof name !== "string" ||
+      typeof durationMs !== "number" ||
+      !Number.isFinite(durationMs) ||
+      durationMs <= 0
+    )
+      continue;
     const path = testPath(root, name);
     if (
       path === "" ||
@@ -79,6 +81,11 @@ export async function readTestDurations(
 }
 
 function medianDuration(values: number[]): number {
+  if (values.length === 3) {
+    const lower = Math.min(values[0]!, values[1]!);
+    const upper = Math.max(values[0]!, values[1]!);
+    return Math.max(lower, Math.min(upper, values[2]!));
+  }
   values.sort((left, right) => left - right);
   const lower = values[Math.floor((values.length - 1) / 2)]!;
   return lower + (values[Math.floor(values.length / 2)]! - lower) / 2;
@@ -93,19 +100,21 @@ export async function readTestHistory(
       readTestDurations(join(directory, slot, "test-results.json"), root),
     ),
   );
+  const available = reports.filter((report) => report !== undefined);
+  if (available.length < 2) return available[0];
+
   const samples = new Map<string, number[]>();
-  for (const report of reports) {
-    if (!report) continue;
+  for (const report of available) {
     for (const [path, duration] of report) {
       const values = samples.get(path);
       if (values) values.push(duration);
       else samples.set(path, [duration]);
     }
   }
-  if (!samples.size) return undefined;
-  return new Map(
-    Array.from(samples, ([path, values]) => [path, medianDuration(values)]),
-  );
+  const durations = new Map<string, number>();
+  for (const [path, values] of samples)
+    durations.set(path, medianDuration(values));
+  return durations;
 }
 
 type TimedItem<T> = {

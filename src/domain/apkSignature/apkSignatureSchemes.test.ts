@@ -215,6 +215,24 @@ it("distinguishes an extra framed signer from an incomplete frame at capacity", 
       failure: { limit: { name: "signers", maximum: MAX_SIGNERS } },
     },
   });
+  expect(
+    decodeSigners(Uint8Array.from(lp([...prefix, ...signer])), "v2", {
+      maxSigners: MAX_SIGNERS + 1,
+    }).ok,
+  ).toBe(true);
+  const manyDigests = schemeValue([
+    ...seq(Array.from({ length: 2 }, () => digestElement)),
+    ...seq([CERT_DER]),
+    ...seq([]),
+  ]);
+  expect(decodeSigners(manyDigests, "v2", { maxElements: 1 })).toMatchObject({
+    ok: false,
+    error: {
+      kind: "limit",
+      failure: { limit: { name: "digests", maximum: 1 } },
+    },
+  });
+  expect(decodeSigners(manyDigests, "v2", { maxElements: 2 }).ok).toBe(true);
   for (const incomplete of [[1], [...u32(3), 1]]) {
     expect(
       decodeSigners(Uint8Array.from(lp([...prefix, ...incomplete])), "v2"),
@@ -275,6 +293,13 @@ describe("APK proof-of-rotation lineage", () => {
           limit: { name: "lineage-nodes", maximum: MAX_LINEAGE_NODES },
         },
       });
+    expect(
+      decodeRotationLineage(
+        Uint8Array.from([...prefix, ...node]),
+        "v3.1",
+        MAX_LINEAGE_NODES + 1,
+      ).ok,
+    ).toBe(true);
     for (const incomplete of [[1], [...u32(3), 1]]) {
       expect(
         decodeRotationLineage(

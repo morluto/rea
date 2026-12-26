@@ -228,6 +228,7 @@ export interface ArtifactReader {
     | "game-boy-rom"
     | "gba-rom"
     | "nds"
+    | "anvil-region"
     | "lua-bytecode"
     | "mega-drive-rom"
     | "n64-rom"
@@ -235,12 +236,15 @@ export interface ArtifactReader {
     | "godot-pck"
     | "unityfs"
     | "wxapkg"
+    | "jimage"
     | "tar"
     | "ar"
     | "dotnet-resources"
     | "baml"
     | "labview-rsrc"
     | "evtx"
+    | "nettrace"
+    | "windows-minidump"
     | "sqlite"
     | "hermes-bytecode"
     | "windows-shortcut"
@@ -264,6 +268,8 @@ export interface ArtifactReader {
     | "android-super-image"
     | "ubi-image"
     | "romfs"
+    | "ext4"
+    | "erofs"
     | "iso9660"
     | "uefi"
     | "pyinstaller"
@@ -593,6 +599,20 @@ export const malformedArtifactFor =
   (format: string, label: string) =>
   (detail: string, site?: ArtifactFormatSite): ArtifactReaderFailure =>
     malformedArtifact(format, `${label} is malformed: ${detail}`, site);
+
+export const assertArtifactReadLength = (
+  source: string,
+  offset: number,
+  expected: number,
+  received: number,
+): void => {
+  if (received !== expected)
+    throw new ArtifactReaderFailure(
+      "integrity",
+      `${source} read at byte offset ${String(offset)} returned ${String(received)} ${received === 1 ? "byte" : "bytes"} instead of ${String(expected)}.`,
+      { integrityCheck: "read-coverage" },
+    );
+};
 
 export const readFailureError = (
   failure: FormatTargetFailure | TargetFailureOf<"changed">,

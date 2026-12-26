@@ -15,9 +15,10 @@ const uint = z.number().int().min(0).max(0xffffffff);
 const range = z.strictObject({ offset: uint, bytes: uint });
 
 export const MAX_INSPECT_ELF_DEPENDENCY_FILE_BYTES = 536870912;
-export const MAX_INSPECT_ELF_DEPENDENCY_NEEDED = 65536;
-export const MAX_INSPECT_ELF_DEPENDENCY_VERSIONS = 65536;
-export const MAX_INSPECT_ELF_DEPENDENCY_IMPORTS = 262144;
+export const MAX_INSPECT_ELF_DEPENDENCY_NEEDED = 1048576;
+export const MAX_INSPECT_ELF_DEPENDENCY_VERSIONS = 1048576;
+export const MAX_INSPECT_ELF_DEPENDENCY_IMPORTS = 4194304;
+export const MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS = 4194304;
 
 export const DF_FLAG_BITS = [
   [0x00000001, "ORIGIN"],
@@ -199,17 +200,25 @@ export const ELF_DEPENDENCY_BUDGETS = {
     default_value: 65536,
     unit: "count",
   },
+  max_dynamic_symbols: {
+    minimum: 1,
+    maximum: MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS,
+    default_value: 262144,
+    unit: "count",
+  },
 } as const satisfies Record<string, ParameterBudget>;
 export type ElfDependencyBudget = keyof typeof ELF_DEPENDENCY_BUDGETS;
 
 export const elfDependencyBudgetLimit = (
   parameter: ElfDependencyBudget,
   effectiveValue: number,
+  requiredValue?: number | bigint,
 ): AnalysisParameterLimit =>
   parameterBudgetLimit(
     parameter,
     ELF_DEPENDENCY_BUDGETS[parameter],
     effectiveValue,
+    requiredValue,
   );
 
 export const inspectElfDependenciesInputSchema = z.strictObject({
@@ -231,6 +240,11 @@ export const inspectElfDependenciesInputSchema = z.strictObject({
     ELF_DEPENDENCY_BUDGETS.max_imports,
   ).describe(
     "Maximum undefined dynamic symbols to examine as imports; exceeding the budget fails without partial success",
+  ),
+  max_dynamic_symbols: parameterBudgetSchema(
+    ELF_DEPENDENCY_BUDGETS.max_dynamic_symbols,
+  ).describe(
+    "Maximum dynamic symbol-table and DT_GNU_HASH entries examined across defined and undefined symbols (default 262144)",
   ),
 });
 export type InspectElfDependenciesInput = z.infer<

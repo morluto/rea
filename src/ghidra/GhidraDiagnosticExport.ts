@@ -1,10 +1,12 @@
-import { mkdtempSync, renameSync, writeFileSync, writeSync } from "node:fs";
-import { open, rm } from "node:fs/promises";
+import { writeSync } from "node:fs";
+import { mkdtemp, open, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import {
   AnalysisCleanupLease,
   ArtifactResourceScope,
+  writeTextFile,
 } from "../resources/index.js";
 
 class RedactedFile {
@@ -115,42 +117,42 @@ class RedactedFile {
   }
 }
 
-type FileStatus = {
-  status: "complete" | "incomplete" | "captured" | "unavailable" | "error";
-  reason?: string;
+type FileStatus =
+  | { readonly status: "complete" | "incomplete" | "captured" | "unavailable" }
+  | { readonly status: "error"; readonly reason: string };
+
+type ExportIdentity = {
+  readonly run_id: string;
+  readonly target_sha256: string;
+  readonly profile_digest: string;
 };
 
+type LaunchStream = "stdout" | "stderr";
+type LogName = "ghidra" | "script";
+
 export class GhidraDiagnosticExport {
-  readonly path: string;
   readonly #token: string;
-  readonly #identity: {
-    run_id: string;
-    target_sha256: string;
-    profile_digest: string;
-  };
-  readonly #streams: Record<"stdout" | "stderr", RedactedFile>;
-  readonly #errors: Partial<Record<"stdout" | "stderr", string>> = {};
+  readonly #streams: Record<LaunchStream, RedactedFile>;
+  readonly #errors: Partial<Record<LaunchStream, string>> = {};
   #finalizing = false;
+
   private constructor(
-    path: string,
-    token: string,
-    identity: { run_id: string; target_sha256: string; profile_digest: string },
+    readonly path: string,
+    private readonly identity: ExportIdentity,
     private readonly resources: ArtifactResourceScope,
-    streams: Record<"stdout" | "stderr", RedactedFile>,
+    output: { token: string; streams: Record<LaunchStream, RedactedFile> },
   ) {
-    this.path = path;
-    this.#token = token;
-    this.#identity = identity;
-    this.#streams = streams;
+    this.#token = output.token;
+    this.#streams = output.streams;
   }
 
   static async create(
     root: string,
     token: string,
-    identity: { run_id: string; target_sha256: string; profile_digest: string },
+    identity: ExportIdentity,
     resources: ArtifactResourceScope,
   ): Promise<GhidraDiagnosticExport> {
-    const path = mkdtempSync(join(root, "rea-ghidra-"));
+    const path = await mkdtemp(join(root, "rea-ghidra-"));
     let stdout: RedactedFile | undefined;
     try {
       stdout = await RedactedFile.create(
@@ -163,9 +165,9 @@ export class GhidraDiagnosticExport {
         token,
         resources,
       );
-      return new GhidraDiagnosticExport(path, token, identity, resources, {
-        stdout,
-        stderr,
+      return new GhidraDiagnosticExport(path, identity, resources, {
+        token,
+        streams: { stdout, stderr },
       });
     } catch (cause) {
       try {
@@ -182,7 +184,7 @@ export class GhidraDiagnosticExport {
       throw cause;
     }
   }
-  write(stream: "stdout" | "stderr", chunk: Buffer): void {
+  write(stream: LaunchStream, chunk: Buffer): void {
     if (this.#finalizing || this.#errors[stream] !== undefined) return;
     try {
       this.#streams[stream].write(chunk);
@@ -195,95 +197,112 @@ export class GhidraDiagnosticExport {
     complete: boolean,
   ): Promise<void> {
     this.#finalizing = true;
-    const files: Record<string, FileStatus> = {};
-    for (const stream of ["stdout", "stderr"] as const) {
-      try {
-        await this.#streams[stream].close(
-          complete && this.#errors[stream] === undefined,
-        );
-      } catch (cause) {
-        this.#errors[stream] ??= String(cause);
-      }
-      const reason = this.#errors[stream];
-      files[stream] =
-        reason === undefined
-          ? { status: complete ? "complete" : "incomplete" }
-          : { status: "error", reason };
-    }
-    for (const [name, source] of [
-      ["ghidra", paths?.ghidraLogPath],
-      ["script", paths?.scriptLogPath],
-    ] as const) {
-      if (source === undefined) {
-        files[name] = { status: "unavailable" };
-        continue;
-      }
-      let input: Awaited<ReturnType<typeof open>> | undefined;
-      let output: RedactedFile | undefined;
-      try {
-        input = await open(source, "r");
-        output = await RedactedFile.create(
-          join(this.path, `${name}.log`),
-          this.#token,
-          this.resources,
-        );
-        const chunk = Buffer.allocUnsafe(64 * 1024);
-        let count: number;
-        while (
-          (count = (await input.read(chunk, 0, chunk.length, null)).bytesRead) >
-          0
-        )
-          output.write(chunk.subarray(0, count));
-        const finished = output;
-        output = undefined;
-        await finished.close(true);
-        files[name] = { status: "captured" };
-      } catch (cause) {
-        try {
-          await output?.close(false);
-        } catch {}
-        const missing =
-          (cause as NodeJS.ErrnoException).code === "ENOENT" &&
-          input === undefined;
-        files[name] = missing
-          ? { status: "unavailable" }
-          : { status: "error", reason: String(cause) };
-      } finally {
-        if (input !== undefined) {
-          const handle = input;
-          const cleanup = await this.resources.release({
-            kind: "lease",
-            resource: `Ghidra diagnostic source log ${source}`,
-            lease: { release: () => handle.close() },
-          });
-          if (cleanup.kind === "failed") {
-            const prior = files[name];
-            files[name] = {
-              status: "error",
-              reason:
-                prior?.status === "error"
-                  ? `${prior.reason}; source close: ${String(cleanup.cause)}`
-                  : String(cleanup.cause),
-            };
-          }
-        }
-      }
-    }
+    const files = {
+      stdout: await this.#closeStream("stdout", complete),
+      stderr: await this.#closeStream("stderr", complete),
+      ghidra: await this.#copyLog("ghidra", paths?.ghidraLogPath),
+      script: await this.#copyLog("script", paths?.scriptLogPath),
+    };
     const manifest = {
-      ...this.#identity,
+      ...this.identity,
       files,
       log_source_completeness: "unknown",
     };
-    writeFileSync(
-      join(this.path, "manifest.json.tmp"),
+    const path = join(this.path, "manifest.json");
+    const publication = new ArtifactResourceScope();
+    const written = await writeTextFile(
       JSON.stringify(manifest, null, 2),
-      { flag: "wx", mode: 0o600 },
+      path,
+      false,
+      publication,
     );
-    renameSync(
-      join(this.path, "manifest.json.tmp"),
-      join(this.path, "manifest.json"),
-    );
+    if (publication.hasPending)
+      this.resources.forCloseOwners().retain(publication, path);
+    if (!written.ok)
+      throw new Error(
+        written.error.published === undefined
+          ? `Could not save Ghidra diagnostic manifest: ${written.error.reason}`
+          : "Ghidra diagnostic manifest was saved but staging cleanup failed",
+        { cause: written.error },
+      );
     if (Object.values(files).some((file) => file.status === "error"))
       throw new Error("Ghidra diagnostic export failed; see manifest.json");
+  }
+
+  async #closeStream(
+    stream: LaunchStream,
+    complete: boolean,
+  ): Promise<FileStatus> {
+    let reason = this.#errors[stream];
+    try {
+      await this.#streams[stream].close(complete && reason === undefined);
+    } catch (cause) {
+      reason =
+        reason === undefined
+          ? String(cause)
+          : `${reason}; close: ${String(cause)}`;
+    }
+    return reason === undefined
+      ? { status: complete ? "complete" : "incomplete" }
+      : { status: "error", reason };
+  }
+
+  async #copyLog(
+    name: LogName,
+    source: string | undefined,
+  ): Promise<FileStatus> {
+    if (source === undefined) return { status: "unavailable" };
+    let input: OwnedFileHandle;
+    try {
+      input = new OwnedFileHandle(await open(source, "r"));
+    } catch (cause) {
+      return reportedSystemCode(cause) === "ENOENT"
+        ? { status: "unavailable" }
+        : { status: "error", reason: String(cause) };
+    }
+    let output: RedactedFile | undefined;
+    let failure: string | undefined;
+    try {
+      output = await RedactedFile.create(
+        join(this.path, `${name}.log`),
+        this.#token,
+        this.resources,
+      );
+      const chunk = Buffer.allocUnsafe(64 * 1024);
+      for (;;) {
+        const { bytesRead } = await input.handle.read(
+          chunk,
+          0,
+          chunk.length,
+          null,
+        );
+        if (bytesRead === 0) break;
+        output.write(chunk.subarray(0, bytesRead));
+      }
+    } catch (cause) {
+      failure = String(cause);
+    }
+    try {
+      await output?.close(failure === undefined);
+    } catch (cause) {
+      failure =
+        failure === undefined
+          ? String(cause)
+          : `${failure}; output close: ${String(cause)}`;
+    }
+    const cleanup = await this.resources.release({
+      kind: "lease",
+      resource: `Ghidra diagnostic source log ${source}`,
+      lease: { release: () => input.close() },
+    });
+    if (cleanup.kind === "failed") {
+      failure =
+        failure === undefined
+          ? String(cleanup.cause)
+          : `${failure}; source close: ${String(cleanup.cause)}`;
+    }
+    return failure === undefined
+      ? { status: "captured" }
+      : { status: "error", reason: failure };
   }
 }

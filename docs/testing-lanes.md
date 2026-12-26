@@ -90,6 +90,7 @@ user's Ghidra settings unchanged.
 | `npm run verify:ghidra:aarch64-jump-table` | Any supported Ghidra host; AArch64 ELF; signed/unsigned byte/halfword tables; `and #0xff` byte-offset table expected unrecovered on 12.2; host ARM64 Mach-O | Clang with AArch64 target support, supported Ghidra and JDK           |
 | `npm run verify:ghidra:cross-format`       | Any supported Ghidra host; also analyzes AArch64 ELF, x86-64 PE, and x86-64 Mach-O                                                                          | `clang`, LLD, and `lld-link` in addition to host-lane prerequisites   |
 | `npm run verify:ghidra:windows`            | Controlled Windows x64 with native x86-64 PE; `-- --x86` selects native x86 PE                                                                              | supported Ghidra and JDK, and the matching native artifact            |
+| `npm run verify:ghidra:delphi-strings`     | Any supported Ghidra host; source-owned synthetic Delphi PE (never executed); short, code page, UTF-16 and pointer-table literals through MCP               | supported Ghidra and JDK                                              |
 | `npm run verify:ghidra:dol`                | Any supported Ghidra host; source-owned PowerPC GameCube DOL fixture built from a linker script (never executed)                                            | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 | `npm run verify:ghidra:ppc64`              | Linux/macOS Ghidra host; source-owned ELFv2 PPC64 executables in both byte orders through CLI and MCP (never executed)                                      | Clang with PowerPC target, LLD, GNU readelf, supported Ghidra and JDK |
 
@@ -995,14 +996,21 @@ unknown tiers and requires every canonical scope to be explicitly `true` or
 The aggregate remains cancellable so superseded runs release their slots.
 After successful classification, `Portable tests` starts a runner only when
 the code scope is selected. Every code tier requires its merged report to pass.
-Branch protection
-should require this aggregate, `Static checks`, `Portable tests`, and
-`Conventional PR title`. Title validation runs separately on PR opening,
-reopening, commits, and edits; correcting a title refreshes only this lightweight
-check. It reads title text through an environment variable, executes no PR code,
-and has no token permissions. Its separate concurrency group cannot cancel
-test runs. Fast PR runs cancel superseded feedback for the same PR. Main push
-runs keep one active run and the latest pending run for that branch.
+Branch protection should require this aggregate, `Static checks`,
+`Portable tests`, and `Conventional PR title`.
+
+The title check runs when a PR opens, reopens, receives commits or is edited,
+and when someone submits or dismisses a review. Each event starts an independent
+run. A review event cannot cancel a pending title check or a test run. Editing
+the title alone does not restart the test suite.
+
+The workflow reads the title through an environment variable and runs no code
+from the PR. It has read-only pull request access. Fork PRs need approval of the
+current head commit from someone with write access or higher. The author’s
+own approval does not count. Pushing a new commit requires fresh approval.
+
+Fast PR runs cancel superseded feedback for the same PR. Main push runs keep
+one active run and the latest pending run for that branch.
 Scheduled/manual qualification has a separate concurrency group: active work
 finishes and only the latest pending run is retained. Release qualification uses
 its exact source SHA and cannot be cancelled by newer main pushes. Provider and

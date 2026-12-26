@@ -1,5 +1,5 @@
 import { access, readFile, readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -9,6 +9,7 @@ import { GhidraDiagnosticExport } from "./GhidraDiagnosticExport.js";
 let failClose = false;
 let failStderrOpen = false;
 let failRemoval = false;
+let failManifestCleanup = false;
 let allocationCloses = 0;
 let pauseStdoutClose: (() => Promise<void>) | undefined;
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -24,6 +25,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         : undefined;
       const allocation =
         failStderrOpen && String(args[0]).endsWith("stdout.log");
+      if (failClose && !String(args[0]).endsWith(".log")) return handle;
       if (!failClose && !paused && !allocation) return handle;
       const close = handle.close.bind(handle);
       handle.close = async () => {
@@ -33,6 +35,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         if (allocation) allocationCloses += 1;
       };
       return handle;
+    },
+    unlink: async (...args: Parameters<typeof actual.unlink>) => {
+      if (failManifestCleanup && basename(String(args[0])) === "content")
+        throw new Error("manifest cleanup failed");
+      return actual.unlink(...args);
     },
     rm: async (...args: Parameters<typeof actual.rm>) => {
       if (failRemoval && String(args[0]).includes("rea-ghidra-"))
@@ -290,4 +297,50 @@ it("retries directory removal without reclosing an already released output", asy
   }
   expect(allocationCloses).toBe(1);
   expect(await readdir(root)).toEqual([]);
+});
+
+it("retains failed manifest cleanup until the staged file can be removed", async () => {
+  const root = await createTestTempDirectory("ghidra-export-stage-");
+  const resources = new ArtifactResourceScope();
+  const capture = await GhidraDiagnosticExport.create(
+    root,
+    "fixture",
+    { run_id: "run", target_sha256: "sha", profile_digest: "profile" },
+    resources,
+  );
+  const manifest = join(capture.path, "manifest.json");
+  const previous = join(capture.path, "manifest.json.tmp");
+  await writeFile(previous, "unrelated");
+  failManifestCleanup = true;
+  try {
+    await expect(capture.finish(undefined, true)).rejects.toMatchObject({
+      cause: {
+        operation: "write",
+        published: { path: manifest },
+        cleanup: { reason: "manifest cleanup failed" },
+      },
+    });
+    expect(resources.hasPending).toBe(true);
+    const published = JSON.parse(await readFile(manifest, "utf8"));
+    expect(published).toMatchObject({
+      run_id: "run",
+      files: { stdout: { status: "complete" } },
+    });
+    await expect(resources.retryCleanup()).rejects.toThrow(
+      "Artifact cleanup remains incomplete",
+    );
+    expect(resources.hasPending).toBe(true);
+  } finally {
+    failManifestCleanup = false;
+    await resources.retryCleanup();
+  }
+  expect(resources.hasPending).toBe(false);
+  expect(await readFile(previous, "utf8")).toBe("unrelated");
+  expect((await readdir(capture.path)).sort()).toEqual([
+    "manifest.json",
+    "manifest.json.tmp",
+    "stderr.log",
+    "stdout.log",
+  ]);
+  expect(JSON.parse(await readFile(manifest, "utf8")).run_id).toBe("run");
 });

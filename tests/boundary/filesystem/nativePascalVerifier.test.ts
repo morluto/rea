@@ -161,7 +161,6 @@ it.skipIf(process.platform !== "darwin")(
       } catch (cause: unknown) {
         if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
       }
-      await rm(root, { recursive: true, force: true });
     }
   },
 );

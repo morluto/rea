@@ -6,6 +6,7 @@ import {
   ZIP64_END,
   ZIP64_LOCATOR,
   ZIP_EOCD_BYTES,
+  ZIP_DIRECTORY_SIGNATURE,
   readZip64DirectoryRecord,
   readZip64Locator,
   zip64EndRecordOffsets,
@@ -13,6 +14,7 @@ import {
   zip64LocatorUsesSingleVolume,
   zipEndOfCentralDirectoryCandidates,
   zipEndUsesSingleVolume,
+  type ZipEndOfCentralDirectory,
 } from "../zipEndOfCentralDirectory.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import {
@@ -38,10 +40,10 @@ export interface ZipDirectory {
   };
 }
 
-const directoryEnd = (reader: BinaryReader) => {
-  const found = zipEndOfCentralDirectoryCandidates(reader.bytes).next();
-  if (found.done === true) return undefined;
-  const eocd = found.value;
+const directoryCandidate = (
+  reader: BinaryReader,
+  eocd: ZipEndOfCentralDirectory,
+) => {
   const end = eocd.offset;
   const { totalEntries, directorySize, directoryOffset } = eocd;
   const classic =
@@ -79,6 +81,40 @@ const directoryEnd = (reader: BinaryReader) => {
     directorySize === limits.size ||
     directoryOffset === limits.offset;
   return deferred ? undefined : classic;
+};
+
+const validDirectorySuffix = (
+  reader: BinaryReader,
+  at: number,
+  end: number,
+): boolean => {
+  const layout = ZIP_DIRECTORY_SIGNATURE;
+  return (
+    at === end ||
+    (end - at >= layout.bytes &&
+      reader.u32(at) === layout.signature &&
+      at + layout.bytes + reader.u16(at + layout.sizeOffset) === end)
+  );
+};
+
+const directoryEnd = (reader: BinaryReader) => {
+  let empty: ReturnType<typeof directoryCandidate>;
+  for (const eocd of zipEndOfCentralDirectoryCandidates(reader.bytes)) {
+    const candidate = directoryCandidate(reader, eocd);
+    if (candidate === undefined) continue;
+    const { end, size, entries } = candidate;
+    const start = end - size;
+    if (start < 0 || entries * BigInt(ZIP_CENTRAL_HEADER.bytes) > BigInt(size))
+      continue;
+    if (entries === 0n) {
+      if (empty === undefined && validDirectorySuffix(reader, start, end))
+        empty = candidate;
+      continue;
+    }
+    const first = readZipCentralExtent(reader, start, end);
+    if (first.ok) return { ...candidate, first };
+  }
+  return empty === undefined ? undefined : { ...empty, first: undefined };
 };
 
 interface RecordName {
@@ -128,6 +164,29 @@ const endsInSlash = (
   return decodeUtf8PreservingBomOrNull(utf8)?.endsWith("/");
 };
 
+const isDirectory = (
+  reader: BinaryReader,
+  at: number,
+  record: RecordName,
+): boolean | undefined => {
+  const slash = endsInSlash(reader, record);
+  if (slash !== false) return slash;
+  const external = reader.u32(at + 38);
+  return (
+    ((external >>> 16) & UNIX_TYPE) === UNIX_DIRECTORY ||
+    (reader.u16(at + 4) >> 8 === 0 && (external & MSDOS_DIRECTORY) !== 0)
+  );
+};
+
+const needsZip64Fields = (
+  compressedSize: number,
+  uncompressedSize: number,
+  localOffset: number,
+) =>
+  compressedSize === ZIP_CLASSIC_DIRECTORY_LIMITS.size ||
+  uncompressedSize === ZIP_CLASSIC_DIRECTORY_LIMITS.size ||
+  localOffset === ZIP_CLASSIC_DIRECTORY_LIMITS.offset;
+
 export const scanZipDirectory = (
   bytes: Uint8Array,
   keep: number,
@@ -138,31 +197,24 @@ export const scanZipDirectory = (
   const located = directoryEnd(reader);
   if (located === undefined) return undefined;
   const start = located.end - located.size;
-  if (start < 0) return undefined;
   const records: Uint8Array[] = [];
   const locals: ZipLocalRecord[] | undefined = payloadDirectories
     ? []
     : undefined;
   let zip64 = false;
   let count = 0;
-  let seen = 0;
-  const zip64Sentinel = 0xffffffff;
-  for (let at = start; at < located.end;) {
-    const extent = readZipCentralExtent(reader, at, located.end);
-    if (!extent.ok) return undefined;
+  const total = Number(located.entries);
+  let at = start;
+  for (let seen = 0; seen < total; seen += 1) {
+    const extent =
+      seen === 0
+        ? located.first
+        : readZipCentralExtent(reader, at, located.end);
+    if (!extent?.ok) return undefined;
     const { name, extra, comment, next } = extent.value;
-    const slash = endsInSlash(reader, {
-      name,
-      extra,
-      comment,
-      flags: reader.u16(at + 8),
-    });
-    if (slash === undefined) return undefined;
-    const external = reader.u32(at + 38);
-    const directory =
-      slash ||
-      ((external >>> 16) & UNIX_TYPE) === UNIX_DIRECTORY ||
-      (reader.u16(at + 4) >> 8 === 0 && (external & MSDOS_DIRECTORY) !== 0);
+    const flags = reader.u16(at + 8);
+    const directory = isDirectory(reader, at, { name, extra, comment, flags });
+    if (directory === undefined) return undefined;
     const compressedSize = reader.u32(
       at + ZIP_CENTRAL_HEADER.compressedSizeOffset,
     );
@@ -171,19 +223,14 @@ export const scanZipDirectory = (
     );
     if (locals !== undefined && locals.length < keep) {
       const localOffset = reader.u32(at + ZIP_CENTRAL_HEADER.localHeaderOffset);
-      if (
-        compressedSize === zip64Sentinel ||
-        uncompressedSize === zip64Sentinel ||
-        localOffset === zip64Sentinel
-      )
-        zip64 = true;
+      zip64 ||= needsZip64Fields(compressedSize, uncompressedSize, localOffset);
       locals.push({
         offset: localOffset,
         compressedSize,
         uncompressedSize,
         crc32: reader.u32(at + 16),
         zip64: false,
-        dataDescriptor: (reader.u16(at + 8) & 0x8) !== 0,
+        dataDescriptor: (flags & 0x8) !== 0,
       });
     }
     const carriesBytes = compressedSize !== 0 || uncompressedSize !== 0;
@@ -191,17 +238,17 @@ export const scanZipDirectory = (
       count += 1;
       if (records.length < keep) records.push(bytes.subarray(at, next));
     }
-    seen += 1;
     at = next;
   }
-  if (BigInt(seen) !== located.entries) return undefined;
+  if (total > 0 && !validDirectorySuffix(reader, at, located.end))
+    return undefined;
   return {
     start,
     declaredOffset: located.declaredOffset,
     records,
     count,
-    centralRecordCount: seen,
-    ...(locals?.length === seen ? { memberCoverage: { locals, zip64 } } : {}),
+    centralRecordCount: total,
+    ...(locals?.length === total ? { memberCoverage: { locals, zip64 } } : {}),
   };
 };
 

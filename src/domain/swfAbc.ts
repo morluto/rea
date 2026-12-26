@@ -29,6 +29,11 @@ const readPool = <T>(
   return rows;
 };
 
+export type LookupKey =
+  | string
+  | { namespace: string; name: string }
+  | { privateIndex: number; name: string };
+
 const readPools = (
   input: AbcCursor,
   budget: Budget,
@@ -48,15 +53,20 @@ const readPools = (
   });
   const namespaces = readPool(
     input,
-    null as { kind: number; name: string; builtin: boolean } | null,
-    () => {
+    null as {
+      kind: number;
+      name: string;
+      builtin: boolean;
+      index: number;
+    } | null,
+    (index) => {
       const kind = input.byte();
       if (![5, 8, 22, 23, 24, 25, 26].includes(kind))
         throw new ScriptStop("malformed", input.offset - 1);
       const name = input.index(strings);
       const builtin =
         kind === 8 && name === "http://adobe.com/AS3/2006/builtin";
-      return { kind, name, builtin };
+      return { kind, name, builtin, index };
     },
   );
   const namespaceSets = readPool(
@@ -75,9 +85,11 @@ const readPools = (
       return valid ? "multiple" : null;
     },
   );
-  const multinameKeys = new Map<number, string>();
+  const lookupKeys = new Map<number, LookupKey>();
   const internalNames = new Map<number, string>();
   const indexedNames = new Set<number>();
+  const attributeNames = new Map<number, string>();
+  const lateMultinames = new Set<number>();
   const qualifiedNames = new Set<number>();
   const builtinNames = new Map<number, string>();
   const publicKeywords = new Map<number, string>();
@@ -95,18 +107,36 @@ const readPools = (
         const single = set ? null : input.index(namespaces);
         const name = input.index(strings);
         const ns = set ? input.index(namespaceSets) : single;
-        if (ns === null || !name || kind === 13 || kind === 14) return null;
+        if (ns === null || !name) return null;
+        if (kind === 13 || kind === 14) {
+          budget.charge(16, () => new ScriptStop("limited", input.offset));
+          attributeNames.set(id, name);
+          return null;
+        }
         if (ns === "multiple" || ns.kind === 23) {
           if (!budget.tryCharge(16))
             throw new ScriptStop("limited", input.offset);
-          const keys = ns === "multiple" ? multinameKeys : internalNames;
+          const keys = ns === "multiple" ? lookupKeys : internalNames;
           keys.set(id, name);
           return null;
         }
+        if (ns.kind === 5) {
+          budget.charge(24, () => new ScriptStop("limited", input.offset));
+          lookupKeys.set(id, { privateIndex: ns.index, name });
+          return null;
+        }
         if (ns.kind !== 22 && ns.kind !== 8) return null;
-        if (!budget.tryCharge(ns.name.length + name.length + 1))
+        if (
+          !budget.tryCharge(
+            Buffer.byteLength(ns.name) + Buffer.byteLength(name) + 1,
+          )
+        )
           throw new ScriptStop("limited", input.offset);
         if (ns.builtin) builtinNames.set(id, name);
+        else if (ns.kind === 8 && ns.name) {
+          budget.charge(16, () => new ScriptStop("limited", input.offset));
+          lookupKeys.set(id, { namespace: ns.name, name });
+        }
         if (ns.kind === 22 && !ns.name && isScriptKeyword(name))
           publicKeywords.set(id, name);
         if (ns.kind !== 22 || name.includes(".")) nonPackageNames.add(id);
@@ -137,6 +167,10 @@ const readPools = (
       case 27:
       case 28: {
         const ns = input.index(namespaceSets);
+        if (kind === 27 && ns === "multiple") {
+          budget.charge(16, () => new ScriptStop("limited", input.offset));
+          lateMultinames.add(id);
+        }
         if (kind === 27 && ns !== "multiple" && ns?.name === "")
           indexedNames.add(id);
         break;
@@ -170,9 +204,11 @@ const readPools = (
     qualifiedNames,
     ...(builtinNames.size ? { builtinNames } : {}),
     ...(publicKeywords.size ? { publicKeywords } : {}),
-    ...(multinameKeys.size ? { multinameKeys } : {}),
+    ...(lookupKeys.size ? { lookupKeys } : {}),
     ...(runtimeNames.size ? { runtimeNames } : {}),
     ...(indexedNames.size ? { indexedNames } : {}),
+    ...(attributeNames.size ? { attributeNames } : {}),
+    ...(lateMultinames.size ? { lateMultinames } : {}),
   };
 };
 
