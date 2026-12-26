@@ -420,7 +420,21 @@ export const glbLayout = async (
   let unresolvedImages = 0;
   let externalImages = 0;
   const buffers = arrayOf(json["buffers"]);
-  const bufferLength = indexOf(asRecord(buffers[0])?.["byteLength"]);
+  const firstBuffer = asRecord(buffers[0]);
+  const bufferLength = indexOf(firstBuffer?.["byteLength"]);
+  if (
+    version === 2 &&
+    firstBuffer?.["uri"] === undefined &&
+    bufferLength !== undefined &&
+    (bin === undefined ? at === declaredLength : bin.length < bufferLength)
+  ) {
+    regionsExamined = "unknown";
+    limitations.push(
+      bin === undefined
+        ? `GLB buffers[0] declares ${String(bufferLength)} embedded bytes but the file has no BIN chunk.`
+        : `The GLB BIN chunk declares ${String(bin.length)} bytes but buffers[0] requires ${String(bufferLength)}.`,
+    );
+  }
   const embeddedByteLimit =
     bufferLength === undefined
       ? undefined
