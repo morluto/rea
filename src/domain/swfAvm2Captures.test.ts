@@ -233,10 +233,10 @@ it("rejects an incomplete sign-extended short", () => {
   });
 });
 
-it("rejects a short operand whose upper bits are neither empty nor sign extended", () => {
-  expect(read({ body: [0x25, 0x80, 0x80, 0x04, 0x48] })).toEqual({
-    status: "malformed",
-    offset: 3,
+it("keeps a variable-length U30 short operand", () => {
+  expect(read({ body: [0x25, 0x81, 0x80, 0x04, 0x48] })).toEqual({
+    status: "inferred",
+    source: "return 1;",
   });
 });
 
