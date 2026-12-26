@@ -1,3 +1,9 @@
+import { ANDROID_SUPER_RECOGNITION_BYTES } from "./firmware/androidSuperImage.js";
+import {
+  READABLE_TEXT_FORMATS,
+  REFUSED_TEXT_FORMATS,
+} from "../../tests/fixtures/textFormats.js";
+import { TEXT_FORMAT_PROBE_BYTES } from "./textFormatProbe.js";
 import { u32 } from "../../tests/fixtures/netTrace.js";
 import { expect, it } from "vitest";
 import { tarHeader } from "../../tests/fixtures/tar.js";
@@ -1165,4 +1171,21 @@ it("recognizes a valid romfs with ustar bytes inside file data", async () => {
   expect(parsed.value.metadata.superblock_checksum.valid).toBe(true);
   expect(parsed.value.entries).toHaveLength(1);
   expect(recognize(bytes)).toMatchObject(recognizedFormat("romfs"));
+});
+
+it.each(READABLE_TEXT_FORMATS)(
+  "recognizes $name from its content",
+  ({ bytes, format }) => {
+    expect(recognize(bytes)).toMatchObject(recognizedFormat(format));
+  },
+);
+
+it.each(REFUSED_TEXT_FORMATS)("leaves $name unrecognized", ({ bytes }) => {
+  expect(recognize(bytes)).toBeUndefined();
+});
+
+it("keeps the text probe inside the prefix every route reads", () => {
+  expect(TEXT_FORMAT_PROBE_BYTES).toBeLessThanOrEqual(
+    ANDROID_SUPER_RECOGNITION_BYTES,
+  );
 });
