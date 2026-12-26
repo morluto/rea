@@ -10,9 +10,11 @@ import {
 import {
   readFatContainerHeader,
   readFatContainerTable,
+  readFatHeaderPrefix,
   readMachoHeaderPrefixFacts,
   type FatContainerHeader,
   type FatContainerTable,
+  type FatHeaderPrefix,
   type MachoHeaderPrefixFacts,
 } from "../domain/apple/machoContainer.js";
 import {
@@ -175,6 +177,7 @@ export const createArtifactClassificationProbe = (
   let retainedBytes = 0;
   let observedBytes = 0;
   let amigaPrefixLimit = ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
+  let fatPrefix: FatHeaderPrefix | undefined;
   let fatTable: FatContainerTable | undefined;
   let fatSliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts> | undefined;
   let partialFatHeaders:
@@ -370,9 +373,12 @@ export const createArtifactClassificationProbe = (
       document?.write(bytes);
       kubernetesAudit.write(bytes);
       retainPrefix(bytes);
+      if (fatPrefix === undefined && retainedBytes >= 8)
+        fatPrefix = readFatHeaderPrefix(retainedPrefix());
       if (
-        (fatTable === undefined || fatTable.state === "needs-data") &&
-        retainedBytes >= 8
+        fatTable === undefined &&
+        fatPrefix?.state === "parsed" &&
+        retainedBytes >= fatPrefix.tableEnd
       )
         fatTable = readFatContainerTable(retainedPrefix());
       if (fatTable?.state === "parsed")
@@ -433,7 +439,9 @@ export const createArtifactClassificationProbe = (
           ? Buffer.from(isoDescriptor!)
           : undefined,
         xml.state === "matched",
-        readFatContainerHeader(identityBytes, archiveBytes),
+        fatPrefix?.state === "not-fat"
+          ? { state: "not-fat" }
+          : readFatContainerHeader(identityBytes, archiveBytes),
         asar.finish(archiveBytes),
         fatSliceHeadersByOffset,
         mzWindowsHeaderSignature,

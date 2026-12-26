@@ -85,7 +85,9 @@ interface BudgetedSummaryInput {
   readonly budget: AgentResultBudget | undefined;
   readonly retained: boolean;
   readonly pageable: boolean;
-  readonly envelopeBytes?: number;
+  readonly envelope?:
+    | number
+    | { readonly value: JsonValue; readonly framingBytes: number };
 }
 
 export function* budgetedSummaryBytesSteps(
@@ -100,7 +102,15 @@ export function* budgetedSummaryBytesSteps(
     !input.pageable
   )
     return undefined;
-  const remaining = Math.max(0, budget.bytes - (input.envelopeBytes ?? 0));
+  const envelope = input.envelope ?? 0;
+  const envelopeBytes =
+    typeof envelope === "number"
+      ? envelope
+      : envelope.framingBytes +
+        (cooperative
+          ? yield* jsonValueByteLengthSteps(envelope.value)
+          : jsonValueByteLength(envelope.value));
+  const remaining = Math.max(0, budget.bytes - envelopeBytes);
   const completeBytes = cooperative
     ? yield* jsonValueByteLengthSteps(evidence)
     : jsonValueByteLength(evidence);
@@ -117,21 +127,26 @@ export const budgetedSummaryBytes = (
 
 export const PARTIAL_OBSERVATION_DELIVERY = "partial_observation_delivery";
 
-export const failureEnvelopeBytes = (failure: {
+interface FailureEnvelopeInput {
   readonly [key: string]: JsonValue | undefined;
   readonly details?: JsonValue | undefined;
-}): number => {
+}
+
+export const failureEnvelope = (failure: FailureEnvelopeInput): JsonValue => {
   const details =
     failure.details !== null &&
     typeof failure.details === "object" &&
     !Array.isArray(failure.details)
       ? { ...failure.details, partial_observation: null }
       : failure.details;
-  return jsonValueByteLength({
+  return {
     ...failure,
     ...(details === undefined ? {} : { details }),
-  } as JsonValue);
+  } as JsonValue;
 };
+
+export const failureEnvelopeBytes = (failure: FailureEnvelopeInput): number =>
+  jsonValueByteLength(failureEnvelope(failure));
 
 const sizeAndBudget = (
   completeBytes: number,

@@ -810,6 +810,39 @@ describe("Bundled heavy startup controls", () => {
     expect(appContractResolved).toContain("application-tool-contracts");
   });
 
+  it("skips unrelated output schemas and defers managed workflows during inspection", async () => {
+    const entries = [
+      {
+        name: "shared",
+        path: "/dist/contracts/toolOutputSchemaGroups.js",
+        bundledSource: true,
+      },
+      {
+        name: "inspection",
+        path: "/dist/contracts/managed/managedToolContracts.js",
+        bundledSource: true,
+      },
+      {
+        name: "workflow",
+        path: "/dist/contracts/managed/managedWorkflowToolContracts.js",
+        bundledSource: true,
+      },
+      {
+        name: "comparison",
+        path: "/dist/application/managed/ManagedMemberComparisonService.js",
+        bundledSource: true,
+      },
+    ];
+    const resolveSchema = (name: string) =>
+      resolvedPackages(["scripts/rea.mjs", name, "--schema"], entries);
+    const comparison = await resolveSchema("compare-managed-members");
+    expect(comparison).toContain("workflow");
+    expect(comparison).not.toContain("shared");
+    await expect(resolveSchema("inspect-managed-artifact")).resolves.toEqual(
+      new Set(["inspection"]),
+    );
+  });
+
   it("does not load AnalysisView, session, or application contract barrels for single-command startup", async () => {
     for (const command of [
       "inspect-uefi-nvram",
