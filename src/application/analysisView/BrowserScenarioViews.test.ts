@@ -518,36 +518,6 @@ describe("browser scenario network observation", () => {
 });
 
 describe("browser scenario text and selection boundaries", () => {
-  it("pages exact Unicode text with the full artifact digest and reports unavailable text explicitly", async () => {
-    const capture = quizCapture("completed");
-    const step = capture.steps[1]!;
-    step.artifacts.accessibility = tree("A💡B\nC");
-    const request = {
-      kind: "browser-scenario" as const,
-      collection: "text" as const,
-      step_index: 1,
-      artifact: "accessibility" as const,
-      offset: 1,
-      limit: 2,
-    };
-    expect(await view(capture, request)).toMatchObject({
-      items: {
-        state: "captured",
-        text: "💡",
-        sha256: tree("A💡B\nC").value.sha256,
-        bytes: Buffer.byteLength("A💡B\nC"),
-      },
-      coverage: { examined: 2, total: 6, next_offset: 3 },
-    });
-    expect(await view(capture, { ...request, offset: 99 })).toMatchObject({
-      items: { text: "" },
-      coverage: { status: "empty", total: 6, exhausted: true },
-    });
-    expect(await view(capture, { ...request, step_index: 0 })).toMatchObject({
-      items: { state: "not_requested", text: null, sha256: null, bytes: null },
-    });
-  });
-
   it("rejects irrelevant selection fields and nonexistent text steps with typed diagnostics", async () => {
     for (const request of [
       { kind: "browser-scenario", collection: "events", artifacts: [] },
@@ -623,12 +593,20 @@ it("keeps scenario text pages on Unicode boundaries and distinguishes unavailabl
   };
   const first = await view(capture, request);
   expect(first).toMatchObject({
-    items: { text: "A", sha256: tree("A💡B").value.sha256 },
+    items: {
+      text: "A",
+      sha256: tree("A💡B").value.sha256,
+      bytes: Buffer.byteLength("A💡B"),
+    },
     coverage: { examined: 1, total: 4, next_offset: 1, exhausted: false },
   });
   expect(await view(capture, { ...request, offset: 1 })).toMatchObject({
     items: { text: "💡" },
     coverage: { examined: 2, total: 4, next_offset: 3 },
+  });
+  expect(await view(capture, { ...request, offset: 99 })).toMatchObject({
+    items: { text: "" },
+    coverage: { status: "empty", total: 4, exhausted: true },
   });
   for (const selection of [
     { offset: 2, limit: 2 },
@@ -656,7 +634,7 @@ it("keeps scenario text pages on Unicode boundaries and distinguishes unavailabl
   ]) {
     capture.steps[1]!.artifacts.accessibility = artifact;
     expect(await view(capture, request)).toMatchObject({
-      items: { state: artifact.state, text: null },
+      items: { state: artifact.state, text: null, sha256: null, bytes: null },
       coverage: {
         status: "unavailable",
         total: null,

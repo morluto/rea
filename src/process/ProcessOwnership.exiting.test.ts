@@ -1,3 +1,4 @@
+import { byPid } from "./ProcessOwnership.fixture.js";
 import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancellation.js";
 import { expect, it, vi } from "vitest";
 import {
@@ -37,18 +38,14 @@ const hostWith = (
 ): ProcessOwnershipHost => ({
   listProcesses: vi.fn(async () => [row]),
   environment: async () => ({}),
-  processIdentities: vi.fn(
-    async (rows: readonly ProcessTableEntry[]) =>
-      new Map(rows.map(({ pid }) => [pid, observe()])),
+  processIdentities: vi.fn(async (rows: readonly ProcessTableEntry[]) =>
+    byPid(rows, () => observe()),
   ),
-  runTokens: vi.fn(
-    async (rows: readonly ProcessTableEntry[]) =>
-      new Map(
-        rows.map(({ pid }) => [
-          pid,
-          { state: "unavailable" as const, reason: "EACCES" },
-        ]),
-      ),
+  runTokens: vi.fn(async (rows: readonly ProcessTableEntry[]) =>
+    byPid(rows, () => ({
+      state: "unavailable" as const,
+      reason: "EACCES",
+    })),
   ),
   signalGroup: vi.fn(),
 });

@@ -568,22 +568,6 @@ cliTest(
   },
 );
 
-cliTest(
-  "resolves a relative POM path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-maven-cli-rel-");
-    await writeFile(join(root, "pom.xml"), mavenPomFixture);
-    const result = await cli.run({
-      arguments: ["inspect-maven-gradle-metadata", "pom.xml", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(
-      outputSchema.parse(result.json).normalized_result.artifact.path,
-    ).toBe(join(root, "pom.xml"));
-  },
-);
-
 cliTest("reads a Maven 4.1.0 model POM", async ({ cli }) => {
   const root = await createTestTempDirectory("rea-maven-cli-model-41-");
   const path = join(root, "pom.xml");

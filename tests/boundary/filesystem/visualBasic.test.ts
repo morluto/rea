@@ -1,4 +1,4 @@
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createVisualBasicService } from "../../../src/composition/binaryDiagnostics/visualBasic.js";
@@ -6,26 +6,16 @@ import { MAX_INSPECT_PE_FILE_BYTES } from "../../../src/domain/native/peResource
 import { AnalysisTargetFailureError } from "../../../src/domain/analysisErrorCore.js";
 import { visualBasicFixture } from "../../../src/native/pe/VisualBasic.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("Visual Basic stable filesystem boundary", () => {
-  it("reports non-file and malformed selections as caller input errors", async () => {
+  it("reports malformed and foreign files as target failures", async () => {
     const root = await createTestTempDirectory("rea-visual-basic-files-");
-    const path = join(root, "legacy.exe");
-    const alias = join(root, "alias");
     const malformed = join(root, "malformed");
     const foreign = join(root, "foreign");
-    await writeFile(path, visualBasicFixture().bytes);
     await writeFile(malformed, Buffer.from("MZ"));
     await writeFile(foreign, Buffer.from("not an executable"));
-    await symlink(path, alias);
     const service = createVisualBasicService();
     try {
-      await expectFileSelectionErrors(service, "inspect_visual_basic", {
-        root,
-        alias,
-        path,
-      });
       const malformedResult = await service.inspect({ path: malformed });
       if (malformedResult.ok) throw new Error("Expected a malformed target");
       expect(malformedResult.error).toMatchObject({

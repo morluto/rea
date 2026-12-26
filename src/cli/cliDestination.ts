@@ -1,6 +1,15 @@
 import { Writable } from "node:stream";
 
+import { errorMessage } from "../kernel/errorMessage.js";
 import type { CliServeOptions } from "./types.js";
+
+const isError = (cause: unknown): cause is Error => {
+  try {
+    return cause instanceof Error;
+  } catch {
+    return false;
+  }
+};
 
 export const cliResultDestination = (
   stdout: CliServeOptions["stdout"],
@@ -10,10 +19,13 @@ export const cliResultDestination = (
     write(chunk: Buffer, _encoding, done) {
       try {
         stdout(chunk.toString("utf8"));
-        done();
       } catch (cause) {
-        done(cause instanceof Error ? cause : new Error(String(cause)));
+        done(
+          isError(cause) ? cause : new Error(errorMessage(cause), { cause }),
+        );
+        return;
       }
+      done();
     },
   });
   Object.defineProperty(destination, "isTTY", {

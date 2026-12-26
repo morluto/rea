@@ -3,6 +3,8 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { describe, expect } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
 import {
@@ -123,42 +125,40 @@ processTest(
     await expect(
       rpc("data/add", { parts: [{ kind: "data", data: document }] }),
     ).resolves.toMatchObject({ result: {} });
-    const client = new Client(
-      { name: "own-keys-writes", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const client = closedAfterTest(
+      new Client(
+        { name: "own-keys-writes", version: "1" },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      ),
     );
     await client.connect(new StreamableHTTPClientTransport(started.url));
-    try {
-      for (const [tool, args, name, id] of [
-        [
-          "patch_books_by_id",
-          { id: "1", body: { name: "Updated Book" } },
-          "Updated Book",
-          "1",
-        ],
-        ["post_books", { body: { name: "Created Book" } }, "Created Book", "3"],
-      ] as const) {
-        const written = await client.callTool({ name: tool, arguments: args });
-        expect(written.isError).toBeFalsy();
-        const expected = {
-          name,
-          ["__proto__"]: name.toLowerCase().replaceAll(" ", "-"),
-          nested,
-        };
-        expect(written.structuredContent).toMatchObject({ body: expected });
-        const read = await client.callTool({
-          name: "get_books_by_id",
-          arguments: { id },
-        });
-        expect(read.structuredContent).toMatchObject({ body: expected });
-        const body = jsonObjectSchema.parse(
-          jsonObjectSchema.parse(read.structuredContent).body,
-        );
-        expect(Object.hasOwn(body, "__proto__")).toBe(true);
-        expect(Object.hasOwn(body, "constructor")).toBe(false);
-      }
-    } finally {
-      await client.close();
+    for (const [tool, args, name, id] of [
+      [
+        "patch_books_by_id",
+        { id: "1", body: { name: "Updated Book" } },
+        "Updated Book",
+        "1",
+      ],
+      ["post_books", { body: { name: "Created Book" } }, "Created Book", "3"],
+    ] as const) {
+      const written = await client.callTool({ name: tool, arguments: args });
+      expect(written.isError).toBeFalsy();
+      const expected = {
+        name,
+        ["__proto__"]: name.toLowerCase().replaceAll(" ", "-"),
+        nested,
+      };
+      expect(written.structuredContent).toMatchObject({ body: expected });
+      const read = await client.callTool({
+        name: "get_books_by_id",
+        arguments: { id },
+      });
+      expect(read.structuredContent).toMatchObject({ body: expected });
+      const body = jsonObjectSchema.parse(
+        jsonObjectSchema.parse(read.structuredContent).body,
+      );
+      expect(Object.hasOwn(body, "__proto__")).toBe(true);
+      expect(Object.hasOwn(body, "constructor")).toBe(false);
     }
   },
 );
@@ -180,48 +180,44 @@ processTest(
       "--port",
       "0",
     ]);
-    const client = new Client(
-      { name: "write-views", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const client = closedAfterTest(
+      new Client(
+        { name: "write-views", version: "1" },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      ),
     );
     await client.connect(new StreamableHTTPClientTransport(started.url));
-    try {
-      const { tools } = await client.listTools();
-      expect(tools.map(({ name }) => name)).toEqual(
-        expect.arrayContaining(["post_tags", "get_tags_by_id"]),
-      );
-      const created = await client.callTool({
-        name: "post_tags",
-        arguments: { body: { name: "Boundary Tag" } },
-      });
-      expect(created.isError).toBeFalsy();
-      const clock = bookClock(rows.length + 1);
-      expect(created.structuredContent).toMatchObject({
-        body: {
-          id: 3,
-          name: "Boundary Tag",
-          created: clock.replace("Z", ".000000000Z"),
-        },
-        state: { source: "state" },
-      });
-      expect(created.structuredContent).not.toHaveProperty(
-        "body.document_count",
-      );
-      const read = await client.callTool({
-        name: "get_tags_by_id",
-        arguments: { id: "3" },
-      });
-      expect(read.structuredContent).toMatchObject({
-        body: {
-          id: 3,
-          name: "Boundary Tag",
-          created: clock,
-          document_count: 0,
-        },
-      });
-    } finally {
-      await client.close();
-    }
+    const { tools } = await client.listTools();
+    expect(tools.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(["post_tags", "get_tags_by_id"]),
+    );
+    const created = await client.callTool({
+      name: "post_tags",
+      arguments: { body: { name: "Boundary Tag" } },
+    });
+    expect(created.isError).toBeFalsy();
+    const clock = bookClock(rows.length + 1);
+    expect(created.structuredContent).toMatchObject({
+      body: {
+        id: 3,
+        name: "Boundary Tag",
+        created: clock.replace("Z", ".000000000Z"),
+      },
+      state: { source: "state" },
+    });
+    expect(created.structuredContent).not.toHaveProperty("body.document_count");
+    const read = await client.callTool({
+      name: "get_tags_by_id",
+      arguments: { id: "3" },
+    });
+    expect(read.structuredContent).toMatchObject({
+      body: {
+        id: 3,
+        name: "Boundary Tag",
+        created: clock,
+        document_count: 0,
+      },
+    });
   },
 );
 
@@ -268,99 +264,97 @@ processTest(
       "--port",
       "0",
     ]);
-    const client = new Client(
-      {
-        name: "write-schema-defaults",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const client = closedAfterTest(
+      new Client(
+        {
+          name: "write-schema-defaults",
+          version: "1",
+        },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      ),
     );
     await client.connect(new StreamableHTTPClientTransport(started.url));
-    try {
-      const { tools } = await client.listTools();
-      const ajv = new Ajv2020({ strict: false, validateFormats: false });
-      for (const tool of tools) {
-        expect(ajv.validateSchema(tool.inputSchema)).toBe(true);
-        expect(
-          unsupportedInputLiteralSchemaError(tool.inputSchema, tool.name),
-        ).toBeUndefined();
-      }
-      const update = tools.find((tool) => tool.name === "patch_books_by_id")!;
-      const create = tools.find((tool) => tool.name === "post_books")!;
-      expect(update.inputSchema.required ?? []).not.toContain("notify");
-      expect(create.inputSchema.required ?? []).not.toContain("notify");
-      expect(update.inputSchema.properties?.["notify"]).not.toHaveProperty(
-        "enum",
-      );
-      expect(create.inputSchema.properties?.["notify"]).toMatchObject({
-        enum: ["quiet"],
-      });
-      const omitted = await client.callTool(
-        {
-          name: update.name,
-          arguments: { id: "2", body: { name: "Omitted query" } },
-        },
-        { toolDefinition: update },
-      );
-      expect(omitted.isError).toBeFalsy();
-      expect(omitted.structuredContent).toMatchObject({
-        body: { id: 2, name: "Omitted query" },
-        state: { source: "state" },
-      });
-      const explicit = await client.callTool(
-        {
-          name: update.name,
-          arguments: {
-            id: "2",
-            notify: "",
-            body: { name: "Explicit empty" },
-          },
-        },
-        { toolDefinition: update },
-      );
-      expect(explicit.isError).toBeFalsy();
-      const refused = await client.callTool(
-        {
-          name: update.name,
-          arguments: {
-            id: "2",
-            notify: "yes",
-            body: { name: "Must not apply" },
-          },
-        },
-        { toolDefinition: update },
-      );
-      expect(refused.isError).toBe(true);
-      const read = await client.callTool({
-        name: "get_books_by_id",
-        arguments: { id: "2" },
-      });
-      expect(read.structuredContent).toMatchObject({
-        body: { id: 2, name: "Explicit empty" },
-      });
-      const badCreate = await client.callTool(
-        {
-          name: create.name,
-          arguments: { body: { name: "Must not create", format: "other" } },
-        },
-        { toolDefinition: create },
-      );
-      expect(badCreate.isError).toBe(true);
-      const created = await client.callTool(
-        {
-          name: create.name,
-          arguments: { body: { name: "SDK created", format: "" } },
-        },
-        { toolDefinition: create },
-      );
-      expect(created.isError).toBeFalsy();
-      expect(created.structuredContent).toMatchObject({
-        body: { id: 3, name: "SDK created", format: "HC" },
-        state: { source: "state" },
-      });
-    } finally {
-      await client.close();
+    const { tools } = await client.listTools();
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    for (const tool of tools) {
+      expect(ajv.validateSchema(tool.inputSchema)).toBe(true);
+      expect(
+        unsupportedInputLiteralSchemaError(tool.inputSchema, tool.name),
+      ).toBeUndefined();
     }
+    const update = tools.find((tool) => tool.name === "patch_books_by_id")!;
+    const create = tools.find((tool) => tool.name === "post_books")!;
+    expect(update.inputSchema.required ?? []).not.toContain("notify");
+    expect(create.inputSchema.required ?? []).not.toContain("notify");
+    expect(update.inputSchema.properties?.["notify"]).not.toHaveProperty(
+      "enum",
+    );
+    expect(create.inputSchema.properties?.["notify"]).toMatchObject({
+      enum: ["quiet"],
+    });
+    const omitted = await client.callTool(
+      {
+        name: update.name,
+        arguments: { id: "2", body: { name: "Omitted query" } },
+      },
+      { toolDefinition: update },
+    );
+    expect(omitted.isError).toBeFalsy();
+    expect(omitted.structuredContent).toMatchObject({
+      body: { id: 2, name: "Omitted query" },
+      state: { source: "state" },
+    });
+    const explicit = await client.callTool(
+      {
+        name: update.name,
+        arguments: {
+          id: "2",
+          notify: "",
+          body: { name: "Explicit empty" },
+        },
+      },
+      { toolDefinition: update },
+    );
+    expect(explicit.isError).toBeFalsy();
+    const refused = await client.callTool(
+      {
+        name: update.name,
+        arguments: {
+          id: "2",
+          notify: "yes",
+          body: { name: "Must not apply" },
+        },
+      },
+      { toolDefinition: update },
+    );
+    expect(refused.isError).toBe(true);
+    const read = await client.callTool({
+      name: "get_books_by_id",
+      arguments: { id: "2" },
+    });
+    expect(read.structuredContent).toMatchObject({
+      body: { id: 2, name: "Explicit empty" },
+    });
+    const badCreate = await client.callTool(
+      {
+        name: create.name,
+        arguments: { body: { name: "Must not create", format: "other" } },
+      },
+      { toolDefinition: create },
+    );
+    expect(badCreate.isError).toBe(true);
+    const created = await client.callTool(
+      {
+        name: create.name,
+        arguments: { body: { name: "SDK created", format: "" } },
+      },
+      { toolDefinition: create },
+    );
+    expect(created.isError).toBeFalsy();
+    expect(created.structuredContent).toMatchObject({
+      body: { id: 3, name: "SDK created", format: "HC" },
+      state: { source: "state" },
+    });
   },
 );
 
@@ -380,58 +374,56 @@ describe("rea environment-serve write tools", () => {
         "--port",
         "0",
       ]);
-      const client = new Client(
-        { name: "environment-writes", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
+      const client = closedAfterTest(
+        new Client(
+          { name: "environment-writes", version: "1" },
+          { jsonSchemaValidator: createMcpSchemaValidation() },
+        ),
       );
       await client.connect(new StreamableHTTPClientTransport(started.url));
-      try {
-        const { tools } = await client.listTools();
-        const names = tools.map(({ name }) => name);
-        expect(names).toEqual(
-          expect.arrayContaining(["post_books", "patch_books_by_id"]),
-        );
-        expect(names).not.toContain("post_exports");
-        expect(
-          tools.find(({ name }) => name === "post_books")?.annotations,
-        ).toMatchObject({
-          readOnlyHint: false,
-        });
-        const created = await client.callTool({
-          name: "post_books",
-          arguments: { body: { name: "Boundary Book" } },
-        });
-        expect(created.isError).toBeFalsy();
-        expect(created.structuredContent).toMatchObject({
-          status: 201,
-          body: BOUNDARY_BOOK,
-          state: { source: "state", view: "create", id: "3" },
-        });
-        const read = () =>
-          client.callTool({ name: "get_books_by_id", arguments: { id: "3" } });
-        expect((await read()).structuredContent).toMatchObject({
-          status: 200,
-          body: BOUNDARY_BOOK,
-          state: { source: "state", view: "item", id: "3" },
-        });
-        const reset = await fetch(new URL("/agentenv", started.url.origin), {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: "reset",
-            method: "data/reset",
-          }),
-        });
-        await expect(reset.json()).resolves.toMatchObject({ result: {} });
-        expect((await read()).structuredContent).toMatchObject({
-          status: 404,
-          body: BOOK_NOT_FOUND,
-          state: { source: "state", view: "missing", id: "3" },
-        });
-      } finally {
-        await client.close();
-      }
+      const { tools } = await client.listTools();
+      const names = tools.map(({ name }) => name);
+      expect(names).toEqual(
+        expect.arrayContaining(["post_books", "patch_books_by_id"]),
+      );
+      expect(names).not.toContain("post_exports");
+      expect(
+        tools.find(({ name }) => name === "post_books")?.annotations,
+      ).toMatchObject({
+        readOnlyHint: false,
+      });
+      const created = await client.callTool({
+        name: "post_books",
+        arguments: { body: { name: "Boundary Book" } },
+      });
+      expect(created.isError).toBeFalsy();
+      expect(created.structuredContent).toMatchObject({
+        status: 201,
+        body: BOUNDARY_BOOK,
+        state: { source: "state", view: "create", id: "3" },
+      });
+      const read = () =>
+        client.callTool({ name: "get_books_by_id", arguments: { id: "3" } });
+      expect((await read()).structuredContent).toMatchObject({
+        status: 200,
+        body: BOUNDARY_BOOK,
+        state: { source: "state", view: "item", id: "3" },
+      });
+      const reset = await fetch(new URL("/agentenv", started.url.origin), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: "reset",
+          method: "data/reset",
+        }),
+      });
+      await expect(reset.json()).resolves.toMatchObject({ result: {} });
+      expect((await read()).structuredContent).toMatchObject({
+        status: 404,
+        body: BOOK_NOT_FOUND,
+        state: { source: "state", view: "missing", id: "3" },
+      });
     },
   );
 
@@ -469,46 +461,44 @@ describe("rea environment-serve write tools", () => {
         "--port",
         "0",
       ]);
-      const client = new Client(
-        { name: "raw-utf16-writes", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
+      const client = closedAfterTest(
+        new Client(
+          { name: "raw-utf16-writes", version: "1" },
+          { jsonSchemaValidator: createMcpSchemaValidation() },
+        ),
       );
       await client.connect(new StreamableHTTPClientTransport(started.url));
-      try {
-        for (const id of [3, 4]) {
-          const name = `Created Book ${String(id)}`;
-          const expected = {
-            id,
-            name,
-            low: `A\uDC00${String(id)}`,
-            high: `A\uD800${String(id)}`,
-            right: `${String(id)}\uDC00A`,
-            word: "𐐀3𐐁",
-            emoji: `😀${String(id)}😀`,
-          };
-          const created = await client.callTool({
-            name: "post_books",
-            arguments: { body: { name } },
-          });
-          expect(created.isError).toBeFalsy();
-          expect(created.structuredContent).toMatchObject({
-            status: 201,
-            body: expected,
-            state: { source: "state", view: "create", id: String(id) },
-          });
-          const read = await client.callTool({
-            name: "get_books_by_id",
-            arguments: { id: String(id) },
-          });
-          expect(read.isError).toBeFalsy();
-          expect(read.structuredContent).toMatchObject({
-            status: 200,
-            body: expected,
-            state: { source: "state", view: "item", id: String(id) },
-          });
-        }
-      } finally {
-        await client.close();
+      for (const id of [3, 4]) {
+        const name = `Created Book ${String(id)}`;
+        const expected = {
+          id,
+          name,
+          low: `A\uDC00${String(id)}`,
+          high: `A\uD800${String(id)}`,
+          right: `${String(id)}\uDC00A`,
+          word: "𐐀3𐐁",
+          emoji: `😀${String(id)}😀`,
+        };
+        const created = await client.callTool({
+          name: "post_books",
+          arguments: { body: { name } },
+        });
+        expect(created.isError).toBeFalsy();
+        expect(created.structuredContent).toMatchObject({
+          status: 201,
+          body: expected,
+          state: { source: "state", view: "create", id: String(id) },
+        });
+        const read = await client.callTool({
+          name: "get_books_by_id",
+          arguments: { id: String(id) },
+        });
+        expect(read.isError).toBeFalsy();
+        expect(read.structuredContent).toMatchObject({
+          status: 200,
+          body: expected,
+          state: { source: "state", view: "item", id: String(id) },
+        });
       }
     },
   );
@@ -537,74 +527,72 @@ processTest(
       "--port",
       "0",
     ]);
-    const client = new Client(
-      {
-        name: "bulk-response-verification",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const client = closedAfterTest(
+      new Client(
+        {
+          name: "bulk-response-verification",
+          version: "1",
+        },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      ),
     );
     await client.connect(new StreamableHTTPClientTransport(started.url));
-    try {
-      const { tools } = await client.listTools();
-      const update = tools.find((tool) => tool.name === "patch_books")!;
-      const deletion = tools.find((tool) => tool.name === "delete_books")!;
-      const changed = await client.callTool(
-        {
-          name: update.name,
-          arguments: { body: { ids: [2], name: "Subset" } },
-        },
-        { toolDefinition: update },
-      );
-      expect(changed.isError).toBeFalsy();
-      expect(changed.structuredContent).toMatchObject({
-        body: [{ id: 2, name: "Subset", created_at: SECOND_BOOK.created_at }],
-      });
-      const refused = await client.callTool(
-        {
-          name: update.name,
-          arguments: { body: { ids: [2, 999], name: "Refused" } },
-        },
-        { toolDefinition: update },
-      );
-      expect(refused.isError).toBe(true);
-      const unchanged = await client.callTool({
-        name: "get_books_by_id",
-        arguments: { id: "2" },
-      });
-      expect(unchanged.structuredContent).toMatchObject({
-        body: { id: 2, name: "Subset" },
-      });
-      const both = await client.callTool(
-        {
-          name: update.name,
-          arguments: { body: { ids: [1, 2], name: "Both" } },
-        },
-        { toolDefinition: update },
-      );
-      expect(both.isError).toBeFalsy();
-      expect(both.structuredContent).toMatchObject({
-        body: [
-          { id: 1, name: "Both", created_at: FIRST_BOOK.created_at },
-          { id: 2, name: "Both", created_at: SECOND_BOOK.created_at },
-        ],
-      });
-      const deleted = await client.callTool(
-        {
-          name: deletion.name,
-          arguments: { body: { ids: [2, 1] } },
-        },
-        { toolDefinition: deletion },
-      );
-      expect(deleted.isError).toBeFalsy();
-      expect(deleted.structuredContent).toMatchObject({
-        body: [{ id: 2 }, { id: 1 }],
-      });
-      const empty = await client.callTool({ name: "get_books", arguments: {} });
-      expect(empty.structuredContent).toMatchObject({ body: [] });
-    } finally {
-      await client.close();
-    }
+    const { tools } = await client.listTools();
+    const update = tools.find((tool) => tool.name === "patch_books")!;
+    const deletion = tools.find((tool) => tool.name === "delete_books")!;
+    const changed = await client.callTool(
+      {
+        name: update.name,
+        arguments: { body: { ids: [2], name: "Subset" } },
+      },
+      { toolDefinition: update },
+    );
+    expect(changed.isError).toBeFalsy();
+    expect(changed.structuredContent).toMatchObject({
+      body: [{ id: 2, name: "Subset", created_at: SECOND_BOOK.created_at }],
+    });
+    const refused = await client.callTool(
+      {
+        name: update.name,
+        arguments: { body: { ids: [2, 999], name: "Refused" } },
+      },
+      { toolDefinition: update },
+    );
+    expect(refused.isError).toBe(true);
+    const unchanged = await client.callTool({
+      name: "get_books_by_id",
+      arguments: { id: "2" },
+    });
+    expect(unchanged.structuredContent).toMatchObject({
+      body: { id: 2, name: "Subset" },
+    });
+    const both = await client.callTool(
+      {
+        name: update.name,
+        arguments: { body: { ids: [1, 2], name: "Both" } },
+      },
+      { toolDefinition: update },
+    );
+    expect(both.isError).toBeFalsy();
+    expect(both.structuredContent).toMatchObject({
+      body: [
+        { id: 1, name: "Both", created_at: FIRST_BOOK.created_at },
+        { id: 2, name: "Both", created_at: SECOND_BOOK.created_at },
+      ],
+    });
+    const deleted = await client.callTool(
+      {
+        name: deletion.name,
+        arguments: { body: { ids: [2, 1] } },
+      },
+      { toolDefinition: deletion },
+    );
+    expect(deleted.isError).toBeFalsy();
+    expect(deleted.structuredContent).toMatchObject({
+      body: [{ id: 2 }, { id: 1 }],
+    });
+    const empty = await client.callTool({ name: "get_books", arguments: {} });
+    expect(empty.structuredContent).toMatchObject({ body: [] });
   },
 );
 
@@ -641,21 +629,19 @@ processTest.for([
       "--port",
       "0",
     ]);
-    const client = new Client(
-      {
-        name: "contradictory-reference",
-        version: "1",
-      },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const client = closedAfterTest(
+      new Client(
+        {
+          name: "contradictory-reference",
+          version: "1",
+        },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      ),
     );
     await client.connect(new StreamableHTTPClientTransport(started.url));
-    try {
-      const { tools } = await client.listTools();
-      expect(tools.map(({ name }) => name)).toContain(read);
-      expect(tools.map(({ name }) => name)).not.toContain(write);
-    } finally {
-      await client.close();
-    }
+    const { tools } = await client.listTools();
+    expect(tools.map(({ name }) => name)).toContain(read);
+    expect(tools.map(({ name }) => name)).not.toContain(write);
   },
 );
 
@@ -704,86 +690,84 @@ processTest(
     const original = (await rpc("data/get")).result?.parts?.[0]?.data;
     if (original === undefined)
       throw new Error("Missing served state document");
-    const client = new Client(
-      { name: "empty-postgrest-state", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const client = closedAfterTest(
+      new Client(
+        { name: "empty-postgrest-state", version: "1" },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      ),
     );
     await client.connect(new StreamableHTTPClientTransport(started.url));
-    try {
-      const { tools } = await client.listTools();
-      const read = tools.find((tool) =>
-        Object.hasOwn(tool.inputSchema.properties ?? {}, "status"),
-      );
-      const deletion = tools.find((tool) => tool.name.startsWith("delete_"));
-      if (read === undefined || deletion === undefined)
-        throw new Error("Missing fixture read or served delete");
-      for (const action of ["clear", "delete"]) {
+    const { tools } = await client.listTools();
+    const read = tools.find((tool) =>
+      Object.hasOwn(tool.inputSchema.properties ?? {}, "status"),
+    );
+    const deletion = tools.find((tool) => tool.name.startsWith("delete_"));
+    if (read === undefined || deletion === undefined)
+      throw new Error("Missing fixture read or served delete");
+    for (const action of ["clear", "delete"]) {
+      await expect(
+        rpc("data/add", {
+          parts: [{ kind: "data", data: original }],
+        }),
+      ).resolves.toMatchObject({ result: {} });
+      if (action === "clear") {
+        const empty = structuredClone(original);
+        empty.rea_state.entities = [];
         await expect(
           rpc("data/add", {
-            parts: [{ kind: "data", data: original }],
+            parts: [{ kind: "data", data: empty }],
           }),
         ).resolves.toMatchObject({ result: {} });
-        if (action === "clear") {
-          const empty = structuredClone(original);
-          empty.rea_state.entities = [];
-          await expect(
-            rpc("data/add", {
-              parts: [{ kind: "data", data: empty }],
-            }),
-          ).resolves.toMatchObject({ result: {} });
-        } else {
-          const removed = await client.callTool(
-            {
-              name: deletion.name,
-              arguments: { id: "1" },
-            },
-            { toolDefinition: deletion },
-          );
-          expect(removed.isError).toBeFalsy();
-          expect(removed.structuredContent).toMatchObject({ status: 204 });
-        }
-        const current = (await rpc("data/get")).result?.parts?.[0]?.data;
-        expect(current?.rea_state.entities).toEqual([]);
-        for (const arguments_ of [
-          { select: "*", status: "eq.open" },
-          { select: "*", status: "eq.new" },
-          { select: "*", enabled: "is.true" },
-          { select: "*", price: "eq.2" },
-        ]) {
-          const result = await client.callTool(
-            {
-              name: read.name,
-              arguments: arguments_,
-            },
-            { toolDefinition: read },
-          );
-          expect(result.isError).toBeFalsy();
-          expect(result.structuredContent).toMatchObject({
-            status: 200,
-            body: [],
-            state: { source: "state" },
-          });
-        }
-        for (const arguments_ of [
-          { select: "*", price: "eq.1.5" },
-          { select: "*", price: "is.true" },
-          { select: "*", enabled: "eq.bad" },
-        ]) {
-          const result = await client.callTool(
-            {
-              name: read.name,
-              arguments: arguments_,
-            },
-            { toolDefinition: read },
-          );
-          expect(result.structuredContent).not.toMatchObject({
-            status: 200,
-            state: { source: "state" },
-          });
-        }
+      } else {
+        const removed = await client.callTool(
+          {
+            name: deletion.name,
+            arguments: { id: "1" },
+          },
+          { toolDefinition: deletion },
+        );
+        expect(removed.isError).toBeFalsy();
+        expect(removed.structuredContent).toMatchObject({ status: 204 });
       }
-    } finally {
-      await client.close();
+      const current = (await rpc("data/get")).result?.parts?.[0]?.data;
+      expect(current?.rea_state.entities).toEqual([]);
+      for (const arguments_ of [
+        { select: "*", status: "eq.open" },
+        { select: "*", status: "eq.new" },
+        { select: "*", enabled: "is.true" },
+        { select: "*", price: "eq.2" },
+      ]) {
+        const result = await client.callTool(
+          {
+            name: read.name,
+            arguments: arguments_,
+          },
+          { toolDefinition: read },
+        );
+        expect(result.isError).toBeFalsy();
+        expect(result.structuredContent).toMatchObject({
+          status: 200,
+          body: [],
+          state: { source: "state" },
+        });
+      }
+      for (const arguments_ of [
+        { select: "*", price: "eq.1.5" },
+        { select: "*", price: "is.true" },
+        { select: "*", enabled: "eq.bad" },
+      ]) {
+        const result = await client.callTool(
+          {
+            name: read.name,
+            arguments: arguments_,
+          },
+          { toolDefinition: read },
+        );
+        expect(result.structuredContent).not.toMatchObject({
+          status: 200,
+          state: { source: "state" },
+        });
+      }
     }
   },
 );

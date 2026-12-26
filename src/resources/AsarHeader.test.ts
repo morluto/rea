@@ -85,7 +85,7 @@ it("refuses a header that declares one member name twice", async () => {
   });
 });
 
-it("admits the fixed prefix and decodes JSON across short reads without consuming padding", async () => {
+it("keeps binary padding out of JSON decoding across short reads", async () => {
   const archive = asarHeaderBytes('{"files":{"�":{}}}', {
     padding: Buffer.from([0xff]),
   });
@@ -111,7 +111,8 @@ it("admits the fixed prefix and decodes JSON across short reads without consumin
     [15, 1, 15],
   ]);
   await expect(readAsarHeader(handle, extents)).resolves.toEqual({
-    files: { "�": {} },
+    header: { files: { "�": {} } },
+    firstNonzeroPadding: undefined,
   });
   await expect(
     readAsarHeader(
@@ -127,4 +128,17 @@ it("admits the fixed prefix and decodes JSON across short reads without consumin
     reason: "integrity",
     integrityCheck: "read-coverage",
   });
+});
+
+it("does not read packed bytes as padding when the declared header ends at the JSON", async () => {
+  const bytes = asarHeaderBytes('{"files":{}} ');
+  const length = bytes.readUInt32LE(12);
+  bytes.writeUInt32LE(length + 8, 4);
+  bytes.writeUInt32LE(length + 4, 8);
+  bytes[16 + length] = 0xff;
+  const { handle } = positionalHeader(bytes);
+  const extents = await admitAsarHeader(handle);
+  expect(
+    (await readAsarHeader(handle, extents)).firstNonzeroPadding,
+  ).toBeUndefined();
 });

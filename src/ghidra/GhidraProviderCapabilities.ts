@@ -1,5 +1,6 @@
 import { GHIDRA_PROVIDER_IDENTITY } from "./GhidraProviderMetadata.js";
 import type { CapabilityDescriptor } from "../ports/AnalysisProvider.js";
+import type { ProviderRejectionCode } from "../domain/providerSelection.js";
 import {
   inspectWindowsNativeReadiness,
   type WindowsNativeReadiness,
@@ -74,19 +75,29 @@ export const ghidraHealthLimitations = (
       : healthLimitations(cancelGrace);
 
 const stringInventoryLimitation =
-  "Only Ghidra-defined string Data is observed; packed or undefined string bytes may be absent. Completeness applies to that inventory, and an empty search does not establish that text is absent from the artifact. If an address is known, use read_bytes and xrefs to inspect bytes and references.";
+  "Only Ghidra-defined string Data and, in Borland programs, referenced Delphi string literals are observed; packed or undefined string bytes may be absent. Completeness applies to that inventory, and an empty search does not establish that text is absent from the artifact. If an address is known, use read_bytes and xrefs to inspect bytes and references.";
 
 const searchLimitation =
   "Regex mode uses Java Pattern semantics. Matcher or compiler stack exhaustion returns a resource constraint without closing the session; literal mode avoids regex recursion and returns complete matching values.";
 
+const UNRECORDED_REFERENCE_CHECKS =
+  "Check with search_bytes for the stored address (0x0809aaec is ec aa 09 08 in little-endian memory; a Thumb pointer is one higher) and search_instructions for the operand or half of a split address. Relocated and computed addresses can match neither.";
+
 export const ghidraEmptyXrefsLimitation =
-  "Ghidra's ReferenceManager returned no actionable references to this address in this session. An empty list reflects what this analysis resolved, not proof that the address is unreferenced; synthetic entry-point references are omitted. No independent in-product cross-check exists for this empty result: surrounding disassembly can confirm direct references at a code address, and data or string addresses need an external disassembly scan (for example otool -tV, pairing adrp with add or ldr) before concluding there are no xrefs.";
+  "Ghidra's ReferenceManager returned no actionable references to this address in this session. An empty list reflects what this analysis resolved, not proof that the address is unreferenced; synthetic entry-point references are omitted. " +
+  UNRECORDED_REFERENCE_CHECKS;
 
 export const ghidraEmptyIncomingReferencesLimitation =
-  "Ghidra's ReferenceManager returned no actionable incoming references for this function in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function; synthetic entry-point references are omitted. Incoming references have no independent in-product check and require scanning other code (for example an external otool -tV adrp/add pairing) before concluding there are none.";
+  "Ghidra's ReferenceManager returned no actionable incoming references for this function in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function; synthetic entry-point references are omitted. " +
+  UNRECORDED_REFERENCE_CHECKS;
+
+export const ghidraEmptyRangeReferencesLimitation =
+  "Ghidra's ReferenceManager returned no actionable references into this byte range in this session. An empty list reflects what this analysis resolved, not proof that the range is unreferenced; synthetic entry-point references are omitted. " +
+  UNRECORDED_REFERENCE_CHECKS;
 
 export const ghidraEmptyDossierIncomingLimitation =
-  "Ghidra's ReferenceManager returned no actionable incoming references from outside this function's body in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function: synthetic entry-point references are omitted before the dossier's body filter, and sources inside the body are excluded (a self-recursive call is one), so the list can be empty even when such edges exist. In-body edges remain visible in the outgoing references and disassembly, and procedure_references(incoming) reads the same ReferenceManager stream without the in-body exclusion (it omits synthetic entry-point references as well) to separate the cases. Sources outside the program's observed references still require an external scan (for example otool -tV, pairing adrp with add or ldr) before concluding there are none.";
+  "Ghidra's ReferenceManager returned no actionable incoming references from outside this function's body in this session. An empty incoming list reflects what this analysis resolved, not proof that nothing references this function: synthetic entry-point references are omitted before the dossier's body filter, and sources inside the body are excluded (a self-recursive call is one), so the list can be empty even when such edges exist. In-body edges remain visible in the outgoing references and disassembly, and procedure_references(incoming) reads the same ReferenceManager stream without the in-body exclusion (it omits synthetic entry-point references as well) to separate the cases. " +
+  UNRECORDED_REFERENCE_CHECKS;
 
 export const ghidraEmptyExternalOutgoingLimitation =
   "Ghidra's ReferenceManager returned no actionable outgoing references for this external function in this session. An external function's defining body is not part of this program database, so its outgoing list cannot describe what the function references: this program's call sites (its incoming references and callers) and the defining artifact are the checks before concluding anything about its behavior.";
@@ -192,6 +203,11 @@ export const ghidraOperationLimitations = (
         "Each page examines at most ghidra.instruction_search_max_instructions instructions (REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS, default 1000000). A page that reaches it returns its matches with truncated true and a next_cursor; continue with that cursor or raise the setting with update_analysis_settings. A cursor resumes the same target, profile, query and scope; procedure names are read live on each page.",
         "An unbounded search covers loaded, initialized, non-overlay memory and lists skipped blocks; start/end select any address space, including an overlay. Regex mode uses Java Pattern semantics.",
       ];
+    case "derive_byte_signature":
+      return [
+        "Open bytes come from Ghidra's operand masks, references and relocation table. An address built by several instructions can keep a fixed part, such as the upper half in a MIPS lui or ARM movt, and then the signature may not match a build that moved the data.",
+        "Unique means unique in this image. A match in another build shows the same instructions, not that the function behaves the same.",
+      ];
     case "address_to_file_offset":
       return [
         "Offsets come from Ghidra source-byte mappings, not virtual-address arithmetic. Uninitialized memory, missing mappings and ambiguous mappings fail explicitly.",
@@ -251,7 +267,7 @@ export const ghidraOperationLimitations = (
       ];
     case "procedure_references":
       return [
-        "References cover the complete Ghidra function-body AddressSet and exact entry, including instruction-interior destinations and embedded-data sources; an enclosing address span does not establish function ownership.",
+        "For a function, references cover its complete Ghidra function-body AddressSet and exact entry, including instruction-interior destinations and embedded-data sources; an enclosing address span does not establish function ownership.",
         "Reference kinds are direct Ghidra ReferenceManager observations; unresolved computed flows without a target are absent and remain unknown.",
         "Synthetic Ghidra entry-point references without actionable memory sources are omitted.",
       ];
@@ -310,6 +326,19 @@ export const checkpointCapabilities = (): readonly CapabilityDescriptor[] =>
   CAPABILITIES.map((capability) => ({
     ...capability,
     limitations: limitationsFor(capability.operation, "owned-checkpoint"),
+  }));
+
+export const refusedConfigurationCapabilities = (refusal: {
+  readonly code: ProviderRejectionCode;
+  readonly reason: string;
+  readonly remediation: string;
+}): readonly CapabilityDescriptor[] =>
+  CAPABILITIES.map((capability) => ({
+    ...capability,
+    available: false,
+    reason: refusal.reason,
+    availabilityCode: refusal.code,
+    remediation: refusal.remediation,
   }));
 
 export const existingProjectCapabilities = (

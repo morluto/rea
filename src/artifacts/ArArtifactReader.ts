@@ -95,6 +95,9 @@ export class ArArtifactReader extends PositionalArtifactReader<
         ? headerWindow.bytes.subarray(start, start + length)
         : undefined;
     };
+    const readBuffered = async (position: number, length: number) =>
+      readFromWindow(position, length) ?? (await read(position, length));
+    let unexpectedPadding = false;
     let headers = 0;
     let symbolTables = 0;
     let leadingCoffLinkerMembers = 0;
@@ -140,27 +143,23 @@ export class ArArtifactReader extends PositionalArtifactReader<
         archiveKind === "regular" &&
         leadingCoffLinkerMembers === 2 &&
         (headers === 2 || (headers === 3 && nameTable !== undefined));
-      const step = await readArMember(
-        async (position, length) =>
-          readFromWindow(position, length) ?? (await read(position, length)),
-        fileSize,
-        offset,
-        {
-          archiveKind,
-          allowCoffEcIndex,
-          nameTable,
-          maxNameBytes: this.limits.name_bytes,
-        },
-      );
+      const step = await readArMember(readBuffered, fileSize, offset, {
+        archiveKind,
+        allowCoffEcIndex,
+        nameTable,
+        maxNameBytes: this.limits.name_bytes,
+      });
       if (!step.ok) {
         if (step.error.kind === "name-limit")
           limit("name_bytes", step.error.required);
-        else if (
-          step.error.kind === "inline-name-bounds" &&
-          step.error.length <= step.error.available
-        )
-          limit("name_bytes", step.error.length);
-        else if (step.error.kind === "truncated-header") {
+        else if (step.error.kind === "inline-name-bounds") {
+          if (step.error.length <= step.error.available)
+            limit("name_bytes", step.error.length);
+          else
+            limitations.push(
+              `Truncated ar member name at byte ${String(offset + AR_HEADER_BYTES)}: the header declares ${String(step.error.length)} byte(s) of inline name, but only ${String(step.error.available)} byte(s) are available in the ${String(fileSize)}-byte file.`,
+            );
+        } else if (step.error.kind === "truncated-header") {
           terminalFailure = truncatedArtifact(
             this.format,
             `ar member header at byte ${String(offset)} needs ${String(AR_HEADER_BYTES)} bytes; the file holds ${String(fileSize - offset)}.`,
@@ -207,9 +206,12 @@ export class ArArtifactReader extends PositionalArtifactReader<
                 (firstSymbolName === "/" || firstSymbolName === "/SYM64/")))));
       const external = archiveKind === "thin" && !isNameTable && !isSymbolTable;
       const storedBytes = external ? 0 : size;
-      const next = offset + AR_HEADER_BYTES + storedBytes + (storedBytes % 2);
-      if (next > fileSize) {
-        limitations.push(`Truncated ar member at byte ${String(offset)}.`);
+      const memberEnd = offset + AR_HEADER_BYTES + storedBytes;
+      if (memberEnd > fileSize) {
+        const available = fileSize - (offset + AR_HEADER_BYTES);
+        limitations.push(
+          `Truncated ar member at byte ${String(offset)}: the header declares ${String(storedBytes)} byte(s) of member data, but only ${String(available)} byte(s) are available in the ${String(fileSize)}-byte file.`,
+        );
         break;
       }
       if (isNameTable) {
@@ -291,6 +293,22 @@ export class ArArtifactReader extends PositionalArtifactReader<
           });
         }
       }
+      const next = memberEnd + (storedBytes % 2);
+      if (next > fileSize) {
+        limitations.push(
+          `The ar member at byte ${String(offset)} is missing its final padding byte at byte ${String(memberEnd)}.`,
+        );
+        break;
+      }
+      if (!unexpectedPadding && next > memberEnd) {
+        const byte = (await readBuffered(memberEnd, 1))[0];
+        if (byte !== 0x0a && byte !== 0) {
+          unexpectedPadding = true;
+          limitations.push(
+            `Unexpected ar member padding at byte ${String(memberEnd)}. The byte is outside the stored member.`,
+          );
+        }
+      }
       nearPreviousHeader = next - offset <= AR_HEADER_PREFETCH_GAP_BYTES;
       offset = next;
     }
@@ -317,6 +335,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       coverage: {
         status:
           offset === fileSize &&
+          !unexpectedPadding &&
           unsafeNames === 0 &&
           misplacedNameTables === 0 &&
           thinSecondLinkers === 0

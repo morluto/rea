@@ -29,6 +29,7 @@ import { bamlDocumentSummaryViewResultSchema } from "./summarySchemas/bamlDocume
 import { batchDecompileSummaryViewResultSchema } from "./summarySchemas/batchDecompileSummarySchema.js";
 import { binaryLayoutSummaryViewResultSchema } from "./summarySchemas/binaryLayoutSummarySchema.js";
 import { browserScenarioSummaryViewResultSchema } from "./summarySchemas/browserScenarioSummarySchema.js";
+import { nativeUiScenarioSummaryViewResultSchema } from "./nativeUiScenarioView.js";
 import { byteEntropySummaryViewResultSchema } from "./summarySchemas/byteEntropySummarySchema.js";
 import { dartAotSummaryViewResultSchema } from "./summarySchemas/dartAotSummarySchema.js";
 import { debPackageSummaryViewResultSchema } from "./summarySchemas/debPackageSummarySchema.js";
@@ -40,6 +41,7 @@ import { erlangBeamSummaryViewResultSchema } from "./summarySchemas/erlangBeamSu
 import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySchema.js";
 import { evmInterfaceSummaryViewResultSchema } from "./summarySchemas/evmInterfaceSummarySchema.js";
 import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchiveSummarySchema.js";
+import { netTraceSummaryViewResultSchema } from "./summarySchemas/netTraceSummarySchema.js";
 import { featureTraceSummaryViewResultSchema } from "./summarySchemas/featureTraceSummarySchemas.js";
 import { firmwareMmioSummaryViewResultSchema } from "./summarySchemas/firmwareMmioSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
@@ -116,6 +118,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_erlang_beam: erlangBeamSummaryViewResultSchema,
   inspect_devicetree: devicetreeSummaryViewResultSchema,
   inspect_evtx_archive: evtxArchiveSummaryViewResultSchema,
+  inspect_nettrace: netTraceSummaryViewResultSchema,
   inspect_esp_nvs: espNvsSummaryViewResultSchema,
   inspect_firmware_mmio: firmwareMmioSummaryViewResultSchema,
   inspect_firmware_vector_table: firmwareVectorTableSummaryViewResultSchema,
@@ -128,6 +131,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_native_exports: nativeExportsSummaryViewResultSchema,
   inspect_pe_imports: peImportsSummaryViewResultSchema,
   inspect_pe_resources: peResourcesSummaryViewResultSchema,
+  inspect_visual_basic: visualBasicSummaryViewResultSchema,
   inspect_elf_dependencies: elfDependenciesSummaryViewResultSchema,
   inspect_byte_entropy: byteEntropySummaryViewResultSchema,
   gdb_console: gdbCommandSummaryViewResultSchema,
@@ -148,6 +152,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_managed_members: managedMemberSummaryViewResultSchema,
   inspect_web_network_capture: webNetworkCaptureSummaryViewResultSchema,
   capture_browser_scenario: browserScenarioSummaryViewResultSchema,
+  capture_native_ui_scenario: nativeUiScenarioSummaryViewResultSchema,
   inspect_android_package: androidPackageSummaryViewResultSchema,
   inspect_android_jni_bindings: androidJniSummaryViewResultSchema,
   inspect_android_class: androidClassSummaryViewResultSchema,
@@ -192,7 +197,6 @@ const retainedSummaryViewResultSchemas = {
   recover_protobuf_descriptors: protobufDescriptorsSummaryViewResultSchema,
   inventory_managed_features: managedFeatureInventorySummaryViewResultSchema,
   inspect_oci_image_layout: ociImageLayoutSummaryViewResultSchema,
-  inspect_visual_basic: visualBasicSummaryViewResultSchema,
   inspect_native_instruction: null,
   read_bytes: nativeByteReadSummaryViewResultSchema,
   inspect_file_strings: fileStringsSummaryViewResultSchema,

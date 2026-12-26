@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it } from "vitest";
@@ -45,17 +46,7 @@ const invoke = async (argv: readonly string[]) => {
   };
   const cli = createCommandCli();
   registerJebCommands(cli, silentLogger, {}, provider);
-  let stdout = "";
-  let exitCode = 0;
-  await cli.serve([...argv], {
-    env: {},
-    exit: (code) => {
-      exitCode = code;
-    },
-    stdout: (text) => {
-      stdout += text;
-    },
-  });
+  const { stdout, exitCode } = await serveInProcessCli(cli, [...argv]);
   return {
     exitCode,
     output: JSON.parse(stdout) as Record<string, unknown>,

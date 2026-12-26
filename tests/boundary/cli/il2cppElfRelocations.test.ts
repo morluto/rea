@@ -210,3 +210,59 @@ cliTest.for([
     expect(JSON.stringify(unresolved.json)).toContain(ambiguity);
   },
 );
+
+cliTest(
+  "discards a MetadataRegistration candidate whose count fields are imported relocations",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-il2cpp-elf-counts-");
+    const metadataPath = join(root, "global-metadata.dat");
+    const binaryPath = join(root, "libil2cpp.so");
+    await writeFile(metadataPath, createLinkedIl2cppMetadataFixture().bytes);
+
+    const image = createIl2cppBinaryFixture({
+      duplicateMetadataRegistration: true,
+    });
+    const inspect = async (value: bigint, offsets: readonly number[]) => {
+      await writeFile(
+        binaryPath,
+        createElfFixture(image, {
+          symbolDefinition: { value, section: 0 },
+          unresolvedRelocations: offsets.map((offset) => ({
+            offset,
+            kind: 257,
+          })),
+        }),
+      );
+      return cli.run({
+        arguments: [
+          "inspect-il2cpp-metadata",
+          metadataPath,
+          "--binary",
+          binaryPath,
+          "--json",
+        ],
+      });
+    };
+
+    const linked = await inspect(0n, [0x8d0, 0x8e0]);
+    expect(linked.exitCode, JSON.stringify(linked.json)).toBe(0);
+    expect(parseMetadata(linked.json).binary).toMatchObject({
+      types_field: `0x${(FIXTURE_BINARY_BASE + 0x830n).toString(16)}`,
+    });
+
+    const oneImported = await inspect(0n, [0x8d0]);
+    expect(oneImported.exitCode).toBe(1);
+    expect(JSON.stringify(oneImported.json)).toContain(
+      "A possible MetadataRegistration has unresolved candidate fields",
+    );
+
+    const unresolved = await inspect(
+      FIXTURE_BINARY_BASE + 0xe00n,
+      [0x8d0, 0x8e0],
+    );
+    expect(unresolved.exitCode).toBe(1);
+    expect(JSON.stringify(unresolved.json)).toContain(
+      "A possible MetadataRegistration has unresolved candidate fields",
+    );
+  },
+);

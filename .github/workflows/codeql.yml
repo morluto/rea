@@ -20,21 +20,6 @@ on:
       - ".git-blame-ignore-revs"
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "tests/**"
-      - "scripts/fixtures/**"
-      - "scripts/verify/**"
-      - "scripts/verify-real-*.mjs"
-      - "scripts/verify-*-client.mjs"
-      - "**/*.test.*"
-      - "**/*.fixture.*"
-      - "**/test_*.py"
-      - "**/*_test.py"
-      - "**/*.md"
-      - "**/*.mermaid"
-      - "**/*.csv"
-      - "licenses/**"
-      - ".git-blame-ignore-revs"
   schedule:
     - cron: "37 5 * * 1"
   workflow_dispatch:
@@ -56,7 +41,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     outputs:
-      run: ${{ steps.scope.outputs.run }}
       languages: ${{ steps.scope.outputs.languages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,8 +67,7 @@ jobs:
     needs: scope
     if: >-
       vars.REA_CODEQL_ADVANCED == 'true' && !cancelled() &&
-      (github.event_name != 'pull_request' ||
-       (needs.scope.result == 'success' && needs.scope.outputs.run == 'true'))
+      (github.event_name != 'pull_request' || needs.scope.result == 'success')
     name: Analyze production (${{ matrix.language }})
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45

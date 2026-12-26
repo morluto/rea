@@ -4,6 +4,7 @@ import { mqlProgram } from "./mqlProgram.fixture.js";
 import {
   MQL_PROGRAM_HEADER_BYTES,
   MQL_PROGRAM_MAX_RESOURCES,
+  MQL_PROGRAM_RESOURCE_RECORD_BYTES,
   MQL_PROGRAM_RESOURCES_LIMIT,
   hasMqlProgramMagic,
   mqlProgramResourceTableRange,
@@ -42,6 +43,41 @@ it("does not produce empty resource-gap ranges", () => {
     mqlProgram({ resources: [{ name: "a", payload: Buffer.alloc(8) }] }),
   );
   expect(layout.unclaimedRanges ?? []).toEqual([]);
+});
+
+it("exposes slot padding minus payload-covered extents, merged", () => {
+  const bytes = mqlProgram({
+    resources: [
+      { name: "a", payload: Buffer.from("HELLO") },
+      { name: "b", payload: Buffer.alloc(16) },
+      { name: "c", payload: Buffer.alloc(20) },
+    ],
+  });
+  const table = bytes.readUInt32LE(0x18);
+  const payload = table + 3 * MQL_PROGRAM_RESOURCE_RECORD_BYTES;
+  const layout = layoutOf(bytes);
+  expect(layout.slotPaddingRanges).toEqual([
+    { offset: payload + 5, length: 11 },
+    { offset: payload + 32 + 20, length: 12 },
+  ]);
+  bytes.writeUInt32LE(0, table + 2 * MQL_PROGRAM_RESOURCE_RECORD_BYTES);
+  expect(layoutOf(bytes).slotPaddingRanges).toEqual([]);
+});
+
+it("splits slot padding around a partially overlapping payload", () => {
+  const bytes = mqlProgram({
+    resources: [
+      { name: "a", payload: Buffer.from("HELLO") },
+      { name: "b", payload: Buffer.alloc(4) },
+    ],
+  });
+  const table = bytes.readUInt32LE(0x18);
+  const payload = table + 2 * MQL_PROGRAM_RESOURCE_RECORD_BYTES;
+  bytes.writeUInt32LE(8, table + MQL_PROGRAM_RESOURCE_RECORD_BYTES);
+  expect(layoutOf(bytes).slotPaddingRanges).toEqual([
+    { offset: payload + 5, length: 3 },
+    { offset: payload + 12, length: 12 },
+  ]);
 });
 
 describe("MetaTrader program header", () => {

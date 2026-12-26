@@ -191,7 +191,10 @@ it("preserves exact cancellation after an overlay descriptor read", async () => 
 
 it.each([
   [0, "invalid DOS MZ page count or final-page size"],
-  [4, "truncated DOS MZ load module"],
+  [
+    4,
+    "truncated DOS MZ load module: the image ends at byte 1696 but the file has 1184 bytes",
+  ],
 ] as const)(
   "preserves early extent failure before Windows inspection (pages=%s)",
   async (pages, error) => {

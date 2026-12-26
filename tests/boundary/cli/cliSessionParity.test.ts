@@ -1,5 +1,8 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect } from "vitest";
 
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   cliProcessEnvironment,
   cliTest,
@@ -36,5 +39,39 @@ cliTest.for([
     });
     expect(fresh.stdout + fresh.stderr).not.toBe("");
     expect(shared).toStrictEqual(fresh);
+  },
+);
+
+cliTest(
+  "loads the complete CLI only when a session command needs it",
+  async ({ cliCommandSession }) => {
+    const home = await createTestTempDirectory("rea-session-imports-");
+    const marker = join(home, "complete-cli");
+    const hook = `import { registerHooks } from "node:module";
+import { writeFileSync } from "node:fs";
+registerHooks({ load(url, context, next) {
+  if (url.endsWith("/dist/cli-runtime/cli.js")) writeFileSync(${JSON.stringify(marker)}, "loaded");
+  return next(url, context);
+} });`;
+    const environment = definedCliEnvironment(
+      cliProcessEnvironment(
+        {
+          NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hook)}`,
+        },
+        undefined,
+        home,
+      ),
+    );
+    const run = (args: string[]) =>
+      cliCommandSession.run({ arguments: args, cwd: home, environment });
+    const version = await run(["--version"]);
+    expect(version.exitCode, version.stderr).toBe(0);
+    const worker = cliCommandSession.processId();
+    expect(worker).toEqual(expect.any(Number));
+    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    const index = await run(["completions", "--llms"]);
+    expect(index.exitCode, index.stderr).toBe(0);
+    expect(cliCommandSession.processId()).toBe(worker);
+    expect(await readFile(marker, "utf8")).toBe("loaded");
   },
 );

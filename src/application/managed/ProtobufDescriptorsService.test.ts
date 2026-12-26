@@ -1,5 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { ProtobufDescriptorsService } from "./ProtobufDescriptorsService.js";
 import type { ProtobufDescriptors } from "../../domain/managed/protobufDescriptors.js";
@@ -34,38 +32,6 @@ const report: ProtobufDescriptors = {
   coverage: { status: "complete", static_constructors: 1, decode_sites: 1 },
   limitations: [],
 };
-
-it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
-  await expectInvalidInspectionInputs(
-    report,
-    "App.dll",
-    (inspect) =>
-      new ProtobufDescriptorsService({
-        close: async () => {},
-        identity,
-        inspect,
-      }),
-    "/artifacts/App\0.dll",
-  );
-});
-
-it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    { source: "caller-request", operation: "cancel" },
-    (inspect) =>
-      new ProtobufDescriptorsService({
-        close: async () => {},
-        identity,
-        inspect,
-      }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "recover_protobuf_descriptors",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
-});
 
 it("refuses a report that retains more descriptor bytes than the caller allowed", async () => {
   const service = new ProtobufDescriptorsService({

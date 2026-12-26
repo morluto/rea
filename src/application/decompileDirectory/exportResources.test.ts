@@ -1,4 +1,4 @@
-import { lstat, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
@@ -64,7 +64,6 @@ it.each([false, true])(
     } finally {
       close.mockRestore();
       await resources.close();
-      await rm(root, { recursive: true, force: true });
     }
   },
 );
@@ -142,6 +141,5 @@ it("stages without publishing, discards unpublished bytes, and reports a staging
     expect(await readdir(root)).toEqual(["published"]);
   } finally {
     await resources.close();
-    await rm(root, { recursive: true, force: true });
   }
 });

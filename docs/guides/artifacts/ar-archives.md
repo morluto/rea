@@ -77,6 +77,10 @@ The object starts at offset 80 and extraction writes three bytes. The
 alignment byte at offset 83 lies outside the object. The next header starts
 at offset 84.
 
+REA accepts newline and zero alignment bytes. For any other value, it
+reports the first unexpected byte offset and marks coverage `unknown`.
+The member and the next header keep their original boundaries.
+
 ## Extract members with the same name
 
 Two ordinary members can have identical `logical_path` and `source_path`

@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { inspectPeResourcesInputSchema } from "../../../src/domain/native/peResources.js";
+import { inspectVisualBasicInputSchema } from "../../../src/domain/native/visualBasic.js";
 import { inspectPeCertificatesInputSchema } from "../../../src/domain/native/peCertificates.js";
 import { inspectPeImportsInputSchema } from "../../../src/domain/native/peImports.js";
 import { inspectElfNotesInputSchema } from "../../../src/domain/native/elfNotes.js";
@@ -17,10 +18,9 @@ import { inspectNativeExportsInputSchema } from "../../../src/domain/native/nati
 import { inspectAppleIpsInputSchema } from "../../../src/domain/native/appleIps.js";
 import { inspectWindowsShortcutInputSchema } from "../../../src/domain/native/windowsShortcut.js";
 import { inspectApkSignatureInputSchema } from "../../../src/domain/apkSignature/apkSignatureQuery.js";
-import { inspectVisualBasicInputSchema } from "../../../src/domain/native/visualBasic.js";
+import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.js";
 import { VisualBasicProvider } from "../../../src/native/pe/VisualBasicProvider.js";
 import { visualBasicFixture } from "../../../src/native/pe/VisualBasic.fixture.js";
-import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.js";
 import { PeCertificatesProvider } from "../../../src/native/pe/PeCertificatesProvider.js";
 import { PeImportsProvider } from "../../../src/native/pe/PeImportsProvider.js";
 import { elfNoteFixture } from "../../../src/native/elf/ElfNotes.fixture.js";
@@ -59,17 +59,6 @@ const cases = [
     make: inspectionFactory(PeResourcesProvider, inspectPeResourcesInputSchema),
   },
   {
-    name: "PE certificates",
-    make: inspectionFactory(
-      PeCertificatesProvider,
-      inspectPeCertificatesInputSchema,
-    ),
-  },
-  {
-    name: "PE imports",
-    make: inspectionFactory(PeImportsProvider, inspectPeImportsInputSchema),
-  },
-  {
     name: "Visual Basic",
     fixture: () => visualBasicFixture().bytes,
     report: {
@@ -79,6 +68,17 @@ const cases = [
       ]),
     },
     make: inspectionFactory(VisualBasicProvider, inspectVisualBasicInputSchema),
+  },
+  {
+    name: "PE certificates",
+    make: inspectionFactory(
+      PeCertificatesProvider,
+      inspectPeCertificatesInputSchema,
+    ),
+  },
+  {
+    name: "PE imports",
+    make: inspectionFactory(PeImportsProvider, inspectPeImportsInputSchema),
   },
   {
     name: "ELF notes",

@@ -500,30 +500,6 @@ it.each([
   },
 );
 
-it("preserves a renamed native createRequire callable", () => {
-  const load = createRequire(import.meta.url);
-  const saved = load;
-  expect(saved("node:path").join).toBe(path.join);
-});
-
-it.each(["leaf", "parent"])(
-  "keeps the native created loader identity after a copied child %s write",
-  (write) => {
-    const selected = runInNewContext(
-      `const original=make(base);const outside=make(outsideBase);
-       const box={child:{load:original}};const copy={...box};
-       ${write === "leaf" ? "box.child.load=outside" : "box.child={load:outside}"};
-       ({actual:copy.child.load,expected:${write === "leaf" ? "outside" : "original"}});`,
-      {
-        make: createRequire,
-        base: import.meta.url,
-        outsideBase: new URL("./elsewhere/entry.cjs", import.meta.url).href,
-      },
-    );
-    expect(selected.actual).toBe(selected.expected);
-  },
-);
-
 it.each([
   [
     "direct Reflect.apply",

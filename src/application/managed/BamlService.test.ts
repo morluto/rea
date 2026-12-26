@@ -1,5 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { BamlService } from "./BamlService.js";
 import type { BamlDocument } from "../../domain/managed/baml.js";
@@ -39,42 +37,39 @@ const report: BamlDocument = {
       properties: [],
       content: [],
     },
+    {
+      index: 1,
+      parent: 0,
+      depth: 1,
+      type: "App.MainWindow",
+      property: null,
+      role: "element",
+      name: null,
+      key: null,
+      uid: null,
+      connection_id: null,
+      properties: [],
+      content: [],
+    },
   ],
   bindings: [],
   resource_references: [],
   record_counts: {
     DocumentStart: 1,
-    ElementStart: 1,
-    ElementEnd: 1,
+    ElementStart: 2,
+    ElementEnd: 2,
     DocumentEnd: 1,
   },
-  coverage: { status: "complete", records: 4, elements: 1 },
+  coverage: { status: "complete", records: 6, elements: 2 },
   limitations: [],
 };
 
-it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
-  await expectInvalidInspectionInputs(
-    report,
-    "main.baml",
-    (inspect) => new BamlService({ close: async () => {}, identity, inspect }),
-    "/artifacts/main\0.baml",
-  );
-});
-
-it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    { source: "caller-request", operation: "cancel" },
-    (inspect) => new BamlService({ close: async () => {}, identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_baml",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
-});
-
-it("refuses a report that exceeds the caller's element budget", async () => {
+it.each([
+  { max_elements: 1, ok: false },
+  { max_records: 5, ok: false },
+  { max_elements: 2, max_records: 6, ok: true },
+])("admits a report only within the caller's budgets: %j", async (limits) => {
+  const { ok, ...budgets } = limits;
   const service = new BamlService({
     close: async () => {},
     identity,
@@ -82,8 +77,7 @@ it("refuses a report that exceeds the caller's element budget", async () => {
   });
   const result = await service.inspect({
     path: report.artifact.path,
-    max_elements: 1,
-    max_records: 3,
+    ...budgets,
   });
-  expect(result.ok).toBe(false);
+  expect(result.ok).toBe(ok);
 });

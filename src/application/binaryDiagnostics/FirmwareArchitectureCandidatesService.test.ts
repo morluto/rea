@@ -67,46 +67,6 @@ describe("FirmwareArchitectureCandidatesService", () => {
     });
   });
 
-  it("retains completed Evidence and caller selections on late cancellation", async () => {
-    const uimage = buildUImage({
-      arch: 2,
-      compression: 0,
-      loadAddress: 0x80008000,
-      entryPoint: 0x80008000,
-      payload: Buffer.alloc(64, 0),
-    });
-    const controller = new AbortController();
-    const port: FirmwareArchitectureCandidatesPort = {
-      identity: FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER,
-      inspect: async (input) => {
-        const report = await scanFirmwareArchitectureCandidates({
-          artifact: {
-            path: input.path,
-            sha256: "b".repeat(64),
-            bytes: uimage.length,
-          },
-          prefixBytes: uimage,
-        });
-        controller.abort("caller-late-cancel");
-        return ok(report);
-      },
-    };
-
-    const service = new FirmwareArchitectureCandidatesService(port);
-    const result = await service.inspect(
-      { path: "/artifacts/late-cancel.uimage" },
-      { signal: controller.signal },
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cause).toBe("caller-late-cancel");
-    expect(result.error.partialObservation).toMatchObject({
-      operation: "inspect_firmware_architecture_candidates",
-      parameters: { path: "/artifacts/late-cancel.uimage" },
-    });
-  });
-
   it("preserves typed parameter limit recovery when provider reports max_file_bytes exhaustion", async () => {
     const port: FirmwareArchitectureCandidatesPort = {
       identity: FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER,

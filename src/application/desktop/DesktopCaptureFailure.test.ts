@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { AnalysisCleanupLease } from "../../resources/AnalysisCleanupLease.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
+import { expectResultError } from "../../../tests/support/expectResultValue.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
@@ -320,14 +322,14 @@ describe("projectFailure", () => {
           controller.signal,
         );
         expect(owner).toBeDefined();
-        expect(result).toMatchObject({
-          error: "Desktop capture failed",
+        const failure = projectAnalysisError(expectResultError(result));
+        expect(failure).toMatchObject({
           code,
           category,
           ...(closeFails ? { details: { resources: [entry] } } : {}),
         });
         if (oversized && !closeFails)
-          expect(result).toMatchObject({
+          expect(failure).toMatchObject({
             message: expect.stringContaining("larger than 1 MiB"),
           });
       } finally {

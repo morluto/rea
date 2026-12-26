@@ -69,7 +69,6 @@ import {
 const ASSETUTIL = "/usr/bin/assetutil";
 const ASSETUTIL_TIMEOUT_MS = 60_000;
 const OPERATION = "inspect_asset_catalog";
-const MAX_CATALOG_BYTES = 64 * 1024 * 1024;
 
 export type AssetUtilLauncher = (
   options: OwnedProviderProcessSpawnOptions,
@@ -350,7 +349,7 @@ const inspectAssetCatalogEntry = async (input: {
   readonly signal?: AbortSignal;
 }) => {
   const { entry, reader, signal } = input;
-  const sha256 = await digestBounded(reader, entry, signal);
+  const sha256 = await catalogDigest(reader, entry, signal);
   const before = await lstat(entry.adapterKey, { bigint: true });
   if (
     !before.isFile() ||
@@ -377,7 +376,7 @@ const inspectAssetCatalogEntry = async (input: {
   if (
     !after.isFile() ||
     !sameArtifactSourceIdentity(entry.sourceIdentity, after) ||
-    (await digestBounded(reader, entry, signal)) !== sha256
+    (await catalogDigest(reader, entry, signal)) !== sha256
   )
     throw new ArtifactReaderFailure(
       "integrity",
@@ -573,19 +572,13 @@ const assetUtilOutcomeContext = (
   },
 });
 
-const digestBounded = async (
+const catalogDigest = async (
   reader: DirectoryArtifactReader,
   entry: import("../../resources/index.js").ArtifactEntry,
   signal?: AbortSignal,
 ): Promise<string> => {
-  if (entry.declaredSize === null || entry.declaredSize > MAX_CATALOG_BYTES)
-    throw new ArtifactReaderFailure(
-      "limit",
-      `Asset catalog exceeds ${MAX_CATALOG_BYTES} bytes: ${entry.path}`,
-    );
   const stream = await reader.open(entry, signal);
   const hash = createHash("sha256");
-  let length = 0;
   for await (const chunk of stream) {
     if (isAborted(signal))
       throw new ArtifactReaderFailure(
@@ -593,14 +586,7 @@ const digestBounded = async (
         "Asset catalog inspection cancelled",
         { cause: signal.reason },
       );
-    const bytes = streamChunkToBuffer(chunk);
-    length += bytes.length;
-    if (length > MAX_CATALOG_BYTES)
-      throw new ArtifactReaderFailure(
-        "limit",
-        `Asset catalog exceeds byte limit: ${entry.path}`,
-      );
-    hash.update(bytes);
+    hash.update(streamChunkToBuffer(chunk));
   }
   return hash.digest("hex");
 };

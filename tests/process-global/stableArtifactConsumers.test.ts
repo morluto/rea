@@ -13,7 +13,7 @@ import { BinaryHardeningProvider } from "../../src/native/hardening/BinaryHarden
 import { inspectPeLoadConfigInputSchema } from "../../src/domain/native/peLoadConfig.js";
 import { inspectPeOverlayInputSchema } from "../../src/domain/native/peOverlay.js";
 import { inspectBinaryHardeningInputSchema } from "../../src/domain/native/binaryHardening.js";
-import { open, writeFile, type FileHandle } from "node:fs/promises";
+import { open, utimes, writeFile, type FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -133,10 +133,10 @@ import { VsixPackageService } from "../../src/application/vsix/VsixPackageServic
 import { vsixPackageFixture } from "../../src/vsix/VsixPackage.fixture.js";
 import { inspectVsixPackageInputSchema } from "../../src/domain/vsix/vsixPackage.js";
 import { PeResourcesProvider } from "../../src/native/pe/PeResourcesProvider.js";
+import { VisualBasicProvider } from "../../src/native/pe/VisualBasicProvider.js";
 import { Il2cppMetadataProvider } from "../../src/il2cpp/Il2cppMetadataProvider.js";
 import { ElfNotesProvider } from "../../src/native/elf/ElfNotesProvider.js";
 import { DwarfUnitsProvider } from "../../src/native/dwarf/DwarfUnitsProvider.js";
-import { VisualBasicProvider } from "../../src/native/pe/VisualBasicProvider.js";
 import { NativeToolchainProvider } from "../../src/native/toolchain/NativeToolchainProvider.js";
 import { NativeInitializersProvider } from "../../src/native/initializers/NativeInitializersProvider.js";
 import { ElfUnwindRangesProvider } from "../../src/native/elf/ElfUnwindRangesProvider.js";
@@ -152,10 +152,11 @@ import { NativeExportsProvider } from "../../src/native/exports/NativeExportsPro
 import { BeamProvider } from "../../src/erlang/BeamProvider.js";
 import { inspectElfNotesInputSchema } from "../../src/domain/native/elfNotes.js";
 import { inspectDwarfUnitsInputSchema } from "../../src/domain/native/dwarfUnits.js";
-import { inspectVisualBasicInputSchema } from "../../src/domain/native/visualBasic.js";
 import { identifyNativeToolchainInputSchema } from "../../src/domain/native/nativeToolchain.js";
 import { inspectNativeInitializersInputSchema } from "../../src/domain/native/nativeInitializers.js";
 import { inspectElfUnwindRangesInputSchema } from "../../src/domain/native/elfUnwindRanges.js";
+import { inspectProvisioningProfileInputSchema } from "../../src/domain/apple/provisioningProfile.js";
+import { ProvisioningProfileProvider } from "../../src/native/apple/ProvisioningProfileProvider.js";
 import { inspectAppleIpsInputSchema } from "../../src/domain/native/appleIps.js";
 import { inspectKernelModuleInputSchema } from "../../src/domain/native/kernelModule.js";
 import { inspectElfDebugLinkInputSchema } from "../../src/domain/native/elfDebugLink.js";
@@ -169,6 +170,7 @@ import { inspectErlangBeamInputSchema } from "../../src/domain/erlang/beam.js";
 import { ModelArtifactProvider } from "../../src/model/ModelArtifactProvider.js";
 import { ggufFixture, safetensorsFixture } from "../fixtures/model/model.js";
 import { inspectPeResourcesInputSchema } from "../../src/domain/native/peResources.js";
+import { inspectVisualBasicInputSchema } from "../../src/domain/native/visualBasic.js";
 import { peResourceFixture } from "../../src/domain/pe/peResources.fixture.js";
 import { createServer } from "../../src/server/createServer.js";
 import { createTestBinarySession } from "../fixtures/binarySession.js";
@@ -321,6 +323,8 @@ it("reports a NuGet package changed after hashing when its ZIP decode fails", as
   const path = await selectedImage();
   const bytes = await nugetNupkgFixture();
   await writeFile(path, bytes);
+  const beforeRewrite = new Date("2000-01-01T00:00:00Z");
+  await utimes(path, beforeRewrite, beforeRewrite);
   fault.blockNew = false;
   const enumerate = ZipReader.prototype.getEntriesGenerator;
   const enumeration = vi
@@ -1429,11 +1433,11 @@ const stableArtifactProviders = [
   ...staticProviders,
   ["ELF notes", () => new ElfNotesProvider()],
   ["DWARF units", () => new DwarfUnitsProvider()],
-  ["Visual Basic", () => new VisualBasicProvider()],
   ["native toolchain", () => new NativeToolchainProvider()],
   ["native initializers", () => new NativeInitializersProvider()],
   ["ELF unwind ranges", () => new ElfUnwindRangesProvider()],
   ["Apple IPS", () => new AppleIpsProvider()],
+  ["provisioning profile", () => new ProvisioningProfileProvider()],
   ["kernel module", () => new KernelModuleProvider()],
   ["ELF debug link", () => new ElfDebugLinkProvider()],
   ["ELF dependencies", () => new ElfDependenciesProvider()],
@@ -1444,6 +1448,7 @@ const stableArtifactProviders = [
   ["release exposure", () => new ReleaseExposureReader()],
   ["binary hardening", () => new BinaryHardeningProvider()],
   ["PE imports", () => new PeImportsProvider()],
+  ["Visual Basic", () => new VisualBasicProvider()],
   ["Windows shortcut", () => new WindowsShortcutProvider()],
   ["native exports", () => new NativeExportsProvider()],
   ["Python pyc", () => new PythonPycProvider()],
@@ -1493,11 +1498,6 @@ const inspectFileFailure = (
       inspectDwarfUnitsInputSchema.parse({ path }),
       options,
     );
-  if (provider instanceof VisualBasicProvider)
-    return provider.inspect(
-      inspectVisualBasicInputSchema.parse({ path }),
-      options,
-    );
   if (provider instanceof NativeToolchainProvider)
     return provider.inspect(
       identifyNativeToolchainInputSchema.parse({ path }),
@@ -1516,6 +1516,12 @@ const inspectFileFailure = (
   if (provider instanceof AppleIpsProvider)
     return provider.inspect(
       inspectAppleIpsInputSchema.parse({ path }),
+      options,
+    );
+  if (provider instanceof ProvisioningProfileProvider)
+    return provider.inspect(
+      inspectProvisioningProfileInputSchema.parse({ path }),
+      undefined,
       options,
     );
   if (provider instanceof KernelModuleProvider)
@@ -1583,6 +1589,11 @@ const inspectFileFailure = (
       inspectPeResourcesInputSchema.parse({ path }),
       options,
     );
+  if (provider instanceof VisualBasicProvider)
+    return provider.inspect(
+      inspectVisualBasicInputSchema.parse({ path }),
+      options,
+    );
   if (provider instanceof ReleaseExposureReader)
     return provider.inspect({ path }, options, () => undefined);
   return provider.inspect({ path }, options);
@@ -1617,7 +1628,6 @@ it.each(
         expectedTag ??
           (provider instanceof ElfNotesProvider ||
           provider instanceof DwarfUnitsProvider ||
-          provider instanceof VisualBasicProvider ||
           provider instanceof NativeToolchainProvider ||
           provider instanceof ElfUnwindRangesProvider ||
           provider instanceof KernelModuleProvider ||
@@ -1626,6 +1636,7 @@ it.each(
           provider instanceof KernelBuildConfigProvider ||
           provider instanceof PeCertificatesProvider ||
           provider instanceof PeResourcesProvider ||
+          provider instanceof VisualBasicProvider ||
           provider instanceof NugetNupkgProvider ||
           provider instanceof PythonWheelProvider ||
           provider instanceof MavenGradleMetadataProvider
