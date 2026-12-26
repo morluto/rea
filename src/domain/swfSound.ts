@@ -39,6 +39,8 @@ export const readSwfSound = (
   const start = format === 2 ? 9 : 7;
   if (start > bytes.length)
     return err("SWF DefineSound has an incomplete MP3 seek offset.");
+  if (format === 2 && encoding.rate_code === 0)
+    return err("SWF DefineSound cannot select the 5.5 kHz rate for MP3.");
   return ok({
     metadata: {
       kind: "swf-sound",

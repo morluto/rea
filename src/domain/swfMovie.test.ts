@@ -192,7 +192,11 @@ it.each([
   [Buffer.of(42, 0, 0x7f, 1, 0, 0, 0), "uses reserved sound format 7"],
   [Buffer.of(42, 0, 0x30), "has an incomplete header"],
   [Buffer.of(0, 0, 0x30, 1, 0, 0, 0), "uses reserved character ID 0"],
-  [Buffer.of(42, 0, 0x2f, 1, 0, 0, 0, 0), "has an incomplete MP3 seek offset"],
+  [Buffer.of(42, 0, 0x23, 1, 0, 0, 0, 0), "has an incomplete MP3 seek offset"],
+  [
+    Buffer.of(42, 0, 0x23, 1, 0, 0, 0, 0, 0, 0xff, 0xfb),
+    "cannot select the 5.5 kHz rate for MP3",
+  ],
 ] as const)(
   "reports the reason an event sound was rejected (%#)",
   (payload, reason) => {
