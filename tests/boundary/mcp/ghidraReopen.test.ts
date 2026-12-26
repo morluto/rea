@@ -277,7 +277,7 @@ const disconnect = async (
 };
 
 describe.skipIf(process.platform === "win32")(
-  "Ghidra MCP session recovery over Unix sockets",
+  "Ghidra MCP request accounting over Unix sockets",
   () => {
     it("reports only admitted Ghidra work across cancellation and queue drain", async () => {
       const harness = await connectGhidra();
@@ -332,7 +332,12 @@ describe.skipIf(process.platform === "win32")(
         await harness.close();
       }
     });
+  },
+);
 
+describe.skipIf(process.platform === "win32")(
+  "Ghidra MCP session recovery over Unix sockets",
+  () => {
     it("keeps open lazy, reuses a live child, and replaces an exited child on reopen", async () => {
       const harness = closedAfterTest(await connectGhidra());
       expect((await harness.open()).isError).not.toBe(true);

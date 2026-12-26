@@ -198,6 +198,7 @@ describe("DDS headers", () => {
     [9, 8],
     [22, 8],
     [23, 4],
+    [36, 4],
     [47, 4],
     [67, 4],
     [87, 4],
@@ -270,20 +271,108 @@ describe("DDS headers", () => {
     },
   );
 
-  it.each(["RGBG", "GRGB"])("sizes legacy packed %s rows", async (fourCc) => {
-    const bytes = ddsDx10Fixture(68, 23, { width: 4, height: 3, pitch: 8 });
-    const header = bytes.subarray(0, 128);
-    header.write(fourCc, 84, "latin1");
-    const payload = bytes.subarray(148);
-    const result = await read("dds", Buffer.concat([header, payload]));
+  it.each(["RGBG", "GRGB", "UYVY", "YUY2"])(
+    "rounds up odd-width legacy packed %s rows",
+    async (fourCc) => {
+      const bytes = ddsDx10Fixture(68, 23, { width: 3, height: 3, pitch: 8 });
+      const header = bytes.subarray(0, 128);
+      header.write(fourCc, 84, "latin1");
+      const payload = bytes.subarray(148);
+      const result = await read("dds", Buffer.concat([header, payload]));
+      expect(result.metadata).toMatchObject({
+        four_cc: fourCc,
+        dx10: null,
+        expected_payload_bytes: 24,
+        payload_bytes: 23,
+        extent_check: "truncated",
+      });
+      expect(result.contents.get("payload.bin")?.equals(payload)).toBe(true);
+    },
+  );
+
+  it.each([
+    [116, 16],
+    [117, 2],
+  ] as const)(
+    "checks the payload extent of legacy D3DFORMAT %i at %i bytes per texel",
+    async (d3dFormat, texelBytes) => {
+      const header = ddsBc7Fixture(0).subarray(0, 128);
+      header.writeUInt32LE(d3dFormat, 84);
+      header.writeUInt32LE(2, 12);
+      header.writeUInt32LE(3, 16);
+      header.writeUInt32LE(2, 28);
+      const expected = (3 * 2 + 1) * texelBytes;
+      await Promise.all(
+        (
+          [
+            [0, "consistent"],
+            [-1, "truncated"],
+            [1, "trailing-bytes"],
+          ] as const
+        ).map(async ([difference, extent]) => {
+          const payload = Buffer.alloc(expected + difference, 0x55);
+          const result = await read("dds", Buffer.concat([header, payload]));
+          expect(result.metadata).toMatchObject({
+            dx10: null,
+            expected_payload_bytes: expected,
+            payload_bytes: payload.length,
+            extent_check: extent,
+          });
+          expect(result.coverage[0]?.status).toBe(
+            difference === 0 ? "complete" : "unknown",
+          );
+        }),
+      );
+    },
+  );
+
+  it.each([
+    [36, 0],
+    [36, 24],
+    [36, 48],
+    [110, 24],
+    [111, 24],
+    [112, 24],
+    [113, 24],
+    [114, 24],
+    [115, 24],
+  ] as const)(
+    "keeps numeric FourCC %i unresolved with %i payload bytes",
+    async (fourCc, payloadBytes) => {
+      const header = ddsBc7Fixture(0).subarray(0, 128);
+      header.writeUInt32LE(fourCc, 84);
+      header.writeUInt32LE(2, 12);
+      header.writeUInt32LE(3, 16);
+      header.writeUInt32LE(1, 28);
+      const payload = Buffer.alloc(payloadBytes, 0x55);
+      const result = await read("dds", Buffer.concat([header, payload]));
+      expect(result.metadata).toMatchObject({
+        four_cc: String.fromCharCode(fourCc, 0, 0, 0),
+        dx10: null,
+        expected_payload_bytes: null,
+        payload_bytes: payloadBytes,
+        extent_check: payloadBytes === 0 ? "truncated" : "consistent",
+      });
+      expect(result.coverage[0]).toMatchObject({
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          expect.stringContaining("D3DFORMAT or DXGI_FORMAT"),
+        ]),
+      });
+      expect(result.contents.get("payload.bin")).toEqual(
+        payloadBytes === 0 ? undefined : payload,
+      );
+    },
+  );
+
+  it("does not derive a payload size for an unlisted numeric FourCC", async () => {
+    const header = ddsBc7Fixture(0).subarray(0, 128);
+    header.writeUInt32LE(118, 84);
+    const result = await read("dds", Buffer.concat([header, Buffer.alloc(5)]));
     expect(result.metadata).toMatchObject({
-      four_cc: fourCc,
-      dx10: null,
-      expected_payload_bytes: 24,
-      payload_bytes: 23,
-      extent_check: "truncated",
+      expected_payload_bytes: null,
+      extent_check: "consistent",
     });
-    expect(result.contents.get("payload.bin")?.equals(payload)).toBe(true);
   });
 
   it("leaves a padded packed DDS pitch unresolved", async () => {
@@ -808,6 +897,43 @@ describe("KTX headers", () => {
     ]);
   });
 
+  it.each([
+    [0, 128, "match byteLength 64"],
+    [1, 64, "be zero for BasisLZ"],
+  ] as const)(
+    "retains KTX2 bytes when scheme %i contradicts the uncompressed level length",
+    async (scheme, uncompressed, reason) => {
+      const bytes = ktx2Fixture();
+      bytes.writeUInt32LE(scheme, 44);
+      bytes.writeBigUInt64LE(BigInt(uncompressed), 96);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        { status: "unknown", limitations: [expect.stringContaining(reason)] },
+      ]);
+      expect(result.metadata).toMatchObject({
+        extent_check: "consistent",
+        levels: [
+          { offset: 148, length: 64, uncompressed_length: uncompressed },
+        ],
+      });
+      expect(result.contents.get("dfd.bin")).toEqual(bytes.subarray(104, 148));
+      expect(result.contents.get("levels/0.bin")).toEqual(bytes.subarray(148));
+    },
+  );
+
+  it.each([2, 3])(
+    "allows a distinct KTX2 uncompressed length for scheme %i",
+    async (scheme) => {
+      const bytes = ktx2Fixture();
+      bytes.writeUInt32LE(scheme, 44);
+      bytes.writeBigUInt64LE(128n, 96);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
   it("accepts zero KTX2 alignment padding before the SGD", async () => {
     const base = ktx2Fixture();
     const bytes = Buffer.concat([
@@ -820,6 +946,7 @@ describe("KTX headers", () => {
     bytes.writeBigUInt64LE(152n, 64);
     bytes.writeBigUInt64LE(8n, 72);
     bytes.writeBigUInt64LE(160n, 80);
+    bytes.writeBigUInt64LE(0n, 96);
     const result = await read("ktx2", bytes);
     expect(result.entries.map((entry) => entry.path)).toEqual([
       "dfd.bin",

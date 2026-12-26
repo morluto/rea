@@ -48,13 +48,6 @@ import {
   readNativeHeaderFormat,
 } from "../../domain/binaryTarget.js";
 
-export const indexDestinationOccurrencesByPath = (
-  occurrences: readonly ArtifactOccurrence[],
-): ReadonlyMap<string, readonly ArtifactOccurrence[]> =>
-  groupByNonNullKey(occurrences, (occurrence) =>
-    hasDestinationPath(occurrence.entry_kind) ? occurrence.logical_path : null,
-  );
-
 export const createOccurrence = (
   entry: ArtifactEntry,
   path: string,
@@ -346,6 +339,27 @@ export const indexNonRootParentArtifacts = (
   return artifacts;
 };
 
+const sourceMapTargetPath = (
+  occurrence: ArtifactOccurrence,
+): string | undefined =>
+  occurrence.artifact_kind === "source-map" && occurrence.logical_path !== "."
+    ? occurrence.logical_path.slice(0, -".map".length)
+    : undefined;
+
+export const indexSourceMapTargets = (
+  occurrences: readonly ArtifactOccurrence[],
+): ReadonlyMap<string, readonly ArtifactOccurrence[]> => {
+  const targets = new Map<string, ArtifactOccurrence[]>();
+  for (const occurrence of occurrences) {
+    const path = sourceMapTargetPath(occurrence);
+    if (path !== undefined && !targets.has(path)) targets.set(path, []);
+  }
+  for (const occurrence of occurrences)
+    if (hasDestinationPath(occurrence.entry_kind))
+      targets.get(occurrence.logical_path)?.push(occurrence);
+  return targets;
+};
+
 export const createArtifactEdges = (
   rootArtifactId: string,
   occurrences: ArtifactOccurrence[],
@@ -353,7 +367,7 @@ export const createArtifactEdges = (
   traversalStatus: ArtifactReaderTraversal["status"],
   producer?: ArtifactCommand,
 ): { readonly edges: ArtifactEdge[]; readonly limitations: string[] } => {
-  let byPath: ReturnType<typeof indexDestinationOccurrencesByPath> | undefined;
+  let byPath: ReturnType<typeof indexSourceMapTargets> | undefined;
   const edges: ArtifactEdge[] = [];
   const limitations: string[] = [];
   for (const occurrence of occurrences) {
@@ -361,17 +375,11 @@ export const createArtifactEdges = (
       occurrence.logical_path === "." ||
       (occurrence.parent_occurrence_id !== null &&
         occurrence.artifact_id !== null);
-    const isSourceMap = occurrence.artifact_kind === "source-map";
-    const sourcePath =
-      isSourceMap && occurrence.logical_path !== "."
-        ? occurrence.logical_path.slice(0, -".map".length)
-        : undefined;
+    const sourcePath = sourceMapTargetPath(occurrence);
     const sourceCandidates =
       sourcePath === undefined
         ? undefined
-        : (byPath ??= indexDestinationOccurrencesByPath(occurrences)).get(
-            sourcePath,
-          );
+        : (byPath ??= indexSourceMapTargets(occurrences)).get(sourcePath);
     const mappedSource =
       sourceCandidates?.length === 1 &&
       sourceCandidates[0]?.entry_kind === "file" &&
@@ -420,7 +428,7 @@ export const createArtifactEdges = (
           : occurrence.format_metadata?.kind === "pyinstaller-entry" &&
               occurrence.format_metadata.bytecode_header === "derived"
             ? ("derived-from" as const)
-            : isSourceMap
+            : occurrence.artifact_kind === "source-map"
               ? mappedSource === undefined
                 ? ("contains" as const)
                 : ("maps-source" as const)
@@ -617,11 +625,6 @@ const artifactRoleForFormat = (
     format,
   };
 };
-
-export const classifyArtifactBytes = (
-  evidence: ArtifactClassificationEvidence,
-  fileSize: number,
-): ArtifactNode["format"] => classifyArtifactHeader(evidence, fileSize).format;
 
 export const classifyArtifactHeader = (
   evidence: ArtifactClassificationEvidence,

@@ -160,27 +160,27 @@ describe("UTF-8 NDJSON line buffer", () => {
   );
 });
 
-it("owns unread lines and partial bytes when the consumer returns the input slab", () => {
-  const lines = new Utf8NdjsonLineBuffer(() => 128);
-  const chunk = Buffer.from("1\n2\n3");
-  const iterator = lines.pushRaw(chunk);
-  expect(iterator.next().value).toEqual(ok("1"));
-  iterator.return(undefined);
-  chunk.fill(0x39);
-  expect(texts(lines.pushRaw(Buffer.from("4\n")))).toEqual(["2", "34"]);
-});
-it("releases a large slab after early return with a short unread line", () => {
-  const lines = new Utf8NdjsonLineBuffer(() => Buffer.poolSize * 4);
-  const chunk = Buffer.alloc(Buffer.poolSize * 4, 0x61);
-  chunk.write("\nx\n", chunk.length - 3);
-  const iterator = lines.push(chunk);
-  iterator.next();
-  iterator.return(undefined);
-  expect(lines.retainedTail().backingBytes).toBeLessThanOrEqual(
-    Buffer.poolSize,
-  );
-  expect(texts(lines.push(Buffer.alloc(0)))).toEqual(["x"]);
-});
+it.each(["exact", "trimmed"] as const)(
+  "owns unread %s records after early return without retaining the input slab",
+  (mode) => {
+    const chunk = Buffer.alloc(Buffer.poolSize * 4, 0x61);
+    chunk.write("\n2\n3", chunk.length - 4);
+    const lines = new Utf8NdjsonLineBuffer(() => chunk.length);
+    const iterator =
+      mode === "exact" ? lines.pushRaw(chunk) : lines.push(chunk);
+    expect(iterator.next().value).toEqual(ok("a".repeat(chunk.length - 4)));
+    iterator.return(undefined);
+    chunk.fill(0x39);
+    expect(lines.retainedTail().backingBytes).toBeLessThanOrEqual(
+      Buffer.poolSize,
+    );
+    if (mode === "trimmed")
+      expect(texts(lines.push(Buffer.alloc(0)))).toEqual(["2"]);
+    expect(texts(lines.pushRaw(Buffer.from("4\n")))).toEqual(
+      mode === "trimmed" ? ["34"] : ["2", "34"],
+    );
+  },
+);
 
 it.each(["exact", "trimmed"] as const)(
   "preserves the next frame while a malformed %s frame is yielded",

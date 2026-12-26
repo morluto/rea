@@ -3,32 +3,35 @@ import { describe, expect, it } from "vitest";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { completeJavaScriptAnalysisSteps } from "./JavaScriptAnalysisControl.js";
 
+const expectCancelled = async (
+  steps: Generator<void, number>,
+  signal: AbortSignal,
+) => {
+  const failure = await completeJavaScriptAnalysisSteps(steps, signal).catch(
+    (cause: unknown) => cause,
+  );
+  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+  if (failure instanceof ArtifactReaderFailure) {
+    expect(failure.reason).toBe("cancelled");
+    expect(failure.cause).toBe(signal.reason);
+  }
+};
+
 describe("JavaScript cooperative computation lifecycle", () => {
   it("observes scheduler cancellation and closes abandoned work", async () => {
     const controller = new AbortController();
     const reason = { request: "caller cancelled computation" };
     let released = false;
-    function* work(): Generator<void, number> {
+    function* work(): Generator<void, never> {
       try {
-        for (;;) yield;
+        for (let remaining = 2_000_000; remaining > 0; remaining--) yield;
+        throw new Error("Analysis never yielded to the pending cancellation");
       } finally {
         released = true;
       }
     }
     const cancellation = setImmediate().then(() => controller.abort(reason));
-    const failure = await completeJavaScriptAnalysisSteps(
-      work(),
-      controller.signal,
-    ).then(
-      () => {
-        throw new Error("Expected cancellation");
-      },
-      (cause: unknown) => cause,
-    );
-    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-    if (!(failure instanceof ArtifactReaderFailure)) throw failure;
-    expect(failure.reason).toBe("cancelled");
-    expect(failure.cause).toBe(reason);
+    await expectCancelled(work(), controller.signal);
     await cancellation;
     expect(released).toBe(true);
   });
@@ -43,19 +46,7 @@ describe("JavaScript cooperative computation lifecycle", () => {
       yield;
       return 42;
     }
-    const failure = await completeJavaScriptAnalysisSteps(
-      work(),
-      controller.signal,
-    ).then(
-      () => {
-        throw new Error("Expected cancellation");
-      },
-      (cause: unknown) => cause,
-    );
-    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-    if (!(failure instanceof ArtifactReaderFailure)) throw failure;
-    expect(failure.reason).toBe("cancelled");
-    expect(failure.cause).toBe(reason);
+    await expectCancelled(work(), controller.signal);
     expect(started).toBe(false);
     expect(await completeJavaScriptAnalysisSteps(work())).toBe(42);
   });

@@ -163,7 +163,13 @@ const resolveHumanFailureProjection = (
   return hasPreservedFailureEvidence(projection) ? undefined : projection;
 };
 
+export interface CliRecordOutput {
+  readonly interrupted: boolean;
+  write(record: unknown, signal?: AbortSignal): Promise<void>;
+}
+
 export interface CliResultOutput {
+  beginRecords(): CliRecordOutput;
   readonly isTerminal: boolean;
   readonly handled: boolean;
   readonly failed: boolean;
@@ -403,6 +409,24 @@ export const createCliResultOutput = (
       interrupted = false;
       error = undefined;
       completed = undefined;
+    },
+    beginRecords() {
+      handled = true;
+      return {
+        get interrupted() {
+          return interrupted;
+        },
+        async write(record, signal) {
+          try {
+            await writeOwnedOutput(() =>
+              writeJsonOutput(record, destination, "jsonl", signal),
+            );
+          } catch (cause: unknown) {
+            interrupted = true;
+            throw cause;
+          }
+        },
+      };
     },
     async finish() {
       if (!interrupted && pendingPresentations.size > 0)

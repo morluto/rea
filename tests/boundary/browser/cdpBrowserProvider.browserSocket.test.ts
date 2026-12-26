@@ -488,10 +488,11 @@ const expectDiscoveryTimeout = async (
 ): Promise<void> => {
   const controller = new AbortController();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const owner = new CdpTargetSessionOwner();
   const opening = openCdpEndpoint(
     browserObservationEndpointSchema.parse(url),
     "list_browser_targets",
-    { signal: controller.signal, discoveryTimeoutMs: 50 },
+    { owner, signal: controller.signal, discoveryTimeoutMs: 50 },
   );
   try {
     await reached.reached(opening, "discovery producer request");
@@ -512,6 +513,7 @@ const expectDiscoveryTimeout = async (
     controller.abort();
     vi.useRealTimers();
     await Promise.allSettled([opening]);
+    await owner.close();
   }
 };
 
