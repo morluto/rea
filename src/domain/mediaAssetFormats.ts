@@ -75,7 +75,7 @@ const hasRiffWavePrefix = (prefix: Uint8Array): boolean =>
 
 export const readWaveChunkHeader = (header: Buffer, at: number) => {
   const id = header.toString("latin1", 0, 4);
-  const length = header.readUInt32LE(4);
+  const length = readUint32At(header, 4, true);
   const offset = at + 8;
   const payloadEnd = offset + length;
   return {
