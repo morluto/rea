@@ -1314,8 +1314,12 @@ and, for MP3, a signed `latency_seek`. A block may contain zero samples.
 
 If an MP3 block has fewer than four bytes, REA keeps the entire block.
 Missing counts are null and artifact comparison marks those fields as
-unreadable. A header with an invalid length or nonzero reserved bits
-ends the previous stream. The limitation names the reason. REA skips blocks
+unreadable.
+
+A header with an invalid length or nonzero reserved bits ends the previous
+stream. So does a `SoundStreamHead2` tag that declares 5.5 kHz for MP3 data.
+The playback rate is advisory and can differ from the data rate.
+The limitation names the reason. REA skips blocks
 without a readable header on their timeline and keeps only the first block
 per frame in each stream. These cases mark coverage as `unknown` and leave
 later entries available when the tag boundaries are intact.
