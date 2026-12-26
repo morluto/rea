@@ -88,6 +88,8 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "windows-shortcut": "artifact",
   "python-pyc": "artifact",
   "delphi-map": "artifact",
+  "maven-pom": "artifact",
+  "openapi-json": "artifact",
   "jvm-class": "artifact",
   baml: "artifact",
   devicetree: "artifact",
