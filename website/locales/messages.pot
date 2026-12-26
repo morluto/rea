@@ -15370,18 +15370,18 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:105
+#: website/public/assets/guide-search.js:107
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
 msgstr ""
 
-#: website/public/assets/guide-search.js:110
+#: website/public/assets/guide-search.js:112
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:117
+#: website/public/assets/guide-search.js:119
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr ""
