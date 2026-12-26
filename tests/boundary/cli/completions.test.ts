@@ -253,22 +253,27 @@ it("still removes actual global options before resolving the pending flag", () =
   ).toEqual(["raw-binary"]);
 });
 
-it("signals Zsh filename fallback to hooks that request it after a terminator", () => {
-  const words = ["rea", "instructions", "--", "--nonexistent"];
-  const transport = { _COMPLETE_ZSH_FILE_FALLBACK: "1" };
-  expect(completionOutput("zsh", words)).toBe("");
-  expect(completionOutput("zsh", words, 3, transport)).toBe(
-    ":rea-file-fallback",
-  );
-  expect(
-    completionOutput(
-      "zsh",
-      ["rea", "instructions", "--procedure", "--", "--format=j"],
-      4,
-      transport,
-    ),
-  ).toBe("--format=json\n--format=jsonl");
-});
+it.for(["zsh", "fish"] as const)(
+  "signals %s filename fallback only after a terminator",
+  (shell) => {
+    const words = ["rea", "instructions", "--", "--nonexistent"];
+    const transport = {
+      [`_COMPLETE_${shell.toUpperCase()}_FILE_FALLBACK`]: "1",
+    };
+    expect(completionOutput(shell, words)).toBe("");
+    expect(completionOutput(shell, words, 3, transport)).toBe(
+      ":rea-file-fallback",
+    );
+    expect(
+      completionOutput(
+        shell,
+        ["rea", "instructions", "--procedure", "--", "--format=j"],
+        4,
+        transport,
+      ),
+    ).toBe("--format=json\n--format=jsonl");
+  },
+);
 
 it("completes whole-word inline values with their option spelling", () => {
   expect(
@@ -786,6 +791,7 @@ workspaceCliTest.skipIf(process.platform === "win32")(
       "sample file.txt",
       "yaml-backup",
       "inspect-byte-entropy-draft",
+      "--nonexistent-file.txt",
     ])
       await workspace.write(path, "fixture");
     const result = await processes.run(
@@ -800,6 +806,9 @@ end
 rea completions fish | source; or exit 1
 printf 'path=%s\n' (complete -C 'rea inspect-byte-entropy sam')
 printf 'format=%s\n' (complete -C 'rea inspect-byte-entropy --format y')
+printf 'unmatched=%s\n' (complete -C 'rea inspect-byte-entropy --nonexistent')
+printf 'value=%s\n' (complete -C 'rea instructions --procedure -- --nonexistent')
+printf 'terminated=%s\n' (complete -C 'rea inspect-byte-entropy -- --nonexistent')
 complete -C 'rea inspect-byte-ent'
 `,
       ],
@@ -818,6 +827,9 @@ complete -C 'rea inspect-byte-ent'
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain("path=sample file.txt\n");
     expect(result.stdout).toContain("format=yaml\n");
+    expect(result.stdout).toContain("unmatched=\n");
+    expect(result.stdout).toContain("value=\n");
+    expect(result.stdout).toContain("terminated=--nonexistent-file.txt\n");
     expect(result.stdout).toContain("inspect-byte-entropy\t");
     expect(result.stdout).not.toContain("yaml-backup");
     expect(result.stdout).not.toContain("inspect-byte-entropy-draft");
@@ -870,7 +882,7 @@ $env.config.completions.external.completer = $_incur_complete_rea
   path: ('rea inspect-byte-entropy sam' | commandline complete),
   after_options: ('rea inspect-byte-entropy -- sam' | commandline complete),
   dash_after_options: ('rea inspect-byte-entropy -- --nonexistent' | commandline complete),
-  command: ('rea inspect-byte-ent' | commandline complete),
+  command: ('rea inspect-byte-ent'| commandline complete),
   format: ('rea inspect-byte-entropy --format=y' | commandline complete),
   flag: ('rea inspect-byte-entropy --nonexistent' | commandline complete)
 } | to json --raw

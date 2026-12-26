@@ -9,7 +9,7 @@ import {
 
 export type CompletionShell = "bash" | "zsh" | "fish" | "nushell";
 
-export const ZSH_FILE_FALLBACK_MARKER = ":rea-file-fallback";
+export const FILE_FALLBACK_MARKER = ":rea-file-fallback";
 
 export interface CompletionCommand {
   readonly description?: string | undefined;
@@ -133,7 +133,7 @@ _incur_complete_${id}() {
         export _COMPLETE_ZSH_FILE_FALLBACK=1
         "${name}" -- "\${words[@]}" 2>/dev/null
     )}")
-    if [[ \${completions[1]-} == '${ZSH_FILE_FALLBACK_MARKER}' ]]; then
+    if [[ \${completions[1]-} == '${FILE_FALLBACK_MARKER}' ]]; then
         _files
     elif [[ -n $completions ]]; then
         _describe 'values' completions
@@ -148,8 +148,10 @@ const fishCompletionScript = (name: string): string => {
   const id = identifier(name);
   return `function _incur_complete_${id}
     set -l token (commandline --current-token)
-    set -l candidates (COMPLETE=fish ${name} -- (commandline --current-process --tokenize --cut-at-cursor) $token)
-    if set -q candidates[1]
+    set -l candidates (COMPLETE=fish _COMPLETE_FISH_FILE_FALLBACK=1 ${name} -- (commandline --current-process --tokenize --cut-at-cursor) $token)
+    if test "$candidates[1]" = '${FILE_FALLBACK_MARKER}'
+        __fish_complete_path "$token"
+    else if set -q candidates[1]
         printf '%s\\n' $candidates
     else if not string match --quiet -- '-*' "$token"
         __fish_complete_path "$token"
