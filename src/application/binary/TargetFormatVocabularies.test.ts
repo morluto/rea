@@ -115,6 +115,7 @@ const TARGETS: TargetFixtures = {
   unityfs: { ...archive, format: "unityfs" },
   wxapkg: { ...archive, format: "wxapkg" },
   jimage: { ...archive, format: "jimage" },
+  axml: { ...archive, format: "axml" },
   tar: { ...archive, format: "tar" },
   ar: { ...archive, format: "ar" },
   "dotnet-resources": { ...archive, format: "dotnet-resources" },

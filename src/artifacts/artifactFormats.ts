@@ -53,6 +53,7 @@ import {
   GameBoyRomArtifactReader,
   GbaRomArtifactReader,
 } from "./HandheldRomArtifactReader.js";
+import { AxmlArtifactReader } from "./AxmlArtifactReader.js";
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
@@ -503,6 +504,17 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.dotnet_resources,
+      ),
+  }),
+  axml: container("axml", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "AXML inventory decodes the document chunk stream into XML text; resource table names, DEX references and runtime behavior are not resolved.",
+    createReader: (path, options) =>
+      new AxmlArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.axml,
       ),
   }),
   tar: container("tar", {

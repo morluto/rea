@@ -311,6 +311,26 @@ export const androidBootImageEntryMetadataSchema = z.strictObject({
 export type AndroidBootImageEntryMetadata = z.infer<
   typeof androidBootImageEntryMetadataSchema
 >;
+export const axmlMetadataSchema = z.strictObject({
+  kind: z.literal("axml"),
+  string_count: offset,
+  style_count: offset,
+  utf8: z.boolean(),
+  resource_map_count: offset,
+  element_count: offset,
+  attribute_count: offset,
+  namespace_count: offset,
+  declared_size: offset,
+});
+
+export const axmlDocumentMetadataSchema = z.strictObject({
+  kind: z.literal("axml-document"),
+  element_count: offset,
+  attribute_count: offset,
+  namespace_count: offset,
+  string_count: offset,
+  length: offset,
+});
 
 export const systemdJournalHeaderSchema = z.strictObject({
   compatible_flags: uint32,

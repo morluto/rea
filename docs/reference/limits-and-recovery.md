@@ -1094,6 +1094,7 @@ values. See [.NET bundles](../dotnet-bundles.md),
 [.NET resource sets](../guides/managed/dotnet-resources.md), [tar](../tar-archives.md),
 [Android sparse images](../guides/firmware/android-sparse-image.md),
 [Android vbmeta](../guides/firmware/android-vbmeta.md),
+[Android binary XML (AXML)](../guides/android/axml.md),
 [media asset headers](../media-asset-headers.md),
 [Android DTBO partition images](../android-dtbo.md),
 [UBI images](../guides/firmware/ubi-images.md) and
@@ -1129,6 +1130,14 @@ select a log with smaller records.
 [`artifact_limits.swf`](../guides/artifacts/swf-artifacts.md#limits) bounds
 the source and normalized movie sizes, top-level tag count, binary-data
 occurrence count, and total SymbolClass payload bytes.
+
+[`artifact_limits.axml`](../guides/android/axml.md#resource-bounds) bounds
+standalone Android binary XML file size (`file_bytes`, default 64 MiB), string
+pool counts and retained UTF-16 bytes (`strings` default 262,144, `string_bytes`
+default 16 MiB), walked `elements` (262,144), `attributes` (1,048,576),
+`namespaces` (32,768), `depth` (4,096), and decoded `output_bytes` (32 MiB).
+Omitted fields keep their defaults, changes apply on the next call without
+restarting REA, and refusals report `details.reader_limit`.
 
 [`artifact_limits.ext4`](../guides/firmware/ext4-images.md#limits) bounds the
 directory records, directory bytes, path bytes and block-map bytes read from an

@@ -31,6 +31,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   unityfs: "archive",
   wxapkg: "archive",
   jimage: "archive",
+  axml: "archive",
   tar: "archive",
   ar: "archive",
   "dotnet-resources": "archive",

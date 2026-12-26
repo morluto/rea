@@ -67,6 +67,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "unityfs",
   "wxapkg",
   "jimage",
+  "axml",
   "uimage",
   "mcuboot",
   "nso",
