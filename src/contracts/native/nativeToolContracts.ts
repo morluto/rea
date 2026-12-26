@@ -9,11 +9,10 @@ import { windowsProcessSamplingInputSchema } from "../../domain/native/windowsPr
 
 import type { ToolContract } from "../toolContractTypes.js";
 import { nativeOutputSchemas } from "../toolOutputSchemaGroups.js";
-import { jsonValueSchema } from "../../domain/jsonValue.js";
+import { requestExamples } from "../deferredToolExample.js";
 import { localPathStringSchema } from "../../domain/localPath.js";
 import type { EffectAudit } from "../toolEffects.js";
 import {
-  evidenceEffects,
   toolContractMetadata,
   nativeEvidenceEffects,
   toolEffects,
@@ -22,10 +21,6 @@ import { analysisDetailSchema } from "../analysisDetail.js";
 import { nativeCommandTimeoutField } from "../../domain/native/nativeDeadlines.js";
 
 const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
-  inspect_macho: {},
-  inspect_signature: {},
-  inspect_plist: {},
-  list_architectures: {},
   observe_native_ui: { pid: 123, window_id: 456 },
   capture_native_ui_scenario: {
     pid: 123,
@@ -76,14 +71,7 @@ const native = <
     ...(retainedSummary === undefined ? {} : { retainedSummary }),
     inputSchema: strictInputSchema,
     outputSchema,
-    examples: [
-      {
-        title: `Example ${name.replaceAll("_", " ")} request`,
-        input: z
-          .record(z.string(), jsonValueSchema)
-          .parse(examples[name] ?? {}),
-      },
-    ],
+    examples: requestExamples(name, () => examples[name] ?? {}),
   } satisfies ToolContract<Name, typeof strictInputSchema, typeof outputSchema>;
 };
 
@@ -142,7 +130,7 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
   native(
     "inspect_macho",
     { ...nativeEvidenceEffects, writesFilesystem: true },
-    "Inspect Mach-O slices, load commands, linkage, build metadata, segments/sections and permissions without launching Hopper. Returns command provenance and explicit coverage; segment and section file offsets are slice-relative, so add selected_architecture.container_file_offset for an input-file offset. Omitted detail returns complete Evidence inline when it fits the agent result budget. Above it, a retaining MCP session that offers inspect_analysis_view returns the retained summary when it fits and can be retained; if the summary exceeds the budget or cannot be retained, the call returns resource_constraint with details.reported_limits.agent_budget.next to page the retained record. For larger CLI results, delivery includes a summary when it fits. Page a saved result with delivery.next or follow delivery.rerun when no copy was saved. Other MCP sessions return complete Evidence within the transport limit. detail complete requests full inline Evidence within that limit. detail summary retains complete Evidence for inspect_analysis_view kind macho rather than delivering large symbol lists inline. native_command_timeout_ms bounds each Xcode command, independently of output admission.",
+    "Read Mach-O slices, load commands and their sources, linkage, builds, segments, sections, permissions and coverage without Hopper. Add selected_architecture.container_file_offset to slice-relative segment and section offsets. Page symbols with inspect_analysis_view kind macho. For large CLI results use delivery.next or delivery.rerun. native_command_timeout_ms applies per Xcode command, independently of output limits.",
     z.object({
       detail: analysisDetailSchema,
       native_command_timeout_ms: nativeCommandTimeoutField,

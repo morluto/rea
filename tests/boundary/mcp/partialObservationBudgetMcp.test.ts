@@ -12,7 +12,7 @@ import {
 import { cliAnalysisFailure } from "../../../src/cliLogging.js";
 import { publishCliEvidenceOutcome } from "../../../src/cli/analysisEvidenceDelivery.js";
 import {
-  cliDeliveredEvidence,
+  cliControlSource,
   withCliResultControls,
 } from "../../../src/cli/cliResultControls.js";
 import { createByteEntropyService } from "../../../src/composition/binaryDiagnostics/byteEntropy.js";
@@ -514,25 +514,26 @@ it.each(["partial observation", "failure report"] as const)(
 it("delivers an over-budget partial observation as its summary on the CLI, with the bundle or the rerun arguments", async () => {
   const large = await entropyEvidence(1024 * 1024);
   const publish = (partial: Evidence, evidenceOutput?: string) =>
-    publishCliEvidenceOutcome(
-      cliAnalysisFailure(
-        projectAnalysisError(stoppedWith(partial, "inspect_byte_entropy")),
-      ),
-      {
+    withCliResultControls(async () => {
+      const outcome = await publishCliEvidenceOutcome(
+        cliAnalysisFailure(
+          projectAnalysisError(stoppedWith(partial, "inspect_byte_entropy")),
+        ),
+        {
+          operation: "inspect_byte_entropy",
+          signal: new AbortController().signal,
+          detail: undefined,
+          evidenceOutput,
+        },
+      );
+      expect(cliControlSource(outcome, "inspect_byte_entropy")).toMatchObject({
         operation: "inspect_byte_entropy",
-        signal: new AbortController().signal,
-        detail: undefined,
-        evidenceOutput,
-      },
-    ).then(({ value }) => value) as Promise<unknown> as Promise<Failure>;
+        evidence_id: partial.evidence_id,
+      });
+      return outcome.value as Failure;
+    });
 
-  const unretained = await withCliResultControls(async () => {
-    const output = await publish(large);
-    expect((cliDeliveredEvidence() as Evidence | undefined)?.evidence_id).toBe(
-      large.evidence_id,
-    );
-    return output;
-  });
+  const unretained = await publish(large);
   expect(parseEvidence(unretained.details.partial_observation).operation).toBe(
     "inspect_analysis_view",
   );

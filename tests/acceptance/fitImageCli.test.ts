@@ -85,6 +85,42 @@ cliTest.for([
   },
 );
 
+cliTest(
+  "recognizes FIT after a large root property through CLI and MCP",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-fit-prefix-");
+    const source = join(directory, "firmware");
+    const bytes = devicetreeFixture({
+      name: "",
+      properties: { description: dtString("a".repeat(5000)) },
+      children: [
+        {
+          name: "images",
+          children: [{ name: "kernel", properties: { data: FIT_KERNEL } }],
+        },
+      ],
+    });
+    expect(bytes.indexOf(Buffer.from("images\0"))).toBeGreaterThan(4096);
+    await writeFile(source, bytes);
+    const { graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", source, "--json"] }),
+    );
+    expect(graph.manifest.root_format).toBe("fit");
+    expect(graph.occurrences.map((row) => row.logical_path)).toEqual([
+      ".",
+      "images/kernel.bin",
+    ]);
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path: source });
+    try {
+      const { summary } = await inspectInventorySummary(call);
+      expect(summary.root_format_metadata).toMatchObject({ kind: "fit" });
+    } finally {
+      await callOk(call, "close_binary");
+    }
+  },
+);
+
 const cases = [
   { mode: "embedded", bytes: FIT_EMBEDDED },
   { mode: "external", bytes: FIT_EXTERNAL },

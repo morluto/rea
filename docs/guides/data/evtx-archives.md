@@ -35,7 +35,8 @@ chunk it was found in, its byte offset inside that 64 KiB chunk, the
 timestamp (`header_timestamp`) with all seven fractional digits, and the
 byte extent the record declares. Each chunk reports its position in the file
 as `chunk_number`, the event numbers and timestamps of its first and last
-record, and whether its header checksum matched. When a damaged record ends
+record, and whether its header checksum (`checksum`) and record-data checksum
+(`record_data_checksum`) matched. Older saved reports omit `record_data_checksum`. When a damaged record ends
 the walk inside a chunk, the records after that point were never examined, so
 the chunk's `last_event_record_id` and `last_timestamp_ms` are `null` rather
 than the last record that was listed.
@@ -158,7 +159,11 @@ identifier disagrees with the identifier in that record makes it `partial`, and
 each cause appears in `diagnostics`. Records left out by `offset` or
 `max_records` were examined and do not make it `partial`.
 
-File and chunk header checksums are checked when enabled. A stored file-header
+File and chunk header checksums are checked when enabled. REA also compares the
+CRC32 of each chunk’s declared record-data region with the value in its header
+when the check is enabled and the stated bounds are valid. A mismatch reports
+`record-data-checksum-mismatch` for that chunk and leaves readable records
+listed. This check covers the region as a whole. A stored file-header
 checksum that does not match its first 120 bytes, a dirty flag (the log was not
 cleanly closed, so its chunk count and tail records may be stale), first and last
 chunk numbers that do not span the declared chunk count, and, on a clean walk

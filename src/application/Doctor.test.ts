@@ -139,6 +139,13 @@ describe("doctor Hopper startup timeout", () => {
     const blocked = await runDoctor(undefined, timeoutHost("abc", ghidra), {
       providers: ["ghidra"],
     });
+    expect(blocked).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: ["ghidra"],
+        blocking_checks: [],
+      },
+    });
     expect(blocked.healthy).toBe(false);
     expect(scopeChecksOf(blocked)).toContainEqual(
       expect.objectContaining({
@@ -157,6 +164,13 @@ describe("doctor Hopper startup timeout", () => {
       providers: ["ghidra"],
     });
     expect(ready.healthy).toBe(true);
+    expect(ready).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: expect.arrayContaining(["ghidra"]),
+        blocking_checks: [],
+      },
+    });
     expect(ready.scope_checks).toContainEqual(
       expect.objectContaining({ name: "hopper-startup-timeout", ok: true }),
     );

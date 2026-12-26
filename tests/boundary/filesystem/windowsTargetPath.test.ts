@@ -2,6 +2,7 @@ import { win32 } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createDirectAnalysis } from "../../../src/composition/directAnalysis.js";
 import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
+import { systemDoctorHost } from "../../../src/application/Doctor.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 
@@ -78,25 +79,49 @@ it.each([
   expect(error.remediation).toEqual(control.remediation);
 });
 
-it("looks up a drive-qualified target even when the working directory is gone", async () => {
-  const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
-    throw new Error("working directory removed");
-  });
-  access
-    .mockReset()
-    .mockRejectedValue(Object.assign(new Error("missing"), { code: "ENOENT" }));
-  try {
-    const result = await parseBinaryTarget("F:/missing.bin");
-    expect(result).toMatchObject({
-      ok: false,
-      error: { path: "F:\\missing.bin" },
+it.each([
+  { input: "F:/missing.bin", attempted: "F:\\missing.bin" },
+  {
+    input: "//server/share/missing.bin",
+    attempted: "\\\\server\\share\\missing.bin",
+  },
+  {
+    input: "F:missing.bin",
+    attempted: "F:\\work\\missing.bin",
+    directory: "F:\\work",
+  },
+])(
+  "doctor checks $input using only the required working directory",
+  async ({ input, attempted, directory }) => {
+    const host = systemDoctorHost();
+    access
+      .mockReset()
+      .mockRejectedValue(
+        Object.assign(new Error("missing"), { code: "ENOENT" }),
+      );
+    const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
+      if (directory === undefined)
+        throw Object.assign(new Error("working directory removed"), {
+          code: "ENOENT",
+        });
+      return directory;
     });
-    expect(access).toHaveBeenCalledTimes(1);
-  } finally {
-    cwd.mockRestore();
-  }
-});
-
+    try {
+      const result = await host.inspectTarget(input);
+      expect(result).toMatchObject({
+        name: "target",
+        ok: false,
+        classification: "config_drift",
+        detail: input,
+        details: { reason: expect.stringContaining("missing") },
+      });
+      expect(access.mock.calls.map(([path]) => path)).toEqual([attempted]);
+    } finally {
+      cwd.mockRestore();
+      await host.close?.();
+    }
+  },
+);
 it("keeps a later read failure distinct when the selected path did resolve", async () => {
   probed.mockClear();
   access.mockReset().mockResolvedValue(undefined);

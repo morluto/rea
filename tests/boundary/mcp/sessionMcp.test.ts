@@ -863,7 +863,7 @@ describe("json depth bounds over MCP", () => {
       resources,
       4_096,
     );
-    const input = INVESTIGATION_EXAMPLES.compare_process_captures.input;
+    const input = INVESTIGATION_EXAMPLES.compare_process_captures;
     const baseline = await mcp.callTool({
       name: "compare_process_captures",
       arguments: input,

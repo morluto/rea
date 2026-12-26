@@ -156,6 +156,7 @@ await withVerifierCleanup(async () => {
     );
   mcpStartup = await runStage("MCP startup", () =>
     measureMcpStartup({
+      commands,
       command: cli,
       args: ["mcp"],
       environment: {
@@ -166,6 +167,7 @@ await withVerifierCleanup(async () => {
   );
   mcpModuleLoading = await runStage("MCP module loading", () =>
     profileMcpModuleLoading({
+      commands,
       command: cli,
       args: ["mcp"],
       environment: {

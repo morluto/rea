@@ -185,7 +185,9 @@ const formatDocument = (
         ? value.map((item) => stringifyJson(item)).join("\n")
         : stringifyJson(value);
     case "toon":
-      return typeof value !== "string" && isScalar(value)
+      return typeof value !== "string" &&
+        typeof value !== "bigint" &&
+        isScalar(value)
         ? String(value)
         : loadToonEncoder().encode(value);
   }

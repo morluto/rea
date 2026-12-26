@@ -36,6 +36,7 @@ import type { HopperSetupSupport } from "./LinuxHopper.js";
 import { settleConcurrent } from "./settleConcurrent.js";
 
 export interface DoctorDiagnostics {
+  readonly nativeConfiguration?: DoctorProviderProbeHost["nativeConfiguration"];
   readonly checks: readonly DoctorCheck[];
   readonly hopperPath?: string;
   readonly configuredHopperPath?: string;
@@ -128,7 +129,7 @@ const collectProviderDiagnostics = async (
     configuration,
   );
   if (timeout !== undefined) checks.push(timeout);
-  checks.push(...runtimeConfigurationChecks(host));
+  checks.push(...runtimeConfigurationChecks(providerHost));
   if (hopperVersionCheck !== undefined) checks.push(hopperVersionCheck);
   if (providerInspections !== undefined)
     checks.push(...providerInspections.flatMap(providerDoctorChecks));
@@ -159,6 +160,7 @@ const collectProviderDiagnostics = async (
         };
   return {
     checks,
+    nativeConfiguration: providerHost.nativeConfiguration,
     ...(hopperPath === undefined ? {} : { hopperPath }),
     ...(configuredHopperPath === undefined ? {} : { configuredHopperPath }),
     ...(Object.keys(settings).length === 0
@@ -403,7 +405,7 @@ const optionalHopperStartupTimeoutCheck = (
 };
 
 const runtimeConfigurationChecks = (
-  host: DoctorHost,
+  host: DoctorProviderProbeHost,
 ): readonly DoctorCheck[] => {
   const issues = host.nativeConfiguration?.issues;
   if (issues === undefined || issues.length === 0) return [];

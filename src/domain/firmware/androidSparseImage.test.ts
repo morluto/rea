@@ -94,6 +94,28 @@ it("keeps larger header sizes and records their extra bytes as undecoded", () =>
   ]);
 });
 
+it("reports unknown coverage when the minor version is newer than the decoded layout", () => {
+  const parsed = parseAndroidSparseImage(
+    buildAndroidSparseImage({
+      blockSize: 4,
+      minorVersion: 1,
+      chunks: [{ type: "raw", data: Buffer.from("WXYZ") }],
+    }),
+  );
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value).toMatchObject({
+    header: { minorVersion: 1, fileHeaderSize: 28, chunkHeaderSize: 12 },
+    complete: false,
+    undecodedFileHeaderBytes: 0,
+    chunkHeaderExtraBytes: 0,
+    trailingBytes: 0,
+  });
+  expect(parsed.value.limitations).toEqual([
+    ANDROID_SPARSE_IMAGE_LIMITATIONS.checksumUnverified,
+    "Minor version 1 is newer than 0; only the version 1.0 header and chunk fields were decoded.",
+  ]);
+});
+
 it("lists the first fill patterns and CRC32 chunks and counts the rest", () => {
   const count = ANDROID_SPARSE_LISTED_CHUNKS + 2;
   const parsed = parseAndroidSparseImage(

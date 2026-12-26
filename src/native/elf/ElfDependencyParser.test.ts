@@ -1,8 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { withElfExtendedNumbering } from "../../../tests/fixtures/elfExtendedNumbering.js";
-import { createDeferred } from "../../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { BinaryFormatFailure } from "../../domain/binaryContainer.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import {
@@ -1696,8 +1695,7 @@ it("waits for the scheduling owner at GNU hash checkpoints", async () => {
     omitHash: true,
     gnuHash: true,
   });
-  const checkpoint = createDeferred<void>();
-  const release = createDeferred<void>();
+  const gate = phaseGate();
   let reads = 0;
   let checkpoints = 0;
   const result = readFromSource(
@@ -1708,26 +1706,21 @@ it("waits for the scheduling owner at GNU hash checkpoints", async () => {
     },
     () => {
       checkpoints += 1;
-      checkpoint.resolve();
-      return release.promise;
+      return gate.hold();
     },
   );
   try {
-    await awaitAcknowledgement(
-      checkpoint.promise,
-      result,
-      "GNU hash checkpoint",
-    );
+    await gate.reached(result, "GNU hash checkpoint");
     const pausedReads = reads;
     await expect(Promise.race([result, setImmediate("waiting")])).resolves.toBe(
       "waiting",
     );
     expect(reads).toBe(pausedReads);
     expect(checkpoints).toBe(1);
-    release.resolve();
+    gate.release();
     expect((await result).imports).toHaveLength(5);
   } finally {
-    release.resolve();
+    gate.release();
     await result.catch(() => undefined);
   }
 });

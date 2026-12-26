@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as valueCounts from "../valueCounts.js";
 import type { z } from "zod";
 import { MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE } from "../../contracts/managed/managedWorkflowExamples.js";
 import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
@@ -7,6 +8,7 @@ import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   managedMembersViewRequestSchema,
   managedMembersViewPageSchema,
+  type ManagedCountCollection,
 } from "./managedMemberViewSchemas.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectManagedMemberView } from "./managedMemberView.js";
@@ -125,6 +127,211 @@ const methodFacts = () => {
   return report;
 };
 
+const typeFacts = (namespaces: readonly string[]) => {
+  const report = managedMemberInspectionSchema.parse(
+    MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.static_members.normalized_result,
+  );
+  const emptyList = { first_row: null, last_row: null, count: 0 };
+  report.types = namespaces.map((namespace, index) => ({
+    namespace,
+    token: `0x02${(index + 1).toString(16).padStart(6, "0")}`,
+    row_offset: 64 + index * 14,
+    name: "Item",
+    full_name: namespace === "" ? "Item" : `${namespace}.Item`,
+    name_sha256: null,
+    flags: 0,
+    extends_token: null,
+    enclosing_type_token: null,
+    field_list: { ...emptyList },
+    method_list: { ...emptyList },
+  }));
+  return report;
+};
+
+const countPage = (
+  report: unknown,
+  collection: ManagedCountCollection,
+  offset = 0,
+  limit = 2,
+) => {
+  const result = projectManagedMemberView(
+    parent(report),
+    managedMembersViewRequestSchema.parse({
+      kind: "managed-members",
+      collection,
+      offset,
+      limit,
+    }),
+  );
+  if (!result.ok) throw result.error;
+  if (!("page" in result.value)) throw new Error("Wrong view");
+  return result.value;
+};
+
+it("pages exact recorded namespaces by frequency, keeping first-seen ties and the empty namespace", () => {
+  const report = freezeOwnedJsonTreeSnapshot(
+    typeFacts(["Z", "demo", "Demo", "", "Demo", "demo", "Demo", ""]),
+  );
+  const first = countPage(report, "namespace_counts");
+  expect(first.coverage).toMatchObject({
+    total: 4,
+    examined: 2,
+    next_offset: 2,
+  });
+  expect(managedMembersViewPageSchema.parse(first.page)).toEqual({
+    collection: "namespace_counts",
+    source_count: 8,
+    rows: [
+      { namespace: "Demo", type_count: 3 },
+      { namespace: "demo", type_count: 2 },
+    ],
+  });
+  expect(countPage(report, "namespace_counts", 2)).toMatchObject({
+    coverage: { total: 4, examined: 2, next_offset: null },
+    page: {
+      source_count: 8,
+      rows: [
+        { namespace: "", type_count: 2 },
+        { namespace: "Z", type_count: 1 },
+      ],
+    },
+  });
+  expect(countPage(report, "namespace_counts")).toEqual(first);
+});
+
+const stringFacts = (values: readonly string[]) => ({
+  state: "partial" as const,
+  issues: [],
+  literals: values.map((value, index) => ({
+    token: `0x7000000${index + 1}`,
+    offset: index * 10,
+    value,
+  })),
+});
+
+it.each(["namespace_counts", "user_string_lengths"] as const)(
+  "builds %s once across pages of an immutable report",
+  (collection) => {
+    const report = typeFacts(["A", "B"]);
+    report.user_strings = stringFacts(["a", "bb"]);
+    const sealed = freezeOwnedJsonTreeSnapshot(report);
+    const increments = vi.spyOn(valueCounts, "incrementCount");
+    try {
+      const first = countPage(sealed, collection, 0, 1);
+      expect(first.coverage.next_offset).toBe(1);
+      expect(increments).toHaveBeenCalledTimes(2);
+      increments.mockClear();
+      const second = countPage(sealed, collection, 1, 1);
+      expect(second.coverage.next_offset).toBeNull();
+      expect(second.page.rows).not.toEqual(first.page.rows);
+      expect(increments).not.toHaveBeenCalled();
+    } finally {
+      increments.mockRestore();
+    }
+  },
+);
+
+it("recounts mutable reports and keeps an empty inventory distinct from the empty namespace", () => {
+  const report = typeFacts([""]);
+  expect(countPage(report, "namespace_counts").page.rows).toEqual([
+    { namespace: "", type_count: 1 },
+  ]);
+  report.types.length = 0;
+  expect(countPage(report, "namespace_counts")).toMatchObject({
+    page: { source_count: 0, rows: [] },
+    coverage: { total: 0, examined: 0, next_offset: null },
+  });
+});
+
+it("ranks only returned members by owner token and reports unresolved ownership separately", () => {
+  const report = typeFacts(["Demo", "Demo", "Other"]);
+  const template = methodFacts().methods[0];
+  if (template === undefined) throw new Error("Method fixture is missing");
+  report.methods = [
+    "0x02000002",
+    "0x02000001",
+    "0x02000002",
+    null,
+    "0x02000004",
+  ].map((declaring_type_token, index) => ({
+    ...template,
+    token: `0x0600000${index + 1}`,
+    declaring_type_token,
+    declaring_type: "Demo.Item",
+  }));
+  const sealed = freezeOwnedJsonTreeSnapshot(report);
+  const first = countPage(sealed, "type_member_counts", 0, 1);
+  expect(first.coverage).toMatchObject({
+    total: 3,
+    examined: 1,
+    next_offset: 1,
+  });
+  expect(managedMembersViewPageSchema.parse(first.page)).toEqual({
+    collection: "type_member_counts",
+    source_count: 3,
+    unassigned_fields: 0,
+    unassigned_methods: 2,
+    rows: [
+      {
+        token: "0x02000002",
+        row_offset: 78,
+        full_name: "Demo.Item",
+        field_count: 0,
+        method_count: 2,
+        member_count: 2,
+      },
+    ],
+  });
+  expect(countPage(sealed, "type_member_counts", 1)).toMatchObject({
+    coverage: { total: 3, examined: 2, next_offset: null },
+    page: {
+      unassigned_methods: 2,
+      rows: [
+        { token: "0x02000001", member_count: 1 },
+        { token: "0x02000003", member_count: 0 },
+      ],
+    },
+  });
+});
+
+it("does not assign the same member to multiple retained types with a repeated token", () => {
+  const report = typeFacts(["First", "Second"]);
+  const first = report.types[0];
+  if (first === undefined) throw new Error("Missing type fixture");
+  report.types.push({ ...first, row_offset: 200 });
+  report.methods = report.methods.map((row) => ({
+    ...row,
+    declaring_type_token: first.token,
+  }));
+  expect(report.methods).toHaveLength(1);
+  expect(countPage(report, "type_member_counts", 0, 3).page).toMatchObject({
+    unassigned_methods: 1,
+    rows: [{ member_count: 0 }, { member_count: 0 }, { member_count: 0 }],
+  });
+});
+
+it("counts UTF-16 code units without copying literal text or claiming member coverage for strings", () => {
+  const report = typeFacts([]);
+  report.user_strings = stringFacts(["aa", "😀", "", "\ud800", "aa"]);
+  const sealed = freezeOwnedJsonTreeSnapshot(report);
+  const first = countPage(sealed, "user_string_lengths");
+  expect(first).toMatchObject({
+    source_coverage: { state: "partial", issues: [] },
+    coverage: { total: 3, examined: 2, next_offset: 2 },
+  });
+  expect(managedMembersViewPageSchema.parse(first.page)).toEqual({
+    collection: "user_string_lengths",
+    source_count: 5,
+    rows: [
+      { utf16_code_units: 0, literal_count: 1 },
+      { utf16_code_units: 1, literal_count: 1 },
+    ],
+  });
+  expect(countPage(sealed, "user_string_lengths", 2).page.rows).toEqual([
+    { utf16_code_units: 2, literal_count: 3 },
+  ]);
+});
+
 it("intersects exact filters before paging and preserves identity while omitting IL", () => {
   const report = methodFacts();
   const before = JSON.stringify(report);
@@ -233,6 +440,10 @@ it("rejects unsupported selectors and fields instead of silently ignoring caller
     { collection: "methods", fields: ["target_name"] },
     { collection: "user_strings", names: ["text"] },
     { collection: "types", declaring_types: ["Outer"] },
+    { collection: "namespace_counts", fields: [] },
+    { collection: "user_string_lengths", fields: ["value"] },
+    { collection: "type_member_counts", declaring_types: ["Demo.Item"] },
+    { collection: "namespace_counts", names: ["Fixture"] },
   ])
     expect(
       managedMembersViewRequestSchema.safeParse({

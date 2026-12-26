@@ -10,6 +10,9 @@ const traceLiteralInputSchema = z.strictObject({
   case_sensitive: z.boolean().default(false),
 });
 
+export const OBJC_CLASS_PATTERN_GUIDANCE =
+  "Use pattern for a case-sensitive literal substring of the name or label. Empty matches all.";
+
 export const DEFAULT_CALL_RELATIONSHIP_DIRECTION = "forward";
 export const MAX_ENHANCED_RECORDS = 20_000;
 const callRelationshipDirectionSchema = z
@@ -23,7 +26,7 @@ export const enhancedInputSchemas = {
   trace_native_values: nativeValueTraceInputSchema,
   inspect_native_dispatch_metadata: nativeDispatchMetadataInputSchema,
   get_objc_classes: z.strictObject({
-    pattern: z.string().default(""),
+    pattern: z.string().default("").describe(OBJC_CLASS_PATTERN_GUIDANCE),
     max_input_bytes: nativeDispatchMetadataInputSchema.shape.max_input_bytes,
   }),
   get_objc_protocols: z.strictObject({}),

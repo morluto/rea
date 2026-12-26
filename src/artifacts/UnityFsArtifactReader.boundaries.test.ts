@@ -5,17 +5,16 @@ import {
 import {
   artifactPreparationRecoveryCases,
   artifactSourcePreparationBoundaryCases,
+  pendingMemberReadCase,
   boundedArchiveStreamCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { truncate, writeFile } from "node:fs/promises";
 import { buffer, text } from "node:stream/consumers";
-import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+
 import { buildUnityFs } from "../../tests/fixtures/unityfs.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
@@ -571,46 +570,9 @@ it.each([1, 2])(
 );
 
 describe("UnityFS stream ownership and immutable cache", () => {
-  it("joins an outstanding positional read before close completes", async () => {
-    const path = await fixture(buildUnityFs([{ path: "x", data: "bytes" }]));
-    const admitted = await openRegularFile(path, { symlinks: "reject" });
-    const reader = new UnityFsArtifactReader(path, admitted);
-    const reached = createDeferred<void>(),
-      release = createDeferred<void>();
-    const nativeRead = admitted.handle.read.bind(admitted.handle);
-    const [entry] = await collectEntries(reader);
-    const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
-      ...args: unknown[]
-    ) => {
-      reached.resolve();
-      await release.promise;
-      return Reflect.apply(nativeRead, admitted.handle, args);
-    }) as typeof admitted.handle.read);
-    let consumed: Promise<Buffer> | undefined;
-    try {
-      const stream = await reader.open(entry!);
-      consumed = buffer(stream);
-      void consumed.catch(() => undefined);
-      await awaitAcknowledgement(reached.promise, consumed, "member read");
-      let closed = false;
-      const closing = reader.close().then(() => {
-        closed = true;
-      });
-      await setImmediate();
-      expect(closed).toBe(false);
-      release.resolve();
-      await closing;
-      expect(stream.closed).toBe(true);
-    } finally {
-      release.resolve();
-      try {
-        await reader.close();
-      } finally {
-        await consumed?.catch(() => undefined);
-        reads.mockRestore();
-        await admitted.handle.close();
-      }
-    }
+  pendingMemberReadCase({
+    image: () => buildUnityFs([{ path: "x", data: "bytes" }]),
+    createReader: (path, admitted) => new UnityFsArtifactReader(path, admitted),
   });
 
   it.each([

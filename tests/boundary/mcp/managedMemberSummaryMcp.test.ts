@@ -15,6 +15,7 @@ import {
   type Evidence,
 } from "../../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import type { ManagedMembersViewRequest } from "../../../src/domain/analysisView/managedMemberViewSchemas.js";
 import { managedMemberSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import {
   managedMemberInspectionSchema,
@@ -130,33 +131,38 @@ const verifyProjection = async ({
   const viewOutputSchema: Record<string, unknown> = canonicalOutputSchema(
     viewDefinition.name,
   );
+  expect(ajv.validateSchema(viewInputSchema)).toBe(true);
+  expect(ajv.validateSchema(viewOutputSchema)).toBe(true);
+  const read = async (view: ManagedMembersViewRequest) => {
+    const request = {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view,
+    };
+    expect(
+      ajv.validate(viewInputSchema, request),
+      JSON.stringify(ajv.errors),
+    ).toBe(true);
+    const reply = await client.callTool(
+      { name: "inspect_analysis_view", arguments: request },
+      { toolDefinition: withCanonicalOutputSchema(viewDefinition) },
+    );
+    expect(reply.isError).not.toBe(true);
+    const record = parseEvidence(reply.structuredContent);
+    expect(record.evidence_links).toEqual([parent.evidence_id]);
+    const result = analysisViewResultSchema.parse(record.normalized_result);
+    if (result.kind !== "managed-members") throw new Error("Wrong view");
+    return result;
+  };
   for (const collection of COLLECTIONS.filter(
     (name) => name !== "exported_types",
   )) {
-    const projectedReply = await client.callTool(
-      {
-        name: "inspect_analysis_view",
-        arguments: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: parent.evidence_id,
-          },
-          view: {
-            kind: "managed-members",
-            collection,
-            fields: [],
-            offset: 0,
-            limit: 1,
-          },
-        },
-      },
-      { toolDefinition: withCanonicalOutputSchema(viewDefinition) },
-    );
-    expect(projectedReply.isError).not.toBe(true);
-    const projected = analysisViewResultSchema.parse(
-      parseEvidence(projectedReply.structuredContent).normalized_result,
-    );
-    if (projected.kind !== "managed-members") throw new Error("Wrong view");
+    const projected = await read({
+      kind: "managed-members",
+      collection,
+      fields: [],
+      offset: 0,
+      limit: 1,
+    });
     expect(projected.page.rows).toHaveLength(1);
     expect(projected.page.rows[0]).toMatchObject({ source_index: 0 });
     expect(projected.page.rows[0]).not.toHaveProperty("body");
@@ -164,35 +170,15 @@ const verifyProjection = async ({
     expect(projected.page.rows[0]).not.toHaveProperty("target_identity_sha256");
     expect(projected.page.rows[0]).not.toHaveProperty("name_sha256");
   }
-  const selectedRequest = {
-    source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-    view: {
-      kind: "managed-members",
-      collection: "methods",
-      names: ["Main", "Main"],
-      declaring_types: ["Fixture.Program"],
-      fields: ["name", "signature"],
-      offset: 1,
-      limit: 1,
-    },
-  };
-  expect(ajv.validateSchema(viewInputSchema)).toBe(true);
-  expect(ajv.validateSchema(viewOutputSchema)).toBe(true);
-  expect(
-    ajv.validate(viewInputSchema, selectedRequest),
-    JSON.stringify(ajv.errors),
-  ).toBe(true);
-  const selectedReply = await client.callTool(
-    { name: "inspect_analysis_view", arguments: selectedRequest },
-    { toolDefinition: withCanonicalOutputSchema(viewDefinition) },
-  );
-  expect(selectedReply.isError).not.toBe(true);
-  const selectedEvidence = parseEvidence(selectedReply.structuredContent);
-  const selectedView = analysisViewResultSchema.parse(
-    selectedEvidence.normalized_result,
-  );
-  if (selectedView.kind !== "managed-members") throw new Error("Wrong view");
-  expect(selectedEvidence.evidence_links).toEqual([parent.evidence_id]);
+  const selectedView = await read({
+    kind: "managed-members",
+    collection: "methods",
+    names: ["Main", "Main"],
+    declaring_types: ["Fixture.Program"],
+    fields: ["name", "signature"],
+    offset: 1,
+    limit: 1,
+  });
   expect(selectedView).toMatchObject({
     module: report.module,
     source_coverage: report.coverage,
@@ -207,6 +193,56 @@ const verifyProjection = async ({
   expect(selectedView.page.rows[0]).not.toHaveProperty("body");
   expect(selectedView.page.rows[0]).toMatchObject({
     signature: report.methods[1]?.signature,
+  });
+  expect(
+    await read({
+      kind: "managed-members",
+      collection: "namespace_counts",
+      offset: 0,
+      limit: 1,
+    }),
+  ).toMatchObject({
+    module: report.module,
+    selection: report.selection,
+    source_coverage: report.coverage,
+    coverage: { total: 1, examined: 1, next_offset: null },
+    page: {
+      collection: "namespace_counts",
+      source_count: 1,
+      rows: [{ namespace: "Fixture", type_count: 1 }],
+    },
+  });
+  const counts = await read({
+    kind: "managed-members",
+    collection: "type_member_counts",
+    offset: 0,
+    limit: 1,
+  });
+  expect(counts.page).toMatchObject({
+    collection: "type_member_counts",
+    source_count: 1,
+    unassigned_fields: 0,
+    unassigned_methods: 0,
+    rows: [
+      {
+        token: "0x02000001",
+        full_name: "Fixture.Program",
+        field_count: 1,
+        method_count: 2,
+        member_count: 3,
+      },
+    ],
+  });
+  const lengths = await read({
+    kind: "managed-members",
+    collection: "user_string_lengths",
+    offset: 0,
+    limit: 1,
+  });
+  expect(lengths.page).toEqual({
+    collection: "user_string_lengths",
+    source_count: 1,
+    rows: [{ utf16_code_units: 2, literal_count: 1 }],
   });
 };
 
@@ -260,6 +296,16 @@ it("summarizes selected members and pages every original collection after the fi
   );
   if (definition === undefined)
     throw new Error("Managed member schemas are absent");
+  const detail = definition.inputSchema.properties?.detail;
+  for (const collection of [
+    "namespace_counts",
+    "type_member_counts",
+    "user_string_lengths",
+  ])
+    expect(detail).toMatchObject({
+      description: expect.stringContaining(collection),
+    });
+
   const outputSchema: Record<string, unknown> = canonicalOutputSchema(
     definition.name,
   );
@@ -426,6 +472,7 @@ it("keeps collections that member Evidence never examined unknown", async () => 
   for (const collection of [
     "exported_types",
     "user_strings",
+    "user_string_lengths",
     "unresolved_definitions",
   ] as const)
     expect(
@@ -533,14 +580,7 @@ it("binds managed member views to their recorded token scope", async () => {
           source: { kind: "inline", evidence },
           view,
         });
-        if (test.error === undefined) {
-          expect(actual.ok, test.name).toBe(true);
-          if (!actual.ok) continue;
-          if (!subject)
-            expect(JSON.stringify(actual.value.normalized_result)).toContain(
-              "no recorded subject",
-            );
-        } else {
+        if (test.error !== undefined) {
           expect(actual, test.name).toMatchObject({
             ok: false,
             error: {
@@ -548,7 +588,13 @@ it("binds managed member views to their recorded token scope", async () => {
               message: expect.stringContaining(test.error),
             },
           });
+          continue;
         }
+        expect(actual.ok, test.name).toBe(true);
+        if (actual.ok && !subject)
+          expect(JSON.stringify(actual.value.normalized_result)).toContain(
+            "no recorded subject",
+          );
       }
     }
   }
