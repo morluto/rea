@@ -18,10 +18,12 @@ export const readElfProgramHeader = (
   littleEndian: boolean,
 ) => {
   const wide = bits === 64;
-  if (bytes.byteLength < elfProgramHeaderWidth(bits))
+  const requiredBytes = elfProgramHeaderWidth(bits);
+  if (bytes.byteLength < requiredBytes)
     return err({
-      kind: "malformed" as const,
+      kind: "truncated" as const,
       message: "ELF program header is truncated",
+      extent: { availableBytes: bytes.byteLength, requiredBytes },
     });
   const reader = new BinaryReader(bufferView(bytes), littleEndian, "elf");
   return ok({
