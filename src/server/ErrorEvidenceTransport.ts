@@ -247,6 +247,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         this.outputPresentation === undefined
           ? message.params._meta?.["rea.tools/known-metadata"]
           : undefined,
+        message.params["arguments"],
       );
       return;
     }
@@ -563,10 +564,11 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
           ? encodeToolResult(structured, budget, "error-text", targetContent)
           : measureMcpResultWithinBudget(sdkResultWithMarker, budget);
     const refusal =
-      encoded.ok && request?.handlerStarted !== true && tool !== undefined
+      encoded.ok &&
+      tool !== undefined &&
+      request?.exceededInputLimit(this.maximumInputElements) === true
         ? mcpInputElementRefusal(
             tool,
-            diagnostic,
             this.maximumInputElements,
             this.toolLookup,
           )
