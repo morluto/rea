@@ -5,7 +5,7 @@ Choose `binary-ninja-headless` to analyze a local executable from the CLI or REA
 ## Prerequisites
 
 - **Binary Ninja with its local Python API** installed locally. REA does not install, update or license it. The adapter was developed against 6.0.10905; the bridge uses the public Python API (`binaryninja.load`, `LinearViewObject.single_function_language_representation`, references, strings and function APIs), which earlier releases may not provide identically.
-- **A license that permits headless use.** Check [Vector 35’s headless requirements](https://docs.binary.ninja/dev/cookbook.html) for your installation. Commercial, Ultimate and Headless licenses support unattended analysis. Free and Personal editions cannot run this provider. Having a GUI MCP server or a Python package on disk does not establish headless access. REA leaves license handling to Binary Ninja.
+- **A license for your intended use.** [Vector 35’s Python guide](https://docs.binary.ninja/dev/cookbook.html) lists Commercial and above for headless use. Free and Personal cannot run this provider. For unattended jobs, check your license terms. [Vector 35’s FAQ](https://binary.ninja/faq/) describes a separate Linux-only Headless computer license and Ultimate floating licenses. A GUI MCP server or a Python package on disk cannot establish permission for unattended analysis. REA leaves licensing to Binary Ninja.
 - **A Python 3 interpreter** that can load the installed API. On Windows, REA uses the interpreter bundled with Binary Ninja (`plugins\python\python.exe`) when `REA_BINARY_NINJA_PYTHON` is unset. Other hosts must name an interpreter. Vector35's `install_api.py` step is not required: REA passes the installation's `python` directory to the bridge, which checks the package origin before import. If the package disappears or Python selects a different installation, startup fails before REA opens a target.
 
 ## Configuration
@@ -37,6 +37,8 @@ rea function 'C:\samples\program.exe' main --json
 ```
 
 Select the provider once through `REA_ANALYSIS_PROVIDER`, the CLI's `--provider binary-ninja-headless`, or MCP's `open_binary.provider_id`. `auto` never chooses this provider, even with a valid installation. In MCP use `update_analysis_settings` with `binary-ninja-headless.startup_timeout_ms` to give the next startup more time. Restart REA after changing paths in the launch environment.
+
+REA MCP launches the same Python adapter as the CLI. It does not require the [vendor’s standalone MCP server](https://docs.binary.ninja/guide/mcp.html). To check a particular installation against the compiled CLI and REA MCP, run the [licensed fixture verification](../testing-lanes.md#checking-a-licensed-installation).
 
 ## What the owned interpreter does
 

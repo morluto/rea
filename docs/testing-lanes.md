@@ -582,6 +582,70 @@ start a protocol fixture. The bridge tests use a substitute Python module.
 Neither needs a license or proves engine behavior. See the
 [provider guide](providers/binary-ninja-headless.md) before real-engine checks.
 
+### Checking a licensed installation
+
+Use a license that allows headless Python analysis. Set
+`BINARY_NINJA_INSTALL_DIR` and `REA_BINARY_NINJA_PYTHON` following the
+[provider guide](providers/binary-ninja-headless.md). Free and Personal
+cannot run this check. An attached GUI has a separate lifecycle.
+
+Build the repository's C fixture with symbols and get the call instruction's
+address from the host disassembler. It can change on each build. The verifier
+requires exactly one address for the call from `rea_entry` to `rea_branch`.
+
+On macOS with Xcode Command Line Tools, use the Mach-O symbol names.
+The filter handles arm64 and x86-64 call instructions.
+
+```sh
+mkdir -p build/conformance
+target=build/conformance/binary-ninja-probe
+clang -O0 -g -fno-inline tests/conformance/c/fixture.c -o "$target"
+site=$(xcrun otool -tvV "$target" | sed -n '/^_rea_entry:/,/^_main:/p' |
+  awk '$2 ~ /^(bl|callq?)$/ && $3 == "_rea_branch" { print "0x" $1 }')
+npm run verify:binary-ninja:headless -- \
+  --target "$target" --procedure _rea_entry --callee _rea_branch \
+  --expected-string REA_C_ENTRY --expected-xref "$site"
+```
+
+On Linux arm64 or x86-64 with GCC and GNU binutils, use the ELF symbol names.
+
+```sh
+mkdir -p build/conformance
+target=build/conformance/binary-ninja-probe
+cc -O0 -g -fno-inline -fno-pie -no-pie tests/conformance/c/fixture.c -o "$target"
+site=$(LC_ALL=C objdump -d --disassemble=rea_entry --no-show-raw-insn "$target" |
+  awk '$2 ~ /^(bl|callq?)$/ && $NF == "<rea_branch>" { sub(/:$/, "", $1); print "0x" $1 }')
+npm run verify:binary-ninja:headless -- \
+  --target "$target" --procedure rea_entry --callee rea_branch \
+  --expected-string REA_C_ENTRY --expected-xref "$site"
+```
+
+If the disassembler prints no matching call or more than one, inspect its
+listing and pass the call instruction's hexadecimal address explicitly.
+
+The command builds REA and reads the fixture without running it. For JSON
+output alone after the build, use `node scripts/verify-real-binary-ninja-headless.mjs`
+with the same flags. The verifier compares complete
+CLI and repeated MCP function Evidence after reading the linked MCP session
+limitations. The report keeps the CLI `evidence_id` and returns the separate
+`mcp_evidence_id` and `session_limitations_id`. It checks function and string lookup,
+caller and callee relationships, the known reference, instructions and
+pseudocode, then verifies the file digest and process cleanup. Report the
+host, engine version and licensed edition separately. Product type alone
+does not identify a license. The shared verifier cannot establish process
+lineage on Windows, so this command cannot report a verified pass there.
+
+The verifier checks normal shutdown. To check cancellation separately,
+open the fixture in a fresh MCP session with `open_binary` and
+`provider_id: "binary-ninja-headless"`. Cancel `list_procedures` while the
+provider loads the file. Verify that REA’s Python process exits. Retry
+`list_procedures` in the same session and compare `subject.identity.sha256`
+in the returned Evidence with the fixture’s SHA-256. Call `close_binary`
+even if the retry fails. If the first request finishes before cancellation,
+report cancellation as unverified.
+
+### Previous verification
+
 The [original contributor](https://github.com/morluto/rea/pull/7041) reported
 a manual Windows 11 x64 CLI check with Binary Ninja 6.0.10905 and bundled
 CPython 3.13.14 on the Windows `where.exe`. The engine reported `User`, which
