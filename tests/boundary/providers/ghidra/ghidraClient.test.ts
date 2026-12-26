@@ -185,7 +185,7 @@ const clientFor = (
     transport: options.transport ?? HOST_TRANSPORT,
     providerVersion: PROVIDER_VERSION,
     profileDigest: PROFILE_DIGEST,
-    startupTimeoutMs: options.startupTimeoutMs ?? 1_000,
+    startupTimeoutMs: options.startupTimeoutMs ?? 10_000,
     ...(options.readStartupTimeoutMs === undefined
       ? {}
       : { readStartupTimeoutMs: options.readStartupTimeoutMs }),
