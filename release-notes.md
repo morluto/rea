@@ -5686,6 +5686,7 @@
 * **jvm:** verify source summaries against retained exports ([#22043](https://github.com/morluto/rea/issues/22043)) ([6dda2f6](https://github.com/morluto/rea/commit/6dda2f68046cce20281a1763c5037a76ccdb60e3))
 * keep deliberate fixture signals out of systemd-coredump ([#6886](https://github.com/morluto/rea/issues/6886)) ([b9e9851](https://github.com/morluto/rea/commit/b9e98515739e620916820dcd69cc755de0328bae))
 * **kernel:** catch early queue drains and consolidate conversion failures ([#24805](https://github.com/morluto/rea/issues/24805)) ([629e793](https://github.com/morluto/rea/commit/629e7935aed8656ab0a84876dd9d811bddb98d08))
+* **keyed-archive:** check decoding on the archive reader ([#25358](https://github.com/morluto/rea/issues/25358)) ([f7857e5](https://github.com/morluto/rea/commit/f7857e5b30c21884c2969b87a1f71c7b02db4497))
 * **kuna:** let the session fixture close its clients ([#24816](https://github.com/morluto/rea/issues/24816)) ([bd9c9c2](https://github.com/morluto/rea/commit/bd9c9c2ea7d38293f815ad1f58764c8eff11697f))
 * **kuna:** share independent MCP target fixtures ([0ee20df](https://github.com/morluto/rea/commit/0ee20df3ca1a28e95c7a336a54c1819ad44debe0))
 * **kuna:** share installation and specification setup ([#24140](https://github.com/morluto/rea/issues/24140)) ([1dc8b7c](https://github.com/morluto/rea/commit/1dc8b7c7ecd9252ad1ef5686249eab3aa4409f8b))
