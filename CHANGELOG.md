@@ -102,6 +102,7 @@
 - Stop encoding a `list_unknowns` reply when the MCP request is cancelled. The recorded Unknowns remain available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building retained Evidence snapshots when a full bundle request or reconstruction verification is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop checking missing direct links when an MCP Evidence record request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop inventory validation and occurrence counting when an MCP inventory summary is cancelled. The retained inventory stays available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Retrieve a completed file inventory by Evidence ID when MCP `inspect_artifact` reports that its inspection session could not close. [#740](https://github.com/morluto/rea/issues/740).
 - Run the dependent verifier workflows when the shared command runner changes, including the separate JVM source workflow. [#740](https://github.com/morluto/rea/issues/740).

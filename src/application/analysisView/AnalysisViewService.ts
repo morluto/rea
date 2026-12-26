@@ -44,7 +44,7 @@ import { prepareEvidenceJsonProjector } from "../../domain/analysisView/evidence
 import { prepareFileStringsSummaryProjector } from "../../domain/analysisView/fileStringsView.js";
 import {
   formatRecordPageSource,
-  prepareArtifactOccurrencesProjector,
+  prepareArtifactInventoryProjector,
 } from "../../domain/analysisView/artifactInventoryView.js";
 import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
 import { translateArtifactFailure } from "../../resources/index.js";
@@ -386,6 +386,10 @@ const projectInterruptibleResolvedView = async (
     (view.relative_paths !== undefined ||
       view.path_globs !== undefined ||
       view.artifact_ids !== undefined);
+  const artifactInventorySummary =
+    view.kind === "summary" &&
+    (parent.operation === "inventory_artifact" ||
+      parent.operation === "inspect_artifact");
   if (
     signal === undefined ||
     (!fileStringsSummary &&
@@ -397,6 +401,7 @@ const projectInterruptibleResolvedView = async (
       view.kind !== "file-strings" &&
       view.kind !== "source-to-bundle" &&
       !scannedInventoryOccurrences &&
+      !artifactInventorySummary &&
       !filteredExtractionArtifacts &&
       view.kind !== "artifact-comparison" &&
       !artifactComparisonSummary)
@@ -424,8 +429,8 @@ const projectInterruptibleResolvedView = async (
   if (signal.aborted) return cancelled();
   const steps = fileStringsSummary
     ? prepareFileStringsSummaryProjector(viewParent, view)
-    : view.kind === "inventory"
-      ? prepareArtifactOccurrencesProjector(viewParent, view)
+    : view.kind === "inventory" || artifactInventorySummary
+      ? prepareArtifactInventoryProjector(viewParent, view)
       : view.kind === "evidence-json"
         ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
         : view.kind === "javascript-facts" ||
