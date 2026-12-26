@@ -16680,22 +16680,22 @@ msgstr "{ph0}{ph1}我們一直在訓練一樣新東西{ph2} {ph3}了解更多{ph
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
-msgstr ""
+msgstr "複製章節連結：{heading}"
 
 #: website/public/assets/page.js:117
 msgctxt "runtime"
 msgid "Link copied"
-msgstr ""
+msgstr "已複製連結"
 
 #: website/public/assets/page.js:121 website/public/assets/page.js:125
 msgctxt "runtime"
 msgid "Link added to address bar"
-msgstr ""
+msgstr "連結已加入網址列"
 
 #: website/public/assets/page.js:144 website/public/assets/page.js:149
 msgctxt "runtime"
 msgid "On this page"
-msgstr ""
+msgstr "本頁內容"
 
 #: website/public/assets/guide-search.js:20
 msgctxt "runtime"
