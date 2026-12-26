@@ -50,25 +50,20 @@ const recordedOptionValueFlags = (
 const AMP_PROJECT_SCOPE_REFUSAL =
   "Amp does not support project-scoped registration. Run without --no-global to register Amp globally, or select a client with project settings. No client settings were changed.";
 
-const canUseRecordedPage = (global: CliGlobalArguments): boolean => {
-  const { arguments: args, flags, outputValues } = global;
-  if (flags.has("--llms"))
-    return (
-      [...flags].every(
-        (flag) => flag === "--llms" || isCliOutputSwitch(flag),
-      ) &&
-      outputValues.every(
-        ({ flag }) =>
-          flag === "--format" ||
-          flag === "--filter-output" ||
-          flag === "--token-limit" ||
-          flag === "--token-offset",
-      )
-    );
-  return (
-    args.length === 0 ||
-    (args.length === 1 && (args[0] === "--help" || args[0] === "-h"))
-  );
+const canUseRecordedPage = ({
+  command,
+  flags,
+}: CliGlobalArguments): boolean => {
+  if (command.length > 0 && !flags.has("--llms")) return false;
+  for (const flag of flags)
+    if (
+      flag !== "--llms" &&
+      flag !== "--help" &&
+      flag !== "-h" &&
+      !isCliOutputSwitch(flag)
+    )
+      return false;
+  return true;
 };
 
 export const runOneShotCli = async (

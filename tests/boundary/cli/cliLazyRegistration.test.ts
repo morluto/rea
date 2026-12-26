@@ -305,6 +305,16 @@ const ROOT_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
   { label: "--help", arguments: ["--help"], assertOutput: assertRootHelp },
   { label: "-h", arguments: ["-h"], assertOutput: assertRootHelp },
   {
+    label: "root help with an explicit format",
+    arguments: ["--help", "--format", "json"],
+    assertOutput: assertRootHelp,
+  },
+  {
+    label: "implicit root help with output switches",
+    arguments: ["--json", "--timings=false"],
+    assertOutput: assertRootHelp,
+  },
+  {
     label: "unknown command --help",
     arguments: ["unknown-command-xyz", "--help"],
     assertOutput: assertRootHelp,
