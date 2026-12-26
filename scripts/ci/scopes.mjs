@@ -1043,6 +1043,7 @@ const PATH_SCOPES = {
     "src/{cli,contracts/cliCommandNames,cli/environmentCommands}.ts",
     "src/config/{environmentName,mcpHttpEndpoint}.ts",
     "src/domain/environment/**",
+    "src/domain/portableBundleName.ts",
     ...RECORDED_HTTP_INPUTS,
     "src/domain/analysisView/{environmentManifest*,EnvironmentManifest*,environmentState*,EnvironmentState*,analysisViewDataAdmission}.ts",
     "src/process/{OwnedCommand,ProviderProcess,PrivateRuntimeRoot}.ts",

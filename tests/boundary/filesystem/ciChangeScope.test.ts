@@ -2185,6 +2185,17 @@ it.each([
     { package: true, recorded_crash: false },
   ],
   [
+    "src/domain/portableBundleName.ts",
+    {
+      code: true,
+      runtime: true,
+      agentenv: true,
+      go_binary: false,
+      web_network: false,
+      package: false,
+    },
+  ],
+  [
     "src/process/RegularFileRead.ts",
     {
       code: true,
