@@ -419,6 +419,7 @@ it.each([1, 2])(
       expect(notifications).toEqual(failures);
     } finally {
       for (const gate of gates) gate.release();
+      await closing;
     }
     const first = await closing;
     if (first.ok) throw new Error("Expected retained child cleanup");
