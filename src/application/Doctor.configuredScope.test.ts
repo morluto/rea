@@ -132,6 +132,24 @@ describe("doctor configured scope", () => {
     [{ REA_IDA_MCP_CONFIG: "relative.json" }, ["ghidra"]],
     [{ REA_GHIDRA_PROGRAM_NAME: "unpaired" }, ["ida"]],
     [{ REA_GHIDRA_STARTUP_TIMEOUT_MS: "invalid" }, ["ida"]],
+    [{ REA_GHIDRA_CANCEL_GRACE_MS: "99" }, ["ida"]],
+    [{ REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS: "49" }, ["ghidra", "ida"]],
+    [
+      {
+        REA_GHIDRA_CHECKPOINT_DIR: "/checkpoints",
+        REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS: "49",
+      },
+      ["ida"],
+    ],
+    [
+      {
+        REA_GHIDRA_CHECKPOINT_DIR: "/checkpoints",
+        REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS: "50",
+        REA_GHIDRA_CANCEL_GRACE_MS: "100",
+        REA_IDA_MCP_CONFIG: "relative.json",
+      },
+      ["ghidra"],
+    ],
     [{ REA_HOPPER_STARTUP_TIMEOUT_MS: "invalid" }, ["ghidra", "ida"]],
     [{ REA_REGEX_MATCHING_DEADLINE_MS: "bad" }, ["ghidra", "ida"]],
     [

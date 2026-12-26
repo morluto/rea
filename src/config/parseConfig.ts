@@ -62,9 +62,19 @@ export const inspectNativeAnalysisConfiguration = (
 ): NativeAnalysisConfigurationInspection => {
   const runtime = nativeAnalysisEnvironment(environment);
   const parsed = parseRuntimeEnvironment(runtime);
-  const failures = parsed.ok ? parsed.value.providerFailures : {};
   const seeds = inspectAnalysisSettingSeeds(runtime);
-  const unavailableProviders = new Set(Object.keys(failures));
+  const grace = inspectGhidraCancelGrace(runtime);
+  const saveWait = inspectGhidraCheckpointSaveWait(runtime);
+  const unavailableProviders = new Set(
+    parsed.ok ? Object.keys(parsed.value.providerFailures) : [],
+  );
+  if (
+    grace.length > 0 ||
+    (saveWait.length > 0 &&
+      parsed.ok &&
+      parsed.value.environment.REA_GHIDRA_CHECKPOINT_DIR !== undefined)
+  )
+    unavailableProviders.add("ghidra");
   if (seeds.length > 0) {
     for (const id of analysisSettingIds) {
       const entry = analysisSettingDefinition(id);
@@ -83,8 +93,8 @@ export const inspectNativeAnalysisConfiguration = (
           )
         : parsed.error.settings),
       ...seeds,
-      ...inspectGhidraCancelGrace(environment),
-      ...inspectGhidraCheckpointSaveWait(environment),
+      ...grace,
+      ...saveWait,
     ],
     ...(parsed.ok
       ? {}
