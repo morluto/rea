@@ -294,6 +294,7 @@ describe("Ghidra raw-binary loader", () => {
 
   it("maps file offset 0 at the base and asks for the committed Thumb entry context", () => {
     const arguments_ = ghidraHeadlessArguments({
+      platform: "darwin",
       ...importFiles,
       targetPath: "/tmp/flash.bin",
 
@@ -319,22 +320,22 @@ describe("Ghidra raw-binary loader", () => {
     ]);
     const prepare = arguments_.indexOf("-preScript");
     expect(arguments_.slice(prepare + 1, prepare + 9)).toEqual([
-      join("/package/bridge", "ReaGhidraPrepareRaw.java"),
+      "/package/bridge/ReaGhidraPrepareRaw.java",
       "ARM:LE:32:v8-m",
       "0x8000000",
       "0x80001c4",
       "TMode=0x1",
       "-preScript",
-      join("/package/bridge", "ReaGhidraThumbFunctions.java"),
+      "/package/bridge/ReaGhidraThumbFunctions.java",
       "contiguous-functions",
     ]);
     const referenced = arguments_.indexOf("-postScript");
     expect(arguments_.slice(referenced, referenced + 5)).toEqual([
       "-postScript",
-      join("/package/bridge", "ReaGhidraThumbFunctions.java"),
+      "/package/bridge/ReaGhidraThumbFunctions.java",
       "thumb-referenced-code-v1",
       "-postScript",
-      join("/package/bridge", "ReaGhidraNoReturnFix.java"),
+      "/package/bridge/ReaGhidraNoReturnFix.java",
     ]);
   });
 });
