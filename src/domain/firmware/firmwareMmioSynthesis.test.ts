@@ -551,6 +551,69 @@ describe("CMSIS-SVD peripherals", () => {
     ).toMatchObject(LIMIT);
   });
 
+  it.each([
+    ["0X40020C00", "0X400", "0X14"],
+    ["+0x40020c00", "+1024", "+20"],
+    ["+1073875968", "+64", "+0X14"],
+    ["#1000000000000100000110000000000", "#10000000000", "#10100"],
+    ["+0x100083K", "1k", "+20"],
+  ])(
+    "reads the CMSIS-SVD integer spellings %s, %s and %s, including on a derived peripheral",
+    (base, blockSize, offset) => {
+      const svd = svdMap(
+        `<device><peripherals>
+          <peripheral>
+            <name>GPIOD</name>
+            <baseAddress>${base}</baseAddress>
+            <addressBlock><offset>0X0</offset><size>${blockSize}</size></addressBlock>
+            <registers><register><name>IDR</name><addressOffset>${offset}</addressOffset><size>32</size></register></registers>
+          </peripheral>
+          <peripheral derivedFrom="GPIOD">
+            <name>GPIOE</name>
+            <baseAddress>0X40021000</baseAddress>
+          </peripheral>
+        </peripherals></device>`,
+      );
+      expect(svd.skipped).toEqual([]);
+      expect(matchSvdAddress(svd.peripherals, 0x4002_0c14n)).toMatchObject({
+        peripheralName: "GPIOD",
+        peripheralBase: 0x4002_0c00n,
+        registerOffset: 0x14n,
+        registerName: "IDR",
+      });
+      expect(matchSvdAddress(svd.peripherals, 0x4002_1014n)).toMatchObject({
+        peripheralName: "GPIOE",
+        peripheralBase: 0x4002_1000n,
+        registerOffset: 0x14n,
+        registerName: "IDR",
+      });
+    },
+  );
+
+  it.each([
+    "0x",
+    "0b1",
+    "#102",
+    "-4",
+    "++4",
+    "0xFFQ",
+    "4q",
+    "4kk",
+    "0x10000000000000000",
+    "18446744073709551616",
+    "18014398509481984k",
+    `#1${"0".repeat(64)}`,
+    `1${"0".repeat(20)}`,
+  ])("skips a peripheral whose base address is %s", (base) => {
+    expect(
+      svdMap(
+        `<device><peripherals><peripheral><name>BAD</name><baseAddress>${base}</baseAddress></peripheral></peripherals></device>`,
+      ).skipped,
+    ).toEqual([
+      "Skipped CMSIS-SVD <peripheral> (BAD) without a valid non-negative <baseAddress>.",
+    ]);
+  });
+
   it("skips an address block whose size is out of range", () => {
     const children = Array.from(
       { length: 200 },

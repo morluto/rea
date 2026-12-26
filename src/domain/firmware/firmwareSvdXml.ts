@@ -14,6 +14,72 @@ export interface SvdParseOptions {
   readonly maxExpandedChars?: number;
 }
 
+const stripSvdLeadingZeros = (digits: string): string => {
+  let idx = 0;
+  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
+    idx += 1;
+  }
+  return digits.slice(idx);
+};
+
+const SVD_INTEGER =
+  /^\+?(?:0[xX]([0-9a-fA-F]+)|#([01]+)|([0-9]+))([kmgtKMGT]?)$/u;
+
+const SVD_SUFFIX_MULTIPLIERS = new Map<string, bigint>([
+  ["", 1n],
+  ["k", 1024n],
+  ["K", 1024n],
+  ["m", 1024n ** 2n],
+  ["M", 1024n ** 2n],
+  ["g", 1024n ** 3n],
+  ["G", 1024n ** 3n],
+  ["t", 1024n ** 4n],
+  ["T", 1024n ** 4n],
+]);
+
+export interface SvdInteger {
+  readonly radix: 2 | 10 | 16;
+  readonly digits: string;
+  readonly multiplier: bigint;
+}
+
+export const readSvdInteger = (text: string): SvdInteger | null => {
+  const match = SVD_INTEGER.exec(text.trim());
+  if (match === null) return null;
+  const multiplier = SVD_SUFFIX_MULTIPLIERS.get(match[4] ?? "");
+  if (multiplier === undefined) return null;
+  if (match[1] !== undefined) {
+    return { radix: 16, digits: stripSvdLeadingZeros(match[1]), multiplier };
+  }
+  if (match[2] !== undefined) {
+    return { radix: 2, digits: stripSvdLeadingZeros(match[2]), multiplier };
+  }
+  return {
+    radix: 10,
+    digits: stripSvdLeadingZeros(match[3]!),
+    multiplier,
+  };
+};
+
+export const parseSvdInteger = (
+  text: string | null,
+  maximum: bigint,
+): bigint | null => {
+  if (text === null) return null;
+  const integer = readSvdInteger(text);
+  if (integer === null) return null;
+  const { radix, digits, multiplier } = integer;
+  if (digits.length > maximum.toString(radix).length) return null;
+  const base =
+    radix === 16
+      ? BigInt(`0x${digits}`)
+      : radix === 2
+        ? BigInt(`0b${digits}`)
+        : BigInt(digits);
+  const value = base * multiplier;
+  return value <= maximum ? value : null;
+};
+
 export const readSvdDeviceElement = (
   xml: string,
   maximumNodes: number,
