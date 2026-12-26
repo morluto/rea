@@ -63,7 +63,12 @@ header before identifying the codec.
   stream count and one index per output channel, in file order. Repeated
   indices and the silence value 255 are preserved. Family 0 has no stored
   table. Family 3 uses a demixing matrix and is not interpreted as an
-  index map. A short indexed table is reported as a malformed OpusHead
+  index map. A completed family 3 packet must hold both stream counts and
+  two bytes per output channel per decoded channel, as defined by
+  [RFC 8486](https://www.rfc-editor.org/rfc/rfc8486#section-3). Missing bytes
+  make coverage `unknown`. The reader checks the packet length without
+  interpreting the coefficients or using bytes from another packet.
+  A short indexed table is reported as a malformed OpusHead
   even when another packet follows it on the same page. The reader also
   reports the OpusTags vendor when the
   comment packet is complete and the vendor string fits the fixed 4096-byte

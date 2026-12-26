@@ -182,6 +182,22 @@ const readOggPage = async (
   };
 };
 
+const opusProjectionShortfall = (
+  page: OggPageRecord,
+  channels: number,
+): string | undefined => {
+  const countsEnd = OPUS_HEAD_BYTES + 2;
+  if (page.packetLength < countsEnd)
+    return "OpusHead family 3 ends before both stream counts are present.";
+  const streams = page.payload[OPUS_HEAD_BYTES]!;
+  const coupled = page.payload[OPUS_HEAD_BYTES + 1]!;
+  const required = 2 * channels * (streams + coupled);
+  const available = page.packetLength - countsEnd;
+  return available < required
+    ? `OpusHead family 3 needs ${String(required)} demixing matrix bytes but the packet holds ${String(available)}.`
+    : undefined;
+};
+
 /** RFC 7845 and RFC 8486: only these families store one index per output channel. */
 const opusIndexedRouting = (
   packet: Buffer,
@@ -562,6 +578,11 @@ export const oggOpusLayout = async (
   const inputSampleRate = head.u32(12);
   const outputGain = head.i16(16);
   const mappingFamily = head.u8(18);
+  const projectionShortfall =
+    mappingFamily === 3 && !headPage.continues
+      ? opusProjectionShortfall(headPage, channelCount)
+      : undefined;
+  if (projectionShortfall !== undefined) limitations.push(projectionShortfall);
 
   let vendor: string | null = null;
   const vendorLength = tagsComplete ? tagsFraming.vendorLength() : undefined;
@@ -646,7 +667,11 @@ export const oggOpusLayout = async (
     regions: fitted.regions,
     limitations: [...limitations, ...fitted.limitations],
     regionsExamined:
-      tagsComplete && !brokenHeader && !truncated && crcFailures === 0
+      tagsComplete &&
+      !brokenHeader &&
+      !truncated &&
+      crcFailures === 0 &&
+      projectionShortfall === undefined
         ? "complete"
         : "unknown",
   };
