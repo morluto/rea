@@ -106,10 +106,14 @@ it("records YAML anchors, aliases, tags and comments without changing the facts"
     '  version: "1"',
     "shared: &responses",
     '  "200": {description: ok}',
+    "components:",
+    "  parameters:",
+    "    Cursor: {name: cursor, in: query, schema: {type: string}}",
     "paths:",
     "  /known:",
     "    get:",
     "      operationId: known",
+    "      parameters: [{$ref: '#/components/parameters/Cursor'}]",
     "      responses: *responses",
   ].join("\n");
   const contract = contractOf(
@@ -122,6 +126,16 @@ it("records YAML anchors, aliases, tags and comments without changing the facts"
       declared_id: "known",
       state: "declared",
     }),
+  ]);
+  expect(contract.parameter_references).toMatchObject([
+    {
+      operation_id: contract.operations[0]!.operation_id,
+      source_pointer: "/paths/~1known/get/parameters/0/$ref",
+      target_pointer: "/components/parameters/Cursor",
+      state: "resolved",
+      name: "cursor",
+      in: "query",
+    },
   ]);
   expect(contract.diagnostics).toEqual([]);
   expect(

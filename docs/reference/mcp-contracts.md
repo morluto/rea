@@ -1028,8 +1028,9 @@ after target content was read.
 
 Call `inspect_api_contract` with a local OpenAPI JSON or YAML document or
 GraphQL SDL. Use `format: "openapi-yaml"` or `"graphql-sdl"` when applicable.
-See
-[offline API contracts](../api-contracts.md) for supported versions,
+For OpenAPI, select `collection: "parameter-references"` in an `api-contract`
+view to filter an operation's parameter references by `operation_ids` or `states`.
+See [offline API contracts](../api-contracts.md) for supported versions,
 operation documents, and the retained `api-contract` and `graphql-contract`
 views.
 
