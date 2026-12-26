@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 
+import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { jvmFixtureExecution } from "../../fixtures/jvmExecution.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -633,6 +634,43 @@ describe("CLI one-shot command imports", () => {
         HEAVY_SHARED_MODULES,
       ),
     ).resolves.toEqual(new Set(["inspect-byte-entropy"]));
+  });
+
+  it("opens a managed target without loading desktop providers", async () => {
+    const dir = await createTestTempDirectory("rea-managed-startup-");
+    const target = join(dir, "sample.dll");
+    await writeFile(target, buildManagedPeFixture());
+    const providers = [
+      {
+        name: "managed",
+        path: "/dist/dotnet/ManagedStaticProvider.js",
+        bundledSource: true,
+      },
+      {
+        name: "ghidra",
+        path: "/dist/ghidra/GhidraProvider.js",
+        bundledSource: true,
+      },
+      {
+        name: "hopper",
+        path: "/dist/hopper/HopperProvider.js",
+        bundledSource: true,
+      },
+      { name: "ida", path: "/dist/ida/IdaProvider.js", bundledSource: true },
+      { name: "kuna", path: "/dist/kuna/KunaProvider.js", bundledSource: true },
+    ];
+    await expect(
+      resolvedPackages(
+        [
+          "scripts/rea.mjs",
+          "inspect-managed-artifact",
+          target,
+          "--json",
+          "--no-retain",
+        ],
+        providers,
+      ),
+    ).resolves.toEqual(new Set(["managed"]));
   });
 
   it("loads summary projection and bundle delivery only when requested", async () => {
