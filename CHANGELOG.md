@@ -2074,6 +2074,8 @@
 
 - Distinguish JSON keys containing dots from nested keys in CLI Markdown headings. [#21795](https://github.com/morluto/rea/pull/21795). Thanks @jhuang-tw.
 
+- List functions that only a pointer or a jump reaches in raw ARM M-profile firmware opened in Ghidra, such as interrupt handlers, callbacks and C++ virtual functions.
+
 - Report the failing PE certificate table range, its file offset, and its available and required byte counts. [#21197](https://github.com/morluto/rea/pull/21197). Thanks @2SinceJuly.
 
 - Report thin Mach-O files cut before their fixed header as truncated. [#21154](https://github.com/morluto/rea/pull/21154). Thanks @XiaoBinGan.

@@ -145,3 +145,141 @@ done:
   pop {r4, pc}
 `,
 };
+
+const REFERENCED_FUNCTIONS_BASE = 0x08000000;
+const REFERENCED_FUNCTIONS_CODE =
+  "10b5054b1a68904700f048f80349bde8104000f03fb800bfe00000080d0100080130" +
+  "704710b500f002f8023010bd8000704701280ad801a353f820f08500000889000008" +
+  "07207047092070470020704701280dd801a353f820f000bfa9000008ad000008b500" +
+  "00080520704706207047042070470830704710b5012806d8dfe800f00103012010bd" +
+  "022010bd032010bd0320704710b5fff7caff10bd0020704761000008010000006500" +
+  "0008020000007300000803000000b9000008040000009100000805000000d0000008" +
+  "0020704700";
+
+export const referencedFunctionsFixture = () =>
+  codeImage(
+    REFERENCED_FUNCTIONS_BASE,
+    0x20006000,
+    REFERENCED_FUNCTIONS_CODE,
+    0x40 + REFERENCED_FUNCTIONS_CODE.length / 2,
+  );
+
+export const REFERENCED_FUNCTIONS_SOURCE = {
+  triple: "thumbv7em-none-eabi",
+  codeOffset: 0x40,
+  code: REFERENCED_FUNCTIONS_CODE,
+  source: `
+  .syntax unified
+  .thumb
+  .text
+image:
+  push {r4, lr}
+  ldr r3, handlers_address
+  ldr r2, [r3]
+  blx r2
+  bl last
+  ldr r1, text_address
+  pop.w {r4, lr}
+  b.w finish
+  .p2align 2
+handlers_address:
+  .word handlers - image + 0x08000040
+text_address:
+  .word text - image + 0x08000040
+on_start:
+  adds r0, #1
+  bx lr
+on_event:
+  push {r4, lr}
+  bl scale
+  adds r0, #2
+  pop {r4, pc}
+scale:
+  lsls r0, r0, #2
+  bx lr
+dispatch:
+  cmp r0, #1
+  bhi no_case
+  adr r3, cases
+  ldr.w pc, [r3, r0, lsl #2]
+  .p2align 2
+cases:
+  .word case_zero - image + 0x08000041
+  .word case_one - image + 0x08000041
+case_zero:
+  movs r0, #7
+  bx lr
+case_one:
+  movs r0, #9
+  bx lr
+no_case:
+  movs r0, #0
+  bx lr
+  .p2align 2
+choose:
+  cmp r0, #1
+  bhi no_choice
+  adr r3, choices
+  ldr.w pc, [r3, r0, lsl #2]
+  .p2align 2
+choices:
+  .word choice_zero - image + 0x08000041
+  .word choice_one - image + 0x08000041
+  .word on_idle - image + 0x08000041
+choice_zero:
+  movs r0, #5
+  bx lr
+choice_one:
+  movs r0, #6
+  bx lr
+no_choice:
+  movs r0, #4
+  bx lr
+on_idle:
+  adds r0, #8
+  bx lr
+branching:
+  push {r4, lr}
+  cmp r0, #1
+  bhi past_branches
+  tbb [pc, r0]
+branches:
+  .byte (first_branch - branches) / 2
+  .byte (second_branch - branches) / 2
+first_branch:
+  movs r0, #1
+  pop {r4, pc}
+second_branch:
+  movs r0, #2
+  pop {r4, pc}
+past_branches:
+  movs r0, #3
+  pop {r4, pc}
+constant:
+  .short 0x2003
+  .short 0x4770
+finish:
+  push {r4, lr}
+  bl scale
+  pop {r4, pc}
+last:
+  movs r0, #0
+  bx lr
+  .p2align 2
+handlers:
+  .word on_start - image + 0x08000041
+  .word 1
+  .word on_event - image + 0x08000041
+  .word 2
+  .word dispatch - image + 0x08000041
+  .word 3
+  .word branching - image + 0x08000041
+  .word 4
+  .word choose - image + 0x08000041
+  .word 5
+  .word constant - image + 0x08000040
+  .byte 0
+text:
+  .asciz " pG"
+`,
+};
