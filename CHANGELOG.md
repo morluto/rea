@@ -1114,6 +1114,8 @@
 
 - Report byte bounds for truncated binary plist objects and give the minimum size for the header and trailer together. [#24190](https://github.com/morluto/rea/pull/24190). Thanks @xu91102.
 
+- Count out-of-order Linux audit records by timestamp and serial number, including values above twelve digits. [#24636](https://github.com/morluto/rea/pull/24636). Thanks @samyyy2311.
+
 - Clarify that auditd duplicate and interleaving checks cover the first 4,096 distinct events in file order.
 - Recognize auditd logs whose first line ends inside a record header and report damaged records in coverage. [#22947](https://github.com/morluto/rea/pull/22947). Thanks @XiaoBinGan.
 

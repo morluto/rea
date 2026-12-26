@@ -137,6 +137,45 @@ it("keeps every path of a multi-path event apart and counted", async () => {
   ]);
 });
 
+it.each([
+  ["seconds", [999_999_999_999, 999, 9], [1_000_000_000_000, 0, 1]],
+  [
+    "serial",
+    [1700000000, 0, 999_999_999_999],
+    [1700000000, 0, 1_000_000_000_000],
+  ],
+  [
+    "milliseconds",
+    [1700000000, 7, Number.MAX_SAFE_INTEGER],
+    [1700000000, 8, 1],
+  ],
+] as const)(
+  "orders audit records by numeric %s within each node",
+  async (_field, earlier, later) => {
+    const first = record(
+      "SYSCALL",
+      earlier[0],
+      earlier[1],
+      earlier[2],
+      "success=yes",
+    );
+    const second = record(
+      "SYSCALL",
+      later[0],
+      later[1],
+      later[2],
+      "success=yes",
+    );
+    const ordered = await metadataOf(
+      [first, second, second, "node=other " + first].join("\n"),
+    );
+    expect(ordered.out_of_order_record_count).toBe(0);
+    expect(ordered.event_count).toBe(3);
+    const reversed = await metadataOf([second, first, first].join("\n"));
+    expect(reversed.out_of_order_record_count).toBe(2);
+  },
+);
+
 it("reports interleaved and out-of-order records instead of reordering them", async () => {
   const metadata = await metadataOf(
     [
