@@ -684,6 +684,7 @@ const PATH_SCOPES = {
     "scripts/verify-browser-modules.mjs",
     "scripts/verify-browser-dom-destinations.mjs",
     "scripts/lib/browser-*.mjs",
+    "scripts/lib/verifier-http-server.mjs",
     "scripts/fixtures/browser-network-site.mjs",
     "scripts/fixtures/browser-request-site.mjs",
     "scripts/fixtures/visual-coding-page.html",
