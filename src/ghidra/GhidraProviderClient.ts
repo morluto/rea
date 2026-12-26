@@ -51,6 +51,7 @@ import {
   ghidraDebugCompanionCommitmentSchema,
   ghidraPinnedLanguage,
   ghidraProfileDisabledAnalyzers,
+  ghidraProfileEnabledAnalyzers,
   ghidraProfileLanguageOverride,
   ghidraProfilePinnedLanguage,
   ghidraTargetDebugCompanion,
@@ -61,6 +62,8 @@ import {
 import {
   ghidraDisabledAnalyzerFailure,
   ghidraDisabledAnalyzerLimitations,
+  ghidraEnabledAnalyzerFailure,
+  ghidraEnabledAnalyzerLimitations,
 } from "./GhidraDisabledAnalyzers.js";
 import {
   ghidraAnalyzerOptionFailure,
@@ -681,6 +684,21 @@ export const createGhidraProviderClient = (input: {
         "The committed analysis profile and REA_GHIDRA_DISABLED_ANALYZERS differ; reopen the target to resolve a new profile.",
       ),
     );
+  const enabledAnalyzers = ghidraProfileEnabledAnalyzers(
+    committedProfile.parameters,
+  );
+  if (
+    !sameGhidraDisabledAnalyzers(
+      enabledAnalyzers,
+      config.ghidraEnabledAnalyzers,
+    )
+  )
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "The committed analysis profile and REA_GHIDRA_ENABLED_ANALYZERS differ; reopen the target to resolve a new profile.",
+      ),
+    );
   const analyzerOptions = ghidraProfileAnalyzerOptions(
     committedProfile.parameters,
   );
@@ -935,6 +953,9 @@ export const createGhidraProviderClient = (input: {
       ...(config.ghidraDisabledAnalyzers === undefined
         ? {}
         : { disabledAnalyzers: config.ghidraDisabledAnalyzers }),
+      ...(config.ghidraEnabledAnalyzers === undefined
+        ? {}
+        : { enabledAnalyzers: config.ghidraEnabledAnalyzers }),
       ...(analyzerOptions === undefined ? {} : { analyzerOptions }),
       ...(launcherDecompileTimeout === undefined
         ? {}
@@ -999,6 +1020,7 @@ export const createGhidraProviderClient = (input: {
     extensions.length > 0 ||
     seeds !== undefined ||
     disabledAnalyzers !== undefined ||
+    enabledAnalyzers !== undefined ||
     analyzerOptions !== undefined ||
     softFloat ||
     riscvCallingConvention !== undefined ||
@@ -1169,6 +1191,11 @@ export const createGhidraProviderClient = (input: {
           info.disabled_analyzers,
           operation,
         ) ??
+        ghidraEnabledAnalyzerFailure(
+          enabledAnalyzers,
+          info.enabled_analyzers,
+          operation,
+        ) ??
         ghidraAnalyzerOptionFailure(
           analyzerOptions,
           info.analyzer_options,
@@ -1228,6 +1255,7 @@ export const createGhidraProviderClient = (input: {
           0,
           disabledAnalyzerLimitations.length,
           ...ghidraDisabledAnalyzerLimitations(info.disabled_analyzers),
+          ...ghidraEnabledAnalyzerLimitations(info.enabled_analyzers),
           ...ghidraAnalyzerOptionLimitations(info.analyzer_options),
         );
     }

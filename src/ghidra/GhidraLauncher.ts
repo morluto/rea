@@ -280,6 +280,7 @@ export interface GhidraHeadlessLauncherOptions {
   };
   readonly languageOverride?: GhidraLanguageOverride;
   readonly disabledAnalyzers?: readonly string[];
+  readonly enabledAnalyzers?: readonly string[];
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
   readonly decompileTimeoutSeconds?: number;
   readonly analysisThreads?: number;
@@ -509,6 +510,21 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           platform,
         );
       }
+      let enabledAnalyzersPath: string | undefined;
+      if (
+        this.options.enabledAnalyzers !== undefined &&
+        this.options.enabledAnalyzers.length > 0
+      ) {
+        enabledAnalyzersPath = join(
+          dirname(paths.descriptorPath),
+          "enabled-analyzers.txt",
+        );
+        await writeGhidraRuntimeFile(
+          enabledAnalyzersPath,
+          `${this.options.enabledAnalyzers.join("\n")}\n`,
+          platform,
+        );
+      }
       let analyzerOptionsPath: string | undefined;
       if (this.options.analyzerOptions !== undefined) {
         analyzerOptionsPath = join(
@@ -584,6 +600,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         ...(disabledAnalyzersPath === undefined
           ? {}
           : { disabledAnalyzersPath }),
+        ...(enabledAnalyzersPath === undefined ? {} : { enabledAnalyzersPath }),
         ...(analyzerOptionsPath === undefined ? {} : { analyzerOptionsPath }),
       });
       const scriptCommand = ghidraHeadlessCommand({
@@ -962,6 +979,7 @@ export interface GhidraHeadlessArgumentOptions {
   readonly languageOverride?: GhidraLanguageOverride;
   readonly elfImageBase?: string;
   readonly disabledAnalyzersPath?: string;
+  readonly enabledAnalyzersPath?: string;
   readonly analyzerOptionsPath?: string;
   readonly seedPath?: string;
 }
@@ -983,10 +1001,12 @@ type ExistingProjectOptions = Pick<
   | "elfImageBase"
   | "seedPath"
   | "disabledAnalyzersPath"
+  | "enabledAnalyzersPath"
   | "analyzerOptionsPath"
 > & {
   readonly analysisSeeds?: GhidraSeedCommitment;
   readonly disabledAnalyzers?: readonly string[];
+  readonly enabledAnalyzers?: readonly string[];
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
 };
 
@@ -1028,6 +1048,8 @@ const validateExistingProjectOptions = (
       options.analysisSeeds !== undefined ||
       (options.disabledAnalyzers?.length ?? 0) > 0 ||
       options.disabledAnalyzersPath !== undefined ||
+      (options.enabledAnalyzers?.length ?? 0) > 0 ||
+      options.enabledAnalyzersPath !== undefined ||
       options.analyzerOptions !== undefined ||
       options.analyzerOptionsPath !== undefined
     )
@@ -1279,7 +1301,19 @@ export const ghidraHeadlessArguments = (
             bridgeDirectory,
             GHIDRA_BRIDGE_SOURCES.analysisOptions,
           ),
+          "disable",
           options.disabledAnalyzersPath,
+        ]),
+    ...(options.enabledAnalyzersPath === undefined
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(
+            bridgeDirectory,
+            GHIDRA_BRIDGE_SOURCES.analysisOptions,
+          ),
+          "enable",
+          options.enabledAnalyzersPath,
         ]),
     ...(options.analyzerOptionsPath === undefined
       ? []

@@ -110,6 +110,7 @@ export type GhidraProjectionLimits = Pick<
   | "ghidraDecompileTimeoutSeconds"
   | "ghidraExistingProject"
   | "ghidraDisabledAnalyzers"
+  | "ghidraEnabledAnalyzers"
   | "ghidraAnalyzerOptions"
 >;
 
@@ -853,6 +854,8 @@ const configuredPreScriptSetting = (
   switch (setting) {
     case "REA_GHIDRA_DISABLED_ANALYZERS":
       return limits.ghidraDisabledAnalyzers !== undefined;
+    case "REA_GHIDRA_ENABLED_ANALYZERS":
+      return limits.ghidraEnabledAnalyzers !== undefined;
     case "REA_GHIDRA_ANALYZER_OPTIONS":
       return limits.ghidraAnalyzerOptions !== undefined;
   }

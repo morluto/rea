@@ -21,7 +21,10 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { ghidraDisabledAnalyzerPreset } from "./GhidraDisabledAnalyzers.js";
+import {
+  ghidraDisabledAnalyzerPreset,
+  ghidraEnabledAnalyzerPreset,
+} from "./GhidraDisabledAnalyzers.js";
 import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
 import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
@@ -496,17 +499,23 @@ export const ghidraProfilePinnedLanguage = (
 
 export interface GhidraAnalysisOverrides {
   readonly disabledAnalyzers?: readonly string[];
+  readonly enabledAnalyzers?: readonly string[];
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
 }
 
 const ghidraAnalyzerParameters = ({
   disabledAnalyzers,
+  enabledAnalyzers,
   analyzerOptions,
 }: GhidraAnalysisOverrides): Readonly<Record<string, JsonValue>> => {
   const disabled =
     disabledAnalyzers === undefined || disabledAnalyzers.length === 0
       ? undefined
       : disabledAnalyzers;
+  const enabled =
+    enabledAnalyzers === undefined || enabledAnalyzers.length === 0
+      ? undefined
+      : enabledAnalyzers;
   const options =
     analyzerOptions === undefined || analyzerOptions.length === 0
       ? undefined
@@ -515,8 +524,12 @@ const ghidraAnalyzerParameters = ({
     disabled === undefined
       ? "ghidra-default"
       : ghidraDisabledAnalyzerPreset(disabled)
-  }${options === undefined ? "" : "+analyzer-options"}`;
-  return disabled === undefined && options === undefined
+  }${enabled === undefined ? "" : ghidraEnabledAnalyzerPreset(enabled)}${
+    options === undefined ? "" : "+analyzer-options"
+  }`;
+  return disabled === undefined &&
+    enabled === undefined &&
+    options === undefined
     ? { analyzer_preset: preset }
     : {
         analyzer_preset: preset,
@@ -524,6 +537,7 @@ const ghidraAnalyzerParameters = ({
           ...(disabled === undefined
             ? {}
             : { disabled_analyzers: [...disabled] }),
+          ...(enabled === undefined ? {} : { enabled_analyzers: [...enabled] }),
           ...(options === undefined
             ? {}
             : {
@@ -546,17 +560,28 @@ export const sameGhidraLanguageOverride = (
   left?.languageId === right?.languageId &&
   left?.compilerSpecId === right?.compilerSpecId;
 
-export const ghidraProfileDisabledAnalyzers = (
+const ghidraProfileAnalyzers = (
   parameters: Readonly<Record<string, unknown>>,
+  key: "disabled_analyzers" | "enabled_analyzers",
 ): readonly string[] | undefined => {
   const options = parameters.analysis_options;
   if (typeof options !== "object" || options === null) return undefined;
-  const disabled = (options as Record<string, unknown>).disabled_analyzers;
-  if (!Array.isArray(disabled)) return undefined;
-  return disabled.every((name) => typeof name === "string")
-    ? (disabled as readonly string[])
+  const names = (options as Record<string, unknown>)[key];
+  if (!Array.isArray(names)) return undefined;
+  return names.every((name) => typeof name === "string")
+    ? (names as readonly string[])
     : undefined;
 };
+
+export const ghidraProfileDisabledAnalyzers = (
+  parameters: Readonly<Record<string, unknown>>,
+): readonly string[] | undefined =>
+  ghidraProfileAnalyzers(parameters, "disabled_analyzers");
+
+export const ghidraProfileEnabledAnalyzers = (
+  parameters: Readonly<Record<string, unknown>>,
+): readonly string[] | undefined =>
+  ghidraProfileAnalyzers(parameters, "enabled_analyzers");
 
 export const sameGhidraDisabledAnalyzers = (
   left: readonly string[] | undefined,

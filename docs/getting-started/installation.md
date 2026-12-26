@@ -1269,6 +1269,26 @@ current setting. For Windows PE resource analysis, the exact name is
 `WindowsResourceReference`. Disabling an analyzer skips the facts it would have
 produced.
 
+To enable a named Ghidra auto-analyzer that Ghidra leaves off by default:
+
+```bash
+export REA_GHIDRA_ENABLED_ANALYZERS="Aggressive Instruction Finder"
+```
+
+Ghidra 12.2 already enables `Variadic Function Signature Override`, which
+recovers printf arguments on Apple arm64, so it needs no setting.
+
+This mirrors `REA_GHIDRA_DISABLED_ANALYZERS`: the same comma-separated exact
+names and limits, applied by a pre-script before seeds and auto-analysis, and
+recorded in the analysis profile as `ghidra-default+enabled:<names>` (after any
+`+disabled:` list) with `analysis_options.enabled_analyzers`. A name the
+installation provides but did not register for the program is not applicable
+and is reported with `(n/a)` in result limitations; an unknown name, or an
+option that remains disabled, aborts the import. Listing the same analyzer in
+both settings is rejected. Like the disabled list, it applies only to a fresh
+import and cannot be combined with `REA_GHIDRA_PROJECT_PATH` or
+`REA_GHIDRA_CHECKPOINT_DIR`.
+
 To change one option of an analyzer instead of disabling it, set
 `REA_GHIDRA_ANALYZER_OPTIONS` to a JSON object keyed by exact analyzer name and
 then exact option name:
