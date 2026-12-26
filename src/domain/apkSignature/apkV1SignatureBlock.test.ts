@@ -382,6 +382,21 @@ it("rejects non-OCTET children inside a constructed subjectKeyIdentifier", () =>
   ).toBe("malformed-pkcs7");
 });
 
+it("accepts a constructed signature with an indefinite length", () => {
+  const signature = indefinite(
+    0x24,
+    tlv(0x04, Uint8Array.of(1)),
+    tlv(0x04, Uint8Array.of(2, 3)),
+  );
+  const block = decoded(
+    signedDataBlock({
+      certificates: [LEAF_CERTIFICATE],
+      signerInfos: [signerInfo({ names: LEAF_CERTIFICATE, signature })],
+    }),
+  );
+  expect(block.signerInfos[0]?.certificateIndex).toBe(0);
+});
+
 it("rejects non-OCTET children inside a constructed signature", () => {
   expect(
     errorOf(
