@@ -6,7 +6,7 @@ import type { AnySchema } from "ajv";
 import { expect, it } from "vitest";
 import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { z } from "zod";
+import { parseMcpToolError } from "../../tests/fixtures/mcpToolError.js";
 
 import {
   createAnalysisExecution,
@@ -89,7 +89,7 @@ it("routes bundle resource MCP calls with null executable identity and retained 
     clientIdentity: { name: "bundle-resource-test", version: "1" },
   });
 
-  await expectResourceSchemaBranches(client);
+  expectResourceSchemaBranches();
 
   const advertised = (await client.listTools()).tools;
   for (const name of ["open_binary", "open_bundle_resources", "close_binary"]) {
@@ -104,10 +104,7 @@ it("routes bundle resource MCP calls with null executable identity and retained 
     name: "inspect_plist",
     arguments: { path: plistPath },
   });
-  expect(unbound.isError).toBe(true);
-  const unboundError = unbound.content.find((item) => item.type === "text");
-  if (unboundError?.type !== "text") throw new Error("Expected error text");
-  expect(JSON.parse(unboundError.text)).toMatchObject({
+  expect(parseMcpToolError(unbound)).toMatchObject({
     error: { code: "target_unavailable", category: "unavailable" },
   });
   const unopened = await client.callTool({
@@ -179,9 +176,7 @@ it("routes bundle resource MCP calls with null executable identity and retained 
       resource_root: { executable_sha256: null },
     },
   });
-  const evidenceId = z
-    .object({ evidence_id: z.string() })
-    .parse(evidence).evidence_id;
+  const evidenceId = evidence.evidence_id;
   expect(session.evidenceById(evidenceId)).toMatchObject({
     subject: UNOBSERVED_SUBJECT,
     operation: "inspect_plist",
@@ -252,11 +247,11 @@ it("exposes the production resource session through the MCP SDK for a keyless bu
   const { client, session, alias, canonical } =
     await createResourceMcpFixture();
 
-  const expectedResourceRoot = () => ({
+  const expectedResourceRoot = {
     caller_path: alias,
     canonical_path: canonical,
     executable_sha256: null,
-  });
+  };
 
   const opened = await client.callTool({
     name: "open_bundle_resources",
@@ -268,7 +263,7 @@ it("exposes the production resource session through the MCP SDK for a keyless bu
       opened.structuredContent,
     ),
   ).toMatchObject({
-    result: expectedResourceRoot(),
+    result: expectedResourceRoot,
   });
 
   const decoded = await client.callTool({
@@ -283,7 +278,7 @@ it("exposes the production resource session through the MCP SDK for a keyless bu
     subject: UNOBSERVED_SUBJECT,
     normalized_result: {
       target_sha256: null,
-      resource_root: expectedResourceRoot(),
+      resource_root: expectedResourceRoot,
     },
   });
   expect(decodedEvidence.parameters).toEqual({});
@@ -292,9 +287,7 @@ it("exposes the production resource session through the MCP SDK for a keyless bu
     parameters: { max_documents: 64 },
     previous: decodedEvidence,
   });
-  const decodedEvidenceId = z
-    .object({ evidence_id: z.string() })
-    .parse(decodedEvidence).evidence_id;
+  const decodedEvidenceId = decodedEvidence.evidence_id;
   for (const view of [
     { kind: "summary" },
     {
@@ -319,7 +312,7 @@ it("exposes the production resource session through the MCP SDK for a keyless bu
     ).toMatchObject({
       normalized_result: {
         artifact: { path: canonical, sha256: null },
-        resource_root: expectedResourceRoot(),
+        resource_root: expectedResourceRoot,
       },
     });
   }
@@ -337,7 +330,7 @@ it("exposes the production resource session through the MCP SDK for a keyless bu
     normalized_result: {
       archive_path: "Resources/Archive.plist",
       target_sha256: null,
-      resource_root: expectedResourceRoot(),
+      resource_root: expectedResourceRoot,
       objects: expect.arrayContaining([
         expect.objectContaining({ value: "resource-only-value" }),
       ]),
@@ -349,14 +342,12 @@ it("exposes the production resource session through the MCP SDK for a keyless bu
     parameters: { path: "Resources/Archive.plist", offset: 0 },
     previous: evidence,
   });
-  const evidenceId = z
-    .object({ evidence_id: z.string() })
-    .parse(evidence).evidence_id;
+  const evidenceId = evidence.evidence_id;
   expect(session.evidenceById(evidenceId)).toMatchObject({
     subject: UNOBSERVED_SUBJECT,
     operation: "inspect_keyed_archive",
     normalized_result: {
-      resource_root: expectedResourceRoot(),
+      resource_root: expectedResourceRoot,
     },
   });
   const closed = await client.callTool({ name: "close_binary", arguments: {} });
@@ -372,13 +363,13 @@ it("exposes the production resource session through the MCP SDK for a keyless bu
   ).toMatchObject({ result: { open: false } });
 });
 
-const expectResourceSchemaBranches = async (client: Client): Promise<void> => {
+const expectResourceSchemaBranches = (): void => {
   const schemaCases: Array<{
     readonly name:
       | "decode_interface_builder"
       | "inspect_asset_catalog"
       | "inspect_keyed_archive";
-    readonly validResult: JsonValue;
+    readonly validResult: Record<string, JsonValue>;
   }> = [
     {
       name: "decode_interface_builder",
@@ -440,9 +431,6 @@ const expectResourceSchemaBranches = async (client: Client): Promise<void> => {
       }),
     },
   ] as const;
-  const advertisedTools = new Map(
-    (await client.listTools()).tools.map((tool) => [tool.name, tool]),
-  );
   const resourceRoot = {
     caller_path: "/tmp/Fixture.app",
     canonical_path: "/tmp/Fixture.app",
@@ -452,30 +440,26 @@ const expectResourceSchemaBranches = async (client: Client): Promise<void> => {
   } as const;
   for (const { name, validResult } of schemaCases) {
     const contract = toolContract(name);
-    const validEvidence = createEvidence(UNOBSERVED, identity, {
-      operation: name,
-      parameters: {},
-      result: validResult,
-    });
+    const evidence = (result: JsonValue) =>
+      createEvidence(UNOBSERVED, identity, {
+        operation: name,
+        parameters: {},
+        result,
+      });
+    const validEvidence = evidence(validResult);
     expect(contract.outputSchema.safeParse(validEvidence).success, name).toBe(
       true,
     );
-    const malformedResult = structuredClone(validResult) as Record<
-      string,
-      JsonValue
-    >;
-    malformedResult.target_sha256 = null;
-    if (name === "decode_interface_builder") {
-      malformedResult.graph = {
-        ...(malformedResult.graph as Record<string, JsonValue>),
+    const withoutTarget: Record<string, JsonValue> = {
+      ...validResult,
+      target_sha256: null,
+    };
+    if (name === "decode_interface_builder")
+      withoutTarget.graph = {
+        ...jsonObjectSchema.parse(validResult.graph),
         target_sha256: null,
       };
-    }
-    const malformedEvidence = createEvidence(UNOBSERVED, identity, {
-      operation: name,
-      parameters: {},
-      result: malformedResult,
-    });
+    const malformedEvidence = evidence(withoutTarget);
     expect(
       contract.outputSchema.safeParse(malformedEvidence).success,
       `${name} canonical rejects missing resource_root`,
@@ -487,22 +471,9 @@ const expectResourceSchemaBranches = async (client: Client): Promise<void> => {
       inlineRefs: false,
       code: { optimize: false },
     }).compile(advertised as AnySchema);
-    const resourceResult = structuredClone(validResult) as Record<
-      string,
-      JsonValue
-    >;
-    resourceResult.target_sha256 = null;
-    resourceResult.resource_root = resourceRoot;
-    if (name === "decode_interface_builder") {
-      resourceResult.graph = {
-        ...(resourceResult.graph as Record<string, JsonValue>),
-        target_sha256: null,
-      };
-    }
-    const resourceEvidence = createEvidence(UNOBSERVED, identity, {
-      operation: name,
-      parameters: {},
-      result: resourceResult,
+    const resourceEvidence = evidence({
+      ...withoutTarget,
+      resource_root: resourceRoot,
     });
     expect(
       contract.outputSchema.safeParse(resourceEvidence).success,

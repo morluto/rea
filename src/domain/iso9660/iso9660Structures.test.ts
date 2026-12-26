@@ -177,6 +177,26 @@ it("rejects an unsupported El Torito boot record version", () => {
   });
 });
 
+it.each([0, 1])(
+  "rejects an El Torito catalog %i sectors past the volume boundary even with trailing data",
+  (past) => {
+    const { bytes, layout } = buildIso9660Image({ elTorito: true });
+    const volumeBlocks = bytes.readUInt32LE(layout.primaryDescriptor + 80);
+    const offset = layout.primaryDescriptor + ISO9660_SECTOR_BYTES + 71;
+    bytes.writeUInt32LE(volumeBlocks + past, offset);
+    const image = Buffer.concat([
+      bytes,
+      Buffer.alloc(2 * ISO9660_SECTOR_BYTES),
+    ]);
+    expect(descriptors(image)).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "malformed", offset, field: "boot_catalog_sector" },
+      },
+    });
+  },
+);
+
 it("validates repeated El Torito boot records", () => {
   const { bytes, layout } = buildIso9660Image({ elTorito: true, joliet: true });
   const first = layout.primaryDescriptor + ISO9660_SECTOR_BYTES;
@@ -201,6 +221,20 @@ it("validates repeated El Torito boot records", () => {
   expect(descriptors(bytes)).toMatchObject({
     ok: false,
     error: { failure: { offset: second + 71, field: "boot_catalog_sector" } },
+  });
+
+  const volumeBlocks = bytes.readUInt32LE(layout.primaryDescriptor + 80);
+  bytes.writeUInt32LE(volumeBlocks, first + 71);
+  bytes.writeUInt32LE(volumeBlocks, second + 71);
+  expect(descriptors(bytes)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "malformed",
+        offset: first + 71,
+        field: "boot_catalog_sector",
+      },
+    },
   });
 });
 
