@@ -122,6 +122,69 @@ exit 1
   },
 );
 
+it.skipIf(process.platform === "win32")(
+  "publishes the PNG that follows a screencap warning",
+  async () => {
+    const workspace = await createTestWorkspace("rea-adb-screen-warning-cli-");
+    onTestFinished(() => removeTestWorkspace(workspace.root));
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+      "base64",
+    );
+    const warning =
+      "[Warning] Multiple displays were found, but no display id was specified!\n";
+    await writeFile(
+      workspace.path("frame.png"),
+      Buffer.concat([Buffer.from(warning), png]),
+    );
+    const adb = await workspace.write(
+      "adb",
+      `#!/bin/sh
+[ "$1" = start-server ] && exit 0
+if [ "$1" = version ]; then printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'; exit 0; fi
+if [ "$1" = -s ] && [ "$3" = exec-out ]; then /bin/cat "$(dirname "$0")/frame.png"; exit 0; fi
+exit 1
+`,
+    );
+    await chmod(adb, 0o755);
+    const outputPath = workspace.path("captures");
+    const result = await execFileOutput(
+      process.execPath,
+      [
+        "scripts/rea.mjs",
+        "capture-adb-screen",
+        "device",
+        "--output-directory",
+        outputPath,
+        "--json",
+      ],
+      {
+        env: { ...process.env, REA_ADB_PATH: adb },
+        timeout: 20_000,
+        stopSignal: "SIGTERM",
+        maxBuffer: 1024 * 1024,
+      },
+    );
+    const output = JSON.parse(result.stdout) as {
+      normalized_result: unknown;
+      limitations: string[];
+      raw_result: unknown;
+    };
+    expect(
+      adbResultSchemas.capture_adb_screen.parse(output.normalized_result),
+    ).toMatchObject({ width: 1, height: 1, bytes: png.byteLength });
+    expect(output.limitations).toContainEqual(
+      expect.stringContaining("screencap printed a notice before the PNG"),
+    );
+    expect(output.raw_result).toEqual({
+      screencap_notice: warning.trim(),
+    });
+    expect((await readFile(join(outputPath, "screen.png"))).equals(png)).toBe(
+      true,
+    );
+  },
+);
+
 it.skipIf(process.platform === "win32").each([
   { exit: 1, stdout: "", stderr: "adb: error: closed", overwrite: false },
   { exit: 1, stdout: "", stderr: "adb: error: closed", overwrite: true },
