@@ -1292,6 +1292,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 
 - [Game Boy ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/game-boy-roms.md)
 - [Game Boy Advance ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/gba-roms.md)
+- [Ren'Py archives](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/renpy-archives.md)
 - [Nintendo DS ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/nds-roms.md)
 - [Sega Mega Drive ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mega-drive-roms.md)
 - [Nintendo 64 ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/n64-roms.md)

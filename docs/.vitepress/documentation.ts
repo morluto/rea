@@ -520,6 +520,7 @@ export const documentationSections = [
         "guides/artifacts/",
       ),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
+      guideAtRoute("Ren'Py archives", "/renpy-archives", "guides/artifacts/"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
       guideAtRoute("Game Boy ROMs", "/game-boy-roms", "guides/firmware/"),

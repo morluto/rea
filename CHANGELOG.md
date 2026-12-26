@@ -9,12 +9,18 @@
 - Report newer Android sparse minor versions as unknown inventory coverage while keeping the decoded fields and expanded image readable. [#25009](https://github.com/morluto/rea/pull/25009). Thanks @XiaoBinGan.
 - Set `REA_GHIDRA_DIAGNOSTICS_DIR` to keep Ghidra logs after a session closes. A manifest records which logs were saved, incomplete or unavailable. [#8199](https://github.com/morluto/rea/pull/8199).
 - Identify Maven POM and OpenAPI JSON files by content in `inspect-artifact` and suggest the matching reader, even when the files have been renamed.
+- Set the retained-facts allowance for local OpenAPI and GraphQL inspection with `max_fact_bytes`. [#14237](https://github.com/morluto/rea/issues/14237).
 
 - Show the required size or known lower bound separately from the next action when an artifact reader reaches a limit. The CLI names the matching `--artifact-limits` flag. [#4815](https://github.com/morluto/rea/issues/4815).
 
+- Keep Flutter libraries whose APK records `.` as the ABI visible to `identify_flutter_build` and selectable in `inspect_dart_aot`. Apply the library path limit to the recorded member name.
+
 - Report Anvil sector allocations that extend past the end of the file while retaining intact chunk payloads. [#24667](https://github.com/morluto/rea/pull/24667). Thanks @XiaoBinGan.
+- Report unknown bFLT coverage for unrecognized revisions or flags used by the format. Preserve coverage when a revision 2 loader ignores stored flags.
 
 - Load only the managed commands needed for inspection or Evidence workflows. Schema requests and missing-input errors now skip unrelated output schemas. [#15080](https://github.com/morluto/rea/issues/15080).
+
+- Reject NRO segments that overlap only part of the header or claim it as data. Keep homebrew text that starts at offset zero and includes the complete header. Thanks @XiaoBinGan.
 
 - Validate shared command examples only when requested and reuse the result for later tool listings. [#15080](https://github.com/morluto/rea/issues/15080).
 
@@ -31,6 +37,8 @@
 - Add `views` to a custom MCP tool selection to page saved results without loading the entire application family. Existing packs keep the same tools. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Shorten the shared MCP `detail` guidance and keep the paging instructions for retained Evidence. [#13302](https://github.com/morluto/rea/issues/13302).
+
+- Report the available and declared file bytes for truncated ELF export tables when the size can be represented exactly.
 
 - Keep MCP Evidence recovery within the connection's input allowance and offer bundle export when paging cannot fit. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep completed MCP comparison Evidence recoverable after cancellation and report any failed source retention separately. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -49,6 +57,8 @@
 - Stop preparing MCP tool catalog and completion replies if the client cancels before they are sent. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop sizing oversized MCP errors on cancellation and skip recording a new failure report for the cancelled reply. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop sizing full or partial Evidence for a budgeted summary when the MCP request is cancelled. The original Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop an MCP `tools/list` reply if the client cancels while REA creates or checks the page cursor. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Stop sizing an MCP tool catalog page if the client cancels during pagination. [#1065](https://github.com/morluto/rea/issues/1065).
 - Skip retrying a previous MCP HTTP session's cleanup when a client cancels its queued connection request. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop encoding a `list_unknowns` reply when the MCP request is cancelled. The recorded Unknowns remain available. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -72,6 +82,7 @@
 
 - Require an observed OS build for the rollback fixture verifier to pass. A blank build, nonzero exit or timeout from the macOS build probe leaves the file and process cleanup results available. [#382](https://github.com/morluto/rea/issues/382).
 - Run the SQLite compatibility matrix when its test runner, project list, or Vitest configuration changes. [#740](https://github.com/morluto/rea/issues/740).
+- Run AgentEnv verification when its verifier loading and workspace helpers change. Run AgentEnv, package, browser, source-map and Apple verification when the shared package command helpers change. [#740](https://github.com/morluto/rea/issues/740).
 
 - Follow setup, approval, Doctor and maintenance in order in the installation guide, with commands for both npx and installed copies. [#2156](https://github.com/morluto/rea/issues/2156).
 - Show how to compare a historical JavaScript source tree with a current application using the CLI. [#2156](https://github.com/morluto/rea/issues/2156).
@@ -94,6 +105,8 @@
 - Stop `compare_process_captures` before validating the second capture if the MCP client cancels during the first. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop `compare_artifacts` before opening the next source or computing the comparison when cancellation reaches the tool after an inspection. Keep completed source observations. [#1065](https://github.com/morluto/rea/issues/1065).
 - Page namespace totals, types ranked by returned fields and methods, and string length counts from retained managed member Evidence. Each view keeps the original selection and coverage. [#4815](https://github.com/morluto/rea/issues/4815). Thanks @fp2s92d5pd-bit.
+
+- Show how many bytes remain at a Go build-info section when its declared ELF or Mach-O size exceeds the file.
 
 - Stop indexing or scanning retained JavaScript facts when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating or scanning retained source-to-bundle views when the MCP request is cancelled. The comparison Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -126,6 +139,8 @@
 - Avoid an extra process scan when starting a supervised command on macOS and Linux. REA recognizes the completed inventory command in its own listing and still checks other processes that disappear.
 
 - Start JavaScript analysis workers faster by keeping archive readers and runtime version checks out of the source analysis process.
+
+- Include available and required byte counts when a binary field or table runs past its input buffer. Omit sizes that would lose precision.
 
 - Keep JavaScript `Headers.get()` lookups out of the endpoint inventory after a call to `Headers.getSetCookie()`. [#24206](https://github.com/morluto/rea/pull/24206). Thanks @XiaoBinGan.
 
@@ -263,6 +278,7 @@
 - Write shared values inline in CLI YAML exports so readers can load repeated rows without hitting alias limits. [#24366](https://github.com/morluto/rea/pull/24366).
 
 - Inventory and extract the stored chunk payloads of Minecraft Anvil region files (`.mca`), with coordinates, timestamps and compression types. [#3702](https://github.com/morluto/rea/issues/3702).
+- Inventory and extract Ren'Py `.rpa` archives (versions 2.0 and 3.0) without executing their pickled index. [#3648](https://github.com/morluto/rea/issues/3648).
 
 - Reject a bare CLI argument separator instead of printing help when a later token looks like a help flag. [#23983](https://github.com/morluto/rea/issues/23983).
 
@@ -1678,6 +1694,7 @@
 
 - Move keyboard focus to the home navigation summary when resizing closes the sidebar, and keep the page at its current scroll position. [#21547](https://github.com/morluto/rea/pull/21547). Thanks @2SinceJuly.
 
+- Require the expected number of matching SQLite rows when a desktop task adds identical rows without a usable primary key. [#25223](https://github.com/morluto/rea/pull/25223). Thanks @ShuaixinHuang.
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
 - Keep a successful desktop export, task description or state inspection successful when its result contains a recorded error. The CLI still reports capture and cleanup failures with their original details. [#18940](https://github.com/morluto/rea/issues/18940)
 
@@ -2846,6 +2863,8 @@
 
 - Use ten built-test shards for fast CI to reduce runner demand. Full qualification still uses twelve.
 
+- Read HAR exports from Reqable 2.8.2, 2.33.12, 3.0.38 and 3.2.23, which write `-1` for times and leave out missing media types and status text, instead of refusing the whole capture. The report keeps the recorded values and says what is unknown. [#24691](https://github.com/morluto/rea/pull/24691). Thanks @Plastic-time.
+
 - Speed up affected-test selection in CI by skipping repeated helper path searches and unrelated runtime launcher checks.
 
 - Skip the timing history lookup and download when all selected portable tests run in one shard.
@@ -3146,6 +3165,8 @@
 - Quote the setup command printed by the installer so it works when the install path contains spaces or shell punctuation. [#19579](https://github.com/morluto/rea/pull/19579). Thanks @Zarl-prog.
 
 - Allow pinned installs from an already-downloaded installer when curl is unavailable. [#20185](https://github.com/morluto/rea/issues/20185). Thanks @Zarl-prog and @jhuang-tw.
+
+- Use REA's shared filename rule to reject nonportable batch output names before writing results. [#25263](https://github.com/morluto/rea/issues/25263).
 
 - Run child cleanup only once when setup shutdown calls cleanup again before the first call returns. [#19839](https://github.com/morluto/rea/pull/19839). Thanks @ShuaixinHuang01.
 
