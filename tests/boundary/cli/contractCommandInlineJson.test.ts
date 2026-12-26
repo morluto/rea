@@ -82,6 +82,7 @@ describe.each(["direct", "routed"])("%s inline JSON admission", (kind) => {
                 reason: "invalid_format",
                 expected: "JSON",
                 message: "query must be JSON",
+                observed: { line: 1, column: 2 },
               },
             ],
           },

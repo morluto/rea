@@ -36,6 +36,7 @@ import {
 import {
   JSON_BYTE_ORDER_MARK_MESSAGE,
   JSON_INPUT_RESOURCE_REMEDIATION,
+  jsonInputError,
   parseUtf8Json,
 } from "./Utf8JsonInput.js";
 import {
@@ -864,16 +865,7 @@ const readNativeJson = async (
     path,
     "json-file-input",
   );
-  return parsed.ok
-    ? ok(parsed.value)
-    : err(
-        invalidJson(operation, parsed.error, {
-          cause: parsed.cause,
-          ...(parsed.userMessage === undefined
-            ? {}
-            : { userMessage: parsed.userMessage }),
-        }),
-      );
+  return parsed.ok ? ok(parsed.value) : err(jsonInputError(operation, parsed));
 };
 
 const invalidJson = (

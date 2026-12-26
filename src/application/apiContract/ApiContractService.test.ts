@@ -133,12 +133,12 @@ it("binds the published source bytes to complete Evidence independently of reply
 });
 
 it.each([
-  [Buffer.from([255]), "not valid UTF-8"],
-  [Buffer.from("{broken"), "JSON"],
-  [Buffer.from("\uFEFF{}"), "byte-order mark"],
+  [Buffer.from([255]), "not valid UTF-8", false],
+  [Buffer.from("{broken"), "JSON", true],
+  [Buffer.from("\uFEFF{}"), "byte-order mark", false],
 ])(
   "reports malformed UTF-8/JSON without rewriting source %#",
-  async (bytes, reason) => {
+  async (bytes, reason, syntax) => {
     const { path } = await inputFile(bytes);
     const resources = closedAfterTest(new ArtifactResourceScope());
     const result = await inspectApiContractEvidence({ path }, resources);
@@ -146,6 +146,8 @@ it.each([
     if (!result.ok) {
       expect(result.error._tag).toBe("AnalysisInputError");
       expect(JSON.stringify(result.error)).toContain(reason);
+      const refusal = projectAnalysisError(result.error);
+      expect(refusal.remediation.action.includes("openapi-yaml")).toBe(syntax);
       expect(result.error.partialObservation).toEqual({
         kind: "file-snapshot-hash",
         ...expectedFileSnapshot(path, bytes),

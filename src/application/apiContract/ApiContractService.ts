@@ -48,7 +48,7 @@ const decodeJsonDocument = (
       : err(
           apiContractFormatFailure(parsed.error, {
             cause: parsed.cause,
-            ...(parsed.userMessage === undefined
+            ...(parsed.kind === "syntax"
               ? {
                   remediationAction: JSON_SYNTAX_REMEDIATION,
                   related: { parameters: ["format"] },

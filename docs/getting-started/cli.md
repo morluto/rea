@@ -41,6 +41,13 @@ document from stdin (up to 8 MiB, without a BOM). Use `./-` for a file literally
 named `-`. File commands reject empty paths and NUL bytes. Use `.` to select
 the working directory where supported.
 
+If a request contains invalid JSON, check the first reported line and column
+and the text just before it. For example, a missing comma can be detected at
+the start of the next field. With `--json`, scripts can read the location from
+`details.issues[0].observed` when available. Lines and columns start at 1.
+Columns count UTF-16 code units. Files read in streaming mode may omit the
+location.
+
 Use the kebab-case flags in command help, such as `--max-rows`. Older
 underscore spellings remain accepted where documented. For an option whose
 help shows `<array>`, repeat the flag for each value. Most commands take the

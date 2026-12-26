@@ -48,17 +48,48 @@ const fileReadFailure = (path: string, message: unknown) => ({
 });
 
 describe("CLI JSON file selection", () => {
-  it("accepts a symlink to a regular JSON file", async () => {
+  it("accepts a symlink to a regular JSON file", async ({ skip }) => {
     const root = await createTestTempDirectory("rea-json-input-symlink-");
     const path = join(root, "input.json");
     const selected = join(root, "selected.json");
     await writeFile(path, '{"value":"valid �, é, and 😀"}');
-    await symlink(path, selected, "file");
+    try {
+      await symlink(path, selected, "file");
+    } catch (cause) {
+      if (
+        process.platform === "win32" &&
+        cause instanceof Error &&
+        "code" in cause &&
+        cause.code === "EPERM"
+      )
+        skip("Windows symlink creation requires unavailable privileges");
+      throw cause;
+    }
     expect(await parseCliJsonInput(selected, "test-input")).toEqual({
       ok: true,
       value: { value: "valid �, é, and 😀" },
     });
   });
+
+  it.runIf(process.platform === "win32")(
+    "retains the caller's junction path when locating malformed JSON",
+    async () => {
+      const root = await createTestTempDirectory("rea-json-junction-");
+      const target = await createTestTempDirectory("rea-json-target-");
+      const alias = join(root, "alias");
+      await writeFile(join(target, "input.json"), "[1,]");
+      await symlink(target, alias, "junction");
+      const selected = join(alias, "input.json");
+      expect(await readInputOutcome(selected, "test-input")).toMatchObject({
+        failure: { kind: "analysis" },
+        value: {
+          input_path: selected,
+          input_reason: "invalid-json",
+          details: { issues: [{ observed: { line: 1, column: 4 } }] },
+        },
+      });
+    },
+  );
 
   it
     .skipIf(process.platform === "win32")
@@ -226,7 +257,12 @@ describe("CLI JSON input", () => {
     expect(await parseCliJsonInput("{", "test-input")).toMatchObject({
       ok: false,
       kind: "invalid-inline",
-      error: { analysis: { _tag: "AnalysisInputError" } },
+      error: {
+        analysis: {
+          _tag: "AnalysisInputError",
+          issues: [{ path: [], observed: { line: 1, column: 2 } }],
+        },
+      },
     });
     expect(await parseCliJsonInput(missing, "test-input")).toMatchObject({
       ok: false,
@@ -319,6 +355,41 @@ describe("CLI JSON file cancellation", () => {
 });
 
 describe("CLI JSON standard input", () => {
+  it.each([
+    ['["😀",]', 7, "JSON value"],
+    ["[/*comment*/1]", 2, "comment"],
+    ['{"key" 42}', 8, "colon"],
+  ] as const)(
+    "reports one-based UTF-16 columns in strict JSON for %s",
+    async (text, column, hint) => {
+      const result = await readInputOutcome("-", "test-input", undefined, {
+        stdin: Readable.from([text]),
+      });
+      expect(result).toMatchObject({
+        failure: { kind: "analysis" },
+        value: {
+          input_reason: "invalid-json",
+          message: expect.stringContaining(hint),
+          details: { issues: [{ observed: { line: 1, column } }] },
+        },
+      });
+    },
+  );
+
+  it("preserves the input failure when nesting exceeds the diagnostic parser stack", async () => {
+    const result = await readInputOutcome("-", "test-input", undefined, {
+      stdin: Readable.from(["[".repeat(20_000)]),
+    });
+    expect(result).toMatchObject({
+      failure: { kind: "analysis" },
+      value: {
+        code: "invalid_request",
+        input_reason: "invalid-json",
+        details: { issues: [{ reason: "invalid_format", expected: "JSON" }] },
+      },
+    });
+  });
+
   it("rejects empty stdin with invalid-json", async () => {
     const stream = Readable.from([]);
     const result = await readInputOutcome("-", "test-input", undefined, {

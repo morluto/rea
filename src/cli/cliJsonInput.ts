@@ -39,6 +39,9 @@ import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import {
   JSON_INPUT_RESOURCE_REMEDIATION,
+  type JsonInputField,
+  jsonInputError,
+  jsonSyntaxFailure,
   parseUtf8Json,
 } from "../application/Utf8JsonInput.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
@@ -47,6 +50,12 @@ const retainJsonInput = registerCliScopeCleanup(
   "json-input",
   "JSON input cleanup failed",
 );
+
+interface CliJsonInputOptions {
+  readonly snapshot?: boolean;
+  readonly stdin?: Readable;
+  readonly inlineField?: JsonInputField;
+}
 
 type CliJsonInputFailure = {
   readonly ok: false;
@@ -68,10 +77,7 @@ export const parseCliJsonInput = async (
   value: string,
   operation: string,
   signal?: AbortSignal,
-  options?: {
-    readonly snapshot?: boolean;
-    readonly stdin?: Readable;
-  },
+  options?: CliJsonInputOptions,
 ): Promise<
   { readonly ok: true; readonly value: unknown } | CliJsonInputFailure
 > => {
@@ -130,7 +136,12 @@ export const parseCliJsonInput = async (
       isAbortOf(cause, signal)
     )
       return cancelled(signal.reason);
-    return jsonFileReadError(value, operation, observeReadFailure(cause));
+    return jsonFileReadError(
+      value,
+      operation,
+      observeReadFailure(cause),
+      options?.inlineField,
+    );
   }
 };
 
@@ -139,10 +150,7 @@ const DEFAULT_MAX_STDIN_BYTES = 8 * 1024 * 1024;
 const readCliJsonStdin = async (
   operation: string,
   signal?: AbortSignal,
-  options?: {
-    readonly snapshot?: boolean;
-    readonly stdin?: Readable;
-  },
+  options?: CliJsonInputOptions,
 ): Promise<
   Result<unknown, AnalysisInputError | AnalysisResourceConstraintError>
 > => {
@@ -238,28 +246,7 @@ const readCliJsonStdin = async (
       operation,
       "-",
     );
-    if (!parsed.ok)
-      return err(
-        new AnalysisInputError(
-          operation,
-          {
-            cause: parsed.cause,
-            ...(parsed.userMessage === undefined
-              ? {}
-              : { userMessage: parsed.userMessage }),
-          },
-          [
-            {
-              path: [],
-              reason: "invalid_format",
-              expected: "JSON",
-              ...(parsed.userMessage === undefined
-                ? {}
-                : { message: parsed.userMessage }),
-            },
-          ],
-        ),
-      );
+    if (!parsed.ok) return err(jsonInputError(operation, parsed));
     return options?.snapshot
       ? await sealOwnedJsonInput(parsed.value, operation, signal)
       : ok(parsed.value);
@@ -381,6 +368,7 @@ const jsonFileReadError = (
   path: string,
   operation: string,
   failure: ReturnType<typeof observeReadFailure>,
+  inlineField?: JsonInputField,
 ): CliJsonInputFailure => {
   if (!failure.physical) {
     if (
@@ -392,9 +380,7 @@ const jsonFileReadError = (
         ok: false,
         kind: "invalid-inline",
         error: new CliInputFailure(
-          new AnalysisInputError(operation, undefined, [
-            { path: [], reason: "invalid_format", expected: "JSON" },
-          ]),
+          jsonInputError(operation, jsonSyntaxFailure(path), inlineField),
         ),
       };
     if (!(failure.cause instanceof Error) || failure.code === undefined)

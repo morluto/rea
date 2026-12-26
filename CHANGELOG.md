@@ -3007,6 +3007,8 @@
 
 - Preserve JSON input when a stdin stream reuses its read buffer. [#19441](https://github.com/morluto/rea/pull/19441). Thanks @ShuaixinHuang.
 
+- Show the line and column of malformed CLI JSON when the parser can locate the error. [#20760](https://github.com/morluto/rea/pull/20760). Thanks @harthik200620.
+
 - Cancel paused streamed JSON reads even when an earlier abort listener stops propagation, while retaining independent read and consumer failures.
 
 - Bound the number of buffers held while reading CLI JSON input in small chunks. [#19984](https://github.com/morluto/rea/pull/19984). Thanks @Plastic-time.

@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-import { AnalysisInputError } from "../domain/analysisErrorCore.js";
+import {
+  jsonInputError,
+  jsonSyntaxFailure,
+} from "../application/Utf8JsonInput.js";
+import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { commandInputJsonSchema } from "./commandManifests.js";
@@ -42,8 +46,9 @@ export const parseCliJsonOption = (
   return parsed.ok
     ? parsed
     : err(
-        new AnalysisInputError(operation, { cause: parsed.cause }, [
-          { path: [name], reason: "invalid_format", expected: "JSON", message },
-        ]),
+        jsonInputError(operation, jsonSyntaxFailure(text, parsed.cause), {
+          key: name,
+          message,
+        }),
       );
 };

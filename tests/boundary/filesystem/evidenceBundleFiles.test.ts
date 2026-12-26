@@ -1189,9 +1189,10 @@ describe("evidence bundle filesystem adapter", () => {
     });
 
     if (invalid.ok) throw new Error("Expected malformed JSON rejection");
-    expect(projectAnalysisError(invalid.error).message).toContain(
-      "Repair or recreate",
-    );
+    expect(projectAnalysisError(invalid.error)).toMatchObject({
+      message: expect.stringContaining("Repair or recreate"),
+      details: { content_issues: [{ observed: { line: 1, column: 2 } }] },
+    });
 
     const tampered = bundle();
     const tamperedPath = join(directory, "tampered.json");
