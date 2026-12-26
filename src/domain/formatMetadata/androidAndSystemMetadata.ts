@@ -311,7 +311,6 @@ export const androidBootImageEntryMetadataSchema = z.strictObject({
 export type AndroidBootImageEntryMetadata = z.infer<
   typeof androidBootImageEntryMetadataSchema
 >;
-/** Android binary XML document facts from the chunk stream, not decoded values. */
 export const axmlMetadataSchema = z.strictObject({
   kind: z.literal("axml"),
   string_count: offset,
@@ -324,7 +323,6 @@ export const axmlMetadataSchema = z.strictObject({
   declared_size: offset,
 });
 
-/** The decoded XML text region; counts describe the rendered document. */
 export const axmlDocumentMetadataSchema = z.strictObject({
   kind: z.literal("axml-document"),
   element_count: offset,

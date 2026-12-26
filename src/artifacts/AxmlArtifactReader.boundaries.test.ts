@@ -90,7 +90,6 @@ describe("axml per-call artifact_limits", () => {
 describe("axml decoder limits", () => {
   it("fails closed on an over-limit string count", async () => {
     const bytes = buildAxml(AXML_MANIFEST_EVENTS);
-    // stringCount is the first u32 of the string-pool chunk at offset 16.
     bytes.writeUInt32LE(0x40001, 16);
     await withReader(bytes, async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({
@@ -134,8 +133,6 @@ describe("axml decoder limits", () => {
   });
 
   it("fails closed when one attribute's escaped expansion exceeds the bound", async () => {
-    // 7 MiB of '&' is small raw but expands past the 32 MiB output bound
-    // once escaped to '&amp;'; the budget must count the expansion.
     const attrs = [{ name: "a", value: "&".repeat(7 * 1024 * 1024) }];
     const events: readonly AxmlEvent[] = [
       { kind: "start", name: "e", attrs },
@@ -150,9 +147,6 @@ describe("axml decoder limits", () => {
   });
 
   it("fails closed when retained UTF-16 strings exceed the byte bound", async () => {
-    // 129 distinct 65,500-unit CJK strings total ~8.45M code units, which
-    // would pass a code-unit reading of the bound, but occupy ~16.9 MB as
-    // retained UTF-16 and must trip the byte ceiling.
     const value = (i: number) => "一".repeat(65490) + String(i);
     const attrs = Array.from({ length: 129 }, (_, i) => ({
       name: `a${i}`,
@@ -171,8 +165,6 @@ describe("axml decoder limits", () => {
   });
 
   it("accepts retained UTF-16 strings just below the byte bound", async () => {
-    // 127 strings of the same shape occupy ~16.6 MB as UTF-16, under the
-    // 16 MiB ceiling, so the document decodes normally.
     const value = (i: number) => "一".repeat(65490) + String(i);
     const attrs = Array.from({ length: 127 }, (_, i) => ({
       name: `a${i}`,
@@ -192,7 +184,6 @@ describe("axml decoder limits", () => {
     const bytes = buildAxml(AXML_MANIFEST_EVENTS, {
       declaredSize: 64 * 1024 * 1024 + 1,
     });
-    // A padded carrier larger than the bound refuses before parsing.
     const padded = Buffer.alloc(64 * 1024 * 1024 + 1);
     bytes.copy(padded, 0);
     await withReader(padded, async (reader) => {
@@ -213,8 +204,6 @@ describe("axml malformed extents", () => {
       },
       { kind: "end", name: "manifest" },
     ]);
-    // attrCount sits at +12 inside the start-element ext (chunk+28); the pool
-    // chunk size is declared at offset 12 and the element chunk follows it.
     const startElement = 8 + bytes.readUInt32LE(12);
     bytes.writeUInt16LE(0xffff, startElement + 28);
     await withReader(bytes, async (reader) => {
@@ -224,7 +213,6 @@ describe("axml malformed extents", () => {
 
   it("rejects a string offset outside the string data", async () => {
     const bytes = buildAxml(AXML_MANIFEST_EVENTS);
-    // First string offset lives at pool base + 28; push it past the pool end.
     bytes.writeUInt32LE(0x7fffffff, 8 + 28);
     await withReader(bytes, async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
@@ -260,7 +248,6 @@ describe("axml malformed extents", () => {
 
   it("rejects a style-offset table overlapping string data", async () => {
     const bytes = buildAxml(AXML_MANIFEST_EVENTS);
-    // styleCount is the pool header's third u32, at file offset 20.
     bytes.writeUInt32LE(1, 20);
     await withReader(bytes, async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
@@ -268,7 +255,6 @@ describe("axml malformed extents", () => {
   });
 
   it("rejects a cdata chunk missing its value extension", async () => {
-    // A 20-byte cdata node holds only the data index, not the Res_value.
     const cdata = Buffer.alloc(20);
     cdata.writeUInt16LE(0x0104, 0);
     cdata.writeUInt16LE(16, 2);
@@ -322,19 +308,15 @@ describe("axml malformed extents", () => {
 
 describe("axml projection fidelity regressions", () => {
   it("rejects an end element whose namespace differs from the open element", async () => {
-    // The end record reuses the name index but names a different namespace.
     const bytes = buildAxml([
       { kind: "startNs", prefix: "p", uri: "urn:a" },
       { kind: "start", name: "e", ns: "urn:a" },
       { kind: "end", name: "e" },
       { kind: "endNs", prefix: "p", uri: "urn:a" },
     ]);
-    // Pool layout: prefix, uri, name; the end-element chunk is the third
-    // node record. Find it by walking declared chunk sizes.
     let cursor = 8 + bytes.readUInt32LE(12);
-    cursor += bytes.readUInt32LE(cursor + 4); // start-ns
-    cursor += bytes.readUInt32LE(cursor + 4); // start-element
-    // End-element node: namespace index at +16, name index at +20.
+    cursor += bytes.readUInt32LE(cursor + 4);
+    cursor += bytes.readUInt32LE(cursor + 4);
     bytes.writeUInt32LE(0xffffffff, cursor + 16);
     await withReader(bytes, async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
@@ -370,7 +352,6 @@ describe("axml projection fidelity regressions", () => {
       { kind: "endNs", prefix: "", uri: "urn:a" },
     ];
     const bytes = buildAxml(events);
-    // The end-ns chunk is last; its prefix index sits at +16.
     const last = bytes.length - 24;
     bytes.writeUInt32LE(0x7fff0000, last + 16);
     await withReader(bytes, async (reader) => {
@@ -407,8 +388,6 @@ describe("axml projection fidelity regressions", () => {
         kind: "start",
         name: "e",
         attrs: [
-          // Unqualified name mapped into the Android namespace, then an
-          // explicitly namespaced twin: both project as android:name.
           { name: "name", value: "a" },
           { name: "name", ns: ANDROID, value: "b" },
         ],
@@ -442,8 +421,6 @@ describe("axml projection fidelity regressions", () => {
   });
 
   it("re-emits a namespace binding on a sibling outside the first scope", async () => {
-    // The declaration lands mid-document: it is emitted on `first`, whose
-    // scope cannot cover its sibling, so `second` needs it again.
     const events: readonly AxmlEvent[] = [
       { kind: "start", name: "root" },
       { kind: "startNs", prefix: "p", uri: "urn:a" },
@@ -467,7 +444,6 @@ describe("axml projection fidelity regressions", () => {
         kind: "start",
         name: "e",
         attrs: [
-          // Expanded storage: each output nibble is the high half of a byte.
           { name: "a4", typed: [0x1e, 0xff00aa88] },
           { name: "r4", typed: [0x1f, 0x0000aa88] },
         ],
@@ -505,7 +481,6 @@ describe("axml projection fidelity regressions", () => {
       },
       { kind: "end", name: "e" },
     ]);
-    // Attribute record Res_value.size sits at chunk base + 16 + 20 + 12.
     let cursor = 8 + bytes.readUInt32LE(12);
     bytes.writeUInt16LE(6, cursor + 16 + 20 + 12);
     await withReader(bytes, async (reader) => {
@@ -523,7 +498,6 @@ describe("axml projection fidelity regressions", () => {
       { kind: "end", name: "e" },
     ];
     const bytes = buildAxml(events, { utf8: true });
-    // Corrupt one byte inside the "ok" string data: the last pool entry.
     const poolBase = 8;
     const stringsStart = poolBase + bytes.readUInt32LE(poolBase + 28 - 8);
     const count = bytes.readUInt32LE(poolBase + 8);
@@ -578,6 +552,28 @@ describe("axml projection fidelity regressions", () => {
     });
   });
 
+  it("rejects elements and attributes whose namespace index points to an empty string", async () => {
+    const elemEvents: readonly AxmlEvent[] = [
+      { kind: "start", name: "root", ns: "" },
+      { kind: "end", name: "root", ns: "" },
+    ];
+    await withReader(buildAxml(elemEvents), async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
+    });
+
+    const attrEvents: readonly AxmlEvent[] = [
+      {
+        kind: "start",
+        name: "root",
+        attrs: [{ name: "a", ns: "", value: "v" }],
+      },
+      { kind: "end", name: "root" },
+    ];
+    await withReader(buildAxml(attrEvents), async (reader) => {
+      await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
+    });
+  });
+
   it("rejects an end-namespace chunk with a header smaller than NODE_HEADER_BYTES", async () => {
     const events: readonly AxmlEvent[] = [
       { kind: "startNs", prefix: "p", uri: "urn:a" },
@@ -586,7 +582,6 @@ describe("axml projection fidelity regressions", () => {
       { kind: "endNs", prefix: "p", uri: "urn:a" },
     ];
     const bytes = buildAxml(events);
-    // The end-ns chunk is last; its headerSize u16 sits at +2.
     const last = bytes.length - 24;
     bytes.writeUInt16LE(12, last + 2);
     await withReader(bytes, async (reader) => {
