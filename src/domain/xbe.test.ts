@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { recognizeArtifactFormat } from "./artifactFormatRecognition.js";
-import { xbeMetadataSchema } from "./formatMetadata/xbeMetadata.js";
+import {
+  xbeEntryMetadataSchema,
+  xbeMetadataSchema,
+} from "./formatMetadata/xbeMetadata.js";
 import { parseXbe } from "./xbe.js";
 import { XBE_FIXTURE_ENTRY, XBE_FIXTURE_TITLE_ID, xbe } from "./xbe.fixture.js";
 
@@ -218,6 +221,33 @@ describe("XBE header", () => {
     const image = parse(xbe({ debugFilenameAddress: 0 }));
     expect(image.metadata.debug_filename).toBeNull();
     expect(image.limitations).toEqual([]);
+  });
+
+  it("keeps the stored bytes of names outside printable ASCII", () => {
+    const names = (first: number) => {
+      const bytes = xbe();
+      for (const at of [0x400, 0x480, 0x500]) bytes[at] = first;
+      const { metadata, entries, limitations } = parse(bytes);
+      expect(limitations).toEqual([]);
+      const { debug_filename, debug_filename_hex, library_versions } =
+        xbeMetadataSchema.parse(metadata);
+      const section = xbeEntryMetadataSchema.parse(entries[1]?.metadata);
+      return [
+        [section.name, section.name_hex],
+        [library_versions[0]?.name, library_versions[0]?.name_hex],
+        [debug_filename, debug_filename_hex],
+      ];
+    };
+    expect(names(0xe9)).toEqual([
+      ["?text", "e974657874"],
+      ["?APILIB", "e94150494c4942"],
+      ["?efault.exe", "e9656661756c742e657865"],
+    ]);
+    expect(names(0x3f)).toEqual([
+      ["?text", undefined],
+      ["?APILIB", undefined],
+      ["?efault.exe", undefined],
+    ]);
   });
 
   it("stops reading names that together exceed the headers holding them", () => {

@@ -1,5 +1,5 @@
 import { hexLiteral as hex } from "./hexLiteral.js";
-import { printableAscii } from "./printableAscii.js";
+import { isPrintableAsciiByte, printableAscii } from "./printableAscii.js";
 import { nulTerminatedBytes } from "./nulTerminatedBytes.js";
 import type {
   XbeEntryMetadata,
@@ -168,6 +168,18 @@ export const assertXbeImageHeader = (
     );
 };
 
+interface StoredName {
+  readonly text: string;
+  readonly hex?: string;
+}
+
+const storedName = (bytes: Uint8Array): StoredName => ({
+  text: printableAscii(bytes),
+  ...(bytes.every(isPrintableAsciiByte)
+    ? {}
+    : { hex: Buffer.from(bytes).toString("hex") }),
+});
+
 const sectionFlags = (
   flags: number,
 ): NonNullable<XbeEntryMetadata["flags"]> => ({
@@ -211,7 +223,7 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
     locateInHeaders(baseAddress, available, address, length);
   const loaded = headers.subarray(0, available);
   let unreadNameBytes: number | null = available;
-  const asciiAt = (address: number, label: string): string | null => {
+  const nameAt = (address: number, label: string): StoredName | null => {
     const at = located(address, 1);
     if (at === null) {
       limitations.push(
@@ -236,7 +248,7 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
       );
       return null;
     }
-    return printableAscii(loaded.subarray(at, nul));
+    return storedName(loaded.subarray(at, nul));
   };
 
   const sectionCount = word(XBE_FIELD.sectionCount);
@@ -277,7 +289,7 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
     const rawAddress = word(at + 0x0c);
     const rawSize = word(at + 0x10);
     const nameAddress = word(at + 0x14);
-    const name = asciiAt(nameAddress, `section ${String(index)} name`);
+    const name = nameAt(nameAddress, `section ${String(index)} name`);
     sections.push({ index, address: virtualAddress, size: virtualSize });
     const present = Math.max(0, Math.min(rawSize, fileSize - rawAddress));
     if (present < rawSize)
@@ -292,7 +304,8 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
         kind: "xbe-entry",
         role: "section",
         section_index: index,
-        name,
+        name: name?.text ?? null,
+        ...(name?.hex === undefined ? {} : { name_hex: name.hex }),
         virtual_address: virtualAddress,
         virtual_size: virtualSize,
         raw_size: rawSize,
@@ -371,8 +384,10 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
     for (let index = 0; index < libraryCount; index += 1) {
       const at = librariesAt + index * XBE_LIBRARY_VERSION_BYTES;
       const flags = image.u16(at + 0x0e);
+      const name = storedName(nulTerminatedBytes(headers.subarray(at, at + 8)));
       libraryVersions.push({
-        name: printableAscii(nulTerminatedBytes(headers.subarray(at, at + 8))),
+        name: name.text,
+        ...(name.hex === undefined ? {} : { name_hex: name.hex }),
         major: image.u16(at + 0x08),
         minor: image.u16(at + 0x0a),
         build: image.u16(at + 0x0c),
@@ -383,6 +398,10 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
     }
 
   const debugFilenameAddress = word(XBE_FIELD.debugFilenameAddress);
+  const debugFilename =
+    debugFilenameAddress === 0
+      ? null
+      : nameAt(debugFilenameAddress, "debug file name");
   const metadata = {
     kind: "xbe",
     file_bytes: fileSize,
@@ -397,10 +416,10 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
     kernel_thunk_encoded: word(XBE_FIELD.kernelThunk),
     tls_address: word(XBE_FIELD.tlsAddress),
     section_count: sectionCount,
-    debug_filename:
-      debugFilenameAddress === 0
-        ? null
-        : asciiAt(debugFilenameAddress, "debug file name"),
+    debug_filename: debugFilename?.text ?? null,
+    ...(debugFilename?.hex === undefined
+      ? {}
+      : { debug_filename_hex: debugFilename.hex }),
     certificate,
     library_versions: libraryVersions,
   } satisfies XbeMetadata;

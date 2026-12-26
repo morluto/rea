@@ -2,6 +2,11 @@ import { z } from "zod";
 
 import { offset, uint16, uint32 } from "./primitives.js";
 
+const nonAsciiNameHex = z
+  .string()
+  .regex(/^(?:[0-9a-f]{2})+$/u)
+  .exactOptional();
+
 const xbeRegionSchema = z.enum([
   "north-america",
   "japan",
@@ -23,6 +28,7 @@ export const xbeCertificateSchema = z.strictObject({
 
 export const xbeLibraryVersionSchema = z.strictObject({
   name: z.string(),
+  name_hex: nonAsciiNameHex,
   major: uint16,
   minor: uint16,
   build: uint16,
@@ -52,6 +58,7 @@ export const xbeMetadataSchema = z.strictObject({
   tls_address: uint32,
   section_count: uint32,
   debug_filename: z.string().nullable(),
+  debug_filename_hex: nonAsciiNameHex,
   certificate: xbeCertificateSchema.nullable(),
   library_versions: z.array(xbeLibraryVersionSchema),
 });
@@ -71,6 +78,7 @@ export const xbeEntryMetadataSchema = z.strictObject({
   role: z.enum(["header", "section"]),
   section_index: offset.nullable(),
   name: z.string().nullable(),
+  name_hex: nonAsciiNameHex,
   virtual_address: uint32.nullable(),
   virtual_size: uint32.nullable(),
   raw_size: uint32.nullable(),

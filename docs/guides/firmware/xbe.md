@@ -34,6 +34,10 @@ Root `format_metadata` (`kind: "xbe"`) holds these fields:
   limitation, when the name cannot be read.
 - `section_count`.
 
+Section, library and debug file names show `?` for each byte outside printable
+ASCII. The stored bytes are then also reported, in `name_hex` or
+`debug_filename_hex`.
+
 Addresses inside the headers map to file offsets by subtracting
 `base_address`. A structure that does not lie inside the headers is not read.
 
