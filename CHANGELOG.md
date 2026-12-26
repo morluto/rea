@@ -2389,6 +2389,8 @@
 
 - Show and extract the folders in ZIP files made by `Compress-Archive` in Windows PowerShell 5.1. Members appeared as single names such as `sub\x.txt`, and extraction failed on Windows. [#24665](https://github.com/morluto/rea/pull/24665). Thanks @Plastic-time.
 
+- Streamline ZIP coverage accounting for cached headers and contiguous members.
+
 - Reuse task names collected during desktop export to check for duplicates and validate task ends. [#20091](https://github.com/morluto/rea/pull/20091) Thanks @Plastic-time.
 - Speed up desktop export planning for many state aliases while preserving portable names and nested overrides. [#19956](https://github.com/morluto/rea/pull/19956). Thanks @ShuaixinHuang01.
 
