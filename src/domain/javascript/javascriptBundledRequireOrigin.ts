@@ -149,16 +149,6 @@ export const semanticBundledRequireOriginCandidate = (
   return undefined;
 };
 
-export const semanticWebpackExportGetterLoaders = (
-  call: t.CallExpression,
-  state: JavaScriptSemanticAnalysisState,
-): ReadonlySet<string> => {
-  const proof = bootstrapExternals(call, state);
-  return proof?.loaderProven === true
-    ? proof.exportGetterBindingIds
-    : new Set();
-};
-
 export const webpackLoaderMemberWrites = (
   loaderBindingIds: ReadonlySet<string>,
   state: JavaScriptSemanticAnalysisState,
@@ -508,7 +498,7 @@ const isParameterlessArrow = (
 ): node is t.ArrowFunctionExpression =>
   t.isArrowFunctionExpression(node) && node.params.length === 0;
 
-const bootstrapExternals = (
+export const bootstrapExternals = (
   call: t.CallExpression,
   state: JavaScriptSemanticAnalysisState,
 ): BootstrapExternals | null => {

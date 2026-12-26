@@ -18,7 +18,7 @@ import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
 import { createGlobalReferenceReader } from "./javascriptSemanticAmbientWrites.js";
 import { semanticCallableResultExpressions } from "./javascriptSemanticCallableResults.js";
 import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
-import { semanticWebpackExportGetterLoaders } from "./javascriptBundledRequireOrigin.js";
+import { bootstrapExternals } from "./javascriptBundledRequireOrigin.js";
 import { ELECTRON_MODULE } from "./javascriptElectronMemberWrites.js";
 import {
   indexJavaScriptElectronIdentitySteps,
@@ -527,6 +527,12 @@ export class JavaScriptSymbolicBindings {
           ...value.values.map((variant) => this.property(variant, key, read)),
         ]);
       else result = this.#property(value, key, read);
+      if (
+        value.kind === "namespace" &&
+        value.loaderAuthority === "candidate" &&
+        result.kind === "external"
+      )
+        result = { ...result, loaderAuthority: "candidate" };
       return this.#withConditions(result, value);
     } finally {
       this.#depth -= 1;
@@ -2606,8 +2612,10 @@ export class JavaScriptSymbolicBindings {
   #indexBootstrap(call: t.CallExpression): void {
     const bootstrap = javascriptBootstrapAt(call, this.state);
     if (!bootstrap) return;
-    for (const loaderId of semanticWebpackExportGetterLoaders(call, this.state))
-      this.#exportGetterLoaders.add(loaderId);
+    const proof = bootstrapExternals(call, this.state);
+    if (proof?.loaderProven)
+      for (const loaderId of proof.exportGetterBindingIds)
+        this.#exportGetterLoaders.add(loaderId);
     const modules = new Map<string, SymbolicValue>();
     const tableAliases = new Set([bootstrap.tableBindingId]);
     const pendingAliases = [bootstrap.tableBindingId];
@@ -2647,6 +2655,9 @@ export class JavaScriptSymbolicBindings {
       const namespace: SymbolicValue = {
         kind: "namespace",
         bindingId: namespaceId,
+        ...(proof?.externals.get(moduleKey)?.loaderAuthority === "candidate"
+          ? { loaderAuthority: "candidate" as const }
+          : {}),
         environment,
       };
       if (moduleId) {
