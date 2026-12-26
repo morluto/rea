@@ -133,6 +133,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [UBI images](guides/firmware/ubi-images.md)
 - [Linux romfs images](guides/firmware/romfs-images.md)
 - [ext4 images](guides/firmware/ext4-images.md)
+- [EROFS images](guides/firmware/erofs-images.md)
 - [Flattened devicetree inspection](devicetree.md)
 - [ESP flash images](esp-flash-image.md)
 - [ESP-IDF NVS partitions](guides/firmware/esp-nvs.md)

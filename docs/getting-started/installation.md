@@ -518,8 +518,10 @@ From a REA checkout, run
 `nix build --no-link -L --file nix/test-home-manager.nix vm` to test
 both Home Manager setups in a NixOS guest. The guest switches the
 managed user to a different REA package while a system copy is on the
-search path. It starts the saved MCP command before the switch, after
-the switch and after returning to the original configuration.
+search path. It then removes the user's copy. The shell finds the system
+copy, but the saved MCP command still points to the missing user launcher.
+Restoring the original configuration makes the saved command work again
+without editing the client file.
 
 ### Build from a checkout
 
@@ -654,11 +656,13 @@ restore the previous selection afterward:
 $previousClaudeConfigDir = $env:CLAUDE_CONFIG_DIR
 try {
   $env:CLAUDE_CONFIG_DIR = Join-Path $HOME ".claude-rea"
-  npx rea-agents setup --client claude_code
+  npx.cmd -y rea-agents@latest setup --client claude_code --dry-run
+  if ($LASTEXITCODE -ne 0) { throw "Setup preview failed." }
+  if ((Read-Host "Continue with setup for this profile? [y/N]") -ne "y") { return }
+  npx.cmd -y rea-agents@latest setup --client claude_code
+  if ($LASTEXITCODE -ne 0) { throw "Setup failed." }
   claude mcp list
-  npx rea-agents doctor --client claude_code --skill --json
-  npx -y rea-agents@latest setup --client claude_code --dry-run
-  # After reviewing the plan, repeat setup without --dry-run and approve it.
+  npx.cmd -y rea-agents@latest doctor --client claude_code --skill --json
   claude
   # Profile removal, when intended, also belongs inside this selected scope:
   # claude mcp remove --scope user rea

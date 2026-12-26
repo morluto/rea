@@ -14,6 +14,7 @@ import { z } from "zod";
 
 import * as canonicalInventory from "../../../src/artifacts/inventory/scanCanonical.js";
 import { AsarArtifactReader } from "../../../src/artifacts/AsarArtifactReader.js";
+import * as applicationEvidence from "../../../src/application/javascript/JavaScriptApplicationEvidence.js";
 import { JavaScriptJsonDocuments } from "../../../src/application/javascript/JavaScriptJsonDocuments.js";
 import {
   ArtifactResourceScope,
@@ -21,7 +22,7 @@ import {
 } from "../../../src/resources/index.js";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
+import * as applicationAnalysis from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import * as sourceMapPaths from "../../../src/domain/javascript/javascriptSourceMapPaths.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
@@ -728,9 +729,10 @@ it.each(["parsing", "traversal"] as const)(
       );
       expect(processed).toBeLessThan(paragraphs);
       const evidence = test.session.evidenceById(evidenceId);
-      const { graph } = javascriptApplicationAnalysisResultSchema.parse(
-        evidence?.normalized_result,
-      );
+      const { graph } =
+        applicationAnalysis.javascriptApplicationAnalysisResultSchema.parse(
+          evidence?.normalized_result,
+        );
       expect(
         graph.edges.map(({ properties }) => properties.script_path),
       ).not.toContain("app.js");
@@ -771,6 +773,70 @@ it.each([
     await removed(test.roots);
   },
 );
+
+it("stops cache admission on cancellation and retains the sealed application Evidence", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const controller = new AbortController();
+  const reason = new Error("cancel during sealed application cache admission");
+  const seal = vi.spyOn(
+    applicationEvidence,
+    "createOwnedJavaScriptApplicationEvidenceCooperatively",
+  );
+  const admit =
+    applicationAnalysis.admitSealedOwnedJavaScriptApplicationResultSteps;
+  let candidate:
+    | applicationAnalysis.JavaScriptApplicationAnalysisResult
+    | undefined;
+  let resumed = false;
+  const registration = vi
+    .spyOn(
+      applicationAnalysis,
+      "admitSealedOwnedJavaScriptApplicationResultSteps",
+    )
+    .mockImplementationOnce(function* (result) {
+      candidate = result;
+      setImmediate(() => controller.abort(reason));
+      vi.spyOn(performance, "now").mockReturnValueOnce(performance.now() + 100);
+      yield;
+      resumed = true;
+      return yield* admit(result);
+    });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.cancelled(
+      SERVER_SIDE,
+      "cache admission cancellation delivery",
+    );
+    expect(await test.completion()).toBe("error");
+    const { evidenceId, statistics } = partialStatistics(
+      test,
+      await test.delivered(),
+    );
+    await observed.settled(
+      SERVER_SIDE,
+      "cache admission cancellation settlement",
+    );
+    expect(resumed).toBe(false);
+    expect(registration).toHaveBeenCalledTimes(1);
+    expect(seal).toHaveBeenCalledTimes(1);
+    expect(candidate).toBeDefined();
+    expect(
+      test.session.evidenceById(evidenceId)?.normalized_result,
+    ).toStrictEqual(candidate);
+    expect(statistics.parsed_javascript_files).toBe(1);
+    expect(observed.replies).toEqual([]);
+    await expectRetainedAndServing(test, evidenceId);
+    expect(registration).toHaveBeenCalledTimes(2);
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
 
 it("keeps finished Evidence without preparing a success after cancellation reaches delivery", async () => {
   const test = await fixture();

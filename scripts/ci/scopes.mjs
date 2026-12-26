@@ -62,6 +62,7 @@ const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
 ];
 const VERIFIER_MCP_OWNER = "scripts/lib/verifier-mcp-owner.mjs";
+const COMPLETE_EVIDENCE_VERIFIER = "scripts/lib/complete-evidence.mjs";
 const OWNERSHIP_PS_TRACE = "scripts/lib/ownership-ps-trace.mjs";
 const PROVIDER_VERIFICATION_PREPARE_ACTION =
   ".github/actions/prepare-provider-verification/action.{yml,yaml}";
@@ -79,7 +80,12 @@ const CHROME_VERIFICATION_ACTIONS = [
 const BROWSER_OBSERVATION_INPUTS = [
   "src/application/BrowserObservationService.ts",
   "src/cli/browserCommands.ts",
+  "src/cli/browserContractCommands.ts",
+  "src/composition/browserObservation.ts",
 ];
+
+const RECORDED_HTTP_INPUTS =
+  "src/domain/analysisView/{scenarioCaptureRecords,recordedResponseBody,recordedExchangeBody,recordedMediaType,webNetworkRouteTemplates,WebNetworkProjectionAccumulator}.ts";
 
 const WEB_SCRIPT_EXPORT_INPUTS = [
   "src/cli/browserScenarioCommands.ts",
@@ -103,6 +109,7 @@ const CLI_LAUNCHER_INPUTS = [
 ];
 
 const MCP_VERIFIER_RESULTS = "scripts/lib/mcp-verifier-results.mjs";
+const OWNED_MCP_STDIO = "scripts/lib/owned-mcp-stdio.mjs";
 const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
 
 const PATH_SCOPES = {
@@ -112,6 +119,7 @@ const PATH_SCOPES = {
     "scripts/run-python-tests.py",
   ],
   packet_capture: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     UBUNTU_ARCHIVE_ACTION,
@@ -144,6 +152,7 @@ const PATH_SCOPES = {
     ".github/workflows/real-packet-capture.yml",
   ],
   signal_recording: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     "tests/boundary/signals/**",
@@ -168,6 +177,10 @@ const PATH_SCOPES = {
     MCP_VERIFIER_RESULTS,
     "tests/conformance/readiness/**",
     "scripts/verify-reconstruction-readiness.mjs",
+    "scripts/lib/complete-evidence.mjs",
+    "scripts/lib/verifier-cleanup.mjs",
+    OWNED_MCP_STDIO,
+    ...CLI_LAUNCHER_INPUTS,
   ],
   reverse_tools: [
     ".github/workflows/mutation.yml",
@@ -233,6 +246,7 @@ const PATH_SCOPES = {
     "scripts/lib/reverse-tools-mutation-targets.mjs",
   ],
   apple: [
+    COMPLETE_EVIDENCE_VERIFIER,
     MCP_VERIFIER_RESULTS,
     "src/server/offlineInspectionToolBindings.ts",
     "src/artifacts/InesArtifactReader.ts",
@@ -381,7 +395,7 @@ const PATH_SCOPES = {
     "scripts/verify-release-artifact.mjs",
     "scripts/lib/release-package-canary.mjs",
     VERIFIER_MCP_OWNER,
-    "scripts/lib/complete-evidence.mjs",
+    COMPLETE_EVIDENCE_VERIFIER,
     "scripts/lib/verify-package-core.*",
     "tests/boundary/mcp/packageCatalogVerification.test.ts",
     "scripts/verify-published-package.mjs",
@@ -605,6 +619,7 @@ const PATH_SCOPES = {
     ".github/workflows/sqlite-runtime.yml",
   ],
   browser: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-browser.yml",
@@ -635,7 +650,7 @@ const PATH_SCOPES = {
     "src/domain/environment/**",
     "src/domain/analysisView/environment*.ts",
     "src/domain/analysisView/{EnvironmentManifest*,EnvironmentState*}.ts",
-    "src/domain/analysisView/{scenarioCaptureRecords,recordedResponseBody,recordedExchangeBody,recordedMediaType,webNetworkRouteTemplates,WebNetworkProjectionAccumulator}.ts",
+    RECORDED_HTTP_INPUTS,
     "src/application/BrowserScenario*.ts",
     "src/ports/BrowserScenario*.ts",
     "src/application/environment/**",
@@ -661,6 +676,7 @@ const PATH_SCOPES = {
     "src/contracts/toolEffects.ts",
   ],
   binary_layout: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-binary-layout.yml",
@@ -698,6 +714,7 @@ const PATH_SCOPES = {
     "scripts/fixtures/binary-layout*",
   ],
   evm: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-evm-interface.yml",
@@ -737,6 +754,7 @@ const PATH_SCOPES = {
     "third_party/evmole/**",
   ],
   apk_signature: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-apk-signature.yml",
@@ -761,6 +779,7 @@ const PATH_SCOPES = {
     "tests/acceptance/apkSignature*.test.ts",
   ],
   javascript_recovery: [
+    COMPLETE_EVIDENCE_VERIFIER,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-javascript-recovery.yml",
     "src/javascript/recovery/**",
@@ -787,6 +806,7 @@ const PATH_SCOPES = {
     "third_party/wakaru",
   ],
   recorded_crash: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-recorded-crash.yml",
@@ -819,6 +839,7 @@ const PATH_SCOPES = {
     "third_party/pwndbg/**",
   ],
   web_network: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-web-network-captures.yml",
@@ -854,6 +875,7 @@ const PATH_SCOPES = {
     "scripts/fixtures/generate-mitmproxy-capture.py",
   ],
   web_runtime: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-web-runtime.yml",
@@ -889,6 +911,7 @@ const PATH_SCOPES = {
     "src/cli.ts",
   ],
   web_source_map: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ".github/workflows/real-web-source-map.yml",
@@ -934,7 +957,8 @@ const PATH_SCOPES = {
     "src/{cli,contracts/cliCommandNames,cli/environmentCommands}.ts",
     "src/config/{environmentName,mcpHttpEndpoint}.ts",
     "src/domain/environment/**",
-    "src/domain/analysisView/{environmentManifest*,EnvironmentManifest*,environmentState*,EnvironmentState*,recordedResponseBody,scenarioCaptureRecords,WebNetworkProjectionAccumulator,analysisViewDataAdmission}.ts",
+    RECORDED_HTTP_INPUTS,
+    "src/domain/analysisView/{environmentManifest*,EnvironmentManifest*,environmentState*,EnvironmentState*,analysisViewDataAdmission}.ts",
     "src/process/{OwnedCommand,ProviderProcess,PrivateRuntimeRoot}.ts",
     "src/process/ProcessOwnership*.ts",
     "tests/fixtures/historicalHar.ts",
@@ -947,6 +971,7 @@ const PATH_SCOPES = {
     ".github/workflows/nativeaot-fixtures.yml",
   ],
   ghidra_bridge: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
     ...GHIDRA_ARM_INPUTS,
@@ -973,11 +998,15 @@ const PATH_SCOPES = {
     ".github/workflows/ghidra-bridge-sources.yml",
   ],
   go_binary: [
+    COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     ".github/workflows/real-go-binary.yml",
     "src/go/**",
     "src/domain/go/**",
+    "src/domain/apple/machoImage.ts",
     "src/domain/dosMz.ts",
+    "src/domain/native/elfImage.ts",
+    "src/domain/native/peImage.ts",
     "src/domain/native/readBinaryContainer.ts",
     "src/application/go/**",
     "src/contracts/go/**",
@@ -1054,7 +1083,7 @@ export const CI_LANES = {
     },
     selectedTests: ["build", "test-shard", "test"],
   },
-  runtime: sameJobs([], ["windows-native-build", "package-e2e"]),
+  runtime: sameJobs([OWNED_MCP_STDIO], ["windows-native-build", "package-e2e"]),
   package: sameJobs(PATH_SCOPES.package, ["windows-curated"], {
     testInputs: true,
     earlyInputs: WINDOWS_PROCESS_INPUTS,
@@ -1089,6 +1118,11 @@ export const CI_LANES = {
     { earlyAll: true },
   ),
   sqlite: sameJobs(PATH_SCOPES.sqlite, ["sqlite-runtime"], {
+    earlyInputs: [
+      "scripts/run-exact-tests.mjs",
+      "scripts/lib/test-projects.mjs",
+      "vitest.config.ts",
+    ],
     testInputs: true,
   }),
   browser: sameJobs(PATH_SCOPES.browser, ["browser"], {

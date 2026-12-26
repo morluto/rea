@@ -7,6 +7,7 @@ import {
 } from "../contracts/catalog/catalogDiscovery.js";
 import { EvidenceMcpServerCore } from "./EvidenceMcpServerCore.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
+import * as jsonSerialization from "../domain/jsonSerialization.js";
 import { parseMcpToolError } from "../../tests/fixtures/mcpToolError.js";
 import { observeToolCall } from "../../tests/support/mcpToolCallObserver.js";
 
@@ -367,6 +368,63 @@ it("keeps cold tools hidden when their discovery load is cancelled", async () =>
     expect(
       advertised.find(({ name }) => name === tool.name)?.inputSchema,
     ).toEqual(tool.input_schema);
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+it("keeps cold tools hidden when discovery is cancelled during reply encoding", async () => {
+  const { client, alpha, changed, discover } = await connect();
+  const initial = await client.listTools();
+  const request = {
+    name: "discover_tools",
+    arguments: { names: ["alpha_sqlite"] },
+  };
+  const controller = new AbortController();
+  const reason = new Error("stop during discovery reply encoding");
+  const serialize = jsonSerialization.jsonParts;
+  let discoveryEncodes = 0;
+  const serialization = vi
+    .spyOn(jsonSerialization, "jsonParts")
+    .mockImplementation((value) => {
+      if (
+        typeof value === "object" &&
+        value !== null &&
+        "profile" in value &&
+        value.profile === "hot-cold" &&
+        ++discoveryEncodes === 1
+      )
+        setImmediate(() => controller.abort(reason));
+      return serialize(value);
+    });
+  const observed = observeToolCall(request.name, { kind: "none" });
+  try {
+    const outcome: unknown = await client
+      .callTool(request, { signal: controller.signal })
+      .catch((cause: unknown) => cause);
+    expect(alpha.enabled).toBe(false);
+    expect(outcome).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    const serverSide = new Promise<never>(() => undefined);
+    await observed.cancelled(serverSide, "discovery encoding cancellation");
+    await observed.settled(serverSide, "cancelled discovery encoding");
+    expect(discoveryEncodes).toBe(1);
+    expect(await client.listTools()).toEqual(initial);
+    expect(changed).not.toHaveBeenCalled();
+    expect(observed.replies).toEqual([]);
+  } finally {
+    controller.abort();
+    observed.restore();
+    serialization.mockRestore();
+  }
+
+  const retried = await discover(request.arguments);
+  expect(
+    DISCOVER_TOOLS.outputSchema.parse(retried.structuredContent),
+  ).toMatchObject({
+    loaded_count: initial.tools.length + 1,
+    tools: [{ name: "alpha_sqlite" }],
+  });
   expect(changed).toHaveBeenCalledTimes(1);
 });
 

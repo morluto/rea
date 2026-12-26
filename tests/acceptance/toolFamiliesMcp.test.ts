@@ -5,6 +5,7 @@ import {
   TOOL_CONTRACT_GROUPS,
   toolContract,
 } from "../../src/contracts/toolContracts.js";
+import { DISCOVER_TOOLS } from "../../src/contracts/catalog/catalogDiscovery.js";
 import { MCP_TOOL_PACKS } from "../../src/contracts/mcpToolPacks.js";
 import { contractsForToolFamilies } from "../../src/contracts/toolFamilies.js";
 import {
@@ -95,6 +96,13 @@ it.each([
 it.each([
   ["session", "inspect_analysis_view", "--tool-pack evidence"],
   ["application", "import_evidence_bundle", "--tool-pack evidence"],
+  ["session", "inspect_artifact", "--tool-pack files"],
+  ["artifact", "binary_session", "--tool-pack files"],
+  [
+    "artifact,session",
+    "inspect_analysis_view",
+    "--tool-families artifact,session,application",
+  ],
   [
     "managed,session",
     "inspect_analysis_view",
@@ -276,6 +284,51 @@ const connectWithInputLimit = async (families: string, maximum: number) => {
   };
   return { client, call, discover, recovery };
 };
+
+it.each([1, 2, 3, 4])(
+  "offers an admissible next call after an MCP discovery preview with %i input elements",
+  async (maximum) => {
+    const { client, call, recovery } = await connectWithInputLimit(
+      "application",
+      maximum,
+    );
+    const initial = await client.listTools();
+    const readPage = async (args: Record<string, unknown>) =>
+      DISCOVER_TOOLS.outputSchema.parse(
+        (await call("discover_tools", args)).structuredContent,
+      );
+    const preview = await readPage({ load: false });
+    const names = preview.tools.map(({ name }) => name);
+    expect(names).toHaveLength(3);
+    expect(await client.listTools()).toEqual(initial);
+    if (maximum === 1) {
+      expect(preview.next_step).toContain("query");
+      expect(preview.next_step).toContain("other matches");
+      const [first] = names;
+      const page = await readPage({ query: first });
+      expect(page.tools[0]).toMatchObject({
+        name: first,
+        input_schema: expect.any(Object),
+      });
+      return;
+    }
+
+    if (maximum <= names.length) {
+      await recovery("discover_tools", { names });
+      expect(await client.listTools()).toEqual(initial);
+      expect(preview.next_step).toContain(`up to ${String(maximum - 1)} exact`);
+    } else expect(preview.next_step).toContain("with the exact names");
+
+    for (let index = 0; index < names.length; index += maximum - 1) {
+      const batch = names.slice(index, index + maximum - 1);
+      const page = await readPage({ names: batch });
+      expect(page.tools.map(({ name }) => name)).toEqual(batch);
+      expect(
+        page.tools.every(({ input_schema }) => input_schema !== undefined),
+      ).toBe(true);
+    }
+  },
+);
 
 const comparison = "compare_web_captures";
 const importTool = "import_evidence_bundle";

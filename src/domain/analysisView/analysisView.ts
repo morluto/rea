@@ -1,5 +1,8 @@
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
-import { projectArtifactComparisonView } from "./artifactComparisonView.js";
+import {
+  prepareArtifactComparisonProjector,
+  projectArtifactComparisonView,
+} from "./artifactComparisonView.js";
 import {
   projectBundleComparisonView,
   projectBundleComparisonViewSteps,
@@ -15,7 +18,11 @@ import { projectWebExecutionView } from "./webExecutionView.js";
 import { projectJvmSourceView } from "./jvmSourceView.js";
 import { projectApktoolResourcesView } from "./apktoolResourcesView.js";
 import { projectAndroidReferencesView } from "./androidReferencesView.js";
-import { projectArtifactExtractionView } from "./artifactExtractionView.js";
+import {
+  EXTRACT_ARTIFACT_OPERATION,
+  projectArtifactExtractionView,
+  projectArtifactExtractionViewSteps,
+} from "./artifactExtractionView.js";
 import { projectApiContractView } from "./apiContractView.js";
 import {
   NATIVE_INVENTORY_OPERATIONS,
@@ -64,7 +71,10 @@ import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { projectJavaScriptRoutesView } from "./javascriptRoutesView.js";
 import { projectWebBundleView } from "./webBundleView.js";
-import { projectSourceToBundleView } from "./sourceToBundleView.js";
+import {
+  projectSourceToBundleView,
+  projectSourceToBundleViewSteps,
+} from "./sourceToBundleView.js";
 import { projectEndpointComparisonView } from "./endpointComparisonView.js";
 import { projectFeatureTraceView } from "./featureTraceView.js";
 import { projectNativeFeatureTraceView } from "./nativeFeatureTraceView.js";
@@ -193,10 +203,25 @@ export function* prepareReportArrayProjector(
   parent: AnalysisViewParent,
   view: Extract<
     AnalysisViewRequest,
-    { readonly kind: "bundle-comparison" | "file-strings" }
+    {
+      readonly kind:
+        | "artifact-comparison"
+        | "artifact-extraction"
+        | "bundle-comparison"
+        | "file-strings"
+        | "source-to-bundle"
+        | "summary";
+    }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
   switch (view.kind) {
+    case "artifact-comparison":
+      return yield* prepareArtifactComparisonProjector(parent, view);
+    case "artifact-extraction": {
+      if (parent.operation !== EXTRACT_ARTIFACT_OPERATION) return undefined;
+      const result = yield* projectArtifactExtractionViewSteps(parent, view);
+      return () => result;
+    }
     case "bundle-comparison": {
       if (parent.operation !== "compare_bundles") return undefined;
       const result = yield* projectBundleComparisonViewSteps(parent, view);
@@ -205,6 +230,12 @@ export function* prepareReportArrayProjector(
     case "file-strings": {
       if (parent.operation !== "inspect_file_strings") return undefined;
       const result = yield* projectFileStringsViewSteps(parent, view);
+      return () => result;
+    }
+    case "source-to-bundle":
+    case "summary": {
+      if (parent.operation !== "compare_source_to_bundle") return undefined;
+      const result = yield* projectSourceToBundleViewSteps(parent, view);
       return () => result;
     }
   }

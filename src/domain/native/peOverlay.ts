@@ -79,6 +79,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "ubi-image",
   "romfs",
   "ext4",
+  "erofs",
   "intel-hex",
   "srec",
   "uf2",

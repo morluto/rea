@@ -20,6 +20,13 @@ const image = () =>
         decompressor: "zip",
       },
       {
+        module: "app",
+        path: "Staged.class",
+        data: "intermediate bytes",
+        decompressor: "zip",
+        terminal: false,
+      },
+      {
         module: "java.base",
         path: "Shared.class",
         data: "shared",
@@ -45,9 +52,13 @@ cliTest(
       graph.occurrences.map((row) => [row.logical_path, row]),
     );
     expect(rows.get("app/Main.class")?.hash_status).toBe("verified");
-    expect(rows.get("java.base/Shared.class")?.hash_status).not.toBe(
-      "verified",
-    );
+    expect(rows.get("app/Big.class")?.hash_status).toBe("verified");
+    const unavailable = ["app/Staged.class", "java.base/Shared.class"];
+    for (const path of unavailable)
+      expect(rows.get(path)).toMatchObject({
+        artifact_id: null,
+        hash_status: "unavailable",
+      });
     const extract = (output: string, paths: readonly string[]) =>
       cli.run({
         arguments: [
@@ -71,11 +82,11 @@ cliTest(
     expect(await readFile(join(output, "app/Big.class"), "utf8")).toBe(
       "class body ".repeat(20_000),
     );
-    const refused = await extract(join(root, "refused"), [
-      "java.base/Shared.class",
-    ]);
-    expect(refused.exitCode).not.toBe(0);
-    expect(refused.stdout + refused.stderr).toContain("java.base/Shared.class");
-    expect(await readdir(root)).not.toContain("refused");
+    for (const path of unavailable) {
+      const refused = await extract(join(root, "refused"), [path]);
+      expect(refused.exitCode).not.toBe(0);
+      expect(refused.stdout + refused.stderr).toContain(path);
+      expect(await readdir(root)).not.toContain("refused");
+    }
   },
 );
