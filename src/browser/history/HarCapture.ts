@@ -22,7 +22,7 @@ import { setJsonProperty } from "../../kernel/setJsonProperty.js";
 type DecodedCapture = Omit<
   WebNetworkCapture,
   "artifact" | "format" | "runtime_attribution" | "limitations"
->;
+> & { limitations?: string[] };
 type Projection = Pick<
   WebNetworkCaptureRecord,
   "reported" | "numeric_literals" | "binary_fields" | "redactions"
@@ -52,11 +52,13 @@ export const decodeHarCapture = (
     negativeTimings,
     unavailableTimings,
     reqableOmissions,
+    failedRequests,
   } = adaptations;
   const firefoxOmissionEntries = new Set(firefoxOmissions?.entries);
   const negativeTimingEntries = new Set(negativeTimings?.entries);
   const unavailableTimingEntries = new Set(unavailableTimings?.entries);
   const reqableOmissionEntries = new Set(reqableOmissions?.entries);
+  const failedRequestEntries = new Set(failedRequests?.entries);
   const ipv6Limitations =
     ipv6Adaptation === null
       ? []
@@ -141,6 +143,11 @@ export const decodeHarCapture = (
               `This capture declares ${reqableOmissions.producer} and leaves out response.content.mimeType, or reports response.status 0 without response.statusText or with a time of -1. The recorded values are retained; only the validation copy fills them in. A missing media type is unknown, and a response with status 0 was not recorded, so its sizes are not measurements. Producer declarations are not authenticated.`,
             ]
           : []),
+        ...(failedRequests !== undefined && failedRequestEntries.has(ordinal)
+          ? [
+              `This capture declares ${failedRequests.producer} and reports response.status 0 with an empty response.content, which its HAR writer emits when it has no response to record, such as after a refused connection. The recorded values are retained; only the validation copy fills in the missing size and media type. The entry records no response. Producer declarations are not authenticated.`,
+            ]
+          : []),
         ...(unmeasuredTimings !== null && unmeasuredTimingEntries.has(ordinal)
           ? [
               `This capture declares ${unmeasuredTimings.producer} and reports unavailable timings (-1) in one or more of time, timings.send, timings.wait or timings.receive. Its HAR writer leaves -1 where it measured nothing, such as for a failed or unfinished request, a WebSocket or an open event stream. The recorded values are retained; only the validation copy replaces them. A time of -1 is unknown, and the entry time can leave out parts that were not measured. Producer declarations are not authenticated.`,
@@ -162,6 +169,13 @@ export const decodeHarCapture = (
       redactions: container.redactions,
       records_pointer: recordsExcluded ? null : "/log/entries",
     },
+    ...(adaptations.nullPageTimings === undefined
+      ? {}
+      : {
+          limitations: [
+            `This capture declares ${adaptations.nullPageTimings.producer} and reports null for onContentLoad or onLoad of one or more pages, which its HAR writer does when it recorded no such event for the page before the export. REA omits those optional fields only from its validation copy. A null page time is unknown, and requests that had not finished may be missing. Producer declarations are not authenticated.`,
+          ],
+        }),
     total_records: records.length,
     records,
   };

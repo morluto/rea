@@ -45,7 +45,7 @@ import {
   encodeSuccessToolResult,
   encodeToolResultCooperatively,
   errorTextWireBytes,
-  measureMcpResultWithinBudget,
+  measureMcpResultWithinBudgetCooperatively,
   mcpResultStringAllowance,
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -439,10 +439,22 @@ export class ToolResultDelivery {
     ];
     const combined = { ...delivered, content };
     if (this.options.channel === "local") return combined;
-    const measured = measureMcpResultWithinBudget(
-      combined,
-      this.resultBudgetBytes,
-    );
+    const signal = currentMcpToolRequest()?.cancellation.signal;
+    let measured;
+    try {
+      measured = await measureMcpResultWithinBudgetCooperatively(
+        combined,
+        this.resultBudgetBytes,
+        signal,
+      );
+      signal?.throwIfAborted();
+    } catch (cause: unknown) {
+      if (!isAborted(signal) || cause !== signal.reason) throw cause;
+      return this.toErrorToolResult(
+        cancelledBy(contract.name, signal),
+        contract.returnsTargetContent,
+      );
+    }
     if (measured.ok) return combined;
     const projected = mcpResponseOverflowProjection({
       completed: true,
