@@ -398,6 +398,20 @@ const REFUSED_FILES: readonly [string, Buffer, string, string][] = [
     "module[0]",
   ],
   [
+    "a symbol record stream outside the stream table",
+    withDbi({ symbolRecordStream: 99 }),
+    "malformed",
+    "DBI.SymRecordStreamIndex",
+  ],
+  [
+    "a module symbol stream outside the stream table",
+    withDbi({
+      modules: [{ name: "a.obj", objectFile: "a.lib", symbolStream: 99 }],
+    }),
+    "malformed",
+    "module[0].ModuleSymStream",
+  ],
+  [
     "an unterminated module name",
     withDbi({
       moduleBytes: Buffer.concat([Buffer.alloc(64), Buffer.from("main")]),

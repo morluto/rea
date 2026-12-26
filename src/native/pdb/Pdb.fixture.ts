@@ -173,13 +173,13 @@ export const PDB_FIXTURE_MODULES: readonly PdbModuleFixture[] = [
   {
     name: "C:\\src\\main.obj",
     objectFile: "C:\\src\\main.obj",
-    symbolStream: 6,
+    symbolStream: 4,
     sourceFiles: 2,
   },
   {
     name: "D:\\crt\\exe_main.obj",
     objectFile: "C:\\VC\\lib\\x64\\MSVCRT.lib",
-    symbolStream: 7,
+    symbolStream: 2,
     sourceFiles: 14,
   },
   { name: "Import:KERNEL32.dll", objectFile: "C:\\SDK\\kernel32.lib" },

@@ -1,6 +1,8 @@
 import { setImmediate } from "node:timers/promises";
 
 import { BinaryResourceFailure } from "../../domain/binaryContainer.js";
+import { malformedInput } from "../../domain/parseFailure.js";
+import { PDB_FORMAT } from "../../domain/pdb/msfSuperblock.js";
 import {
   PDB_LIMITATIONS,
   type InspectPdbInput,
@@ -131,8 +133,22 @@ interface Page<Row> {
   readonly rows: readonly Row[];
 }
 
+const requireStreamIndex = (
+  streams: MsfStreamTable,
+  index: number | null,
+  field: string,
+): void => {
+  if (index !== null && index >= streams.count)
+    throw malformedInput(
+      PDB_FORMAT,
+      `${field} names stream ${String(index)}, but the container holds ${String(streams.count)} streams.`,
+      { field },
+    );
+};
+
 const pageModules = async (
   bytes: Buffer,
+  streams: MsfStreamTable,
   input: InspectPdbInput,
   signal: AbortSignal | undefined,
 ): Promise<Page<PdbModule>> => {
@@ -162,6 +178,13 @@ const pageModules = async (
       "bytes",
       textBytes,
     );
+  selected.forEach((record, at) =>
+    requireStreamIndex(
+      streams,
+      record.symbolStream,
+      `module[${String(offset + at)}].ModuleSymStream`,
+    ),
+  );
   return {
     total,
     rows: selected.map((record, index) => ({
@@ -257,8 +280,18 @@ export const parsePdbFromHandle = async (
       ? null
       : parseDbiHeader(await read(DBI_STREAM, 0, DBI_HEADER_BYTES), dbiBytes);
   assertArtifactReadActive(signal);
+  if (dbi !== null) {
+    requireStreamIndex(streams, dbi.globalStream, "DBI.GlobalStreamIndex");
+    requireStreamIndex(streams, dbi.publicStream, "DBI.PublicStreamIndex");
+    requireStreamIndex(
+      streams,
+      dbi.symbolRecordStream,
+      "DBI.SymRecordStreamIndex",
+    );
+  }
   const modules = await pageModules(
     await read(DBI_STREAM, DBI_HEADER_BYTES, dbi?.moduleBytes ?? 0),
+    streams,
     input,
     signal,
   );
