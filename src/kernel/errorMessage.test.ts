@@ -13,16 +13,6 @@ it("describes a caught value whose text conversion throws", () => {
   expect(errorMessage(Object.create(null))).toBe(
     "Unable to describe the error",
   );
-  expect(
-    errorMessage({
-      toString() {
-        throw new Error("unprintable");
-      },
-    }),
-  ).toBe("Unable to describe the error");
-});
-
-it("returns a fixed message when a caught value cannot describe itself", () => {
   const cause = {
     toString() {
       throw new Error("unprintable value");
