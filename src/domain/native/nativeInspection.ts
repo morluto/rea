@@ -4,6 +4,7 @@ import { bundleExecutableProvenanceSchema } from "../apple/bundleExecutableProve
 import { digestSchema } from "../digests.js";
 import { jsonRecordSchema } from "../jsonRecord.js";
 import { jsonValueSchema } from "../jsonValue.js";
+import { infoPlistInterpretationSchema } from "../apple/infoPlistInterpretation.js";
 import { machoSliceEncryptionSchema } from "../apple/machoEncryption.js";
 import {
   carPlayEntitlementsSchema,
@@ -287,6 +288,11 @@ export const inspectPlistSchema = z.object({
       "SHA-256 of the plist bytes read for this result; omitted in older Evidence.",
     ),
   resource_root: bundleResourceRootSchema.optional(),
+  interpretation: infoPlistInterpretationSchema
+    .optional()
+    .describe(
+      "Structured interpretation of a file named exactly Info.plist with a dictionary root; omitted in older Evidence.",
+    ),
   provenance: z.array(nativeCommandInvocationSchema),
   limitations: z.array(z.string()),
 });

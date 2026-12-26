@@ -1,3 +1,4 @@
+import { interpretInfoPlist } from "../domain/apple/infoPlistInterpretation.js";
 import {
   readerIntegrityFailure,
   bindArtifactFileCleanup,
@@ -550,6 +551,11 @@ export const nativePlistObservation = (input: {
     carplay: parsed.carplay,
     source_path: path,
     source_sha256: sourceSha256,
+    interpretation: interpretInfoPlist(
+      path,
+      parsed.value as JsonValue,
+      parsed.wrappedScalars,
+    ),
     ...(resourceRoot === undefined
       ? {}
       : {
