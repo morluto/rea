@@ -4,11 +4,10 @@ import {
 } from "../composition/capabilityServices.js";
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import {
-  isToolFamilyAdvertised,
   registerToolFamilies,
   toolFamilyScope,
 } from "../contracts/toolFamilyIds.js";
-import { toolFamilyId } from "../contracts/toolFamilies.js";
+import { selectsTool } from "../contracts/toolFamilies.js";
 import { SCOPED_NO_TARGET_RECOVERY } from "./recoveryInstructions.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { parseMcpInputBudget } from "../config/mcpInputBudget.js";
@@ -117,8 +116,7 @@ const createMcpServer = (
       instructions: serverInstructions(
         session !== undefined,
         advertisedToolFamilies,
-        (tool) =>
-          isToolFamilyAdvertised(advertisedToolFamilies, toolFamilyId(tool)),
+        (tool) => selectsTool(advertisedToolFamilies, tool),
       ),
     },
     session === undefined
@@ -177,13 +175,10 @@ export const createServer = (
     advertisedToolFamilies === undefined
       ? baseDelivery
       : baseDelivery.withRetainedRecoveryTools({
-          page: isToolFamilyAdvertised(
+          page: selectsTool(advertisedToolFamilies, "inspect_analysis_view"),
+          exportBundle: selectsTool(
             advertisedToolFamilies,
-            toolFamilyId("inspect_analysis_view"),
-          ),
-          exportBundle: isToolFamilyAdvertised(
-            advertisedToolFamilies,
-            toolFamilyId("export_evidence_bundle"),
+            "export_evidence_bundle",
           ),
         });
   const noTargetRecovery = scopedNoTargetRecovery(
@@ -234,9 +229,11 @@ export const createServer = (
     elfUnwindRanges,
     appleIps,
     provisioningProfile,
+    privacyManifest,
     kernelModule,
     kernelBuildConfig,
     peLoadConfig,
+    mfcClasses,
     peUnwindRanges,
     machoFunctionStarts,
     peOverlay,
@@ -453,9 +450,11 @@ export const createServer = (
         elfUnwindRanges,
         appleIps,
         provisioningProfile,
+        privacyManifest,
         kernelModule,
         kernelBuildConfig,
         peLoadConfig,
+        mfcClasses,
         peUnwindRanges,
         machoFunctionStarts,
         peOverlay,

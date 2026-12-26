@@ -2568,8 +2568,11 @@ A JAR manifest CRC32 failure stops inspection by default. With
 `hash_status=unavailable` and no artifact ID. The JAR reports
 `status=unreadable` and `multi_release=null` for a single manifest in a
 complete directory. Use the same policy and an intact entry's occurrence ID
-with `extract_artifact`. The damaged manifest cannot be extracted. CRC32
-failures on other ZIP entries still stop inspection.
+with `extract_artifact`. The damaged manifest cannot be extracted. Java Card
+CAP Header and Applet CRC32 failures follow the same policy. A damaged
+component has `hash_status=unavailable` and its CAP status is `unreadable` in a
+complete directory. Applet recovery requires a Header file listed in the same
+directory. Other ZIP CRC32 failures still stop inspection.
 
 `analyze_javascript_application` accepts the same policy in MCP and as
 `--integrity-policy` on both JavaScript CLI routes. Its result returns the
@@ -3017,7 +3020,8 @@ suggests it. For example, with only `session` selected, asking for
 If no single focused pack fits, REA gives a setup command with the current
 families and just the missing ones. For example, if you selected
 `managed,session` and need `inspect_analysis_view`, the command uses
-`--tool-families managed,session,application`.
+`--tool-families managed,session,views`. If you also need another application
+tool, the command includes `application` once, which covers both.
 
 A rejected list of names loads nothing. Retry with only in-scope names, or search with `query` to find an
 alternative.
@@ -3042,16 +3046,28 @@ catalog payloads with each request (see
 and the
 [Claude Code measurements](../getting-started/client-configuration.md#claude-code))
 can spend more context on tool definitions than on the investigation. Setting
-the server's `REA_MCP_TOOL_FAMILIES` environment variable to a comma-separated
-subset of the catalog's tool-family ids (the `tools.families` entries in the
-product catalog) restricts the registration to those families. A selection
-outside the published family ids fails server startup with the complete id
-list; the setting is read at startup, so restart the server to apply changes.
+the server's `REA_MCP_TOOL_FAMILIES` environment variable restricts which
+tools appear. Supply a nonempty comma-separated list of tool family IDs
+(the `tools.families` entries in the product catalog) or the `views`
+selector. Unknown IDs stop startup and the error lists valid choices.
+Restart the server to apply changes.
+
+`views` selects just `inspect_analysis_view` from the `application` family.
+It keeps the same schema, family metadata and access to supported views.
+For example, `managed,session,views` lets an agent inspect a .NET assembly,
+keep the result and page through it without including unrelated application
+tools. The `application` family already includes this tool. Adding `views`
+to it has no effect. Include `session` for session status and Doctor checks.
 
 When a selection excludes families, the `initialize` instructions name the
 selected families and link to [workflow scopes](#choosing-families-for-common-workflows).
 Use that mapping to identify missing families even when guidance tools are
 outside the scope. A family filter says nothing about provider availability.
+
+Include `session` before starting work if you need to list Unknowns or export
+an Evidence bundle. A scoped session can record Unknowns even when those tools
+are disabled. Restarting to add `session` loses unsaved Evidence and Unknown
+history. An Evidence ID alone cannot restore either after a restart.
 
 Out-of-scope tools stay registered but disabled. `tools/list` omits their
 names and schemas. A direct call returns the SDK's `Tool ... disabled`
@@ -3124,7 +3140,7 @@ so the agent can page through supported results from a saved bundle.
 The `files` pack includes `inspect_artifact`, `extract_artifact` and
 package readers such as `inspect_python_wheel`. To also page through
 results with `inspect_analysis_view`, use
-`--tool-families artifact,session,application`.
+`--tool-families artifact,session,views`.
 The `native` pack covers program file details such as Windows resources,
 Mach-O headers and ELF dependencies. For archives and program files in
 one session, use `--tool-families native,artifact,session`.
@@ -3142,9 +3158,9 @@ touches a binary. The `tools.families` entries in the product catalog list
 each family's current inventory; the groupings below describe what a scope
 covers, not a frozen tool count.
 
-Include `application` when a workflow pages retained summaries through
-`inspect_analysis_view` or changes analysis settings. `session` owns Evidence
-bundle import/export; it does not include those view and settings tools.
+Use `views` for paging retained summaries through `inspect_analysis_view`.
+Choose `application` if you also need to change analysis settings. `session`
+owns Evidence bundle import and export.
 
 | Workflow                                          | Scope                                                     | Coverage                                                                                                                                                     |
 | ------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |

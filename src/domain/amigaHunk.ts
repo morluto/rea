@@ -222,11 +222,6 @@ export const amigaHunkPrefixDecision = (
   return decision?.state === "truncated" ? { state: "recognized" } : decision;
 };
 
-export const hasAmigaHunkMagic = (
-  prefix: Uint8Array,
-  fileSize = prefix.length,
-): boolean => amigaHunkPrefixDecision(prefix, fileSize)?.state === "recognized";
-
 const loadHeaderDecision = (
   prefix: Uint8Array,
   fileSize: number,
