@@ -75,3 +75,34 @@ await test("a canceled Export notes click leaves the browser example unchanged",
     'id,title\n1,"First note"\n2,"Follow the export"\n',
   );
 });
+
+await test("a pending Notes export ignores repeat activations and allows a retry after failure", async (t) => {
+  const page = await openExportPage(t);
+  const button = page.locator("#export");
+  const response = Promise.withResolvers();
+  await page.route(
+    "**/notes.json",
+    async (route) => {
+      await response.promise;
+      await route.fulfill({ status: 503 });
+    },
+    { times: 1 },
+  );
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => window.exportRequests), 1);
+  assert.ok(await button.evaluate((el) => el === document.activeElement));
+  assert.ok(await button.isDisabled());
+
+  response.resolve();
+  await page.getByText("Notes request failed: 503").waitFor({ timeout: 5000 });
+  assert.equal(await page.evaluate(() => window.createdBlobs.length), 0);
+  await page.keyboard.press("Enter");
+  await page
+    .getByText("Exported 2 notes to notes.csv.")
+    .waitFor({ timeout: 5000 });
+  assert.equal(await page.evaluate(() => window.exportRequests), 2);
+  assert.equal(await page.evaluate(() => window.createdBlobs.length), 1);
+  assert.equal(await button.isEnabled(), true);
+});
