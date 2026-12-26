@@ -948,7 +948,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           "src/native/WindowsProcessSampling.test.ts",
-          "refuses older Windows addons without processSample or protocolStdin and enforces host/target applicability",
+          "refuses an older Windows addon that offers only %j",
         ),
       ),
       handshake: notApplicable(
