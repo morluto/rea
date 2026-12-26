@@ -683,6 +683,24 @@ export const launchedRegistrationEntry = (
   };
 };
 
+const mimoCodeNativeServers = (
+  servers: Record<string, unknown>,
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(servers).map(([name, value]) => {
+      if (!isRecord(value) || value.disabled === undefined)
+        return [name, value];
+      const { disabled, ...row } = value;
+      return [
+        name,
+        {
+          ...row,
+          enabled: typeof disabled === "boolean" ? !disabled : disabled,
+        },
+      ];
+    }),
+  );
+
 export const mergeClientConfigurationDocuments = (
   documents: readonly ClientConfigurationDocument[],
   platform: NodeJS.Platform,
@@ -729,7 +747,7 @@ export const mergeClientConfigurationDocuments = (
   return {
     ...last,
     dialect,
-    servers,
+    servers: dialect === "mimo_code" ? mimoCodeNativeServers(servers) : servers,
     legacyServers: {},
   };
 };

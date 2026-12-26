@@ -1,11 +1,10 @@
-import { readFile } from "node:fs/promises";
-
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import type { ClientConfigurationDocument } from "./ClientConfigurationDocument.js";
 import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { readRegularFileText } from "../process/RegularFileRead.js";
 
 export interface MimoCodeClaudeImport {
   readonly path: string;
@@ -71,7 +70,7 @@ export const readMimoCodeClaudeImport = async (
   for (const path of paths) {
     let text: string;
     try {
-      text = await readFile(path, "utf8");
+      text = await readRegularFileText(path);
     } catch (cause: unknown) {
       if (isEnoentError(cause)) continue;
       return err({

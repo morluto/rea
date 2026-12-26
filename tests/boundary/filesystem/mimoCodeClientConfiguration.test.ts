@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { effectiveClientServer } from "../../../src/application/ClientConfigurationDocument.js";
 import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
+import { readMimoCodeClaudeImport } from "../../../src/application/MimoCodeClaudeImport.js";
 import { resolveMcpRegistrationClients } from "../../../src/application/McpRegistrationCatalog.js";
 import {
   resolveSupportedClients,
@@ -142,7 +143,9 @@ it("reads a project entry that disables the user registration", async () => {
   );
   if (!effective.ok) throw new Error(effective.error.detail);
   expect(effective.value.activationConfigPath).toBe(override);
-  expect(effective.value.document?.servers.rea).toMatchObject({
+  const document = effective.value.document;
+  if (document === undefined) throw new Error("MiMo Code entry is missing");
+  expect(effectiveClientServer(document, "rea")).toMatchObject({
     disabled: true,
   });
 });
@@ -573,45 +576,51 @@ it("rejects an imported registration with an invalid environment", async () => {
     );
 });
 
-it("keeps a native lower-layer disable when mcp add writes a higher file", async () => {
-  const home = await createTestTempDirectory("rea-mimo-native-disabled-");
-  const root = join(home, ".config", "mimocode");
-  await mkdir(root, { recursive: true });
-  await writeFile(
-    join(root, "config.json"),
-    JSON.stringify({
-      mcp: { rea: { type: "local", command, enabled: false } },
-    }),
-  );
-  await writeFile(join(root, "mimocode.jsonc"), "{}");
-  const selected = await resolveMcpRegistrationClients(
-    {
-      agents: ["mimo-code"],
-      global: true,
-      cwd: home,
-      home,
+it.each([
+  { files: ["mimocode.jsonc"] },
+  { files: ["mimocode.json", "mimocode.jsonc"] },
+])(
+  "keeps a native lower-layer disable when mcp add writes above $files",
+  async ({ files }) => {
+    const home = await createTestTempDirectory("rea-mimo-native-disabled-");
+    const root = join(home, ".config", "mimocode");
+    await mkdir(root, { recursive: true });
+    await writeFile(
+      join(root, "config.json"),
+      JSON.stringify({
+        mcp: { rea: { type: "local", command, enabled: false } },
+      }),
+    );
+    for (const file of files) await writeFile(join(root, file), "{}");
+    const selected = await resolveMcpRegistrationClients(
+      {
+        agents: ["mimo-code"],
+        global: true,
+        cwd: home,
+        home,
+        platform,
+        environment: {},
+      },
+      new ArtifactResourceScope(),
+    );
+    if (!selected.ok) throw selected.error;
+    const client = selected.value[0];
+    if (client === undefined) throw new Error("MiMo Code client is missing");
+    const prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
       platform,
-      environment: {},
-    },
-    new ArtifactResourceScope(),
-  );
-  if (!selected.ok) throw selected.error;
-  const client = selected.value[0];
-  if (client === undefined) throw new Error("MiMo Code client is missing");
-  const prepared = await prepareRegistration(
-    client.configPath,
-    client,
-    { command: command[0] ?? "", args: command.slice(1) },
-    platform,
-    {},
-  );
-  if (!prepared.ok) throw prepared.error;
-  const candidate = parseJsonc(prepared.value.contents) as {
-    mcp: { rea: Record<string, unknown> };
-  };
-  expect(candidate.mcp.rea.command).toEqual(command);
-  expect(candidate.mcp.rea.enabled).not.toBe(true);
-});
+      {},
+    );
+    if (!prepared.ok) throw prepared.error;
+    const candidate = parseJsonc(prepared.value.contents) as {
+      mcp: { rea: Record<string, unknown> };
+    };
+    expect(candidate.mcp.rea.command).toEqual(command);
+    expect(candidate.mcp.rea.enabled).not.toBe(true);
+  },
+);
 
 it("validates the winning project import instead of the shadowed home import", async () => {
   const home = await createTestTempDirectory("rea-mimo-winning-import-");
@@ -757,5 +766,18 @@ it.each([true, "false"])(
     expect(effectiveClientServer(document, "rea")).not.toHaveProperty(
       "disabled",
     );
+  },
+);
+
+it.skipIf(platform === "win32")(
+  "refuses a Claude Code import that is not a regular file",
+  async () => {
+    const home = await createTestTempDirectory("rea-mimo-special-import-");
+    const path = join(home, ".claude.json");
+    await symlink("/dev/null", path);
+    expect(await readMimoCodeClaudeImport([path])).toMatchObject({
+      ok: false,
+      error: { path, detail: expect.stringContaining("could not be read") },
+    });
   },
 );
