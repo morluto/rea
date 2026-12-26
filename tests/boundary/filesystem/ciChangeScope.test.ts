@@ -2976,11 +2976,19 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   expect(
     [
       "scripts/lib/mcp-verifier-results.mjs",
+      "scripts/lib/complete-evidence.mjs",
+      "scripts/lib/verifier-cleanup.mjs",
+      "scripts/lib/verifier-fixture.mjs",
       "scripts/lib/verifier-run.mjs",
     ].every((helper) =>
       pull_request.paths.some((path) => matchesGlob(helper, path)),
     ),
   ).toBe(true);
+  expect(
+    pull_request.paths.some((path) =>
+      matchesGlob("scripts/lib/release-package-canary.mjs", path),
+    ),
+  ).toBe(false);
 });
 
 it("selects native MCP registration for production CLI and stdio entry point changes", async () => {
