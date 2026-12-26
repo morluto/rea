@@ -144,13 +144,31 @@ export const renderSetupProgress = (event: SetupProgressEvent): void => {
   writeLine(`${symbol}  ${event.label}: ${status}${suffix}`);
 };
 
+const additionalHopperRemediation = (
+  remediation: string | undefined,
+  hopperRemediation: string | undefined,
+): string | undefined =>
+  hopperRemediation !== undefined &&
+  remediation?.includes(hopperRemediation) !== true
+    ? hopperRemediation
+    : undefined;
+
 export const renderSetupPlan = (
   actions: readonly SetupAction[],
   remediation: string | undefined,
   closing: string,
+  hopperRemediation?: string,
 ): void => {
   intro("REA setup plan", promptStreams);
   renderPreflight(actions);
+  const additionalRemediation = additionalHopperRemediation(
+    remediation,
+    hopperRemediation,
+  );
+  if (additionalRemediation !== undefined) {
+    writeLine("│");
+    writeLine("│  " + additionalRemediation);
+  }
   if (remediation !== undefined) {
     writeLine("│");
     writeLine(`│  ${remediation}`);
@@ -168,6 +186,11 @@ export const renderInteractiveSetupResult = (
     journey.introduced = true;
     intro("REA setup", promptStreams);
   }
+  const hopperRemediation = additionalHopperRemediation(
+    result.remediation,
+    result.hopperInstallUnavailable?.remediation,
+  );
+  if (hopperRemediation !== undefined) writeLine("!  " + hopperRemediation);
   if (result.status === "ready") {
     const { nextStep } = result;
     renderReadyCapabilities(result, nextStep);

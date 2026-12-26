@@ -3258,6 +3258,8 @@
 
 - Limit setup’s optional analysis-tool suggestions to compatible hosts and offer Hopper only where setup can install it.
 
+- Explain why setup skips automatic Hopper installation when an unsupported Linux host still needs a provider. [#9326](https://github.com/morluto/rea/pull/9326). Thanks @chessing234.
+
 - Stop CI reports from repeating GitHub API requests after a rate-limit response. Retain collected observations and record incomplete lookups.
 
 - Diagnose missing or unreadable Hopper Python settings and framework candidates on macOS when the REA bridge cannot start. [#13167](https://github.com/morluto/rea/pull/13167). Thanks @Diego-9612.

@@ -11,6 +11,7 @@ import type {
   SetupConfirmationDecision,
   SetupDoctorSummary,
   SetupHost,
+  SetupHopperInstallUnavailable,
   SetupOptions,
   SetupProgressEvent,
   SetupProviderEnvironment,
@@ -63,6 +64,7 @@ interface SetupProgress {
   analysisTools?: SetupAnalysisTools;
   desktopFailure?: string | undefined;
   hopperOutcome?: SetupHopperInstallResult | undefined;
+  hopperInstallUnavailable?: SetupHopperInstallUnavailable | undefined;
   skill?: SkillInstallResult | undefined;
 }
 
@@ -73,6 +75,9 @@ const setupProgressFacts = (progress: SetupProgress) => {
     appliedActions: progress.appliedActions,
     clients: progress.clients,
     clientStates: progress.clientStates,
+    ...(progress.hopperInstallUnavailable === undefined
+      ? {}
+      : { hopperInstallUnavailable: progress.hopperInstallUnavailable }),
     ...(progress.desktopFailure === undefined
       ? {}
       : { desktopFailure: progress.desktopFailure }),
@@ -144,6 +149,11 @@ export const runSetup = async (
     );
   }
   if (result === undefined) throw new Error("Setup returned no result.");
+  if (progress.hopperInstallUnavailable !== undefined)
+    result = {
+      ...result,
+      hopperInstallUnavailable: progress.hopperInstallUnavailable,
+    };
   if (pending.skill !== undefined) {
     const settled =
       pending.skill.cleanupOwners.length > 0 &&
@@ -278,6 +288,7 @@ const runSetupWorkflow = async (
     };
   clientStates = discovery.clientStates;
   progress.clientStates = clientStates;
+  progress.hopperInstallUnavailable = discovery.hopperInstallUnavailable;
   const hopperRefusal = hopperInstallRefusal(discovery);
   if (hopperRefusal !== undefined) return fail(hopperRefusal);
   const clientSelectionAllowed =

@@ -150,6 +150,15 @@ export interface SetupHost extends HostPlatform {
   doctor(scope?: DoctorScope): Promise<Awaited<ReturnType<typeof runDoctor>>>;
   readonly desktopBuild?: DesktopBuildSetupHost;
 }
+export interface SetupHopperInstallUnavailable {
+  readonly architecture: NodeJS.Architecture;
+  readonly distribution: {
+    readonly id: string;
+    readonly version: string | null;
+  } | null;
+  readonly remediation: string;
+}
+
 export interface SetupResult {
   readonly status:
     | "planned"
@@ -162,6 +171,7 @@ export interface SetupResult {
   readonly clients: Readonly<Record<string, ClientConfigurationResult>>;
   readonly doctor: SetupDoctorSummary;
   readonly clientStates: readonly SetupClientState[];
+  readonly hopperInstallUnavailable?: SetupHopperInstallUnavailable;
   readonly remediation?: string;
   readonly nextStep?: SetupNextStep;
   readonly code?: SetupFailureCode;

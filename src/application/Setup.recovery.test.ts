@@ -662,6 +662,7 @@ describe("setup scoped readiness", () => {
     );
 
     expect(result.status).toBe("ready");
+    expect(result.hopperInstallUnavailable).toBeUndefined();
     expect(host.hopperInstalls).toBe(0);
     expect(host.configuredProviderEnvironments).toContainEqual({
       GHIDRA_INSTALL_DIR: "/opt/ghidra_12.1.4_PUBLIC",
@@ -723,6 +724,35 @@ const proposesHopper = async (host: FakeSetupHost) =>
   ).plannedActions.some(({ kind }) => kind === "install_hopper");
 
 describe("setup Hopper install eligibility", () => {
+  it("explains a skipped Bazzite offer without dropping manual client steps", async () => {
+    const distribution = parseLinuxDistribution(
+      'ID=bazzite\nID_LIKE="fedora"\nVERSION_ID=43',
+      "x64",
+    );
+    const host = unhealthyManualClientHost("linux", { distribution });
+    const result = await runSetup({ ...manualClientSetup, dryRun: true }, host);
+
+    expect(result).toMatchObject({
+      status: "planned",
+      appliedActions: [],
+      hopperInstallUnavailable: {
+        architecture: "x64",
+        distribution: { id: "bazzite", version: "43" },
+      },
+    });
+    expect(result.plannedActions.map(({ kind }) => kind)).not.toContain(
+      "install_hopper",
+    );
+    expect(result.hopperInstallUnavailable?.remediation).toContain(
+      "bazzite 43",
+    );
+    expect(result.hopperInstallUnavailable?.remediation).toContain(
+      "Ubuntu 24.04+",
+    );
+    expect(result.remediation).toContain("hosted computer");
+    expect(host.hopperInstalls).toBe(0);
+  });
+
   it("does not send Windows arm64 users to a Windows x64 provider", async () => {
     const host = new FakeSetupHost("win32", "arm64");
     const result = await runSetup(options(true, true), host);
