@@ -14,8 +14,6 @@ import {
   encodeNibArchiveFixture,
   varint,
 } from "../../../src/artifacts/apple/NibArchive.fixture.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
-import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
@@ -29,9 +27,6 @@ import {
 } from "../../fixtures/interfaceBuilderEncoding.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { DirectoryArtifactReader } from "../../../src/resources/index.js";
-
-const APP_PLIST =
-  "<plist><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>";
 
 const decodeBundleWithCli = async (
   cli: TestCli,
@@ -973,174 +968,139 @@ describe("NIB projection byte amplification", () => {
   });
 });
 
-cliTest(
-  "compiled CLI preserves distinct NIB keys and class identity",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-nib-name-identity-");
-    const bundle = join(root, "Example.app");
-    const resources = await writeInterfaceBuilderBundle(
-      bundle,
-      "App",
-      APP_PLIST,
-    );
-    await writeFile(
-      join(resources, "Identity.nib"),
-      encodeNibArchiveFixture({
-        classes: ["\uFEFFWidget"],
-        objects: [{ classIndex: 0, values: { count: 1, "\uFEFFcount": 2 } }],
+it("preserves distinct NIB keys and class identity", async () => {
+  const bundle = await bundleWith({
+    "Contents/Resources/Identity.nib": encodeNibArchiveFixture({
+      classes: ["\uFEFFWidget"],
+      objects: [{ classIndex: 0, values: { count: 1, "\uFEFFcount": 2 } }],
+    }),
+  });
+  const result = await analyzeFixtureBundle(bundle, "a");
+  expect(result.graph.nodes).toContainEqual(
+    expect.objectContaining({
+      attributes: expect.objectContaining({
+        class_name: "\uFEFFWidget",
+        nibValues: { count: 1, "\uFEFFcount": 2 },
       }),
-    );
-    const result = await decodeBundleWithCli(cli, bundle);
-    expect(result.graph.nodes).toContainEqual(
-      expect.objectContaining({
-        attributes: expect.objectContaining({
-          class_name: "\uFEFFWidget",
-          nibValues: { count: 1, "\uFEFFcount": 2 },
-        }),
-      }),
-    );
-    expect(JSON.stringify(result)).toContain("\uFEFFWidget");
-  },
-);
+    }),
+  );
+  expect(JSON.stringify(result)).toContain("\uFEFFWidget");
+});
 
-cliTest(
-  "compiled CLI reports unsupported keyed archive bindings in connection coverage",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ib-binding-coverage-");
-    const bundle = join(root, "Example.app");
-    const resources = await writeInterfaceBuilderBundle(
-      bundle,
-      "App",
-      APP_PLIST,
-    );
-    await writeFile(
-      join(resources, "MainMenu.nib"),
-      buildKeyedNib([
-        "$null",
-        { $class: { UID: 6 } },
-        { $class: { UID: 6 } },
-        {
-          $class: { UID: 7 },
-          NSSource: { UID: 1 },
-          NSDestination: { UID: 2 },
-          NSLabel: "outlet",
-        },
-        {
-          $class: { UID: 8 },
-          NSSource: { UID: 1 },
-          NSDestination: { UID: 2 },
-          NSLabel: "performAction:",
-        },
-        {
-          $class: { UID: 9 },
-          NSSource: { UID: 1 },
-          NSDestination: { UID: 2 },
-          NSLabel: "value",
-        },
-        { $classname: "NSView", $classes: ["NSView", "NSObject"] },
-        {
-          $classname: "NSNibOutletConnector",
-          $classes: ["NSNibOutletConnector", "NSNibConnector", "NSObject"],
-        },
-        {
-          $classname: "NSNibControlConnector",
-          $classes: ["NSNibControlConnector", "NSNibConnector", "NSObject"],
-        },
-        {
-          $classname: "NSNibBindingConnector",
-          $classes: ["NSNibBindingConnector", "NSNibConnector", "NSObject"],
-        },
-      ]),
-    );
+it("reports unsupported keyed archive bindings in connection coverage", async () => {
+  const bundle = await bundleWith({
+    "Contents/Resources/MainMenu.nib": buildKeyedNib([
+      "$null",
+      { $class: { UID: 6 } },
+      { $class: { UID: 6 } },
+      {
+        $class: { UID: 7 },
+        NSSource: { UID: 1 },
+        NSDestination: { UID: 2 },
+        NSLabel: "outlet",
+      },
+      {
+        $class: { UID: 8 },
+        NSSource: { UID: 1 },
+        NSDestination: { UID: 2 },
+        NSLabel: "performAction:",
+      },
+      {
+        $class: { UID: 9 },
+        NSSource: { UID: 1 },
+        NSDestination: { UID: 2 },
+        NSLabel: "value",
+      },
+      { $classname: "NSView", $classes: ["NSView", "NSObject"] },
+      {
+        $classname: "NSNibOutletConnector",
+        $classes: ["NSNibOutletConnector", "NSNibConnector", "NSObject"],
+      },
+      {
+        $classname: "NSNibControlConnector",
+        $classes: ["NSNibControlConnector", "NSNibConnector", "NSObject"],
+      },
+      {
+        $classname: "NSNibBindingConnector",
+        $classes: ["NSNibBindingConnector", "NSNibConnector", "NSObject"],
+      },
+    ]),
+  });
+  const result = await analyzeFixtureBundle(bundle, "a");
+  expect(result.documents[0]?.connection_count).toBe(3);
+  expect(result.graph.coverage).toContainEqual(
+    expect.objectContaining({
+      facet: "connections:Contents/Resources/MainMenu.nib",
+      status: "partial",
+      reason: "unsupported_connection_type",
+      examined: 3,
+      omitted: 0,
+    }),
+  );
+  expect(result.graph.edges).toContainEqual(
+    expect.objectContaining({
+      relation: "contains",
+      reason: "unsupported_connection_type",
+    }),
+  );
+});
 
-    const result = await decodeBundleWithCli(cli, bundle);
-    expect(result.documents[0]?.connection_count).toBe(3);
-    expect(result.graph.coverage).toContainEqual(
-      expect.objectContaining({
-        facet: "connections:Contents/Resources/MainMenu.nib",
-        status: "partial",
-        reason: "unsupported_connection_type",
-        examined: 3,
-        omitted: 0,
-      }),
-    );
-    expect(result.graph.edges).toContainEqual(
-      expect.objectContaining({
-        relation: "contains",
-        reason: "unsupported_connection_type",
-      }),
-    );
-  },
-);
-
-cliTest(
-  "compiled CLI omits only source-less keyed archive annotation connectors",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ib-keyed-annotations-");
-    const bundle = join(root, "Example.app");
-    const resources = await writeInterfaceBuilderBundle(
-      bundle,
-      "App",
-      APP_PLIST,
-    );
-    await writeFile(
-      join(resources, "Annotations.nib"),
-      buildKeyedNib([
-        "$null",
-        {
-          $class: { UID: 9 },
-          NSSource: { UID: 7 },
-          NSDestination: { UID: 8 },
-          NSLabel: "outlet",
-        },
-        { $class: { UID: 10 }, NSDestination: { UID: 8 } },
-        { $class: { UID: 11 }, AXDestinationArchiveKey: { UID: 8 } },
-        { $class: { UID: 12 }, NSObject: { UID: 8 } },
-        { $class: { UID: 13 }, NSDestination: { UID: 8 } },
-        {
-          $class: { UID: 10 },
-          NSSource: null,
-          NSDestination: { UID: 8 },
-        },
-        { $class: { UID: 14 } },
-        { $class: { UID: 14 } },
-        {
-          $classname: "NSNibOutletConnector",
-          $classes: ["NSNibOutletConnector", "NSNibConnector", "NSObject"],
-        },
-        {
-          $classname: "NSIBHelpConnector",
-          $classes: ["NSIBHelpConnector", "NSObject"],
-        },
-        {
-          $classname: "NSNibAXAttributeConnector",
-          $classes: ["NSNibAXAttributeConnector", "NSObject"],
-        },
-        {
-          $classname: "NSIBUserDefinedRuntimeAttributesConnector",
-          $classes: ["NSIBUserDefinedRuntimeAttributesConnector", "NSObject"],
-        },
-        {
-          $classname: "NSFutureConnector",
-          $classes: ["NSFutureConnector", "NSObject"],
-        },
-        { $classname: "NSView", $classes: ["NSView", "NSObject"] },
-      ]),
-    );
-
-    const result = await decodeBundleWithCli(cli, bundle);
-    expect(result.documents[0]?.connection_count).toBe(3);
-    expect(result.graph.coverage).toContainEqual(
-      expect.objectContaining({
-        facet: "connections:Contents/Resources/Annotations.nib",
-        status: "partial",
-        reason: "connection_unresolved",
-        examined: 1,
-        omitted: 2,
-      }),
-    );
-  },
-);
+it("omits only source-less keyed archive annotation connectors", async () => {
+  const bundle = await bundleWith({
+    "Contents/Resources/Annotations.nib": buildKeyedNib([
+      "$null",
+      {
+        $class: { UID: 9 },
+        NSSource: { UID: 7 },
+        NSDestination: { UID: 8 },
+        NSLabel: "outlet",
+      },
+      { $class: { UID: 10 }, NSDestination: { UID: 8 } },
+      { $class: { UID: 11 }, AXDestinationArchiveKey: { UID: 8 } },
+      { $class: { UID: 12 }, NSObject: { UID: 8 } },
+      { $class: { UID: 13 }, NSDestination: { UID: 8 } },
+      {
+        $class: { UID: 10 },
+        NSSource: null,
+        NSDestination: { UID: 8 },
+      },
+      { $class: { UID: 14 } },
+      { $class: { UID: 14 } },
+      {
+        $classname: "NSNibOutletConnector",
+        $classes: ["NSNibOutletConnector", "NSNibConnector", "NSObject"],
+      },
+      {
+        $classname: "NSIBHelpConnector",
+        $classes: ["NSIBHelpConnector", "NSObject"],
+      },
+      {
+        $classname: "NSNibAXAttributeConnector",
+        $classes: ["NSNibAXAttributeConnector", "NSObject"],
+      },
+      {
+        $classname: "NSIBUserDefinedRuntimeAttributesConnector",
+        $classes: ["NSIBUserDefinedRuntimeAttributesConnector", "NSObject"],
+      },
+      {
+        $classname: "NSFutureConnector",
+        $classes: ["NSFutureConnector", "NSObject"],
+      },
+      { $classname: "NSView", $classes: ["NSView", "NSObject"] },
+    ]),
+  });
+  const result = await analyzeFixtureBundle(bundle, "a");
+  expect(result.documents[0]?.connection_count).toBe(3);
+  expect(result.graph.coverage).toContainEqual(
+    expect.objectContaining({
+      facet: "connections:Contents/Resources/Annotations.nib",
+      status: "partial",
+      reason: "connection_unresolved",
+      examined: 1,
+      omitted: 2,
+    }),
+  );
+});
 
 it("projects an NIBArchive binding as an unsupported partial connection", async () => {
   const bundle = await bundleWith({
@@ -1194,66 +1154,42 @@ it("projects an NIBArchive binding as an unsupported partial connection", async 
   );
 });
 
-cliTest(
-  "compiled CLI preserves a good archive and reports repeated key and data omissions",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ib-cli-amplification-");
-    const bundle = join(root, "Example.app");
-    const contents = join(bundle, "Contents");
-    const resources = join(bundle, "Contents", "Resources");
-    await mkdir(resources, { recursive: true });
-    await mkdir(join(contents, "MacOS"), { recursive: true });
-    await writeFile(
-      join(contents, "MacOS", "App"),
-      thinMach(0xfeedfacf, 0x0100000c),
-    );
-    await writeFile(
-      join(contents, "Info.plist"),
-      "<plist><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>",
-    );
-    await writeFile(
-      join(resources, "A-Good.nib"),
-      encodeNibArchiveFixture({
-        classes: ["UIView"],
-        objects: [{ classIndex: 0, values: { title: "Good" } }],
-      }),
-    );
-    const longKey = "k".repeat(512 * 1024);
-    await writeFile(
-      join(resources, "B-RepeatedKey.nib"),
-      encodeNibArchiveFixture({
-        classes: ["UIView"],
-        objects: Array.from({ length: 700 }, () => ({
-          classIndex: 0,
-          values: { [longKey]: true },
-        })),
-      }),
-    );
-    await writeFile(
-      join(resources, "C-RepeatedData.nib"),
+it("preserves a good archive and reports repeated key and data omissions", async () => {
+  const longKey = "k".repeat(512 * 1024);
+  const bundle = await bundleWith({
+    "Contents/Resources/A-Good.nib": encodeNibArchiveFixture({
+      classes: ["UIView"],
+      objects: [{ classIndex: 0, values: { title: "Good" } }],
+    }),
+    "Contents/Resources/B-RepeatedKey.nib": encodeNibArchiveFixture({
+      classes: ["UIView"],
+      objects: Array.from({ length: 700 }, () => ({
+        classIndex: 0,
+        values: { [longKey]: true },
+      })),
+    }),
+    "Contents/Resources/C-RepeatedData.nib":
       encodeNibArchiveWithSharedDataValue({
         className: "UIView",
         fieldName: "payload",
         payload: "d".repeat(384 * 1024),
         objectCount: 700,
       }),
-    );
-
-    const result = await decodeBundleWithCli(cli, bundle, "combined");
-    expect(result.documents.map(({ relative_path }) => relative_path)).toEqual([
-      "Contents/Resources/A-Good.nib",
-    ]);
-    expect(result.graph.coverage).toContainEqual(
-      aggregateDecodeBudgetCoverage(3, 2),
-    );
-    expect(result.limitations).toContain(
-      "Contents/Resources/B-RepeatedKey.nib: omitted because aggregate decode budget exhausted.",
-    );
-    expect(result.limitations).toContain(
-      "Contents/Resources/C-RepeatedData.nib: omitted because aggregate decode budget exhausted.",
-    );
-  },
-);
+  });
+  const result = await analyzeFixtureBundle(bundle, "a");
+  expect(result.documents.map(({ relative_path }) => relative_path)).toEqual([
+    "Contents/Resources/A-Good.nib",
+  ]);
+  expect(result.graph.coverage).toContainEqual(
+    aggregateDecodeBudgetCoverage(3, 2),
+  );
+  expect(result.limitations).toContain(
+    "Contents/Resources/B-RepeatedKey.nib: omitted because aggregate decode budget exhausted.",
+  );
+  expect(result.limitations).toContain(
+    "Contents/Resources/C-RepeatedData.nib: omitted because aggregate decode budget exhausted.",
+  );
+});
 
 describe("binary Interface Builder dictionary keys", () => {
   it("does not report decoded __proto__ entries as omitted", async () => {

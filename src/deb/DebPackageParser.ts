@@ -22,6 +22,7 @@ import {
 import type { JsonValue } from "../domain/jsonValue.js";
 import { redactRecordedTransportUrl } from "../domain/recordedTransportUrl.js";
 import {
+  canonicalTarTypeflag,
   isTarDirectoryHeader,
   isZeroBlock,
   parseTarNumber,
@@ -447,7 +448,7 @@ const parseTar = (
           `tar header checksum failed in ${memberName} at offset ${String(offset)}.`,
         ),
       };
-    const typeFlag = header[156] ?? 0;
+    const typeFlag = canonicalTarTypeflag(header[156] ?? 0);
     if (typeFlag === TAR_TYPEFLAGS.gnuSparse)
       return {
         ...result,
