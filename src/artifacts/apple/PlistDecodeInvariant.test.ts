@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { buildBinary } from "plist";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import { InternalInvariantError } from "../../domain/internalInvariant.js";
 import { analyzeInterfaceBuilderBundle } from "./InterfaceBuilderAnalysis.js";
 import { inspectBundleKeyedArchive } from "./KeyedArchiveReader.js";
@@ -95,30 +97,27 @@ it.each([
     await writeFile(join(bundle, "Model.plist"), archive);
     await writeFile(join(bundle, "Panel.nib"), archive);
     const provider = new ArtifactProvider({}, "darwin");
-    const client = new DeferredAnalysisClient(
-      () =>
-        Promise.resolve(
-          provider.createBundleResourceClient({
-            callerPath: bundle,
-            canonicalPath: bundle,
-            infoPlistPath: infoPlist,
-            layout: "root",
-            executableSha256: null,
-          }),
-        ),
-      provider.identity().id,
+    const client = closedAfterTest(
+      new DeferredAnalysisClient(
+        () =>
+          Promise.resolve(
+            provider.createBundleResourceClient({
+              callerPath: bundle,
+              canonicalPath: bundle,
+              infoPlistPath: infoPlist,
+              layout: "root",
+              executableSha256: null,
+            }),
+          ),
+        provider.identity().id,
+      ),
     );
-    try {
-      expect((await client.execute(operation, parameters)).ok).toBe(true);
+    expect((await client.execute(operation, parameters)).ok).toBe(true);
 
-      decoder.broken = true;
-      const result = await client.execute(operation, parameters);
-      if (result.ok)
-        throw new Error("Expected the defect to fail the operation");
-      expect(result.error).toBeInstanceOf(ProviderAdapterError);
-      expect(result.error.cause).toBeInstanceOf(InternalInvariantError);
-    } finally {
-      await client.close();
-    }
+    decoder.broken = true;
+    const result = await client.execute(operation, parameters);
+    if (result.ok) throw new Error("Expected the defect to fail the operation");
+    expect(result.error).toBeInstanceOf(ProviderAdapterError);
+    expect(result.error.cause).toBeInstanceOf(InternalInvariantError);
   },
 );

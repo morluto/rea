@@ -10,6 +10,8 @@ import { setImmediate } from "node:timers/promises";
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import {
   collectEntries,
@@ -70,34 +72,30 @@ const firstEntry = async (reader: FitArtifactReader) => {
 it.each(["close", "cancel"] as const)(
   "refuses to finish a paused FIT inventory after %s",
   async (action) => {
-    const reader = new FitArtifactReader(
-      await writeFit("paused-inventory.itb", FIT_EXTERNAL),
+    const reader = closedAfterTest(
+      new FitArtifactReader(
+        await writeFit("paused-inventory.itb", FIT_EXTERNAL),
+      ),
     );
     const controller = new AbortController();
     const reason = { stage: "after final entry" };
     const iterator = reader.entries(controller.signal)[Symbol.asyncIterator]();
-    try {
-      expect((await iterator.next()).done).toBe(false);
-      expect((await iterator.next()).done).toBe(false);
-      if (action === "close") await reader.close();
-      else controller.abort(reason);
-      const failure: unknown = await iterator.next().then(
-        () => {
-          throw new Error("Expected the paused inventory to fail");
-        },
-        (cause: unknown) => cause,
-      );
-      expect(failure).toMatchObject(
-        action === "close"
-          ? { reason: "unavailable" }
-          : { reason: "cancelled" },
-      );
-      if (action === "cancel") {
-        if (!(failure instanceof ArtifactReaderFailure)) throw failure;
-        expect(failure.cause).toBe(reason);
-      }
-    } finally {
-      await reader.close();
+    expect((await iterator.next()).done).toBe(false);
+    expect((await iterator.next()).done).toBe(false);
+    if (action === "close") await reader.close();
+    else controller.abort(reason);
+    const failure: unknown = await iterator.next().then(
+      () => {
+        throw new Error("Expected the paused inventory to fail");
+      },
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject(
+      action === "close" ? { reason: "unavailable" } : { reason: "cancelled" },
+    );
+    if (action === "cancel") {
+      if (!(failure instanceof ArtifactReaderFailure)) throw failure;
+      expect(failure.cause).toBe(reason);
     }
   },
 );
@@ -255,42 +253,38 @@ it.each([
   "extracts byte-exact %s images that re-inventory as raw files",
   async (_mode, bytes) => {
     const path = await writeFit("boot.itb", bytes);
-    const resourceScope = new ArtifactResourceScope();
-    try {
-      const extracted = await extractArtifact({
-        inputPath: path,
-        inputFormat: "fit",
-        outputRoot: join(path, "..", "out"),
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope,
-      });
-      expect(extracted.containment_verified).toBe(true);
-      for (const [name, data] of [
-        ["kernel.bin", FIT_KERNEL],
-        ["fdt-1.bin", FIT_DEVICETREE],
-      ] as const)
-        expect(
-          Buffer.compare(
-            await readFile(join(extracted.output_root, "images", name)),
-            data,
-          ),
-        ).toBe(0);
-      const reinventoried = await scanCanonicalArtifactInventory(
-        extracted.output_root,
-      );
+    const resourceScope = closedAfterTest(new ArtifactResourceScope());
+    const extracted = await extractArtifact({
+      inputPath: path,
+      inputFormat: "fit",
+      outputRoot: join(path, "..", "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    expect(extracted.containment_verified).toBe(true);
+    for (const [name, data] of [
+      ["kernel.bin", FIT_KERNEL],
+      ["fdt-1.bin", FIT_DEVICETREE],
+    ] as const)
       expect(
-        reinventoried.occurrences
-          .filter((row) => row.entry_kind === "file")
-          .map((row) => [row.logical_path, row.artifact_format])
-          .sort(),
-      ).toEqual([
-        ["images/fdt-1.bin", "devicetree"],
-        ["images/kernel.bin", "file"],
-      ]);
-    } finally {
-      await resourceScope.close();
-    }
+        Buffer.compare(
+          await readFile(join(extracted.output_root, "images", name)),
+          data,
+        ),
+      ).toBe(0);
+    const reinventoried = await scanCanonicalArtifactInventory(
+      extracted.output_root,
+    );
+    expect(
+      reinventoried.occurrences
+        .filter((row) => row.entry_kind === "file")
+        .map((row) => [row.logical_path, row.artifact_format])
+        .sort(),
+    ).toEqual([
+      ["images/fdt-1.bin", "devicetree"],
+      ["images/kernel.bin", "file"],
+    ]);
   },
 );
 
@@ -341,28 +335,24 @@ it("reports a FIT devicetree header cut short after its magic as truncated", asy
   bytes.writeUInt32BE(17, 20);
   bytes.writeUInt32BE(16, 24);
   bytes.writeUInt32BE(0, 28);
-  const reader = new FitArtifactReader(
-    await writeFit("short-header.itb", bytes),
+  const reader = closedAfterTest(
+    new FitArtifactReader(await writeFit("short-header.itb", bytes)),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "truncated",
-      message:
-        "FIT devicetree is truncated: FDT header is truncated: 32 bytes, expected 40",
-      parseFailure: {
-        kind: "truncated",
-        format: "fit",
-        offset: 0,
-        field: "devicetree-header",
-        extent: {
-          availableBytes: 32,
-          requiredBytes: 40,
-        },
+  await expect(collectEntries(reader)).rejects.toMatchObject({
+    reason: "truncated",
+    message:
+      "FIT devicetree is truncated: FDT header is truncated: 32 bytes, expected 40",
+    parseFailure: {
+      kind: "truncated",
+      format: "fit",
+      offset: 0,
+      field: "devicetree-header",
+      extent: {
+        availableBytes: 32,
+        requiredBytes: 40,
       },
-    });
-  } finally {
-    await reader.close();
-  }
+    },
+  });
 });
 
 it("fails a devicetree totalsize past the end of the file", async () => {
@@ -405,40 +395,32 @@ it("fails /images followed by a malformed structure, and reads a plain DTB as a 
 });
 
 it("rejects a changed carrier during extraction preparation", async () => {
-  const reader = new FitArtifactReader(
-    await writeFit("changed.itb", FIT_EMBEDDED),
+  const reader = closedAfterTest(
+    new FitArtifactReader(await writeFit("changed.itb", FIT_EMBEDDED)),
   );
-  try {
-    await expect(reader.prepareContainer("0".repeat(64))).rejects.toMatchObject(
-      { reason: "integrity" },
-    );
-  } finally {
-    await reader.close();
-  }
+  await expect(reader.prepareContainer("0".repeat(64))).rejects.toMatchObject({
+    reason: "integrity",
+  });
 });
 
 it("isolates returned declaration arrays from saved FIT facts", async () => {
-  const reader = new FitArtifactReader(
-    await writeFit("metadata-copy.itb", FIT_EXTERNAL),
+  const reader = closedAfterTest(
+    new FitArtifactReader(await writeFit("metadata-copy.itb", FIT_EXTERNAL)),
   );
-  try {
-    const entry = await firstEntry(reader);
-    if (entry.formatMetadata?.kind !== "fit-image")
-      throw new Error("Missing FIT image metadata");
-    const original = structuredClone(entry.formatMetadata);
-    entry.formatMetadata.unreadable_fields.push("load");
-    entry.formatMetadata.hash_algorithms[0] = "changed";
-    entry.formatMetadata.signature_algorithms.push("changed");
-    const fresh = await firstEntry(reader);
-    expect(fresh.formatMetadata).toEqual(original);
-    await expect(reader.open(entry)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-    const stream = await reader.open(fresh);
-    expect((await buffer(stream)).equals(FIT_KERNEL)).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const entry = await firstEntry(reader);
+  if (entry.formatMetadata?.kind !== "fit-image")
+    throw new Error("Missing FIT image metadata");
+  const original = structuredClone(entry.formatMetadata);
+  entry.formatMetadata.unreadable_fields.push("load");
+  entry.formatMetadata.hash_algorithms[0] = "changed";
+  entry.formatMetadata.signature_algorithms.push("changed");
+  const fresh = await firstEntry(reader);
+  expect(fresh.formatMetadata).toEqual(original);
+  await expect(reader.open(entry)).rejects.toMatchObject({
+    reason: "integrity",
+  });
+  const stream = await reader.open(fresh);
+  expect((await buffer(stream)).equals(FIT_KERNEL)).toBe(true);
 });
 
 it("rejects forged entries and changed carrier identity, then closes idempotently", async () => {
@@ -474,17 +456,15 @@ it("rejects forged entries and changed carrier identity, then closes idempotentl
 });
 
 it("settles an active image stream when closed", async () => {
-  const reader = new FitArtifactReader(await writeFit("close.itb", LARGE_FIT));
-  try {
-    const stream = await reader.open(await firstEntry(reader));
-    await reader.close();
-    expect(stream.destroyed).toBe(true);
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "unavailable" });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new FitArtifactReader(await writeFit("close.itb", LARGE_FIT)),
+  );
+  const stream = await reader.open(await firstEntry(reader));
+  await reader.close();
+  expect(stream.destroyed).toBe(true);
+  await expect(
+    reader.entries()[Symbol.asyncIterator]().next(),
+  ).rejects.toMatchObject({ reason: "unavailable" });
 });
 
 it("keeps the cancellation reason before admission", async () => {
@@ -643,27 +623,22 @@ it("keeps FIT extraction bound to the admitted descriptor", async (context) => {
 });
 
 it("keeps the cancellation reason after an image stream was opened", async () => {
-  const reader = new FitArtifactReader(await writeFit("stream.itb", LARGE_FIT));
+  const reader = closedAfterTest(
+    new FitArtifactReader(await writeFit("stream.itb", LARGE_FIT)),
+  );
   const controller = new AbortController();
   const reason = { stage: "image consumption" };
-  try {
-    const stream = await reader.open(
-      await firstEntry(reader),
-      controller.signal,
-    );
-    controller.abort(reason);
-    await expect(
-      (async () => {
-        for await (const _chunk of stream) {
-          /* drain */
-        }
-      })(),
-    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-    await reader.close();
-    expect(stream.closed).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const stream = await reader.open(await firstEntry(reader), controller.signal);
+  controller.abort(reason);
+  await expect(
+    (async () => {
+      for await (const _chunk of stream) {
+        /* drain */
+      }
+    })(),
+  ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+  await reader.close();
+  expect(stream.closed).toBe(true);
 });
 
 it.each([null, { stage: "buffered image" }])(
@@ -814,20 +789,18 @@ it("charges every image linked to one range against expanded_bytes", async () =>
   } finally {
     await admitted.close();
   }
-  const refused = new FitArtifactReader(path, undefined, "fail", declared - 1);
-  try {
-    await expect(collectEntries(refused)).rejects.toMatchObject({
-      reason: "limit",
-      boundary: "capacity",
-      readerLimit: {
-        parameter: "artifact_limits.expanded_bytes",
-        effective_value: declared - 1,
-        required_value: declared,
-      },
-    });
-  } finally {
-    await refused.close();
-  }
+  const refused = closedAfterTest(
+    new FitArtifactReader(path, undefined, "fail", declared - 1),
+  );
+  await expect(collectEntries(refused)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "capacity",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: declared - 1,
+      required_value: declared,
+    },
+  });
 });
 
 const alignedExternalKernel = fitFixture({

@@ -5,6 +5,8 @@ import type { Readable } from "node:stream";
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { DEFAULT_ANDROID_VBMETA_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { ANDROID_VBMETA_LIMITATIONS } from "../domain/firmware/androidVbmeta.js";
@@ -475,19 +477,17 @@ it("refuses descriptors past the selected count and admits them once raised", as
   } finally {
     await refused.close();
   }
-  const admitted = new AndroidVbmetaArtifactReader(path, undefined, {
-    ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
-    descriptor_count: ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
-  });
-  try {
-    await listEntries(admitted);
-    expect(admitted.formatMetadata()?.descriptor_failure).toBeNull();
-    expect(admitted.formatMetadata()?.descriptors).toHaveLength(
-      ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
-    );
-  } finally {
-    await admitted.close();
-  }
+  const admitted = closedAfterTest(
+    new AndroidVbmetaArtifactReader(path, undefined, {
+      ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
+      descriptor_count: ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
+    }),
+  );
+  await listEntries(admitted);
+  expect(admitted.formatMetadata()?.descriptor_failure).toBeNull();
+  expect(admitted.formatMetadata()?.descriptors).toHaveLength(
+    ANDROID_VBMETA_OVERFLOW_DESCRIPTORS,
+  );
 });
 
 it("keeps parser refusal kinds on the reader", async () => {
@@ -533,45 +533,35 @@ it("keeps decoded descriptors before a malformed one and names it", async () => 
     kind: "malformed",
     field: "hash algorithm",
   });
-  const reader = new AndroidVbmetaArtifactReader(path);
-  try {
-    for await (const entry of reader.entries()) {
-      expect(entry.path).toMatch(
-        /^descriptor-[01]-(?:property|hashtree)\.bin$/u,
-      );
-      expect(entry.formatMetadata).toMatchObject({
-        kind: "android-vbmeta-descriptor",
-      });
-      expect(await collect(await reader.open(entry))).toEqual(
-        (await readFile(path)).subarray(
-          entry.byteOffset!,
-          entry.byteOffset! + entry.declaredSize!,
-        ),
-      );
-    }
-  } finally {
-    await reader.close();
+  const reader = closedAfterTest(new AndroidVbmetaArtifactReader(path));
+  for await (const entry of reader.entries()) {
+    expect(entry.path).toMatch(/^descriptor-[01]-(?:property|hashtree)\.bin$/u);
+    expect(entry.formatMetadata).toMatchObject({
+      kind: "android-vbmeta-descriptor",
+    });
+    expect(await collect(await reader.open(entry))).toEqual(
+      (await readFile(path)).subarray(
+        entry.byteOffset!,
+        entry.byteOffset! + entry.declaredSize!,
+      ),
+    );
   }
 });
 
 it("rejects descriptor reads after the prepared carrier changes", async () => {
   const bytes = sampleAndroidVbmeta();
   const path = await writeCarrier("changed.img", bytes);
-  const reader = new AndroidVbmetaArtifactReader(path);
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    const descriptor = entries.find(
-      (entry) => entry.formatMetadata?.kind === "android-vbmeta-descriptor",
-    );
-    expect(descriptor).toBeDefined();
-    await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
-    await expect(reader.open(descriptor!)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new AndroidVbmetaArtifactReader(path));
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  const descriptor = entries.find(
+    (entry) => entry.formatMetadata?.kind === "android-vbmeta-descriptor",
+  );
+  expect(descriptor).toBeDefined();
+  await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
+  await expect(reader.open(descriptor!)).rejects.toMatchObject({
+    reason: "integrity",
+  });
 });
 
 it("publishes no descriptors after cancellation during header admission and can retry", async () => {

@@ -2,6 +2,8 @@ import { text } from "node:stream/consumers";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import {
   artifactPreparationRecoveryCases,
@@ -20,16 +22,14 @@ const withReader = async <T>(
   use: (reader: JimageArtifactReader) => Promise<T>,
   limits = DEFAULT_JIMAGE_READER_LIMITS,
 ): Promise<T> => {
-  const reader = new JimageArtifactReader(
-    await createTestTempFile("rea-jimage-", "modules", bytes),
-    undefined,
-    limits,
+  const reader = closedAfterTest(
+    new JimageArtifactReader(
+      await createTestTempFile("rea-jimage-", "modules", bytes),
+      undefined,
+      limits,
+    ),
   );
-  try {
-    return await use(reader);
-  } finally {
-    await reader.close();
-  }
+  return await use(reader);
 };
 
 const inventory = (bytes: Buffer) =>

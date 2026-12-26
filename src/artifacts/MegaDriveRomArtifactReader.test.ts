@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import {
   createTestTempDirectory,
@@ -112,31 +114,27 @@ it("extracts the same program.bin from a plain image and an SMD dump", async () 
   const smdPath = join(directory, "game.smd");
   await writeFile(plainPath, plain);
   await writeFile(smdPath, interleaveMegaDriveSmd(plain));
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const plainOut = await extractArtifact({
-      inputPath: plainPath,
-      inputFormat: "mega-drive-rom",
-      outputRoot: join(directory, "plain"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    const smdOut = await extractArtifact({
-      inputPath: smdPath,
-      inputFormat: "mega-drive-rom",
-      outputRoot: join(directory, "smd"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    const plainProgram = await readFile(
-      join(plainOut.output_root, "program.bin"),
-    );
-    const smdProgram = await readFile(join(smdOut.output_root, "program.bin"));
-    expect(plainProgram.equals(plain)).toBe(true);
-    expect(smdProgram.equals(plainProgram)).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const plainOut = await extractArtifact({
+    inputPath: plainPath,
+    inputFormat: "mega-drive-rom",
+    outputRoot: join(directory, "plain"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  const smdOut = await extractArtifact({
+    inputPath: smdPath,
+    inputFormat: "mega-drive-rom",
+    outputRoot: join(directory, "smd"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  const plainProgram = await readFile(
+    join(plainOut.output_root, "program.bin"),
+  );
+  const smdProgram = await readFile(join(smdOut.output_root, "program.bin"));
+  expect(plainProgram.equals(plain)).toBe(true);
+  expect(smdProgram.equals(plainProgram)).toBe(true);
 });
