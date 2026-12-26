@@ -131,7 +131,9 @@ eight-byte header. The terminal offset is null and
 `EnvironmentVariableDataBlock` and `IconEnvironmentDataBlock` expose ANSI and
 Unicode targets. `TrackerDataBlock` exposes the NetBIOS machine id and droid /
 birth-droid GUIDs. Version-1 UUID MAC and timestamp values are labelled
-`evidence_kind: "derived"`. `KnownFolderDataBlock` and `SpecialFolderDataBlock`
+`evidence_kind: "derived"`. `mac` is null when the UUID's node has the multicast
+bit set: that marks a random node, not a network card address. The GUID still
+shows the node bytes. `KnownFolderDataBlock` and `SpecialFolderDataBlock`
 keep their folder identifiers. `ConsoleFEDataBlock` keeps the code page.
 `PropertyStoreDataBlock` and unrecognized signatures stay raw with SHA-256.
 Decoded fixed-size blocks with a mismatched length retain raw payload hashes

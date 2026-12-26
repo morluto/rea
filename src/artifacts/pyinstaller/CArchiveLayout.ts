@@ -268,7 +268,9 @@ const parseCookieAt = (
 ): Result<PyInstallerCookie, PyInstallerFailure> => {
   const available = tail.length - relative;
   if (available < PYINSTALLER_COOKIE_V20_BYTES)
-    return err(truncatedCookie(available, PYINSTALLER_COOKIE_V20_BYTES));
+    return err(
+      truncatedCookie(cookieOffset, available, PYINSTALLER_COOKIE_V20_BYTES),
+    );
   const header = tail.subarray(
     relative,
     relative + PYINSTALLER_COOKIE_V20_BYTES,
@@ -298,7 +300,7 @@ const parseCookieAt = (
       ),
     );
   if (available < cookieBytes)
-    return err(truncatedCookie(available, cookieBytes));
+    return err(truncatedCookie(cookieOffset, available, cookieBytes));
   const layout = cookieBytes === PYINSTALLER_COOKIE_V21_BYTES ? "2.1" : "2.0";
   const library =
     layout === "2.1"
@@ -327,13 +329,14 @@ const parseCookieAt = (
 };
 
 const truncatedCookie = (
-  available: number,
-  required: number,
-): PyInstallerFailure =>
-  pyInstallerFailure(
-    "truncated",
-    `CArchive cookie extends past the end of the file: ${String(available)} of ${String(required)} bytes available`,
-  );
+  offset: number,
+  availableBytes: number,
+  requiredBytes: number,
+): PyInstallerFailure => ({
+  reason: "truncated",
+  message: `CArchive cookie extends past the end of the file: ${String(availableBytes)} of ${String(requiredBytes)} bytes available`,
+  site: { field: "cookie", offset, availableBytes, requiredBytes },
+});
 
 const decodeCArchiveName = (
   bytes: Buffer,

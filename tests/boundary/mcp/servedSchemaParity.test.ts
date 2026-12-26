@@ -660,6 +660,7 @@ const ABSOLUTE_PATH_FIELDS = [
   "inspect_nuget_nupkg path",
   "inspect_oci_image_layout path",
   "inspect_playwright_trace path",
+  "inspect_provisioning_profile path",
   "inspect_python_pyc path",
   "inspect_python_wheel path",
   "inspect_uefi_firmware path",

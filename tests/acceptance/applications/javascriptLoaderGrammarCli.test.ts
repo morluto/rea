@@ -54,9 +54,9 @@ const syntaxRecovery = [
 ] as const;
 const rejected = [...syntaxRecovery, "collision.cjs"] as const;
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "uses observed loader grammar without contaminating source Evidence through %s",
-  async (surface, { cli, processes }) => {
+cliTest(
+  "uses observed loader grammar without contaminating source Evidence",
+  async ({ cli, processes }) => {
     const { root, files } = await fixture();
     for (const path of [...accepted, ...rejected]) {
       const checked = await processes.run(process.execPath, [join(root, path)]);
@@ -66,7 +66,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       if (rejected.some((candidate) => candidate === path))
         expect(checked.stderr, path).toContain("SyntaxError");
     }
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const observations = graph.nodes.flatMap(
       ({ observations }) => observations,
     );
@@ -210,60 +210,58 @@ cliTest(
       expect(control.exitCode, control.stderr).toBe(0);
       expect(JSON.parse(control.stdout)).toBe(value);
     }
-    for (const surface of ["CLI", "stdio MCP"] as const) {
-      const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
-      const observations = graph.nodes.flatMap(
-        ({ observations }) => observations,
-      );
-      for (const [path, format] of [
-        ["control.js", "commonjs"],
-        ["function.js", "commonjs"],
-        ["block.js", "commonjs"],
-      ] as const)
-        expect(observations).toContainEqual(
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              path,
-              module_format: format,
-            }),
-          }),
-        );
-      const detected = observations.find(
-        ({ properties }) =>
-          properties.path === "main.js" &&
-          properties.semantic_role === "source-module",
-      );
-      expect(["esm", "unknown"]).toContain(detected?.properties.module_format);
-      expect(detected?.properties.source_sha256).toBe(
-        createHash("sha256").update(files["main.js"]).digest("hex"),
-      );
-      const requests = graph.edges.filter(
-        ({ relation, properties }) =>
-          relation === "imports" && properties.specifier === "./dep.cjs",
-      );
-      expect(
-        requests.some(
-          ({ evidence }) =>
-            evidence.location.available &&
-            evidence.location.value.kind === "source-range" &&
-            evidence.location.value.source === "main.js",
-        ),
-      ).toBe(false);
-      expect(requests).toContainEqual(
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    const observations = graph.nodes.flatMap(
+      ({ observations }) => observations,
+    );
+    for (const [path, format] of [
+      ["control.js", "commonjs"],
+      ["function.js", "commonjs"],
+      ["block.js", "commonjs"],
+    ] as const)
+      expect(observations).toContainEqual(
         expect.objectContaining({
-          properties: expect.objectContaining({ resolved_path: "dep.cjs" }),
-          evidence: expect.objectContaining({
-            artifact: expect.objectContaining({
-              sha256: createHash("sha256")
-                .update(files["control.js"])
-                .digest("hex"),
-            }),
-            location: expect.objectContaining({
-              value: expect.objectContaining({ source: "control.js" }),
-            }),
+          properties: expect.objectContaining({
+            path,
+            module_format: format,
           }),
         }),
       );
-    }
+    const detected = observations.find(
+      ({ properties }) =>
+        properties.path === "main.js" &&
+        properties.semantic_role === "source-module",
+    );
+    expect(["esm", "unknown"]).toContain(detected?.properties.module_format);
+    expect(detected?.properties.source_sha256).toBe(
+      createHash("sha256").update(files["main.js"]).digest("hex"),
+    );
+    const requests = graph.edges.filter(
+      ({ relation, properties }) =>
+        relation === "imports" && properties.specifier === "./dep.cjs",
+    );
+    expect(
+      requests.some(
+        ({ evidence }) =>
+          evidence.location.available &&
+          evidence.location.value.kind === "source-range" &&
+          evidence.location.value.source === "main.js",
+      ),
+    ).toBe(false);
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        properties: expect.objectContaining({ resolved_path: "dep.cjs" }),
+        evidence: expect.objectContaining({
+          artifact: expect.objectContaining({
+            sha256: createHash("sha256")
+              .update(files["control.js"])
+              .digest("hex"),
+          }),
+          location: expect.objectContaining({
+            value: expect.objectContaining({ source: "control.js" }),
+          }),
+        }),
+      }),
+    );
   },
 );

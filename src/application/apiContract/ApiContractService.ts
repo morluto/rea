@@ -21,11 +21,15 @@ import { apiContractEvidence } from "./ApiContractEvidence.js";
 import {
   apiContractFormatFailure,
   apiContractParseMemoryFailure,
+  decodeApiContractSnapshot,
   readApiContract,
 } from "./ApiContractRead.js";
 import { decodeOpenApiYaml } from "./OpenApiYamlDocument.js";
 import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
+
+const JSON_SYNTAX_REMEDIATION =
+  "The file was read as openapi-json. If it is OpenAPI YAML or GraphQL SDL, set format to openapi-yaml or graphql-sdl and retry. Otherwise correct the JSON syntax.";
 
 const decodeJsonDocument = (
   bytes: Buffer,
@@ -41,7 +45,17 @@ const decodeJsonDocument = (
     const parsed = parseUtf8Json(bytes, operation, path);
     return parsed.ok
       ? ok(parsed.value)
-      : err(apiContractFormatFailure(parsed.error, { cause: parsed.cause }));
+      : err(
+          apiContractFormatFailure(parsed.error, {
+            cause: parsed.cause,
+            ...(parsed.userMessage === undefined
+              ? {
+                  remediationAction: JSON_SYNTAX_REMEDIATION,
+                  related: { parameters: ["format"] },
+                }
+              : {}),
+          }),
+        );
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
@@ -74,7 +88,7 @@ const importDocument = async (
 ): Promise<Result<Evidence, AnalysisError>> => {
   const aliasedCollections =
     input.format === "openapi-yaml" ? new WeakSet<object>() : undefined;
-  const document =
+  const document = await decodeApiContractSnapshot(signal, () =>
     input.format === "openapi-yaml"
       ? decodeOpenApiYaml(
           bytes,
@@ -82,7 +96,8 @@ const importDocument = async (
           input.max_alias_expansions,
           aliasedCollections,
         )
-      : decodeJsonDocument(bytes, input.path);
+      : decodeJsonDocument(bytes, input.path),
+  );
   if (!document.ok) return document;
   const parsed = await completeApiContractSteps(
     documentSteps(document.value, artifact, input.format, aliasedCollections),

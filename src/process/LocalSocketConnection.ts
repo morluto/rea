@@ -51,3 +51,39 @@ export const connectLocalSocketOnce = (
         const listener = addAbortListener(signal, onAbort);
         if (signal.aborted) onAbort();
       });
+
+export interface LocalSocketHandlers {
+  readonly reader: {
+    readonly push: (chunk: Buffer) => void;
+    readonly finish: () => void;
+  };
+  readonly error: () => void;
+  readonly close: () => void;
+}
+
+export interface AttachedLocalSocket {
+  readonly socket: Socket;
+  readonly detach: () => void;
+}
+
+export const attachLocalSocket = (
+  socket: Socket,
+  handlers: LocalSocketHandlers,
+): AttachedLocalSocket => {
+  const { reader, error, close } = handlers;
+  const data = (chunk: Buffer) => reader.push(chunk);
+  const end = () => reader.finish();
+  socket.on("data", data);
+  socket.on("end", end);
+  socket.on("error", error);
+  socket.on("close", close);
+  return {
+    socket,
+    detach: () => {
+      socket.off("data", data);
+      socket.off("end", end);
+      socket.off("error", error);
+      socket.off("close", close);
+    },
+  };
+};

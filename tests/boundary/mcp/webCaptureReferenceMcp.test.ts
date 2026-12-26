@@ -1,6 +1,7 @@
 import { expect, it, onTestFinished } from "vitest";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { consoleEvents } from "../../fixtures/fakeCdpBrowserEvents.js";
@@ -118,10 +119,12 @@ it("names retained references when inline captures exceed the input allowance", 
     before: { inspection: capture.normalized_result },
     after: { inspection: capture.normalized_result },
   });
-  expect(refused.isError).toBe(true);
-  expect(JSON.stringify(refused.content)).toContain(
-    "If the source Evidence is retained, use",
-  );
+  const { error } = parseMcpToolError(refused);
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: { reported_limits: { max_input_elements: 1024 } },
+    remediation: { action: expect.stringContaining("retained-evidence") },
+  });
   const referenced = await call("compare_web_captures", {
     before: { inspection: retained(capture.evidence_id) },
     after: { inspection: retained(capture.evidence_id) },

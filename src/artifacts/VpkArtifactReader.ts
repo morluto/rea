@@ -30,12 +30,12 @@ import {
 } from "../resources/index.js";
 import { admitRepeatedStoredRanges } from "./artifactExpansionAdmission.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
+import { artifactSegmentSource } from "./ArtifactSegmentStream.js";
 import type { ArtifactMemberLifecycle } from "./OwnedArtifactStream.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
-import { separatedMemberSource } from "./separatedMemberSource.js";
 
 type VpkArtifactEntry = ArtifactEntry & { readonly declaredSize: number };
 
@@ -95,7 +95,7 @@ export class VpkArtifactReader extends PositionalArtifactReader<
     const ranges = this.#split.get(entry.adapterKey);
     return ranges === undefined
       ? undefined
-      : separatedMemberSource(this.format, ranges, carrier, member);
+      : artifactSegmentSource(this.format, ranges, carrier, member);
   }
 
   protected override async prepareEntries(
@@ -179,9 +179,9 @@ export class VpkArtifactReader extends PositionalArtifactReader<
         terminalFailure = treeStop(cause, signal);
       }
       admitRepeatedStoredRanges(
-        entries.flatMap((entry) =>
-          this.#unavailable.has(entry.adapterKey) ? [] : [entry.declaredSize],
-        ),
+        entries,
+        (entry) =>
+          this.#unavailable.has(entry.adapterKey) ? null : entry.declaredSize,
         fileSize,
         this.expandedBytes,
       );

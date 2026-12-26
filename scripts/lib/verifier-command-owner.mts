@@ -6,6 +6,7 @@ import { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope
 import {
   prepareOwnedCommand,
   runOwnedCommand,
+  type OwnedCommandStdin,
 } from "../../src/process/OwnedCommand.js";
 import {
   spawnOwnedProviderProcess,
@@ -24,7 +25,7 @@ interface VerifierCommandContext {
   readonly timeout?: number | undefined;
   readonly windowsHide?: boolean | undefined;
   readonly windowsVerbatimArguments?: boolean | undefined;
-  readonly stdin?: "pipe" | "closed-pipe";
+  readonly stdin?: OwnedCommandStdin;
 }
 
 export type VerifierCommandOptions = VerifierCommandContext &
@@ -117,10 +118,11 @@ const commandLimits = (options: VerifierCommandOptions) => {
   if (
     options.stdin !== undefined &&
     options.stdin !== "pipe" &&
-    options.stdin !== "closed-pipe"
+    options.stdin !== "closed-pipe" &&
+    !Buffer.isBuffer(options.stdin)
   )
     throw new TypeError(
-      "Verifier command stdin must be pipe or closed-pipe when supplied",
+      "Verifier command stdin must be pipe, closed-pipe, or a Buffer",
     );
   const timeout = options.timeout ?? 0;
   if (!Number.isSafeInteger(timeout) || timeout < 0)

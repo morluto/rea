@@ -1,9 +1,12 @@
 import {
+  attributeLabel,
   coerce,
   doubleLiteral,
   integerOperations,
   integerLiteral,
   isIntegerPush,
+  lookupLabel,
+  namedDescendants,
   numberOperations,
   operationCall,
 } from "./swfAvm2Values.js";
@@ -12,8 +15,9 @@ import { guardedBlock, type Region } from "./swfAvm2Catch.js";
 import type { Budget } from "./budget.js";
 import type { AbcPools } from "./swfAbc.js";
 import { Avm2Branches } from "./swfAvm2Branches.js";
+import { Avm2FilterScope } from "./swfAvm2Filter.js";
 import { conversions, stackUpdates } from "./swfAvm2Conversions.js";
-import { Avm2Locals, type LocalLimits } from "./swfAvm2Locals.js";
+import { Avm2Locals, storesLocal, type LocalLimits } from "./swfAvm2Locals.js";
 import { classDeclaration, type ClassExport } from "./swfAbcDeclarations.js";
 import { AbcCursor } from "./swfAbcCursor.js";
 import { capturedFunction, type Captures } from "./swfAvm2Captures.js";
@@ -159,8 +163,9 @@ export const inferAvm2 = (
       );
     if (typeof conditional === "string") return conditional;
     const source = new ScriptExpressions(budget);
-    const branches = new Avm2Branches(source, !!limits.onFallthrough);
+    const branches = new Avm2Branches(source, pools, !!limits.onFallthrough);
     let scopes = conditional ? 2 : 0;
+    let filter: Avm2FilterScope | undefined;
     const fail = (status: "malformed" | "unsupported"): never => {
       throw new ScriptStop(status, source.offset);
     };
@@ -271,6 +276,7 @@ export const inferAvm2 = (
     const access = (
       operation:
         | "getproperty"
+        | "getdescendants"
         | "setproperty"
         | "initproperty"
         | "deleteproperty"
@@ -279,7 +285,28 @@ export const inferAvm2 = (
         | "constructprop",
       id = input.uint(),
     ) => {
-      const key = pools.multinameKeys?.get(id);
+      const attribute = pools.attributeNames?.get(id);
+      const late = pools.lateMultinames?.get(id);
+      if (attribute !== undefined || late !== undefined) {
+        if (
+          operation !== "getproperty" &&
+          operation !== "getdescendants" &&
+          operation !== "setproperty" &&
+          operation !== "deleteproperty"
+        )
+          return fail("unsupported");
+        const extra =
+          operation === "setproperty" ? `, ${source.pop().text}` : "";
+        const label =
+          attribute !== undefined
+            ? attributeLabel(source, id, attribute)
+            : `AVM2.${late}(${id}, ${source.pop().text})`;
+        const receiver = source.pop().text;
+        return `${lexical("AVM2")}.${operation}(${receiver}, ${label}${extra})`;
+      }
+      if (operation === "getdescendants")
+        return namedDescendants(source, pools, lexical("AVM2"), id);
+      const key = pools.lookupKeys?.get(id);
       const name =
         key !== undefined
           ? { lookup: key }
@@ -294,9 +321,10 @@ export const inferAvm2 = (
         const base = source.pop(operation !== "deleteproperty");
         if (base.scope && base.scope.id !== id) return fail("unsupported");
         const receiver = base.text;
-        const label = source.string(name.lookup).text;
+        const notation = lexical("AVM2");
+        const label = lookupLabel(source, notation, id, name.lookup);
         const extra = values ? `, ${values}` : "";
-        return `${lexical("AVM2")}.${operation}(${receiver}, ${id}, ${label}${extra})`;
+        return `${notation}.${operation}(${receiver}, ${label}${extra})`;
       }
       const target = member(name, operation !== "deleteproperty");
       if (write) return `${target} = ${values}`;
@@ -305,15 +333,33 @@ export const inferAvm2 = (
       const construct = operation === "constructprop" ? "new " : "";
       return `${construct}${target}(${values})`;
     };
+    const readSavedUse = () => {
+      const op = input.reader.bytes[input.offset];
+      if (op !== 0x46 && op !== 0x4f) return readIndex();
+      const call = new AbcCursor(reader);
+      call.offset = input.offset + 1;
+      const id = call.uint();
+      if (
+        call.uint() !== 1 ||
+        pools.indexedNames?.has(id) ||
+        pools.runtimeNames?.has(id)
+      )
+        return fail("unsupported");
+    };
     const writeProperty = (op: number) => {
-      const statement = access(op === 0x68 ? "initproperty" : "setproperty");
-      locals.emitPropertyWrite(statement + ";", input, readIndex);
+      const id = input.uint();
+      locals.finishInitializer(op, input.offset, branches.singleGuardEnd);
+      const statement = access(
+        op === 0x68 ? "initproperty" : "setproperty",
+        id,
+      );
+      locals.emitPropertyWrite(statement + ";", input, readSavedUse);
     };
     while (input.offset < body.length) {
       source.offset = input.offset;
       branches.beforeInstruction();
-      locals.beginInstruction();
       const op = input.byte();
+      locals.beginInstruction(op);
       if (conditional?.consume(op, branches, locals)) continue;
       if (
         declaration &&
@@ -330,7 +376,10 @@ export const inferAvm2 = (
       const conversion = conversions.get(op);
       const update = stackUpdates.get(op);
       const value = constants.get(op);
-      if (op >= 0x0c && op <= 0x1a) branches.branch(op, input);
+      if (filter?.read(op, input, pools, branches)) {
+        if (op === 0x1d) filter = undefined;
+      } else if (op >= 0x0c && op <= 0x1a)
+        branches.branch(op, input, locals, limits.maxStack);
       else if (value)
         source.push(
           value,
@@ -377,7 +426,7 @@ export const inferAvm2 = (
             branches.startSwitch(input);
             break;
           case 0x2b:
-            locals.swap(branches.active);
+            locals.swap(branches.active, input.reader.bytes[input.offset]);
             break;
           case 0x2c: {
             const literal = source.string(input.index(pools.strings, false));
@@ -400,24 +449,39 @@ export const inferAvm2 = (
             break;
           }
           case 0x2a:
-            if (source.stack.length >= limits.maxStack)
-              return fail("malformed");
+            if (locals.stackDepth >= limits.maxStack) return fail("malformed");
             if (body[input.offset] === 0x66) {
               locals.duplicateReceiver();
               break;
             }
-            locals.duplicateForStore(input, writeProperty, branches.active);
+            if (!declaration && !conditional && !limits.guarded)
+              filter = Avm2FilterScope.open(
+                input,
+                locals,
+                branches.loopBodyEnd,
+                scopes < limits.scopeLimit,
+              );
+            if (filter) limits.scopeAccess?.();
+            else
+              locals.duplicateForStore(input, writeProperty, branches.active);
             break;
           case 0x32: {
             const object = input.uint();
             const index = input.uint();
             const next = body[input.offset];
+            const consumer =
+              next !== undefined && conversions.get(next) === "Boolean"
+                ? body[input.offset + 1]
+                : next;
             if (
               !object ||
               !index ||
               object === index ||
               source.stack.length ||
-              (next !== 0x11 && next !== 0x12 && next !== 0x48)
+              (consumer !== 0x11 &&
+                consumer !== 0x12 &&
+                consumer !== 0x48 &&
+                !storesLocal(consumer))
             )
               return fail("unsupported");
             locals.checkCatchWrite(object);
@@ -528,7 +592,7 @@ export const inferAvm2 = (
             const id = input.uint();
             const scope = { id, strict: op === 0x5d };
             let text = "";
-            if (pools.multinameKeys?.has(id)) {
+            if (pools.lookupKeys?.has(id)) {
               limits.scopeAccess?.();
               text = locals.scopeExpression(scope);
               source.charge(text);
@@ -536,9 +600,18 @@ export const inferAvm2 = (
             source.stack.push({ text, scope });
             break;
           }
-          case 0x60:
-            source.push(lexical(typeReference().text), "lexical");
+          case 0x60: {
+            const id = input.uint();
+            const key = pools.lookupKeys?.get(id);
+            if (typeof key === "object" && "privateIndex" in key) {
+              limits.scopeAccess?.();
+              const notation = lexical("AVM2");
+              source.push(
+                `${notation}.getlex(${lookupLabel(source, notation, id, key)})`,
+              );
+            } else source.push(lexical(typeReference(id).text), "lexical");
             break;
+          }
           case 0x61:
           case 0x68:
             writeProperty(op);
@@ -551,11 +624,14 @@ export const inferAvm2 = (
           case 0x65:
             source.push(locals.scopeSlot(input));
             break;
+          case 0x59:
           case 0x66: {
             const id = input.uint();
-            if (
+            if (!id || pools.names[id] === undefined) return fail("malformed");
+            if (op === 0x59) source.push(access("getdescendants", id));
+            else if (
               source.stack.at(-1)?.scope?.id === id &&
-              !pools.multinameKeys?.has(id)
+              !pools.lookupKeys?.has(id)
             ) {
               source.push(member(typeReference(id)), "lexical");
             } else source.push(access("getproperty", id));
@@ -564,6 +640,24 @@ export const inferAvm2 = (
           case 0x6a:
             source.push(access("deleteproperty"), "delete");
             break;
+          case 0x6c: {
+            const index = input.uint();
+            if (!index) return fail("malformed");
+            source.push(
+              `${lexical("AVM2")}.getslot(${source.pop().text}, ${index})`,
+            );
+            break;
+          }
+          case 0x6d: {
+            const index = input.uint();
+            if (!index) return fail("malformed");
+            const value = source.pop().text;
+            const owner = source.pop().text;
+            source.emit(
+              `${lexical("AVM2")}.setslot(${owner}, ${index}, ${value});`,
+            );
+            break;
+          }
           case 0x70:
             source.push(`${lexical("String")}(${source.pop().text})`, "string");
             break;
@@ -618,6 +712,8 @@ export const inferAvm2 = (
             locals.assign(
               op === 0x63 ? input.uint() : op - 0xd4,
               branches.active,
+              branches.singleGuardEnd,
+              branches.loopBodyEnd,
             );
             break;
           case 0x92:
@@ -642,7 +738,7 @@ export const inferAvm2 = (
           default:
             return fail("unsupported");
         }
-      if (source.stack.length > limits.maxStack) return fail("malformed");
+      if (locals.stackDepth > limits.maxStack) return fail("malformed");
     }
     if (limits.onFallthrough) {
       source.offset = input.offset;

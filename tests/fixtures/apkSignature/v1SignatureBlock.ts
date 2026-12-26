@@ -11,6 +11,9 @@ export const LEAF_CERTIFICATE = fromBase64(
 export const LEAF_SHA256 =
   "9224e30fd7981ebeb903d2593075845316d5c4f546c2f3e4675c03ef3302ef88";
 export const LEAF_SUBJECT = "CN=REA Test Signer\nO=REA\nC=PT";
+export const LEAF_KEY_IDENTIFIER = Uint8Array.from(
+  Buffer.from("eeee4ca425e9750d7ab95429abcc7c66a10869f8", "hex"),
+);
 
 export const ROOT_CERTIFICATE = fromBase64(
   "MIIBkDCCATagAwIBAgIBATAKBggqhkjOPQQDAjAmMRYwFAYDVQQDDA1SRUEgVGVzdCBSb290MQwwCgYDVQQKDANSRUEwIBcNMjYxMDE3MTIxMzE4WhgPMjEyNjA5MjMxMjEzMThaMCYxFjAUBgNVBAMMDVJFQSBUZXN0IFJvb3QxDDAKBgNVBAoMA1JFQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABP1ZSF3TjoEuKOPudKO/iJl6/YDqTqW8rYc8JNsxwSDcWnvOmuEdX/usLAZ2vI9MxDGrg8mX/LpPRJwSxMkA1lijUzBRMB0GA1UdDgQWBBS7qyL6Kwr+e4gZ/aLoWCB3uARpuTAfBgNVHSMEGDAWgBS7qyL6Kwr+e4gZ/aLoWCB3uARpuTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIEzOCpuf6I5Tm9O/v+/KYBVW6t6F7/s0vMVBtpbd9XUvAiEAiAfaZ1xLTu+iS2G8RzZBm+4CwHBai9Vss4Yj/Ppb574=",
@@ -63,8 +66,6 @@ const encodeOid = (dotted: string): Uint8Array => {
   return tlv(0x06, Uint8Array.from(out));
 };
 export const oid = encodeOid;
-const integer = (value: number): Uint8Array =>
-  tlv(0x02, Uint8Array.from([value]));
 const algorithm = (dotted: string): Uint8Array => tlv(0x30, oid(dotted));
 
 interface DerSpan {
@@ -241,24 +242,29 @@ export const withSubjectKeyIdentifiers = (
 
 export interface SignerInfoSpec {
   readonly names: Uint8Array;
+  readonly identifier?: Uint8Array;
   readonly signature?: Uint8Array;
   readonly serial?: Uint8Array;
   readonly digestAlgorithmOid?: Uint8Array;
+  readonly versionBytes?: Uint8Array;
 }
 
 export const signerInfo = ({
   names,
+  identifier,
   signature,
   serial,
   digestAlgorithmOid,
+  versionBytes,
 }: SignerInfoSpec): Uint8Array =>
   tlv(
     0x30,
-    integer(1),
-    issuerAndSerial(
-      names,
-      serial === undefined ? undefined : tlv(0x02, serial),
-    ),
+    tlv(0x02, versionBytes ?? Uint8Array.of(identifier === undefined ? 1 : 3)),
+    identifier ??
+      issuerAndSerial(
+        names,
+        serial === undefined ? undefined : tlv(0x02, serial),
+      ),
     tlv(0x30, digestAlgorithmOid ?? oid(OID_SHA256)),
     algorithm(OID_ECDSA_SHA256),
     signature ?? tlv(0x04, Uint8Array.from([1, 2, 3])),
@@ -270,6 +276,7 @@ export const signedDataBlock = (options: {
   readonly contentType?: string;
   readonly encapsulatedContent?: Uint8Array;
   readonly digestAlgorithmOid?: Uint8Array;
+  readonly versionBytes?: Uint8Array;
 }): Uint8Array =>
   tlv(
     0x30,
@@ -278,7 +285,7 @@ export const signedDataBlock = (options: {
       0xa0,
       tlv(
         0x30,
-        integer(1),
+        tlv(0x02, options.versionBytes ?? Uint8Array.of(1)),
         tlv(0x31, tlv(0x30, options.digestAlgorithmOid ?? oid(OID_SHA256))),
         tlv(
           0x30,

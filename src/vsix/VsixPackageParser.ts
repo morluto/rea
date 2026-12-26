@@ -57,8 +57,6 @@ import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { boundedList } from "../domain/boundedList.js";
 import {
-  MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-  MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
   VSIX_COMMANDS_CAP,
   VSIX_PACKAGE_FORMAT,
   isVsixInterestingMemberKind,
@@ -89,7 +87,7 @@ export const VSIX_LIMITATIONS = {
   unreadMainDirectoryPackageJson: (path: string): string =>
     `Member ${JSON.stringify(path)} is encrypted or duplicated and was not read, so the directory main is unresolved; its index files were not used.`,
   overgrownMainDirectoryPackageJson: (path: string, limit: number): string =>
-    `Member ${JSON.stringify(path)} holds more than ${String(limit)} JSON values and was not parsed, so the directory main is unresolved; its index files were not used.`,
+    `Member ${JSON.stringify(path)} exceeds max_json_values (${String(limit)}). The directory main is unresolved and its index files were skipped.`,
   malformedMainDirectoryPackageJson: (path: string): string =>
     `Member ${JSON.stringify(path)} is not a JSON object, so the directory main does not resolve; its index files were not used.`,
   entryPointCaseOnlyMatch: (path: string, member: string): string =>
@@ -194,45 +192,51 @@ const commandTitleKey = (title: string | null): string | undefined =>
 const addDefaultCommandTitles = (
   contributes: VsixPackage["contributes"],
   text: string,
-  maximum: number,
+  budgets: Pick<
+    InspectVsixPackageInput,
+    "max_json_values" | "max_manifest_bytes"
+  >,
   limitations: string[],
 ): VsixPackage["contributes"] => {
-  let messages: unknown;
+  const maximum = budgets.max_manifest_bytes;
   if (
-    countJsonValues(
-      stripComments(text, " "),
-      MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-    ) <= MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
+    countJsonValues(stripComments(text, " "), budgets.max_json_values) >
+    budgets.max_json_values
   ) {
+    limitations.push(
+      `Default command titles from ${DEFAULT_COMMAND_TITLES_PATH} exceed max_json_values (${String(budgets.max_json_values)}). The original titles are retained.`,
+    );
+    return contributes;
+  }
+  let messages: unknown;
+  try {
+    messages = JSON.parse(text) as unknown;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     try {
-      messages = JSON.parse(text) as unknown;
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      try {
-        visit(
-          text,
-          {
-            onError: () => {
-              throw new InvalidCommandTitleCatalog();
-            },
+      visit(
+        text,
+        {
+          onError: () => {
+            throw new InvalidCommandTitleCatalog();
           },
-          CATALOG_JSONC_OPTIONS,
-        );
-        const root = parseTree(text, undefined, CATALOG_JSONC_OPTIONS);
-        if (root?.type === "object") messages = getNodeValue(root);
-      } catch (cause) {
-        if (cause instanceof InvalidCommandTitleCatalog) {
-          limitations.push(
-            `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: invalid JSONC.`,
-          );
-          return contributes;
-        }
-        if (hostRangeErrorKind(cause) !== "stack-overflow") throw cause;
+        },
+        CATALOG_JSONC_OPTIONS,
+      );
+      const root = parseTree(text, undefined, CATALOG_JSONC_OPTIONS);
+      if (root?.type === "object") messages = getNodeValue(root);
+    } catch (cause) {
+      if (cause instanceof InvalidCommandTitleCatalog) {
         limitations.push(
-          `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the JSONC nesting capacity.`,
+          `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: invalid JSONC.`,
         );
         return contributes;
       }
+      if (hostRangeErrorKind(cause) !== "stack-overflow") throw cause;
+      limitations.push(
+        `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the JSONC nesting capacity.`,
+      );
+      return contributes;
     }
   }
   if (!isRecord(messages)) {
@@ -397,11 +401,9 @@ const directoryMainStopsLookup = (main: DirectoryManifestMain): boolean =>
 const directoryManifestMain = (
   directory: string,
   text: string,
+  maximumValues: number,
 ): DirectoryManifestMain => {
-  if (
-    countJsonValues(text, MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES) >
-    MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
-  )
+  if (countJsonValues(text, maximumValues) > maximumValues)
     return { kind: "unread" };
   let record: unknown;
   try {
@@ -489,6 +491,7 @@ interface ParsedVsixManifest {
 
 const parseVsixManifestDocument = (
   xml: string,
+  maximumNodes: number,
   limitations: string[],
   foldedMemberPaths: ReadonlyMap<string, string>,
 ): ParsedVsixManifest => {
@@ -501,7 +504,7 @@ const parseVsixManifestDocument = (
     assets: [],
   };
   const parsed = parseXmlDocumentWithinNodeLimit(xml, {
-    maximumNodes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
+    maximumNodes,
     lineEndings: "normalize",
   });
   if (!parsed.ok && parsed.error.kind === "limit") throw parsed.error;
@@ -512,7 +515,7 @@ const parseVsixManifestDocument = (
       {
         name: "xml_nodes",
         maximum: parsed.error.maximum,
-        required: parsed.error.required,
+        lowerBound: parsed.error.required,
       },
     );
   if (!parsed.ok) {
@@ -912,7 +915,12 @@ export const parseVsixPackage = async (
     const vsixParsed =
       vsix?.text === undefined
         ? undefined
-        : parseVsixManifestDocument(vsix.text, limitations, foldedMemberPaths);
+        : parseVsixManifestDocument(
+            vsix.text,
+            input.max_xml_nodes,
+            limitations,
+            foldedMemberPaths,
+          );
     const packageManifest = await readManifest(
       packageMember,
       VSIX_LIMITATIONS.noPackageJson,
@@ -921,18 +929,15 @@ export const parseVsixPackage = async (
     const packageText = packageManifest?.text;
     let packageParsed: ParsedPackageJson | undefined;
     if (packageText !== undefined) {
-      const values = countJsonValues(
-        packageText,
-        MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-      );
-      if (values > MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)
+      const values = countJsonValues(packageText, input.max_json_values);
+      if (values > input.max_json_values)
         throw decodeLimit(
           VSIX_PACKAGE_FORMAT,
-          `Selected extension/package.json holds more than ${String(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)} JSON values, above the value allowance for its parsed document.`,
+          `Selected extension/package.json holds more than ${String(input.max_json_values)} JSON values, above the value allowance for its parsed document.`,
           {
             name: "json_values",
-            maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-            required: values,
+            maximum: input.max_json_values,
+            lowerBound: values,
           },
         );
       packageParsed = parsePackageJsonDocument(packageText, limitations);
@@ -951,7 +956,7 @@ export const parseVsixPackage = async (
             contributes = addDefaultCommandTitles(
               contributes,
               localized.text,
-              input.max_manifest_bytes,
+              input,
               limitations,
             );
         } catch (cause: unknown) {
@@ -1128,12 +1133,12 @@ export const parseVsixPackage = async (
         mainDirectoryMain =
           text === undefined
             ? { kind: "malformed" }
-            : directoryManifestMain(mainPath, text);
+            : directoryManifestMain(mainPath, text, input.max_json_values);
         if (mainDirectoryMain.kind === "unread")
           limitations.push(
             VSIX_LIMITATIONS.overgrownMainDirectoryPackageJson(
               mainManifest.path,
-              MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+              input.max_json_values,
             ),
           );
         if (mainDirectoryMain.kind === "malformed")

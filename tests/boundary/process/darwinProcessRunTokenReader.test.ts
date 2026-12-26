@@ -22,6 +22,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
 import { expect, it, onTestFinished, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { waitForPosixObservation } from "../../support/process/observePosixProcess.js";
 import { z } from "zod";
 import { stopProviderProcessFixture } from "../../fixtures/providerProcess.js";
@@ -245,28 +247,26 @@ type ElectronCaptureOutcome =
   | { readonly state: "rejected"; readonly cause: unknown };
 
 it("reports an actionable missing Swift compiler without installing it", async () => {
-  const reader = createDarwinProcessRunTokenReader({
-    compiler: {
-      kind: "xcrun",
-      executable: join(tmpdir(), "rea-no-such-xcrun"),
-    },
+  const reader = closedAfterTest(
+    createDarwinProcessRunTokenReader({
+      compiler: {
+        kind: "xcrun",
+        executable: join(tmpdir(), "rea-no-such-xcrun"),
+      },
+    }),
+  );
+  const failure = await reader.read([{ pid: 1 }]).then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  const normalized = normalizeCaptureFailure(failure);
+  if (!(normalized instanceof ProcessCaptureError)) throw failure;
+  expect(projectAnalysisError(normalized)).toMatchObject({
+    code: "process_capture_failed",
+    message: expect.stringMatching(
+      /requires the Apple Swift compiler via xcrun/u,
+    ),
   });
-  try {
-    const failure = await reader.read([{ pid: 1 }]).then(
-      () => undefined,
-      (cause: unknown) => cause,
-    );
-    const normalized = normalizeCaptureFailure(failure);
-    if (!(normalized instanceof ProcessCaptureError)) throw failure;
-    expect(projectAnalysisError(normalized)).toMatchObject({
-      code: "process_capture_failed",
-      message: expect.stringMatching(
-        /requires the Apple Swift compiler via xcrun/u,
-      ),
-    });
-  } finally {
-    await reader.close();
-  }
 });
 
 const preparationFailure = async (
@@ -494,9 +494,11 @@ it.skipIf(process.platform === "win32").each(["token", "identity"] as const)(
   async (mode) => {
     const directory = await createTestTempDirectory("rea-helper-reply-");
     const xcrun = await writeFakeXcrun(directory);
-    const reader = createDarwinProcessRunTokenReader({
-      compiler: { kind: "xcrun", executable: xcrun.executable },
-    });
+    const reader = closedAfterTest(
+      createDarwinProcessRunTokenReader({
+        compiler: { kind: "xcrun", executable: xcrun.executable },
+      }),
+    );
     const tokenMode = mode === "token";
     const reply = join(directory, "reply");
     const arguments_ = tokenMode ? ["71", "84"] : ["--identities", "71", "84"];
@@ -511,58 +513,54 @@ it.skipIf(process.platform === "win32").each(["token", "identity"] as const)(
       JSON.stringify({ results: rows });
     const first = row(71, "first");
     const second = row(84, "second");
-    try {
-      const helper = await reader.prepare();
-      await writeFile(
-        helper,
-        `#!/usr/bin/env node
+    const helper = await reader.prepare();
+    await writeFile(
+      helper,
+      `#!/usr/bin/env node
 const expected = ${JSON.stringify(arguments_)};
 if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(expected)) process.exit(64);
 process.stdout.write(process.getBuiltinModule("node:fs").readFileSync(${JSON.stringify(reply)}));
 `,
+    );
+    await writeFile(reply, response(second, first));
+    const observed = (value: string) => ({
+      state: "readable",
+      ...(tokenMode ? { runId: value } : { identity: value }),
+    });
+    expect(await read(processes)).toEqual(
+      new Map([
+        [71, observed("first")],
+        [84, observed("second")],
+      ]),
+    );
+    for (const [scenario, body, code] of [
+      ["invalid JSON", "{", "json_invalid"],
+      [
+        "wrong row type",
+        JSON.stringify({ results: [{ ...first, pid: "71" }, second] }),
+        "response_invalid",
+      ],
+      [
+        "foreign PID in complete reply",
+        response(first, row(97, "foreign")),
+        "pid_set",
+      ],
+      [
+        "duplicate PID in complete reply",
+        response(first, first, second),
+        "pid_set",
+      ],
+      ["omitted PID", response(first), "pid_incomplete"],
+    ] as const) {
+      await writeFile(reply, body);
+      const failure = await read(processes).then(
+        () => undefined,
+        (cause: unknown) => cause,
       );
-      await writeFile(reply, response(second, first));
-      const observed = (value: string) => ({
-        state: "readable",
-        ...(tokenMode ? { runId: value } : { identity: value }),
+      expect(failure, scenario).toMatchObject({
+        _tag: "ProcessAdmissionError",
+        code: `${mode}_${code}`,
       });
-      expect(await read(processes)).toEqual(
-        new Map([
-          [71, observed("first")],
-          [84, observed("second")],
-        ]),
-      );
-      for (const [scenario, body, code] of [
-        ["invalid JSON", "{", "json_invalid"],
-        [
-          "wrong row type",
-          JSON.stringify({ results: [{ ...first, pid: "71" }, second] }),
-          "response_invalid",
-        ],
-        [
-          "foreign PID in complete reply",
-          response(first, row(97, "foreign")),
-          "pid_set",
-        ],
-        [
-          "duplicate PID in complete reply",
-          response(first, first, second),
-          "pid_set",
-        ],
-        ["omitted PID", response(first), "pid_incomplete"],
-      ] as const) {
-        await writeFile(reply, body);
-        const failure = await read(processes).then(
-          () => undefined,
-          (cause: unknown) => cause,
-        );
-        expect(failure, scenario).toMatchObject({
-          _tag: "ProcessAdmissionError",
-          code: `${mode}_${code}`,
-        });
-      }
-    } finally {
-      await reader.close();
     }
   },
 );
@@ -1851,28 +1849,26 @@ it.skipIf(process.platform === "win32").each([
       `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(stdout)}); process.stderr.write(Buffer.from(${JSON.stringify(stderrHex)}, "hex")); process.exitCode=7;\n`,
       { mode: 0o755 },
     );
-    const reader = createDarwinProcessRunTokenReader({
-      compiler: { kind: "xcrun", executable },
+    const reader = closedAfterTest(
+      createDarwinProcessRunTokenReader({
+        compiler: { kind: "xcrun", executable },
+      }),
+    );
+    const failure = await preparationFailure(reader);
+    expect(failure.compilerOutcome?.stderrBytes).toBe(stderrBytes);
+    expect(failure.capturedOutput).toEqual({
+      stdout: stdout.slice(0, 8192),
+      stderr: Buffer.from(stderrHex, "hex").toString("utf8"),
+      stdout_bytes: Buffer.byteLength(stdout),
+      stderr_bytes: stderrBytes,
+      truncated,
+      exit_code: 7,
+      signal: null,
+      ...(stderrInvalidUtf8 ? { stderr_invalid_utf8: true } : {}),
     });
-    try {
-      const failure = await preparationFailure(reader);
-      expect(failure.compilerOutcome?.stderrBytes).toBe(stderrBytes);
-      expect(failure.capturedOutput).toEqual({
-        stdout: stdout.slice(0, 8192),
-        stderr: Buffer.from(stderrHex, "hex").toString("utf8"),
-        stdout_bytes: Buffer.byteLength(stdout),
-        stderr_bytes: stderrBytes,
-        truncated,
-        exit_code: 7,
-        signal: null,
-        ...(stderrInvalidUtf8 ? { stderr_invalid_utf8: true } : {}),
-      });
-      const normalized = normalizeCaptureFailure(failure);
-      if (!(normalized instanceof ProcessCaptureError))
-        throw new Error("Expected capture failure");
-      expect(normalized.capturedOutput).toEqual(failure.capturedOutput);
-    } finally {
-      await reader.close();
-    }
+    const normalized = normalizeCaptureFailure(failure);
+    if (!(normalized instanceof ProcessCaptureError))
+      throw new Error("Expected capture failure");
+    expect(normalized.capturedOutput).toEqual(failure.capturedOutput);
   },
 );

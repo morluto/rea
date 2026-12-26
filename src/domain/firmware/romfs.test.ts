@@ -33,6 +33,26 @@ describe("romfs domain parser", () => {
     expect(hasRomfsMagic(Buffer.from("-rom2fs-00000000"), 16)).toBe(false);
   });
 
+  it("reports the measured bounds when the volume name runs to the end of the file", async () => {
+    const bytes = Buffer.alloc(24);
+    bytes.write("-rom1fs-", 0, "latin1");
+    bytes.writeUInt32BE(24, 8);
+    bytes.fill(0x61, 16);
+    const result = await parseRomfsImage(bytes.length, bufferReader(bytes));
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        failure: {
+          format: "romfs",
+          offset: 16,
+          field: "volume_name",
+          extent: { availableBytes: 8, requiredBytes: 9 },
+        },
+      },
+    });
+  });
+
   it("pads NUL-terminated names to 16-byte boundaries", () => {
     expect(romfsPaddedStringBytes(0)).toBe(16);
     expect(romfsPaddedStringBytes(1)).toBe(16);
@@ -41,6 +61,29 @@ describe("romfs domain parser", () => {
     expect(romfsPaddedStringBytes(31)).toBe(32);
     expect(romfsPaddedStringBytes(32)).toBe(48);
   });
+
+  it.each([18, 127])(
+    "reports nonzero name padding at byte %i with valid checksums",
+    async (offset) => {
+      const { bytes } = buildRomfsImage({
+        volumeName: "v",
+        entries: [{ kind: "file", name: "a", content: "abc" }],
+      });
+      expect(bytes[offset]).toBe(0);
+      bytes[offset] = 0x41;
+      if (offset === 127)
+        bytes.writeUInt32BE(bytes.readUInt32BE(108) - 0x41, 108);
+      else bytes.writeUInt32BE(bytes.readUInt32BE(12) - 0x4100, 12);
+      const result = await parseRomfsImage(bytes.length, bufferReader(bytes));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.entries.map((entry) => entry.path)).toEqual(["a"]);
+      expect(result.value.complete).toBe(false);
+      expect(result.value.limitations).toEqual([
+        `Nonzero romfs name padding at file offset ${String(offset)} was not exposed as an entry.`,
+      ]);
+    },
+  );
 
   it("parses an empty romfs volume cleanly", async () => {
     const built = buildRomfsImage({

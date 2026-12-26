@@ -16,7 +16,7 @@ Evidence.
 
 ## What is read
 
-A V8 code cache is a version-dependent container. This reader recognizes two pinned
+A V8 code cache is a version-dependent container. This reader recognizes five pinned
 layouts with their supported header extents and reports observed header values and
 payload bytes.
 
@@ -76,24 +76,74 @@ Both reported a source length of 5. Its field at offset 8 is still
 Node 20 sample would read the reserved zero at `0x14` as the payload
 length and miss all 264 bytes.
 
+### Headers with a 32-byte source field
+
+Later V8 15.6 builds widen the source word to 32 bytes. V8 15.6.75.60 still
+writes the seven-word header and 15.6.75.113 writes the wide one, so the
+major and minor version alone do not select a layout. V8 15.7 adds a trusted
+payload length, and V8 15.9 moves both lengths next to the magic. The payload
+length includes the trusted part.
+
+| Role                   | [15.6.75.113](https://github.com/v8/v8/blob/15.6.75.113/src/snapshot/code-serializer.h) | [15.8.62.112](https://github.com/v8/v8/blob/15.8.62.112/src/snapshot/code-serializer.h) | [16.0.141.27](https://github.com/v8/v8/blob/16.0.141.27/src/snapshot/code-serializer.h) | Status      |
+| ---------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ----------- |
+| magic                  | `0x00`                                                                                  | `0x00`                                                                                  | `0x00`                                                                                  | confirmed   |
+| version hash           | `0x04`                                                                                  | `0x04`                                                                                  | `0x0c`                                                                                  | inferred    |
+| source field           | `0x08` to `0x27`                                                                        | `0x08` to `0x27`                                                                        | `0x10` to `0x2f`                                                                        | confirmed   |
+| flag hash              | `0x28`                                                                                  | `0x28`                                                                                  | `0x30`                                                                                  | inferred    |
+| build constant         | `0x2c`                                                                                  | `0x2c`                                                                                  | `0x34`                                                                                  | inferred    |
+| payload length         | `0x30`                                                                                  | `0x30`                                                                                  | `0x04`                                                                                  | confirmed   |
+| trusted payload length | none                                                                                    | `0x34`                                                                                  | `0x08`                                                                                  | inferred    |
+| reserved               | `0x34`                                                                                  | `0x38`, `0x3c`                                                                          | `0x38`, `0x3c`                                                                          | unconfirmed |
+| Header bytes           | 56                                                                                      | 60 or 64                                                                                | 60 or 64                                                                                |             |
+
+The reader's tests include caches produced by Electron 45.8.2, 46.0.0-alpha.5
+and 46.0.0-beta.7 on macOS arm64. The 60-byte extent comes from the V8 alignment
+rule for 32-bit builds and is tested with synthetic headers only.
+
+With V8's `code_cache_source_hash_sha256` flag on, the source field holds a
+SHA-256 digest. Its eight words have the role `source_hash`,
+`header.source_length` is `null` and `header.producer` is `unknown`. V8 hashes
+compile flags and a string header along with the source text, so the digest does
+not match the SHA-256 of the source file. With the flag off, the first word holds
+the source length and producer flags described below and the other 28 bytes are
+zero. The reader tells the two apart by those 28 bytes.
+
+### Admission
+
 Admission requires the V8 magic high half `0xc0de` and a declared payload
-that reaches the end of the file: from a 28- or 32-byte header when read from the word
-at `0x14`, or from a 24-byte header when read from the word at `0x10`.
+that reaches the end of the file from one of these headers:
+
+- 28 or 32 bytes, with the payload length at `0x14`;
+- 24 bytes, with the payload length at `0x10`;
+- 56, 60 or 64 bytes, with the payload length at `0x30`;
+- 60 or 64 bytes, with the payload length at `0x04`.
+
+A header with a trusted payload length also needs that length to fit inside the
+payload. A layout that fails this check is not considered.
+
 `ExternalReferenceTable::kSize` accounts for the varying low half of the magic word.
-A container that satisfies both relations is ambiguous, and the reader refuses it.
+A container that satisfies more than one relation is ambiguous, and the reader refuses it.
 A candidate 28-byte header followed by a zero word is ambiguous. A 32-byte header
 with a four-byte-truncated payload leaves its zero padding at the same offset as a
 28-byte header whose payload begins with that word. The reader refuses that case.
+With the payload length at `0x30`, a 56-byte candidate with a zero word at `0x38`
+or `0x3c`, and a 60-byte candidate with a zero word at `0x3c`, are refused for the
+same reason: each can be a longer header whose payload lost its last bytes. The same
+`0x3c` check applies to a 60-byte candidate with the payload length at `0x04`.
+The word at `0x38` is V8's checksum, which is zero unless V8 runs with
+`verify_snapshot_checksum`. With that flag on, a 60-byte header that lost four
+payload bytes can still pass as a 56-byte one.
 
 Header extent describes the retained bytes. The synthetic narrow and six-word
 fixtures test reader admission. Runtime compatibility remains unverified for a 32-bit
 producer and for a V8 8.8 through 11.7 producer.
 
-`header.source_length` is the producer's recorded source length in UTF-16 code units.
-V8's serializer calls the word at offset 8 the source hash.
-The `header.fields` entry at offset 8 has role `source_length`, but its
-`value` preserves the raw word, including producer flags. Use
-`header.source_length` for the length after masking those flags.
+`header.source_length` is the producer's recorded source length in UTF-16 code units,
+or `null` when the source field holds a digest.
+V8's serializer calls the source field the source hash. When it holds a length, the
+`header.fields` entry with role `source_length` is at offset 8, or at offset 16 when
+the payload length is at `0x04`. Its `value` preserves the raw word, including
+producer flags. Use `header.source_length` for the length after masking those flags.
 
 For example, on Node.js 24.24.0, compiling the source `"🍐"` (including
 the quotes, with no newline) gives the following results from
@@ -159,8 +209,10 @@ Every result states these, and they are part of the contract:
   bytecode is decompiled;
 - recovering logic needs a version-pinned V8 decompiler (View8-style) that this tool
   neither provides nor depends on;
-- header roles beyond magic, source length, and payload length are version-dependent
+- header roles beyond magic, the source field, and payload length are version-dependent
   observations;
+- when the source field holds a digest, the source length and producer family are not
+  recorded;
 - the tool never executes the selected file and never claims recovered source.
 
 ## Failure behaviour
