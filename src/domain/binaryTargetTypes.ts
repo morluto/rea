@@ -5,6 +5,7 @@ import type {
   RawEntryIsaMode,
 } from "./architectureVariant.js";
 import type { TargetFormatsOfKind } from "./targetFormats.js";
+import type { TargetFunctionBounds } from "./functionBounds.js";
 import type { JvmClassMetadata } from "./formatMetadata/jvmClassMetadata.js";
 import type { BundleExecutableSelection } from "./apple/bundleExecutableProvenance.js";
 import {
@@ -303,6 +304,7 @@ interface BinaryTargetIdentity {
   readonly artifactSelectedPath?: string;
   readonly bundleInfoPlist?: string;
   readonly bundleExecutableSelection?: BundleExecutableSelection;
+  readonly functionBounds?: TargetFunctionBounds;
   readonly sha256: string;
 }
 

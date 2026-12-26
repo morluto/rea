@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   lstat,
   open,
@@ -15,8 +17,7 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { ntfsJournalResultSchema } from "../../domain/windows/ntfsJournalQuery.js";
 import { inspectNtfsJournalEvidence } from "./NtfsJournalService.js";
-import { createDeferred } from "../../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { emptyJournalMftRecord } from "../../../tests/fixtures/ntfsMftExtension.js";
 
@@ -151,23 +152,17 @@ it("evicts the prior pair instead of accumulating buffers and refuses admission 
 it("keeps an active acquisition independent of a cancelled peer, bounds concurrent admission, and joins close", async () => {
   const fixture = await acquisitions(),
     resources = new ArtifactResourceScope();
-  const entered = createDeferred<void>(),
-    release = createDeferred<void>();
+  const acquisition = phaseGate();
   const read = stableArtifact.readStableArtifact;
   const reads = vi
     .spyOn(stableArtifact, "readStableArtifact")
     .mockImplementationOnce(async (...args) => {
-      entered.resolve();
-      await release.promise;
+      await acquisition.hold();
       return read(...args);
     });
   try {
     const active = inspectNtfsJournalEvidence(fixture.input, resources);
-    await awaitAcknowledgement(
-      entered.promise,
-      active,
-      "provider lifecycle boundary",
-    );
+    await acquisition.reached(active, "first acquisition started");
     const cancelled = new AbortController();
     cancelled.abort("peer cancelled");
     const peer = await inspectNtfsJournalEvidence(
@@ -180,18 +175,99 @@ it("keeps an active acquisition independent of a cancelled peer, bounds concurre
     const busy = await inspectNtfsJournalEvidence(fixture.input, resources);
     if (busy.ok) throw new Error("exceeded acquisition capacity");
     expect(projectAnalysisError(busy.error).code).toBe("resource_constraint");
-    let closed = false;
-    const closing = resources.close().then(() => {
-      closed = true;
-    });
-    expect(closed).toBe(false);
-    release.resolve();
+    const closing = resources.close();
+    expect(await Promise.race([closing, nextTurn("waiting")])).toBe("waiting");
+    acquisition.release();
     expect((await active).ok).toBe(true);
     await closing;
     expect(reads).toHaveBeenCalledTimes(2);
   } finally {
-    release.resolve();
+    acquisition.release();
     reads.mockRestore();
+    await resources.close();
+  }
+});
+
+const onFirstJournalClose = (journalPath: string, interrupt: () => void) => {
+  const read = stableArtifact.readStableArtifact;
+  let armed = true;
+  return vi
+    .spyOn(stableArtifact, "readStableArtifact")
+    .mockImplementation((...args) => {
+      if (args[0] === journalPath)
+        args[3] = {
+          lstat: (selected) => lstat(selected, { bigint: true }),
+          realpath,
+          open: async (selected, flags) => {
+            const file = await open(selected, flags);
+            const close = file.close.bind(file);
+            file.close = async () => {
+              if (armed) {
+                armed = false;
+                interrupt();
+              }
+              await close();
+            };
+            return file;
+          },
+        };
+      return read(...args);
+    });
+};
+
+it("retains both acquisitions through a failed journal close and cleanup retry", async () => {
+  const directory = await createTestTempDirectory("rea-ntfs-partial-");
+  const mftPath = join(directory, "mft");
+  const journalPath = join(directory, "journal");
+  const mft = emptyJournalMftRecord(0);
+  const journal = Buffer.from("acquired journal bytes");
+  await writeFile(mftPath, mft);
+  await writeFile(journalPath, journal);
+  const resources = new ArtifactResourceScope();
+  const spy = onFirstJournalClose(journalPath, () => {
+    throw new Error("close failed");
+  });
+  try {
+    const result = await inspectNtfsJournalEvidence(
+      {
+        mft_path: mftPath,
+        journal_path: journalPath,
+        mft_record_limit: 1,
+      },
+      resources,
+    );
+    if (result.ok) throw new Error("expected journal cleanup failure");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    const partial = parseEvidence(result.error.partialObservation);
+    expect(partial.normalized_result).toMatchObject({
+      kind: "ntfs-journal-partial",
+      mft: {
+        sha256: createHash("sha256").update(mft).digest("hex"),
+        metadata: {
+          record_count: 1,
+          record_headers: [{ index: 0, attributeCoverage: "complete" }],
+        },
+      },
+      journal_observation: {
+        kind: "file-snapshot-hash",
+        path: journalPath,
+        sha256: createHash("sha256").update(journal).digest("hex"),
+        bytes: journal.length,
+      },
+    });
+    const retry = await inspectNtfsJournalEvidence(
+      { mft_path: mftPath, journal_path: journalPath },
+      resources,
+    );
+    if (!retry.ok) throw retry.error;
+    expect(spy).toHaveBeenCalledTimes(4);
+    await resources.close();
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(
+      projectAnalysisError(result.error).details?.partial_observation,
+    ).toEqual(partial);
+  } finally {
+    spy.mockRestore();
     await resources.close();
   }
 });
@@ -200,37 +276,9 @@ it("does not cache acquisitions cancelled during the final journal close", async
   const fixture = await acquisitions(),
     resources = new ArtifactResourceScope();
   const controller = new AbortController();
-  const read = stableArtifact.readStableArtifact;
-  let cancelOnClose = true;
-  const reads = vi
-    .spyOn(stableArtifact, "readStableArtifact")
-    .mockImplementation((path, maximum, signal, fs, scope, state) =>
-      read(
-        path,
-        maximum,
-        signal,
-        path === fixture.journalPath
-          ? {
-              lstat: (selected) => lstat(selected, { bigint: true }),
-              realpath,
-              open: async (selected, flags) => {
-                const file = await open(selected, flags),
-                  close = file.close.bind(file);
-                file.close = async () => {
-                  if (cancelOnClose) {
-                    cancelOnClose = false;
-                    controller.abort("final cleanup");
-                  }
-                  await close();
-                };
-                return file;
-              },
-            }
-          : fs,
-        scope,
-        state,
-      ),
-    );
+  const reads = onFirstJournalClose(fixture.journalPath, () =>
+    controller.abort("final cleanup"),
+  );
   try {
     const cancelled = await inspectNtfsJournalEvidence(
       fixture.input,

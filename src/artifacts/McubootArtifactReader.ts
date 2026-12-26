@@ -151,6 +151,15 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       }
     }
 
+    const headerPadding = await readBytes(
+      MCUBOOT_HEADER_MIN_BYTES,
+      header.headerSize - MCUBOOT_HEADER_MIN_BYTES,
+    );
+    const paddingFill = headerPadding[0] === 0 ? 0 : 0xff;
+    const unfilledPadding = headerPadding.findIndex(
+      (byte) => byte !== paddingFill,
+    );
+
     const encryptionTlvs = [
       ...new Set([
         ...(protectedArea?.encryptionTlvs ?? []),
@@ -197,6 +206,10 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     if (header.compressedFlag)
       limitations.push(
         "MCUboot header sets a compression flag; payload.bin holds the stored compressed bytes without decompression.",
+      );
+    if (unfilledPadding !== -1)
+      limitations.push(
+        `The ${String(headerPadding.length)} byte(s) between the MCUboot image_header and the payload are neither all 0x00 nor all 0xff, with the first byte that breaks the fill at file offset ${String(MCUBOOT_HEADER_MIN_BYTES + unfilledPadding)}. These bytes are not exposed as entries.`,
       );
     if (trailingBytes > 0)
       limitations.push(
@@ -291,7 +304,10 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       entries,
       coverage: {
         status:
-          hasInvalidDigest || firstNonErased !== undefined || encrypted
+          hasInvalidDigest ||
+          firstNonErased !== undefined ||
+          unfilledPadding !== -1 ||
+          encrypted
             ? "unknown"
             : "complete",
         limitations,

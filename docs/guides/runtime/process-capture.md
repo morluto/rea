@@ -626,6 +626,10 @@ Every capture requires `truncation_details`, with separate accounting for:
   imply incomplete path enumeration.
 - `process`: sampling limit and whether sampling ended partially. Coverage
   remains `sampled`, including when that limit was not exhausted.
+  Filling `limits.processes` exactly leaves the sampler running. The first
+  new or changed sample that no longer fits sets `sample_limit_reached`
+  and stops further process polling. The capture keeps earlier samples,
+  continues recording the terminal and still performs process cleanup.
   `sampling_failures` counts failed read observations plus at most one
   unfinished pass interrupted by sampler shutdown. `first_sampling_failure`
   retains the first attributed read diagnostic, with shutdown context appended

@@ -68,7 +68,7 @@ Treat these as separate outcomes:
 
 Plain `rea uninstall` targets REA-owned user registrations and managed skills,
 even when run from the project root. It leaves the project's `.mcp.json` in
-place. Adding `--purge-data` also removes REA caches and state.
+place. See [which data `--purge-data` removes](installation.md#diagnose-update-and-remove).
 
 If you want to remove **all** REA-owned registrations from supported project
 files in that directory, use `rea uninstall --project DIR --json` with the

@@ -438,13 +438,13 @@ const SERVICE_TOOL_BINDINGS = {
   guidance: ((resources) => ({
     search_guidance: {
       admission: "application",
-      value: async (input) =>
-        jsonValueResult(await searchGuidance(input, resources)),
+      value: async (input, { signal }) =>
+        jsonValueResult(await searchGuidance(input, resources, signal)),
     },
     read_guidance_section: {
       admission: "application",
-      value: async (input) =>
-        jsonValueResult(await readGuidanceSection(input, resources)),
+      value: async (input, { signal }) =>
+        jsonValueResult(await readGuidanceSection(input, resources, signal)),
     },
   })) satisfies Bind<ArtifactResourceScope>,
   cutter: bindCutterTools satisfies Bind<CutterToolOptions>,

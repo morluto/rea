@@ -243,7 +243,7 @@ export class Avm2Locals {
       this.#loopLocals.push({ index, end: loopBodyEnd });
   }
 
-  swap(conditional: boolean) {
+  swap(conditional: boolean, next: number | undefined) {
     const { stack, offset } = this.source;
     const left = stack.at(-2);
     const right = stack.at(-1);
@@ -259,14 +259,22 @@ export class Avm2Locals {
       stack[stack.length - 1] = left;
       return;
     }
-    if (conditional || stack.length !== 2 || left.scope || right.scope)
+    if (
+      conditional ||
+      stack.length !== 2 ||
+      left.scope ||
+      (right.scope && (!right.text || (next !== 0x61 && next !== 0x68)))
+    )
       throw new ScriptStop("unsupported", offset);
     const first = `operand${this.#methodOffset}_0`;
-    const second = `operand${this.#methodOffset}_1`;
     stack.length = 0;
     this.#declare(first, left.text);
-    this.#declare(second, right.text);
-    this.source.push(second, "local");
+    if (right.scope) stack.push(right);
+    else {
+      const second = `operand${this.#methodOffset}_1`;
+      this.#declare(second, right.text);
+      this.source.push(second, "local");
+    }
     this.source.push(first, "local");
   }
 

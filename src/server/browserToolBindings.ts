@@ -138,7 +138,8 @@ export const bindBrowserObservationTools = (
     },
     compare_web_captures: {
       admission: "application",
-      run: (input) => compareWebCaptureEvidence(input, retention.evidenceById),
+      run: (input, options) =>
+        compareWebCaptureEvidence(input, retention.evidenceById, options),
     },
     capture_web_screenshot: {
       admission: "sdk",

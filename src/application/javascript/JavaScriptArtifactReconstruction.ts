@@ -107,7 +107,7 @@ export const reconstructJavaScriptArtifact = async (
     };
     assertReconstructionActive(signal);
     const selectedPath = absoluteCallerPath(input.input_path);
-    const { path, metadata } = await resolveSelectedInput(selectedPath);
+    const { path, metadata } = await resolveSelectedInput(selectedPath, signal);
     const format = resolveFormat(path, metadata, input, selectedPath);
     const snapshot = await scanCanonicalArtifactInventoryInScope(
       path,
@@ -388,6 +388,9 @@ export const reconstructJavaScriptArtifact = async (
                           ? "Script parsing recovered from errors"
                           : null)),
                 facts: javascript?.routes ?? null,
+                route_enumeration_partial:
+                  javascript?.analysis_coverage.examination.refused_phase ===
+                  "member-mutations",
               })),
             ...files.unavailable_relevant_files
               .filter((file) => file.kind === "javascript")
@@ -489,14 +492,18 @@ const OPERATION = "analyze_javascript_application";
 
 const resolveSelectedInput = async (
   inputPath: string,
+  signal: AbortSignal | undefined,
 ): Promise<{ readonly path: string; readonly metadata: Stats }> => {
   try {
     const metadata = await stat(inputPath);
+    assertReconstructionActive(signal);
     const path = await realpath(inputPath);
+    assertReconstructionActive(signal);
     await access(
       path,
       metadata.isDirectory() ? constants.R_OK | constants.X_OK : constants.R_OK,
     );
+    assertReconstructionActive(signal);
     return { path, metadata };
   } catch (cause: unknown) {
     const code =

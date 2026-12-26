@@ -72,6 +72,22 @@ it("advertises compact inputs and guidance with matching default catalog identit
   const compactTools = await listToolsThroughTransport(compact);
   expect(compactTools).toHaveLength(TOOL_CONTRACTS.length);
   const byName = new Map(compactTools.map((tool) => [tool.name, tool]));
+  const comparison = byName.get("compare_artifacts");
+  for (const source of ['kind:"path"', "evidence-file", "retained-evidence"])
+    expect(comparison?.description).toContain(source);
+  expect(comparison?.description).toContain(
+    "Pass summaries whose complete parent is in this session or bundle.",
+  );
+  expect(byName.get("cluster_artifacts")?.description).toContain(
+    "Pass summaries whose parent is complete.",
+  );
+  expect(comparison?.description).toContain("inspect_analysis_view");
+  expect(comparison?.description).toContain("artifact-comparison");
+  expect(comparison?.inputSchema).toMatchObject({
+    properties: {
+      detail: { description: expect.stringContaining("parent_evidence_id") },
+    },
+  });
   for (const contract of TOOL_CONTRACTS) {
     const tool = byName.get(contract.name);
     const expected = advertiseTool(
@@ -491,7 +507,34 @@ it("keeps root detail guidance so callers can choose bounded summaries", async (
   expect(Object.keys(expected)).toEqual(
     expect.arrayContaining(["inspect_artifact", "inspect_macho"]),
   );
-  expect(detailGuidance(compactTools)).toEqual(expected);
+  const served = detailGuidance(compactTools);
+  expect(served).toEqual(expected);
+  const recovery = "details.reported_limits.agent_budget.next";
+  const page = "Page with kind evidence-json.";
+  const view = "inspect_analysis_view kind evidence-json.";
+  for (const [name, instruction] of [
+    ["inspect_python_wheel", page],
+    ["inspect_nuget_nupkg", page],
+    ["inspect_baml", page],
+    ["inventory_managed_features", view],
+    ["recover_protobuf_descriptors", view],
+    ["inspect_managed_artifact", "inspect_analysis_view kind managed."],
+  ] as const) {
+    const description = compactTools.find(
+      (tool) => tool.name === name,
+    )?.description;
+    expect(description, name).toContain(instruction);
+    if (name === "inspect_managed_artifact") {
+      expect(description).toContain("delivery.next");
+      expect(description).toContain("delivery.rerun");
+    }
+    expect(description, name).not.toContain(recovery);
+    expect(served[name], name).toContain(recovery);
+    expect(served[name], name).toContain("inspect_analysis_view");
+    expect(served[name], name).toContain(
+      "normalized_result.parent_evidence_id",
+    );
+  }
 });
 
 it.each([

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
+import { browserObservationReadyPhase } from "../../../src/browser/CdpCaptureValues.js";
 import {
   inspectWebPageInputSchema,
   listBrowserTargetsInputSchema,
@@ -30,9 +31,7 @@ describe("CdpBrowserProvider: cancellation during cleanup", () => {
       ) =>
         provider.discoverWebMcpTools(
           discoverWebMcpToolsInputSchema.parse({
-            cdp_endpoint: browser.endpoint,
-            allowed_origins: [browser.allowedOrigin],
-            target_id: "allowed-page",
+            ...browser.approvedPage,
             observation_ms: 0,
           }),
           { signal },
@@ -48,9 +47,7 @@ describe("CdpBrowserProvider: cancellation during cleanup", () => {
       ) =>
         provider.captureScreenshot(
           captureWebScreenshotInputSchema.parse({
-            cdp_endpoint: browser.endpoint,
-            allowed_origins: [browser.allowedOrigin],
-            target_id: "allowed-page",
+            ...browser.approvedPage,
           }),
           { signal },
         ),
@@ -89,9 +86,7 @@ describe("CdpBrowserProvider: cancellation during cleanup", () => {
     const controller = new AbortController();
     const pending = new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
       { signal: controller.signal },
@@ -119,9 +114,7 @@ it("preserves an AnalysisError abort reason during a real source-map download", 
   const reason = new AnalysisInputError("caller_operation");
   const pending = new CdpBrowserProvider().analyzeBundle(
     analyzeWebBundleInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
       fetch_source_maps: true,
     }),
@@ -148,9 +141,7 @@ describe("CdpBrowserProvider: cancellation and session events", () => {
     const controller = new AbortController();
     const result = await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
       {
@@ -181,9 +172,7 @@ describe("CdpBrowserProvider: cancellation and session events", () => {
     const controller = new AbortController();
     const result = await new CdpBrowserProvider().observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 1_000,
       }),
       {
@@ -220,9 +209,7 @@ describe("CdpBrowserProvider: cancellation and session events", () => {
     const controller = new AbortController();
     const result = await new CdpBrowserProvider().analyzeBundle(
       analyzeWebBundleInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 1_000,
       }),
       {
@@ -252,9 +239,7 @@ describe("CdpBrowserProvider: cancellation and session events", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 20,
       }),
     );
@@ -304,9 +289,7 @@ describe("CdpBrowserProvider: session termination and scope changes", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 1_000,
       }),
     );
@@ -328,9 +311,7 @@ describe("CdpBrowserProvider: session termination and scope changes", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 1_000,
       }),
     );
@@ -354,9 +335,7 @@ describe("CdpBrowserProvider: session termination and scope changes", () => {
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 1,
       }),
     );
@@ -403,9 +382,7 @@ describe("CdpBrowserProvider: protocol failures and cancellation cleanup", () =>
       trackBrowser(browser);
       const result = await new CdpBrowserProvider().inspectPage(
         inspectWebPageInputSchema.parse({
-          cdp_endpoint: browser.endpoint,
-          allowed_origins: [browser.allowedOrigin],
-          target_id: "allowed-page",
+          ...browser.approvedPage,
           observation_ms: 0,
         }),
       );
@@ -424,16 +401,14 @@ describe("CdpBrowserProvider: protocol failures and cancellation cleanup", () =>
     const reason = { caller: "stop page observation" };
     const pending = new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 5_000,
       }),
       {
         signal: controller.signal,
         progress: {
-          report: async ({ phase, completed }) => {
-            if (phase === "browser_observation" && completed === 2)
+          report: async ({ phase }) => {
+            if (phase === browserObservationReadyPhase)
               setImmediate(started.resolve);
           },
         },

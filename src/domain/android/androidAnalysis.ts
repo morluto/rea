@@ -9,7 +9,10 @@ import {
   androidViewRequestSchema,
   validateAndroidPackageDelivery,
 } from "./androidPackageQuery.js";
-import { androidMappingReportSchema } from "./androidMapping.js";
+import {
+  androidMappingLimitsSchema,
+  androidMappingReportSchema,
+} from "./androidMapping.js";
 import { dexDescriptorSchema } from "./dexTypes.js";
 import {
   androidJniSelectionSchema,
@@ -28,13 +31,24 @@ const classTarget = {
   ...target,
   class_name: z.string().min(1).describe("Exact fully qualified class name"),
 };
-const mappingPath = {
-  mapping_path: absoluteLocalPathStringSchema
-    .optional()
-    .describe(
-      "Absolute local R8/ProGuard mapping.txt; names are annotated, never replaced",
-    ),
-};
+const androidSymbolTarget = z
+  .strictObject({
+    ...classTarget,
+    mapping_path: absoluteLocalPathStringSchema
+      .optional()
+      .describe(
+        "Absolute local R8/ProGuard mapping.txt; names are annotated, never replaced",
+      ),
+    mapping_limits: androidMappingLimitsSchema.exactOptional(),
+  })
+  .refine(
+    (input) =>
+      input.mapping_limits === undefined || input.mapping_path !== undefined,
+    {
+      path: ["mapping_limits"],
+      message: "mapping_limits apply only to a selected mapping_path.",
+    },
+  );
 
 export const ANDROID_CLASS_SEARCH_PAGE = 256;
 
@@ -59,10 +73,8 @@ export const androidInputSchemas = {
       .optional()
       .describe("Zero-based starting match index; defaults to 0"),
   }),
-  inspect_android_class: z.strictObject({ ...classTarget, ...mappingPath }),
-  inspect_android_method: z.strictObject({
-    ...classTarget,
-    ...mappingPath,
+  inspect_android_class: androidSymbolTarget,
+  inspect_android_method: androidSymbolTarget.safeExtend({
     method_name: z.string().min(1),
     overload_index: z
       .int()
@@ -104,14 +116,16 @@ export const androidPackageInspectionInputSchema =
 
 export const androidSymbolInspectionInputSchemas = {
   inspect_android_class: androidInputSchemas.inspect_android_class
-    .extend({
+    .safeExtend({
       detail: z.enum(["complete", "summary"]).optional(),
       view: androidClassViewRequestSchema.optional(),
     })
     .superRefine(validateAndroidPackageDelivery),
-  inspect_android_method: androidInputSchemas.inspect_android_method.extend({
-    detail: z.enum(["complete", "summary"]).optional(),
-  }),
+  inspect_android_method: androidInputSchemas.inspect_android_method.safeExtend(
+    {
+      detail: z.enum(["complete", "summary"]).optional(),
+    },
+  ),
 } as const;
 
 export const androidReferencesInspectionInputSchema =

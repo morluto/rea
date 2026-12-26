@@ -14,7 +14,7 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { isJsonOmittedValue } from "../domain/jsonSerialization.js";
-import { hostRangeErrorKind } from "../domain/parseFailure.js";
+import { hostCapacityFacts } from "../domain/parseFailure.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { formatTokenWindow } from "./tokenWindow.js";
@@ -163,7 +163,13 @@ const resolveHumanFailureProjection = (
   return hasPreservedFailureEvidence(projection) ? undefined : projection;
 };
 
+export interface CliRecordOutput {
+  readonly interrupted: boolean;
+  write(record: unknown, signal?: AbortSignal): Promise<void>;
+}
+
 export interface CliResultOutput {
+  beginRecords(): CliRecordOutput;
   readonly isTerminal: boolean;
   readonly handled: boolean;
   readonly failed: boolean;
@@ -239,11 +245,8 @@ export const createCliResultOutput = (
       !(formattingCause instanceof Error)
     )
       return false;
-    const stringCapacity =
-      hostRangeErrorKind(formattingCause) === "host-capacity" &&
-      formattingCause.message === "Invalid string length";
-    const systemCode =
-      "code" in formattingCause ? formattingCause.code : undefined;
+    const { code: systemCode, stringLimit } =
+      hostCapacityFacts(formattingCause);
     const stagingCapacity =
       format === "toon" &&
       (systemCode === "ENOSPC" ||
@@ -251,7 +254,7 @@ export const createCliResultOutput = (
         systemCode === "EFBIG")
         ? systemCode
         : undefined;
-    if (!stringCapacity && stagingCapacity === undefined) return false;
+    if (!stringLimit && stagingCapacity === undefined) return false;
     const { originalFailure } = completed;
     const refusal = retainCliPublicationOnError(
       new AnalysisResourceConstraintError(
@@ -323,7 +326,6 @@ export const createCliResultOutput = (
   ): Promise<boolean> => {
     completed = undefined;
     const outcome = input instanceof CliOutcome ? input : new CliOutcome(input);
-    const { value } = outcome;
     const cliControls = options.fullOutput
       ? metadata.collectCliControls?.()
       : undefined;
@@ -333,7 +335,7 @@ export const createCliResultOutput = (
       ? options.filterSelections.value
       : undefined;
     const operationFailure = metadata.failure
-      ? value
+      ? outcome.value
       : format === "jsonl" ||
           options.fullOutput ||
           filterSelections !== undefined
@@ -408,6 +410,24 @@ export const createCliResultOutput = (
       error = undefined;
       completed = undefined;
     },
+    beginRecords() {
+      handled = true;
+      return {
+        get interrupted() {
+          return interrupted;
+        },
+        async write(record, signal) {
+          try {
+            await writeOwnedOutput(() =>
+              writeJsonOutput(record, destination, "jsonl", signal),
+            );
+          } catch (cause: unknown) {
+            interrupted = true;
+            throw cause;
+          }
+        },
+      };
+    },
     async finish() {
       if (!interrupted && pendingPresentations.size > 0)
         await Promise.allSettled(pendingPresentations);
@@ -423,7 +443,7 @@ export const createCliResultOutput = (
     reportedFailure: unknown,
     onHumanFailure: () => void,
   ): Promise<boolean> {
-    const { value, failure } = outcome;
+    const { failure } = outcome;
     completed = {
       metadata,
       receipt: cliEvidencePublicationReceipt(),
@@ -441,6 +461,8 @@ export const createCliResultOutput = (
         writeOutputText(destination, renderHumanAnalysisError(humanFailure)),
       );
     }
+    const value =
+      reportedFailure === undefined ? outcome.value : reportedFailure;
     const filterPaths = options.filterSelections?.ok
       ? resolveOutputFilter(value, options.filterSelections.value)
       : undefined;
@@ -605,11 +627,7 @@ export const createCliResultOutput = (
         writeOutputText(destination, `${formatCliOutput(document, format)}\n`),
       );
     };
-    if (
-      format === "md" &&
-      !options.tokenCount &&
-      containsUnrepresentableMarkdown(selected)
-    )
+    if (format === "md" && containsUnrepresentableMarkdown(selected))
       return refuseUnrepresentableText();
     const ownsSuccessfulTokenWindow =
       !failureReported &&

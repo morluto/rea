@@ -237,12 +237,14 @@ const uuidV1 = (
   const timeMid = BigInt(reader.u16(offset + 4));
   const timeHi = BigInt(timeHiVersion & 0x0fff);
   const timestamp = (timeHi << 48n) | (timeMid << 32n) | timeLow;
+  const node = bytes.subarray(offset + 10, offset + 16);
+  const multicastNode = ((node[0] ?? 0) & 1) === 1;
   return {
     evidence_kind: "derived",
     version: 1,
-    mac: [...bytes.subarray(offset + 10, offset + 16)]
-      .map((byte) => byteToHex(byte))
-      .join(":"),
+    mac: multicastNode
+      ? null
+      : [...node].map((byte) => byteToHex(byte)).join(":"),
     timestamp_iso8601: isoFromUnsigned100ns(timestamp, UUID_UNIX_EPOCH),
     timestamp_100ns: timestamp.toString(10),
   };

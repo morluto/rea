@@ -28,9 +28,7 @@ const observeWithFake = async (options: FakeOptions) => {
   const progress: number[] = [];
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 20,
     }),
     {
@@ -252,7 +250,7 @@ it.each([
 ] as const)(
   "ends on buffered untimestamped %s before collecting later events",
   async (_method, endReason, eventType, terminalEvent) => {
-    const { observation } = await observeWithFake({
+    const { observation, browser } = await observeWithFake({
       eventsBeforeReply: ["Performance.getMetrics"],
       commandResult: clockReply,
       commandEvents: (command, origin) => {
@@ -276,6 +274,11 @@ it.each([
     });
 
     expect(observation.window.end_reason).toBe(endReason);
+    expect(
+      browser.commands.some(
+        ({ method }) => method === "Page.setLifecycleEventsEnabled",
+      ),
+    ).toBe(false);
     expect(observation.timeline).toContainEqual(
       expect.objectContaining({
         type: eventType,
@@ -356,9 +359,7 @@ it("ends an armed observation at a fatal protocol failure without waiting out it
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 600_000,
     }),
   );

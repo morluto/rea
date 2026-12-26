@@ -1,3 +1,4 @@
+import { createSessionExecutable } from "../../../tests/fixtures/sessionExecutable.js";
 import {
   noProviderEffects,
   availableFixtureProvider,
@@ -31,25 +32,21 @@ import { BinarySession } from "./BinarySession.js";
 import { SessionProviderRouter } from "./SessionProviderRouter.js";
 
 it("binds omitted provider subjects to the selected target", async () => {
-  const { session } = openSession();
-  const opened = await session.open(process.execPath);
-  expect(opened.ok).toBe(true);
+  const { session, target } = await openSession();
   const execution = await session.execute("address_name", {});
-  expect(execution.ok).toBe(true);
-  if (!execution.ok || !opened.ok) return;
+  if (!execution.ok) throw execution.error;
   expect(execution.value.subject).toEqual({
-    path: opened.value.path,
-    sha256: opened.value.sha256,
-    format: opened.value.format,
-    ...(opened.value.architecture === undefined
+    path: target.path,
+    sha256: target.sha256,
+    format: target.format,
+    ...(target.architecture === undefined
       ? {}
-      : { architecture: opened.value.architecture }),
+      : { architecture: target.architecture }),
   });
 });
 
 it("retains live source Evidence without replaying a prior observation", async () => {
-  const { session, deep } = openSession({ live: true });
-  expect((await session.open(process.execPath)).ok).toBe(true);
+  const { session, deep } = await openSession({ live: true });
   expect(
     (
       await session.execute("address_name", {
@@ -89,11 +86,10 @@ it("retains live source Evidence without replaying a prior observation", async (
 });
 
 it("keeps unbound observations out of persisted target snapshots", async () => {
-  const { session, deep } = openSession();
+  const { session, deep, executable } = await openSession();
   const directory = await createTestTempDirectory("rea-unbound-snapshot-");
   const path = join(directory, "snapshot.json");
   const parameters = { document: "0", address: "0x1000" };
-  expect((await session.open(process.execPath)).ok).toBe(true);
   const bound = await session.execute("address_name", parameters);
   if (!bound.ok) throw bound.error;
   const child = deep.created[0];
@@ -150,7 +146,7 @@ it("keeps unbound observations out of persisted target snapshots", async () => {
   expect((await session.close()).ok).toBe(true);
   expect(
     (
-      await session.open(process.execPath, {
+      await session.open(executable, {
         loadSnapshot: () => session.readAnalysisSnapshot(path),
       })
     ).ok,
@@ -168,14 +164,13 @@ it("keeps unbound observations out of persisted target snapshots", async () => {
 
 describe("BinarySession open liveness", () => {
   it("retires a locally blocked owner even when its native health is idle", async () => {
-    const { session, deep } = openSession();
-    expect((await session.open(process.execPath)).ok).toBe(true);
+    const { session, deep, executable } = await openSession();
     expect((await session.execute("address_name", {})).ok).toBe(true);
     const retained = deep.created[0];
     if (retained === undefined) throw new Error("Expected an acquired child");
     retained.reuseReadiness = () => "blocked";
     expect(retained.operationHealthSnapshot?.()?.state).toBe("idle");
-    expect((await session.open(process.execPath)).ok).toBe(true);
+    expect((await session.open(executable)).ok).toBe(true);
     expect(retained.closeCalled).toBe(true);
     expect((await session.execute("address_name", {})).ok).toBe(true);
     expect(deep.created).toHaveLength(2);
@@ -206,14 +201,15 @@ describe("BinarySession open liveness", () => {
   ] as const)(
     "reopens the same target after a retained child's $observation",
     async ({ state, operationHealth }) => {
-      const { session, deep } = openSession({ operationHealth });
-      expect((await session.open(process.execPath)).ok).toBe(true);
+      const { session, deep, executable } = await openSession({
+        operationHealth,
+      });
       expect((await session.execute("address_name", {})).ok).toBe(true);
       const [retained] = deep.created;
       if (retained === undefined) throw new Error("Expected an acquired child");
       if (state !== undefined) retained.kill(state);
 
-      expect((await session.open(process.execPath)).ok).toBe(true);
+      expect((await session.open(executable)).ok).toBe(true);
       expect(retained.healthCalls).toBe(operationHealth ? 0 : 1);
       expect(retained.closeCalled).toBe(state !== undefined);
       expect(deep.created).toHaveLength(1);
@@ -223,36 +219,32 @@ describe("BinarySession open liveness", () => {
   );
 
   it("does not instantiate a child to answer health before first use", async () => {
-    const { session, deep } = openSession({ operationHealth: false });
-    expect((await session.open(process.execPath)).ok).toBe(true);
-    expect((await session.open(process.execPath)).ok).toBe(true);
+    const { session, deep, executable } = await openSession({
+      operationHealth: false,
+    });
+    expect((await session.open(executable)).ok).toBe(true);
     expect(deep.created).toEqual([]);
   });
 
   it("reports cancellation without touching the session when aborted mid-probe", async () => {
-    const { session, deep, onProbe } = openSession();
-    expect((await session.open(process.execPath)).ok).toBe(true);
+    const { session, deep, onProbe, executable } = await openSession();
     expect((await session.execute("address_name", {})).ok).toBe(true);
 
     const controller = new AbortController();
-    let fired = false;
-    onProbe(() => {
-      if (!fired) {
-        fired = true;
-        controller.abort();
-      }
-    });
+    const reason = new Error("cancel during health probe");
+    onProbe(() => controller.abort(reason));
 
-    const cancelled = await session.open(process.execPath, {
+    const cancelled = await session.open(executable, {
       signal: controller.signal,
     });
     expect(cancelled).toMatchObject({
       ok: false,
       error: { _tag: "AnalysisCancelledError" },
     });
+    if (!cancelled.ok) expect(cancelled.error.cause).toBe(reason);
     expect(deep.created).toHaveLength(1);
     expect(deep.created[0]?.closeCalled).toBe(false);
-    const reopened = await session.open(process.execPath);
+    const reopened = await session.open(executable);
     expect(reopened.ok).toBe(true);
     expect(deep.created).toHaveLength(1);
   });
@@ -260,12 +252,11 @@ describe("BinarySession open liveness", () => {
 
 it("clears retired runtime availability after cancelled-switch restoration", async () => {
   const closing = phaseGate();
-  const { session, deep } = openSession({
+  const { session, deep } = await openSession({
     failOperationInitially: true,
     releaseBeforeCleanup: closing.release,
     beforeFirstClose: () => closing.hold(),
   });
-  expect((await session.open(process.execPath)).ok).toBe(true);
   expect((await session.execute("address_name", {})).ok).toBe(false);
   const availability = async () =>
     buildCapabilityInventory(await session.status(), {
@@ -380,7 +371,7 @@ const capability = (
   limitations: [],
 });
 
-const openSession = (
+const openSession = async (
   options: {
     operationHealth?: boolean;
     failOperationInitially?: boolean;
@@ -388,11 +379,7 @@ const openSession = (
     releaseBeforeCleanup?: () => void;
     live?: boolean;
   } = {},
-): {
-  session: BinarySession;
-  deep: { created: KillableChild[] };
-  onProbe: (hook: () => void) => void;
-} => {
+) => {
   const { provider, created, onProbe } = killableDeepProvider(options);
   const aux: AnalysisProvider = {
     identity: () => auxIdentity,
@@ -411,12 +398,21 @@ const openSession = (
     ]),
     new InvestigationRecords(),
   );
+  const executable = await createSessionExecutable();
   onTestFinished(async () => {
     options.releaseBeforeCleanup?.();
     const closed = await session.close();
     if (!closed.ok) throw closed.error;
   });
-  return { session, deep: { created }, onProbe };
+  const opened = await session.open(executable);
+  if (!opened.ok) throw opened.error;
+  return {
+    session,
+    deep: { created },
+    onProbe,
+    executable,
+    target: opened.value,
+  };
 };
 
 const killableDeepProvider = (options: {

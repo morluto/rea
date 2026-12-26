@@ -23,6 +23,7 @@ export const getEvidenceBundleInputSchema = z.strictObject({
   detail: z
     .enum(["complete", "summary", "records", "links"])
     .default("complete"),
+  compact: z.boolean().optional(),
   filters: evidenceRecordFiltersSchema.optional(),
   offset: z
     .int()

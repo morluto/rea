@@ -13,11 +13,10 @@ const spacedOutputValue = (
   next: string | undefined,
 ): string | undefined => (VALUED_OUTPUT_FLAGS.has(flag) ? next : undefined);
 
-export const OUTPUT_SWITCHES: ReadonlySet<string> = new Set([
+const OUTPUT_SWITCHES: ReadonlySet<string> = new Set([
   "--json",
   "--full-output",
   "--token-count",
-  "--timings",
   "--no-retain",
 ]);
 
@@ -45,6 +44,9 @@ const cliTimingFlagValue = (token: string): boolean | undefined =>
       : token.startsWith("--timings=")
         ? token.slice("--timings=".length) === "true"
         : undefined;
+
+export const isCliOutputSwitch = (token: string): boolean =>
+  OUTPUT_SWITCHES.has(token) || cliTimingFlagValue(token) !== undefined;
 
 export interface CliGlobalArguments {
   readonly arguments: readonly string[];
@@ -139,9 +141,8 @@ const normalizeCliArguments = (
     else {
       if (argument === "--update") updates.add(normalized.length);
       else if (
-        !OUTPUT_SWITCHES.has(argument) &&
-        !VALUED_OUTPUT_FLAGS.has(argument) &&
-        cliTimingFlagValue(argument) === undefined
+        !isCliOutputSwitch(argument) &&
+        !VALUED_OUTPUT_FLAGS.has(argument)
       )
         rootUpdate = false;
       normalized.push(argument);

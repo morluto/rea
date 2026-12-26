@@ -15,9 +15,9 @@ import {
   decodeV1SignatureBlock,
   type ApkV1SignedData,
 } from "../domain/apkSignature/apkV1SignatureBlock.js";
+import { certificateFacts } from "../domain/x509Certificate.js";
 import {
   certificateBytes,
-  certificateFacts,
   certificateSummaryBytes,
   jsonStringBytes,
   type Certificate,
