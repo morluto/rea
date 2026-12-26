@@ -216,6 +216,8 @@
 
 - Recognize hyphenated tRPC procedure names when JavaScript analysis can corroborate the tRPC client. [#24161](https://github.com/morluto/rea/pull/24161). Thanks @XiaoBinGan.
 
+- Complete quoted option values in Bash. For example, pressing Tab after `rea doctor --provider="gh` now completes `"ghidra"`.
+
 - Match shell completion to the output formats accepted for schema, version, LLM manifest and `mcp add` help requests. [#24430](https://github.com/morluto/rea/pull/24430). Thanks @ShuaixinHuang.
 
 - Return a structured error when `rea completions --schema` is missing a shell. Use `rea completions --help` to see the supported shells.
