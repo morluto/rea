@@ -32,6 +32,8 @@
 
 - Shorten the shared MCP `detail` guidance and keep the paging instructions for retained Evidence. [#13302](https://github.com/morluto/rea/issues/13302).
 
+- Read a HAR file that Chrome or Edge DevTools saved before a page finished loading. REA refused the whole file because its page load time was `null`. Thanks @Plastic-time.
+
 - Keep MCP Evidence recovery within the connection's input allowance and offer bundle export when paging cannot fit. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep completed MCP comparison Evidence recoverable after cancellation and report any failed source retention separately. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep Unicode characters intact when shortening an MCP error preview, including when only a smaller preview fits the response budget. [#18939](https://github.com/morluto/rea/issues/18939).

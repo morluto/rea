@@ -22,7 +22,7 @@ import { setJsonProperty } from "../../kernel/setJsonProperty.js";
 type DecodedCapture = Omit<
   WebNetworkCapture,
   "artifact" | "format" | "runtime_attribution" | "limitations"
->;
+> & { limitations?: string[] };
 type Projection = Pick<
   WebNetworkCaptureRecord,
   "reported" | "numeric_literals" | "binary_fields" | "redactions"
@@ -150,6 +150,13 @@ export const decodeHarCapture = (
       redactions: container.redactions,
       records_pointer: recordsExcluded ? null : "/log/entries",
     },
+    ...(adaptations.nullPageTimings === undefined
+      ? {}
+      : {
+          limitations: [
+            `This capture declares ${adaptations.nullPageTimings.producer} and reports null for onContentLoad or onLoad of one or more pages, which its HAR writer does when it recorded no such event for the page before the export. REA omits those optional fields only from its validation copy. A null page time is unknown, and requests that had not finished may be missing. Producer declarations are not authenticated.`,
+          ],
+        }),
     total_records: records.length,
     records,
   };

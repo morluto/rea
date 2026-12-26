@@ -39,6 +39,7 @@ interface HarProducerProfile {
   readonly nullPostDataText?: true;
   readonly emptyCookieExpiry?: true;
   readonly nullStrings?: true;
+  readonly nullPageTimings?: true;
   readonly firefoxOmissions?: true;
   readonly negativeTimings?: true;
   readonly unavailableTimings?: true;
@@ -93,6 +94,7 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     label: "Chromium DevTools (WebInspector 537.36)",
     bracketedIpv6: true,
     emptyServerAddress: true,
+    nullPageTimings: true,
     negativeTimings: true,
   },
   {
@@ -142,6 +144,7 @@ interface HarProducerAdaptations {
   readonly failedRequests: HarEntryAdaptation | null;
   readonly emptyCookieExpiry: HarEntryAdaptation | null;
   readonly nullStrings?: HarEntryAdaptation;
+  readonly nullPageTimings?: { readonly producer: string };
   readonly firefoxOmissions?: HarEntryAdaptation;
   readonly negativeTimings?: HarEntryAdaptation;
   readonly unavailableTimings?: HarEntryAdaptation;
@@ -236,6 +239,20 @@ const acceptsVersion = (
   const major =
     typeof reported === "string" ? /^(\d+)\./u.exec(reported)?.[1] : undefined;
   return major !== undefined && Number(major) >= accepted.minimumMajor;
+};
+
+const omitNullPageTimings = (pages: unknown): boolean => {
+  if (!Array.isArray(pages)) return false;
+  let adapted = false;
+  for (const page of pages as readonly unknown[]) {
+    if (!captureObject(page) || !captureObject(page.pageTimings)) continue;
+    for (const field of ["onContentLoad", "onLoad"]) {
+      if (page.pageTimings[field] !== null) continue;
+      delete page.pageTimings[field];
+      adapted = true;
+    }
+  }
+  return adapted;
 };
 
 const omitFirefoxCacheEntry = (candidate: Record<string, unknown>): boolean => {
@@ -428,6 +445,8 @@ const allowObservedProducerRepresentations = (
   const adaptedEntries: number[] = [];
   const emptyAddressEntries: number[] = [];
   const emptyExpiryEntries: number[] = [];
+  const nullPageTimings =
+    profile.nullPageTimings === true && omitNullPageTimings(log.pages);
   const nullStringEntries: number[] = [];
   const firefoxOmissionEntries: number[] = [];
   const negativeTimingEntries: number[] = [];
@@ -480,6 +499,7 @@ const allowObservedProducerRepresentations = (
       emptyExpiryEntries.length === 0
         ? null
         : { producer, entries: emptyExpiryEntries },
+    ...(nullPageTimings ? { nullPageTimings: { producer } } : {}),
     ...(nullStringEntries.length === 0
       ? {}
       : { nullStrings: { producer, entries: nullStringEntries } }),
