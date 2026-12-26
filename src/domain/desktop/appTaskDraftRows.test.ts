@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import { evaluateTaskChecks } from "./appTaskChecks.js";
-import { draftOf, statePath } from "./appTaskDraft.fixture.js";
+import { draftOf, passing, statePath } from "./appTaskDraft.fixture.js";
 
 const FILE = "Documents/notes.db";
 const table = (body: string, truncated = false) => ({
@@ -169,6 +169,38 @@ it("compares wide reordered rows with a newly added field", () => {
   ]);
 });
 
+it.each([{ primary_key: [] }, { primary_key: ["id"] }])(
+  "counts newly added identical rows with primary key $primary_key",
+  ({ primary_key }) => {
+    const notes = (...bodies: string[]) =>
+      database({
+        notes: {
+          columns: ["id", "body"],
+          primary_key,
+          rows: bodies.map((body) => [null, body]),
+          truncated: false,
+        },
+      });
+    const after = notes("alpha", "alpha");
+    const checks = draft(notes(), after)?.suggested ?? [];
+    expect(passing(FILE, after, checks, "sqlite")).toEqual([true, true]);
+    expect(passing(FILE, notes("alpha", "beta"), checks, "sqlite")).toEqual([
+      false,
+      true,
+    ]);
+    expect(checks).toEqual([
+      {
+        kind: "row_count",
+        file: FILE,
+        table: "notes",
+        where: { id: null, body: "alpha" },
+        equals: 2,
+      },
+      { kind: "row_count", file: FILE, table: "notes", equals: 2 },
+    ]);
+  },
+);
+
 it("distinguishes full keyless row counts from projected matches", () => {
   const notes = (rows: JsonValue[][]) =>
     database({
@@ -188,6 +220,7 @@ it("distinguishes full keyless row counts from projected matches", () => {
     { kind: "row_absent", where: { body: "alpha", saved: 0 } },
   ]);
   expect(draft(before, notes([repeated, stamp]))?.suggested).toMatchObject([
+    { kind: "file_present", file: FILE },
     { kind: "row_absent", where: { body: "alpha", saved: 0 } },
   ]);
 });

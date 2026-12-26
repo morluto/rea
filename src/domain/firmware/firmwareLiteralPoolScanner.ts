@@ -538,12 +538,3 @@ export function* scanFirmwareLiteralPoolsSteps(
     }),
   });
 }
-
-export const scanFirmwareLiteralPools = (
-  options: ScanFirmwareLiteralPoolsOptions,
-): Result<FirmwareMmioReport, FirmwareLiteralPoolScanError> => {
-  const steps = scanFirmwareLiteralPoolsSteps(options);
-  let next = steps.next();
-  while (!next.done) next = steps.next();
-  return next.value;
-};

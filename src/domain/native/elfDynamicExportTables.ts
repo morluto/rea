@@ -14,6 +14,7 @@ import {
 import { err, ok, type Result } from "../result.js";
 import {
   BinaryFormatFailure,
+  truncatedBinaryFileRange,
   rejectMalformedBinary as malformed,
   BinaryReader,
   exactBinaryNumber as exact,
@@ -399,15 +400,11 @@ export const requireElfExportFileRange = (
       },
     );
   if (size < 0n || size > BigInt(fileSize) - offset)
-    throw new BinaryFormatFailure(
-      "truncated",
-      `${label} range is outside the file`,
-      {
-        format: "elf",
-        field: label,
-        offset: Number(offset),
-      },
-    );
+    throw truncatedBinaryFileRange(fileSize, size, {
+      format: "elf",
+      field: label,
+      offset: Number(offset),
+    });
   return { offset: Number(offset), size: Number(size) };
 };
 

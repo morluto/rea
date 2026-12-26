@@ -186,18 +186,21 @@ versions also wrote it when `Set-Cookie` had only `Max-Age`, and the declared
 version does not tell these cases apart. REA excludes `Set-Cookie` values from the report, so
 check that header in the original file. Empty values from other producers or on
 request cookies, and other invalid dates, remain validation failures.
-The observed Playwright 1.64.1, 1.65.1 and 1.65.2 profiles can retain `-1` for mandatory
-timings on failed requests. REA keeps those values and the failure, replacing
-`-1` with zero only in the disposable validation copy when
-`response._failureText` is nonempty.
+The observed Playwright 1.64.1, 1.65.1 and 1.65.2 profiles report `-1` for an entry's `time` and
+for mandatory timings that they did not measure:
+[their HAR writer](https://github.com/microsoft/playwright/blob/v1.65.2/packages/playwright-core/src/server/har/harTracer.ts)
+starts every entry with these values. Some or all of them stay in the file for a
+failed or unfinished request, a WebSocket, an open event stream, and every entry
+of a `mode: "minimal"` recording. The entry `time` can then leave out the parts
+that were not measured. REA keeps the reported values, replaces exactly
+`-1` with zero only in the disposable validation copy, and adds a record
+limitation. Other negative times remain validation failures.
 
 A request can fail after the headers arrive. For example, a Playwright
 1.65.1 entry can report `response.status: 200` alongside
 `response._failureText: "net::ERR_CONTENT_LENGTH_MISMATCH"` and
-`timings.receive: -1`. Check the record's `limitations` before treating the
-transfer as complete or counting the receive time as zero. With an empty
-failure string, the same timing fails validation at
-`/log/entries/0/timings/receive` for the first entry.
+`timings.receive: -1`. Check `response._failureText` and the record's `limitations` before treating the
+transfer as complete or counting the receive time as zero.
 
 Firefox DevTools exports leave out some values that HAR 1.2 requires. After a
 `304` response, `cache.afterRequest` has Firefox's own fields, such as
@@ -219,8 +222,18 @@ observed versions. The reported values stay as recorded, the changes apply only
 to the validation copy, and the record's `limitations` say that the times or
 the server address are unknown. In the observed exports `timings.connect` is
 always `1`, and `time` can be `0` for a request that received a body, so do not
-read either value as a measured duration. Other negative times, other versions
-and other producers stay validation failures.
+read either value as a measured duration. Other negative times and other
+Proxyman versions stay validation failures.
+
+Exports from Reqable 2.8.2, 2.33.12, 3.0.38 and 3.2.23 report the same `-1`
+timings and can have the same empty address. REA accepts them in the same way.
+They also leave out `response.content.mimeType` when a response declares no
+content type. A request without a recorded response can have a
+`response.status` of `0`, no `response.statusText` and an entry `time` of `-1`.
+REA fills in these fields only in the validation copy, and the record's
+`limitations` say which facts are unknown. A missing `statusText` or a negative
+`time` on a response with another status, and other Reqable versions, stay
+validation failures.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
