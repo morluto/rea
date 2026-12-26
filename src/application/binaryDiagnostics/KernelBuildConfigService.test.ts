@@ -20,14 +20,11 @@ import { bufferByteSource } from "../../domain/byteSource.js";
 const identity = KERNEL_BUILD_CONFIG_PROVIDER;
 const path = "/artifacts/vmlinux";
 
-const reportOf = (
-  bytes: Buffer,
-  extra: object = {},
-): Promise<KernelBuildConfig> =>
+const reportOf = (bytes: Buffer): Promise<KernelBuildConfig> =>
   parseKernelBuildConfigFromHandle(
     bufferByteSource(bytes),
     { path, sha256: "a".repeat(64), bytes: bytes.length },
-    inspectKernelBuildConfigInputSchema.parse({ path, ...extra }),
+    inspectKernelBuildConfigInputSchema.parse({ path }),
   );
 
 const serviceFor = (report: KernelBuildConfig) =>
@@ -36,8 +33,11 @@ const serviceFor = (report: KernelBuildConfig) =>
     inspect: () => Promise.resolve(ok(report)),
   });
 
+const inflated = reportOf(bzImageGzipFixture());
+const plain = reportOf(kernelBuildConfigFixture());
+
 it("records file ranges only for file-space locations", async () => {
-  const report = await reportOf(bzImageGzipFixture());
+  const report = await inflated;
   const result = await serviceFor(report).inspect({ path });
   if (!result.ok) throw result.error;
   const ranges = result.value.locations?.filter(
@@ -53,7 +53,7 @@ it("records file ranges only for file-space locations", async () => {
 });
 
 it("refuses file coordinates for metadata read from an inflated payload", async () => {
-  const report = await reportOf(bzImageGzipFixture());
+  const report = await inflated;
   const { banner, config } = report;
   const { marker, gzip, end_marker } = config;
   if (
@@ -89,7 +89,7 @@ it("refuses file coordinates for metadata read from an inflated payload", async 
 
 it("rejects provider reports with inconsistent bounds, framing, or coverage", async () => {
   const [valid, unsupported, malformed, truncated] = await Promise.all([
-    reportOf(kernelBuildConfigFixture()),
+    plain,
     reportOf(bzImageXzFixture()),
     reportOf(nonConfigGzipFixture()),
     reportOf(truncatedKernelConfigFixture()),
@@ -178,13 +178,28 @@ it("rejects provider reports with inconsistent bounds, framing, or coverage", as
       ...valid,
       limitations: ["This workflow does not execute the image."],
     }).inspect({ path }),
-  ).toMatchObject({ ok: true });
+  ).toMatchObject({
+    ok: true,
+    value: {
+      locations: expect.arrayContaining([
+        { kind: "file-offset-range", start: gzip.offset - 8, end: gzip.offset },
+        {
+          kind: "file-offset-range",
+          start: gzip.offset,
+          end: end_marker.offset,
+        },
+        {
+          kind: "file-offset-range",
+          start: end_marker.offset,
+          end: end_marker.offset + 8,
+        },
+      ]),
+    },
+  });
 });
 
 it("rejects a report whose page disagrees with the caller page", async () => {
-  const result = await serviceFor(
-    await reportOf(kernelBuildConfigFixture()),
-  ).inspect({ path, limit: 1 });
+  const result = await serviceFor(await plain).inspect({ path, limit: 1 });
   if (result.ok) throw new Error("Expected malformed provider output");
   expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });

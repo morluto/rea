@@ -182,7 +182,7 @@ const handlerStart = (
   if (target !== end) {
     input.offset = end;
     requireByte(input, 0x10);
-    destination = target + input.signed24();
+    destination = input.branchTarget();
   }
   input.offset = target;
   if (frame !== undefined) {
