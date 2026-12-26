@@ -206,6 +206,28 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_pdb"),
+    {
+      description:
+        "Inspect a PDB's identity, linked modules and match with a PE image",
+      positionals: ["path"],
+      callerPaths: ["path", "pe_path"],
+      fields: {
+        path: { description: "Local MSF 7.00 PDB file" },
+        pe_path: { description: "One PE image to compare with the PDB" },
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/pdb.js")
+        ).createPdbService(),
+      "rea-pdb",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_macho_function_starts"),
     {
       description:
