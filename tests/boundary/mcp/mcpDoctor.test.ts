@@ -273,8 +273,11 @@ describe("production MCP doctor catalog identity", () => {
         `
         import assert from "node:assert/strict";
         import { createCatalogIdentity, createCatalogDigests } from "./dist/contracts/catalog/catalogIdentity.js";
-        import { RECORDED_CATALOG_DIGEST_PROFILES as profiles } from "./dist/contracts/catalog/recordedCatalogDigests.js";
+        import { readFile } from "node:fs/promises";
+        import { RECORDED_CATALOG_DIGEST_PROFILES as profiles, RECORDED_DEFAULT_CATALOG_IDENTITY as recorded } from "./dist/contracts/catalog/recordedCatalogDigests.js";
         import { COMPACT_INPUT_SCHEMA_BUDGET_BYTES as budgetBytes } from "./dist/contracts/mcpSchemaPresentation.js";
+        const catalog = JSON.parse(await readFile("dist/mcp-catalog.json", "utf8"));
+        assert.deepEqual(catalog.identity, recorded);
         assert.ok(Object.isFrozen(profiles));
         assert.deepEqual(Object.keys(profiles).sort(), ["compact", "off"]);
         for (const output of ["compact", "off"]) {
