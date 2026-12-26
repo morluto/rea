@@ -66,8 +66,10 @@ export const createBfltDecoder = (
 ): Result<RegionDecoder<BfltExecutable>, RegionDecodeFailure> => {
   const refusal = regionFileSizeLimit(fileBytes, BFLT_MAX_FILE_BYTES);
   if (refusal !== undefined) return refusal;
-  const expansionBudget =
-    expandedBytes ?? artifactExpansionBudgetBytes(fileBytes);
+  const expansionBudget = artifactExpansionBudgetBytes(
+    fileBytes,
+    expandedBytes,
+  );
   return ok(
     createBufferedRegionDecoder(fileBytes, (bytes) =>
       parseBflt(bytes, expansionBudget),

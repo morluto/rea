@@ -10,10 +10,8 @@ import { registerContractCommand } from "./contractCommand.js";
 import {
   analyzeWithService,
   bindProviderInspection,
+  inspectProviderPath,
 } from "./contractCommandRunners.js";
-import { finishCliEvidenceCommand } from "./cliEvidenceCallerPath.js";
-import { cliOutcomeFromResult } from "../cliLogging.js";
-import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import type { CliInstance } from "./types.js";
 
 export const registerApktoolCommands = (
@@ -65,27 +63,6 @@ export const registerApktoolCommands = (
       evidenceDelivery: true,
       viewDelivery: { invalidJson: "view must be valid JSON" },
     },
-    (input, { operation, signal, delivery }) => {
-      const owned = run("decode_android_resources")();
-      const analyze = () => owned.inspect(input, { signal });
-      if (delivery === undefined)
-        return finishCliEvidenceCommand(
-          input.path,
-          analyze,
-          owned,
-          "apktool",
-          operation,
-          signal,
-        ).then(cliOutcomeFromResult);
-      return deliverCliAnalysisEvidence({
-        callerInputPath: input.path,
-        run: analyze,
-        service: owned,
-        providerId: "apktool",
-        operation,
-        signal,
-        ...delivery,
-      });
-    },
+    inspectProviderPath(run("decode_android_resources"), "apktool"),
   );
 };

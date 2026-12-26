@@ -1177,17 +1177,17 @@ recovery names both routes: the field for one large artifact, then
 repeated work. When a non-default session value applies, inventory and
 extraction report the resolved `effective_limits` even if the call selected no
 `artifact_limits`. Other reader fields are per-call only. Flutter APK
-inventory, Playwright trace import, SAZ decoding and PyTorch checkpoint
-inspection have no `artifact_limits` field. They admit central-directory records at this session count. A refusal
-stays that count and reports `artifact.member_count` as the limit, with
-`parameter` unset. Raise the count with `update_analysis_settings`, or correct
+inventory, Playwright trace import, SAZ decoding, PyTorch checkpoint
+inspection, and JVM debug inspection of a JAR use this session setting
+to admit central-directory records. A refusal reports the effective count
+as `artifact.member_count`, with `parameter` unset. Raise the count with `update_analysis_settings`, or correct
 `REA_ARTIFACT_MEMBER_COUNT` for a CLI process. Android JNI library inventory
 uses the same session count. When that count stops the scan, the report stays
 partial and names that count, the unexamined remainder, and recovery through
 `update_analysis_settings` or `REA_ARTIFACT_MEMBER_COUNT`.
 `inspect_analysis_settings` includes this setting for `identify_flutter_build`,
 `inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
-and `inspect_android_jni_bindings`.
+`inspect_android_jni_bindings`, and `inspect_jvm_debug_metadata`.
 
 Flutter APK, Playwright trace and PyTorch checkpoint inspection derive a
 fixed ZIP expansion allowance from the archive size. When declared member

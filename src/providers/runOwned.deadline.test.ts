@@ -1,4 +1,6 @@
-import { expect, it } from "vitest";
+import { setImmediate } from "node:timers/promises";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import {
@@ -83,29 +85,12 @@ it("reports an elapsed work budget as a timeout, not a cancellation", async () =
   expect(closes).toBe(1);
 });
 
-it("keeps a value that arrived after the work budget as a timeout and does not publish it", async () => {
-  const commits: unknown[] = [];
-  const finalized = await runOwned(
-    async () => {
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      return ok({ count: 3 });
-    },
-    {
-      providerId: "fixture",
-      operation,
-      deadline: Deadline.after(5),
-      close: async () => undefined,
-      commit: async (value) => {
-        commits.push(value);
-      },
-      partial: project,
-    },
-  );
-  expect(commits).toEqual([]);
-  const error = failure(finalized);
-  expect(error).toBeInstanceOf(AnalysisTimeoutError);
-  expect(error.partialObservation).toEqual(project({ count: 3 }));
-});
+const controlTime = () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+};
 
 const timeoutRecovery = {
   userMessage: "fixture did not finish within fixture.timeout_ms (5 ms).",
@@ -114,35 +99,37 @@ const timeoutRecovery = {
   diagnostics: { accepted_deadline_ms: 5 },
 };
 
-it.each([
-  ["the work observes the budget's abort", untilAborted],
-  [
-    "the value arrives after the budget",
-    async () => {
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      return ok({ count: 3 });
-    },
-  ],
-] as const)(
-  "carries the provider's timeout recovery when %s",
-  async (_case, work) => {
-    const finalized = await runOwned(work, {
-      providerId: "fixture",
-      operation,
-      deadline: Deadline.after(5),
-      timeoutRecovery,
-      close: async () => undefined,
-      partial: project,
-    });
+it.each(["aborted", "late value"] as const)(
+  "keeps timeout recovery and partial evidence without publishing work (%s)",
+  async (outcome) => {
+    if (outcome === "late value") controlTime();
+    const commits: unknown[] = [];
+    const finalized = await runOwned(
+      async (signal) => {
+        if (outcome === "aborted") return untilAborted(signal);
+        vi.advanceTimersByTime(5);
+        return ok({ count: 3 });
+      },
+      {
+        providerId: "fixture",
+        operation,
+        deadline: Deadline.after(5),
+        timeoutRecovery,
+        close: async () => undefined,
+        commit: async (value) => {
+          commits.push(value);
+        },
+        partial: project,
+      },
+    );
+    expect(commits).toEqual([]);
     const error = failure(finalized);
     expect(error).toBeInstanceOf(AnalysisTimeoutError);
     expect(error).toMatchObject({
       operation,
       timeoutMs: 5,
-      userMessage: timeoutRecovery.userMessage,
-      remediationAction: timeoutRecovery.remediationAction,
-      limit: timeoutRecovery.limit,
-      diagnostics: timeoutRecovery.diagnostics,
+      ...timeoutRecovery,
+      partialObservation: project({ count: outcome === "aborted" ? 1 : 3 }),
     });
   },
 );
@@ -198,13 +185,14 @@ it("keeps the timeout recovery on the primary when close also outlasts the final
 });
 
 it("keeps a caller abort a cancellation even when the work budget also elapsed", async () => {
+  controlTime();
   const caller = new AbortController();
   const callerReason = { caller: "stop" };
   const finalized = await runOwned(
     async (signal) => {
       caller.abort(callerReason);
       const result = await untilAborted(signal);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      vi.advanceTimersByTime(5);
       return result;
     },
     {
@@ -223,6 +211,7 @@ it("keeps a caller abort a cancellation even when the work budget also elapsed",
 });
 
 it("completes work that finishes within its budget and stops the budget timer", async () => {
+  controlTime();
   let workSignal: AbortSignal | undefined;
   const finalized = await runOwned(
     async (signal) => {
@@ -238,7 +227,7 @@ it("completes work that finishes within its budget and stops the budget timer", 
     },
   );
   expect(finalized).toEqual({ kind: "completed", value: { count: 3 } });
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  vi.advanceTimersByTime(20);
   expect(workSignal?.aborted).toBe(false);
 });
 
@@ -273,27 +262,43 @@ it("leaves cleanup incomplete with its leases retained when close outlasts the f
   expect(finalized.error.cleanupIncomplete).toBe(false);
 });
 
-it("keeps the close still running as the lease when close outlasts the finalize budget without leases", async () => {
-  let finishClose!: () => void;
+const pendingClose = async (
+  options: {
+    cleanupLeases?: readonly AnalysisCleanupLease[];
+    fallbackResource?: string;
+  } = {},
+) => {
+  const close = phaseGate();
   const finalized = await runOwned(async () => ok({ count: 3 }), {
     providerId: "fixture",
     operation,
     deadline: Deadline.after(1000, { finalizeMs: 10 }),
-    fallbackResource: "fixture runtime",
-    close: () =>
-      new Promise<void>((resolve) => {
-        finishClose = resolve;
-      }),
+    close: () => close.hold(),
     partial: project,
+    ...options,
   });
   if (finalized.kind !== "completed-cleanup-retained")
     throw new Error(`expected retained cleanup, got ${finalized.kind}`);
   expect(finalized.error.cleanupIncomplete).toBe(true);
-  expect(finalized.error.cleanupResources).toEqual(["fixture runtime"]);
-  finishClose();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(finalized.error.cleanupIncomplete).toBe(false);
-});
+  return { close, error: finalized.error };
+};
+
+it.each(["omitted", "empty"])(
+  "retains late close until release with %s leases",
+  async (leases) => {
+    const { close, error } = await pendingClose(
+      leases === "empty"
+        ? { cleanupLeases: [] }
+        : { fallbackResource: "fixture runtime" },
+    );
+    expect(error.cleanupResources).toEqual([
+      leases === "empty" ? `${operation} resources` : "fixture runtime",
+    ]);
+    close.release();
+    await setImmediate();
+    expect(error.cleanupIncomplete).toBe(false);
+  },
+);
 
 it("keeps a work timeout primary when close also outlasts the finalize budget", async () => {
   const finalized = await runOwned(untilAborted, {
@@ -354,29 +359,17 @@ it("keeps a caller abort during cleanup a cancellation with the caller's reason 
 });
 
 it("follows a late close rejection's own retry owner when no leases were supplied", async () => {
-  let rejectClose!: (cause: unknown) => void;
   const producerCleanup = new ProviderCleanupError("fixture", ["/owned/root"], {
     reason: "still owned",
   });
-  const finalized = await runOwned(async () => ok({ count: 3 }), {
-    providerId: "fixture",
-    operation,
-    deadline: Deadline.after(1000, { finalizeMs: 10 }),
-    close: () =>
-      new Promise<void>((_resolve, reject) => {
-        rejectClose = reject;
-      }),
-    partial: project,
-  });
-  if (finalized.kind !== "completed-cleanup-retained")
-    throw new Error(`expected retained cleanup, got ${finalized.kind}`);
-  expect(finalized.error.cleanupResources).toEqual([`${operation} resources`]);
-  rejectClose(producerCleanup);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(finalized.error.cleanupIncomplete).toBe(true);
-  expect(finalized.error.cleanupResources).toEqual(["/owned/root"]);
+  const { close, error } = await pendingClose();
+  expect(error.cleanupResources).toEqual([`${operation} resources`]);
+  close.reject(producerCleanup);
+  await setImmediate();
+  expect(error.cleanupIncomplete).toBe(true);
+  expect(error.cleanupResources).toEqual(["/owned/root"]);
   releaseOwnedCleanup(producerCleanup);
-  expect(finalized.error.cleanupIncomplete).toBe(false);
+  expect(error.cleanupIncomplete).toBe(false);
 });
 
 it("keeps captured output when a budget cancellation becomes a timeout", async () => {
@@ -472,26 +465,6 @@ it("keeps the work's retained cleanup when a budget cancellation becomes a timeo
   expect(error.cleanupIncomplete).toBe(false);
 });
 
-it("treats an empty lease list as none when close outlasts the finalize budget", async () => {
-  let finishClose!: () => void;
-  const finalized = await runOwned(async () => ok({ count: 3 }), {
-    providerId: "fixture",
-    operation,
-    deadline: Deadline.after(1000, { finalizeMs: 10 }),
-    cleanupLeases: [],
-    close: () =>
-      new Promise<void>((resolve) => {
-        finishClose = resolve;
-      }),
-    partial: project,
-  });
-  if (finalized.kind !== "completed-cleanup-retained")
-    throw new Error(`expected retained cleanup, got ${finalized.kind}`);
-  finishClose();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(finalized.error.cleanupIncomplete).toBe(false);
-});
-
 it("reports a work timeout when work throws the budget's abort reason", async () => {
   const finalized = await runOwned(
     async (signal) => {
@@ -546,47 +519,23 @@ it("keeps a thrown caller abort reason an adapter failure, with the caller's can
 });
 
 it("keeps a late close rejection without cleanup of its own from confirming release", async () => {
-  let rejectClose!: (cause: unknown) => void;
-  const finalized = await runOwned(async () => ok({ count: 3 }), {
-    providerId: "fixture",
-    operation,
-    deadline: Deadline.after(1000, { finalizeMs: 10 }),
-    close: () =>
-      new Promise<void>((_resolve, reject) => {
-        rejectClose = reject;
-      }),
-    partial: project,
-  });
-  if (finalized.kind !== "completed-cleanup-retained")
-    throw new Error(`expected retained cleanup, got ${finalized.kind}`);
-  rejectClose(cancelledBy(operation, OwnerCancellation.ownerClosed));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(finalized.error.cleanupIncomplete).toBe(true);
-  expect(finalized.error.cleanupResources).toEqual([`${operation} resources`]);
+  const { close, error } = await pendingClose();
+  close.reject(cancelledBy(operation, OwnerCancellation.ownerClosed));
+  await setImmediate();
+  expect(error.cleanupIncomplete).toBe(true);
+  expect(error.cleanupResources).toEqual([`${operation} resources`]);
 });
 
 it("follows a late close rejection whose owner already released before it arrived", async () => {
-  let rejectClose!: (cause: unknown) => void;
   const producerCleanup = new ProviderCleanupError("fixture", ["/owned/root"], {
     reason: "released by a retry",
   });
-  const finalized = await runOwned(async () => ok({ count: 3 }), {
-    providerId: "fixture",
-    operation,
-    deadline: Deadline.after(1000, { finalizeMs: 10 }),
-    close: () =>
-      new Promise<void>((_resolve, reject) => {
-        rejectClose = reject;
-      }),
-    partial: project,
-  });
-  if (finalized.kind !== "completed-cleanup-retained")
-    throw new Error(`expected retained cleanup, got ${finalized.kind}`);
+  const { close, error } = await pendingClose();
   releaseOwnedCleanup(producerCleanup);
-  rejectClose(producerCleanup);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(finalized.error.cleanupIncomplete).toBe(false);
-  expect(finalized.error.cleanupResources).toEqual(["/owned/root"]);
+  close.reject(producerCleanup);
+  await setImmediate();
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(error.cleanupResources).toEqual(["/owned/root"]);
 });
 
 it("keeps failures the work recorded when a budget cancellation is replaced", async () => {
