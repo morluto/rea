@@ -235,7 +235,7 @@ it.each(["compact", "off"])(
     expect(
       parseEvidenceBundle(JSON.parse(await readFile(exportedPath, "utf8"))),
     ).toEqual(history);
-    expect(await readFile(path)).toEqual(original);
+    expect((await readFile(path)).equals(original)).toBe(true);
   },
 );
 
