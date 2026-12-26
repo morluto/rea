@@ -29,8 +29,9 @@ Root `format_metadata` (`kind: "game-boy-rom"`) holds the header at
 - `entry_hex`: the four bytes at `0x100`, where the boot ROM hands over.
   `entry_jump_target` is the address of a `JP a16` there, after an optional
   `NOP`, or null.
-- `nintendo_logo`: `match`, `top-half` or `mismatch`. `top-half` means the
-  first 24 bytes match and the rest do not. The Game Boy Color boot ROM
+- `nintendo_logo`: `match` or `top-half`. `top-half` means the first 24 bytes
+  match and the rest do not. Recognition requires that first half, so a
+  recognized image never reports `mismatch`. The Game Boy Color boot ROM
   compares only the first half; the original Game Boy compares all 48 bytes.
 - `title_raw_hex` (the 16 bytes at `0x134`) and `title`. When the CGB flag is
   set and `0x13F..0x143` holds four uppercase letters or digits, those bytes
@@ -78,7 +79,7 @@ separately toward `artifact_limits.expanded_bytes`.
 Coverage is `complete` only when nothing below applies. Otherwise coverage is
 `unknown` and a limitation names the cause:
 
-- The logo matches only in its first half, or not at all.
+- The logo's second half differs from the boot logo.
 - The declared header or global checksum differs from the computed one.
 - The file is shorter than the declared ROM size (the limitation names the
   offset where the file ends) or longer (it names the offset where the

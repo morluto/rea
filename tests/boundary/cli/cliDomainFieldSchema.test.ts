@@ -214,6 +214,43 @@ it("advertises selection dependencies after omittable-default projection", async
   }
 });
 
+it("publishes the decoded JAR selector and its required fields in --schema", async () => {
+  const { options } = await serve(createCli({}), [
+    "extract-artifact",
+    "--schema",
+    "--json",
+  ]);
+  const selector = options?.properties.jarClass;
+  expect(selector).toBeDefined();
+  const validate = new Ajv2020({ strict: false }).compile(
+    selector as AnySchema,
+  );
+  expect(validate({ internal_name: "app/Main", java_release: 8 })).toBe(true);
+  expect(
+    validate({
+      internal_name: ["app/Main", "app/Main$Options"],
+      java_release: 17,
+    }),
+  ).toBe(true);
+  for (const internal_name of [
+    [],
+    ["app/Main", "app/Main"],
+    ["app/Main", ""],
+    [null],
+  ])
+    expect(validate({ internal_name, java_release: 17 })).toBe(false);
+  expect(validate({ internal_name: "app/Main" })).toBe(false);
+  expect(validate({ java_release: 21 })).toBe(false);
+  expect(validate({ internal_name: "", java_release: 21 })).toBe(false);
+  expect(validate({ internal_name: "app/Main", java_release: 7 })).toBe(false);
+  expect(validate({ internal_name: "app/Main", java_release: 8.5 })).toBe(
+    false,
+  );
+  expect(
+    validate({ internal_name: "app/Main", java_release: 2_147_483_648 }),
+  ).toBe(false);
+});
+
 it("rejects invalid selected paths before inspecting a target", async () => {
   const cli = createCli({});
   for (const [args, field, code] of [

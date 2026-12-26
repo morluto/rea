@@ -51,7 +51,7 @@ export const suggestCommand = (
     const gap = Math.abs(name.length - lower.length);
     let score: number;
     if (name.includes(lower)) {
-      score = name !== lower && name.startsWith(lower) ? gap : 100 + gap;
+      score = name.startsWith(lower) ? gap : 100 + gap;
     } else {
       if (gap > threshold || 200 + gap >= bestScore) continue;
       const distance = editDistance(lower, name);

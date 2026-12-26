@@ -20,6 +20,12 @@ export const artifactTargetRefusal = (
       return bundle
         ? undefined
         : refuse(`${operation} requires an active .app bundle target`);
+    case "inspect_jvm_members":
+      return target.format === "jvm-class"
+        ? undefined
+        : refuse(
+            "inspect_jvm_members requires an active standalone JVM class file. Extract a class from a JAR first, or use Android tools for DEX.",
+          );
     case "inspect_keyed_archive":
       return bundle || (target.kind === "artifact" && target.format === "plist")
         ? undefined

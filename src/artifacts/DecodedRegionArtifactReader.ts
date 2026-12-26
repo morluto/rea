@@ -43,12 +43,21 @@ export interface DecodedRegions {
   readonly containerIntegrity?: ArtifactContainerIntegrityPair;
 }
 
+interface ArtifactRegionDecoder<Image> {
+  write: RegionDecoder<Image>["write"];
+  finish(
+    signal?: AbortSignal,
+  ):
+    | Result<Image, RegionDecodeFailure>
+    | Promise<Result<Image, RegionDecodeFailure>>;
+}
+
 export interface RegionDecoding<Image> {
   readonly label: string;
   readonly keyPrefix: string;
   createDecoder(
     fileBytes: number,
-  ): Result<RegionDecoder<Image>, RegionDecodeFailure>;
+  ): Result<ArtifactRegionDecoder<Image>, RegionDecodeFailure>;
   describe(image: Image): DecodedRegions;
   limitFailure?(
     failure: RegionDecodeFailure,
@@ -278,7 +287,8 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
         const written = decoder.value.write(chunk);
         if (!written.ok) throw this.#failure(written.error);
       }
-    const image = decoder.value.finish();
+    const image = await decoder.value.finish(signal);
+    this.#assertOpen(signal);
     if (!image.ok) throw this.#failure(image.error);
     return image.value;
   }

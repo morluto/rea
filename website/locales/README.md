@@ -121,19 +121,10 @@ Persian use right-to-left page layouts; code and numeric demos remain left to
 right. The two Notes target applications and the downloadable source archive
 remain the original investigation inputs.
 
-Greek (`el`) has a translated README and a complete website catalog, including
-setup guides, case studies, articles and Contributors. Like the other editions,
-it uses the labeled English fallback when a future source change leaves a
-required translation missing or pending review.
-
-Malayalam (`ml`), Roman Urdu (`ur-Latn`, written in Latin script, left to
-right), Romanian (`ro`), and Bulgarian (`bg`, written in Cyrillic script) also
-have translated READMEs and populated website catalogs (along with the newer
-editions listed in `languages.json`). Run
-`python3 scripts/website.py translations status` to inspect current translated,
-missing, and fuzzy counts for every catalog; any page that needs a missing or
-fuzzy translation uses the labeled, nonindexable English fallback described
-above.
+The [language inventory](languages.json) lists each locale and its README.
+Run `python3 scripts/website.py translations status` to check translated,
+missing, and fuzzy messages in each catalog. Pages that need a missing or
+fuzzy translation use the labeled English fallback.
 
 The first catalogs started with machine-assisted drafts. They include editorial
 corrections to navigation, prompts and technical terminology. Traditional Chinese

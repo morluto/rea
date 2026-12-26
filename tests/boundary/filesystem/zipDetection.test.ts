@@ -358,6 +358,11 @@ describe("DEX-bearing ZIP package admission", () => {
   it.each([
     { name: "scrcpy-server", entries: ["classes.dex"], inventoryFormat: "zip" },
     {
+      name: "dex.aar",
+      entries: ["AndroidManifest.xml", "classes2.dex"],
+      inventoryFormat: "zip",
+    },
+    {
       name: "server.zip",
       entries: ["classes2.dex", "readme.txt"],
       inventoryFormat: "zip",
@@ -467,6 +472,8 @@ describe("DEX-bearing ZIP package admission", () => {
       entries: ["src/classes.dex", "lib/AndroidManifest.xml"],
     },
     { name: "bundle.aab", entries: ["classes.dex", "AndroidManifest.xml"] },
+    { name: "library.aar", entries: ["AndroidManifest.xml", "classes.jar"] },
+    { name: "resources.AAR", entries: ["AndroidManifest.xml"] },
     { name: "App.ipa", entries: ["classes.dex"] },
   ])("keeps $name out of the APK family", async ({ name, entries }) => {
     const root = await createTestTempDirectory("rea-dex-zip-reject-");

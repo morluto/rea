@@ -144,6 +144,33 @@ const rejectsMalformedFacetAvailability = (): void => {
   ).toBe(false);
 };
 
+it("keeps a self-comparison's normalized views unchanged when a coordinate commitment matches it by entry", () => {
+  const value = dossier("void thunk(void) {}", "0x1000");
+  const thunk = functionDossierSchema.parse({
+    ...value,
+    procedure: {
+      ...value.procedure,
+      classification: {
+        external: false,
+        thunk: true,
+        thunk_target: "0x2000",
+        provenance: "fixture",
+      },
+    },
+    assembly: ["0x1000: JMP 0x2000"],
+  });
+  const snapshot = functionSnapshotFixture(observe("a", thunk));
+  const result = compareFunctions(snapshot, snapshot, {
+    includeNormalizedViews: true,
+  });
+  expect(result.function_match).toMatchObject({ method: "same-entry" });
+  expect(
+    result.normalized_views?.views.find(
+      ({ dimension }) => dimension === "assembly_normalized",
+    ),
+  ).toMatchObject({ status: "unchanged" });
+});
+
 it.each(["imported", null] as const)(
   "preserves same-entry correspondence across a rename from symbol origin %s",
   (origin) => {
@@ -330,15 +357,27 @@ describe("function comparison normalized identity", () => {
     },
   );
 
-  it.each(["sub_deadbeef", "fcn.00401000", "FUN_deadBEEF", "EntryPoint"])(
-    "keeps unqualified label %s unknown regardless of spelling",
-    (name) => {
+  it.each([
+    ...["sub_deadbeef", "fcn.00401000", "FUN_deadBEEF", "EntryPoint"].map(
+      (name) => ({ name, symbol: null }),
+    ),
+    {
+      name: "entry",
+      symbol: {
+        ...procedure("0x1000", "entry").symbol,
+        source: "imported",
+        loader_role: "entry-point",
+      },
+    },
+  ])(
+    "keeps label $name without a file-supplied symbol unknown regardless of spelling",
+    ({ name, symbol }) => {
       const generated = (base: "0x1000" | "0x2000") =>
         functionDossierSchema.parse({
           ...dossier("return 0;", base),
           procedure: {
             ...procedure(base, name),
-            symbol: null,
+            symbol,
             name,
             signature: "int helper(void)",
             locals: [],

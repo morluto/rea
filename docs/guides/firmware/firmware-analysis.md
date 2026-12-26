@@ -23,6 +23,11 @@ that ARM, Xtensa, RISC-V, MIPS32, PowerPC, and ARM64 images access. Once a firmw
 extract privileged system-register, CSR, special-register, barrier, and x86 port
 I/O instructions from disassembled procedures.
 
+`inspect_artifact` points to `extract_firmware` for a file that no reader
+recognizes, and for a ZIP or TAR archive that holds a likely firmware image. A
+vendor's download is often an archive around an image around a compressed file
+system. Unblob opens those layers in one step from the original file.
+
 On Linux, Binwalk and Unblob run as REA-owned processes and require a
 procps-compatible system `ps`; see the shared
 [Linux process prerequisite](../../getting-started/installation.md#linux-owned-process-prerequisite).
@@ -226,6 +231,23 @@ of `0xff` except for one byte at `0x1080`. The inventory reports the entire
 files remain listed. Inspect that range in the original image to locate
 the non-erased bytes.
 
+To investigate a possible second volume, run
+`rea inspect-uefi-firmware ./flash.bin --json` and find the suffix in
+`normalized_result.unknown_regions`. The `_FVH` signature starts 40 bytes
+into a volume header. After a mapped 4096-byte volume, compare these
+suffixes at offset 4096.
+
+| Bytes after the volume           | `classification` |
+| -------------------------------- | ---------------- |
+| A single `_`                     | `no-fv-magic`    |
+| 40 zero bytes followed by `_`    | `truncated`      |
+| 40 zero bytes followed by `_FV`  | `truncated`      |
+| 40 zero bytes followed by `_FVX` | `no-fv-magic`    |
+
+In the first case the implied header would start inside the mapped
+volume. In the middle cases the capture ends inside a possible signature.
+Recover the missing bytes before counting another volume.
+
 An aligned first volume can also declare 4096 bytes in a capture
 that ends after 68 bytes. If the header is plausible, artifact inventory
 can still identify `uefi` and report `coverage.status` as `unknown`. Check
@@ -264,7 +286,10 @@ Capability discovery recommends `REA_BINWALK_COMMAND` for missing inspection
 and `REA_UNBLOB_COMMAND` for missing extraction. Configuring the other engine
 does not enable the unavailable operation.
 Both require util-linux `prlimit`, normally `/usr/bin/prlimit`; override its
-absolute path with `REA_FIRMWARE_PRLIMIT_COMMAND` if needed. `rea doctor` does
+absolute path with `REA_FIRMWARE_PRLIMIT_COMMAND` if needed. Each request admits
+the limiter only when its `--version` reports `<name> from util-linux <version>`
+and its `--help` lists `--as`, `--fsize`, `--cpu` and `--core`; otherwise the
+request is refused as a capability gap before the engine runs. `rea doctor` does
 not currently inspect firmware readiness. Engine selection/version checks run
 when the firmware operation is requested; successful general doctor checks do
 not establish firmware tool or external-extractor availability.
@@ -466,11 +491,15 @@ and hardware runtime capture are outside their scope.
   not the later publication control. Keep the client call timeout above analysis,
   publication and cleanup headroom; keep the input/range/question unchanged.
   Resolve any reported incomplete cleanup before retrying. Raising wall time
-  does not raise fixed CPU, memory, report, diagnostic or input limits.
+  does not raise the CPU, memory, report, diagnostic or input limits.
 - Inherited **1 GiB per-process address-space** limit,
   120 CPU seconds and zero core-dump allowance through `prlimit`.
-- JSON reports: at most **8 MiB** and valid UTF-8; malformed encoding and
-  oversized reports fail without repairing or truncating producer data.
+- A Binwalk JSON report can use up to **8 MiB**. An Unblob extraction report
+  can use **8 MiB plus 2 KiB per entry allowed by `max_output_files`**. Both
+  reports must be valid UTF-8 and stay at least one byte below the inherited
+  file-size limit. If the report reaches both limits, raising just one still
+  leaves the report too large. REA rejects malformed or oversized reports
+  without repairing or truncating the data.
   Exit status 0 is not an empty result: a missing, empty, malformed or
   oversized report fails with `unreadable_output`, its `report_state`, the
   command, exit status and captured output. REA does not retry automatically.
@@ -484,7 +513,7 @@ and hardware runtime capture are outside their scope.
 
 Staging budgets are polled and rechecked after exit; short-lived overshoot is
 possible. The per-file process limit is one byte above the larger of the selected
-payload budget and the fixed report/diagnostic file allowances, so a small payload
+payload budget and the report/diagnostic file allowances, so a small payload
 selection still permits the mandatory report, and a staged file the kernel stops
 at the limit exceeds its budget instead of passing as complete. A tighter
 inherited host limit still applies and can remove that byte, so a staged file
@@ -638,6 +667,10 @@ declarations alongside the stored names. Undecodable group or device names
 are preserved as hex bytes. REA checks extent lengths against the logical
 block size and counts linear extent bytes toward each group's capacity.
 
+A name such as `system_b-cow` with `group_name` `cow` is a copy-on-write
+partition that a Virtual A/B update added. It holds snapshot data for `system_b`,
+not a complete `system_b` filesystem.
+
 Linear extents report a device-relative physical offset and the availability
 of their range in the selected image. A capture that ends inside or before a
 mapped range retains the primary metadata and marks that range as truncated.
@@ -648,6 +681,10 @@ A raw image that is longer than the first block device its metadata declares
 leaves inventory coverage unknown. A limitation names the extra byte count and
 the offset where they start. REA does not examine those bytes, and the
 partitions stay listed.
+
+Nonzero bytes in the padding after the selected geometry structure, or in the
+4,096-byte reserved area at the start of a raw image, also leave coverage
+unknown. A limitation gives their count and first offset.
 
 The per-call `artifact_limits.android_super_image` policy defaults to four
 slots, 2 MiB of declared metadata reservation, and 8,192 table records
@@ -660,7 +697,7 @@ The limits bound metadata work. REA hashes the entire carrier before reader
 admission and makes another full pass to validate its identity before releasing
 partial Evidence. If that pass fails, REA withholds the Evidence and reports
 the record limit as a secondary diagnostic.
-Partition extraction, EROFS and ext4 decoding, companion-device contents, and
+Partition extraction, companion-device contents, and
 AVB verification are outside this inventory.
 
 ## Expand Android sparse images
@@ -671,6 +708,14 @@ one `image.raw` child offline. RAW chunks are copied, FILL chunks repeated and
 DONT_CARE chunks written as zeros; stored checksums are not verified. The
 expanded child is classified again, so a sparse-wrapped boot image continues
 to the Android boot image reader. See [Android sparse images](android-sparse-image.md).
+
+## Inspect ext4 and EROFS images
+
+`inspect-artifact` / `extract-artifact` list and extract the files in ext2,
+ext3 and ext4 images such as `system.img` and `vendor.img`, with owners,
+permissions and symbolic link targets. EROFS images are read the same way,
+including files compressed with LZ4, DEFLATE or Zstandard. Nothing is mounted. See
+[ext4 images](ext4-images.md) and [EROFS images](erofs-images.md).
 
 ## Inspect UBI images
 

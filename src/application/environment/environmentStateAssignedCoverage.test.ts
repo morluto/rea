@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { servedFrom } from "../../../tests/fixtures/environmentStateServing.js";
+import type { JsonObject } from "../../domain/analysisView/environmentStateRules.js";
+import {
+  objectBody,
+  servedFrom,
+} from "../../../tests/fixtures/environmentStateServing.js";
 import { numberedUuid as uuid } from "../../../tests/fixtures/environmentStateWrites.js";
 
 const slugBooks = (heldPrefix = "") => {
@@ -21,6 +25,20 @@ const slugBooks = (heldPrefix = "") => {
   ]);
 };
 
+const patchedBooks = (
+  first: JsonObject,
+  second: JsonObject,
+  after: JsonObject,
+  body: JsonObject = { name: "After" },
+) =>
+  servedFrom([
+    ["GET", "/api/books", [first, second]],
+    ["GET", "/api/books/1", first],
+    ["GET", "/api/books/2", second],
+    ["PATCH", "/api/books/1", after, 200, body],
+    ["GET", "/api/books/1", after],
+  ]);
+
 describe("assigned values preserve every recorded relation", () => {
   it("rebuilds a field a generated id and a copied member compose, accepting any value of the member", () => {
     const books = slugBooks();
@@ -28,12 +46,14 @@ describe("assigned values preserve every recorded relation", () => {
       served: true,
       body: { fixed: [] },
     });
-    expect(
+    const created = objectBody(
       books.answer("post_books", { body: { customSlug: "ijklmnop" } }).body,
-    ).toMatchObject({
+    );
+    expect(String(created["id"])).toMatch(/^\d+$/u);
+    expect(created).toMatchObject({
       code: "ijklmnop",
       url: "/ijklmnop",
-      mixed: expect.stringMatching(/^\/\d+\/ijklmnop$/u),
+      mixed: `/${String(created["id"])}/ijklmnop`,
     });
   });
 
@@ -63,13 +83,7 @@ describe("assigned values preserve every recorded relation", () => {
       const first = linked(1, uuid(1));
       const second = linked(2, uuid(2));
       const after = { ...linked(1, uuid(3)), name: "After" };
-      const books = servedFrom([
-        ["GET", "/api/books", [first, second]],
-        ["GET", "/api/books/1", first],
-        ["GET", "/api/books/2", second],
-        ["PATCH", "/api/books/1", after, 200, { name: "After" }],
-        ["GET", "/api/books/1", after],
-      ]);
+      const books = patchedBooks(first, second, after);
       expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
         served: false,
         reason: "unexplained-change",
@@ -83,7 +97,7 @@ describe("assigned values preserve every recorded relation", () => {
       const first = {
         id: 1,
         name: "Before",
-        ownerId: uuid(3),
+        ownerId: source === "request-only" ? uuid(8) : uuid(3),
         rows: [{ id: uuid(1) }],
       };
       const second = {
@@ -93,20 +107,13 @@ describe("assigned values preserve every recorded relation", () => {
         rows: [{ id: uuid(2) }],
       };
       const after = { ...first, name: "After", rows: [{ id: uuid(3) }] };
-      if (source === "request-only") first.ownerId = after.ownerId = uuid(8);
       const body =
         source === "sent"
           ? { name: "After", ownerId: uuid(3) }
           : source === "request-only"
             ? { name: "After", extra: { reference: uuid(3) } }
             : { name: "After" };
-      const books = servedFrom([
-        ["GET", "/api/books", [first, second]],
-        ["GET", "/api/books/1", first],
-        ["GET", "/api/books/2", second],
-        ["PATCH", "/api/books/1", after, 200, body],
-        ["GET", "/api/books/1", after],
-      ]);
+      const books = patchedBooks(first, second, after, body);
       expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
         served: false,
         reason: "unexplained-change",
@@ -125,26 +132,21 @@ describe("assigned values preserve every recorded relation", () => {
     const first = item(1, "a"),
       second = item(2, "c");
     const after = { ...item(1, "b"), name: "After" };
-    const books = servedFrom([
-      ["GET", "/api/books", [first, second]],
-      ["GET", "/api/books/1", first],
-      ["GET", "/api/books/2", second],
-      ["PATCH", "/api/books/1", after, 200, { name: "After" }],
-      ["GET", "/api/books/1", after],
-    ]);
-    expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
-      served: true,
-    });
+    const books = patchedBooks(first, second, after);
+
     const renewed = ["Changed", "Changed again"].map((name) => {
       const answer = books.answer("patch_books_by_id", {
         id: "1",
         body: { name },
-      }).body;
+      });
       expect(answer).toMatchObject({
+        state: { source: "state", view: "update" },
+      });
+      expect(answer.body).toMatchObject({
         name,
         rows: [{ id: expect.any(String) }, { id: expect.any(String) }],
       });
-      const rows = (answer as { rows: { id: string }[] }).rows;
+      const rows = (answer.body as { rows: { id: string }[] }).rows;
       expect(rows[0]!.id).not.toBe(lettered("a"));
       expect(rows[0]!.id).toBe(rows[0]!.id.toLowerCase());
       expect(rows[1]!.id).toBe(rows[0]!.id.toUpperCase());

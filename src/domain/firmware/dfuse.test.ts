@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 
 import { expect, it } from "vitest";
 
+import { recognizeBoundedArtifactFormat } from "../artifactFormatRecognition.js";
+
 import {
   DFUSE_MAX_FILE_BYTES,
   createDfuSeDecoder,
   isDfuSeFile,
+  isTruncatedDfuSe,
   type DfuSeImage,
 } from "./dfuse.js";
 import { dfuseFile, type DfuSeFixture } from "./dfuse.fixture.js";
@@ -202,7 +205,8 @@ it("accepts boundary declarations beside the malformed ones", () => {
     overlapping_element_count: 0,
     data_bytes: 5,
   });
-  expect(decoded.limitations).toHaveLength(1);
+  expect(decoded.limitations).toHaveLength(2);
+  expect(decoded.limitations[1]).toContain("file offset 591");
   const limitation = decoded.limitations[0];
   expect(limitation).toMatch(/no entry/iu);
   expect(limitation).toMatch(
@@ -211,6 +215,42 @@ it("accepts boundary declarations beside the malformed ones", () => {
   expect(limitation).toMatch(
     /target 1[^;]*alternate setting 5[^;]*no elements/iu,
   );
+});
+
+it("marks nonzero bytes inside an unnamed target name field as incomplete with their file offset", () => {
+  const bytes = Buffer.from(
+    dfuseFile({
+      targets: [
+        {
+          alternateSetting: 0,
+          elements: [{ address: 0x0800_0000, data: [0x11, 0x22] }],
+        },
+      ],
+    }),
+  );
+  const clean = image(bytes);
+  expect(clean.complete).toBe(true);
+  expect(clean.limitations).toEqual([]);
+  expect(clean.elements.map(({ targetName }) => targetName)).toEqual([null]);
+
+  const dirtyAtStart = Buffer.from(bytes);
+  dirtyAtStart[22] = 0x41;
+  const decodedStart = image(dirtyAtStart);
+  expect(decodedStart.complete).toBe(false);
+  expect(decodedStart.elements.map(({ targetName }) => targetName)).toEqual([
+    null,
+  ]);
+  expect(decodedStart.limitations).toEqual([
+    "Nonzero data in an unnamed DfuSe target name field starts at file offset 22.",
+  ]);
+
+  const dirtyMidField = Buffer.from(bytes);
+  dirtyMidField[27] = 0x42;
+  const decodedMid = image(dirtyMidField);
+  expect(decodedMid.complete).toBe(false);
+  expect(decodedMid.limitations).toEqual([
+    "Nonzero data in an unnamed DfuSe target name field starts at file offset 27.",
+  ]);
 });
 
 it("recognizes a file only by the DfuSe prefix together with the DFU suffix", () => {
@@ -305,6 +345,40 @@ it.each([
   expect(decode(dfuseFile(fixture))).toEqual({
     ok: false,
     error: { kind: "malformed", message },
+  });
+});
+
+it("recognizes a file cut inside the DfuSe prefix as truncated", () => {
+  for (const text of ["D", "Df", "Dfu", "DfuS"]) {
+    const bytes = Buffer.from(text, "latin1");
+    expect(isTruncatedDfuSe(bytes, bytes.length)).toBe(true);
+    expect(decode(bytes)).toMatchObject({
+      ok: false,
+      error: { kind: "truncated" },
+    });
+  }
+  for (const text of ["Df", "Dfu", "DfuS"]) {
+    const bytes = Buffer.from(text, "latin1");
+    expect(
+      recognizeBoundedArtifactFormat({
+        prefix: bytes,
+        fileSize: bytes.length,
+        xmlPlistSignature: false,
+      }),
+    ).toBe("dfuse");
+  }
+  const wrong = Buffer.from("Dfx", "latin1");
+  expect(isTruncatedDfuSe(wrong, wrong.length)).toBe(false);
+  expect(
+    recognizeBoundedArtifactFormat({
+      prefix: wrong,
+      fileSize: wrong.length,
+      xmlPlistSignature: false,
+    }),
+  ).toBeUndefined();
+  expect(decode(wrong)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
   });
 });
 

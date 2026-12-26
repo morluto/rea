@@ -21,8 +21,8 @@ With detail omitted, the CLI and a retaining MCP session that offers
 `inspect_analysis_view` deliver the complete report inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 The summary of a larger report includes the artifact identity, format,
-`class_name`, coverage and counts of assemblies, types, elements, bindings and
-resource references.
+`class_name`, coverage and counts of assemblies, types, elements, bindings,
+event handlers and resource references.
 
 MCP delivers the summary when it fits the budget and can be retained. Use
 `normalized_result.parent_evidence_id` with `inspect_analysis_view` kind
@@ -68,12 +68,20 @@ The complete report contains:
   - the value as XAML would spell it;
   - the type converter or binary serializer the record names;
 - `bindings`: `Binding` paths and `TemplateBinding` properties, with their
-  target property;
+  target property and optional `element_name`, `mode`, `converter`, and
+  `relative_source` clauses when present;
+- `event_handlers`: routed and CLR event subscriptions correlated with their
+  `element` index, `element_type`, `element_name`, `connection_id`, `event`,
+  `handler`, and `class_name`;
 - `resource_references`: `StaticResource` and `DynamicResource` keys, with
   the property that uses them.
 
-Dictionary values carry the keys from the deferred key section, and a
-`StaticResource` that BAML stores by index is resolved to its key. WPF's own
+Dictionary values carry the keys from the deferred key section. In a dictionary
+without one, such as `Style.Resources`, each value carries the key recorded
+inside it, and the last key wins when BAML records two. A
+`StaticResource` that BAML stores by index is resolved to its key. A resource
+key that is itself an object, such as a `ComponentResourceKey`, is written as
+`{ComponentResourceKey ...}` with its arguments and properties. WPF's own
 types, properties and strings are named from a table generated from a pinned
 dotnet/wpf revision, recorded as `known_types_source`. Values that WPF stores
 binary-serialized are decoded when the serializer is known:
@@ -83,12 +91,29 @@ binary-serialized are decoded when the serializer is known:
 - enum values, as their number;
 - solid colours, as `#AARRGGBB`.
 
-Path geometry and point collections are named by serializer only; they add a
-limitation and mark coverage `partial`. WPF system resource keys
-(`SystemColors`, `SystemFonts`, `SystemParameters`) are shown by BAML ID with a
+Path geometry and point collections, along with other binary-serialized values
+whose serializer is unknown or whose payload shape is not accepted, are named by
+serializer only. The property reports `value: null` and the serializer in
+`converter`, adds a limitation and marks coverage `partial`. WPF system
+resource keys (`SystemColors`, `SystemFonts`, `SystemParameters`) are shown by BAML ID with a
 limitation. An ID used before its
 declaration stays visible as `#type7` or similar, and coverage is then
 `partial`. Unbalanced scopes also make coverage `partial`.
+
+A missing `class_name` can reflect record order. For example, run
+`rea inspect-baml view.baml --detail complete --json` on a document
+with no explicit `x:Class` whose root uses type ID 7. Compare the
+`TypeInfo` declaration for `Demo.Window` with the root `ElementStart`.
+
+| Declaration order      | `elements[0].type` | `class_name`  | `coverage.status` |
+| ---------------------- | ------------------ | ------------- | ----------------- |
+| Before the root starts | `Demo.Window`      | `Demo.Window` | `complete`        |
+| After the root starts  | `#type7`           | `null`        | `partial`         |
+
+Both reports can list `Demo.Window` under `types` with `id: 7`.
+The later declaration leaves the earlier reference unresolved. Check
+`limitations` for that ID before concluding that the document contains
+no class information.
 
 If a window lacks its closing record, check whether the decoder reached
 `DocumentEnd`. With `DocumentEnd` present, the report keeps the window in
@@ -115,6 +140,25 @@ section, and a dictionary key whose value position does not start an
 element. A reader version other than 0.96 and an exhausted budget also fail
 without partial success. A budget failure names the
 parameter to raise.
+
+### When the text allowance exceeds the file size
+
+Check `details.limit.parameter` if a small document returns
+`resource_constraint`. The report can repeat a long assembly name for
+every type that refers to the same assembly ID.
+
+For example, a 1,211-byte document declares a 1,032-byte ASCII assembly
+name once and references it from eight types. A 4,096-byte text allowance
+works for a document with just one of those types but fails for all eight.
+With `max_text_bytes` named in the error, this retry returns all eight
+types for the example.
+
+```sh
+rea inspect-baml ./app.baml --max-text-bytes 16384 --json
+```
+
+Raising `max_file_bytes` or requesting a summary leaves the decoding
+allowance unchanged.
 
 The record layouts follow dotnet/wpf
 [BamlRecords.cs](https://github.com/dotnet/wpf/blob/bddc4298f5d714c9bc5d8a7441a14ef415c4be32/src/Microsoft.DotNet.Wpf/src/PresentationFramework/System/Windows/Markup/BamlRecords.cs)

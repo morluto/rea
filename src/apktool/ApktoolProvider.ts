@@ -46,8 +46,10 @@ import {
 import { observedExecutionEvidence } from "../domain/analysisObservation.js";
 import {
   apktoolStringTablesRequested,
+  APKTOOL_PUBLIC_RESOURCES_PATH,
   DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
   DEFAULT_APKTOOL_DECODE_TIMEOUT_MS,
+  DEFAULT_APKTOOL_RESOURCE_ID_TABLE_BYTES,
   MAX_APKTOOL_DECODE_OUTPUT_BYTES,
   type ApktoolRequest,
   type ApktoolDecodeResult,
@@ -89,6 +91,7 @@ import {
 } from "./ApktoolConfiguration.js";
 import {
   parseApktoolYml,
+  decodeApktoolResourceIds,
   parseManifestPackage,
 } from "./ApktoolDecodeOutput.js";
 import { RetryableClose } from "../kernel/RetryableClose.js";
@@ -744,6 +747,31 @@ export class ApktoolProvider {
         completedDecode.string_tables = [...projectedStrings.tables];
       completedDecode.coverage = coverage;
       if (!projection.ok) throw projection.error.cause;
+      if (input.include_resource_ids === true) {
+        stoppedAt = "resource ID projection";
+        const byteBudget =
+          input.max_resource_id_table_bytes ??
+          DEFAULT_APKTOOL_RESOURCE_ID_TABLE_BYTES;
+        const table = await resources.readText(
+          join(workspace, APKTOOL_PUBLIC_RESOURCES_PATH),
+          byteBudget,
+          signal,
+        );
+        throwIfCancelled(operation, signal);
+        const resourceIds = decodeApktoolResourceIds(table);
+        completedDecode.resource_ids = resourceIds;
+        if (resourceIds.coverage !== "complete") {
+          completedDecode.coverage = "partial";
+          const limitationsByStatus = {
+            present:
+              "The decoded resource ID table contains unrecognized declarations",
+            missing: "Apktool did not emit the resource ID table",
+            truncated: `Apktool resource ID table exceeds ${String(byteBudget)} bytes. Raise max_resource_id_table_bytes on the next decode.`,
+            malformed: "Apktool emitted a malformed resource ID table",
+          };
+          limitations.push(limitationsByStatus[resourceIds.status]);
+        }
+      }
       result = ok(
         createAnalysisExecution(completedDecode, provider, {
           subject: { path: input.path, sha256, format: "apk" },

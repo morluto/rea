@@ -80,89 +80,63 @@ it("binds owned, missing, and foreign tokens only to the same identity generatio
   }
 });
 
-it("retains a token-matching replacement without authority until same-generation validation", async () => {
-  const host = hostFor([
-    new Map([[row.pid, identity("start:old")]]),
-    new Map([[row.pid, identity("start:new")]]),
-  ]);
-  const facts = await readProcessOwnershipFacts([row], host);
-  expect(facts[0]).toMatchObject({
-    state: "replaced",
-    token: { state: "readable", runId: "run" },
-  });
-  const owner = new ProcessOwnershipEvidenceOwner();
-  const options = {
-    runId: "run",
-    listedRows: 1,
-    listedPids: new Set([row.pid]),
-    leaderPid: row.pid,
-    processGroupIds: new Set([row.processGroupId]),
-  };
-  expect(owner.reconcile(facts, options)).toMatchObject([
-    {
-      pid: row.pid,
-      identity: undefined,
-      applicability: "identity-unresolved",
-      scopeEvidence: "native-identity-unresolved",
-      relation: undefined,
-    },
-  ]);
-  expect(owner.coverage).toMatchObject({
-    retainedOwned: 0,
-    retainedUnresolved: 1,
-    uncertainPids: [row.pid],
-  });
-  expect(owner.rowsForObservation([])).toEqual([row]);
-  const stable = await readProcessOwnershipFacts(
+const listedScope = {
+  runId: "run",
+  listedRows: 1,
+  listedPids: new Set([row.pid]),
+  leaderPid: row.pid,
+  processGroupIds: new Set([row.processGroupId]),
+};
+
+const readGeneration = (
+  before: ProcessIdentityObservation,
+  after = before,
+  runId = "run",
+) =>
+  readProcessOwnershipFacts(
     [row],
-    hostFor([
-      new Map([[row.pid, identity("start:new")]]),
-      new Map([[row.pid, identity("start:new")]]),
-    ]),
+    hostFor([new Map([[row.pid, before]]), new Map([[row.pid, after]])], {
+      state: "readable",
+      runId,
+    }),
   );
-  expect(owner.reconcile(stable, options)).toMatchObject([
-    { pid: row.pid, identity: "start:new", applicability: "token-verified" },
+
+const old = identity("start:old");
+const nextIdentity = identity("start:new");
+
+const withPreviousCandidate = async (
+  applicability: "token-verified" | "identity-unresolved",
+) => {
+  const owner = new ProcessOwnershipEvidenceOwner();
+  const previous = await readGeneration(
+    applicability === "token-verified"
+      ? old
+      : { state: "unavailable", reason: "native identity denied" },
+  );
+  expect(owner.reconcile(previous, listedScope)).toMatchObject([
+    { pid: row.pid, applicability },
   ]);
-});
+  return owner;
+};
 
-it.each(["token-verified", "identity-unresolved"] as const)(
-  "retains a token-matching replacement after retiring a %s candidate",
-  async (applicability) => {
-    const owner = new ProcessOwnershipEvidenceOwner();
-    const options = {
-      runId: "run",
-      listedRows: 1,
-      listedPids: new Set([row.pid]),
-      leaderPid: row.pid,
-      processGroupIds: new Set([row.processGroupId]),
-    };
-    const previousIdentity: ProcessIdentityObservation =
-      applicability === "token-verified"
-        ? identity("start:old")
-        : { state: "unavailable", reason: "native identity denied" };
-    const previous = await readProcessOwnershipFacts(
-      [row],
-      hostFor([
-        new Map([[row.pid, previousIdentity]]),
-        new Map([[row.pid, previousIdentity]]),
-      ]),
-    );
-    expect(owner.reconcile(previous, options)).toMatchObject([
-      { pid: row.pid, applicability },
-    ]);
-
-    const replacement = await readProcessOwnershipFacts(
-      [row],
-      hostFor([
-        new Map([[row.pid, identity("start:old")]]),
-        new Map([[row.pid, identity("start:new")]]),
-      ]),
-    );
-    expect(owner.reconcile(replacement, options)).toMatchObject([
+it.each(["none", "token-verified", "identity-unresolved"] as const)(
+  "withholds authority from a token-matching replacement until verified (previous candidate: %s)",
+  async (previous) => {
+    const owner =
+      previous === "none"
+        ? new ProcessOwnershipEvidenceOwner()
+        : await withPreviousCandidate(previous);
+    const facts = await readGeneration(old, nextIdentity);
+    expect(facts[0]).toMatchObject({
+      state: "replaced",
+      token: { state: "readable", runId: "run" },
+    });
+    expect(owner.reconcile(facts, listedScope)).toMatchObject([
       {
         pid: row.pid,
         identity: undefined,
         applicability: "identity-unresolved",
+        scopeEvidence: "native-identity-unresolved",
         relation: undefined,
       },
     ]);
@@ -172,49 +146,27 @@ it.each(["token-verified", "identity-unresolved"] as const)(
       retainedUnresolved: 1,
       uncertainPids: [row.pid],
     });
+    expect(
+      owner.reconcile(await readGeneration(nextIdentity), listedScope),
+    ).toMatchObject([
+      { pid: row.pid, identity: "start:new", applicability: "token-verified" },
+    ]);
   },
 );
 
 it.each(["token-verified", "identity-unresolved"] as const)(
   "retires a %s candidate when its replacement has a foreign token",
   async (applicability) => {
-    const owner = new ProcessOwnershipEvidenceOwner();
-    const options = {
-      runId: "run",
-      listedRows: 1,
-      listedPids: new Set([row.pid]),
-      leaderPid: row.pid,
-      processGroupIds: new Set([row.processGroupId]),
-    };
-    const previousIdentity: ProcessIdentityObservation =
-      applicability === "token-verified"
-        ? identity("start:old")
-        : { state: "unavailable", reason: "native identity denied" };
-    const previous = await readProcessOwnershipFacts(
-      [row],
-      hostFor([
-        new Map([[row.pid, previousIdentity]]),
-        new Map([[row.pid, previousIdentity]]),
-      ]),
+    const owner = await withPreviousCandidate(applicability);
+    const foreign = await readGeneration(
+      old,
+      identity("start:foreign"),
+      "foreign",
     );
-    expect(owner.reconcile(previous, options)).toMatchObject([
-      { pid: row.pid, applicability },
-    ]);
-    const replacement = await readProcessOwnershipFacts(
-      [row],
-      hostFor(
-        [
-          new Map([[row.pid, identity("start:old")]]),
-          new Map([[row.pid, identity("start:foreign")]]),
-        ],
-        { state: "readable", runId: "foreign" },
-      ),
-    );
-
-    expect(owner.reconcile(replacement, options)).toEqual([]);
+    expect(owner.reconcile(foreign, listedScope)).toEqual([]);
     expect(owner.rowsForObservation([])).toEqual([]);
     expect(
-      new ProcessOwnershipEvidenceOwner().reconcile(replacement, options),
+      new ProcessOwnershipEvidenceOwner().reconcile(foreign, listedScope),
     ).toEqual([]);
   },
 );
@@ -222,38 +174,16 @@ it.each(["token-verified", "identity-unresolved"] as const)(
 it.each(["absent", "zombie", "dead"] as const)(
   "settles a token-matching replacement when its final native state is %s",
   async (state) => {
-    const owner = new ProcessOwnershipEvidenceOwner();
-    const options = {
-      runId: "run",
-      listedRows: 1,
-      listedPids: new Set([row.pid]),
-      leaderPid: row.pid,
-      processGroupIds: new Set([row.processGroupId]),
-    };
-    const previous = await readProcessOwnershipFacts(
-      [row],
-      hostFor([
-        new Map([[row.pid, identity("start:old")]]),
-        new Map([[row.pid, identity("start:old")]]),
-      ]),
-    );
-    owner.reconcile(previous, options);
+    const owner = await withPreviousCandidate("token-verified");
     const terminalIdentity: ProcessIdentityObservation =
       state === "absent"
         ? { state: "absent", reason: "not-in-snapshot" }
         : identity("start:new", state);
-    const replacement = await readProcessOwnershipFacts(
-      [row],
-      hostFor([
-        new Map([[row.pid, identity("start:old")]]),
-        new Map([[row.pid, terminalIdentity]]),
-      ]),
-    );
-
-    expect(owner.reconcile(replacement, options)).toEqual([]);
+    const replacement = await readGeneration(old, terminalIdentity);
+    expect(owner.reconcile(replacement, listedScope)).toEqual([]);
     expect(owner.rowsForObservation([])).toEqual([]);
     expect(
-      new ProcessOwnershipEvidenceOwner().reconcile(replacement, options),
+      new ProcessOwnershipEvidenceOwner().reconcile(replacement, listedScope),
     ).toEqual([]);
   },
 );
@@ -313,101 +243,62 @@ it("keeps zombie lifecycle separate from identity and token diagnostics intact",
   );
 });
 
-it("keeps stale table ancestry separate from current native membership", async () => {
-  const staleRow: ProcessTableEntry = {
-    ...row,
-    pid: 101,
-    parentPid: 100,
-    processGroupId: 100,
-  };
-  const newGenerationRelation = {
+const staleRow = { ...row, pid: 101, parentPid: 100, processGroupId: 100 };
+const moved = { state: "observed", parentPid: 1, processGroupId: 102 } as const;
+
+it.each([
+  ["before", moved],
+  ["during", { state: "observed", parentPid: 100, processGroupId: 100 }],
+] as const)(
+  "keeps table ancestry and both native relations when membership changes %s the read",
+  async (_when, before) => {
+    const host = hostFor(
+      [before, moved].map(
+        (relation) =>
+          new Map([
+            [
+              staleRow.pid,
+              identity("start:same", "non-zombie", { ...relation }),
+            ],
+          ]),
+      ),
+    );
+    const [fact] = await readProcessOwnershipFacts([{ ...staleRow }], host);
+    expect(fact?.state).toBe("same-generation");
+    expect(fact?.process).toEqual(staleRow);
+    expect(fact?.identityBefore).toMatchObject({ relation: before });
+    expect(fact?.identityAfter).toMatchObject({ relation: moved });
+  },
+);
+
+const sameGeneration = (
+  id: string,
+  process = row,
+  token: ProcessRunTokenObservation = { state: "readable", runId: "run" },
+): ProcessOwnershipFact => {
+  const relation = {
     state: "observed",
-    parentPid: 1,
-    processGroupId: 102,
+    parentPid: process.parentPid,
+    processGroupId: process.processGroupId,
   } as const;
-  const host = hostFor([
-    new Map([
-      [
-        staleRow.pid,
-        identity("start:new", "non-zombie", newGenerationRelation),
-      ],
-    ]),
-    new Map([
-      [
-        staleRow.pid,
-        identity("start:new", "non-zombie", newGenerationRelation),
-      ],
-    ]),
-  ]);
-
-  const [fact] = await readProcessOwnershipFacts([staleRow], host);
-
-  expect(fact).toMatchObject({
+  return {
+    process,
     state: "same-generation",
-    process: { pid: 101, parentPid: 100, processGroupId: 100 },
-    identityBefore: { relation: newGenerationRelation },
-    identityAfter: { relation: newGenerationRelation },
-  });
-  expect(fact?.identityAfter).toMatchObject({
-    relation: { parentPid: 1, processGroupId: 102 },
-  });
-});
-
-it("retains both native relations when group membership changes during the read", async () => {
-  const staleRow: ProcessTableEntry = {
-    ...row,
-    pid: 101,
-    parentPid: 100,
-    processGroupId: 100,
+    identityBefore: identity(id, "non-zombie", relation),
+    token,
+    identityAfter: identity(id, "non-zombie", relation),
   };
-  const beforeRelation = {
-    state: "observed",
-    parentPid: 100,
-    processGroupId: 100,
-  } as const;
-  const afterRelation = {
-    state: "observed",
-    parentPid: 1,
-    processGroupId: 102,
-  } as const;
-  const host = hostFor([
-    new Map([
-      [staleRow.pid, identity("start:same", "non-zombie", beforeRelation)],
-    ]),
-    new Map([
-      [staleRow.pid, identity("start:same", "non-zombie", afterRelation)],
-    ]),
-  ]);
-
-  const [fact] = await readProcessOwnershipFacts([staleRow], host);
-
-  expect(fact?.state).toBe("same-generation");
-  expect(fact?.process).toEqual(staleRow);
-  expect(fact?.identityBefore).toMatchObject({ relation: beforeRelation });
-  expect(fact?.identityAfter).toMatchObject({ relation: afterRelation });
-});
+};
 
 it("retains owned generations across retries after their token becomes unreadable", () => {
   const owner = new ProcessOwnershipEvidenceOwner();
-  const owned: ProcessOwnershipFact = {
-    process: row,
-    state: "same-generation",
-    identityBefore: identity("start:owned"),
-    token: { state: "readable", runId: "run" },
-    identityAfter: identity("start:owned"),
-  };
-  owner.reconcile([owned], {
-    runId: "run",
-    listedRows: 1,
-    listedPids: new Set([row.pid]),
-    leaderPid: 1,
-    processGroupIds: new Set([row.processGroupId]),
-  });
+  const owned = sameGeneration("start:owned");
+  const scope = { ...listedScope, leaderPid: 1 };
+  owner.reconcile([owned], scope);
 
   const later = {
     ...owned,
     token: { state: "unavailable", reason: "environment denied" },
-    identityBefore: identity("start:owned"),
     identityAfter: identity("start:owned", "non-zombie", {
       state: "observed",
       parentPid: 1,
@@ -415,11 +306,9 @@ it("retains owned generations across retries after their token becomes unreadabl
     }),
   } satisfies ProcessOwnershipFact;
   const retained = owner.reconcile([later], {
-    runId: "run",
+    ...scope,
     listedRows: 0,
     listedPids: new Set(),
-    leaderPid: 1,
-    processGroupIds: new Set([row.processGroupId]),
   });
 
   expect(retained).toMatchObject([
@@ -440,13 +329,6 @@ it("retains owned generations across retries after their token becomes unreadabl
 
 it("upgrades an identity-unresolved candidate only after a same-generation token match", () => {
   const owner = new ProcessOwnershipEvidenceOwner();
-  const options = {
-    runId: "run",
-    listedRows: 1,
-    listedPids: new Set([row.pid]),
-    leaderPid: 42,
-    processGroupIds: new Set([row.processGroupId]),
-  };
   const unavailable: ProcessIdentityObservation = {
     state: "unavailable",
     reason: "native identity denied",
@@ -458,7 +340,7 @@ it("upgrades an identity-unresolved candidate only after a same-generation token
     token: { state: "unavailable", reason: "EPERM" },
     identityAfter: unavailable,
   };
-  expect(owner.reconcile([first], options)).toMatchObject([
+  expect(owner.reconcile([first], listedScope)).toMatchObject([
     {
       pid: row.pid,
       identity: undefined,
@@ -466,14 +348,8 @@ it("upgrades an identity-unresolved candidate only after a same-generation token
     },
   ]);
 
-  const current: ProcessOwnershipFact = {
-    process: row,
-    state: "same-generation",
-    identityBefore: identity("start:current"),
-    token: { state: "readable", runId: "run" },
-    identityAfter: identity("start:current"),
-  };
-  expect(owner.reconcile([current], options)).toMatchObject([
+  const current = sameGeneration("start:current");
+  expect(owner.reconcile([current], listedScope)).toMatchObject([
     {
       pid: row.pid,
       identity: "start:current",
@@ -485,21 +361,9 @@ it("upgrades an identity-unresolved candidate only after a same-generation token
 
 it("lets a successful native absence snapshot retire a token-matching old generation", () => {
   const owner = new ProcessOwnershipEvidenceOwner();
-  const owned: ProcessOwnershipFact = {
-    process: row,
-    state: "same-generation",
-    identityBefore: identity("start:owned"),
-    token: { state: "readable", runId: "run" },
-    identityAfter: identity("start:owned"),
-  };
-  const options = {
-    runId: "run",
-    listedRows: 1,
-    listedPids: new Set([row.pid]),
-    leaderPid: 1,
-    processGroupIds: new Set([row.processGroupId]),
-  };
-  owner.reconcile([owned], options);
+  const owned = sameGeneration("start:owned");
+  const scope = { ...listedScope, leaderPid: 1 };
+  owner.reconcile([owned], scope);
 
   const snapshotAbsence: ProcessIdentityObservation = {
     state: "absent",
@@ -512,40 +376,17 @@ it("lets a successful native absence snapshot retire a token-matching old genera
     identityAfter: snapshotAbsence,
   } satisfies ProcessOwnershipFact;
 
-  expect(owner.reconcile([contradictory], options)).toEqual([]);
+  expect(owner.reconcile([contradictory], scope)).toEqual([]);
   expect(owner.coverage.retainedOwned).toBe(0);
 });
 
 it("retains a newly verified replacement generation after retiring the old one", () => {
   const owner = new ProcessOwnershipEvidenceOwner();
-  const options = {
-    runId: "run",
-    listedRows: 1,
-    listedPids: new Set([row.pid]),
-    leaderPid: 1,
-    processGroupIds: new Set([row.processGroupId]),
-  };
-  owner.reconcile(
-    [
-      {
-        process: row,
-        state: "same-generation",
-        identityBefore: identity("start:old"),
-        token: { state: "readable", runId: "run" },
-        identityAfter: identity("start:old"),
-      },
-    ],
-    options,
-  );
+  const scope = { ...listedScope, leaderPid: 1 };
+  owner.reconcile([sameGeneration("start:old")], scope);
 
-  const replacement: ProcessOwnershipFact = {
-    process: row,
-    state: "same-generation",
-    identityBefore: identity("start:new"),
-    token: { state: "readable", runId: "run" },
-    identityAfter: identity("start:new"),
-  };
-  expect(owner.reconcile([replacement], options)).toMatchObject([
+  const replacement = sameGeneration("start:new");
+  expect(owner.reconcile([replacement], scope)).toMatchObject([
     {
       pid: row.pid,
       identity: "start:new",
@@ -563,27 +404,11 @@ it("retains only related unresolved rows and retires them on replacement", () =>
     parentPid: 42,
     processGroupId: 55,
   };
-  const unreadable: ProcessOwnershipFact = {
-    process: candidate,
-    state: "same-generation",
-    identityBefore: identity("start:maybe-owned", "non-zombie", {
-      state: "observed",
-      parentPid: 42,
-      processGroupId: 55,
-    }),
-    token: { state: "unavailable", reason: "permission denied" },
-    identityAfter: identity("start:maybe-owned", "non-zombie", {
-      state: "observed",
-      parentPid: 42,
-      processGroupId: 55,
-    }),
-  };
+  const denied = { state: "unavailable", reason: "permission denied" } as const;
+  const unreadable = sameGeneration("start:maybe-owned", candidate, denied);
   const options = {
-    runId: "run",
-    listedRows: 1,
-    listedPids: new Set([77]),
-    leaderPid: 42,
-    processGroupIds: new Set<number>([42]),
+    ...listedScope,
+    listedPids: new Set([candidate.pid]),
   };
   expect(owner.reconcile([unreadable], options)).toMatchObject([
     {
@@ -593,20 +418,11 @@ it("retains only related unresolved rows and retires them on replacement", () =>
     },
   ]);
 
-  const reparented = {
-    ...unreadable,
-    process: { ...candidate, parentPid: 1, processGroupId: 100 },
-    identityBefore: identity("start:maybe-owned", "non-zombie", {
-      state: "observed",
-      parentPid: 1,
-      processGroupId: 100,
-    }),
-    identityAfter: identity("start:maybe-owned", "non-zombie", {
-      state: "observed",
-      parentPid: 1,
-      processGroupId: 100,
-    }),
-  } satisfies ProcessOwnershipFact;
+  const reparented = sameGeneration(
+    "start:maybe-owned",
+    { ...candidate, parentPid: 1, processGroupId: 100 },
+    denied,
+  );
   expect(
     owner.reconcile([reparented], {
       ...options,
@@ -644,45 +460,17 @@ it("requires a retained owned parent to be present as the same native generation
     parentPid: 70,
     processGroupId: 71,
   };
-  const parentFact: ProcessOwnershipFact = {
-    process: parent,
-    state: "same-generation",
-    identityBefore: identity("start:parent", "non-zombie", {
-      state: "observed",
-      parentPid: 1,
-      processGroupId: 70,
-    }),
-    token: { state: "readable", runId: "run" },
-    identityAfter: identity("start:parent", "non-zombie", {
-      state: "observed",
-      parentPid: 1,
-      processGroupId: 70,
-    }),
-  };
+  const parentFact = sameGeneration("start:parent", parent);
   const options = {
-    runId: "run",
-    listedRows: 1,
+    ...listedScope,
     listedPids: new Set([parent.pid]),
-    leaderPid: 42,
-    processGroupIds: new Set<number>([42]),
   };
   owner.reconcile([parentFact], options);
 
-  const unreadableChild: ProcessOwnershipFact = {
-    process: child,
-    state: "same-generation",
-    identityBefore: identity("start:child", "non-zombie", {
-      state: "observed",
-      parentPid: 70,
-      processGroupId: 71,
-    }),
-    token: { state: "unavailable", reason: "permission denied" },
-    identityAfter: identity("start:child", "non-zombie", {
-      state: "observed",
-      parentPid: parent.pid,
-      processGroupId: child.processGroupId,
-    }),
-  };
+  const unreadableChild = sameGeneration("start:child", child, {
+    state: "unavailable",
+    reason: "permission denied",
+  });
   expect(
     owner.reconcile([unreadableChild], {
       ...options,
@@ -713,28 +501,15 @@ it("requires a retained owned parent to be present as the same native generation
 
 it("does not retain unrelated transient rows and reports table coverage as unknown", () => {
   const owner = new ProcessOwnershipEvidenceOwner();
-  const unrelated: ProcessOwnershipFact = {
-    process: { ...row, pid: 88, parentPid: 1, processGroupId: 88 },
-    state: "same-generation",
-    identityBefore: identity("start:unrelated", "non-zombie", {
-      state: "observed",
-      parentPid: 1,
-      processGroupId: 88,
-    }),
-    token: { state: "unavailable", reason: "temporary permission error" },
-    identityAfter: identity("start:unrelated", "non-zombie", {
-      state: "observed",
-      parentPid: 1,
-      processGroupId: 88,
-    }),
-  };
+  const unrelated = sameGeneration(
+    "start:unrelated",
+    { ...row, pid: 88, processGroupId: 88 },
+    { state: "unavailable", reason: "temporary permission error" },
+  );
   expect(
     owner.reconcile([unrelated], {
-      runId: "run",
-      listedRows: 1,
+      ...listedScope,
       listedPids: new Set([88]),
-      leaderPid: 42,
-      processGroupIds: new Set([42]),
     }),
   ).toEqual([]);
   expect(owner.coverage).toMatchObject({
@@ -750,10 +525,7 @@ it("preserves the caller's cancellation reason after the final identity read", a
   const reason = new Error("caller stopped final identity read");
   let identityRead = 0;
   const host: ProcessOwnershipHost = {
-    ...hostFor([
-      new Map([[row.pid, identity("start:42")]]),
-      new Map([[row.pid, identity("start:42")]]),
-    ]),
+    ...hostFor([]),
     processIdentities: async () => {
       identityRead += 1;
       if (identityRead === 2) controller.abort(reason);

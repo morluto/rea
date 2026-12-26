@@ -1,6 +1,7 @@
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, delimiter, dirname, join } from "node:path";
 
 export const digest = async (path) =>
   createHash("sha256")
@@ -49,6 +50,7 @@ export async function buildJvmFixture(directory, environment, commands) {
   for (const [name, text] of Object.entries(FIXTURE_SOURCES))
     await writeFile(join(source, name), `${text}\n`);
   await execute(tool("javac"), [
+    "-proc:none",
     "--release",
     "17",
     "-g",
@@ -71,6 +73,7 @@ export async function buildJvmFixture(directory, environment, commands) {
     classpath.push(path);
   }
   await execute(tool("javac"), [
+    "-proc:none",
     "--release",
     "17",
     "-g",
@@ -78,10 +81,34 @@ export async function buildJvmFixture(directory, environment, commands) {
     classpath.join(delimiter),
     "-d",
     classes,
-    ...["Plain.java", "Probe.java", "Unselected.java"].map((name) =>
-      join(source, name),
-    ),
+    ...["Probe.java", "Unselected.java"].map((name) => join(source, name)),
   ]);
+  const compilePlain = async (root, flags) => {
+    await mkdir(root);
+    await execute(tool("javac"), [
+      "-proc:none",
+      ...flags,
+      "-g",
+      "-d",
+      root,
+      join(source, "Plain.java"),
+    ]);
+    return join(root, "Plain.class");
+  };
+  const java8Path = await compilePlain(join(directory, "legacy"), [
+    "--release",
+    "8",
+  ]);
+  const classPath = await compilePlain(join(directory, "current"), []);
+  const major = async (file) => (await readFile(file)).readUInt16BE(6);
+  const classVersions = {
+    java8: await major(java8Path),
+    java17: await major(join(classes, "fixture", "Probe.class")),
+    host: await major(classPath),
+  };
+  assert.equal(classVersions.java8, 52);
+  assert.equal(classVersions.java17, 61);
+  assert.ok(classVersions.host >= 61);
   const jarPath = join(directory, "fixture.jar");
   await execute(tool("jar"), [
     "--create",
@@ -91,14 +118,25 @@ export async function buildJvmFixture(directory, environment, commands) {
     classes,
     "fixture",
   ]);
-  const classPath = join(classes, "Plain.class");
+  const zipPath = join(directory, "service package.zip");
+  await copyFile(jarPath, zipPath);
   const probePath = join(classes, "fixture", "Probe.class");
   const helper = join(dependencies, "dependency", "Helper.class");
   const caseFixture = await buildCaseFixture(tool, directory, execute);
+  const damagedPath = await buildDamagedJar(tool, directory, execute, {
+    java8Path,
+    probePath,
+  });
+  const truncatedPath = join(directory, "truncated.jar");
+  await writeFile(truncatedPath, Buffer.from("504b0304", "hex"));
   const inputs = await Promise.all(
     [
       classPath,
+      java8Path,
       jarPath,
+      truncatedPath,
+      damagedPath,
+      zipPath,
       probePath,
       helper,
       caseFixture.casePath,
@@ -110,14 +148,46 @@ export async function buildJvmFixture(directory, environment, commands) {
   );
   return {
     classPath,
+    java8Path,
+    classVersions,
     probePath,
     helper,
     jarPath,
+    damagedPath,
+    truncatedPath,
+    zipPath,
     classpath,
     inputs,
     javacVersion,
     ...caseFixture,
   };
+}
+
+async function buildDamagedJar(
+  tool,
+  directory,
+  execute,
+  { java8Path, probePath },
+) {
+  const damagedPath = join(directory, "damaged.jar");
+  const damagedRoot = join(directory, "damaged");
+  await mkdir(join(damagedRoot, "fixture"), { recursive: true });
+  await writeFile(
+    join(damagedRoot, "fixture", "Probe.class"),
+    (await readFile(probePath)).subarray(0, 14),
+  );
+  await execute(tool("jar"), [
+    "--create",
+    "--file",
+    damagedPath,
+    "-C",
+    dirname(java8Path),
+    basename(java8Path),
+    "-C",
+    damagedRoot,
+    "fixture/Probe.class",
+  ]);
+  return damagedPath;
 }
 
 async function buildCaseFixture(tool, directory, execute) {
@@ -134,7 +204,14 @@ async function buildCaseFixture(tool, directory, execute) {
       source,
       `package fixture; public class ${name} { public String marker() { return "REA_JVM_FIXTURE_${marker}"; } }`,
     );
-    await execute(tool("javac"), ["--release", "17", "-d", root, source]);
+    await execute(tool("javac"), [
+      "-proc:none",
+      "--release",
+      "17",
+      "-d",
+      root,
+      source,
+    ]);
     arguments_.push("-C", root, `fixture/${name}.class`);
   }
   await execute(tool("jar"), arguments_);
@@ -152,6 +229,7 @@ async function buildCaseFixture(tool, directory, execute) {
 export function jvmScenarios(fixture) {
   const scenarios = [
     { name: "class", path: fixture.classPath, classpath: [] },
+    { name: "java8", path: fixture.java8Path, classpath: [] },
     {
       name: "omitted",
       path: fixture.probePath,
@@ -177,7 +255,15 @@ export function jvmScenarios(fixture) {
       overrides: true,
     },
     {
+      name: "zip",
+      path: fixture.zipPath,
+      classpath: fixture.classpath,
+      class_prefix: "fixture/Probe",
+      overrides: true,
+    },
+    {
       name: "prefix",
+      summary: true,
       path: fixture.jarPath,
       classpath: fixture.classpath,
       class_prefix: "fixture/Probe",

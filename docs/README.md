@@ -34,6 +34,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Differential verification with an external oracle](guides/native/differential-verification-with-external-oracle.md)
 - [Go binary build metadata](guides/native/go-binaries.md)
 - [DWARF compile units](guides/native/dwarf-units.md)
+- [Delphi MAP symbols and source lines](guides/native/delphi-map.md)
 - [Native toolchain identification](guides/native/native-toolchain.md)
 - [Offline binary diagnostics](guides/native/binary-diagnostics.md)
 - [YARA rule matches](guides/native/yara-matches.md)
@@ -104,6 +105,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Apple Application Inventory Projection](guides/apple/apple-application-analysis.md)
 - [Apple IPS crash reports](apple-ips.md)
+- [Apple provisioning profiles](guides/apple/provisioning-profiles.md)
 - [Classic Mac OS PEF containers](guides/apple/pef-containers.md)
 
 ## .NET assemblies
@@ -130,6 +132,8 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Android sparse images](guides/firmware/android-sparse-image.md)
 - [UBI images](guides/firmware/ubi-images.md)
 - [Linux romfs images](guides/firmware/romfs-images.md)
+- [ext4 images](guides/firmware/ext4-images.md)
+- [EROFS images](guides/firmware/erofs-images.md)
 - [Flattened devicetree inspection](devicetree.md)
 - [ESP flash images](esp-flash-image.md)
 - [ESP-IDF NVS partitions](guides/firmware/esp-nvs.md)
@@ -163,7 +167,9 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Debian package inspection](deb-package.md)
 - [CPython pyc inspection](python-pyc.md)
 - [Python wheel inspection](guides/artifacts/python-wheel.md)
+- [Reconstruct source for one JVM class](guides/artifacts/jvm-selected-class.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
+- [Minecraft region files](guides/artifacts/anvil-regions.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
 - [UnityFS AssetBundle archives](unityfs.md)
@@ -179,6 +185,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [ISO 9660 disc images](guides/firmware/iso9660-images.md)
 - [tar and gzip-compressed tar archives](tar-archives.md)
 - [Unix ar archives](guides/artifacts/ar-archives.md)
+- [Java runtime images (jimage)](guides/artifacts/jimage-runtime-images.md)
 - [MetaTrader compiled programs (EX4 and EX5)](guides/artifacts/mql-programs.md)
 - [Nintendo Switch NSO and NRO executables](guides/firmware/switch-executables.md)
 - [GPU asset headers: DDS, GLB, KTX and KTX2](gpu-asset-headers.md)
@@ -191,6 +198,8 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## EVM contracts
 
 - [Offline EVM bytecode](guides/evm/evm-bytecode.md)
+- [Solidity metadata verification](guides/evm/solidity-metadata.md)
+- [Solidity ABI payload decoding](guides/evm/solidity-abi-payloads.md)
 
 ## Databases and recorded packets
 
@@ -199,6 +208,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Packet capture summaries](guides/data/pcap-analysis.md)
 - [Offline Cargo manifests](guides/data/cargo-manifests.md)
 - [Offline Windows event logs](guides/data/evtx-archives.md)
+- [Saved .NET traces](guides/data/dotnet-traces.md)
 
 ## Audit logs
 
@@ -222,6 +232,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Windows Ghidra P0](providers/windows-ghidra-p0.md)
 - [Headerless raw-binary analysis with Ghidra](providers/raw-binary.md)
 - [Binary Ninja headless provider](providers/binary-ninja-headless.md)
+- [Mach-O dSYM companion](providers/dsym.md)
 - [IDA provider](providers/ida-provider.md)
 - [JEB instrumentation and analysis](providers/jeb-analysis.md)
 - [GameCube DOL analysis through Ghidra](ghidra-dol.md)
@@ -236,8 +247,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Directory identity](reference/directory-identity.md)
 - [Reconstruction obligation ledgers](reference/reconstruction-obligation-ledgers.md)
 - [Reconstruction coverage](reconstruction-coverage.md)
-- [REA guide](rea-guide.md)
-- [Architecture patterns](architecture-patterns.md)
+- [How REA records evidence](rea-guide.md)
 
 ## Development and verification
 

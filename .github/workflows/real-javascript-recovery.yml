@@ -55,7 +55,11 @@ jobs:
           tar -xzf "$RUNNER_TEMP/rea-wakaru/release.tar.gz" -C "$RUNNER_TEMP/rea-wakaru" wakaru
           printf '%s  %s\n' 664fa06782a61eda7ed15885134b52525fd565dd77607e642062ceb6cd927c38 "$RUNNER_TEMP/rea-wakaru/wakaru" | sha256sum --check
       - name: Install isolated fixture compilers
-        run: npm install --prefix "$RUNNER_TEMP/rea-fixture-compilers" --ignore-scripts --no-audit --no-fund esbuild@0.25.10 webpack@5.101.3
+        run: |
+          prefix="$RUNNER_TEMP/rea-fixture-compilers"
+          mkdir -p "$prefix"
+          cp scripts/fixtures/javascript-recovery/package{,-lock}.json "$prefix/"
+          npm ci --prefix "$prefix" --ignore-scripts --no-audit --no-fund
       - run: npm run build:cached
       - run: npm run verify:javascript:recovery
         env:

@@ -58,9 +58,9 @@ files up to 512 MiB are admitted whatever their size. A changed
 file is refused. A malformed header, a Mach-O segment or encryption command that
 fails admission, or a program, section, or segment payload declared outside the
 file returns no partial report; in a universal Mach-O, one bad slice leaves the
-other slices. A symbol table or
-symbol name over its budget leaves the import rows `unknown` and keeps the
-header rows. A GNU property note over its budget, or a compressed note section
+other slices. A symbol-name scan or a Mach-O symbol table that ends over its
+budget leaves the imports it has not found `unknown`; an import already found
+stays `enabled`. The header rows remain. A GNU property note over its budget, or a compressed note section
 that may hold one, leaves the CET and BTI/PAC rows `unknown` and keeps the header
 rows.
 

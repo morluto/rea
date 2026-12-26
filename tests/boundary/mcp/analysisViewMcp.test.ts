@@ -1,4 +1,8 @@
 import { evidenceResult } from "../../support/mcp/toolResult.js";
+import * as evidenceInputResolver from "../../../src/application/EvidenceInputResolver.js";
+import * as byteBoundedViewRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
+import { BUNDLE_COMPARISON_PROVIDER } from "../../../src/domain/investigationProviders.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { agentBudgetDelivery } from "../../../src/domain/agentResultBudget.js";
 import {
   canonicalInputSchema,
@@ -19,9 +23,12 @@ import {
   environmentManifestHar,
 } from "../../fixtures/historicalHar.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+} from "../../fixtures/mcpToolError.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
-import { afterAll, expect, it, onTestFinished } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
@@ -61,7 +68,12 @@ import {
   timedCaptureEvidence,
 } from "../../fixtures/analysisView.js";
 import { BOOK_ROWS } from "../../fixtures/environmentStateWrites.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import {
+  createDeferred,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createLinkedIl2cppMetadataFixture } from "../../fixtures/il2cpp/metadata.js";
 import { ggufFixture } from "../../fixtures/model/model.js";
@@ -70,6 +82,8 @@ import {
   FIXTURE_RETURN_TYPE_NAME,
 } from "../../fixtures/il2cpp/binary.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { EVIDENCE_JSON_CACHE_CODE_UNITS } from "../../../src/domain/analysisView/evidenceJsonView.js";
+import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { il2cppMetadataSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/il2cppMetadataSummarySchema.js";
 import {
   BINARY_LAYOUT_TEST_PROVIDER,
@@ -288,6 +302,294 @@ const connect = async (
   });
 };
 
+const bundleComparisonFixture = (count: number, malformed?: number) => {
+  const changes = Array.from({ length: count }, (_, index) => ({
+    entity: "evidence",
+    key: `record-${index}`,
+    classification: index === malformed ? "malformed" : "added",
+    conclusion_kind: "observed_change",
+    left_evidence_ids: [],
+    right_evidence_ids: [`ev_${index.toString(16).padStart(64, "0")}`],
+    left_digest: null,
+    right_digest: "b".repeat(64),
+    limitations: [],
+  }));
+  return createEvidence(
+    unknownTarget("derived-from-linked-evidence"),
+    BUNDLE_COMPARISON_PROVIDER,
+    {
+      predicateType: "rea.bundle-comparison",
+      operation: "compare_bundles",
+      parameters: {},
+      result: {
+        status: "changed",
+        left_bundle_sha256: "a".repeat(64),
+        right_bundle_sha256: "b".repeat(64),
+        summary: {
+          records_unchanged: 0,
+          records_added: count,
+          records_removed: 0,
+          records_changed: 0,
+          unknowns_unchanged: 0,
+          unknowns_added: 0,
+          unknowns_removed: 0,
+          unknowns_advanced: 0,
+          unknowns_diverged: 0,
+          unresolved: 0,
+        },
+        changes,
+        limitations: [],
+      },
+      confidence: "derived",
+      authority: "analyst-inference",
+    },
+  );
+};
+
+const bundleComparisonPage = (evidenceId: string, offset = 0) => ({
+  name: "inspect_analysis_view",
+  arguments: {
+    source: { kind: "retained-evidence", evidence_id: evidenceId },
+    view: { kind: "bundle-comparison", offset, limit: 1 },
+  },
+});
+
+it("stops a cold bundle comparison before selecting the page after cancellation", async () => {
+  const { client, session } = await connect();
+  const count = 2_049;
+  const parent = bundleComparisonFixture(count);
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const controller = new AbortController();
+  const reachedCancellation = createDeferred<void>();
+  const originalResolve = evidenceInputResolver.resolveEvidenceInput;
+  const resolve = vi
+    .spyOn(evidenceInputResolver, "resolveEvidenceInput")
+    .mockImplementationOnce((...args) => {
+      const result = originalResolve(...args);
+      if (result.ok && result.value.evidence_id === parent.evidence_id) {
+        setImmediate(() => {
+          controller.abort();
+          reachedCancellation.resolve();
+        });
+      }
+      return result;
+    });
+  const page = vi.spyOn(byteBoundedViewRows, "selectByteBoundedViewRows");
+  const observed = observeToolCall("inspect_analysis_view", { kind: "none" });
+  try {
+    const request = client.callTool(bundleComparisonPage(parent.evidence_id), {
+      signal: controller.signal,
+    });
+    const outcome = await request.then(
+      (reply) => ({ status: "fulfilled", reply }),
+      () => ({ status: "rejected" }),
+    );
+    expect(resolve, JSON.stringify(outcome)).toHaveBeenCalledTimes(1);
+    expect(resolve.mock.results[0]?.value).toMatchObject({
+      ok: true,
+      value: { evidence_id: parent.evidence_id },
+    });
+    await reachedCancellation.promise;
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "cancelled bundle comparison page",
+    );
+    expect(page).not.toHaveBeenCalled();
+    expect(outcome.status).toBe("rejected");
+    expect(observed.replies).toEqual([]);
+    expect(
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id),
+    ).toEqual([parent.evidence_id]);
+  } finally {
+    controller.abort();
+    observed.restore();
+    page.mockRestore();
+    resolve.mockRestore();
+  }
+  await expect(client.ping()).resolves.toEqual({});
+  for (const offset of [0, count - 1]) {
+    const reply = await client.callTool(
+      bundleComparisonPage(parent.evidence_id, offset),
+    );
+    expect(
+      parseEvidence(reply.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      items: [{ key: `record-${offset}`, classification: "added" }],
+      coverage: {
+        examined: 1,
+        total: count,
+        next_offset: offset === 0 ? 1 : null,
+      },
+    });
+  }
+});
+
+it("reports the original index of a malformed bundle change outside the requested page", async () => {
+  const { client, session } = await connect();
+  const parent = bundleComparisonFixture(2_049, 2_048);
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const reply = await client.callTool(bundleComparisonPage(parent.evidence_id));
+  expect(parseMcpToolError(reply).error).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: [
+            "source",
+            "normalized_result",
+            "changes",
+            2_048,
+            "classification",
+          ],
+        }),
+      ]),
+    },
+  });
+});
+
+it("cancels a far seek in an oversized retained Evidence JSON window", async () => {
+  const { client, session } = await connect();
+  const parent = createEvidence(
+    { path: "/fixtures/paged.txt", format: "file", sha256: "a".repeat(64) },
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "paging_fixture",
+      parameters: {},
+      result: { text: "x".repeat(EVIDENCE_JSON_CACHE_CODE_UNITS + 1) },
+    },
+  );
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const expected = JSON.stringify(parent);
+  const offset = expected.length - 25;
+  const argumentsFor = (offset: number) => ({
+    source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+    view: { kind: "evidence-json", offset, limit: 1 },
+    retain_page: false,
+  });
+  const name = "inspect_analysis_view";
+  const controller = new AbortController();
+  const interruption = createDeferred<number>();
+  const cursorClosed = createDeferred<number>();
+  const jsonParts = jsonSerialization.jsonParts;
+  let armed = false;
+  let claimed = false;
+  const spy = vi.spyOn(jsonSerialization, "jsonParts");
+  spy.mockImplementation(function* (value, pretty) {
+    let seeking = false;
+    let traversed = 0;
+    try {
+      for (const part of jsonParts(value, pretty)) {
+        if (
+          armed &&
+          !claimed &&
+          value !== null &&
+          typeof value === "object" &&
+          "evidence_id" in value &&
+          value.evidence_id === parent.evidence_id
+        ) {
+          seeking = claimed = true;
+          setImmediate(() => {
+            interruption.resolve(traversed);
+            controller.abort();
+          });
+        }
+        if (seeking) traversed += part.length;
+        yield part;
+      }
+    } finally {
+      if (seeking) cursorClosed.resolve(traversed);
+    }
+  });
+  try {
+    const prefix = await client.callTool({ name, arguments: argumentsFor(0) });
+    expect(prefix.isError).not.toBe(true);
+    armed = true;
+    const read = client.callTool(
+      { name, arguments: argumentsFor(offset) },
+      { signal: controller.signal },
+    );
+    const outcome = await read.then(
+      () => "fulfilled",
+      () => "rejected",
+    );
+    expect(await interruption.promise).toBeLessThan(offset);
+    expect(outcome).toBe("rejected");
+    expect(await cursorClosed.promise).toBeLessThan(offset);
+    const retry = await client.callTool({
+      name,
+      arguments: argumentsFor(offset),
+    });
+    expect(
+      parseEvidence(retry.structuredContent).normalized_result,
+    ).toMatchObject({
+      text: expected[offset],
+      coverage: {
+        examined: 1,
+        total: expected.length,
+        next_offset: offset + 1,
+      },
+    });
+  } finally {
+    controller.abort();
+    spy.mockRestore();
+  }
+}, 20_000);
+
+it("retains a selected view and its parent without encoding success after cancellation", async () => {
+  const { client, session } = await connect();
+  const root = await createTestTempDirectory("rea-view-cancel-");
+  const path = join(root, "api.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      openapi: "3.1.0",
+      paths: { "/items": { get: { operationId: "listItems" } } },
+    }),
+  );
+  const name = "inspect_api_contract";
+  const view = { kind: "api-contract", collection: "operations" };
+  const controller = new AbortController();
+  const reason = new Error("cancel before selected view encoding");
+  const observed = observeToolCall(name, { kind: "none" });
+  onTestFinished(() => observed.restore());
+  const selected = ToolResultDelivery.prototype.toSelectedViewToolResult;
+  const delivery = vi
+    .spyOn(ToolResultDelivery.prototype, "toSelectedViewToolResult")
+    .mockImplementationOnce(function (this: ToolResultDelivery, ...args) {
+      controller.abort(reason);
+      return selected.apply(this, args);
+    });
+  onTestFinished(() => {
+    delivery.mockRestore();
+  });
+  const request = { name, arguments: { path, view } };
+  await expect(
+    client.callTool(request, { signal: controller.signal }),
+  ).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining(reason.message),
+  });
+  const serverSide = new Promise<never>(() => undefined);
+  await observed.cancelled(serverSide, "selected view reply encoding");
+  await observed.settled(serverSide, "cancelled selected view");
+  expect(observed.replies).toEqual([]);
+  expect(delivery).toHaveBeenCalledTimes(1);
+  const [call] = delivery.mock.calls;
+  const [prepared] = delivery.mock.results;
+  if (call === undefined || prepared?.type !== "return")
+    throw new Error("Expected selected view delivery");
+  parseCancelledMcpDelivery(await prepared.value);
+  const [page, { parent }] = call;
+  expect(session.evidenceById(page.evidence_id)).toEqual(page);
+  expect(session.evidenceById(parent.evidence_id)).toEqual(parent);
+  await expect(client.ping()).resolves.toEqual({});
+  const next = await client.callTool(request);
+  expect(parseEvidence(next.structuredContent).normalized_result).toMatchObject(
+    { items: [{ method: "GET", path: "/items" }] },
+  );
+});
+
 it("selects every IL2CPP native type reference by rendered name with stable row identity", async () => {
   const { client } = await connect();
   const root = await createTestTempDirectory("rea-il2cpp-native-names-");
@@ -482,8 +784,8 @@ it("directs unsupported parent views to the evidence-json view", async () => {
     await readFile("docs/error-contract.schema.json", "utf8"),
   );
   for (const source of [
-    { kind: "inline", evidence: parent },
     { kind: "retained-evidence", evidence_id: parent.evidence_id },
+    { kind: "inline", evidence: parent },
     { kind: "evidence-file", path: file },
   ]) {
     const response = await client.callTool({
@@ -505,12 +807,22 @@ it("directs unsupported parent views to the evidence-json view", async () => {
       },
     });
     expect(error).not.toHaveProperty("recovery");
+    expect(error.remediation.action).toContain(
+      'For a retained-evidence source, set top-level "retain_page": false',
+    );
     const page = await client.callTool({
       name: "inspect_analysis_view",
-      arguments: { source, view: { kind: "evidence-json" } },
+      arguments: {
+        source,
+        view: { kind: "evidence-json" },
+        ...(source.kind === "retained-evidence" ? { retain_page: false } : {}),
+      },
     });
     expect(page.isError, JSON.stringify(page.content)).not.toBe(true);
-    const { normalized_result: view } = parseEvidence(page.structuredContent);
+    const evidence = parseEvidence(page.structuredContent);
+    if (source.kind === "retained-evidence")
+      expect(session.evidenceById(evidence.evidence_id)).toBeUndefined();
+    const view = evidence.normalized_result;
     expect(view).toMatchObject({
       kind: "evidence-json",
       coverage: { exhausted: true },

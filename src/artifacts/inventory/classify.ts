@@ -13,7 +13,6 @@ import {
   artifactFormatFailure,
   truncatedArtifact,
 } from "../../resources/index.js";
-import { nesContainerFormat } from "../../domain/inesContainer.js";
 import {
   resolveArtifactReaderLimits,
   type ArtifactReaderLimits,
@@ -27,7 +26,10 @@ import {
   type EspFlashSelection,
 } from "../../domain/firmware/espFlashLocation.js";
 import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
-import { isTruncatedQualcommMbnSelection } from "../../domain/artifactFormatRecognition.js";
+import {
+  isTruncatedQualcommMbnSelection,
+  recognizeArchiveHeader,
+} from "../../domain/artifactFormatRecognition.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import { isTruncatedRiffXma2Selection } from "../../domain/mediaAssetFormats.js";
 import {
@@ -59,7 +61,6 @@ import {
 import { createArtifactClassificationProbe } from "../ArtifactClassificationProbe.js";
 import type { ArtifactOccurrence } from "../../domain/artifactGraph.js";
 import {
-  hasZipSignature,
   hasTrailingZipArchive,
   zipRootPackageFormat,
 } from "../../domain/zipPackageFormat.js";
@@ -77,7 +78,8 @@ import type {
   ArtifactInventoryRootNativeFacts,
 } from "./types.js";
 import { readFatSliceHeaders } from "../../domain/apple/machoContainer.js";
-import { readJvmClassIdentity } from "../../domain/apple/jvmClassFile.js";
+import { readJvmClassIdentity } from "../../domain/java/jvmClassFile.js";
+import type { JvmClassMetadata } from "../../domain/formatMetadata/jvmClassMetadata.js";
 import {
   hasDiskImageSignature,
   rawDiskImageHeaderTruncation,
@@ -108,6 +110,7 @@ type RootInventoryClassification = RootClassification & {
   readonly readerAdmission: ArtifactReaderAdmission | undefined;
   readonly rootNativeFacts?: ArtifactInventoryRootNativeFacts | undefined;
   readonly recognitionLimitations?: readonly string[];
+  readonly jvmClass?: JvmClassMetadata;
 };
 
 const asRootNativeFormat = (
@@ -135,7 +138,7 @@ export const classifyAndHashRootForInventory = async (
     | "asarHeaderAdmission"
     | "selectedPath"
     | "expectedRootSha256"
-    | "admittedRootFormat"
+    | "admittedJvmClass"
     | "espFlashSelection"
     | "selectedRootFormat"
     | "readerLimits"
@@ -221,23 +224,27 @@ export const classifyAndHashRootForInventory = async (
         options.expectedRootSha256,
         admittedDigest.sha256,
       );
-    const { admission: classified, rootNativeFacts } =
-      admittedDigest !== undefined && options.admittedRootFormat === "jvm-class"
-        ? {
-            admission: options.admittedRootFormat,
-            rootNativeFacts: NO_ROOT_NATIVE_FACTS,
-          }
-        : await classifyRootFormat(
-            path,
-            source,
-            probes,
-            options.signal,
-            options.asarHeaderAdmission,
-            options.selectedPath,
-            options.espFlashSelection,
-            options.selectedRootFormat,
-            options.readerLimits,
-          );
+    const {
+      admission: classified,
+      rootNativeFacts,
+      jvmClass,
+    } = admittedDigest !== undefined && options.admittedJvmClass !== undefined
+      ? {
+          admission: options.admittedJvmClass.kind,
+          rootNativeFacts: NO_ROOT_NATIVE_FACTS,
+          jvmClass: options.admittedJvmClass,
+        }
+      : await classifyRootFormat(
+          path,
+          source,
+          probes,
+          options.signal,
+          options.asarHeaderAdmission,
+          options.selectedPath,
+          options.espFlashSelection,
+          options.selectedRootFormat,
+          options.readerLimits,
+        );
     const format =
       typeof classified === "string" ? classified : classified.kind;
     const digest =
@@ -257,6 +264,7 @@ export const classifyAndHashRootForInventory = async (
         format,
         digest,
         rootNativeFacts,
+        ...(jvmClass === undefined ? {} : { jvmClass }),
         ...(recognitionLimitations.length === 0
           ? {}
           : { recognitionLimitations }),
@@ -376,6 +384,14 @@ const NO_ROOT_NATIVE_FACTS: ArtifactInventoryRootNativeFacts = {
   malformedPe: false,
 };
 
+const JVM_CLASS_MAGIC = Buffer.from([0xca, 0xfe, 0xba, 0xbe]);
+const JVM_CLASS_HEADER_BYTES = 8;
+const hasCutJvmClassMagic = (prefix: Uint8Array, fileSize: number): boolean =>
+  prefix.length > 0 &&
+  prefix.length === fileSize &&
+  prefix.length < JVM_CLASS_MAGIC.length &&
+  JVM_CLASS_MAGIC.subarray(0, prefix.length).equals(prefix);
+
 const readRootHeaderEvidence = async (
   handle: FileHandle,
   evidence: ArtifactClassificationEvidence,
@@ -405,6 +421,29 @@ const readRootHeaderEvidence = async (
   };
 };
 
+const readRootSignatures = async (
+  evidence: ArtifactClassificationEvidence,
+  archiveBytes: number,
+  read: ReturnType<typeof createCachedPrefixReader>,
+): Promise<ArtifactClassificationEvidence> => {
+  const suffix =
+    evidence.suffix === undefined &&
+    archiveBytes >= DFUSE_SUFFIX_BYTES &&
+    hasDfuSePrefix(evidence.prefix)
+      ? await read(archiveBytes - DFUSE_SUFFIX_BYTES, DFUSE_SUFFIX_BYTES)
+      : evidence.suffix;
+  const iso9660Descriptor =
+    evidence.iso9660Descriptor === undefined &&
+    archiveBytes >= ISO9660_RECOGNITION_BYTES
+      ? await read(ISO9660_DESCRIPTOR_OFFSET, ISO9660_SIGNATURE_BYTES)
+      : evidence.iso9660Descriptor;
+  return {
+    ...evidence,
+    ...(suffix === undefined ? {} : { suffix }),
+    ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
+  };
+};
+
 const classifyRootFormat = async (
   path: string,
   source: RootInventorySource,
@@ -420,9 +459,14 @@ const classifyRootFormat = async (
     | ArtifactOccurrence["artifact_format"]
     | ArtifactFormatAdmission;
   readonly rootNativeFacts: ArtifactInventoryRootNativeFacts;
+  readonly jvmClass?: JvmClassMetadata;
 }> => {
   const { handle } = source;
-  const probe = createArtifactClassificationProbe(asarHeaderAdmission);
+  const probe = createArtifactClassificationProbe(
+    asarHeaderAdmission,
+    "root",
+    source.initial.size,
+  );
   const chunk = Buffer.alloc(64 * 1024);
   while (probe.length < probe.limit) {
     abortIfNeeded(signal);
@@ -487,15 +531,35 @@ const classifyRootFormat = async (
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
     };
   }
-  if (evidence.fatHeader.state === "not-fat" && evidence.fatHeader.jvmClass)
-    return { admission: "jvm-class", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
-  if (
-    archiveBytes > evidence.prefix.length &&
-    (await readJvmClassIdentity(evidence.prefix, archiveBytes, read))
-  )
-    return { admission: "jvm-class", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
-  if (nesContainerFormat(evidence.prefix) !== undefined)
-    return { admission: "ines", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
+  if (hasCutJvmClassMagic(evidence.prefix, archiveBytes))
+    throw truncatedArtifact(
+      "jvm-class",
+      `JVM class header requires ${String(JVM_CLASS_HEADER_BYTES)} bytes; the file is ${String(archiveBytes)} bytes.`,
+      {
+        offset: 0,
+        field: "header",
+        availableBytes: archiveBytes,
+        requiredBytes: JVM_CLASS_HEADER_BYTES,
+      },
+    );
+  const jvmClass =
+    archiveBytes > evidence.prefix.length
+      ? await readJvmClassIdentity(evidence.prefix, archiveBytes, read)
+      : evidence.fatHeader.state === "not-fat"
+        ? evidence.fatHeader.jvmClass
+        : undefined;
+  if (jvmClass != null)
+    return {
+      admission: jvmClass.kind,
+      rootNativeFacts: NO_ROOT_NATIVE_FACTS,
+      jvmClass,
+    };
+  const header = recognizeArchiveHeader({
+    prefix: evidence.prefix,
+    fileSize: archiveBytes,
+  });
+  if (header?.state === "recognized" && header.format !== "zip")
+    return { admission: header.format, rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   const mzTruncation = dosMzFixedHeaderTruncation(
     evidence.prefix,
     archiveBytes,
@@ -509,9 +573,10 @@ const classifyRootFormat = async (
   const classificationPath = artifactNameForClassification(
     selectedPath ?? path,
     path,
+    { prefix: evidence.prefix, fileSize: archiveBytes },
   );
   const lower = classificationPath.toLowerCase();
-  if (hasZipSignature(evidence.prefix))
+  if (header?.format === "zip")
     return {
       admission: zipRootPackageFormat(lower),
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
@@ -544,57 +609,26 @@ const classifyRootFormat = async (
   )
     return { admission: "uefi", rootNativeFacts: NO_ROOT_NATIVE_FACTS };
   const pck = await embeddedProbes.godotPck(evidence.prefix);
-  if (pck !== undefined) {
-    const pckHeaderEvidence = await readRootHeaderEvidence(
-      handle,
-      evidence,
-      archiveBytes,
-      signal,
-    );
-    const pckContent = classifyArtifactContent(
-      classificationPath,
-      pckHeaderEvidence,
-      archiveBytes,
-    );
-    return {
-      admission: { kind: "godot-pck", source, location: pck },
-      rootNativeFacts: {
-        nativeFormat: asRootNativeFormat(pckContent.format),
-        malformedPe: pckContent.malformedPe === true,
-      },
-    };
+  if (pck === undefined) {
+    const flash = await locateFlash({}, false);
+    if (flash.ok)
+      return {
+        admission: { kind: "esp-flash-image", source, location: flash.value },
+        rootNativeFacts: NO_ROOT_NATIVE_FACTS,
+      };
+    if (typeof flash.error !== "string")
+      throw artifactFormatFailure(flash.error.failure);
   }
-  const flash = await locateFlash({}, false);
-  if (flash.ok)
-    return {
-      admission: { kind: "esp-flash-image", source, location: flash.value },
-      rootNativeFacts: NO_ROOT_NATIVE_FACTS,
-    };
-  if (typeof flash.error !== "string")
-    throw artifactFormatFailure(flash.error.failure);
   const headerEvidence = await readRootHeaderEvidence(
     handle,
     evidence,
     archiveBytes,
     signal,
   );
-  const suffix =
-    headerEvidence.suffix === undefined &&
-    archiveBytes >= DFUSE_SUFFIX_BYTES &&
-    hasDfuSePrefix(evidence.prefix)
-      ? await read(archiveBytes - DFUSE_SUFFIX_BYTES, DFUSE_SUFFIX_BYTES)
-      : headerEvidence.suffix;
-  // Likewise the ISO 9660 descriptor signature lies past the bounded prefix.
-  const iso9660Descriptor =
-    headerEvidence.iso9660Descriptor === undefined &&
-    archiveBytes >= ISO9660_RECOGNITION_BYTES
-      ? await read(ISO9660_DESCRIPTOR_OFFSET, ISO9660_SIGNATURE_BYTES)
-      : headerEvidence.iso9660Descriptor;
-  const classificationEvidence = {
-    ...headerEvidence,
-    ...(suffix === undefined ? {} : { suffix }),
-    ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
-  };
+  const classificationEvidence =
+    pck?.embedded === true
+      ? headerEvidence
+      : await readRootSignatures(headerEvidence, archiveBytes, read);
   const content = classifyArtifactContent(
     classificationPath,
     classificationEvidence,
@@ -605,6 +639,13 @@ const classifyRootFormat = async (
     nativeFormat: asRootNativeFormat(format),
     malformedPe: content.malformedPe === true,
   };
+  if (pck !== undefined && (pck.embedded || format === "godot-pck"))
+    return {
+      admission: { kind: "godot-pck", source, location: pck },
+      rootNativeFacts,
+    };
+  if ((format === "file" || format === "unknown") && header?.format === "ines")
+    return { admission: "ines", rootNativeFacts };
   if (
     format === "file" &&
     isTruncatedQualcommMbnSelection(

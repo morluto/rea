@@ -163,7 +163,10 @@ function* readDynamicEntries(
       bits,
       little,
     );
-    if (!parsed.ok) return malformed(parsed.error.message);
+    if (!parsed.ok)
+      throw new BinaryFormatFailure(parsed.error.kind, parsed.error.message, {
+        extent: parsed.error.extent,
+      });
     const { tag, value } = parsed.value;
     if (tag === DT_NULL) {
       terminated = true;

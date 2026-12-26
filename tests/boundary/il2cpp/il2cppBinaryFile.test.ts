@@ -327,6 +327,15 @@ it.each([0, 4000, 9000])(
   },
 );
 
+it.each([1, 3])(
+  "reports a file that ends after %i bytes of the ELF magic as a malformed container",
+  (length) => {
+    expect(
+      failure(Buffer.from([0x7f, 0x45, 0x4c]).subarray(0, length)),
+    ).toEqual({ reason: "malformed-container", kind: "malformed" });
+  },
+);
+
 it("does not infer universal Mach-O identity from a FAT-shaped non-Mach-O table", () => {
   const bytes = createUniversalFixture([
     { cpu: 0x0100000c, bytes: Buffer.alloc(0x100) },
@@ -517,6 +526,25 @@ it("renders nested generic arguments on the components that declare them", () =>
   expect(renderedName({ 0: "Outer`1", 1: "Leaf`1" }, { 0: 1, 1: 1 }, [3])).toBe(
     "Game.Outer<int>+Leaf[]",
   );
+});
+
+it("keeps rank-one arrays distinct from vectors and refuses rank zero", () => {
+  const array = (rank: number) => {
+    const bytes = createIl2cppBinaryFixture();
+    bytes.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0xb00n, 0x980);
+    bytes.writeUInt32LE(0x14 << 16, 0x988);
+    bytes.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0x9b0n, 0xb00);
+    bytes.writeUInt8(rank, 0xb08);
+    return bytes;
+  };
+  const vector = createIl2cppBinaryFixture();
+  vector.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0x9b0n, 0x980);
+  expect(
+    [vector, array(1), array(2)].map(
+      (bytes) => link(bytes).return_types[0]?.name,
+    ),
+  ).toEqual(["int[]", "int[*]", "int[,]"]);
+  expect(() => link(array(0))).toThrow("array rank is zero");
 });
 
 it("does not search for an empty image name", () => {
@@ -1306,6 +1334,12 @@ it("ignores unrelated unaligned Mach-O binds while finding module records", () =
   expect(linked.method_addresses).toEqual(expectedAddresses);
 });
 
+it("links past Mach-O binds overlapping a false registration candidate's count fields", () => {
+  const linked = link(createIl2cppDyldBindFixture(0n, [0x6fc, 0x710]));
+  expect(linked.types_field).toBe(FIXTURE_BINARY_BASE + 0x830n);
+  expect(linked.method_addresses).toEqual(expectedAddresses);
+});
+
 it("refuses an unresolved inner type value instead of rendering its stored placeholder", () => {
   expect(
     failure(createIl2cppDyldBindFixture(FIXTURE_BINARY_BASE + 0x990n, 0x980)),
@@ -1363,8 +1397,14 @@ it.each([1, 0xff])(
   },
 );
 it.each([8, 16] as const)(
-  "rejects %d absent registration bytes without declared zero-fill",
+  "reads %d absent registration bytes only from declared zero-fill",
   (tailBytes) => {
+    const linked = link(createIl2cppRegistrationTailFixture(tailBytes));
+    expect(linked.types_field).toBe(FIXTURE_BINARY_BASE + 0xfb0n);
+    expect(linked.method_addresses).toEqual(expectedAddresses);
+    expect(linked.return_types).toEqual(
+      link(createIl2cppBinaryFixture()).return_types,
+    );
     expect(
       failure(createIl2cppRegistrationTailFixture(tailBytes, false)).reason,
     ).toBe("metadata-registration-not-found");

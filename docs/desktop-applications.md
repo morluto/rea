@@ -73,6 +73,20 @@ not select or replace the session target. The JavaScript application workflow
 accepts its own selected path directly: the ASAR, or the unpacked
 `resources/app` folder.
 
+For an unpacked Electron candidate, `resources/app/package.json` can
+supply a path convention even when its contents are invalid JSON. Match
+`basis_file_ids` to `files[].file_id`. A manifest with
+`read_status: "not-selected"` can carry an
+`electron-app-directory-convention` fact even with
+`coverage.status: "complete-within-scan"`.
+
+To check the manifest, follow the `analyze_javascript_application` probe
+in `next_probes`. Its `path` points to the containing folder. In the
+result's `normalized_result.graph.nodes`, find the `package` node for
+`package.json` and inspect `observations[].properties`. Malformed JSON
+produces `parse_status: "invalid"` and `main_status: "unavailable"`.
+Do not interpret the accompanying `main: null` as an omitted entry point.
+
 ## CLI
 
 The one-shot CLI returns complete Evidence inline when it fits the
@@ -169,6 +183,14 @@ extensionless files at the root, and for extensionless files in a root `bin/`
 or `usr/bin/` directory, so Unix mains are found on a Windows host too. Each Godot pack carrier, including
 an executable with a trailer pack, gets an `open_binary` probe that selects it
 for `inspect_artifact`.
+
+For a standalone Godot pack, the directory scan needs 20 bytes to read
+`GDPC`, the pack version and all three engine version fields. A file cut
+at 19 bytes can therefore yield no Godot candidate. At 20 bytes, a
+version 2 prefix for Godot 4.2.0 yields a `godot-pck-header` fact and an
+`open_binary` probe with `application` priority. That prefix still lacks
+the pack directory. Running [`rea inspect-artifact demo.pck`](godot-pck.md)
+on it reports `unsupported_target` with `details.failure_kind: "truncated"`.
 
 For `.deps.json` manifests, `inspect_desktop_application` parses the manifest
 in a bounded single-pass JSON scanner sharing the 32 MiB directory

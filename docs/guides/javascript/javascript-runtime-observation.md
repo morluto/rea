@@ -111,6 +111,15 @@ separate from the caller-selected observation window. A stalled handshake or
 command reports `provider_timeout` and retains observations already received;
 caller cancellation still reports cancellation.
 
+The CLI option `--observation-ms` (MCP `observation_ms`) sets the extra
+wait after both enable commands finish. It defaults to 100 milliseconds.
+REA starts listening before sending either command, so a value of `0` skips
+the extra wait but can still return scripts parsed before attachment.
+For example, the running `app.mjs` above can appear in
+`normalized_result.scripts.items` even when
+`normalized_result.capture.observation_ms` is zero. That field describes
+the requested wait, not the total time spent attached.
+
 The direct observations are:
 
 - `Debugger.scriptParsed`, establishing that a bounded script location was
@@ -147,6 +156,15 @@ target of type `node`; preload and renderer declarations require `page`.
 Inspector does not authenticate the operating-system PID or distinguish an
 Electron role, so Evidence records the role authority as
 `caller-declared-unverified`.
+
+For the plain Node process started above, REA accepts both
+`--runtime-kind node` and `--runtime-kind electron-main`. A successful
+observation with the latter flag does not establish that Electron is running.
+If the role is uncertain, omit the flag and check `normalized_result.target`:
+`protocol_type` remains `node`, while `runtime_kind` is `unknown` and
+`runtime_kind_authority` is `not-declared`. Declaring `electron-renderer`
+on this target fails with `target_unavailable` and
+`details.reason: "target_not_allowed"`.
 
 If final script-location authorization fails, collected script and context facts
 remain available in the typed failure with explicitly unverified locations.

@@ -6,7 +6,7 @@ import type {
   BfltSegmentMetadata,
 } from "./formatMetadata/firmwareMetadata.js";
 import { artifactExpansionBudgetBytes } from "./artifactExpansionBudget.js";
-import { gunzip } from "./desktop/gzipDocument.js";
+import { inflateFirstGzipMember } from "./compression/gzipMember.js";
 import { err, ok, type Result } from "./result.js";
 import {
   createBufferedRegionDecoder,
@@ -66,8 +66,10 @@ export const createBfltDecoder = (
 ): Result<RegionDecoder<BfltExecutable>, RegionDecodeFailure> => {
   const refusal = regionFileSizeLimit(fileBytes, BFLT_MAX_FILE_BYTES);
   if (refusal !== undefined) return refusal;
-  const expansionBudget =
-    expandedBytes ?? artifactExpansionBudgetBytes(fileBytes);
+  const expansionBudget = artifactExpansionBudgetBytes(
+    fileBytes,
+    expandedBytes,
+  );
   return ok(
     createBufferedRegionDecoder(fileBytes, (bytes) =>
       parseBflt(bytes, expansionBudget),
@@ -108,6 +110,7 @@ const inflatedImage = (
 interface Inflation {
   readonly image: LoaderImage | null;
   readonly inflatedBytes: number | null;
+  readonly storedEnd?: number;
   readonly limitation?: string;
 }
 
@@ -134,12 +137,18 @@ const inflateBody = (
     0,
     callerBound ? expandedBytes : maxInflatedBytes,
   );
-  const inflated = gunzip(bytes.subarray(compressedFrom), effectiveLimit);
-  if (inflated.ok)
+  const inflated = inflateFirstGzipMember(
+    bytes.subarray(compressedFrom),
+    effectiveLimit,
+  );
+  if (inflated.ok) {
+    const { output, end } = inflated.value;
     return {
-      image: inflatedImage(bytes, compressedFrom, inflated.value),
-      inflatedBytes: inflated.value.length,
+      image: inflatedImage(bytes, compressedFrom, output),
+      inflatedBytes: output.length,
+      storedEnd: compressedFrom + end,
     };
+  }
   return {
     image: null,
     inflatedBytes: null,
@@ -211,6 +220,7 @@ export const parseBflt = (
         : undefined;
   let image: LoaderImage | null = storedImage(bytes);
   let inflatedBytes: number | null = null;
+  let storedEnd = bytes.length;
   if (compressedFrom !== undefined) {
     const inflation = inflateBody(
       bytes,
@@ -220,6 +230,7 @@ export const parseBflt = (
     );
     image = inflation.image;
     inflatedBytes = inflation.inflatedBytes;
+    storedEnd = inflation.storedEnd ?? storedEnd;
     if (inflation.limitation !== undefined) {
       limitations.push(inflation.limitation);
       complete = false;
@@ -350,18 +361,23 @@ export const parseBflt = (
   } else if (relocCount === 0 && !oldFormat) {
     outOfRange = 0;
   }
+  const reportUnmapped = (
+    from: number,
+    to: number,
+    source: "file" | "inflated image",
+  ): void => {
+    if (to <= from) return;
+    limitations.push(
+      `${String(to - from)} unmapped byte(s) at offset ${hex(from)} in the ${source} are not exposed as entries.`,
+    );
+    complete = false;
+  };
   if (complete && image !== null) {
     const source = compressedFrom === undefined ? "file" : "inflated image";
-    const reportUnmapped = (from: number, to: number): void => {
-      if (to <= from) return;
-      limitations.push(
-        `${String(to - from)} unmapped byte(s) at offset ${hex(from)} in the ${source} are not exposed as entries.`,
-      );
-      complete = false;
-    };
-    if (tableRead) reportUnmapped(dataEnd, relocStart);
-    reportUnmapped(tableRead ? relocEnd : dataEnd, image.length);
+    if (tableRead) reportUnmapped(dataEnd, relocStart, source);
+    reportUnmapped(tableRead ? relocEnd : dataEnd, image.length, source);
   }
+  reportUnmapped(storedEnd, bytes.length, "file");
   const truncated = relocations.length < relocCount && tableRead;
   if (truncated)
     limitations.push(

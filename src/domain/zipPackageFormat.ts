@@ -18,6 +18,7 @@ import {
   zip64EndRecordOffsets,
   zip64EndUsesSingleVolume,
   zip64LocatorUsesSingleVolume,
+  zipEndHasClassicDirectoryFields,
   zipEndOfCentralDirectoryCandidates,
   zipEndUsesSingleVolume,
   ZIP_EOCD_BYTES,
@@ -60,7 +61,7 @@ export const ZIP_SIGNATURES = [
   [0x50, 0x4b, 0x07, 0x08],
 ] as const;
 
-const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
+export const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
 
 export const hasZipLocalHeader = (bytes: Uint8Array): boolean =>
   ZIP_SIGNATURES[0].every((byte, index) => bytes[index] === byte);
@@ -125,6 +126,40 @@ export const zipRecordShortfall = async (
   return undefined;
 };
 
+export const zipPackageTruncation = async (
+  prefix: Uint8Array,
+  fileSize: number,
+): Promise<
+  | {
+      readonly reason: string;
+      readonly extent: {
+        readonly availableBytes: number;
+        readonly requiredBytes: number;
+      };
+    }
+  | undefined
+> => {
+  const signature = zipSignatureShortfall(prefix, fileSize);
+  if (signature !== undefined)
+    return {
+      reason: "ends inside its four-byte ZIP signature",
+      extent: signature,
+    };
+  if (!hasZipSignature(prefix)) return undefined;
+  const record = await zipRecordShortfall(fileSize, (position, length) =>
+    Promise.resolve(prefix.subarray(position, position + length)),
+  );
+  return record === undefined
+    ? undefined
+    : {
+        reason: `ends inside its ${String(record.requiredBytes)}-byte ${record.label}`,
+        extent: {
+          availableBytes: record.availableBytes,
+          requiredBytes: record.requiredBytes,
+        },
+      };
+};
+
 export type PositionalRead = (
   position: number,
   length: number,
@@ -177,15 +212,7 @@ const trailingDirectory = async (
       };
     }
   }
-  const limits = ZIP_CLASSIC_DIRECTORY_LIMITS;
-  if (
-    !zipEndUsesSingleVolume(classic) ||
-    classic.entriesOnDisk !== classic.totalEntries ||
-    classic.totalEntries === limits.count ||
-    classic.directorySize === limits.size ||
-    classic.directoryOffset === limits.offset
-  )
-    return undefined;
+  if (!zipEndHasClassicDirectoryFields(classic)) return undefined;
   return {
     end,
     size: BigInt(classic.directorySize),
@@ -202,7 +229,11 @@ const firstLocalOffset = async (
 ): Promise<bigint | undefined> => {
   const layout = ZIP_CENTRAL_HEADER;
   const offset = reader.u32(layout.localHeaderOffset);
-  if (offset !== ZIP_CLASSIC_DIRECTORY_LIMITS.offset) return BigInt(offset);
+  const diskStart = reader.u16(layout.diskStartOffset);
+  const wideOffset = offset === ZIP_CLASSIC_DIRECTORY_LIMITS.offset;
+  const wideDisk = diskStart === layout.diskStartSentinel;
+  if (diskStart !== 0 && !wideDisk) return undefined;
+  if (!wideOffset && !wideDisk) return BigInt(offset);
   const length = extent.comment - extent.extra;
   const extra = Buffer.from(await read(directory + extent.extra, length));
   if (extra.length !== length) return undefined;
@@ -211,11 +242,18 @@ const firstLocalOffset = async (
   if (!selected.ok || selected.value === undefined) return undefined;
   const { start, end } = selected.value;
   const sentinel = ZIP_CLASSIC_DIRECTORY_LIMITS.size;
-  const at =
+  let at =
     start +
     (reader.u32(layout.uncompressedSizeOffset) === sentinel ? 8 : 0) +
     (reader.u32(layout.compressedSizeOffset) === sentinel ? 8 : 0);
-  return at + 8 <= end ? fields.word(at, 64) : undefined;
+  let localOffset = BigInt(offset);
+  if (wideOffset) {
+    if (at + 8 > end) return undefined;
+    localOffset = fields.word(at, 64);
+    at += 8;
+  }
+  if (wideDisk && (at + 4 > end || fields.u32(at) !== 0)) return undefined;
+  return localOffset;
 };
 
 export const hasTrailingZipArchive = async (
@@ -271,13 +309,13 @@ export const hasTrailingZipArchive = async (
   return false;
 };
 
-export const zipPackageFormatForPath = (
-  path: string,
-): ZipPackageFormat | undefined => {
+type ZipPackageName = ZipPackageFormat | "aar" | "aab";
+const zipPackageName = (path: string): ZipPackageName | undefined => {
   const lower = path.toLowerCase();
   if (lower.endsWith(".zip")) return "zip";
   if (lower.endsWith(".ipa")) return "ipa";
-  if (lower.endsWith(".aab")) return "zip";
+  if (lower.endsWith(".aab")) return "aab";
+  if (lower.endsWith(".aar")) return "aar";
   if (lower.endsWith(".apk")) return "apk";
   if (lower.endsWith(".msix") || lower.endsWith(".msixbundle")) return "msix";
   if (lower.endsWith(".appx") || lower.endsWith(".appxbundle")) return "appx";
@@ -286,10 +324,39 @@ export const zipPackageFormatForPath = (
   return ZIP_JVM_ARCHIVE_FORMATS.find((format) => lower.endsWith(`.${format}`));
 };
 
+const inventoryFormat = (name: ZipPackageName): ZipPackageFormat =>
+  name === "aab" || name === "aar" ? "zip" : name;
+
+export const zipPackageFormatForPath = (
+  path: string,
+): ZipPackageFormat | undefined => {
+  const name = zipPackageName(path);
+  return name === undefined ? undefined : inventoryFormat(name);
+};
+
+export type AndroidZipProbe = "manifest-or-dex" | "dex-only";
+
+export const zipRootPackageSelection = (
+  path: string,
+): {
+  readonly format: ZipPackageFormat;
+  readonly androidProbe: AndroidZipProbe | null;
+} => {
+  const name =
+    path.slice(-4).toLowerCase() === ".app"
+      ? "app-pack"
+      : (zipPackageName(path) ?? "zip");
+  const androidProbe =
+    name === "aar"
+      ? "dex-only"
+      : name === "zip" || isZipJvmArchiveFormat(name)
+        ? "manifest-or-dex"
+        : null;
+  return { format: inventoryFormat(name), androidProbe };
+};
+
 export const zipRootPackageFormat = (path: string): ZipPackageFormat =>
-  path.slice(-4).toLowerCase() === ".app"
-    ? "app-pack"
-    : (zipPackageFormatForPath(path) ?? "zip");
+  zipRootPackageSelection(path).format;
 
 export const ZIP_NON_ENTRY_LIMITATION =
   "ZIP inventory lists central-directory entries only. Non-entry bytes, including leading bytes before the first entry such as a self-extractor stub, an APK Signing Block before the central directory or a ZIP comment after it, are not occurrences.";

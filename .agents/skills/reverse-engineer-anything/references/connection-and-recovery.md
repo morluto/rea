@@ -68,8 +68,9 @@ deadline does not change this server budget. For static JavaScript,
 --analysis-timeout-ms <milliseconds>`) controls each source's
 startup, analysis and transfer deadline in **milliseconds**. Increase that
 budget or reduce semantic work / select exact inventoried `source_paths` when
-the task permits. Omit `source_paths` for all sources; `[]` is invalid.
-`detail: "summary"` reduces delivery, not analysis work. A per-source budget
+the task permits; see
+[source selection](javascript-applications.md#javascript-and-electron-application-artifacts).
+A per-source budget
 does not bound the elapsed time for an entire multi-source application.
 Partial-Evidence inspection can avoid recomputation; an unavailable reader is
 not itself a reason to block a corrected static-analysis retry.
@@ -161,6 +162,18 @@ setup plan for missing tools. Instead:
 
 Use the setup repair below only when the user wants a setup-owned registration
 instead of the plugin, and remove or disable the plugin first.
+
+### Update a client plugin
+
+- In Claude Code, open `/plugin`, select **Installed**, choose **rea**, and
+  select **Update now**.
+- In Codex CLI, for REA installed from the REA Git marketplace, run
+  `codex plugin marketplace upgrade rea`, then run `codex plugin add rea@rea`.
+- In Cursor, bring the editor window into focus to let Marketplace refresh
+  REA. Check that REA is enabled in **Settings → Plugins**.
+
+After the client applies the update, start a new agent so it loads the new
+skill and server.
 
 ## Repair registration when needed
 

@@ -3,9 +3,10 @@ import type { TargetFailureOf, TruncatedExtent } from "../targetFailure.js";
 import type { UnaccountedBytes } from "../unaccountedBytes.js";
 import {
   hasJvmClassHeader,
-  isJvmClassFile,
+  parseJvmClassMetadata,
   JVM_CLASS_IDENTITY_LIMIT_REASON,
-} from "./jvmClassFile.js";
+} from "../java/jvmClassFile.js";
+import type { JvmClassMetadata } from "../formatMetadata/jvmClassMetadata.js";
 
 export const machoLoadCommandAlignment = (wide: boolean): 4 | 8 =>
   wide ? 8 : 4;
@@ -81,7 +82,7 @@ export interface FatContainerTruncation {
 
 export type FatContainerHeader =
   | Exclude<FatContainerTable, { readonly state: "parsed" | "not-fat" }>
-  | { readonly state: "not-fat"; readonly jvmClass?: true }
+  | { readonly state: "not-fat"; readonly jvmClass?: JvmClassMetadata }
   | FatContainerTruncation
   | (Extract<FatContainerTable, { readonly state: "parsed" }> & {
       readonly rangeIssues: readonly (FatSliceRangeFailure | null)[];
@@ -270,8 +271,10 @@ export const readFatContainerHeader = (
       state: "malformed",
       reason: "FAT file size is invalid or contradicts retained bytes",
     };
-  if (bytes.byteLength === fileSize && isJvmClassFile(bytes))
-    return { state: "not-fat", jvmClass: true };
+  if (bytes.byteLength === fileSize) {
+    const jvmClass = parseJvmClassMetadata(bytes);
+    if (jvmClass !== null) return { state: "not-fat", jvmClass };
+  }
   const table = decodeFatContainerTable(bytes, prefix);
   if (table.state !== "parsed") {
     if (table.state === "needs-data" && table.requiredBytes > fileSize) {
@@ -484,9 +487,12 @@ export const readFatSliceDeclarations = (
   return { status: "parsed", slices };
 };
 
-export const findOverlappingFatSlices = (
-  declarations: readonly FatSliceDeclaration[],
-): readonly [FatSliceDeclaration, FatSliceDeclaration] | null => {
+export const findOverlappingFatSlices = <
+  T extends { readonly offset: number; readonly size: number } =
+    FatSliceDeclaration,
+>(
+  declarations: readonly T[],
+): readonly [T, T] | null => {
   const ranges = [...declarations].sort((a, b) => a.offset - b.offset);
   for (let index = 1; index < ranges.length; index++) {
     const previous = ranges[index - 1];
@@ -506,20 +512,31 @@ export const fatSliceOverlapReason = (
 ): string =>
   `Mach-O slices ${overlap[0].index} and ${overlap[1].index} overlap.`;
 
-export const fatUnaccountedBytes = (
+type FatPlacedSlice = {
+  readonly offset: number;
+  readonly size: number;
+  readonly alignmentExponent: number | null;
+};
+
+export interface FatAlignmentPaddingRange {
+  readonly offset: number;
+  readonly size: number;
+}
+
+export const fatByteAccounting = (
   tableEnd: number | undefined,
   fileSize: number,
-  slices: readonly {
-    readonly offset: number;
-    readonly size: number;
-    readonly alignmentExponent: number | null;
-  }[],
-): UnaccountedBytes => {
+  slices: readonly FatPlacedSlice[],
+): {
+  readonly unaccounted: UnaccountedBytes;
+  readonly padding: readonly FatAlignmentPaddingRange[];
+} => {
   const ordered = [...slices].sort((a, b) => a.offset - b.offset);
   let reach = tableEnd ?? ordered[0]?.offset ?? fileSize;
   let bytes = 0;
   let ranges = 0;
   let firstOffset: number | null = null;
+  const padding: FatAlignmentPaddingRange[] = [];
   const gapUntil = (start: number, end: number): void => {
     if (end <= start) return;
     bytes += end - start;
@@ -528,11 +545,15 @@ export const fatUnaccountedBytes = (
   };
   for (const slice of ordered) {
     const alignment = 2 ** (slice.alignmentExponent ?? 0);
-    gapUntil(Math.ceil(reach / alignment) * alignment, slice.offset);
+    const alignedStart = Math.ceil(reach / alignment) * alignment;
+    const paddingEnd = Math.min(slice.offset, alignedStart, fileSize);
+    if (paddingEnd > reach)
+      padding.push({ offset: reach, size: paddingEnd - reach });
+    gapUntil(alignedStart, slice.offset);
     reach = Math.max(reach, slice.offset + slice.size);
   }
   gapUntil(reach, fileSize);
-  return { bytes, ranges, firstOffset };
+  return { unaccounted: { bytes, ranges, firstOffset }, padding };
 };
 
 export const validateFatSlice = (
@@ -543,13 +564,15 @@ export const validateFatSlice = (
 ): string | null => {
   const rangeIssue = inspectFatSliceRange(declaration, containerSize, tableEnd);
   if (rangeIssue !== null) return rangeIssue.detail;
+  if (declaration.reserved !== null && declaration.reserved !== 0)
+    return `FAT64 architecture ${declaration.index} has a nonzero reserved field`;
   return embedded === undefined
     ? null
     : validateFatSliceIdentity(declaration, embedded);
 };
 
 export const inspectFatSliceBounds = (
-  declaration: FatSliceDeclaration,
+  declaration: Pick<FatSliceDeclaration, "index" | "offset" | "size">,
   containerSize: number,
   tableEnd: number,
 ): FatSliceRangeFailure | null => {

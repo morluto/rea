@@ -1,9 +1,14 @@
+import { isTruncatedInesSelection } from "../../domain/inesContainer.js";
 import { groupByNonNullKey } from "../../domain/appendToMapList.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
 import {
   isStandaloneArtifactFormat,
   recognizeBoundedArtifactFormat,
 } from "../../domain/artifactFormatRecognition.js";
+import {
+  ARTIFACT_LEADING_BYTES,
+  type ArtifactDocumentFormat,
+} from "../../domain/artifactDocument.js";
 import type { ArtifactClassificationEvidence } from "../ArtifactClassificationProbe.js";
 import {
   hasDestinationPath,
@@ -11,6 +16,7 @@ import {
 } from "../../resources/index.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 import { isJavaScriptSourcePath } from "../../domain/javascript/javascriptArtifactFiles.js";
+import { JVM_CLASS_IDENTITY_LIMIT_REASON } from "../../domain/java/jvmClassFile.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
 import type { DirectoryRootDigest } from "../../domain/directoryTreeDigest.js";
 import { hasBinaryPlistSignature } from "../../domain/apple/appleArchiveFormat.js";
@@ -18,7 +24,6 @@ import {
   artifactEdgeId,
   artifactIdForNode,
   occurrenceIdForLocation,
-  logicalPathNfc,
 } from "../../domain/artifactIdentity.js";
 import type {
   ArtifactEntry,
@@ -43,19 +48,13 @@ import {
   readNativeHeaderFormat,
 } from "../../domain/binaryTarget.js";
 
-export const indexDestinationOccurrencesByPath = (
-  occurrences: readonly ArtifactOccurrence[],
-): ReadonlyMap<string, readonly ArtifactOccurrence[]> =>
-  groupByNonNullKey(occurrences, (occurrence) =>
-    hasDestinationPath(occurrence.entry_kind) ? occurrence.logical_path : null,
-  );
-
 export const createOccurrence = (
   entry: ArtifactEntry,
   path: string,
   parent: string | null,
   options: {
     readonly duplicateOrdinal?: number;
+    readonly pathBeforeNormalization?: string;
     readonly sourceFormat?: ArtifactReader["format"];
   } = {},
 ): ArtifactOccurrence => {
@@ -79,7 +78,7 @@ export const createOccurrence = (
     parent_occurrence_id: parent,
     logical_path: path,
     ...(entry.sourcePath !== undefined ||
-    entry.path !== logicalPathNfc(entry.path)
+    (options.pathBeforeNormalization ?? entry.path) !== path
       ? { source_path: entry.sourcePath ?? entry.path }
       : {}),
     entry_kind: entry.kind,
@@ -190,7 +189,7 @@ export const createRootNode = (input: {
     | null;
   readonly occurrences: readonly ArtifactOccurrence[];
   readonly treeDigest?: DirectoryRootDigest | undefined;
-  readonly observedClassFormat?: "jvm-class" | undefined;
+  readonly observedFormat?: "jvm-class" | ArtifactDocumentFormat | undefined;
 }): ArtifactNode =>
   createArtifactNode({
     sha256:
@@ -215,9 +214,9 @@ export const createRootNode = (input: {
     size: input.digest?.bytes ?? 0,
     ...(input.digest === null
       ? { format: "directory" as const, architecture: null }
-      : input.observedClassFormat === undefined
+      : input.observedFormat === undefined
         ? classifyArtifactHeader(input.digest, input.digest.bytes)
-        : { format: input.observedClassFormat, architecture: null }),
+        : { format: input.observedFormat, architecture: null }),
     contentState: "materialized",
   });
 
@@ -244,6 +243,7 @@ export const createArtifactNode = (input: {
 export const rootOccurrenceFor = (
   node: ArtifactNode,
   metadata: {
+    readonly prefix: Buffer | undefined;
     readonly size: number;
     readonly executable: boolean;
     readonly format: ArtifactOccurrence["artifact_format"];
@@ -275,9 +275,19 @@ export const rootOccurrenceFor = (
     metadata.formatMetadata.directory_status === "encrypted",
   hash_status: "verified",
   source_location: null,
-  ...(metadata.formatMetadata === undefined
-    ? {}
-    : { format_metadata: metadata.formatMetadata }),
+  ...(metadata.formatMetadata !== undefined
+    ? { format_metadata: metadata.formatMetadata }
+    : (metadata.format === "maven-pom" || metadata.format === "openapi-json") &&
+        metadata.prefix !== undefined
+      ? {
+          format_metadata: {
+            kind: "document-header" as const,
+            leading_bytes: metadata.prefix
+              .subarray(0, ARTIFACT_LEADING_BYTES)
+              .toString("hex"),
+          },
+        }
+      : {}),
   limitations: [],
 });
 
@@ -329,6 +339,27 @@ export const indexNonRootParentArtifacts = (
   return artifacts;
 };
 
+const sourceMapTargetPath = (
+  occurrence: ArtifactOccurrence,
+): string | undefined =>
+  occurrence.artifact_kind === "source-map" && occurrence.logical_path !== "."
+    ? occurrence.logical_path.slice(0, -".map".length)
+    : undefined;
+
+export const indexSourceMapTargets = (
+  occurrences: readonly ArtifactOccurrence[],
+): ReadonlyMap<string, readonly ArtifactOccurrence[]> => {
+  const targets = new Map<string, ArtifactOccurrence[]>();
+  for (const occurrence of occurrences) {
+    const path = sourceMapTargetPath(occurrence);
+    if (path !== undefined && !targets.has(path)) targets.set(path, []);
+  }
+  for (const occurrence of occurrences)
+    if (hasDestinationPath(occurrence.entry_kind))
+      targets.get(occurrence.logical_path)?.push(occurrence);
+  return targets;
+};
+
 export const createArtifactEdges = (
   rootArtifactId: string,
   occurrences: ArtifactOccurrence[],
@@ -336,7 +367,7 @@ export const createArtifactEdges = (
   traversalStatus: ArtifactReaderTraversal["status"],
   producer?: ArtifactCommand,
 ): { readonly edges: ArtifactEdge[]; readonly limitations: string[] } => {
-  let byPath: ReturnType<typeof indexDestinationOccurrencesByPath> | undefined;
+  let byPath: ReturnType<typeof indexSourceMapTargets> | undefined;
   const edges: ArtifactEdge[] = [];
   const limitations: string[] = [];
   for (const occurrence of occurrences) {
@@ -344,17 +375,11 @@ export const createArtifactEdges = (
       occurrence.logical_path === "." ||
       (occurrence.parent_occurrence_id !== null &&
         occurrence.artifact_id !== null);
-    const isSourceMap = occurrence.artifact_kind === "source-map";
-    const sourcePath =
-      isSourceMap && occurrence.logical_path !== "."
-        ? occurrence.logical_path.slice(0, -".map".length)
-        : undefined;
+    const sourcePath = sourceMapTargetPath(occurrence);
     const sourceCandidates =
       sourcePath === undefined
         ? undefined
-        : (byPath ??= indexDestinationOccurrencesByPath(occurrences)).get(
-            sourcePath,
-          );
+        : (byPath ??= indexSourceMapTargets(occurrences)).get(sourcePath);
     const mappedSource =
       sourceCandidates?.length === 1 &&
       sourceCandidates[0]?.entry_kind === "file" &&
@@ -403,7 +428,7 @@ export const createArtifactEdges = (
           : occurrence.format_metadata?.kind === "pyinstaller-entry" &&
               occurrence.format_metadata.bytecode_header === "derived"
             ? ("derived-from" as const)
-            : isSourceMap
+            : occurrence.artifact_kind === "source-map"
               ? mappedSource === undefined
                 ? ("contains" as const)
                 : ("maps-source" as const)
@@ -538,12 +563,13 @@ export const classifyArtifactContent = (
   readonly contentFormat: ArtifactNode["format"];
   readonly contentArchitecture: ArtifactNode["architecture"];
   readonly malformedPe?: true | undefined;
+  readonly identityLimitation?: string;
 } => {
   const { prefix, asarHeader } = evidence;
   const {
     format: contentFormat,
     architecture: contentArchitecture,
-    malformedPe,
+    ...observations
   } = classifyArtifactHeader(evidence, fileSize);
   const byPath = classifyArtifactPath(path);
   let role: ReturnType<typeof classifyArtifactPath>;
@@ -565,13 +591,13 @@ export const classifyArtifactContent = (
         asarHeader.extents?.headerBytes,
       );
     role = { kind: "container", format: "asar" };
-  } else role = artifactRoleForFormat(path, contentFormat, byPath);
-  return {
-    ...role,
-    contentFormat,
-    contentArchitecture,
-    ...(malformedPe === true ? { malformedPe: true } : {}),
-  };
+  } else if (
+    contentFormat === "file" &&
+    isTruncatedInesSelection(path, prefix, fileSize)
+  )
+    role = { kind: "container", format: "ines" };
+  else role = artifactRoleForFormat(path, contentFormat, byPath);
+  return { ...role, contentFormat, contentArchitecture, ...observations };
 };
 
 const artifactRoleForFormat = (
@@ -600,16 +626,12 @@ const artifactRoleForFormat = (
   };
 };
 
-export const classifyArtifactBytes = (
-  evidence: ArtifactClassificationEvidence,
-  fileSize: number,
-): ArtifactNode["format"] => classifyArtifactHeader(evidence, fileSize).format;
-
 export const classifyArtifactHeader = (
   evidence: ArtifactClassificationEvidence,
   fileSize: number,
 ): Pick<ArtifactNode, "format" | "architecture"> & {
   readonly malformedPe?: true | undefined;
+  readonly identityLimitation?: string;
 } => {
   const {
     prefix,
@@ -634,10 +656,19 @@ export const classifyArtifactHeader = (
     suffix,
     iso9660Descriptor,
     xmlPlistSignature: evidence.xmlPlistSignature,
+    documentFormat: evidence.documentFormat,
     kubernetesAuditEvent: evidence.kubernetesAuditEvent,
   });
   if (recognized !== undefined) return only(recognized);
   const fatFormat = classifyFatArtifact(evidence);
+  if (
+    evidence.jvmClassScanLimited &&
+    (fatFormat === null || fatFormat === "unknown")
+  )
+    return {
+      ...only("unknown"),
+      identityLimitation: `${JVM_CLASS_IDENTITY_LIMIT_REASON}. Extract this entry by occurrence ID to inspect its bytes separately.`,
+    };
   if (fatFormat !== null) return only(fatFormat);
   const native = readNativeHeaderFormat(prefix, fileSize);
   if (!native.ok) return only("unknown");
@@ -701,8 +732,7 @@ const classifyFatArtifact = (
     fatHeader.state === "truncated"
   )
     return "unknown";
-  if (fatHeader.state === "not-fat")
-    return fatHeader.jvmClass === true ? "jvm-class" : null;
+  if (fatHeader.state === "not-fat") return fatHeader.jvmClass?.kind ?? null;
   const identity = classifyFatContainerEvidence(
     fatHeader,
     prefix,

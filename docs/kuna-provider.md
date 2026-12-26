@@ -90,8 +90,8 @@ completes. Cleanup retries keep both the observations and the exact file owner.
 | `REA_KUNA_COMMAND`            | none (required)                                                                                                                         | Absolute path of the `kuna` executable.                                                                                                                                                  |
 | `REA_KUNA_CACHE_DIR`          | `~/Library/Caches/rea/kuna` (macOS), `$XDG_CACHE_HOME/rea/kuna` (Linux; `~/.cache/rea/kuna` when `XDG_CACHE_HOME` is unset or relative) | Absolute directory REA owns for project exports. Kuna's own spec cache also lives here, not in your Kuna cache.                                                                          |
 | `REA_KUNA_CACHE_MAX_BYTES`    | 4 GiB                                                                                                                                   | Size cap; least recently used exports are evicted above it.                                                                                                                              |
-| `REA_KUNA_PROJECT_TIMEOUT_MS` | 30 minutes                                                                                                                              | Deadline for whole-program inventory/export, reference and string scans.                                                                                                                 |
-| `REA_KUNA_TIMEOUT_MS`         | 120 s                                                                                                                                   | Deadline for one single-function decompile, and for the inventory run REA makes when the export ends without one.                                                                        |
+| `REA_KUNA_PROJECT_TIMEOUT_MS` | 30 minutes                                                                                                                              | Deadline for project export, graph, reference, and string scans.                                                                                                                         |
+| `REA_KUNA_TIMEOUT_MS`         | 120 s                                                                                                                                   | Deadline for a standalone function decompile or inventory.                                                                                                                               |
 | `REA_KUNA_JOBS`               | 1                                                                                                                                       | `decompile-project --jobs`. 1 is Kuna's reference answer; more jobs finish sooner but lose callee-first prototypes, and change about 40–60% of function bodies on the measured binaries. |
 
 Pseudocode read from a parallel project export includes a prototype-context
@@ -100,7 +100,7 @@ workflows. Early single-function results have their own source limitation.
 
 A single-function decompile, inventory, string, graph or xref run that exceeds its deadline fails as `provider_timeout`, naming the setting that owns the deadline. Change the reported budget for newly accepted operations with `update_analysis_settings` using `kuna.function_timeout_ms` or `kuna.project_timeout_ms`. A project export that exceeds `REA_KUNA_PROJECT_TIMEOUT_MS` is an export failure instead: requests that need the export report `capability_unavailable` with the export's own retry guidance.
 
-PE/COFF (x86-64) is admitted beside ELF and thin Mach-O executables for x86-64, AArch64 and ARM; universal Mach-O is still rejected with a typed reason. A PE opens at its own header image base and `.pdata` bounds are kuna's, not REA's. Kuna still runs only on Linux and macOS: a native Windows host is refused before any target is opened. See [Windows with WSL2](#windows-with-wsl2) for running REA and Kuna inside WSL2.
+ELF and thin Mach-O executables are admitted for x86-64, AArch64 and ARM. PE/COFF is admitted only for x86-64; a PE image for another architecture, including 32-bit x86, reports `architecture_unsupported` before a child starts. Universal Mach-O is still rejected with a typed reason. A PE opens at its own header image base and `.pdata` bounds are kuna's, not REA's. Kuna still runs only on Linux and macOS: a native Windows host is refused before any target is opened. See [Windows with WSL2](#windows-with-wsl2) for running REA and Kuna inside WSL2.
 
 ## What Kuna answers
 
@@ -113,11 +113,37 @@ PE/COFF (x86-64) is admitted beside ELF and thin Mach-O executables for x86-64, 
 | `procedure_callers`, `procedure_callees`                    | Call-kind edges from a lazy, body-free Kuna graph; synthetic import nodes are accepted by address                                |
 | `list_strings`, `search_strings`                            | Typed string candidates from one cached, reference-free scan; exact-address, literal and ECMAScript regex selection              |
 | `xrefs`                                                     | Exact-address incoming reference sites, with forwarding aliases filtered explicitly                                              |
+| `read_bytes`                                                | The file's bytes at an address, with [loader pointers applied](#bytes)                                                           |
 | `analyze_function`                                          | Pseudocode and assembly from the export, plus call relationships; typed references, comments, strings and CFG remain unavailable |
 
 Kuna's inventory gives some entries aliases, such as ELF versioned-symbol names and generated `sub_` names. Name selectors accept an alias that names one entry and list every entry a shared alias names. `search_procedures` matches aliases too: each entry appears once under its primary name, with the matching aliases in `matched_aliases`. `list_procedures` shows primary names only.
 
-Typed procedure references, basic blocks, raw-memory tools, annotations and type recovery are not available from this provider. Use another provider for those operations.
+Typed procedure references, basic blocks, byte searches, address-to-file mapping, annotations and type recovery are not available from this provider. Use another provider for those operations.
+
+## Use your own function map
+
+Kuna finds function boundaries itself. On a stripped or hand-written image it can split one function in two, or miss an entry and merge two functions into one body. If you already know the boundaries, for example from `.pdata`, a symbol file or an earlier analysis, pass them when you open the target:
+
+```bash
+rea list-procedures /absolute/path/app.exe --provider kuna \
+  --function-bounds /absolute/path/map.txt
+```
+
+In MCP, set `open_binary.function_bounds_path` to the map's absolute path. The map has one range per line:
+
+```text
+# START-END (END is exclusive) or START+SIZE, then an optional =NAME
+0x140001000-0x140001030=parse_header
+0x140001040+18
+```
+
+- Each range is exactly one function. Kuna refuses the whole map if a line does not parse or two ranges overlap.
+- Kuna still looks for functions outside the map. `--function-bounds-only` (`function_bounds_only: true`) leaves those out, so the inventory is the map, and other addresses are refused.
+- `list_procedures` and `search_procedures` record the map in `raw_result.function_bounds`: its SHA-256, how many ranges it lists, how many functions Kuna found outside it and how many starts it dropped inside it.
+- REA records the map's SHA-256 when the target opens and gives Kuna a private copy that matches it. If you edit the map, open the target again; a different map gets its own project export.
+- `xrefs` and strings do not use the map. Kuna's reference scan walks the code from its own function starts, and each `xrefs` answer says so.
+
+A map needs Kuna 1.1021 or later, which is newer than the release REA verifies. Other providers refuse a target opened with a map.
 
 ## How answers are produced
 
@@ -134,7 +160,11 @@ The first text or assembly request in a session looks for this target's export i
 
 Pseudocode, assembly, `analyze_function` and data-name answers record where their text came from in `raw_result.source`: `single-function`, or `project-export` with the cache directory. `procedure_pseudo_code` and `procedure_assembly` answers from the export also name the file, byte span and the file's SHA-256. Combined `analyze_function` answers retain both facet records in `raw_result.source.files`, each with its file, digest and byte span. Both texts come from one export; losing that project retries the complete report. Listings and procedure lookups carry no `raw_result`; omitted [Mach-O data entries](#mach-o-data-entries) are reported in their limitations. Agents can open or search the export's `.c` and `.asm` there directly when that is cheaper than calling a tool per function. Text read that way is target-derived, like any decompiler output, but it bypasses the untrusted-content marker that REA's tool results carry.
 
-The background export belongs to the session. `close_binary`, or the end of a CLI command, cancels it unless another session still waits for it. A one-shot CLI decompile therefore answers from a single-function run; any request that needs the export, such as `procedure_assembly` or `analyze_function`, keeps it.
+The session owns the background export. `close_binary` or the end of a CLI
+command cancels the export unless another session still needs it. A one-shot
+CLI decompile can use a single-function run while the export builds. Check
+`raw_result.source` to see which path supplied the result. Requests such as
+`procedure_assembly` and `analyze_function` wait for the export.
 
 The assembly label index is scanned once per export reader. Cancelling a request stops its wait without interrupting other readers; closing the session aborts and drains the shared scan before releasing its files.
 
@@ -162,6 +192,18 @@ Results keep exact u64 virtual addresses, decoded text, native encoding, termina
 Use `search_strings` for the matching rows or `list_strings` with an exact address for that location. The validated inventory is sorted by numeric address and encoding. Once cached, exact-address reads use binary search and return every encoding at that address without scanning the full inventory or retaining another lookup index. Literal and regex matching run in REA, preserving the existing case and ECMAScript Unicode semantics instead of substituting Kuna's different regex dialect. Procedure and string regex queries share one worker slot per session. Input projections are materialized only after admission, so queued queries retain no per-query inventory arrays. Close cancels and drains matching. Native metadata queries also share one admission slot, including references; a failed stop retains admission until cleanup is proven.
 
 `raw_result.strings` reports the source JSON digest/size, scanned scope, extraction policy, complete inventory count and selected count without copying unrequested text into the answer. Omit the address from `list_strings` to retrieve the complete inventory as Evidence; normal session retention and bundle export apply, including transport-capacity errors for oversized inline replies. These operations preserve their complete-result contracts and do not add paging. Function-referenced string facets in `analyze_function` remain unavailable; call `xrefs` explicitly when references to one returned string are needed.
+
+## Bytes
+
+`read_bytes` runs `kuna read ADDRESS --addr --bytes N --json` on the digest-checked private input. It returns the bytes the file holds at that address, up to the first byte it does not hold:
+
+- A read stops at memory without file content, such as `.bss`, and at the end of the segment. `complete` is then false. Zeros that Kuna fills in are never returned as observed bytes.
+- Pointers that the loader relocates show their target, as in Ghidra's memory view. Import slots show the file's bytes, because their addresses are only known at run time.
+- An address outside every segment returns no bytes.
+
+`raw_result.bytes` gives the file offset of each returned range, why the read stopped, and every loader slot it touches with the slot's original file bytes. If Kuna could not read all of the image's fixup metadata, the answer says so, because some pointers may then show file bytes.
+
+Kuna loads the whole image for each run, so REA reads at least 64 KiB at a time and answers later reads in that range from memory. A run took about 2 seconds for a 7 MB executable and over a minute for a 127 MB one on a busy machine.
 
 ## Calls and references
 

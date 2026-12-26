@@ -1,6 +1,5 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
 import { pe } from "../../../src/domain/binaryTarget.fixture.js";
@@ -9,8 +8,8 @@ import { windowsProcessSamplingResultSchema } from "../../../src/domain/native/w
 import { NativeWindowsProvider } from "../../../src/native/NativeWindowsProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("serves sample_windows_process over MCP with validated PE Evidence and clean close", async () => {
   const dir = await createTestTempDirectory("rea-win-proc-sample-mcp-");
@@ -75,11 +74,10 @@ it("serves sample_windows_process over MCP with validated PE Evidence and clean 
 
   const session = createTestBinarySession(provider);
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "windows-process-sampling-mcp", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "windows-process-sampling-mcp",
+    version: "1",
+  });
   onTestFinished(async () => {
     try {
       await client.close();
@@ -91,7 +89,6 @@ it("serves sample_windows_process over MCP with validated PE Evidence and clean 
       }
     }
   });
-  await Promise.all([server.connect(st), client.connect(ct)]);
 
   const opened = await client.callTool({
     name: "open_binary",

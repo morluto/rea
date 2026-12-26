@@ -10,6 +10,7 @@ import { createTestTempDirectory } from "../temporaryDirectory.js";
 export const recoveryFixture = async (
   mode = "normal",
   source = "module.exports = 42;",
+  environment: Readonly<Record<string, string>> = {},
 ) => {
   const root = await createTestTempDirectory("rea-recovery-fixture-");
   const path = join(root, "selected.js");
@@ -22,8 +23,17 @@ export const recoveryFixture = async (
     args: readonly string[];
   }[] = [];
   const provider = createJavaScriptRecoveryProvider(
-    { ...process.env, REA_WAKARU_COMMAND: command },
+    { ...process.env, ...environment, REA_WAKARU_COMMAND: command },
     async (options) => {
+      if (!options.arguments.includes("--")) {
+        const probe = await spawnOwnedProviderProcess(options);
+        launches.push({
+          cwd: options.cwd,
+          pid: probe.process.pid,
+          args: options.arguments,
+        });
+        return probe;
+      }
       const start = options.arguments.indexOf("--") + 2;
       const child = await spawnOwnedProviderProcess({
         ...options,

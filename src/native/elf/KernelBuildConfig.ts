@@ -2,7 +2,7 @@ import { isPrintableAsciiByte } from "../../domain/printableAscii.js";
 import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import { createHash } from "node:crypto";
 import { setImmediate as nextTurn } from "node:timers/promises";
-import { crc32, inflateRaw } from "node:zlib";
+import { inflateRaw } from "node:zlib";
 
 import {
   ArtifactReaderFailure,
@@ -21,6 +21,11 @@ import {
   kernelCompressionCodecAt,
 } from "./KernelCompressionCodec.js";
 import { hasElfMagic, BinaryReader } from "../../domain/binaryContainer.js";
+import {
+  GZIP_TRAILER_BYTES,
+  gzipHeaderEnd,
+  gzipTrailerMatches,
+} from "../../domain/compression/gzipMember.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import {
   bufferByteSource,
@@ -161,44 +166,6 @@ type GzipMember =
   | { readonly kind: "invalid"; readonly spent: number }
   | { readonly kind: "limit" };
 
-const CM_DEFLATE = 0x08;
-const FTEXT_RESERVED = 0xe0;
-const FHCRC = 0x02;
-const FEXTRA = 0x04;
-const FNAME = 0x08;
-const FCOMMENT = 0x10;
-
-/**
- * Offset after an RFC 1952 member header, null when the header ends early, or
- * `invalid` when it is not deflate, sets reserved flags, or fails its FHCRC.
- */
-const gzipHeaderEnd = (
-  reader: BinaryReader,
-  start: number,
-): number | "invalid" | null => {
-  const { bytes } = reader;
-  if (start + 10 > bytes.length) return null;
-  if (bytes[start + 2] !== CM_DEFLATE) return "invalid";
-  const flags = bytes[start + 3] ?? 0;
-  if ((flags & FTEXT_RESERVED) !== 0) return "invalid";
-  let cursor = start + 10;
-  if ((flags & FEXTRA) !== 0) {
-    if (cursor + 2 > bytes.length) return null;
-    cursor += 2 + reader.u16(cursor);
-  }
-  for (const flag of [FNAME, FCOMMENT]) {
-    if ((flags & flag) === 0) continue;
-    const zero = bytes.indexOf(0, cursor);
-    if (zero < 0) return null;
-    cursor = zero + 1;
-  }
-  if ((flags & FHCRC) === 0) return cursor > bytes.length ? null : cursor;
-  if (cursor + 2 > bytes.length) return null;
-  if (reader.u16(cursor) !== (crc32(bytes.subarray(start, cursor)) & 0xffff))
-    return "invalid";
-  return cursor + 2;
-};
-
 interface Inflated {
   readonly buffer: Buffer;
   readonly engine: { readonly bytesWritten: number };
@@ -241,14 +208,11 @@ const inflateGzipMember = async (
   }
   assertArtifactReadActive(signal);
   const trailer = body + consumed;
-  if (trailer + 8 > bytes.length)
-    return { kind: "truncated", spent: output.length };
-  if (
-    reader.u32(trailer) !== crc32(output) ||
-    reader.u32(trailer + 4) !== output.length >>> 0
-  )
-    return { kind: "corrupt", end: trailer + 8, inflated: output.length };
-  return { kind: "member", output, end: trailer + 8 };
+  const end = trailer + GZIP_TRAILER_BYTES;
+  if (end > bytes.length) return { kind: "truncated", spent: output.length };
+  return gzipTrailerMatches(reader, trailer, output)
+    ? { kind: "member", output, end }
+    : { kind: "corrupt", end, inflated: output.length };
 };
 
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
@@ -303,6 +267,7 @@ const classifyValue = async (
   signal: AbortSignal | undefined,
 ): Promise<{ kind: Entry["kind"]; value: string } | null> => {
   if (raw === "y" || raw === "m") return { kind: raw, value: raw };
+  if (raw === "") return { kind: "empty", value: raw };
   if (KERNEL_BUILD_CONFIG_NUMBER.test(raw))
     return { kind: "number", value: raw };
   const text = await unquote(raw, signal);

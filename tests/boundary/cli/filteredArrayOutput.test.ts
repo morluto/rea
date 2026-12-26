@@ -1,9 +1,14 @@
+import {
+  renderFailure,
+  cliFailurePresentation,
+} from "../../../src/cli/outputEnvelope.js";
 import { CliOutcome } from "../../../src/cliLogging.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
+import { decode as decodeToon } from "@toon-format/toon";
 import { estimateTokenCount } from "tokenx";
 import { expect, it } from "vitest";
 import { parseAllDocuments } from "yaml";
@@ -72,6 +77,111 @@ const runFilteredCli = (
     ],
     expectedExitCode,
   );
+
+it.each([
+  [9007199254740993n, "9007199254740993"],
+  [-9007199254740993n, "-9007199254740993"],
+  [9007199254740991n, Number.MAX_SAFE_INTEGER],
+] as const)(
+  "preserves TOON integer %s when selecting a single field",
+  async (count, expected) => {
+    const result = { count };
+    const complete = await runFilteredCli(result, "toon");
+    const selected = await runFilteredCli(result, "toon", "count");
+    expect(decodeToon(complete)).toEqual({ count: expected });
+    expect(decodeToon(selected)).toBe(expected);
+  },
+);
+
+it.each([
+  "report\n",
+  "report\n\n",
+  "\n",
+  "report\n  \n",
+  "  first\nnext",
+  "\n  first\n",
+  "\ufeffreport",
+])(
+  "preserves whitespace and leading byte order marks in YAML text %j",
+  async (text) => {
+    const result = await runFilteredCli({ text }, "yaml", "text");
+    expect(parseAllDocuments(result).map((doc) => doc.toJSON())).toEqual([
+      text,
+    ]);
+  },
+);
+
+it.each([
+  "This diagnostic has a single space on the next line.\n \nend",
+  "a".repeat(77) + "📁archive.txt\nend",
+])("round-trips long quoted YAML text through UTF-8: %j", async (text) => {
+  const result = await runFilteredCli({ text }, "yaml", "text");
+  const [document] = parseAllDocuments(Buffer.from(result).toString("utf8"));
+  expect(document?.errors).toEqual([]);
+  expect(document?.toJSON()).toBe(text);
+});
+
+it.each([" \n", "  \n \n", " \t\n", " \n\t\n"])(
+  "preserves spaces on otherwise blank YAML lines in nested values %j",
+  async (text) => {
+    const value = { rows: [{ text }], lines: [text, "\n", "  first\nnext\n"] };
+    const result = await runFilteredCli(value, "yaml");
+    const documents = parseAllDocuments(result);
+    expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+    expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
+  },
+);
+
+it("round-trips YAML rows that share the same coverage object", async () => {
+  const coverage = Object.freeze({ complete: true });
+  const rows = Array.from({ length: 128 }, (_, id) => ({ id, coverage }));
+  const result = await runFilteredCli({ rows }, "yaml");
+  const documents = parseAllDocuments(result);
+  expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+  expect(documents.map((doc) => doc.toJSON())).toEqual([{ rows }]);
+});
+
+it("preserves line breaks around long indented YAML fields", async () => {
+  const text = `  ${"line ".repeat(20)}end\n  \nnext`;
+  const value = { rows: [{ text }, { text: `\n${text}\n` }] };
+  const result = await runFilteredCli(value, "yaml", "rows[].text");
+  const documents = parseAllDocuments(result);
+  expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+  expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
+});
+
+it("preserves a leading byte order mark in the first YAML key", async () => {
+  const value = { "\ufeffname": "file", name: "other" };
+  const result = await runFilteredCli(value, "yaml");
+  const [document] = parseAllDocuments(result);
+  expect(document?.errors).toEqual([]);
+  expect(document?.toJSON()).toEqual(value);
+});
+
+it("preserves the last YAML field in a result and a standalone document", async () => {
+  const value = { text: "report\n\n" };
+  const result = await runFilteredCli(value, "yaml");
+  const standalone = renderCliDocument(value, "yaml", false);
+  for (const yaml of [result, standalone])
+    expect(parseAllDocuments(yaml).map((doc) => doc.toJSON())).toEqual([value]);
+});
+
+it("preserves trailing blank lines in a YAML failure message", () => {
+  const failure = { code: "UNKNOWN", message: "report\n\n" };
+  const result = renderFailure(
+    failure,
+    { command: "rows", duration: "1ms" },
+    undefined,
+    cliFailurePresentation(
+      parseCliOutputArguments(["--format", "yaml"]),
+      false,
+    ),
+    false,
+  );
+  expect(parseAllDocuments(result).map((doc) => doc.toJSON())).toEqual([
+    failure,
+  ]);
+});
 
 const namedRowsDocument = freezeRecursively({
   rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
@@ -235,6 +345,83 @@ it.each(["csv", "tsv"] as const)(
     ]);
   },
 );
+
+it.each(["csv", "tsv"] as const)(
+  "preserves the continuation and final page of a %s guidance export",
+  async (format) => {
+    for (const page of [
+      { offset: 0, has_more: true, next_cursor: "next-page" },
+      { offset: 1, has_more: false },
+    ]) {
+      const pagination = { limit: 1, total_matches: 2, ...page };
+      const output = await runFilteredCli(
+        {
+          matches: [{ heading: "Overview", next_cursor: "row" }],
+          ...pagination,
+        },
+        format,
+        "matches",
+        ["heading"],
+      );
+      const [metadataLine, ...rows] = output.trimEnd().split(/\r?\n/u);
+      expect(
+        JSON.parse(metadataLine!.slice("# rea-delimited-v1 ".length))
+          .pagination,
+      ).toEqual(pagination);
+      expect(rows).toEqual(["heading", "Overview"]);
+    }
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
+  "keeps the rest of source coverage when exporting its issues as %s",
+  async (format) => {
+    const source = freezeRecursively({
+      normalized_result: {
+        source_coverage: {
+          status: "partial",
+          issues: [{ code: "missing-body", detail: "not selected" }],
+        },
+      },
+    });
+    const output = await runFilteredCli(
+      source,
+      format,
+      "normalized_result.source_coverage.issues",
+      ["code"],
+    );
+    const [metadata, ...rows] = output.trimEnd().split(/\r?\n/u);
+    expect(
+      JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)),
+    ).toMatchObject({
+      selected_path: ["normalized_result", "source_coverage", "issues"],
+      source_coverage: { status: "partial", issues: null },
+    });
+    expect(output).not.toContain("not selected");
+    expect(rows).toEqual(["code", "missing-body"]);
+  },
+);
+
+it("does not substitute an outer field for a selected metadata collection", async () => {
+  const output = await runFilteredCli(
+    {
+      unknowns: [{ kind: "outer" }],
+      limitations: ["Partial capture"],
+      page: { unknowns: [{ kind: "inner", statement: "not selected" }] },
+    },
+    "csv",
+    "page.unknowns",
+    ["kind"],
+  );
+  const [metadata, ...rows] = output.trimEnd().split("\r\n");
+  expect(
+    JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)),
+  ).toMatchObject({
+    unknowns: null,
+    limitations: ["Partial capture"],
+  });
+  expect(rows).toEqual(["kind", "inner"]);
+});
 
 it("retains owning-view metadata when rows are selected through a nested page", async () => {
   const value = {
@@ -484,6 +671,29 @@ it("finishes JSONL after a bounded large record before a missing selection", asy
   expect(output.failed).toBe(false);
 });
 
+it("keeps single fields wrapped inside slices even when the root would unwrap them", async () => {
+  const rows = freezeRecursively([
+    { ["__proto__"]: 0, extra: true },
+    { ["__proto__"]: null },
+    {},
+    { ["__proto__"]: { id: 1 } },
+  ]);
+  const root = await runFilteredCli(rows, "json", "__proto__");
+  const sliced = await runFilteredCli(rows, "json", "[0,].__proto__");
+  expect(JSON.parse(root)).toEqual([
+    0,
+    null,
+    null,
+    { ["__proto__"]: { id: 1 } },
+  ]);
+  expect(JSON.parse(sliced)).toEqual([
+    { ["__proto__"]: 0 },
+    { ["__proto__"]: null },
+    {},
+    { ["__proto__"]: { id: 1 } },
+  ]);
+});
+
 it("does not invent selected JSON members from the object prototype", async () => {
   const value = freezeRecursively({ selected: { present: 7 } });
   const output = await runFilteredCli(value, "json", "selected.__proto__");
@@ -546,6 +756,49 @@ it("projects sibling fields over the same open slice without losing empty rows",
   });
 });
 
+it("expires whole-row and field selections at shared boundaries and skips gaps", async () => {
+  const rows = Array.from({ length: 8 }, (_, id) => ({
+    id,
+    name: String(id),
+    extra: true,
+  }));
+  const selectors = [
+    "rows[0,3].id",
+    "rows[1,2]",
+    "rows[2,4].name",
+    "rows[3].id",
+    "rows[5,5]",
+    "rows[-2,].id",
+  ];
+  for (const order of [selectors, selectors.toReversed()]) {
+    const output = await runFilteredCli({ rows }, "json", order.join(","));
+    expect(JSON.parse(output)).toEqual({
+      rows: [
+        { id: 0 },
+        rows[1],
+        { id: 2, name: "2" },
+        { id: 3, name: "3" },
+        { id: 6 },
+        { id: 7 },
+      ],
+    });
+  }
+});
+
+it("reports conflicting nested properties in selector order even when their slices start later", async () => {
+  const rows = [{}, Object.assign([1], { label: "one" })];
+  const { output } = captureResultOutput([
+    "--json",
+    "--filter-output",
+    "rows[1,2].label,rows[0,2].length,rows[1,2][0]",
+  ]);
+  await output?.write({ rows }, { command: "rows", duration: "0ms" });
+  expect(output?.error).toMatchObject({
+    code: "invalid_request",
+    message: expect.stringContaining('non-index property "label"'),
+  });
+});
+
 it("projects consecutive slices through nested root arrays and merges cell fields", async () => {
   const value = freezeRecursively([
     [
@@ -605,9 +858,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     if (format === "json") expect(JSON.parse(outputs[0]!)).toEqual(expected);
     else if (format === "jsonl")
       expect(parseJsonLines(outputs[0]!)).toEqual(expected);
-    else if (format === "md")
-      expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
-    else expect(outputs[0]).toBe(`${formatCliOutput(expected, format)}\n`);
+    else expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
     expect(projectionSource[0]?.rows[0]?.retained).toEqual([0, 10]);
   },
 );
@@ -627,7 +878,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     else if (format === "jsonl")
       expect(parseJsonLines(output)).toEqual([1, null, null]);
     else if (format === "md") expect(output).toBe("\\[1,null,null\\]\n");
-    else expect(output).toBe(`${formatCliOutput(selected, format)}\n`);
+    else expect(output).toBe(renderCliDocument(selected, format, false));
     expect(value).toEqual([{ selected: 1 }, {}, { selected: null }]);
   },
 );
@@ -654,9 +905,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     if (format === "json") expect(JSON.parse(outputs[0]!)).toEqual(expected);
     else if (format === "jsonl")
       expect(parseJsonLines(outputs[0]!)).toEqual(expected);
-    else if (format === "md")
-      expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
-    else expect(outputs[0]).toBe(`${formatCliOutput(expected, format)}\n`);
+    else expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
     expect(projectionSource).toEqual(before);
   },
 );
@@ -767,6 +1016,31 @@ it.each(["[0,1][0,1].left,right", "right,[0,1][0,1].left"])(
     expect(JSON.parse(await runFilteredCli(value, "json", filter))).toEqual([
       [{ left: 1, right: 2 }, { right: 4 }],
       [[{ right: 6 }]],
+    ]);
+  },
+);
+
+it.each(["id,[1,4].name", "[1,4].name,id"])(
+  "keeps gaps and nested runs when merging implicit fields for %s",
+  async (filter) => {
+    const rows = freezeRecursively([
+      { id: 1 },
+      { id: 2, name: "two" },
+      { name: "three" },
+      { id: 4, name: "four" },
+      { id: 5 },
+      { name: "skip" },
+      [{ id: 6 }, { id: 7 }, {}, { id: 8 }],
+      { id: 9 },
+    ]);
+    expect(JSON.parse(await runFilteredCli(rows, "json", filter))).toEqual([
+      { id: 1 },
+      { id: 2, name: "two" },
+      { name: "three" },
+      { id: 4, name: "four" },
+      { id: 5 },
+      [{ id: 6 }, { id: 7 }, { id: 8 }],
+      { id: 9 },
     ]);
   },
 );

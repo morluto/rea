@@ -1,15 +1,7 @@
 # Testing REA
 
-Use this guide when choosing coverage, pruning tests, or running a verification
-lane. Start with the commands below; use [real-toolchain lanes](#real-toolchain-verification-lanes)
-for engine prerequisites and [client verification](client-verification.md) for
-installed-client and agent runs.
-
-Historical verification records may refer to `experiments/analysis-efficiency`.
-Those experiment scripts are available in the [archived source tree](https://github.com/morluto/rea/tree/a2e2c29b59e8775b0e6aedb09a9eb16adf32646b/experiments/analysis-efficiency);
-they are not included in current checkouts. The retained [test support](https://github.com/morluto/rea/blob/main/tests/support/analysis-efficiency/README.md)
-contains deterministic checkers and fixtures. The [allocation report](../verification/analysis-efficiency/mcp-integer-allocation.md)
-and its original receipt JSON remain documentation, checked by the report producer.
+Use the commands below for local checks. Choose a verification lane based on
+the behavior you changed and the claim you need to support.
 
 ## Developer commands
 
@@ -17,20 +9,6 @@ Use source feedback while editing, explicit boundary checks for the changed
 behavior, and complete CI evidence before merging. To diagnose a stalled run,
 check [worker and subprocess limits](#worker-and-subprocess-limits) and
 [test deadlines and waits](#test-deadlines-and-waits).
-
-On Windows, PowerShell may resolve `npm` to `npm.ps1` and refuse to load it
-when script execution is restricted. If the error names `npm.ps1`, use the
-installed `npm.cmd` launcher for the same commands, for example:
-
-```powershell
-npm.cmd run test:local -- src/config.test.ts
-npm.cmd run check:fast
-```
-
-This selects npm's Windows command launcher without changing PowerShell's
-execution policy. Keep the repository's pinned Node.js and npm versions on
-`PATH`; this does not install a toolchain or fix missing dependencies. Scripts
-that invoke PowerShell themselves remain subject to their own policy checks.
 
 | Command                           | Scope                                                                                                                   |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -50,6 +28,43 @@ that invoke PowerShell themselves remain subject to their own policy checks.
 | `npm run docs:check`              | Generated-document validation and fresh onboarding example consistency checks                                           |
 | `npm run docs:build`              | Generate and build the VitePress site for local preview                                                                 |
 | `npm run verify:docs:routes`      | Build the VitePress site and verify rendered local routes, anchors, images, and physical edit targets                   |
+
+## Choose verification for the change
+
+Use the [developer commands](#developer-commands) to run source tests, built
+workflow tests, or documentation checks. For behavior changes, start with a
+public CLI or MCP workflow. Use a production-boundary test if the full
+workflow cannot isolate the behavior, or a producer golden for format facts.
+See [what each test depth proves](#behavioral-depths).
+
+- For engine behavior, run the matching
+  [real-toolchain lane](#real-toolchain-verification-lanes). Record skipped
+  cases and check target identity and cleanup.
+- For client configuration or schema conversion, follow
+  [client verification](client-verification.md). Report whether it used a
+  live service or a controlled model.
+- For ChatGPT Work builds and desktop-only reports, use the
+  [manual desktop check](client-verification.md#check-a-desktop-release).
+- For agent investigation quality, use
+  [agent evaluation](#agent-evaluation-and-conformance-records) and review the
+  transcript against the scenario assertions.
+
+## Developer command details
+
+### Run npm on Windows
+
+If PowerShell blocks `npm.ps1`, use the installed `npm.cmd` launcher.
+
+```powershell
+npm.cmd run test:local -- src/config.test.ts
+npm.cmd run check:fast
+```
+
+Keep the pinned Node.js and npm versions on `PATH`. This uses the Windows
+command launcher with the current execution policy. Scripts that invoke
+PowerShell remain subject to that policy.
+
+### Check types and select test files
 
 `typecheck` also checks the JavaScript verification scripts listed in
 `tsconfig.scripts.json` (`checkJs`, with the main compiler options). Those
@@ -106,6 +121,10 @@ or running tests. Check the include and exclude patterns for the intended
 project and move the new file to a matching directory.
 
 Use `--dry-run` to inspect the plan without building or running tests.
+
+`npm run check:changed -- --base upstream/main --dry-run` still runs the
+fast checks first, then prints the changed-test plan for the specified base
+without running those tests.
 For `test:focused`, check both `needsBuild` and `artifactTasks`. Source-only
 selections skip the build. Selecting any boundary, acceptance or process-global
 test sets `needsBuild` to `true`, so the runner prepares `artifacts:skills`
@@ -135,6 +154,10 @@ TypeScript 5.9 build because TypeScript 7 has no Android binary.
 Typechecking and Frida binding verification use `scripts/run-typescript.mjs`.
 The pinned tsrs package checks Linux x64/arm64 (GNU and musl) and macOS
 x64/arm64. Windows and other hosts use the official TypeScript checker.
+On NixOS, use `nix develop` for both installation and typechecking. The shell
+sets `TSRS_BINARY` to the Linux checker from the npm lockfile, patched for
+the Nix loader. Reenter the shell after updating tsrs. Turbo includes the
+selected binary path in the typecheck cache key.
 `scripts/run-turbo.mjs` resolves the checker before cache lookup. Only the
 `typecheck` task hashes that identity. A missing binary or a raw Turbo
 typecheck with a stale identity still fails.
@@ -151,6 +174,8 @@ live process-lineage checks remain required.
 
 The Rust compiler defaults to at most two checker threads. For `--noEmit` checks,
 `--maxMemory 3G` also sets a soft memory target; emit builds do not use that target.
+In project build mode (`--build` or `-b`), the launcher keeps the mode flag first
+and supplies the checker-thread default.
 Explicit compiler arguments can override the defaults. These controls do not
 impose a process-family memory limit. Termux's explicit build, Stryker's compiler
 API dependency, and independent fixture compiler oracles keep their existing
@@ -308,7 +333,9 @@ then full typed lint sequentially after cached work. Fast PR Static checks
 report typed diagnostics for changed JavaScript and TypeScript files. They use
 full typed lint if the changed file list exceeds the CI output budget. Typed
 lint builds the project type graph in both modes. Its default Go settings are
-`GOMAXPROCS=1` and `GOMEMLIMIT=1024MiB`; caller-selected settings take precedence.
+`GOMAXPROCS=1` and `GOMEMLIMIT=1024MiB`. Caller-selected settings take precedence.
+The deep static CI step sets `GOMEMLIMIT=3GiB` to reduce garbage collection
+while checking the full repository. Fast CI and local checks keep the defaults.
 One Go worker reuses checker caches across the file queue without changing the
 file inventory or TypeScript project scope. The Go memory target is soft and
 does not cap the complete process family's memory; measure the full invocation
@@ -533,13 +560,16 @@ suite. Fast CI runs it from the selected Python job after installing dependencie
 and preparing the compiled runtime; full qualification runs it from the deep
 static job. These producer tests do not establish real LLDB engine coverage.
 
-Vitest's persistent compile cache remains disabled. The `cliTest` fixture shares
-a temporary Node compile cache among its fresh CLI subprocesses. The worker
-removes it after test-scoped processes finish. Explicit child environment
-settings take precedence; children requesting `NODE_V8_COVERAGE` do not receive
-the fixture cache. These subprocesses are outside aggregate Vitest coverage;
-subprocess coverage attachment remains disabled. Cold-start import checks launch
-independently without this fixture cache.
+Vitest's persistent compile cache remains disabled. In complete fast CI runs,
+`cliTest` and the local stdio MCP fixtures reuse the Actions job's temporary
+Node compile cache across workers. The job owns cleanup. Outside Actions, without
+an absolute cache path, or when the worker requests coverage or disables caching,
+standalone MCP fixtures omit the default cache. In those cases, `cliTest` uses
+a private cache and removes it after test-scoped processes finish.
+Explicit child settings take precedence. Children requesting `NODE_V8_COVERAGE`
+skip the fixture cache. Vitest excludes these subprocesses from aggregate
+coverage. Cold-start import checks launch independently without this fixture
+cache.
 
 `analyzeJavaScriptDirectory` stdio MCP cases in one `cliTest` file share one
 server and that compile cache. The first case pays startup; later cases reuse
@@ -581,6 +611,13 @@ retains both failures and the original failure as its cause.
 commands, including a non-zero status whose stdout is still a JSON document,
 and closes that process after the file.
 
+The package verifier shares a temporary Node compile cache across fresh
+installed CLI processes from discovery through setup and uninstall. Installation,
+update, MCP startup measurements and extracted plugin checks keep their original
+environments. The verifier respects an explicit `NODE_COMPILE_CACHE` and skips
+its own cache when `NODE_V8_COVERAGE` is set or `NODE_DISABLE_COMPILE_CACHE=1`.
+Workspace cleanup removes the temporary cache after the processes exit.
+
 The Apple artifact verifier step shares a job-temporary bytecode cache among
 its fresh CLI/MCP children via `REA_ARTIFACT_NODE_COMPILE_CACHE`. The artifact
 helper maps this setting to child `NODE_COMPILE_CACHE`; npm, Turbo, and nested
@@ -601,46 +638,47 @@ instrumentation remains equivalent.
 
 ### Verifier scripts
 
-Compilers, linkers, `readelf`, and the REA CLI that a verifier starts go through
-`createVerifierCommands()` in `scripts/lib/verify-commands.mjs`. The helper loads
-`scripts/lib/verifier-command-owner.mts` and runs each command with
-`runOwnedCommand` (`src/process/OwnedCommand.ts`). POSIX commands spawn through
-`spawnOwnedProviderProcess` (`src/process/ProviderProcess.ts`); Windows commands
-use the owned job from `scripts/lib/windows-owned-command.mjs`. Pass the
-deadline to `exec` as `timeout` in milliseconds. An omitted timeout, or `0`,
-keeps only caller cancellation. When the deadline elapses, owned cleanup kills
-the process family: the POSIX process group and descendants that carry the
-command run token, or the Windows job. Cleanup that does not confirm stays
-on the verifier resource scope. `close()` aborts commands still running, and a
-failed close stays registered for retry.
+Start compilers, linkers, `readelf`, and REA commands through
+`createVerifierCommands()` in `scripts/lib/verify-commands.mjs`. Create the
+owner before discovering or starting tools. Use `requireLaneToolchain` for
+toolchain probes before workspace creation. Direct `spawn` or `execFile` calls
+bypass that owner.
 
-`createVerifierRun()` and `completeVerifierRun()` in
-`scripts/lib/verifier-run.mjs` bracket the run. Call
-`assertVerifierCleanupComplete` on the completed lineage. It accepts only status
-`verified` with an empty descendant list, confirming that no owned process
-survived. An `unavailable` lineage fails the assertion. Windows reports this
-observation unavailable because the verifier has no retained Job Object lease
-for it; provider jobs are verified by their native owners. A verified lineage
-has checked every live descendant's `REA_PROCESS_RUN_ID`. An empty descendant
-list means none were live during that observation. It does not prove that the
-verifier never launched children earlier in the run. A PID is not ownership
-proof.
+Pass the deadline to `exec` as `timeout` in milliseconds. Omitting it or using
+`0` leaves caller cancellation in effect. On timeout or close, the owner
+cleans up the POSIX process family or Windows job. Incomplete cleanup stays
+registered for retry.
 
-Close the command owner before that assertion. If shutdown fails, retain the
-diagnostic workspace. `scripts/verify-real-ghidra-ppc64.mjs` shares one command
-owner for the compiler, `readelf`, and the CLI, closes it through
-`workspaceFixture.closeEarly` before `completeVerifierRun`, and applies the same
-lineage condition. The script retains the workspace when close fails, the
-lineage is unverified, or the run fails, and releases the workspace only after
-those checks pass.
+Bracket the run with `createVerifierRun()` and `completeVerifierRun()` from
+`scripts/lib/verifier-run.mjs`. Close the command owner before asserting
+lineage with `assertVerifierCleanupComplete`. The assertion requires
+`verified` status and an empty list of live owned descendants. On Windows the
+lineage check is unavailable, and provider jobs use their native owners.
 
-Create the command owner before resolving or starting a tool, then start the
-tool with that owner's `exec`. `execFile`, `spawn`, `execFileSync`, and
-`promisify(execFile)` leave the process outside this owner. The example's
-pre-workspace toolchain probe is `requireLaneToolchain`, which runs each probe
-through `runOwnedCommand` so the tool starts under an owner. Scripts that still
-call `execFile` directly are known debt. Migrate them separately; a new or
-touched verifier uses these helpers.
+For an example, see `scripts/verify-real-ghidra-ppc64.mjs`. It closes the
+shared command owner with `workspaceFixture.closeEarly` and retains its
+workspace when the run, close, or lineage check fails.
+
+### Snapshot rollback fixture controls
+
+Run `npm run --silent verify:rollback-fixture` on macOS or Linux with the
+pinned Node.js version. It writes a JSON manifest to stdout after fixture
+cleanup. Redirect stdout to a location outside the fixture when keeping the
+manifest.
+
+The control checks one declared marker file and one owned process before and
+after teardown. It checks the same captured process identity both times and
+reports an unknown state when inspection cannot establish whether that
+process is present. A passing result requires both resources to be present
+before teardown and absent afterward, plus an observed OS build.
+
+The manifest records the build source and version in `os.build`. A blank
+response leaves `os.build.value` null and adds `os_build` to `unknowns`. The
+manifest still reports the file and process checks. Its
+`local_fixture_cleanup` scope leaves the snapshot ID and guest permission,
+Keychain, quarantine, and credential results unknown. Guest rollback
+qualification needs two restores of the declared snapshot and observations
+of those fixture states after each restore.
 
 ## CodeQL production scope
 
@@ -660,23 +698,27 @@ These exclusions do not change which behavioral tests CI executes. CodeQL's
 JavaScript/TypeScript, Python, and Actions lanes do not add shell, Java, or Swift
 analysis; their existing checks remain responsible for those languages.
 
-[The production workflow](https://github.com/morluto/rea/blob/main/.github/workflows/codeql.yml) is inactive until a
-repository administrator disables CodeQL **default setup** and sets the Actions
-repository variable `REA_CODEQL_ADVANCED` to `true`. Disable default setup first:
-it rejects advanced CodeQL uploads. Then enable the variable and manually run
-**CodeQL production** on `main`; verify all three analyses complete before
-relying on the new scope. While the variable is unset, the existing default
-setup continues scanning. Adding the configuration file alone does not change
-default setup in this user-owned repository.
+To activate [the production workflow](https://github.com/morluto/rea/blob/main/.github/workflows/codeql.yml)
+in another repository, first disable CodeQL **default setup**, which rejects
+advanced CodeQL uploads. Set the Actions repository variable
+`REA_CODEQL_ADVANCED` to `true`, run **CodeQL production** manually on `main`
+and verify that all three analyses complete.
 
-Pull-request scans are cancelled when superseded, skip pure test/prose diffs via
-`paths-ignore`, and select only the CodeQL languages (`javascript-typescript`,
-`python`, `actions`) whose production inputs changed (failing closed to all
-three languages on shared CodeQL configuration or unclassified paths). Active
-scans on `main`, weekly schedules, and manual dispatches always analyze all
-three languages so frequent pushes cannot prevent a complete baseline from being
-uploaded. Cancelled runs skip the SARIF artifact upload when no report was
-produced.
+GitHub withholds repository variables from fork pull requests. For those
+requests into `morluto/rea`, the workflow selects languages even when the
+variable is unavailable. Analysis requires a successful selection. To pause
+all scans before switching back to default setup, disable **CodeQL production**
+in Actions. Changing the variable alone cannot pause fork scans.
+
+Pull-request scans are cancelled when superseded. They select the CodeQL
+languages (`javascript-typescript`, `python`, `actions`) whose production inputs
+changed, with all three languages used for shared CodeQL configuration or
+unclassified paths. Changes outside the production extraction scope still
+receive an Actions analysis, so a repository code-scanning rule can require a
+completed scan for every pull request. Main pushes retain their path filters.
+Active scans on `main`, weekly schedules, and manual dispatches analyze all
+three languages. Cancelled runs skip the SARIF artifact upload when no report
+was produced.
 
 Each analysis uses two threads and a 4096 MiB CodeQL memory budget; language
 jobs run one at a time. Complete SARIF reports are retained for seven days.
@@ -686,25 +728,7 @@ the extracted-file inventory and diagnostics, and retain both complete reports.
 Alert counts do not establish a false-positive rate or a speedup. Report elapsed
 time, CPU time, and process-family memory with their measurement limits.
 
-## Choose verification for the change
-
-`test:local` is fast source-level feedback. For the strongest practical
-regression, prefer a real public CLI/MCP workflow, then production-boundary
-integration, then a producer golden; use the table to select quick feedback and
-claim-specific additional evidence. Provider-behavior claims require the
-matching real-provider lane.
-
-| Change or claim                           | Fast feedback                                                 | Claim-specific coverage                                      |
-| ----------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
-| Source semantics                          | `npm run test:local -- PATH...`                               | Relevant boundary cases when the behavior crosses a port     |
-| CLI/MCP workflow                          | `npm run test:focused -- PATH...`                             | Actual public calls; an injected provider has limited scope  |
-| Documentation or generated metadata       | `npm run docs:check`                                          | `npm run verify:docs:routes` for rendered routes and anchors |
-| Engine adapter                            | Its real-provider lane below                                  | Host, version, target identity, and owned cleanup            |
-| Client configuration or schema conversion | [Native client lane](client-verification.md)                  | Distinguish loopback models from live services               |
-| Agent investigation quality               | [Agent evaluation](#agent-evaluation-and-conformance-records) | Review transcript and scenario-specific evidence             |
-
-For a new ChatGPT Work build or a desktop-only report, use the
-[manual desktop check](client-verification.md#check-a-desktop-release).
+## Verify providers, hosts and artifacts
 
 ### Provider-backed workflow verification
 
@@ -1251,91 +1275,62 @@ unavailable coverage; a missing engine is not a pass.
 
 ## Behavioral depths
 
-| Depth        | Location                | What it proves                                                                                        |
-| ------------ | ----------------------- | ----------------------------------------------------------------------------------------------------- |
-| Module       | `src/**/*.test.ts`      | One domain, service, or adapter through its narrow public surface                                     |
-| Composition  | `tests/composition/**`  | Provider-neutral session and registry wiring; filesystem access is limited to fixture materialization |
-| Boundary     | `tests/boundary/**`     | Exactly one production filesystem, process, network, browser, CLI, or provider boundary               |
-| MCP boundary | `tests/boundary/mcp/**` | MCP transport and tool-contract boundaries with isolated sessions and explicit cleanup                |
-| Acceptance   | `tests/acceptance/**`   | A compiled CLI or MCP journey; injected providers still make it integration                           |
-| Conformance  | `tests/conformance/**`  | Shared provider contracts, parameterized by declared capabilities and explicit opt-outs               |
-| Evaluation   | `tests/evaluation/**`   | Deterministic evaluator parsing, scoring, and report generation                                       |
+| Depth        | Location                | What it proves                                                                                      |
+| ------------ | ----------------------- | --------------------------------------------------------------------------------------------------- |
+| Module       | `src/**/*.test.ts`      | One domain, service, or adapter through its narrow public surface                                   |
+| Composition  | `tests/composition/**`  | Provider-neutral session and registry wiring with production I/O limited to fixture materialization |
+| Boundary     | `tests/boundary/**`     | One production boundary, such as filesystem, process, network, browser, CLI, or provider            |
+| MCP boundary | `tests/boundary/mcp/**` | MCP transport and tool contracts with isolated sessions and explicit cleanup                        |
+| Acceptance   | `tests/acceptance/**`   | A compiled CLI or MCP journey                                                                       |
+| Conformance  | `tests/conformance/**`  | Shared provider contracts with declared capabilities and opt-outs                                   |
+| Evaluation   | `tests/evaluation/**`   | Deterministic evaluator parsing, scoring, and reports                                               |
 
-Colocated domain tests may import only their owning domain and inward
-dependencies. They do not construct sessions or servers and do not start
-subprocesses or network listeners. Colocated application tests exercise one
-service through explicit ports and recording adapters, never a CLI or MCP
-entrypoint. Composition tests may assemble provider-neutral sessions and
-registries but do not cross production filesystem, process, socket, or browser boundaries.
-Boundary tests cross one production boundary. Only acceptance tests assemble
-the complete runtime or invoke the compiled product surface.
+Domain tests import their owner and inward dependencies. Application tests
+use explicit ports and recording adapters. Save full runtime assembly and
+compiled product calls for acceptance tests. Reserve `tests/process-global/**`
+for cases that need isolated forks to protect process-global state. Serialize
+only cases with a demonstrated shared resource that cannot be isolated.
 
-Focused immutable builders and recording ports shared by one test family live
-beside their production owner as `src/**/*.fixture.ts`. They are typechecked
-with the suite and excluded from package builds; broader runtime and provider
-fixtures remain under `tests/fixtures/**`.
+Put focused immutable builders and recording ports beside their owner as
+`src/**/*.fixture.ts`. Put reusable test-scoped helpers in `tests/support/`
+and source artifacts in `tests/fixtures/`.
 
-`tests/process-global/**` is reserved for cases with a demonstrated dependency
-on process-global state. Those tests use isolated forks so environment and
-exit-status changes cannot leak between files. Serialize a case only when it
-demonstrably shares an external resource that cannot be isolated. Reusable,
-test-scoped fixtures live under `tests/support/**`; immutable source artifacts
-remain under `tests/fixtures/**`.
-The process-global Vitest configuration contract rejects new direct temporary-root
-creation outside the workspace seam and its narrowly documented boundary/package
-exceptions.
+Close owned resources before deleting their directories.
+`createTestTempDirectory` registers deletion with `onTestFinished`.
+`createTestWorkspace` requires caller cleanup.
+`npm run verify:test-temp-hygiene` checks for retained fixtures under a private
+temporary root. See the
+[temporary-file rules](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#temporary-files-and-diagnostics).
 
-The shared temporary-directory and workspace helpers preserve caller labels
-under an owned `rea-` prefix when needed. Their
-[cleanup ownership differs](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#temporary-files-and-diagnostics):
-`createTestTempDirectory` registers `onTestFinished` deletion, while
-`createTestWorkspace` requires caller cleanup. Close resources before removing
-their directory. `npm run verify:test-temp-hygiene`
-uses the same ownership rule to find retained fixtures under a private temporary
-root. Third-party caches remain outside that ownership rule.
-
-Real Hopper, Ghidra, IDA, browser, package, and managed-code claims belong to their
-explicit `npm run verify:*` lanes. The reconstruction-readiness lane separates
-observed native CLI inspection and JavaScript/Electron static CLI/MCP analysis
-from synthetic report-evaluator conformance. Its determinism, tamper, and
-stale-source checks concern the synthetic evaluator; they do not execute fixture
-applications or verify runtime authority, cleanup, comparison, or reconstruction
-closure. The evaluator and its semantic tests belong to
-`tests/conformance/readiness/report/`, outside the shipped runtime. When
-application runtime behavior is needed, exercise the actual target through
-browser, Electron, or process capture. Real model trials are manual; Vitest
-covers deterministic evaluator logic.
-
-`verify:managed` runs the portable PE byte-fixture conformance entrypoint under
-`scripts/verify/managed/`, with its byte builder under
-`scripts/fixtures/managed/`. It checks static classification, members,
-reconstruction, native-boundary relationships and application graphs without
-executing fixture PE files. Operator-local manifests and actual ILSpy oracles
-remain optional, separately reported checks; the real Ghidra NativeAOT lane has
-its own toolchain prerequisites. See [the managed guide](../guides/managed/managed-code-analysis.md)
-for those configurations. Generated completion-ledger checks use the same owning
-entrypoint and include its verifier/fixture files in their cache inputs.
+The reconstruction-readiness lane reports native CLI and static
+JavaScript/Electron observations separately from synthetic evaluator checks.
+Use an appropriate runtime lane when a claim depends on executing the target.
+The portable `verify:managed` lane checks PE byte fixtures. See the
+[managed guide](../guides/managed/managed-code-analysis.md) for actual ILSpy
+checks and the real-toolchain lanes for Ghidra NativeAOT.
 
 ## End-to-end, integration and golden evidence
 
-Prefer the public CLI or MCP workflow when it can observe the required behavior.
-Use production-boundary integration for contracts the complete workflow cannot
-reliably exercise, and producer goldens for format-specific facts. An acceptance
-case with an injected provider verifies that integration boundary; it does not
-establish real-provider behavior.
+Follow [verification selection](#choose-verification-for-the-change).
+Acceptance tests with injected providers prove the integration. Check
+real-provider behavior through its own lane, verify owned cleanup, and
+report missing tools or authority.
 
-For installed-client versions, executable selectors, disposable profiles, model
-fixtures, and detailed receipts, see [client verification](client-verification.md#end-to-end-integration-and-golden-evidence).
-Use [real-toolchain lanes](#real-toolchain-verification-lanes) for engines and
-[agent evaluation](#agent-evaluation-and-conformance-records) for investigation
-quality. Report unavailable tools or authority explicitly and verify owned
-cleanup before claiming success.
+For installed-client versions, executable selectors, disposable profiles,
+model fixtures, and receipts, see
+[client verification](client-verification.md#end-to-end-integration-and-golden-evidence).
 
 ## Coverage and timing
 
 CI owns coverage; aggregate and domain/contract thresholds are maintained in
 `vitest.config.ts`. They are glob-specific and never updated automatically.
 Coverage does not replace named boundary or real-provider scenarios.
+
+Historical verification records may refer to `experiments/analysis-efficiency`.
+Find those scripts in the [archived source tree](https://github.com/morluto/rea/tree/a2e2c29b59e8775b0e6aedb09a9eb16adf32646b/experiments/analysis-efficiency).
+The retained [test support](https://github.com/morluto/rea/blob/main/tests/support/analysis-efficiency/README.md)
+contains deterministic checkers and fixtures. The [allocation report](../verification/analysis-efficiency/mcp-integer-allocation.md)
+and its original receipt JSON remain documentation, checked by the report producer.
 
 The `reverse-tools` commands run the focused tests and report coverage and
 mutation results without an additional percentage requirement. Test failures,
@@ -1417,12 +1412,17 @@ only. Failed, cancelled, or missing selected shards still fail the required gate
 and aggregate coverage thresholds remain enforced in full qualification.
 A complete shard merge on a default-branch push, schedule, or manual run can
 publish timing history. Fast runs publish `test-timings-fast` and full runs
-publish `test-timings-full`. The build job accepts only verified artifacts from
-successful default-branch CI runs that match its tier. It lists one page of
-matching artifacts and checks up to five producer runs individually. When
-eligible artifacts remain, it can check them against up to three pages of
-successful CI runs within the shared 20-second lookup budget. A tier with no qualifying artifact leaves history unset. The build
-downloads the small, checkout-relative timing file. Timing weights come from Vitest module
+publish `test-timings-full`. The build job verifies the artifact's tier, repository,
+default branch, workflow, commit and age. For complete suites, it looks up the
+12 most recent scheduled runs while listing artifacts. Selected fast runs skip
+the schedule lookup. It checks up to five candidates using matching scheduled
+runs or individual run lookups. A failed, cancelled or timed-out run also needs
+proof that its portable job passed the shard gate and published the artifact
+during that attempt. The job can search additional artifact pages and up to
+three pages of successful runs within the shared 20-second budget. Complete fast
+and full suites use each file's median duration from up to three verified
+reports for their tier. Selected fast runs use one report. A tier with no
+qualifying artifact leaves history unset. Timing weights come from Vitest module
 diagnostics and include tests and hooks, worker preparation, environment,
 imports, and setup. Import timings already include transform waits, which are
 not added again. The weights describe file costs under the measured worker and
@@ -1615,6 +1615,9 @@ revision and selects:
 - the boundary tests of a changed leaf adapter (the owner table in the same
   file), which reach their sources through the built CLI, the MCP server or a
   fake provider process;
+- the verifier CDP command inventory test, when present, for changes to
+  `.js`, `.mjs` or `.ts` files under `scripts/`. It scans the whole tree.
+  If no other test matches, the complete suite still runs;
 - tests whose text names a changed path;
 - for a removed test file, the test-project inventory test
   (`tests/boundary/filesystem/ciTestProjects.test.ts`) and the tests beside the

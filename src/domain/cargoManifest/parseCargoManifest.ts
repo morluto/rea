@@ -1,18 +1,19 @@
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
-  AnalysisTargetFailureError,
   type AnalysisResourceConstraintError,
-  fixedCeilingConstraint,
+  AnalysisTargetFailureError,
 } from "../analysisErrorCore.js";
 import { Budget } from "../budget.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { fixedAllowanceOptions } from "../fixedAllowanceRemediation.js";
 import { isRecord } from "../../kernel/isRecord.js";
+import { decodeLimit } from "../parseFailure.js";
+import { parseLimitConstraint } from "../parseFailureAnalysisError.js";
 import { parseRecordedTransportUrl } from "../recordedTransportUrl.js";
 import { err, ok, type Result } from "../result.js";
 import {
   CARGO_MANIFEST_FACT_BYTES,
   CARGO_MANIFEST_OPERATION,
+  cargoManifestBudgetLimit,
   type CargoDependency,
   type CargoManifest,
 } from "./cargoManifest.js";
@@ -61,21 +62,22 @@ const expandedBytes = (value: string): number => value.length * 2;
 
 const retainedFactsRefusal = (
   attemptedBytes: number,
+  maxFactBytes: number,
 ): AnalysisResourceConstraintError =>
-  fixedCeilingConstraint(
+  parseLimitConstraint(
     CARGO_MANIFEST_OPERATION,
     "memory",
-    `Cargo manifest declarations retain facts above the ${String(CARGO_MANIFEST_FACT_BYTES)}-byte retained-facts representation allowance; the last inventory step would add ${String(attemptedBytes)} bytes.`,
-    fixedAllowanceOptions(
-      "The Cargo manifest retained-facts allowance",
-      "bytes",
-      {
-        limit: CARGO_MANIFEST_FACT_BYTES,
-        unit: "bytes",
-        narrowing:
-          "Select a smaller complete manifest; reply paging does not increase the parser's retained-facts allowance.",
-      },
-    ).fixedAllowance,
+    decodeLimit(
+      "cargo-toml",
+      `Cargo manifest declarations retain facts above the ${String(maxFactBytes)}-byte max_fact_bytes allowance; the last inventory step would add ${String(attemptedBytes)} bytes.`,
+      { name: "max_fact_bytes", maximum: maxFactBytes },
+    ),
+    {
+      legacyMaximumKey: "max_fact_bytes",
+      reportedLimitContext: { attempted_bytes: attemptedBytes },
+      limit: cargoManifestBudgetLimit("max_fact_bytes", maxFactBytes),
+      retryable: false,
+    },
   );
 
 const expandedBytesOf = (value: unknown, seen = new Set<object>()): number => {
@@ -120,10 +122,12 @@ const classify = (
   | undefined => {
   const version =
     typeof declaration.version === "string" ? declaration.version : null;
+  const declaredRegistry = [
+    declaration.registry,
+    declaration["registry-index"],
+  ].find((value) => typeof value === "string");
   const registry =
-    typeof declaration.registry === "string"
-      ? credentialFree(declaration.registry)
-      : null;
+    declaredRegistry === undefined ? null : credentialFree(declaredRegistry);
   if (declaration.workspace === true)
     return {
       source: "workspace",
@@ -222,12 +226,7 @@ const declarationProblems = (
     typeof declaration.package !== "string"
   )
     problems.push("package is not a string");
-  if (
-    declaration.registry !== undefined &&
-    typeof declaration.registry !== "string"
-  )
-    problems.push("registry is not a string");
-  for (const key of ["rev", "tag", "branch"]) {
+  for (const key of ["registry", "registry-index", "rev", "tag", "branch"]) {
     if (declaration[key] !== undefined && typeof declaration[key] !== "string")
       problems.push(`${key} is not a string`);
   }
@@ -236,6 +235,12 @@ const declarationProblems = (
     typeof declaration.git === "string"
   )
     problems.push("path and git are both declared");
+  if (
+    declaration.workspace !== true &&
+    typeof declaration.registry === "string" &&
+    typeof declaration["registry-index"] === "string"
+  )
+    problems.push("registry and registry-index are both declared");
   return problems;
 };
 
@@ -245,9 +250,14 @@ class CargoInventory {
   readonly features: CargoManifest["features"] = [];
   readonly diagnostics: CargoManifest["diagnostics"] = [];
   packageLegacyStatus: "supported" | "unsupported" | "unknown" = "supported";
-  readonly #retainedFacts = new Budget(CARGO_MANIFEST_FACT_BYTES);
+  readonly #retainedFacts: Budget;
 
-  constructor(readonly artifact: CargoManifestArtifact) {}
+  constructor(
+    readonly artifact: CargoManifestArtifact,
+    readonly maxFactBytes: number,
+  ) {
+    this.#retainedFacts = new Budget(maxFactBytes);
+  }
 
   retain(
     ...values: readonly (string | readonly string[])[]
@@ -262,7 +272,7 @@ class CargoInventory {
   reserve(bytes: number): Result<void, AnalysisError> {
     return this.#retainedFacts.tryCharge(bytes)
       ? ok(undefined)
-      : err(retainedFactsRefusal(bytes));
+      : err(retainedFactsRefusal(bytes, this.maxFactBytes));
   }
 
   diagnostic(
@@ -395,6 +405,7 @@ const rootFailure = (path: string, message: string) =>
 export const parseCargoManifest = (
   document: unknown,
   artifact: CargoManifestArtifact,
+  maxFactBytes: number = CARGO_MANIFEST_FACT_BYTES,
 ): Result<CargoManifest, AnalysisError> => {
   const table = record(document);
   if (table === undefined)
@@ -403,7 +414,7 @@ export const parseCargoManifest = (
       "Expected a TOML document at the root of the manifest.",
     );
 
-  const inventory = new CargoInventory(artifact);
+  const inventory = new CargoInventory(artifact, maxFactBytes);
   const workspace = record(table.workspace);
   const packageKey =
     table.package === undefined && table.project !== undefined

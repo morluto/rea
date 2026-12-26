@@ -9,18 +9,19 @@ import {
 } from "./MachoImage.fixture.js";
 import { readMachoImage } from "../../domain/apple/machoLoadCommandReader.js";
 import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
-import { classifyArtifactBytes } from "../inventory/ArtifactGraphConstruction.js";
+import { classifyArtifactHeader } from "../inventory/ArtifactGraphConstruction.js";
 import { createArtifactClassificationProbe } from "../ArtifactClassificationProbe.js";
 import { parseExecutableHeader } from "../../domain/binaryTarget.js";
-import { isJvmClassFile } from "../../domain/apple/jvmClassFile.js";
+import { isJvmClassFile } from "../../domain/java/jvmClassFile.js";
 import {
   classifyFatContainerIdentity,
   classifyFatContainerEvidence,
-  fatUnaccountedBytes,
+  fatByteAccounting,
   findOverlappingFatSlices,
   readFatContainerHeader,
   readFatSliceDeclarations,
   readMachoHeaderPrefixFacts,
+  validateFatSlice,
 } from "../../domain/apple/machoContainer.js";
 
 const classify = (bytes: Uint8Array) => {
@@ -155,39 +156,32 @@ it("preserves explicit unknown slice evidence instead of falling back to retaine
   const header = readFatContainerHeader(bytes, bytes.length);
   if (header.state !== "parsed") throw new Error("Expected FAT header");
   const offset = header.slices[0]!.offset;
-  const unknown = new Map([
+  const unknownSlice = new Map([
     [offset, readMachoHeaderPrefixFacts(Buffer.alloc(0))],
   ]);
   expect(classifyFatContainerEvidence(header, bytes, new Map())).toEqual({
     state: "mach-o",
   });
-  expect(classifyFatContainerEvidence(header, bytes, unknown)).toEqual({
+  expect(classifyFatContainerEvidence(header, bytes, unknownSlice)).toEqual({
     state: "needs-slice-header",
     offsets: [offset],
   });
   const probe = createArtifactClassificationProbe();
   probe.write(bytes);
   const evidence = probe.finish(bytes.length);
-  expect(
-    classifyArtifactBytes(
-      {
-        ...evidence,
-        fatHeader: header,
-        fatSliceHeadersByOffset: new Map(),
-      },
+  const inventoryHeader = (fatSliceHeadersByOffset: typeof unknownSlice) =>
+    classifyArtifactHeader(
+      { ...evidence, fatHeader: header, fatSliceHeadersByOffset },
       bytes.length,
-    ),
-  ).toBe("mach-o-universal");
-  expect(
-    classifyArtifactBytes(
-      {
-        ...evidence,
-        fatHeader: header,
-        fatSliceHeadersByOffset: unknown,
-      },
-      bytes.length,
-    ),
-  ).toBe("unknown");
+    );
+  expect(inventoryHeader(new Map())).toEqual({
+    format: "mach-o-universal",
+    architecture: null,
+  });
+  expect(inventoryHeader(unknownSlice)).toEqual({
+    format: "unknown",
+    architecture: null,
+  });
   const native = parseExecutableHeader(
     bytes,
     "arm64",
@@ -195,7 +189,7 @@ it("preserves explicit unknown slice evidence instead of falling back to retaine
     undefined,
     {
       header,
-      sliceHeadersByOffset: unknown,
+      sliceHeadersByOffset: unknownSlice,
     },
   );
   expect(native).toEqual({
@@ -209,6 +203,49 @@ it("preserves explicit unknown slice evidence instead of falling back to retaine
     offsets: [offset],
   });
 });
+
+it.each([false, true])(
+  "checks the FAT64 reserved field after the slice range and before identity (littleEndian=%s)",
+  (littleEndian) => {
+    const thin = machoImage({ cpu: CPU.arm64 });
+    const bytes = fatImage(
+      [{ cpu: CPU.arm64, bytes: thin }],
+      true,
+      littleEndian,
+    );
+    new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint32(
+      8 + 28,
+      1,
+      littleEndian,
+    );
+    const header = readFatContainerHeader(bytes, bytes.byteLength);
+    expect(header.state).toBe("parsed");
+    if (header.state !== "parsed") return;
+    const slice = header.slices[0]!;
+    expect(slice.reserved).toBe(1);
+    const mismatch = {
+      cpuType: CPU.x86_64.type,
+      cpuSubtype: CPU.x86_64.subtype,
+    };
+    const reason = "FAT64 architecture 0 has a nonzero reserved field";
+    expect(
+      validateFatSlice(slice, bytes.byteLength, header.tableEnd, mismatch),
+    ).toBe(reason);
+    const clear = { ...slice, reserved: 0 };
+    expect(
+      validateFatSlice(clear, bytes.byteLength, header.tableEnd, mismatch),
+    ).toContain("disagrees");
+    expect(
+      validateFatSlice(clear, bytes.byteLength, header.tableEnd),
+    ).toBeNull();
+    const truncated = bytes.byteLength - 1;
+    const bounds = validateFatSlice(clear, truncated, header.tableEnd);
+    expect(bounds).not.toBeNull();
+    expect(validateFatSlice(slice, truncated, header.tableEnd, mismatch)).toBe(
+      bounds,
+    );
+  },
+);
 
 describe("FAT Mach-O identity", () => {
   it.each([
@@ -355,7 +392,10 @@ describe("FAT slice header identity and bounds", () => {
     expect(isJvmClassFile(bytes)).toBe(true);
     expect(readFatContainerHeader(bytes, bytes.length)).toEqual({
       state: "not-fat",
-      jvmClass: true,
+      jvmClass: expect.objectContaining({
+        kind: "jvm-class",
+        internal_name: "Hello",
+      }),
     });
   });
 
@@ -372,7 +412,10 @@ describe("FAT slice header identity and bounds", () => {
     const bytes = javaClassFile();
     expect(readFatContainerHeader(bytes, bytes.byteLength)).toEqual({
       state: "not-fat",
-      jvmClass: true,
+      jvmClass: expect.objectContaining({
+        kind: "jvm-class",
+        internal_name: "Hello",
+      }),
     });
     expect(await readMachoImage(readerOf(bytes), bytes.byteLength)).toEqual({
       status: "not-mach-o",
@@ -492,20 +535,46 @@ describe("FAT unaccounted bytes", () => {
       alignmentExponent: exponent,
     });
     expect(
-      fatUnaccountedBytes(48, 0x81c8, [
+      fatByteAccounting(48, 0x81c8, [
         slice(0x4000, 0x41c8, 14),
         slice(0x1000, 0x10b0, 12),
-      ]),
+      ]).unaccounted,
     ).toEqual({ bytes: 0, ranges: 0, firstOffset: null });
     expect(
-      fatUnaccountedBytes(48, 0x3010, [
+      fatByteAccounting(48, 0x3010, [
         slice(0x1000, 0x10, 12),
         slice(0x3000, 0x8, 12),
-      ]),
+      ]).unaccounted,
     ).toEqual({ bytes: 0x1000 + 8, ranges: 2, firstOffset: 0x2000 });
     expect(
-      fatUnaccountedBytes(48, 0x1010, [slice(0x1000, 0x10, null)]),
+      fatByteAccounting(48, 0x1010, [slice(0x1000, 0x10, null)]).unaccounted,
     ).toEqual({ bytes: 0x1000 - 48, ranges: 1, firstOffset: 48 });
+  });
+
+  it("returns the alignment padding ranges admitted before each slice", () => {
+    const slice = (offset: number, size: number, exponent: number | null) => ({
+      offset,
+      size,
+      alignmentExponent: exponent,
+    });
+    expect(
+      fatByteAccounting(48, 0x3010, [
+        slice(0x3000, 0x8, 12),
+        slice(0x1000, 0x10, 12),
+      ]).padding,
+    ).toEqual([
+      { offset: 48, size: 0x1000 - 48 },
+      { offset: 0x1010, size: 0x2000 - 0x1010 },
+    ]);
+    expect(
+      fatByteAccounting(48, 0x1010, [slice(0x1000, 0x10, null)]).padding,
+    ).toEqual([]);
+    expect(
+      fatByteAccounting(undefined, 0x2010, [
+        slice(0x1000, 0x10, 12),
+        slice(0x2000, 0x10, 12),
+      ]).padding,
+    ).toEqual([{ offset: 0x1010, size: 0x2000 - 0x1010 }]);
   });
 
   it("ends the FAT table after Apple's hidden ARM64 row", async () => {
@@ -529,5 +598,26 @@ describe("FAT unaccounted bytes", () => {
         fatTableEnd: 48,
       },
     );
+  });
+});
+
+it("preserves a modified UTF-8 class name and reports an undecodable name", () => {
+  const bytes = javaClassFile();
+  const name = bytes.indexOf("Hello");
+  const supplementary = Buffer.from([0xed, 0xa0, 0x81, 0xed, 0xb0, 0x80]);
+  const classBytes = Buffer.concat([
+    bytes.subarray(0, name),
+    supplementary,
+    bytes.subarray(name + 5),
+  ]);
+  classBytes.writeUInt16BE(supplementary.length, name - 2);
+  expect(readFatContainerHeader(classBytes, classBytes.length)).toMatchObject({
+    state: "not-fat",
+    jvmClass: { internal_name: "\u{10400}" },
+  });
+  classBytes[name] = 0xff;
+  expect(readFatContainerHeader(classBytes, classBytes.length)).toMatchObject({
+    state: "not-fat",
+    jvmClass: { internal_name: null },
   });
 });

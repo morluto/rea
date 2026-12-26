@@ -101,6 +101,7 @@ export interface WriteDraft {
   contradictedBy: number | undefined;
   sideEffect: boolean;
   calls: number;
+  numericReceipt?: { first: number; distinct: boolean; mismatch: boolean };
   readonly updates: UpdateCall[];
   readonly sequences: Map<string, number>;
   readonly starts: Map<string, number>;

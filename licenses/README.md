@@ -40,6 +40,13 @@ even though Incur is no longer an npm dependency. Its preserved MIT text and
 the copyright headers in the derived source remain unchanged. Other remaining
 runtime archive identities and notices are unchanged by this removal.
 
+When retaining code from a removed dependency, add its exact identity to
+`retainedSourceNotices` in `scripts/generate-third-party-inventory.mjs`.
+Write the same `name@version` in backticks here and explain what still ships.
+`npm run licenses:check` requires that identifier here and the corresponding
+notice in `npm-runtime-notices.txt`. It rejects sections outside the runtime,
+build helper and retained source sets.
+
 For releases that omit original documents, the collection uses pinned upstream
 texts, embedded source/README license sections, or the same release's parent
 notice for the `@lydell/node-pty` prebuilt family. `clean-git-ref@2.0.1`,

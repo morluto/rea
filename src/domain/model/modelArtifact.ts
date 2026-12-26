@@ -52,6 +52,7 @@ export const modelTensorSchema = z.strictObject({
 export const modelFormatSchema = z.enum([
   "gguf",
   "safetensors",
+  "safetensors-index",
   "pytorch-zip",
   "pytorch-legacy",
   "pickle",
@@ -141,9 +142,17 @@ export const modelArtifactObjectSchema = z.strictObject({
   tensor_data_offset: count.nullable(),
   metadata: z.array(modelMetadataSchema),
   tensors: z.array(modelTensorSchema),
+  shard_index: z
+    .strictObject({
+      tensor_count: count,
+      shard_count: count,
+      declared_total_size: decimal.nullable(),
+      declared_total_parameters: decimal.nullable(),
+    })
+    .optional(),
   totals: z.strictObject({
     confidence: z.literal("derived"),
-    parameter_count: decimal,
+    parameter_count: decimal.nullable(),
     tensor_bytes: count.nullable(),
     by_type: z.array(
       z.strictObject({
@@ -190,6 +199,7 @@ export const modelArtifactPartialSchema = z.strictObject({
   alignment: count.nullable(),
   declared_metadata_count: count.nullable(),
   declared_tensor_count: count.nullable(),
+  shard_index: modelArtifactObjectSchema.shape.shard_index,
   metadata: z.array(modelMetadataSchema),
   tensor_declarations: z.array(modelArtifactPartialTensorSchema),
   tensors: z.array(modelTensorSchema),
@@ -205,6 +215,20 @@ export const modelArtifactPartialSchema = z.strictObject({
 
 export const modelArtifactSchema = modelArtifactObjectSchema.superRefine(
   (report, context) => {
+    const index = report.format === "safetensors-index";
+    if (
+      index !== (report.shard_index !== undefined) ||
+      index !== (report.totals.parameter_count === null) ||
+      (index &&
+        (report.tensors.length !== 0 || report.totals.tensor_bytes !== null))
+    ) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "Shard indexes describe mappings without physical tensor totals",
+      });
+      return;
+    }
     const collections = [
       { name: "metadata", rows: report.metadata, identity: "key" },
       { name: "tensors", rows: report.tensors, identity: "name" },

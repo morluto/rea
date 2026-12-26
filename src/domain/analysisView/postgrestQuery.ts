@@ -96,6 +96,8 @@ export const parsePostgrestFilter = (
   }
   if (op === "is") {
     const lower = rest.toLowerCase();
+    if (lower === "not_null")
+      return { operator: "is", value: "null", negated: !negated };
     if (
       lower === "null" ||
       lower === "true" ||
@@ -410,14 +412,14 @@ export const parsePostgrestOrder = (
     }
   | undefined => {
   const match =
-    /^([A-Za-z_][A-Za-z0-9_]*)\.(asc|desc)(?:\.(nullsfirst|nullslast))?$/iu.exec(
+    /^([A-Za-z_][A-Za-z0-9_]*)(?:\.(asc|desc))?(?:\.(nullsfirst|nullslast))?$/iu.exec(
       value,
     );
   if (match === null) return undefined;
   const nullModifier = match[3]?.toLowerCase();
   return {
     column: match[1]!,
-    descending: match[2]!.toLowerCase() === "desc",
+    descending: match[2]?.toLowerCase() === "desc",
     ...(nullModifier === "nullsfirst"
       ? { nulls: "first" as const }
       : nullModifier === "nullslast"

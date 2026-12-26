@@ -37,10 +37,13 @@ Components use Package URLs:
   path. `rea:go:original` is that module's Package URL, and it is absent when
   the path cannot name one. A local path, such as `./dep` or an absolute path,
   has no module identity. Neither does a malformed path, such as one with an
-  empty, `.` or `..` segment. Such a component has no Package URL, its
-  `bom-ref` is `go-module:<index>`, and the path stays unknown. A Go module
-  with a single-segment name, such as `standalone`, keeps its recorded module
-  name, version, and graph edges. It also uses a local `bom-ref` because the
+  empty, `.` or `..` segment. Such a component has no Package URL and its
+  `bom-ref` is `go-module:<index>`. The recorded path remains the component
+  `name`, and an `rea:unknown` entry explains that it has no module identity.
+  When such a path is a replacement, `rea:go:local-replacement` records it.
+  A Go module with a single-segment name, such as `standalone`, keeps its
+  recorded module name, version, and graph edges. It also uses a local
+  `bom-ref` because the
   [Go Package URL type requires a namespace](https://github.com/package-url/purl-spec/blob/5e4dd947d9f535616124f1f870ef9c04f5846227/types/golang-definition.json).
 - Rust crates from crates.io use `pkg:cargo/<name>@<version>`. A slash in a
   crate name is encoded. `pkg:cargo` resolves to crates.io, so a `local`, `git`
@@ -100,6 +103,23 @@ rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-ev
   jq -e '.normalized_result.document | select(.bomFormat == "CycloneDX")' projection.json > sbom.tmp &&
   mv sbom.tmp sbom.cdx.json
 ```
+
+If you requested a summary, use the bundle written by `--evidence_output`
+as the `evidence-file` source. For example, in a fresh directory, save
+both outputs of a Rust inspection and project the bundle.
+
+```bash
+rea inspect-rust-binary sample.wasm --detail summary --evidence_output rust.bundle --json > summary.json &&
+  rea inspect-analysis-view \
+    '{"source":{"kind":"evidence-file","path":"rust.bundle"},"view":{"kind":"cyclonedx"}}' \
+    --json > projection.json
+```
+
+Selecting `summary.json` here returns `invalid_request`. That file wraps
+the summary and bundle receipt. The complete parent record is in
+`rust.bundle`. If you still have the bundle, retry just the projection
+with its path. You can then use the same `jq` check above to extract
+the document.
 
 The same request works for Rust Evidence from `inspect-rust-binary`. MCP uses
 `inspect_analysis_view` with a retained, inline or file source.

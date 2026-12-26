@@ -95,6 +95,30 @@ it.each(["list_procedures", "search_procedures"] as const)(
   },
 );
 
+it("retains a loader-named entry point and rejects an undeclared loader role", () => {
+  const rows = (loader_role: string) => [
+    {
+      address: "0x401000",
+      value: "entry",
+      symbol: {
+        primary: true,
+        dynamic: false,
+        external: false,
+        type: "function",
+        source: "imported",
+        loader_role,
+      },
+      procedure: { external: false, thunk: false, thunk_target: null },
+    },
+  ];
+  expect(
+    parseGhidraInventoryResult("list_procedures", rows("entry-point"), null),
+  ).toEqual({ ok: true, value: { value: rows("entry-point") } });
+  expect(
+    parseGhidraInventoryResult("list_procedures", rows("startup"), null).ok,
+  ).toBe(false);
+});
+
 it("names the failing fields when an inventory reply misses its contract", () => {
   const parsed = parseGhidraInventoryResult(
     "list_procedures",

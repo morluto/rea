@@ -1,10 +1,8 @@
 # Static HarmonyOS package inventory
 
-REA inventories HarmonyOS application packages through the shared hardened
-ZIP artifact reader in `src/artifacts/`, then projects the authenticated
-inventory into an execution-free application graph. This is the first
-increment of the HarmonyOS roadmap (#1431): package identification and
-component inventory only.
+REA reads HarmonyOS application packages as ZIP archives and projects the
+authenticated inventory into an application graph. The graph records paths
+and content identities and derives runtime hints from paths and formats.
 
 Recognized root formats:
 
@@ -15,9 +13,8 @@ Recognized root formats:
   nested ZIP member ending in `.app` inside another package, such as an IPA,
   keeps the generic `zip` classification.
 
-HarmonyOS `.har` shared libraries are intentionally not classified by suffix:
-`.har` also names HTTP Archive JSON, so a Harmony shared archive requires
-verified ZIP bytes and is deferred with an explicit limitation.
+The Harmony graph leaves `.har` members unclassified, including ZIP
+members. The suffix also names HTTP Archive JSON.
 
 ## Usage
 
@@ -44,7 +41,12 @@ The MCP tool `project_harmony_application_graph` takes the same
 - FA resources under `assets/<module>/resources/` as well as Stage `resources/`
 - unavailable component paths with unknown IDs and hashes, including encrypted entries; these make projection coverage partial
 - App Pack child package paths without recursive inventory
-- runtime-family hints (`ark`, `native`, `javascript`) from paths and formats
+- runtime-family hints (`ark`, `native`, `javascript`, `react-native`,
+  `flutter`, `unity`) from paths and formats. Exact library basenames such as
+  `libflutter.so`, `libreactnative.so`, and `libunity.so`, or recognized
+  framework segments such as `Flutter.framework`, add framework hints.
+  For example, `libs/arm64-v8a/libflutter.so` adds `flutter` by name. When
+  the file is recognized as ELF, it also adds `native`.
 - path-based N-API bridge hypotheses between bytecode and `libs/<abi>` native
   libraries
 
@@ -59,10 +61,9 @@ classified bytecode and JavaScript lists; supported source extensions share the
 same classification rule as their component rows.
 
 `unclassified_components` preserves files such as `pkgContextInfo.json`,
-`.pages.info`, a HarmonyOS `.har` shared library, and a non-certificate
-`META-INF` entry without interpreting their contents. The `.har` suffix also
-names HTTP Archive JSON, so identifying one needs verified ZIP bytes rather than
-a path rule. Different paths sharing the same bytes remain separate entries. App
+`.pages.info`, `.har` files, and non-certificate `META-INF` entries without
+interpreting their contents. Different paths sharing the same bytes remain
+separate entries. App
 Pack children of an App Pack root are already reported in `app_pack_children`,
 so they are not repeated as unclassified files. A nested `.hap` or `.hsp` member
 of a HAP or HSP root is disclosed in `unclassified_components` instead, because

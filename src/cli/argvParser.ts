@@ -1,8 +1,12 @@
 import { z } from "zod";
 
+import { parseCliGlobalArguments } from "../cliBuiltinArguments.js";
+import { cliCommand } from "./commandRegistry.js";
+import type { CliInstance } from "./types.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   declaredOptionType,
+  hasOptionPath,
   isCountOption,
   optionFlagName,
   optionKeysByFlag,
@@ -101,19 +105,13 @@ const rejectedScalarLiteral = (
   const field = fieldOf(schema, name);
   if (field === undefined) return false;
   const type = declaredOptionType(field);
-  if (!(type instanceof z.ZodBoolean) && !isNumericOptionType(type))
+  if (
+    !(type instanceof z.ZodBoolean) &&
+    !(type instanceof z.ZodEnum) &&
+    !isNumericOptionType(type)
+  )
     return false;
   return !field.safeParse(coerce(value, schema, name)).success;
-};
-
-const hasPath = (data: unknown, path: readonly PropertyKey[]): boolean => {
-  let current = data;
-  for (const part of path) {
-    if (typeof current !== "object" || current === null) return false;
-    if (!(part in current)) return false;
-    current = (current as Record<PropertyKey, unknown>)[part];
-  }
-  return true;
 };
 
 export const validateCliInputs = (
@@ -130,7 +128,11 @@ export const validateCliInputs = (
       issues.map(({ message }) => message).join("; ") || "Validation failed",
     fieldErrors: issues.map((issue) => ({
       code: issue.code,
-      missing: !hasPath(data, issue.path),
+      missing:
+        "cliOptionPresent" in issue &&
+        typeof issue.cliOptionPresent === "boolean"
+          ? !issue.cliOptionPresent
+          : !hasOptionPath(data, issue.path),
       path: issue.path.join("."),
       expected: stringField(issue, "expected"),
       received: stringField(issue, "received"),
@@ -180,6 +182,17 @@ export const cliOptionValueFlags = (
   ].sort();
 };
 
+export const parseRegisteredCliArguments = (
+  cli: CliInstance,
+  arguments_: readonly string[],
+) =>
+  parseCliGlobalArguments(arguments_, (name) => {
+    const entry = cliCommand(cli, name);
+    return entry === undefined
+      ? undefined
+      : new Set(cliOptionValueFlags(entry.definition));
+  });
+
 export const parseCliArgv = (
   argv: readonly string[],
   schemas: CliArgvSchemas,
@@ -203,13 +216,13 @@ export const parseCliArgv = (
   const set = (name: string, value: string): void => {
     if (name === "dryRun" && isBoolean(optionsSchema, name))
       invalidDryRun ||= value !== "true" && value !== "false";
+    if (retainedInvalidLiteral.has(name)) return;
     if (isArray(optionsSchema, name)) {
       const existing = options[name];
       if (Array.isArray(existing)) existing.push(value);
       else options[name] = [value];
       return;
     }
-    if (retainedInvalidLiteral.has(name)) return;
     if (
       optionsSchema !== undefined &&
       rejectedScalarLiteral(optionsSchema, name, value)
@@ -237,6 +250,8 @@ export const parseCliArgv = (
       const name = optionName(raw);
       if (name === undefined) return unknownFlag("--no-", raw);
       assignScalar(name, false);
+      if (fieldOf(optionsSchema, name)?.safeParse(false).success === false)
+        retainedInvalidLiteral.add(name);
     } else if (token.startsWith("--")) {
       const equals = token.indexOf("=");
       if (equals !== -1) {

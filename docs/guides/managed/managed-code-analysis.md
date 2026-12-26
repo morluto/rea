@@ -6,13 +6,16 @@ builds, and connect declared native calls to supplied native-analysis evidence.
 CIL is Common Intermediate Language, the instruction format used by managed
 assemblies.
 
-The seven shipped tools are:
+The canonical tool inventory is the
+[build-generated catalog](../../reference/mcp-contracts.md#generated-catalog).
 
 | Task                                                                        | MCP tool                            |
 | --------------------------------------------------------------------------- | ----------------------------------- |
 | Identify an artifact and its managed deployment form                        | `inspect_managed_artifact`          |
 | Inspect types, signatures, method bodies, calls, and field access           | `inspect_managed_members`           |
 | List declared native calls and native implementation indicators             | `inspect_managed_native_boundaries` |
+| Inventory enums, enum arguments, and GUID literals                          | `inventory_managed_features`        |
+| Recover embedded Protobuf descriptors                                       | `recover_protobuf_descriptors`      |
 | Compare members across builds and map build-local tokens                    | `compare_managed_members`           |
 | Check native call declarations against supplied export or function evidence | `verify_managed_native_boundaries`  |
 | Import decompiled code against verified static member identities            | `import_managed_reconstruction`     |
@@ -22,9 +25,6 @@ Each has a matching CLI command: replace underscores with hyphens and prefix
 the name with `rea`, for example `rea inspect-managed-artifact`.
 Native-body bridge mapping and managed runtime execution are outside the
 current tool set.
-
-The canonical tool inventory is the
-[build-generated catalog](../../reference/mcp-contracts.md#generated-catalog).
 
 ## Inspect an assembly
 
@@ -173,9 +173,14 @@ rejects selected summary before analysis; complete delivery remains available.
 
 ### Member summary and retained member rows
 
-`type_names` narrows every collection: `member_refs` to the MemberRef rows the
-selected method bodies use, and `exported_types` to rows whose full name was
-selected. Complete delivery of a whole assembly can still be megabytes, so an
+In MCP, check that both `inspect_managed_members` and `inspect_analysis_view`
+are available. If you start REA with the `dotnet` pack, add the application
+family for retained views by using
+`rea mcp --tool-families managed,session,application` instead.
+
+`type_names` narrows the member inventory. It keeps MemberRef rows used by
+selected method bodies and exported types with a selected full name.
+Unresolved TypeDef coordinates still cover the assembly-wide name scan. Complete delivery of a whole assembly can still be megabytes, so an
 omitted `detail` uses the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
 described above. In MCP, select
@@ -201,12 +206,52 @@ rows with view kind `managed-members`:
 ```
 
 Collections are `types`, `exported_types`, `fields`, `methods`, `member_refs`,
-`call_edges`, `field_accesses` and `user_strings` (the literals). Each page names
+`call_edges`, `field_accesses`, `user_strings` and `unresolved_definitions`.
+Use only `offset` and `limit` to page `unresolved_definitions`. Each page names
 its collection, retains original rows, order, tokens, signatures and body facts,
 and carries the source selection and coverage; `user_strings` pages carry the
 literal pool's own coverage. Evidence whose member decoding exceeded capacity
 never examined exported types or user strings; it reports a null count and
 refuses those pages rather than returning an empty one.
+
+For counts, choose a derived collection. To count types by namespace, use the same
+retained source with this `view`:
+
+```json
+{
+  "kind": "managed-members",
+  "collection": "namespace_counts",
+  "offset": 0,
+  "limit": 20
+}
+```
+
+Each row gives the recorded `namespace` and its `type_count`, largest first.
+Ties keep the order in which namespaces first appear. Names are case-sensitive.
+An empty namespace stays `""`, including on nested types with no namespace
+of their own. The view does not infer a namespace from an enclosing type.
+
+`page.source_count` counts the returned TypeDef rows. `coverage.total` counts
+distinct namespaces among those rows. Check `selection` and `source_coverage`
+before interpreting the counts. Exported types and unresolved definitions
+are separate collections. To change the type selection, repeat
+`inspect_managed_members` with the desired `type_names`.
+
+With the same source, change `collection` to answer two more questions.
+Use `offset` and `limit` to page all three count views.
+
+- **Which types have the most returned members?** Use `type_member_counts`.
+  Each type keeps its token, row offset and full name. `member_count` adds
+  `field_count` and `method_count`. Only returned fields and methods with
+  a declaring token that identifies one returned type contribute. Check
+  `unassigned_fields` and `unassigned_methods` for excluded rows. Ties
+  keep type row order. A zero count can reflect a partial inspection.
+- **How long are the loaded strings?** Use `user_string_lengths`. Each row
+  gives `utf16_code_units` and `literal_count`, shortest first. The view counts
+  recorded `#US` literals, so two instructions loading one token count once.
+  `page.source_count` and `source_coverage` refer to the literal pool.
+  `coverage.total` counts distinct lengths. If the parent did not examine
+  strings, the view is unavailable.
 
 To find specific retained members without returning their IL anchors, select
 exact names and defining types, then project columns:
@@ -328,11 +373,12 @@ is retained in the classification evidence list.
 
 The static provider defaults to a 128 MiB eagerly retained PE snapshot and a
 separate conservative 64 MiB budget for metadata, CIL decoding and projected
-inspection records. All three static inspection tools accept
-`max_snapshot_bytes` and `max_metadata_representation_bytes` as positive safe
-integers in bytes. CLI inspection and path comparison expose
-`--max-snapshot-bytes` and `--max-metadata-representation-bytes`. An omitted
-value keeps its default; explicit values apply to that call without a restart.
+inspection records. The static inspection tools and Protobuf descriptor
+recovery accept `max_snapshot_bytes` and `max_metadata_representation_bytes`
+as positive safe integers in bytes. Their CLI commands and path comparison
+expose `--max-snapshot-bytes` and `--max-metadata-representation-bytes`.
+An omitted value keeps its default. Explicit values apply to that call without
+a restart.
 
 Snapshot refusal names its selected byte budget and tells the caller to raise
 it for the same complete file. Representation exhaustion retains partial or
@@ -441,6 +487,21 @@ that uncertainty. With no selection, `selection` is null and whole-assembly
 inspection keeps its existing resource policy. Selection restricts types,
 fields, methods, member references, exported types, call edges, field accesses
 and user strings. Output size is still not guaranteed to be small.
+
+Check `selection.unmatched_type_names` even when `coverage.state` is
+`complete`. For example, suppose an assembly defines the top-level enum
+`Demo.Mode` with two constants and no other type named `Mode`.
+
+```sh
+rea inspect-managed-members feature.dll --type Mode --json
+rea inspect-managed-members feature.dll --type Demo.Mode --json
+```
+
+The first call succeeds with `selection.unmatched_type_names: ["Mode"]`
+and empty `types` and `fields` arrays. The second returns one type and
+three fields, including the enum's underlying `value__` field. Both
+calls report complete coverage. Before treating an empty result as a
+type with no fields, check that the selector matched a declaration.
 
 Coverage describes the selected members. Comparisons leave members outside the
 opposite observation's selection unknown, and application graphs report their
@@ -663,12 +724,11 @@ score and remains ambiguous when the evidence does not distinguish them. The
 digest does not itself remap metadata tokens.
 
 Matched methods also compare aligned references. `call-shape` and
-`field-shape` report opcode and operand-kind differences; `call-target` and
-`field-target` report differences in the observed target declaring type or
-name from `call_edges` and `field_accesses`. Target tokens remain build-local
-and are not compared across artifacts. Missing or unaligned edges and missing
-target names leave that facet unknown; equal names do not establish overload
-identity or runtime dispatch. `exception-shape` compares clause flags and
+`field-shape` report opcode and operand-kind differences. `call-target`
+and `field-target` compare resolved member identities from `call_edges` and
+`field_accesses`. Within the same artifact they can also match the same
+metadata row. Across artifacts, tokens and display names alone cannot
+establish target identity. Missing or unaligned edges leave it unknown. `exception-shape` compares clause flags and
 ranges. `exception-target` compares the nested nominal catch-type name digest;
 for resolved TypeDefs it also compares the enclosing assembly identity. A
 different known name or assembly scope establishes a change. Equal TypeRef
@@ -860,8 +920,10 @@ The retained inverse indexes are admitted against the existing representation
 budget before allocation.
 
 Custom-attribute `type_name` uses `Outer+Nested` when its local TypeDef or
-TypeRef enclosing chain is readable. It remains `null` when the constructor's
-type or required enclosing facts cannot be resolved.
+TypeRef enclosing chain is readable. A constructor on a generic-instantiation
+TypeSpec, as a generic attribute such as `[Field<EnumValue>]` emits, names its
+generic type, such as ``ObjCBindings.FieldAttribute`1``. It remains `null`
+when the constructor's type or required enclosing facts cannot be resolved.
 
 `exported_types` reports ExportedType rows as declared. Facade assemblies such
 as .NET `System.Runtime.dll` provide their types this way: `forwarder: true`
@@ -1000,97 +1062,27 @@ acceptance does not automatically make the bytes valid.
 
 ## Operator-local osu! benchmark
 
-The optional osu! benchmark accepts only paths and expectations supplied by the
-operator. Run it with:
+Run the optional benchmark with your own application and manifest.
 
 ```sh
 REA_MANAGED_APP_MANIFEST_PATH=/absolute/managed-app-manifest.json npm run verify:managed
 ```
 
-`verify:managed` always runs a source-owned manifest-verifier self-test first.
-If `REA_ILSPY_CMD_PATH` is set to an absolute `ilspycmd` path, it also runs a
-source-owned ILSpy oracle: version discovery, class listing, bounded C# output
-for a pinned fixture type, and import through `import_managed_reconstruction`.
-The verifier prints only command/version, executable and output digests,
-Evidence IDs, method locks, and compact fixture identity; it does not print
-decompiled C# text. A failing ILSpy oracle fails the verifier because it is an
-explicit real-tool claim, but leaving `REA_ILSPY_CMD_PATH` unset keeps the
-oracle disabled.
+Give `target` a path and SHA-256. Relative paths resolve from the manifest.
+Include at least one `methods` entry with the MethodDef `token`,
+`signature_sha256`, `il_size`, and `normalized_il_sha256`. Use `il_sha256`
+to check the exact CIL bytes as well. The
+[manifest parser](https://github.com/morluto/rea/blob/main/scripts/verify/managed/manifest-parser.mjs)
+defines the optional target identity and graph or feature-trace expectations.
 
-When `REA_MANAGED_APP_MANIFEST_PATH` is set, the manifest's target path may be
-absolute or relative to the manifest file. A compact manifest contains:
+The verifier checks supplied target identity before paging directly to the
+selected methods. It reports assertions and compact identities for that build.
+It keeps the manifest and application local and checks only selected static facts.
 
-```json
-{
-  "label": "operator-local osu!stable semantic slice",
-  "target": {
-    "path": "./osu!.exe",
-    "sha256": "<exact target digest>",
-    "mvid": "<exact module MVID>",
-    "assembly_name": "<expected simple name>",
-    "runtime_family": "dotnet-framework",
-    "managed_architecture": "x86"
-  },
-  "methods": [
-    {
-      "label": "operator-local semantic label",
-      "token": "0x06000000",
-      "signature_sha256": "<raw signature blob digest>",
-      "il_size": 0,
-      "il_sha256": "<raw CIL byte digest>",
-      "normalized_il_sha256": "<digest>"
-    }
-  ],
-  "application_graph": {
-    "expected_node_kinds": [
-      "artifact",
-      "managed-assembly",
-      "managed-module",
-      "managed-type",
-      "managed-method"
-    ],
-    "feature_traces": [
-      {
-        "label": "operator-local feature label",
-        "method_token": "0x06000000",
-        "seed": "<method name, API name, string, or digest to trace>",
-        "match": "exact",
-        "case_sensitive": true,
-        "min_matched_seeds": 1
-      }
-    ]
-  }
-}
-```
-
-Before evaluating methods, the verifier fails closed on target SHA-256, MVID,
-assembly name, runtime-family, and managed-architecture mismatches whenever the
-manifest supplies those fields. It then pages each declared MethodDef token
-directly by row, so selected methods do not need to appear in the first member
-page of a large application. Optional `il_sha256` locks the exact raw CIL bytes
-in addition to REA's decoded-instruction-tuple digest. That normalized field
-has the byte boundaries documented above and is not a complete semantic CIL
-identity.
-
-The optional `application_graph` block reuses those exact-build method
-commitments. For each referenced MethodDef token, the verifier builds a bounded
-managed application-graph projection from the authenticated artifact and the
-single selected member page, then checks requested node kinds and feature-trace
-seed matches. This proves only that the selected static facts enter REA's graph
-and tracing vocabulary for that exact local build; it does not execute the
-application, inspect arbitrary unlisted methods, or infer runtime behavior.
-
-Output contains assertion status and compact identities only: file name,
-target SHA-256, MVID, assembly name, runtime-family, managed architecture,
-method tokens, method names, signature digests, IL sizes, normalized IL
-digests, graph Evidence IDs, node-kind summaries, and trace seed hit counts. It
-does not print method bodies, reconstructed C#, application data, runtime
-telemetry, account/service details, full filesystem inventories, or the
-target's absolute path. The manifest and target remain outside git.
-
-The benchmark may prove that REA reproduces selected facts for that exact local
-build. It cannot establish general support on its own; source-built conformance
-remains the admission requirement.
+Set `REA_ILSPY_CMD_PATH` to an absolute `ilspycmd` path to also require the
+ILSpy fixture oracle. It checks class listing and an imported C# result, and
+reports digests and Evidence IDs. This optional benchmark supplements the
+[source-owned conformance lane](#conformance-verification).
 
 ## Runtime behavior boundary
 

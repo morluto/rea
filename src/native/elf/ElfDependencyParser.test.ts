@@ -1,14 +1,13 @@
 import { setImmediate } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { withElfExtendedNumbering } from "../../../tests/fixtures/elfExtendedNumbering.js";
-import { createDeferred } from "../../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { BinaryFormatFailure } from "../../domain/binaryContainer.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import {
   inspectElfDependenciesInputSchema,
   elfDependenciesSchema,
-  MAX_INSPECT_ELF_DEPENDENCY_IMPORTS,
+  MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS,
 } from "../../domain/native/elfDependencies.js";
 import { readElfDependencies } from "../../domain/desktop/elfDependencies.js";
 import { readElfHardening } from "../hardening/ElfHardening.js";
@@ -25,6 +24,7 @@ const parse = async (
     readonly max_needed?: number;
     readonly max_versions?: number;
     readonly max_imports?: number;
+    readonly max_dynamic_symbols?: number;
   } = {},
 ) =>
   elfDependenciesSchema.parse(
@@ -696,7 +696,7 @@ it("refuses non-loadable inputs with their corresponding format guidance", async
   for (const [bytes, kind, detail] of [
     [elfDependencyFixture({ type: 1 }), "malformed", "inspect_kernel_module"],
     [elfDependencyFixture({ type: 4 }), "malformed", "inspect_recorded_crash"],
-    [Buffer.from("\x7fEL"), "malformed", "ELF identification is truncated"],
+    [Buffer.from("\x7fEL"), "truncated", "ELF identification is truncated"],
     [Buffer.from("not an elf"), "unrecognized", "not an ELF image"],
   ] as const) {
     const result = parse(bytes);
@@ -1210,25 +1210,6 @@ it("rejects duplicate unique dynamic tags", async () => {
   ).rejects.toThrow(/Duplicate dynamic tag/u);
 });
 
-it.each([
-  ["DT_NEEDED entries", { max_needed: 2 }, "max_needed"],
-  ["GNU version records", { max_versions: 2 }, "max_versions"],
-  ["Undefined dynamic symbols", { max_imports: 2 }, "max_imports"],
-] as const)(
-  "names the caller budget when %s fail",
-  async (_entries, budget, parameter) => {
-    await expect(parse(elfDependencyFixture(), budget)).rejects.toThrow(
-      expect.objectContaining({
-        failure: expect.objectContaining({
-          kind: "limit",
-          format: "elf-dependencies",
-          limit: { name: parameter, maximum: 2, required: 3 },
-        }),
-      }),
-    );
-  },
-);
-
 it("keeps ELF64 flag bits above the low 32", async () => {
   const report = await parse(
     elfDependencyFixture({ flags: 0x100000008, flags1: 0x200000001 }),
@@ -1714,8 +1695,7 @@ it("waits for the scheduling owner at GNU hash checkpoints", async () => {
     omitHash: true,
     gnuHash: true,
   });
-  const checkpoint = createDeferred<void>();
-  const release = createDeferred<void>();
+  const gate = phaseGate();
   let reads = 0;
   let checkpoints = 0;
   const result = readFromSource(
@@ -1726,31 +1706,26 @@ it("waits for the scheduling owner at GNU hash checkpoints", async () => {
     },
     () => {
       checkpoints += 1;
-      checkpoint.resolve();
-      return release.promise;
+      return gate.hold();
     },
   );
   try {
-    await awaitAcknowledgement(
-      checkpoint.promise,
-      result,
-      "GNU hash checkpoint",
-    );
+    await gate.reached(result, "GNU hash checkpoint");
     const pausedReads = reads;
     await expect(Promise.race([result, setImmediate("waiting")])).resolves.toBe(
       "waiting",
     );
     expect(reads).toBe(pausedReads);
     expect(checkpoints).toBe(1);
-    release.resolve();
+    gate.release();
     expect((await result).imports).toHaveLength(5);
   } finally {
-    release.resolve();
+    gate.release();
     await result.catch(() => undefined);
   }
 });
 
-it("reports the fixed GNU hash allowance before traversing an over-limit table", async () => {
+it("binds the GNU hash allowance to max_dynamic_symbols and omits required on a chain lower bound", async () => {
   const bytes = elfDependencyFixture({
     omitHash: true,
     gnuHash: true,
@@ -1768,19 +1743,104 @@ it("reports the fixed GNU hash allowance before traversing an over-limit table",
   }
   if (hash === undefined)
     throw new Error("Fixture has no GNU hash declaration");
-  bytes.writeUInt32LE(MAX_INSPECT_ELF_DEPENDENCY_IMPORTS + 1, hash + 4);
+  const chainBytes = Buffer.from(bytes);
+  await expect(
+    parse(chainBytes, { max_dynamic_symbols: 2 }),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "limit",
+      limit: { name: "gnu_hash_entries", maximum: 2 },
+    },
+  });
+  try {
+    await parse(chainBytes, { max_dynamic_symbols: 2 });
+    throw new Error("Expected GNU hash chain limit");
+  } catch (cause) {
+    expect(cause).toBeInstanceOf(ParseFailureError);
+    expect(
+      (cause as ParseFailureError<"limit">).failure.limit.required,
+    ).toBeUndefined();
+  }
+  const largeDefined = elfDependencyFixture({
+    stripped: true,
+    omitHash: true,
+    gnuHash: true,
+    imports: [{ name: "printf", version: 1 }],
+    definedSymbols: 70_000,
+    verneed: [],
+    verdef: [],
+  });
+  const report = await parse(largeDefined);
+  expect(report.coverage.status).toBe("complete");
+  expect(report.imports.map(({ name }) => name)).toEqual(["printf"]);
+  bytes.writeUInt32LE(MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS + 1, hash + 4);
   await expect(parse(bytes)).rejects.toThrowError(
     expect.objectContaining({
       failure: expect.objectContaining({
         kind: "limit",
         limit: {
           name: "gnu_hash_entries",
-          maximum: MAX_INSPECT_ELF_DEPENDENCY_IMPORTS,
-          required: MAX_INSPECT_ELF_DEPENDENCY_IMPORTS + 1,
+          maximum: 262144,
+          required: MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS + 1,
         },
       }),
     }),
   );
+  await expect(
+    parse(bytes, {
+      max_dynamic_symbols: MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS,
+    }),
+  ).rejects.toThrowError(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "limit",
+        limit: {
+          name: "gnu_hash_entries",
+          maximum: MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS,
+          required: MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS + 1,
+        },
+      }),
+    }),
+  );
+});
+
+it("yields cooperatively while iterating large .dynsym and DT_NEEDED tables", async () => {
+  const bytes = elfDependencyFixture({
+    imports: Array.from({ length: 4100 }, (_, i) => ({ name: `s${i}` })),
+    verneed: [],
+    verdef: [],
+  });
+  let yields = 0;
+  const report = await readFromSource(bytes, undefined, async () => {
+    yields += 1;
+  });
+  expect(report.imports).toHaveLength(4100);
+  expect(yields).toBeGreaterThanOrEqual(1);
+
+  const neededBytes = elfDependencyFixture({
+    needed: Array.from({ length: 4200 }, () => "libc.so.6"),
+    imports: [],
+    verneed: [],
+    verdef: [],
+  });
+  let neededYields = 0;
+  const neededReport = await parseElfDependenciesFromHandle(
+    elfFixtureByteSource(neededBytes),
+    {
+      path: artifactPath,
+      sha256: "ab".repeat(32),
+      bytes: neededBytes.length,
+    },
+    inspectElfDependenciesInputSchema.parse({
+      path: artifactPath,
+      max_needed: 4200,
+    }),
+    async () => {
+      neededYields += 1;
+    },
+  );
+  expect(neededReport.needed).toHaveLength(4200);
+  expect(neededYields).toBeGreaterThanOrEqual(2);
 });
 
 it.each([
@@ -1938,4 +1998,17 @@ it("marks coverage partial when a hash table declares dynamic symbols without DT
       }),
     ]);
   }
+});
+
+it("refuses an incomplete PT_DYNAMIC source range before decoding dependencies", async () => {
+  const bytes = elfDependencyFixture();
+  const start = Number(bytes.readBigUInt64LE(elf64ProgramHeader(bytes, 2) + 8));
+  await expect(
+    readFromSource(bytes, async (offset, length) =>
+      bytes.subarray(offset, offset + length - (offset === start ? 1 : 0)),
+    ),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
 });

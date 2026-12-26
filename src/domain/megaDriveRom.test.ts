@@ -180,6 +180,56 @@ it("reports a checksum mismatch and keeps a matching bounded sum", () => {
   expect(past.limitations.join("\n")).toContain("longer than");
 });
 
+it("bounds the checksum window by the declared ROM range at a shifted start", () => {
+  const image = megaDriveRom({
+    imageBytes: 0x400,
+    romStart: 0x200,
+    romEnd: 0x4ff,
+  });
+  let expected = 0;
+  for (let offset = 0x200; offset < 0x300; offset += 2)
+    expected =
+      (expected + ((image[offset]! << 8) | image[offset + 1]!)) & 0xffff;
+  const rom = decodeBytes(image);
+  expect(rom.metadata.checksum.declared).toBe(expected);
+  expect(rom.metadata.checksum.computed).toBe(expected);
+  expect(rom.metadata.checksum.summed_bytes).toBe(0x100);
+  expect(rom.metadata.checksum.matches).toBe(true);
+  expect(rom.limitations.join("\n")).not.toContain("past the image");
+});
+
+it.each(["plain", "SMD"])(
+  "reports checksum limits in decoded image coordinates for a shifted %s ROM",
+  (layout) => {
+    const decode = (romEnd: number) => {
+      const image = megaDriveRom({
+        imageBytes: MEGA_DRIVE_SMD_BLOCK_BYTES,
+        romStart: 0xff00_0200,
+        romEnd,
+      });
+      return decodeBytes(
+        layout === "SMD" ? interleaveMegaDriveSmd(image) : image,
+      );
+    };
+    const empty = decode(0xff00_03ff);
+    expect(empty.metadata.checksum).toMatchObject({
+      summed_bytes: 0,
+      matches: true,
+    });
+    const limits = empty.limitations.join("\n");
+    expect(limits).toContain("image offset 0 is mapped");
+    expect(limits).toContain("image offset 0x1ff, below 0x200");
+    const bounded = decode(0xff00_42ff);
+    expect(bounded.metadata.checksum).toMatchObject({
+      summed_bytes: MEGA_DRIVE_SMD_BLOCK_BYTES - 0x200,
+      matches: true,
+    });
+    expect(bounded.limitations.join("\n")).toContain(
+      "image offset 0x40ff, past the image",
+    );
+  },
+);
+
 it("flags ROM and RAM ranges that disagree with the image", () => {
   const reversed = decodedRom({ romStart: 0x1000, romEnd: 0x10 });
   const text = reversed.limitations.join("\n");
@@ -244,7 +294,7 @@ it("flags ROM and RAM ranges that disagree with the image", () => {
   expect(trailing.limitations.join("\n")).not.toContain("past the image");
 
   const shifted = decodedRom({ romStart: 0x200 });
-  expect(shifted.limitations.join("\n")).toContain("file offset 0 is mapped");
+  expect(shifted.limitations.join("\n")).toContain("image offset 0 is mapped");
 });
 
 it("keeps raw bytes for an unprintable field and an unknown device letter", () => {
@@ -275,6 +325,21 @@ it("structures a known external RAM descriptor and reports an unknown type", () 
   });
   expect(present.metadata.external_ram.raw_hex).toHaveLength(24);
   expect(present.complete).toBe(true);
+
+  const eeprom = decodedRom({
+    externalRam: Buffer.from("5241e8400020000100200001", "hex"),
+  });
+  expect(eeprom.metadata.external_ram).toEqual({
+    present: true,
+    raw_hex: "5241e8400020000100200001",
+    type: 0xe8,
+    battery_backed: true,
+    access: null,
+    start: 0x20_0001,
+    end: 0x20_0001,
+  });
+  expect(eeprom.limitations).toEqual([]);
+  expect(eeprom.complete).toBe(true);
 
   const unknown = decodedRom({
     externalRam: megaDriveExternalRam(0x11, 0x20_0000, 0x20_0000),
@@ -339,6 +404,37 @@ it("classifies region letters, one hex digit and other text", () => {
   expect(decodedRom({ regions: "Z" }).metadata.region_style).toBe("other");
 });
 
+it("reads region letters around leading and inner spaces", () => {
+  for (const [field, letters] of [
+    [" U", ["U"]],
+    ["J U", ["J", "U"]],
+    ["J UE", ["J", "U", "E"]],
+  ] as const) {
+    const decoded = decodedRom({ regions: field });
+    expect(decoded.metadata).toMatchObject({
+      region_style: "letters",
+      region_mask: null,
+      region_characters: letters,
+    });
+    expect(decoded.metadata.region.text).toBe(field);
+  }
+  const spacedHex = decodedRom({ regions: "  E" });
+  expect(spacedHex.metadata).toMatchObject({
+    region_style: "ambiguous",
+    region_mask: 0xe,
+    region_characters: ["E"],
+  });
+  expect(spacedHex.limitations.join("\n")).toContain(
+    "The region field E reads either as the classic region letter E",
+  );
+  expect(decodedRom({ regions: " 4" }).metadata).toMatchObject({
+    region_style: "hex",
+    region_mask: 4,
+    region_characters: ["4"],
+  });
+  expect(decodedRom({ regions: "J Z" }).metadata.region_style).toBe("other");
+});
+
 it("compares the reset PC with the ROM range on the 68000's 24-bit bus", () => {
   const highByte = decodedRom({ resetPc: 0xff00_0200 });
   expect(highByte.limitations.join("\n")).not.toContain(
@@ -378,7 +474,7 @@ it("reads the ROM range and checksum window on the 68000's 24-bit bus", () => {
   const highEndText = highEnd.limitations.join("\n");
   expect(highEndText).toContain("stay in program.bin");
   expect(highEndText).not.toContain("past the image");
-  expect(highEndText).not.toContain("file offset 0 is mapped");
+  expect(highEndText).not.toContain("image offset 0 is mapped");
 
   const fullAlias = decodedRom({ romStart: 0xff00_0000, romEnd: 0xff00_03ff });
   expect(fullAlias.limitations).toEqual([]);
@@ -387,7 +483,7 @@ it("reads the ROM range and checksum window on the 68000's 24-bit bus", () => {
 
   expect(
     decodedRom({ romStart: 0xff00_0200 }).limitations.join("\n"),
-  ).toContain("file offset 0 is mapped");
+  ).toContain("image offset 0 is mapped");
 });
 
 it("flags an odd reset PC and a reset PC outside the ROM range", () => {
@@ -414,6 +510,26 @@ it("notes an SMD split flag and still returns one image", () => {
   const smd = decodeBytes(splitFile);
   expect(smd.limitations).toEqual([
     "SMD copier header byte 2 is 0x40, so more split parts follow; the file is still read as one image.",
+  ]);
+  expect(smd.complete).toBe(false);
+  expect(Buffer.from(program(smd)).equals(plain)).toBe(true);
+});
+
+it("notes nonzero reserved bytes in the SMD copier header", () => {
+  const plain = megaDriveRom({ imageBytes: MEGA_DRIVE_SMD_BLOCK_BYTES });
+  const intact = interleaveMegaDriveSmd(plain);
+  const knownOnly = Buffer.from(intact);
+  knownOnly[1] = 0x03;
+  knownOnly[10] = 0x06;
+  expect(decodeBytes(knownOnly).limitations).toEqual([]);
+  expect(decodeBytes(knownOnly).complete).toBe(true);
+
+  const filled = Buffer.from(intact);
+  filled.fill(0x41, 11, MEGA_DRIVE_SMD_HEADER_BYTES);
+  filled[3] = 0x41;
+  const smd = decodeBytes(filled);
+  expect(smd.limitations).toEqual([
+    "502 nonzero byte(s) in the reserved bytes of the SMD copier header, the first at file offset 3, were not exposed as entries.",
   ]);
   expect(smd.complete).toBe(false);
   expect(Buffer.from(program(smd)).equals(plain)).toBe(true);

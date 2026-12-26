@@ -45,7 +45,11 @@ The inline Evidence result contains:
 - the selected path, the resolved regular file, its SHA-256, size, and container
   format (`mach-o`, `mach-o-universal`, `pe`, or `elf`);
 - one slice entry for a thin Mach-O, PE, or ELF file, and one entry per slice of
-  a universal Mach-O, with file-absolute `sentinel_offset` values;
+  a universal Mach-O, with file-absolute `sentinel_offset` values. A 32-bit
+  universal Mach-O can carry Apple's hidden ARM64 row immediately after the
+  declared fat-architecture table. REA reports that row as an additional slice
+  with `hidden: true`, after the declared slices, and scans it like any other
+  slice; a wide 64-bit header has no hidden row;
 - `wire_version`, `declared_length`, and ordered fuses `{ index, name, state, raw_byte }`;
 - `sentinel_count`, including zero and more than one;
 - `runtime_implications`, each marked `relationship: "derivation"` and tied to
@@ -57,6 +61,14 @@ Version 1 names, in index order, are `RunAsNode`, `EnableCookieEncryption`,
 `LoadBrowserProcessSpecificV8Snapshot`, `GrantFileProtocolExtraPrivileges`,
 and `WasmTrapHandlers`. An index past that table, or any index on another wire
 version, keeps `name: null` and the raw byte.
+
+Check `wire_version` before using a fuse state to predict Inspector behavior.
+For example, a complete wire with fuse bytes `31 30 30 31` in hex reports
+`state: "enabled"` at index 3 for both versions 1 and 2. With version 1,
+REA names the fuse `EnableNodeCliInspectArguments` and reports the
+`node_cli_inspect_arguments` outcome as `honored`. With version 2, the name
+is `null` and that wire contributes no rows to `runtime_implications`.
+The `complete` flag only tells you whether the declared wire was fully read.
 
 Wire bytes are `0x30` disabled, `0x31` enabled, and `0x72` removed. Any other
 byte is `unknown`. A removed fuse is not enabled: Inspector flags and
@@ -87,8 +99,18 @@ application code.
 
 The selected file must be a regular file, or a bundle that resolves to one.
 Symlinks are followed only inside `Electron Framework.framework`. The reader
-admits at most 1 GiB, searches with 256 KiB windows, and keeps at most 32
-sentinels per slice. A real nine-fuse, one-slice result is about 1,200 CLI
-tokens; a two-slice result is about 1,300 tokens. Exact size varies with path
-lengths and limitations. This inspection creates no temporary files and does
-not modify the selected bytes.
+accepts per-call `max_file_bytes` (CLI `--max-file-bytes`, default 1 GiB /
+`1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
+(CLI `--max-sentinels-per-slice`, default `32`, range `1..4096`), and
+`max_fuses` (CLI `--max-fuses`, default `65536`, range `1..262144`, across all
+slices), and searches with 256 KiB windows. Exceeding any budget returns
+`resource_constraint` with `details.limit` (`control_kind: "parameter"`,
+`applies_at: "next_call"`, `retryable: false`); file-size refusals include the
+observed file length as `required_value` when it is a safe integer, while
+`max_sentinels_per_slice` and `max_fuses` stop at the first excess and omit
+`required_value`. Omitted budget defaults stay omitted from
+`evidence.parameters`. The limitations text reports the effective byte,
+sentinel, and decoded-fuse caps for the call. A real nine-fuse, one-slice
+result is about 1,200 CLI tokens; a two-slice result is about 1,300 tokens.
+Exact size varies with path lengths and limitations. This inspection creates no
+temporary files and does not modify the selected bytes.

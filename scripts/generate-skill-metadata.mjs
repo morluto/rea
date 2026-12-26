@@ -8,6 +8,7 @@ import {
   readNormalizedText,
   regularFilePaths,
 } from "./lib/generated-file.mjs";
+import { pinPackagedSkill } from "./lib/packaged-skill.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 const { addSkillManifestToolCount } = await importVerifierSource(
@@ -35,7 +36,11 @@ const generated = addSkillManifestToolCount(
   DEFAULT_CATALOG_IDENTITY.counts.mcp_tools,
 );
 if (!generated.ok) throw generated.error;
-const source = generated.value.replaceAll(latestSpecifier, pinnedSpecifier);
+const source = pinPackagedSkill(
+  generated.value,
+  latestSpecifier,
+  pinnedSpecifier,
+);
 const invalidSkillEntry = (path) =>
   `Skill bundle requires regular files or directories: ${path}`;
 const paths = await regularFilePaths(sourceRoot, invalidSkillEntry);

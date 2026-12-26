@@ -33,9 +33,8 @@ The summary carries package, SDK and permission declarations, engine
 identity, class/resource counts, the manifest's length and component counts by
 kind, exported declaration, exported default and declaration coverage. It omits
 the decoded manifest text, component rows and duplicate raw provider replies.
-On VLC 3.7.2 it was 62,118 bytes before component rows moved to the view. A
-retaining session keeps the complete original Evidence and returns a distinct
-linked `inspect_analysis_view` summary. This changes delivery, not JADX analysis.
+A retaining session keeps the complete Evidence and returns a linked
+`inspect_analysis_view` summary.
 
 Use the summary's `normalized_result.parent_evidence_id` with
 `inspect_analysis_view`, source kind `retained-evidence`, and
@@ -302,15 +301,22 @@ inherited method lookup or possible runtime dispatch. Class-only queries and
 class/method inspection still require an APK definition; an external target has
 no invented body. Unknown class/method names remain input errors.
 
-A trace lists every using node, so it grows with the target's callers: on VLC's
-`org.videolan.vlc.PlaybackService` the MCP result was 214,955 bytes, 140 KB of it
-the retained raw provider reply. An MCP call that omits `detail` returns the
-trace inline when it fits the
+Direct invoke sites retain exact DEX code-unit offsets separately from each
+containing node's unknown `dex_offset`. `direct_invokes_exhaustive: false`
+means instruction rows were bounded by the local bridge frame budget; `null`
+means the producer did not establish instruction coverage. Using-node totals
+and coverage do not imply complete instruction evidence.
+`direct_invokes_coverage` reports counts of using nodes with complete, partial,
+or unknown positions, plus the number of retained instruction sites. This
+aggregate makes position truncation visible without scanning every caller.
+
+A trace grows with the number of using nodes. An MCP call that omits
+`detail` returns the trace inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
 and can return a summary for larger traces. The summary includes the
 target, `total`, direct-invoke coverage and
-counts by kind, top class and package, with the 32 most referenced packages. On
-that class the summary was 5,987 bytes. Page the using nodes with
+counts by kind, top class and package, with the 32 most referenced packages.
+Page the using nodes with
 `view: {kind: "android-references", facet: ...}`, in the call with
 `detail: "summary"` or later through `inspect_analysis_view`:
 
@@ -333,6 +339,8 @@ The bridge checks prototype expansion before copying descriptors or joining
 displayed signatures. It reuses one bounded prototype inventory for the exact
 class/method selection in the current APK session; replacing the session or
 selection invalidates that retained result.
+
+Each method in `inspect_android_class` and `inspect_android_method` reports `access_flags`: the subset of `abstract`, `bridge`, `native`, `static` and `synthetic` declared for that method, so native JNI entry points and compiler-generated methods are identifiable without decompiling each one. An empty list means none of those five flags is declared; visibility and other modifiers are not reported. Retained Evidence from before this field existed omits `access_flags`, which means the flags are unknown rather than empty.
 
 `inspect_android_class` also reports `dex_static_value` for each `static final`
 field whose class definition encodes a value in its DEX static values, so
@@ -371,7 +379,10 @@ instructions into field declarations, leaving an empty or incomplete method
 body. The selected method's disassembly preserves those instructions and retains
 the same source byte limit and explicit truncation reporting.
 
-## Apply an R8/ProGuard mapping
+<a id="apply-an-r8-proguard-mapping"></a>
+<a id="apply-an-r8proguard-mapping"></a>
+
+## Apply an R8 or ProGuard mapping
 
 Release builds shrunk by R8 or ProGuard rename classes and members. Select the
 build's `mapping.txt` with `mapping_path` on `inspect_android_class` or
@@ -388,16 +399,36 @@ larger results. A method summary is
 the selected body with its normalized facts and mapping annotations. A class
 summary counts methods, constructors, overloaded method names, fields, encoded
 static values and inner classes, lists overloaded method names with their
-overload counts, and keeps the mapping's identity and record counts. On VLC's
-`org.videolan.vlc.PlaybackService` (302 methods) the previous summary, the whole
-member inventory, was 70,266 bytes. Page members with
+overload counts, and keeps the mapping's identity and record counts.
+Page members with
 `view: {kind: "android-class", facet: ...}`, in the call with `detail: "summary"`
 or later through `inspect_analysis_view`:
 
-- `methods`: one row per overload with its `index`; filter by exact `names`,
-  `name_prefixes` or `constructors`.
+- `methods`: one row per overload. The row's `index` is its position in the
+  full methods array. Filter by exact `names`, `name_prefixes` or `constructors`.
 - `fields`: filter by `names`, `name_prefixes` or `static_values`.
 - `inner-classes`, and `mapping-symbols` for the selected mapping.
+
+To inspect an overload, use the row's `name` and `overload_index` together.
+For example, suppose a class lists `<init>`, `setup()`, `seek(int)` and
+`seek(long)` in that order. This view skips the constructor and starts at
+the second matching method.
+
+```json
+{
+  "kind": "android-class",
+  "facet": "methods",
+  "name_prefixes": ["se"],
+  "offset": 1,
+  "limit": 1
+}
+```
+
+The result is `seek(int)` with `index: 2` and `overload_index: 0`. Pass
+`seek --overload-index 0` to `inspect-android-method` for that APK and
+class. Using the view offset of 1 as the overload index would select
+`seek(long)`. To page to that row, keep the filter and use
+`coverage.next_offset`, which is 2 here.
 
 The reply links the complete parent's identity and digest; export it with
 `export_evidence_bundle`. CLI summaries require `--evidence_output` and return
@@ -435,8 +466,8 @@ renamed reserved word. Each symbol resolves as:
 - `unmapped`: no valid record matched the raw identity.
 - `unknown` with reason `projection-budget`: this claim did not fit the combined
   reply budget. The observed raw symbol remains present; `coverage.unknown`
-  counts these omissions. Inspect that specific class or method separately,
-  or consult the selected local mapping file for complete source records.
+  counts these omissions. Raise `mapping_limits.projection_bytes`, inspect that
+  specific class or method separately, or consult the selected local mapping file for complete source records.
 
 A line continues an inline frame stack when it repeats the previous line's
 minified range and obfuscated name and gives a single call-site line, such as
@@ -485,7 +516,9 @@ then `partial` with an unknown that says so, and a binding with no candidate is
 
 Independent `declarations`, `libraries`, `candidates` and `bindings` collections
 have stable IDs and source ordinals. Candidates retain APK/library digests,
-ABI, function addresses and file offsets. Table candidates also retain section,
+ABI, function addresses and file offsets. `export_count` counts the exports that JNI or JNA
+declarations can use. If a table scan reaches a limit, the library keeps its
+exports and the tables found before it, with partial coverage. Table candidates also retain section,
 table and entry identity plus all three name/signature/function pointer slots
 and their relocation sources. JNI exports follow the
 [UTF-16 escaping and short-before-long rules](https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html#resolving-native-method-names);
@@ -502,6 +535,45 @@ A static `JNINativeMethod` entry names no class. Attribute it uniquely only
 when exactly one declaration in the complete recorded native inventory has
 that `(name, descriptor)` pair. Multiple classes remain ambiguous after a
 class filter; a partial inventory cannot establish unique attribution.
+
+### JNA and UniFFI bindings
+
+Some apps call native code through [JNA](https://github.com/java-native-access/jna)
+instead of JNI. UniFFI generates such bindings for Rust libraries. JNA uses the
+method name as the export name, so these libraries have no `Java_*` exports.
+
+The same operation reads calls to `Native.register`, `Native.load` and
+`Native.loadLibrary` in the DEX code. `jna_registrations` lists each call site,
+the classes it binds and the library names that can reach it. REA follows
+registers, branches, `NativeLibrary.getInstance` and static helper methods in
+the same DEX file. A value from any other place, such as a parameter or a system
+property, is named in `other_name_sources`.
+
+The operation includes two kinds of JNA method:
+
+- `native` methods of a class passed to `Native.register`. They get no JNI
+  lookup, because JNA registers them.
+- methods of an interface that directly extends `com.sun.jna.Library`. Their
+  declarations have `declared_as: "jna-interface"`.
+
+A binding row for a JNA method has a `jna` field with the mapping and the library
+names. On Android, JNA loads the name `example` from `libexample.so`.
+
+| `status`    | Meaning for a JNA method                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `matched`   | One export has the method name, in a library that the class names                                |
+| `ambiguous` | Several exports have the method name                                                             |
+| `unmatched` | The named libraries were read completely and none exports the name                               |
+| `unknown`   | The library name is not known, the library is not in the APK, or its exports were not fully read |
+
+Candidates with `class_attribution: "jna-symbol-only"` match the export name
+only, because no library name was found. A match does not prove that the library
+is loaded. Function mappers and an `OPTIONS` field on the class can select other
+export names and are not read. Use
+[`inspect_uniffi_library`](../native/uniffi-libraries.md) to recover the
+interface that a matched UniFFI library exports.
+
+### Read the binding rows
 
 Each selected declaration has a row per selected/observed ABI. `matched` means
 candidate presence was observed; `ambiguous` means multiple observed targets
@@ -647,6 +719,27 @@ only when it is independently known to be a standalone Android package.
 The caller's path is kept when content classification succeeds; renaming the
 file to `.apk` is not required. A selected `.aab` path stays a ZIP even when
 it is an alias to an extensionless file.
+An [Android library](https://developer.android.com/studio/projects/android-library#aar-contents)
+uses an `.aar` archive. Its required manifest alone keeps it in ZIP inventory.
+If `classes.jar` is present, extract that occurrence and inspect the JAR
+separately. Those class files are JVM bytecode.
+
+A root `classes.dex` or numbered DEX entry in an AAR selects the JADX
+workflow for package, class, method and reference requests. It does not
+change the archive inventory used by `project-android-application-graph`.
+For example, inspect an AAR containing `AndroidManifest.xml` and
+`classes2.dex`.
+
+```sh
+rea inspect-artifact library.aar --detail complete --json |
+  jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
+    | .evidence.normalized_result.manifest.root_format'
+```
+
+The result is `zip`. Passing that inspection to the Android graph command
+returns `invalid_request` at `root_format`. For the application graph,
+inspect the standalone APK built with the library.
+
 Existing artifact inventory/extraction tools can supply archive evidence.
 Inventory records an APK root only for ZIP bytes whose name ends in `.apk`.
 The projection adds a limitation when no root `AndroidManifest.xml` was
@@ -680,11 +773,37 @@ summary's `normalized_result.parent_evidence_id`:
 ```
 
 The projection reports exact component paths and hashes, runtime-family hints,
-and path-based bridge hypotheses. File and slice occurrences supply component
-endpoints; directory trees and symlinks retain their identities in the source
-inventory without being classified as code files. It does not decode DEX or
-claim observed runtime calls. DEX/JVM runtime hints summarize the classified
-bytecode component lists. Framework hints match complete native library names,
+and path-based bridge hypotheses. Each native library includes its
+`abi_directory` from the stored path of a direct APK member named
+`lib/<abi>/<name>.so`. A null value means the member does not establish that
+directory. The field preserves the stored spelling. Inspect the binary to
+establish its machine architecture.
+
+When a projected `path` looks like a direct library but `abi_directory`
+is null, check the occurrence's `source_path` in the complete inventory.
+For example, two APKs can both show `lib/arm64-v8a/libsample.so` in the
+graph. A ZIP entry stored under that exact name reports `arm64-v8a`.
+An entry stored as `./lib/arm64-v8a/libsample.so` retains the leading
+`./` in `source_path` and reports null. The logical path drops the prefix,
+so splitting the graph path would assign the same ABI directory to both.
+
+File and slice occurrences supply component endpoints. Directory trees and
+symlinks retain their identities in
+the source inventory without being classified as code files.
+
+Check each component's `format` before interpreting `runtime_families`.
+For example, package the same Java class as `assets/misnamed.dex` and
+`assets/extra.bin`. Both paths appear in `components.jvm_classes` with
+`format: "jvm-class"` and the same SHA-256. Neither appears in
+`components.dex`. The observed class format takes precedence over the
+`.dex` suffix.
+
+If both entries contain ordinary text instead, the `.dex` path alone can
+put a row with `format: "file"` in `components.dex` and add the
+`dalvik-art` runtime hint. The projection does not decode DEX or establish
+which code ran.
+
+Framework hints match complete native library names,
 such as
 `libreactnativejni.so`, `libreactnative.so`, `libhermes.so`,
 `libhermes_executor.so`, `libflutter.so`, and `libunity.so`; unrelated names
@@ -809,6 +928,13 @@ setup's derived [client tool timeout](../../getting-started/client-configuration
 this setting, so also raise the client timeout when selecting a longer
 deadline.
 
+If the bridge misses the 30-second handshake, REA reports
+`details.diagnostics.phase` as `startup_handshake` and
+`details.diagnostics.timeout_ms` as `30000`. No analysis call has been sent.
+Check the retained launcher output first. On Windows, a Java thread dump
+can show whether the JVM is still opening the copied `engine.jar` during
+initialization. The timeout alone does not establish why the bridge stalled.
+
 Decoded manifest and method text have a **1 MiB** upstream byte budget and report
 truncation. Class-name pages use indexed slices of up to 4,096 names without changing the
 complete, case-sensitive search contract. A protocol frame above **8 MiB**, or combined stdout/stderr above
@@ -816,23 +942,34 @@ complete, case-sensitive search contract. A protocol frame above **8 MiB**, or c
 as complete. These are memory-safety boundaries, not undocumented result caps.
 
 A selected R8/ProGuard mapping is re-read and SHA-256 checked on every call, up
-to **64 MiB**. The serialized provider keeps one successful parsed index, keyed
-by byte length and digest with fixed parser options. Identical bytes reuse that
-index; changed bytes are reparsed, missing files still fail, and each response
+to `mapping_limits.file_bytes` (**64 MiB** by default, at most 256 MiB). The
+serialized provider keeps one successful parsed index, keyed by byte length,
+digest, `index_bytes` and `projection_bytes`. Identical bytes under the same
+parse limits reuse that index; changed bytes or parse limits are reparsed, missing files still fail, and each response
 preserves the currently selected path. The index is released on provider idle
 retirement or close. Omitting `mapping_path` never applies the cached mapping.
 During replacement, the old index can coexist with the new parse until it
 succeeds; these transient allocations count toward process memory.
 
-Before retaining records, the parser admits an estimated **128 MiB** index
-representation and **8 MiB** of expanded mapped claims per residual class,
-including shared header facts. The index allowance accounts for strings and
+Before retaining records, the parser admits an estimated index representation of
+`mapping_limits.index_bytes` (**128 MiB** by default, at most 1 GiB) and expanded
+mapped claims per residual class, including shared header facts, of
+`mapping_limits.projection_bytes` (**8 MiB** by default, at most 64 MiB). The index allowance accounts for strings and
 containers; it is not a measured V8 heap cap. Parameter and metadata expansion
-is admitted before splitting or JSON decoding. These fixed resource bounds
-have no runtime override; refusal reports `resource_constraint`, the source
-line and mapping SHA-256. Ambiguous lookups count all candidates while keeping
-only the first eight in stable file order. A separate **8 MiB** combined claim
-budget applies to the actual query set, including outer and inner classes,
+is admitted before splitting or JSON decoding. A refusal reports
+`resource_constraint` and names the field in `details.limit`. File refusals add
+the measured size as `required_value`; parse refusals stop at the first excess
+and report the source line and mapping SHA-256 instead. Raise the named field on
+the next call:
+
+```sh
+rea inspect-android-class /path/Example.apk a.b --mapping-path /path/mapping.txt \
+  --mapping-limits '{"file_bytes":134217728,"index_bytes":536870912}' --json
+```
+
+`mapping_limits` without `mapping_path` is rejected. Ambiguous lookups count all candidates while keeping
+only the first eight in stable file order. A separate combined claim budget of
+the same `projection_bytes` applies to the actual query set, including outer and inner classes,
 before cloning the report. Claims that do not fit become explicit `unknown`
 entries; other admitted claims and all observed identities remain available.
 
@@ -873,12 +1010,3 @@ refuses to overwrite a different existing file. APK/JAR files live under ignored
 `_reference/` and are excluded from package contents. The lane exercises actual
 REA CLI and MCP results with the real engine, separately from synthetic protocol
 regressions. It needs no Gradle build, emulator, Android SDK or Ghidra.
-
-Direct invoke sites retain exact DEX code-unit offsets separately from each
-containing node's unknown `dex_offset`. `direct_invokes_exhaustive: false`
-means instruction rows were bounded by the local bridge frame budget; `null`
-means the producer did not establish instruction coverage. Using-node totals
-and coverage do not imply complete instruction evidence.
-`direct_invokes_coverage` reports counts of using nodes with complete, partial,
-or unknown positions, plus the number of retained instruction sites. This
-aggregate makes position truncation visible without scanning every caller.

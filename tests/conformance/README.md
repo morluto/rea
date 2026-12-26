@@ -1,12 +1,20 @@
 # Source-built conformance fixtures
 
-These sources are deliberately small semantic oracles for REA providers. On a
-fresh checkout, run `npm ci` to install the verifier dependencies. Run
-`npm run verify:fixtures` on macOS or Linux to compile them into the ignored
-`build/conformance/` directory, emit a hash-and-toolchain manifest, and verify
-their platform-native symbols and strings with local command-line tools. The
-portable C, version, and large-inventory fixtures build as Mach-O on macOS and
-ELF on Linux; Objective-C, Swift, and N-API-like fixtures remain macOS-only.
+These sources provide known symbols, strings, and other facts for provider
+tests. Run `npm ci` from the repository root. Install the platform tools
+before running `npm run verify:fixtures`:
+
+- macOS: Clang and the macOS SDK, found through `xcrun`. Swift fixtures
+  also require `swiftc`.
+- Linux: a C compiler. Use `cc` on `PATH` or select a compiler with `CC`.
+  The builder uses `which` to find compiler names. An explicit compiler path
+  in `CC` skips that lookup.
+- Both platforms: `file`, `nm`, and `strings` on `PATH`.
+
+The verifier builds the fixtures in ignored `build/conformance/`, records
+hashes and toolchain versions in a manifest, and checks symbols and strings.
+C fixtures produce Mach-O on macOS and ELF on Linux. Objective-C, Swift,
+and N-API-like fixtures are macOS-only.
 
 For a custom output directory, set `REA_CONFORMANCE_BUILD` to a new or empty
 directory under `build/`, or one from a previous fixture build. Run

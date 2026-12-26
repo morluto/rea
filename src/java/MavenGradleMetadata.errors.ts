@@ -18,6 +18,8 @@ const REPORT_REFUSALS: Readonly<
     `Gradle module metadata declares ${String(required)} version rejection entries, above the ${String(limit)}-entry report allowance.`,
   exclusions: (required, limit) =>
     `Metadata declares ${String(required)} dependency exclusions, above the ${String(limit)}-exclusion report allowance.`,
+  capabilities: (required, limit) =>
+    `Gradle module metadata declares ${String(required)} variant and requested capabilities, above the ${String(limit)}-capability report allowance.`,
   unresolved_records: (required, limit) =>
     `Metadata needs at least ${String(required)} unresolved reference and coordinate records, above the ${String(limit)}-record report allowance.`,
   xml_nodes: (required, limit) =>

@@ -323,11 +323,11 @@ const visitArtifactEntries = async (
       const entry = next.value;
       if (!(frame.reader instanceof DirectoryArtifactReader))
         admitExaminedEntry(context);
-      const logicalPath = normalizeArtifactPath(
+      const pathBeforeNormalization =
         frame.prefix.length === 0
           ? entry.path
-          : `${frame.prefix}/${entry.path}`,
-      );
+          : `${frame.prefix}/${entry.path}`;
+      const logicalPath = normalizeArtifactPath(pathBeforeNormalization);
       const expandableAsar = isExpandableAsar(entry, logicalPath);
       if (
         frame.reader.format !== "pyinstaller" &&
@@ -347,7 +347,11 @@ const visitArtifactEntries = async (
         entry,
         logicalPath,
         entry.kind === "metadata" ? frame.containerId : null,
-        { duplicateOrdinal, sourceFormat: frame.reader.format },
+        {
+          duplicateOrdinal,
+          sourceFormat: frame.reader.format,
+          pathBeforeNormalization,
+        },
       );
       let digested:
         | {
@@ -403,6 +407,10 @@ const visitArtifactEntries = async (
         occurrence.hash_status = digested.mismatched
           ? "mismatched"
           : "verified";
+        if (digested.classification.identityLimitation !== undefined)
+          occurrence.limitations.push(
+            digested.classification.identityLimitation,
+          );
         if (digested.mismatched)
           occurrence.limitations.push(
             digested.signingExplanation === undefined
@@ -538,7 +546,7 @@ const digestArtifactEntry = async (
   );
   reconstruction?.regionOrder.push(entry.path);
   const claim = entry.declaredIntegrity;
-  const observed = claim?.algorithm === "md5" ? digest.md5 : digest.sha256;
+  const observed = digest[claim?.algorithm ?? "sha256"];
   if (claim !== null && observed === undefined)
     throw new ArtifactReaderFailure(
       "integrity",

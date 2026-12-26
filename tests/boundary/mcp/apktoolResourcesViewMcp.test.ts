@@ -14,11 +14,23 @@ const client = {
   apktool_version: "3.0.3",
 };
 
+const resourceIds = {
+  source_path: "res/values/public.xml",
+  status: "present",
+  coverage: "complete",
+  unparsed_count: 0,
+  entries: [
+    { type: "color", name: "accent", id: "0x7f010000" },
+    { type: "string", name: "title", id: "0X7F0200aB" },
+  ],
+};
+
 const decode = (
   count: number,
   locales: readonly string[] | undefined,
   valueBytes = 0,
   includeStrings = true,
+  includeResourceIds = false,
 ) => {
   const table = (locale: string | null) => {
     const strings = Array.from({ length: count }, (_, index) => ({
@@ -51,6 +63,7 @@ const decode = (
     locale: null,
     locales: ["de", "ja"],
     ...(locales === undefined ? {} : { string_tables: tables }),
+    ...(includeResourceIds ? { resource_ids: resourceIds } : {}),
     decoded_file_count: 5,
     coverage: "complete",
   };
@@ -68,6 +81,7 @@ const connect = async (count: number, valueBytes = 0) => {
               request.input.locales,
               valueBytes,
               request.input.include_strings,
+              request.input.include_resource_ids,
             )
           : { client };
       return ok(createAnalysisExecution(result, identity));
@@ -225,4 +239,59 @@ it("refuses a strings view of a decode that read no strings", async () => {
   });
   expect(refused.isError).toBe(true);
   expect(JSON.stringify(refused.content)).toContain("include_strings false");
+});
+
+it("serves requested APK resource IDs as complete Evidence and retained pages", async () => {
+  const { call, reply } = await connect(3);
+  const missing = await reply("decode_android_resources", {
+    path,
+    detail: "summary",
+    view: { kind: "android-resources", facet: "resource_ids" },
+  });
+  expect(missing.isError).toBe(true);
+  expect(JSON.stringify(missing.content)).toContain(
+    "include_resource_ids true",
+  );
+
+  const full = await call("decode_android_resources", {
+    path,
+    include_resource_ids: true,
+    detail: "complete",
+  });
+  expect(full.normalized_result).toMatchObject({ resource_ids: resourceIds });
+  const summary = await call("decode_android_resources", {
+    path,
+    include_resource_ids: true,
+    detail: "summary",
+  });
+  expect(summary.normalized_result).toMatchObject({
+    summary: { resource_ids: { status: "present", returned_count: 2 } },
+  });
+  expect(summary.normalized_result).not.toHaveProperty(
+    "summary.resource_ids.entries",
+  );
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: summary.evidence_links[0],
+  };
+  const read = (offset: number) =>
+    call("inspect_analysis_view", {
+      source,
+      view: {
+        kind: "android-resources",
+        facet: "resource_ids",
+        offset,
+        limit: 1,
+      },
+    });
+  expect((await read(0)).normalized_result).toMatchObject({
+    parent_evidence_id: source.evidence_id,
+    artifact: { path, sha256: "a".repeat(64) },
+    items: [resourceIds.entries[0]],
+    coverage: { next_offset: 1 },
+  });
+  expect((await read(1)).normalized_result).toMatchObject({
+    items: [resourceIds.entries[1]],
+    coverage: { next_offset: null },
+  });
 });

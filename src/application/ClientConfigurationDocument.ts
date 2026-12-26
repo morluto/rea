@@ -280,6 +280,12 @@ const requireObject = (
   });
 };
 
+const zcodeFallbackKey = clientConfigurationServersKey("zcode_fallback");
+const zcodeServersPath = [
+  clientConfigurationServersKey("zcode"),
+  "servers",
+] as const;
+
 const parseZcodeFallbackConfiguration = (
   text: string,
 ): ClientConfigurationDocument => {
@@ -291,10 +297,13 @@ const parseZcodeFallbackConfiguration = (
   return {
     document,
     servers:
-      document.mcpServers === undefined
+      document[zcodeFallbackKey] === undefined
         ? {}
-        : requireObject(document.mcpServers, "ZCode fallback mcpServers"),
-    serversPath: ["mcpServers"],
+        : requireObject(
+            document[zcodeFallbackKey],
+            "ZCode fallback mcpServers",
+          ),
+    serversPath: [zcodeFallbackKey],
     dialect: "zcode_fallback",
     environmentKey: "env",
     legacyServers: {},
@@ -391,14 +400,14 @@ const readClientDocument = (
   const servers =
     value === undefined ? {} : requireObject(value, `"${serversKey}"`);
   if (format === "zcode") {
-    const nested = servers.servers;
+    const nested = servers[zcodeServersPath[1]];
     return {
       document,
       servers:
         nested === undefined
           ? {}
           : requireObject(nested, `"${serversKey}.servers"`),
-      serversPath: [serversKey, "servers"],
+      serversPath: zcodeServersPath,
       dialect: format,
       environmentKey,
       legacyServers: {},
@@ -1008,6 +1017,24 @@ export interface ClientConfigurationShadowedMember {
   readonly path: readonly string[];
 }
 
+const appendJsonMembers = (
+  text: string,
+  object: Node,
+  content: string,
+): string => {
+  const previous = object.children?.at(-1);
+  return applyFormattedJsonEdit(
+    text,
+    previous === undefined
+      ? { offset: object.offset + 1, length: 0, content }
+      : {
+          offset: previous.offset + previous.length,
+          length: 0,
+          content: `,${content}`,
+        },
+  );
+};
+
 const editJsonMember = (
   text: string,
   path: readonly string[],
@@ -1027,19 +1054,7 @@ const editJsonMember = (
           .slice(index + 1)
           .reduceRight<unknown>((nested, name) => ({ [name]: nested }), value),
       )}`;
-      const previous = object.children?.at(-1);
-      return ok(
-        applyFormattedJsonEdit(
-          text,
-          previous === undefined
-            ? { offset: object.offset + 1, length: 0, content }
-            : {
-                offset: previous.offset + previous.length,
-                length: 0,
-                content: `,${content}`,
-              },
-        ),
-      );
+      return ok(appendJsonMembers(text, object, content));
     }
     if (index < path.length - 1) {
       object = member;
@@ -1068,8 +1083,56 @@ const editJsonMember = (
   throw new TypeError("JSON edit path is empty");
 };
 
+const copyJsonValue = (text: string, node: Node): string => {
+  if (node.type === "object") return `{${copyJsonMembers(text, node)}}`;
+  if (node.type === "array")
+    return `[${(node.children ?? []).map((item) => copyJsonValue(text, item)).join(",")}]`;
+  return text.slice(node.offset, node.offset + node.length);
+};
+
+const copyJsonMembers = (text: string, object: Node): string => {
+  const effective = new Map<string, Node>();
+  for (const member of object.children ?? []) {
+    const name: unknown = member.children?.[0]?.value;
+    const value = member.children?.[1];
+    if (typeof name !== "string" || value === undefined)
+      throw new TypeError("Invalid JSON configuration member");
+    effective.set(name, value);
+  }
+  return Array.from(
+    effective,
+    ([name, value]) => `${JSON.stringify(name)}:${copyJsonValue(text, value)}`,
+  ).join(",");
+};
+
+const migrateZcodeServers = (
+  original: string | undefined,
+  fallback: string,
+): string => {
+  const source = effectiveJsonObject(parseTree(fallback), [zcodeFallbackKey]);
+  if (source === undefined) throw new TypeError("Missing ZCode fallback table");
+  const native =
+    original === undefined || isEmptyClientConfigurationText(original)
+      ? "{}\n"
+      : original;
+  const root = parseTree(native);
+  if (root?.type !== "object") throw new TypeError("Invalid ZCode document");
+  const [outerKey, tableKey] = zcodeServersPath;
+  const mcp = effectiveJsonObject(root, [outerKey]);
+  const table = effectiveJsonObject(mcp, [tableKey]);
+  if (table?.children?.length)
+    throw new TypeError("ZCode server table is not empty");
+  const content = copyJsonMembers(fallback, source);
+  if (table !== undefined) return appendJsonMembers(native, table, content);
+  const servers = `"${tableKey}":{${content}}`;
+  return mcp === undefined
+    ? appendJsonMembers(native, root, `"${outerKey}":{${servers}}`)
+    : appendJsonMembers(native, mcp, servers);
+};
+
 export interface ClientConfigurationEditOptions {
   readonly removeShadowedMembersAt?: readonly (readonly string[])[];
+  readonly zcodeFallbackSource?: string;
 }
 
 const editClientDocument = (
@@ -1098,12 +1161,12 @@ const editClientDocument = (
     return ok(text);
   }
   if (format === "dsh") return ok(serializeDshDocument(document));
-  if (
-    originalText === undefined ||
-    isEmptyClientConfigurationText(originalText)
-  )
+  let text =
+    format === "zcode" && options.zcodeFallbackSource !== undefined
+      ? migrateZcodeServers(originalText, options.zcodeFallbackSource)
+      : originalText;
+  if (text === undefined || isEmptyClientConfigurationText(text))
     return ok(`${JSON.stringify(document, null, 2)}\n`);
-  let text = originalText;
   if (editedPaths === undefined) {
     const root = parseTree(text, [], { allowTrailingComma: true });
     if (root === undefined) throw new TypeError("JSON document is missing");

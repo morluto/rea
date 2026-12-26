@@ -20,6 +20,15 @@ it("counts plain-Error limit classes in every layout", () => {
   ).toBe(1);
 });
 
+it.each([
+  ["class ProbeLimit {}", 0],
+  ["const ProbeBudget = class {};", 0],
+  ["class ProbeLimit /* base */ extends\nError {}", 1],
+  ["const ProbeBudget = class\n/* base */ extends Error {};", 1],
+])("checks inheritance in %s", (source, expected) => {
+  expect(localLimitErrorClassCount(source)).toBe(expected);
+});
+
 it("counts limit subclasses of BinaryResourceFailure, which names its allowance", () => {
   expect(
     localLimitErrorClassCount(

@@ -17,28 +17,11 @@ region.
 
 ## Delivery
 
-`inspect_artifact` is an
-[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget)
-when `detail` is omitted. If the complete inventory fits the agent result
-budget, it is returned inline. Above it, an MCP session that retains Evidence
-and offers `inspect_analysis_view` returns the retained summary in `summary`.
-Use `summary.normalized_result.parent_evidence_id` with the `inventory` view
-to read selected regions. If the summary also exceeds the budget or cannot be
-retained, MCP returns `resource_constraint`; follow
-`details.reported_limits.agent_budget.next` to page the complete record. Other
-MCP sessions return complete Evidence within the transport limit.
-
-On the CLI, an over-budget omitted-detail result prints delivery facts instead
-of the complete inline record. When `delivery.next` is present, use it to page
-saved Evidence. Rerun with `--evidence_output PATH` to save a complete bundle
-or with `--detail complete` to print the complete record inline.
-`--detail summary` requires `--evidence_output PATH` so the complete record
-has a durable location.
-
-Explicit `detail: "complete"` requests full inline Evidence within the MCP
-transport limit, independent of the agent result budget. Explicit
-`detail: "summary"` retains the complete record and returns the summary; page it
-with `inspect_analysis_view` using the returned `parent_evidence_id`.
+`inspect_artifact` follows the shared
+[agent result budget and delivery rules](reference/limits-and-recovery.md#agent-result-budget).
+The retained summary's `normalized_result.parent_evidence_id` works with the
+`inventory` view for selected regions. On the CLI, `--detail summary` requires
+`--evidence_output PATH`.
 
 ## Recognition
 
@@ -48,8 +31,15 @@ record type and fixed length. The file name does not matter. A byte-order mark,
 a leading blank line or an invalid first record prevents recognition as
 `intel-hex` or `srec`. REA never searches later lines for a valid first record.
 
-If no other format matches, the CLI and MCP reject the file with
-`file_format_rejected`. On MCP, `open_binary` can select a file with a
+If no other format matches, `inspect-artifact --json` reports
+`code: "target_unavailable"` and `details.constraint: "file_format_rejected"`.
+Check `details.leading_bytes` for a newline before the first record.
+For example, `0a3a` starts with LF followed by the Intel HEX colon, and
+`0a53` starts with LF followed by the S-record marker. After a valid first
+record, blank lines contribute to `line_count` but leave `record_count`
+unchanged.
+
+On MCP, `open_binary` can select a file with a
 valid first record even if a later record is incomplete. Inspection and
 extraction then fail on the newly selected file.
 
@@ -67,6 +57,22 @@ Region `format_metadata` (`hex-record-region`) records `start_address`,
 compares none of these fields: a region's name encodes its start and end
 addresses, its length follows from them, and record and line counts are
 layout.
+
+Use the address range to identify a region's bytes. Its source line span
+can include records that belong to other regions. For example, save these
+four Intel HEX records in order.
+
+```text
+:0100100041AE
+:01002000439C
+:0100110042AC
+:00000001FF
+```
+
+The region at `0x10` has `first_line: 1`, `last_line: 3` and
+`record_count: 2`. Extracting `0x00000010-0x00000011.bin` gives the bytes
+`41 42` from lines 1 and 3. Line 2 contributes `43` to a separate region
+at `0x20`. Copying lines 1 through 3 would include both regions.
 
 Root `format_metadata` (`hex-records`) records:
 
@@ -86,6 +92,79 @@ Root `format_metadata` (`hex-records`) records:
 record establishes an address width. Start addresses are declared facts, not
 proven entry points.
 
+### Diagnose an empty extraction
+
+Check `region_count` before looking for files under `output_root`. A
+nonzero `data_record_count` can still produce an empty directory.
+For example, this Intel HEX input contains one zero-length data record.
+
+```text
+:00001000F0
+:00000001FF
+```
+
+Inspection reports `data_record_count: 1`, `data_bytes: 0` and
+`region_count: 0`. Both address bounds are null. Extraction succeeds
+without writing a file. Replacing line 1 with `:0100100041AE` keeps
+the record count unchanged but writes one byte (`41`) at address
+`0x10`, giving extraction one region to write.
+
+### Distinguish an Intel EOF offset from a start address
+
+In this Intel HEX file, both records have offset `1234`. Only the data
+record uses it to place a byte.
+
+```text
+:01123400A514
+:00123401B9
+```
+
+REA lists `0x00001234-0x00001234.bin` and reports `termination: "present"`
+with `start_address: null`. Replacing the second line with `:00000001FF`
+gives the same result.
+
+Insert `:0400000512345678E3` before the EOF record and `start_address`
+becomes 305419896 (`0x12345678`). The single region stays at `0x1234`.
+Check the region bounds before looking for code at a declared start
+address.
+
+### Counting records across a 32-bit wrap
+
+Use the root `data_record_count` to count source data records. A single
+I32HEX record can contribute to two regions. Save these lines as `wrap.hex`
+and run `rea inspect-artifact wrap.hex --detail complete --json`.
+
+```text
+:02000004FFFFFC
+:04FFFE0041424344F5
+:00000001FF
+```
+
+Line 2 writes `41 42` at `0xfffffffe` and wraps to write `43 44` at zero.
+Both regions report `record_count: 1` and point to line 2. Summing their
+counts would double-count the only data record. The root reports
+`data_record_count: 1`, `data_bytes: 4` and `region_count: 2`.
+Concatenating the extracted files in address order would put `43 44` first.
+
+### Check an S5 count when records repeat
+
+Count every preceding data record when diagnosing an S5 mismatch.
+For example, both S1 records below write `41` at address `0x10`.
+
+```text
+S104001041AA
+S104001041AA
+S5030002FA
+S9030000FC
+```
+
+The inventory reports `data_record_count: 2` and
+`declared_data_record_count: 2`, but `data_bytes: 1` and
+`duplicate_bytes: 1`. The single region contains just one byte.
+Replacing line 3 with `S5030001FB` gives a valid checksum but declares
+only one record. Inspection then fails at line 3 even though the
+address range and data values are unchanged.
+
 ## Facts, limitations and failures
 
 | Situation                                                                                   | Outcome                                                                                    |
@@ -100,7 +179,7 @@ proven entry points.
 | Line longer than 521 (Intel) or 514 (S-record) characters, excluding the line ending        | Fails before the line is decoded                                                           |
 | Intel type `06` or higher, `S4`, wrong fixed length for Intel `01`–`05` or `S5`–`S9`        | Fails                                                                                      |
 | Intel `01` or `S7`–`S9` entirely absent                                                     | Regions are returned with unknown coverage                                                 |
-| A non-blank record after termination, or a second `S0`                                      | Fails; blank lines are allowed anywhere                                                    |
+| A non-blank record after termination, or a second `S0`                                      | Fails; blank lines are allowed after the first record                                      |
 | `S5`/`S6` count different from the preceding data records                                   | Fails                                                                                      |
 | Data records after the final `S5`/`S6` count                                                | Regions are retained and a limitation identifies the count that does not cover all records |
 | Termination type not matching the data address width                                        | Reported as a limitation; the declared fact is kept                                        |
@@ -138,8 +217,7 @@ and stores only written addresses. The decoder retains at most 65,536
 address-discontiguous record runs before merging them into regions. A run is a
 sequence of consecutive records whose addresses continue each other. Both are
 fixed resource bounds, not format limits, and fail as limits (`file-size` and
-`capacity`) with no runtime override. Configurable ceilings are tracked in
-[#6176](https://github.com/morluto/rea/issues/6176). The line-length limits are
+`capacity`) with no runtime override. The line-length limits are
 the one-byte record count: Intel HEX allows 255 data bytes, while S-record
 counts include address and checksum bytes.
 

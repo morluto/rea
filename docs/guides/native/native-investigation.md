@@ -6,26 +6,10 @@ Use a native provider to discover functions, inspect instructions and pseudocode
 follow references, and examine database types. Static resources and runtime
 observation complement that analysis when they answer a specific question.
 
-`inspect_macho` reports build platforms from the selected slice. Legacy
-`LC_VERSION_MIN_IPHONEOS`, `LC_VERSION_MIN_TVOS` and
-`LC_VERSION_MIN_WATCHOS` commands are interpreted with the Mach-O CPU type, so
-Intel slices report simulator platforms while device CPU slices keep the
-device platform. A chained-import row ending in `+0x...` is ambiguous in
-dyld's text output: it may be an addend or part of a literal symbol name. REA
-settles it with the name the slice's chained-fixup import table holds at the
-row's ordinal: a row that is that name plus the suffix reports the name and
-the suffix as `addend`, and a row equal to that name keeps the suffix in
-`name`. When the table is unusable or names something else, REA keeps the full
-expression in `raw_name`, sets `name` and `addend` to null, and marks
-`name_status: "ambiguous"`; it does not synthesize a symbol identity.
-Each import and export `name` is the exact symbol-table spelling, such as
-`_main`; `runtime_name` is the derived name LLDB and `dlsym` use, such as `main`,
-and is null when `name` is null. See [native call observation](#native-call-observation) for
-breakpoint names.
-
 ## Start with a function
 
-Choose an installed provider from [setup](../../getting-started/installation.md#hopper). For Ghidra:
+Set up [Ghidra](../../getting-started/installation.md#ghidra) for these examples.
+For Hopper, see its [installation instructions](../../getting-started/installation.md#hopper).
 
 ```bash
 rea inspect /absolute/path/to/program --provider ghidra --json
@@ -96,6 +80,20 @@ can be retained. If MCP reports `resource_constraint` with
 again. This automatic summary requires a retaining session that offers
 `inspect_analysis_view`. It does not reduce the work or memory of decompilation.
 
+### Resume a short pseudocode page
+
+A page can end early to keep a UTF-16 surrogate pair together. For example,
+take a pseudocode observation containing `A😀B` and request
+`{"kind":"native","facet":"pseudocode","offset":0,"limit":2}`.
+The first page returns only `A` and `coverage.next_offset: 1`. Starting
+at 1 returns `😀` and advances to 3. Starting at 3 returns `B` and a null
+continuation.
+
+Adding the requested limit to the first offset would start at 2, inside
+the pair. If `inspect-analysis-view --json` reports `invalid_request` with
+`details.issues[0].path` equal to `["view","offset"]` for this split,
+retry with the preceding page's `coverage.next_offset` on the same Evidence.
+
 ## Exact CLI selectors
 
 `function`, `instructions` and `decompile` accept `--procedure=<name-or-address>`;
@@ -110,7 +108,15 @@ positional/named values fail before analysis starts; identical selections agree.
 
 ## Native instruction, call and type primitives
 
-Ghidra supplies three exact-object operations:
+Use these Ghidra commands to inspect an instruction, resolve call targets, or
+inspect a data type. Substitute addresses and a type path from your target.
+
+```bash
+rea inspect-native-instruction /absolute/path/to/program 0x401000 --provider ghidra
+rea resolve-native-call-targets /absolute/path/to/program 0x401020 --provider ghidra
+rea inspect-native-data-type /absolute/path/to/program --type /MyStruct --provider ghidra
+rea inspect-native-data-type /absolute/path/to/program --address 0x404000 --provider ghidra
+```
 
 Ghidra accepts hexadecimal addresses with or without a `0x` prefix, in either
 letter case, and explicit address-space coordinates such as `EXTERNAL:0x1`.
@@ -144,6 +150,17 @@ body are excluded. `procedure_references` returns internal and external edges;
 `analyze_function` omits incoming edges whose sources belong to the same function.
 The reference collector's semantics participate in the analysis profile, so
 older snapshots cannot replay the former incomplete results under this profile.
+
+To find the code that uses any part of a table, structure or string, pass its
+address with `direction: "incoming"` and `size` in bytes (Ghidra only). A plain
+address lookup covers only that one address, so it misses code that reads the
+middle of a table or points past the start of a string. With `size`, `range`
+gives the first and last byte covered, and each edge's `target_address` is the
+exact byte referenced. Include the terminator in `size` if a reference to it
+matters to you. The CLI equivalent is
+`rea procedure-references ./program 0x402000 --direction incoming --size 256 --provider ghidra`.
+An index computed at run time is usually recorded only at the start of the table,
+or not at all, so an empty range is not proof that nothing uses it.
 
 For a bounded handoff, request `procedure_references` with `detail: "summary"`.
 The summary retains the complete observation and reports the selected procedure,
@@ -191,12 +208,15 @@ For a one-shot CLI handoff, save the complete Evidence and its linked sources:
 
 ```bash
 rea procedure-references /absolute/path/to/program my_function --provider ghidra \
-  --direction incoming --detail summary --evidence_output /absolute/path/to/references.json
+  --direction incoming --detail summary --evidence_output /absolute/path/to/references.json --json
 ```
 
-Use `rea inspect-analysis-view` with that bundle as an `evidence-file` source to
-page it without reopening the target. This command requires a provider supporting
-`procedure_references`; Kuna currently reports that capability unavailable.
+Read `summary.normalized_result.parent_evidence_id` from the JSON reply. Use it in the view
+request's `retained-evidence` source and pass the saved file as `--evidence-bundle`.
+This pages the record without reopening the target. See the
+[CLI bundle input example](../../getting-started/cli.md#import-export-and-compare-evidence).
+This command requires a provider that supports `procedure_references`. Kuna
+reports that capability as unavailable.
 
 Ghidra regex searches use Java Pattern semantics. If compiling or matching a
 pattern exhausts the engine's stack, REA returns a resource constraint and
@@ -237,13 +257,6 @@ or removed; this identity failure does not mark the Ghidra installation unavaila
 On Linux and macOS, an unreadable source reports `access_denied`; a removed or
 nonregular replacement reports `artifact_changed`. Source copying is cancellable
 and never replaces an existing private snapshot.
-
-```bash
-rea inspect-native-instruction <binary> <address> --provider ghidra
-rea resolve-native-call-targets <binary> <call-site> --provider ghidra
-rea inspect-native-data-type <binary> --type /MyStruct --provider ghidra
-rea inspect-native-data-type <binary> --address <typed-data-address> --provider ghidra
-```
 
 Ghidra bit-field components may have a `type_id` that is not a registered
 database type. When `bit_field` is present, `base_type_id` is the provider's
@@ -324,49 +337,12 @@ An `unavailable` result leaves the question open. Neither tool establishes
 runtime execution or identifies Objective-C, Swift, vtable or closure
 mechanisms from names.
 
-`batch_decompile` keeps each caller-selected symbol or address in `items[].address`.
-The separate `procedure` field reports the canonical entry and the provider's
-observed entry label. An interior address therefore remains visible without
-being mistaken for the function entry. Identity failures are reported as
-`procedure.status: "unknown"`; label failures leave a null name and `name_error`.
-Neither failure discards usable pseudocode, and names are not parsed from it.
-A provider answer without pseudocode is an error item that keeps that
-observation's own `limitations`, so a reason the provider reported for that
-entry, such as a Kuna export failure or a missing body, stays with the item.
-Null pseudocode is `capability_unavailable`; empty or non-text pseudocode is
-`unreadable_output`. Provider failures keep their typed error. Successful items
-also keep their own observation's limitations, so repeated selectors that the
-provider answered differently stay distinguishable, and an unavailable item
-keeps the provider's `pseudocode_absence` reason. The batch Evidence still
-aggregates every observation's limitations by provider and operation.
-Resolved entries also appear in the composed Evidence locations. New batch
-Evidence commits the revised workflow profile; retained historical Evidence
-remains valid. This tool
-has no dedicated CLI command; the existing `decompile` command remains the
-single-procedure CLI operation.
-
-`detail: "summary"` retains the complete batch and returns only its counts,
-identities and sizes. `inspect_analysis_view` then reads rows or one body from
-the retained record, an Evidence file or a portable bundle without repeating
-decompilation: see [selected batch results](../../reference/mcp-contracts.md#selected-batch-decompile-results).
-
-`batch_decompile` is an agent-budget operation. With `detail` omitted, it
-returns the complete batch inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-which defaults to 32,768 compact JSON bytes. Otherwise a retaining MCP session
-that offers `inspect_analysis_view` returns the summary when it fits the budget
-and can be retained. The summary keeps the counts, identities and sizes described
-above. Its `normalized_result.parent_evidence_id` identifies the complete batch
-for the item and pseudocode pages. If the summary is withheld, follow
-`details.reported_limits.agent_budget.next` to read the complete retained batch.
-
-When retention or paging is unavailable, MCP delivers the complete batch within
-its transport limit. Select `detail: "complete"` to request the complete batch
-inline regardless of the agent result budget. The MCP transport limit still
-applies.
-
-For a batch expected to exceed the default agent result budget, select
-`detail: "summary"` on the first request:
+Use `batch_decompile` to request a small set of functions. The result keeps
+the caller-selected addresses and reports observed function entries separately.
+When the provider returns null pseudocode, the item reports
+`status: "unavailable"` and `reason: "no_pseudocode"`. See the
+[batch result contract](../../reference/mcp-contracts.md#selected-batch-decompile-results)
+for item status, identity, and retained views.
 
 ```json
 {
@@ -375,17 +351,14 @@ For a batch expected to exceed the default agent result budget, select
 }
 ```
 
-The summary comes from the same analysis. It does not reduce the number of
-requested rows or pseudocode bodies.
+The summary retains the complete batch. Smaller requests reduce provider work
+and retained memory because the workflow keeps each returned body. The
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+controls delivery. Follow the retained parent to page individual bodies.
 
-Each batch schedules one provider read at a time, but has no shared input-count
-or aggregate retained-output allowance. It retains every requested row and full
-pseudocode body through Evidence construction. The agent result budget and the
-MCP transport response budget limit delivery. Provider work and retained batch
-state still grow with the number and size of requested bodies. Select small
-explicit batches when using this workflow.
-A general batch admission/output policy, including completed per-item facts when
-capacity is exhausted, remains unresolved.
+`remaining` counts requested items without a retained result, including an
+interrupted attempt. For current Evidence, `succeeded + failed + remaining`
+equals `total`. Older Evidence may report a null `remaining`.
 
 `decompile_all` (`rea decompile-all <target> --output <directory>`) writes one
 pseudocode file per analyzed function and returns only a manifest: counts, the
@@ -823,11 +796,27 @@ images receives the generic unsupported-format refusal, including JVM class
 files larger than the bounded admission probe. This does not identify a partial
 prefix as a validated JVM class. When the shared header fields form a plausible
 JVM version, target admission and the Mach-O image reader check complete JVM
-framing up to 16 MiB. A complete class remains
-unsupported even if its constant pool resembles a known FAT CPU declaration.
+framing up to 16 MiB. A complete JVM class does not qualify as a Mach-O
+image even if its constant pool resembles a known FAT CPU declaration.
 Above that bound, a malformed FAT interpretation remains unresolved if the
 prefix could still belong to a JVM class. A header that rules out a JVM class
 allows the reader to report a recognized FAT range error directly.
+
+To distinguish an unsupported operation from an incomplete capture,
+inspect the file before choosing a reader.
+
+```sh
+rea inspect-artifact ./Demo.class --detail complete --json
+rea inspect-jvm-members ./Demo.class --table methods --json
+```
+
+For example, a complete `Demo.class` compiled with `javac --release 8`
+can give `capability_unavailable` from `inspect-macho`. Its inventory
+reports `artifact_format: "jvm-class"` and `major_version: 52` on the root
+occurrence, and the second command lists its methods. If the file contains
+only `ca fe ba`, the CLI can instead stop at `file_format_rejected` with
+`details.file_bytes: 3`. Recover the complete file before choosing between
+the JVM and Mach-O readers.
 
 `inspect_artifact` and `extract_artifact` retain universal Mach-O slices under
 their exact `lipo` names, including 32-bit ARM implementations such as `armv7`,
@@ -923,8 +912,11 @@ allowances, and the unchanged request fails the same way.
 
 On macOS, `rea inspect-plist <path> --json` can return `target_unavailable`
 when the file is readable but cannot be decoded. For example, a file
-containing only `bplist00` has a complete binary header and no object data.
-Check the decoding message before changing the selected path. A missing or
+containing only `bplist00` or `bplist01` has a complete binary header and no
+object data. The eighth byte accepts revisions `00` and `01`; a `bplist01`
+header is normalized in copied bytes before its object table is decoded.
+Other eighth-byte values are not a binary plist signature. Check the decoding
+message before changing the selected path. A missing or
 unreadable default plist of another target reports `capability_unavailable`.
 Permission failures remain `access_denied`; output and cleanup failures retain
 their own error categories.
@@ -935,6 +927,11 @@ with an incomplete revision. `rea inspect-plist <path> --json` returns
 `details.field` set to `header`. The 6 or 7 available bytes fall short of
 the 8 bytes reported in `details.required_bytes`. Retrieve the complete
 plist before retrying.
+
+A file that ends inside the six-byte `bplist` magic is reported the same
+way, with the shorter available byte count. A leading `bplist` fragment read
+from a longer file stays unrecognized, because the observed bytes are not
+the whole file.
 
 Selected plist paths preserve filesystem resolution, including `..` after a
 directory symlink and trailing directory separators. Resource-only bundle
@@ -979,6 +976,24 @@ retained Evidence may omit the byte fields. Large binary sizes and offsets that
 cannot be represented as safe JSON integers retain an exact hexadecimal field;
 the corresponding numeric field is null. A section alignment too large to
 represent in bytes retains `alignment_exponent` instead.
+
+Read build platforms for the selected slice. For legacy
+`LC_VERSION_MIN_IPHONEOS`, `LC_VERSION_MIN_TVOS`, and
+`LC_VERSION_MIN_WATCHOS` commands, REA uses the slice's CPU type. Intel
+slices report simulator platforms. Device slices report device platforms.
+
+Use `name` for the exact import or export spelling. A chained-import row from
+`dyld_info` that ends in `+0x...` can describe an addend or a literal symbol
+name. REA looks up the row's ordinal in the slice's chained-fixup import
+table. If the row matches the table name plus the suffix, the suffix becomes
+`addend`. If the row matches the full table name, `name` keeps the suffix.
+When the table is unusable or neither name matches, REA preserves the full
+expression in `raw_name`, leaves `name` and `addend` null, and reports
+`name_status: "ambiguous"`.
+
+Use the derived `runtime_name` for LLDB or `dlsym` when it is available.
+It is null when `name` is null. See
+[native call observation](#native-call-observation) for breakpoint names.
 
 With `detail` omitted, `inspect_macho` returns complete Evidence inline when it
 fits the
@@ -1045,9 +1060,10 @@ Only a successful mapping consumes the shared allowance; failed mappings leave
 it available to later slices. Each slice's `range` is end-exclusive in slice and input-file
 coordinates and maps to file-backed segment fragments, VM addresses and the
 overlapping nonempty sections; bytes outside every segment remain unmapped
-fragments. An unmapped file-only segment (`vmsize` and `initprot` both zero) keeps its file
-bytes as fragments with null VM addresses. A segment whose file size exceeds its
-VM size, whose VM range leaves the address space, or whose segment or section
+fragments. An unmapped file-only segment (zero `vmsize`, whatever its
+protection) keeps its file bytes as fragments with null VM addresses. A segment
+whose file size exceeds its nonzero VM size, whose VM range leaves the address
+space, or whose segment or section
 file range extends past the slice makes the mapping `unknown` with a reason
 while the slice keeps its encryption status. `architecture` is the lipo name of the record at the same offset,
 size and CPU identity, and is null when no single record matches. A ciphertext
@@ -1229,6 +1245,8 @@ complete observation.
   remains a recognized empty document.
 - When `archive_decode` is partial, check the limitation for each named
   archive. A NIBArchive table offset inside the 50-byte header is invalid.
+  A file that ends before byte 50, including one that ends inside the
+  ten-byte `NIBArchive` magic, reports `NIBArchive header is truncated`.
   An offset beyond the available bytes indicates truncation. For example,
   a key table starting at byte 55 cannot be read from a 50-byte archive.
   Check the original bundle for a complete copy before treating missing
@@ -1349,7 +1367,8 @@ complete observation.
   metaclass objects and successfully decoded objects.
   A class whose `class_ro_t` sets `RO_HAS_SWIFT_INITIALIZER` gets its field
   layout from the Swift metadata initializer at load. In such a class, an ivar
-  with a stored offset of 0 has a null `offset`. An ivar with a stored size of 0
+  whose offset is stored as 0, or is held in zero-fill memory such as
+  `__DATA,__common`, has a null `offset`. An ivar with a stored size of 0
   has a null `size`, `alignment` and `type_encoding`. Either row is partial with
   `ivar_layout_assigned_at_load`. A field of a zero-size type, such as `Void`,
   has the same stored bytes as a placeholder, and the ivar list does not record
@@ -1612,6 +1631,32 @@ without abandoning host resources. REA does not
 launch or own the selected application. UI actions may change application data
 or trigger network activity.
 
+Read a saved `capture_native_ui_scenario` Evidence record without interacting
+with the application. Pass either request to `inspect_analysis_view` over MCP
+or save it as `request.json` and run `rea inspect-analysis-view request.json --json`.
+
+```json
+{
+  "source": { "kind": "evidence-file", "path": "/absolute/scenario.json" },
+  "view": { "kind": "summary" }
+}
+```
+
+For step pages, replace `view` with
+`{"kind":"native-ui-scenario","offset":0,"limit":10}`. Follow
+`coverage.next_offset` through recorded order. Each item keeps the original
+index, recognized action (otherwise null), outcome and before/after counts.
+A null `after` means no snapshot was recorded. A zero node count describes
+only retained nodes. Check the capture flags, which are null if unrecorded.
+
+The summary separates the first failed or cancelled step from the first
+step with a missing after snapshot, truncation, a reported gap or a missing
+requested screenshot. It reports the initial snapshot separately and counts
+after snapshots once, since each can recur as the next step's before snapshot.
+Both views keep the original file identity and its display path when available.
+Use the parent Evidence for window details, input text, images and gap reasons.
+A standalone `partial_observation` needs an Evidence envelope to be a source.
+
 ## Windows read-only process sampling
 
 `sample_windows_process` / `rea sample-windows-process <pe-executable> --pid <pid>`
@@ -1809,16 +1854,12 @@ is present. A denied trace reports the `debugger-attach-denied` reason.
 
 ## Provider and verification boundaries
 
-Install a Ghidra 12.x (>=12.2) release and the 64-bit full JDK it declares, then configure REA to
-use them. Ghidra analysis supports Linux x64/arm64 and macOS x64/arm64; each installation requires
-the matching native decompiler. Experimental Windows x64 P0 admits native
-x86, x86-64, ARMNT (Thumb-2) and ARM64 PE applications and DLLs, [DOS MZ
-executables](../../providers/ghidra-dos.md), plus explicitly selected
-[raw NMOS 6502 images](../../providers/raw-binary.md#nmos-6502) with a caller-supplied load address,
-on fixed local NTFS/ReFS volumes. Other raw CPU families remain unsupported on Windows.
-The boundary uses bundled Job Object ownership, protected runtime DACLs, and
-handle-based path admission. See [Windows Ghidra P0](../../providers/windows-ghidra-p0.md) and
-[issue #527](https://github.com/morluto/rea/issues/527).
+Use the [Ghidra setup guide](../../getting-started/installation.md#ghidra)
+to select the engine and JDK. Check
+[host compatibility](../../reference/supported-targets.md#host-compatibility)
+and the [Windows Ghidra P0 boundary](../../providers/windows-ghidra-p0.md#supported-boundary)
+before choosing a platform.
+
 On Linux and macOS, `annotate_native_function` atomically edits a function name
 and entry comments in the ephemeral database, returning refreshed analysis
 without changing executable bytes. A Ghidra address inside a function selects
@@ -1896,6 +1937,7 @@ changes nothing:
 | Unnamed enum; unnamed struct or union other than `typedef struct { } name`                                                                                                     | refused            | refused                                                                                                                                                                 |
 | Repeated parameter or member name; struct, union or enum without members (Ghidra invents one for an undefined tag)                                                             | refused            | refused                                                                                                                                                                 |
 | Array parameter (Ghidra stores a pointer)                                                                                                                                      | refused            | not applicable                                                                                                                                                          |
+| Array of functions, such as `int f[2](void)`; function that returns a function, such as `int f(int)(void)` (Ghidra stores `int f(void)`)                                       | refused            | not applicable                                                                                                                                                          |
 | A type name the database holds as different types                                                                                                                              | refused            | refused                                                                                                                                                                 |
 | Anything Ghidra's parser reports a diagnostic for, such as a repeated enumerator name                                                                                          | refused            | refused                                                                                                                                                                 |
 | An enum value, array size or bit-field width other than one decimal or hex integer literal, optionally negated, without suffixes; a value or implicit enumerator outside `int` | not applicable     | refused                                                                                                                                                                 |
@@ -1947,24 +1989,12 @@ type name that exists in several categories is accepted only when every type
 of that name is equivalent; otherwise the refusal lists their category paths,
 because C text cannot select one.
 
-Ghidra's C parser cannot be cancelled, so REA bounds the text it parses. Each
-bound has a per-call parameter, and a refusal names it with its effective
-value, range and the measured need:
+Use the [C text limits](../../providers/ghidra-provider.md#c-text-for-signatures-and-type-definitions)
+to size or split a signature or a set of declarations. Both edits invalidate
+immutable snapshots. Normal close saves them in checkpoint mode and discards
+them in temporary mode. Cancelling an active edit
+[stops Ghidra without saving](../../providers/ghidra-provider.md#active-request-cancellation).
 
-| Parameter                                             | Default | Range    | Bounds                              |
-| ----------------------------------------------------- | ------: | -------- | ----------------------------------- |
-| `signature_max_utf16` (`annotate_native_function`)    |    2048 | 16..4096 | UTF-16 code units of `signature`    |
-| `declarations_max_utf16` (`define_native_data_types`) |    4096 | 16..8192 | UTF-16 code units of `declarations` |
-| `parenthesis_max_depth` (`annotate_native_function`)  |       8 | 1..12    | Parenthesis nesting in `signature`  |
-
-The maxima follow measured parse times on Ghidra 12.2: the slowest admitted
-text at the maxima took about 7 seconds (a single chain of 8192 pointer
-declarators); twice the length took 100 seconds. Each level of parentheses
-doubles the time (12 levels took 2.2 seconds). Split a larger set
-of definitions across calls. Both edits invalidate immutable analysis
-snapshots and persist exactly as names and comments do: saved on normal close
-in checkpoint mode, discarded otherwise. Cancelling an active edit stops the
-Ghidra process without saving it.
 For a before-and-after `compare_functions` in MCP, call `analyze_function`
 before and after the edit while the session remains open; the annotation Evidence
 itself is not an `analyze_function` input. If comparing after close, export the
@@ -2027,25 +2057,11 @@ rename input. Edits retain the existing namespace; other namespace-like text
 remains literal leaf-name text. A qualified name with an empty leaf is rejected
 before any comment or name is changed.
 
-- `npm run verify:ghidra`: host-native debug/stripped targets, native type layout,
-  instruction/call facts, value dependencies and process/project cleanup.
-- `npm run verify:ghidra:aarch64-jump-table`: optimized ELF and byte/halfword
-  relative tables, plus ARM64 Mach-O on an ARM64 macOS host. The `and #0xff`
-  byte-offset fixture is expected to stay unrecovered on Ghidra 12.2.
-- `npm run verify:apple-dispatch`: source-built Objective-C protocols, classes,
-  properties and categories, and Swift conformances and vtables. Each is linked
-  with legacy `LC_DYLD_INFO` and with chained fixups (and as arm64e on Apple
-  silicon), then repeated after stripping local symbols.
-- `npm run verify:native-ui`: one source-owned fixture window, successful
-  selected-window capture and actions, changed-target rejection, and cleanup.
-  Missing OS permissions fail this lane.
-- `npm run verify:native-ui:permissions`: permits a permission-denial result and
-  reports `positive_e2e: false` when capture is denied. That result verifies the
-  OS permission boundary, not successful UI capture or actions.
-
-macOS ARM64 is the real host verified during this implementation. Admission of
-macOS Intel does not claim an Intel verification run. Unsupported metadata and
-unresolved runtime/value semantics remain visible in results.
+See the [real-toolchain lanes](../../testing-lanes.md#real-toolchain-verification-lanes)
+for Ghidra and architecture fixture checks. The
+[Apple metadata and UI lanes](../../testing-lanes.md#apple-native-metadata-and-ui)
+record positive coverage separately from permission-denial checks. Check each
+lane's recorded host before applying its results to another platform.
 
 Signature inspection requests the selected architecture explicitly for identity,
 hashes, designated requirements, entitlements and runtime flags. For universal
@@ -2189,6 +2205,13 @@ than once, because which declaration names the program is ambiguous. JSON
 sources and plists decoded through a `plutil` conversion are not checked:
 those parsers keep one value per key before REA sees the result.
 
+When two XML keys look identical, check their line endings before
+normalizing the file. For example, `rea inspect-plist file.plist --json`
+preserves both `"a\r\nb"` and `"a\nb"` in `normalized_result.value` when
+the source keys contain a literal CRLF and LF respectively. Converting
+the CRLF to LF before inspection collapses the two keys. The last
+value survives and `limitations` reports the duplicate.
+
 Known non-finite reals are reported as
 `{ "$plist_type": "real", "value": "nan" | "+infinity" | "-infinity" }`.
 These are canonical numeric labels, not a claim about original source spelling.
@@ -2229,6 +2252,34 @@ missing match does not establish absence from uninitialized or excluded memory.
 See [Ghidra byte search](../../providers/ghidra-provider.md#masked-byte-search) for mask and coverage
 semantics. This query never executes or modifies target bytes.
 
+## Find a function in another build
+
+After an update, a function you already know usually has a new address. To find
+it with Ghidra:
+
+1. Open the old build and call `derive_byte_signature` with the function's entry
+   address. Bytes that encode addresses are left open, so the signature still
+   matches after code moves.
+2. If `status` is `ambiguous`, the function looks like the places in
+   `competing`. Raise `max_length` if `limited_by` is `max_length`, or use a more
+   distinctive address inside the function.
+3. Open the new build and pass `pattern` to `search_bytes`, with `mask` if it is
+   not null.
+
+One match is the function's new address. Several matches are candidates to check
+by hand. No match means that these instructions changed, or are outside searched
+memory; it does not show that the function was removed. The search result lists
+skipped blocks.
+
+A match shows that the first instructions are the same, not the whole function.
+Compare both versions with `analyze_function` and `compare_functions` before you
+carry a finding over. REA does not copy names to the new build; use
+`set_addresses_names` for that.
+
+In the CLI, run `rea derive-byte-signature ./old 0x401000 --provider ghidra`,
+then `rea search-bytes ./new PATTERN --provider ghidra`. Add `--mask MASK` if
+the signature has a mask.
+
 ## Find code that uses a constant
 
 Use `search_instructions` when you know a value or an instruction idiom but not
@@ -2252,10 +2303,11 @@ target.
 
 ### Name and import selectors
 
-`find_xrefs_to_name`, `xrefs`, `procedure_callers` and incoming
-`procedure_references` resolve one name the same way on every provider. An
-exact observed name wins. Otherwise a provider-reported import matches by its
-imported name or library-qualified name, so `VirtualAlloc` and
+REA shares name selection across `find_xrefs_to_name`, `xrefs`,
+`procedure_callers`, and both directions of `procedure_references` where
+the provider offers the operation. An exact observed name wins. Otherwise a
+provider-reported import matches by its imported name or library-qualified
+name, so `VirtualAlloc` and
 `kernel32.dll::VirtualAlloc` both select Ghidra's `KERNEL32.DLL::VirtualAlloc`
 (the library compares without case). `find_xrefs_to_name` then tries the
 provider's procedure lookup and reports the provider's spelling as
@@ -2263,14 +2315,16 @@ provider's procedure lookup and reports the provider's spelling as
 library-qualified name stays unresolved there and lists the bare-name rows as
 `candidates`; REA does not select one.
 
-`procedure_callers` and incoming `procedure_references` also answer a symbol or
-address outside every procedure, such as an imported name, an import
-address-table slot or a data label. The result lists the provider's recorded
-references to that address, each with its containing procedure, and identifies
-the target without a body. Providers may disagree about which reference sites
-belong to a function: on one MSVC x64 DLL, Ghidra and Hopper reported the same
-18 references to `VirtualAlloc`, and Hopper placed one more of them inside a
-procedure.
+`procedure_callers` and incoming `procedure_references` can also report
+references to a symbol or address outside every procedure, such as an imported
+name, an import address-table slot, or a data label. The result identifies the
+target without a body and lists the provider's recorded references, with
+containing procedures when available. For outgoing `procedure_references`,
+Ghidra and Hopper require the selected address to resolve to a procedure.
+
+Providers may disagree about which reference sites belong to a function: on
+one MSVC x64 DLL, Ghidra and Hopper reported the same 18 references to
+`VirtualAlloc`, and Hopper placed one more of them inside a procedure.
 
 Name lookup reports distinct candidate addresses as an input ambiguity;
 inventory order cannot select one silently. Duplicate rows at one address remain

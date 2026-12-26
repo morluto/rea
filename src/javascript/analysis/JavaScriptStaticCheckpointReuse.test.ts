@@ -110,7 +110,15 @@ const startWorker = async () => {
       import.meta.resolve("tsx"),
       "--input-type=module",
       "-e",
-      `await import(${JSON.stringify(entry)});`,
+      `import { registerHooks } from "node:module";
+      registerHooks({ resolve(specifier, context, next) {
+        if (specifier === "@zip.js/zip.js")
+          throw new Error("The source worker must not load ZIP readers");
+        if (specifier === "semver")
+          throw new Error("The source worker must not load runtime support checks");
+        return next(specifier, context);
+      } });
+      await import(${JSON.stringify(entry)});`,
     ],
     { cwd: root, stdio: ["pipe", "pipe", "pipe"] },
   );

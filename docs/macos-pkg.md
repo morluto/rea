@@ -9,21 +9,71 @@ portable: Linux and Windows hosts inventory the same bytes as macOS.
 A flat package is an XAR archive. The 28-byte header names the zlib-compressed
 table of contents (TOC). The TOC XML lists each stored file's name, type, heap
 offset, archived and extracted sizes, encoding, and the checksum values the
-archive recorded. REA reports those recorded checksums; it does not treat them
-as verified identities. Heap ranges that extend past the file are refused and
+archive recorded. REA compares each file's extracted contents with its
+`extracted-checksum` when that is SHA-1, SHA-256 or MD5. A mismatch is an
+integrity error, or a recorded contradiction under
+`--integrity-policy record-and-continue`. Archived checksums and other
+algorithms are reported and not compared. Heap ranges that extend past the file are refused and
 omitted; other TOC files stay visible.
 
 A product archive carries a `Distribution` document plus nested
 `*.pkg/PackageInfo` component packages. A component package carries
-`PackageInfo` at the archive root. Inventory reports title, `pkg-ref`
+`PackageInfo` at the archive root. The `Distribution` root element can be
+`<installer-gui-script>` or the older `<installer-script>`, which some
+projects still write. REA reads both the same way. Inventory reports title, `pkg-ref`
 identifiers, versions and `installKBytes`, the choices outline,
-`allowed-os-versions`, and whether `installation-check` / `volume-check`
-scripts are present. Script bodies are reported by byte length only and are
-never executed. Each `PackageInfo` contributes identifier, version,
+`allowed-os-versions`, and text lengths for installer checks. Each
+`PackageInfo` contributes identifier, version,
 install-location, auth, `postinstall-action`, bundle entries, and declared
 preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionString`
 reports it as `cf_bundle_short_version` alongside the build version in
 `cf_bundle_version`.
+
+### Bundles and install scripts in PackageInfo
+
+`bundles` lists each `<bundle>` under `<pkg-info>`, the bundles nested inside
+it, and those that older files describe inside `<bundle-version>`. A
+`<bundle-version>` entry is treated as a reference and not listed when it has no
+`path` or repeats the `path` of a bundle directly under `<pkg-info>`. A nested
+bundle has `parent_index`, the position of its
+parent in `bundles`, and its `path` starts from that parent. For example,
+`./Contents/Frameworks/Growl.framework` with `parent_index: 0` is inside the
+first bundle.
+
+`preinstall` and `postinstall` name the package's own scripts. If only bundles
+bring a script, the field names the first of those. A package can declare more:
+`pkgbuild` accepts separate scripts for each bundle, and some files repeat an
+element. `install_scripts` then lists every `<preinstall>` and `<postinstall>`
+in file order, with `component_id` naming the bundle a script belongs to, or
+`null` for the package's own. It is omitted when the two fields already cover
+all of them. Other script elements, such as `<preflight>`, are not reported.
+
+### Reading installer check lengths
+
+In `distribution`, `installation_check_script_bytes` and
+`volume_check_script_bytes` are `null` when the corresponding check element
+is absent. For a present check, REA counts UTF-8 bytes of the child
+`<script>` text or, if there is no such child, the check's text content.
+
+For example, `<volume-check script="checkVolume()"/>` reports `0` because
+the expression is in an attribute. Two spaces between the opening and
+closing tags count as two bytes. Inspect the original `Distribution` to
+identify the expression a check references.
+
+### Allowed OS versions from volume-check
+
+`allowed_os_versions` collects the `os-version` children of a top-level
+`<allowed-os-versions>` element and of an `<allowed-os-versions>` element
+inside `<volume-check>`. Top-level entries come first, followed by the
+volume-check entries, and each entry keeps its declared `min` and `max`
+strings. For example, a Distribution with a top-level `min="12.0"` and a
+volume-check entry `min="14.0" max="15.0"` reports both entries in that
+order. A Distribution that declares the list only inside `<volume-check>`
+still reports its entries.
+
+`pkg-ref` rows, choices entries and both groups of `os-version` entries count
+together against the Distribution metadata-record allowance described under
+[Bounded work](#bounded-work-and-retained-facts).
 
 `Scripts` and `Payload` members containing raw or gzip-compressed odc cpio
 (`070707`) are expanded into nested occurrences (path, mode, uid/gid, size, symlink
@@ -32,6 +82,15 @@ not executed. `pbzx` (xz-chunked) payloads keep the stored `Payload` member
 and record a typed unsupported-compression refusal; Distribution, PackageInfo
 and Scripts inventory still appear. `Bom` is reported by presence and size
 only.
+
+For a cpio hard link, `format_metadata.extracted_size` can differ from
+the size in its own odc header. For example, take two regular files with
+device 7, inode 12 and link count 2. If `alias.txt` has no stored body
+and `original.txt` follows with eight bytes, both occurrences report
+eight bytes and extraction writes the same contents to both paths.
+Changing only the alias's device to 8 leaves it empty. Compare the
+device as well as the inode before attributing a size difference to
+missing data.
 
 When the TOC names a signature or x-signature, inventory reports the
 algorithm and the embedded certificate subject's and issuer's common names
@@ -43,7 +102,9 @@ and the heap ranges that the TOC declares account for every heap byte: each
 file's data, each extended attribute's data, the TOC checksum, and the
 signature and x-signature blobs. Nonzero header bytes past the 28-byte header,
 bytes inside the declared compressed TOC extent after the TOC zlib stream, a
-`toc_length_uncompressed` that disagrees with the inflated TOC, and heap bytes
+`toc_length_uncompressed` that disagrees with the inflated TOC, a stored TOC
+checksum that differs from the digest of the compressed TOC or cannot be
+checked, and heap bytes
 after the last range or in a gap between ranges leave coverage `unknown`, and
 a limitation names the relevant sizes and, for unaccounted bytes, their first
 file offset. The one exception is a notarization ticket
@@ -65,8 +126,9 @@ Check whether inspection reached inventory. For example, if `installer.pkg`
 contains only `xar`, `rea inspect-artifact installer.pkg --json` returns
 `target_unavailable` before opening the package. With all four bytes of
 `xar!`, the same command returns an inventory whose root
-`format_metadata.refusals` includes `truncated-header`. The XAR header
-requires at least 28 bytes.
+`format_metadata.refusals` includes `truncated-header`. For this four-byte
+file, the refusal reports `offset` 0, `extent.availableBytes` 4 and
+`extent.requiredBytes` 28. Coverage stays unknown.
 
 The inventory reader itself also recognizes a `.pkg` file containing only
 `x`, `xa`, or `xar`. It preserves those bytes in `format_metadata.xar.magic`
@@ -92,29 +154,46 @@ magic byte (`1f`) is treated as a cut gzip stream: the refusal is
 The cpio trailer must declare a zero size. Zero padding after the trailer is
 accepted. If non-zero bytes follow it, the reader keeps the preceding members,
 reports `unknown` coverage, and names the first non-zero offset in the decoded
-cpio stream.
+cpio stream. Bytes after the gzip stream of a compressed `Scripts` or `Payload`
+are treated the same way: the refusal is `gzip-inflate`, and the
+offset in its message counts from the start of the stored member. If the cpio
+data is also damaged, both refusals are listed. Bytes that begin with the gzip
+magic are read as another part of the stream, so damage there refuses the whole
+archive.
 
 Extraction writes stored XAR files and expanded members from raw or
-gzip-compressed odc cpio into the existing contained output tree. pbzx payload
-contents are not decoded.
+gzip-compressed odc cpio into a new output directory. When you set
+`--output-root`, its parent must already exist. pbzx payloads stay undecoded.
+
+## Extract duplicate XAR paths separately
+
+Two TOC records can have the same name and different contents. For
+example, an uncompressed package can store `dup.txt` twice, with one
+six-byte range and one seven-byte range. Coverage can be `complete`
+even though extracting both records together fails with a path collision.
+
+```sh
+rea inspect-artifact ./sample.pkg --detail complete --json
+```
+
+Find both occurrences whose `logical_path` is `dup.txt` in the inventory.
+Use `source_location.offset` and `source_location.length` to distinguish
+the stored ranges. Set `first_id` and `second_id` to the corresponding
+`occurrence_id` values and choose two new output directories.
+
+```sh
+rea extract-artifact ./sample.pkg --occurrence-id "$first_id" --output-root "$PWD/first" --json
+rea extract-artifact ./sample.pkg --occurrence-id "$second_id" --output-root "$PWD/second" --json
+```
+
+Each output contains its own `dup.txt`, so you can compare the two
+records without assigning either one precedence.
 
 ## Delivery
 
-`inspect_artifact` is an
-[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget)
-when `detail` is omitted. Complete inventory Evidence returns inline when it
-fits the budget. Above it, a retaining MCP session that offers
-`inspect_analysis_view` returns the retained summary in `summary`; if that
-summary cannot be returned, MCP reports `resource_constraint` with
-`details.reported_limits.agent_budget.next` to page the complete record. Other
-MCP sessions return complete Evidence within the transport limit.
-
-On the CLI, an over-budget omitted-detail result prints delivery facts instead
-of the complete inline record. Follow `delivery.next` to page saved Evidence,
-or use `delivery.rerun` when no copy was saved. Explicit `--detail complete`
-prints the complete record inline. Explicit `--detail summary` retains the
-complete Evidence and requires `--evidence_output PATH` so that a later
-`inspect_analysis_view` call can page it through `parent_evidence_id`.
+`inspect_artifact` follows the shared
+[agent result budget and delivery rules](reference/limits-and-recovery.md#agent-result-budget).
+On the CLI, `--detail summary` requires `--evidence_output PATH`.
 
 ## Bounded work and retained facts
 
@@ -125,7 +204,8 @@ to 16 MiB and the uncompressed TOC XML to 64 MiB. A TOC may declare at most
 cpio members and 4 MiB of expanded cpio logical path bytes across the package;
 `Distribution` and `PackageInfo` metadata decoding defaults to 1 MiB per
 document, 4 MiB total across the package, 4,096 retained metadata records, and
-65,536 XML nodes per document. Every `Distribution` and `PackageInfo` read
+65,536 XML nodes per document. Each package, listed bundle and `install_scripts`
+entry is one record. Every `Distribution` and `PackageInfo` read
 (including repeated or aliased stored heap ranges) is charged against the
 shared `artifact_limits.expanded_bytes` budget alongside zlib XAR members and
 `Scripts`/`Payload` expansion. Setting `artifact_limits.expanded_bytes` raises

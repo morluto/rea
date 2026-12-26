@@ -48,6 +48,7 @@ import {
 } from "../../domain/apple/propertyListDecodeBudget.js";
 import {
   BINARY_PLIST_HEADER_BYTES,
+  endsInsideBinaryPlistMagic,
   hasBinaryPlistHeaderPrefix,
   hasBinaryPlistSignature,
 } from "../../domain/apple/appleArchiveFormat.js";
@@ -348,7 +349,8 @@ export const parsePlistBinary = (
 > => {
   if (
     bytes.length < BINARY_PLIST_HEADER_BYTES &&
-    hasBinaryPlistHeaderPrefix(bytes)
+    (hasBinaryPlistHeaderPrefix(bytes) ||
+      endsInsideBinaryPlistMagic(bytes, bytes.length))
   )
     return err(
       truncatedInput("plist", "binary plist header is truncated", {

@@ -261,9 +261,11 @@ user/mount/network/PID namespaces with loopback, no default routes and a private
 `/etc/hosts` bind for `lab.test`. They shared the host kernel/filesystem; the
 new reset scenarios were not rerun in the pinned VM image above.
 
-The compiled runtime sources and lockfile match upstream `69324b0f86cc9a209905831b12a18d43afe3657d`.
-The following source hashes pin the modified laboratory independently of this
-document's text. Their sorted `path + NUL + sha256 + LF` table has SHA-256
+The compiled runtime sources and lockfile matched upstream
+`69324b0f86cc9a209905831b12a18d43afe3657d` for this snapshot.
+The following source hashes pin the modified laboratory as recorded in this
+snapshot; they are not hashes of the current tree. Their sorted
+`path + NUL + sha256 + LF` table has SHA-256
 `29cc2ecbfd6a20257976b27967b457272d95b87d58dfca4c973e0c5255225e6e`.
 
 | Source                                        | SHA-256                                                            |

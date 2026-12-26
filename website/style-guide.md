@@ -268,8 +268,9 @@ with article text limited to 760px. The header has its own 1320px container.
 Keep its primary navigation to Get started, Showcases, Blog, Guides and
 Contributors, with FAQ in the footer. Utility controls have quiet borders and
 clear hover and keyboard focus states. At 1100px and below, navigation moves
-to a separate row and the homepage introduction and setup stack. Reuse the
-existing heading sizes, line heights, section spacing and component classes.
+to a separate row. At 860px and below, the homepage setup's agent and command
+panels stack. Reuse the existing heading sizes, line heights, section spacing
+and component classes.
 
 Whitespace separates ideas. Thin rules identify sections. Headings establish
 hierarchy. The blue accent identifies something useful. Keep these elements

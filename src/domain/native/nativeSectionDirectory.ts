@@ -19,6 +19,7 @@ import {
   readPeSectionHeader,
 } from "../peSectionHeader.js";
 import {
+  elfDeclarationFailureMessage,
   readElfTableDeclarations,
   validateElfDeclaredRanges,
 } from "../elfDeclaredRanges.js";
@@ -171,7 +172,7 @@ export function* readElfSectionDirectory(
   if (!layout.ok) throw layout.error;
   const bytes = yield request(fileSize, 0n, BigInt(layout.value.minimumSize));
   const parsed = yield* readElfTableDeclarations(bytes, fileSize);
-  if (!parsed.ok) return reject(parsed.error);
+  if (!parsed.ok) return reject(elfDeclarationFailureMessage(parsed.error));
   const { header, programs, sections: sectionTable } = parsed.value;
   const { elfClass: bits, byteOrder, machine } = header;
   const little = byteOrder === "little";

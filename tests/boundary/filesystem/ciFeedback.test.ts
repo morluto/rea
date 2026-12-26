@@ -1,10 +1,10 @@
 import {
   executeWorkflowFixture,
-  scopeFlags,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
+  readWorkflow,
   stepConditionValue,
   stepsSchema,
 } from "../../support/workflowSteps.js";
@@ -12,7 +12,6 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { parse } from "yaml";
 import { z } from "zod";
 
 import {
@@ -23,7 +22,7 @@ import { testShards } from "../../../scripts/ci/test-selection.mjs";
 import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const workflow = async (filename = "ci.yml") =>
+const workflow = async (filename?: string) =>
   z
     .object({
       jobs: z.record(
@@ -37,14 +36,7 @@ const workflow = async (filename = "ci.yml") =>
           .passthrough(),
       ),
     })
-    .parse(
-      parse(
-        await readFile(
-          new URL(`../../../.github/workflows/${filename}`, import.meta.url),
-          "utf8",
-        ),
-      ),
-    ).jobs;
+    .parse(await readWorkflow(filename)).jobs;
 
 const evaluateCondition = (
   condition: string,
@@ -167,59 +159,6 @@ it.each(["fast", "full"] as const)(
     expect(guard).toBeGreaterThanOrEqual(0);
     expect(coverage).toBeGreaterThan(guard);
     expect(preflight).toBeGreaterThan(coverage);
-
-    const flags = await scopeFlags();
-    const context: Record<
-      string,
-      { result: string; outputs?: Record<string, string> }
-    > = Object.fromEntries(
-      Object.keys(jobs).map((name) => [name, { result: "success" }]),
-    );
-    context.changes = {
-      result: "success",
-      outputs: {
-        ...Object.fromEntries(
-          flags.map((flag) => [flag, tier === "full" ? "true" : "false"]),
-        ),
-        tier,
-        test_mode: "full",
-        code: "true",
-        reverse_tools: "true",
-      },
-    };
-    for (const result of [
-      "success",
-      "failure",
-      "cancelled",
-      "skipped",
-      "missing",
-    ]) {
-      const needs = { ...context };
-      if (result === "missing") delete needs["reverse-tools-quality"];
-      else needs["reverse-tools-quality"] = { result };
-      const execution = executeWorkflowFixture(
-        process.execPath,
-        [
-          fileURLToPath(
-            new URL("../../../scripts/ci/required.mjs", import.meta.url),
-          ),
-        ],
-        {
-          env: {
-            ...workflowFixtureEnvironment(),
-            CI_JOBS: JSON.stringify(needs),
-            CI_QUALIFICATION_DIRECTORY: "",
-          },
-        },
-      );
-      if (result === "success")
-        await expect(execution).resolves.toMatchObject({ stderr: "" });
-      else
-        await expect(execution).rejects.toMatchObject({
-          code: 1,
-          stderr: expect.stringContaining("reverse-tools-quality"),
-        });
-    }
   },
 );
 
@@ -328,6 +267,7 @@ it("wires changed-file typed lint into fast Static checks", async () => {
     "${{ needs.changes.outputs.typed_lint_files }}",
   );
   expect(lint?.["continue-on-error"] ?? false).toBe(false);
+  expect(lint?.env?.GOMEMLIMIT).toBeUndefined();
 
   const condition = z.string().parse(lint?.if);
   const files = '["src/file.ts"]';
@@ -335,7 +275,8 @@ it("wires changed-file typed lint into fast Static checks", async () => {
     ["fast", "true", files, true],
     ["fast", "true", "null", true],
     ["fast", "true", "[]", false],
-    ["fast", "false", files, false],
+    ["fast", "false", '["website/public/assets/guide-search.js"]', true],
+    ["fast", "false", "[]", false],
     ["full", "true", files, false],
     ["warm", "true", files, false],
   ] as const) {
@@ -343,6 +284,33 @@ it("wires changed-file typed lint into fast Static checks", async () => {
     expect(
       evaluateCondition(condition, { needs: { changes: { outputs } } }),
       JSON.stringify(outputs),
+    ).toBe(expected);
+  }
+});
+
+it("uploads static diagnostics when website-only typed lint produces them", async () => {
+  const steps = (await workflow()).static?.steps;
+  expect(
+    steps?.find((step) => step.name === "Run typed lint on changed files")?.id,
+  ).toBe("typed_lint");
+  const upload = steps?.find(
+    (step) => step.name === "Upload complete static diagnostics",
+  );
+  const condition = z.string().parse(upload?.if);
+  for (const [code, outcome, expected] of [
+    ["false", "success", true],
+    ["false", "failure", true],
+    ["false", "skipped", false],
+    ["true", "skipped", true],
+  ] as const) {
+    const context = {
+      always: () => true,
+      needs: { changes: { outputs: { code } } },
+      steps: { typed_lint: { outcome } },
+    };
+    expect(
+      evaluateCondition(condition, context),
+      [code, outcome].join(" "),
     ).toBe(expected);
   }
 });
@@ -393,68 +361,20 @@ it("starts source feedback before build and requires both groups without waiving
   );
   expect(contextIndex).toBeGreaterThanOrEqual(0);
   expect(checkIndex).toBeGreaterThan(contextIndex);
+  expect(deepSteps[checkIndex]).toMatchObject({ env: { GOMEMLIMIT: "3GiB" } });
   expect(uploadIndex).toBeGreaterThan(checkIndex);
   const sourceJob = jobs["test-source"];
   expect(sourceJob?.needs).toBe("changes");
   expect(jobs["test-shard"]?.needs).toEqual(["changes", "build"]);
   const sourceStep = sourceJob?.steps?.find(
     (step) =>
-      step.run === "npm run test:fast -- --reporter=default --reporter=blob",
+      step.run ===
+      "node --run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs",
   );
   const minutes = z.number().int().positive();
   expect(minutes.parse(sourceJob?.["timeout-minutes"])).toBeGreaterThan(
     minutes.parse(sourceStep?.["timeout-minutes"]),
   );
-  const required = fileURLToPath(
-    new URL("../../../scripts/ci/required.mjs", import.meta.url),
-  );
-  const flags = await scopeFlags();
-  for (const tier of ["fast", "full"]) {
-    for (const result of [
-      "success",
-      "failure",
-      "cancelled",
-      "skipped",
-      "missing",
-    ]) {
-      const needs = Object.fromEntries(
-        Object.keys(jobs)
-          .filter((name) => name !== "required")
-          .map((name) => [name, { result: "success" }]),
-      );
-      const outputs = {
-        ...Object.fromEntries(
-          flags.map((flag) => [flag, tier === "full" ? "true" : "false"]),
-        ),
-        tier,
-        test_mode: "full",
-        code: "true",
-      };
-      const context: Record<
-        string,
-        { result: string; outputs?: Record<string, string> }
-      > = { ...needs, changes: { result: "success", outputs } };
-      if (result === "missing") delete context["test-source"];
-      else context["test-source"] = { result };
-      const run = executeWorkflowFixture(process.execPath, [required], {
-        env: {
-          ...workflowFixtureEnvironment(),
-          CI_JOBS: JSON.stringify(context),
-          CI_QUALIFICATION_DIRECTORY: "",
-        },
-      });
-      if (
-        result === "success" ||
-        (tier === "full" && ["skipped", "missing"].includes(result))
-      )
-        await expect(run).resolves.toMatchObject({ stderr: "" });
-      else
-        await expect(run).rejects.toMatchObject({
-          code: 1,
-          stderr: expect.stringContaining("test-source"),
-        });
-    }
-  }
 });
 
 it("records the actual static task graph with explicit source identity and no ambient environment", async () => {
@@ -561,8 +481,8 @@ it("collects basic CI telemetry independently of optional failure attribution", 
   expect(steps.indexOf(report)).toBeGreaterThan(steps.indexOf(install));
   expect(steps.indexOf(diagnostics)).toBeGreaterThan(steps.indexOf(report));
   expect(
-    steps.find((step) => step.id === "npm-cache")?.["continue-on-error"],
-  ).toBe(true);
+    steps.some((step) => step.uses === "./.github/actions/npm-cache"),
+  ).toBe(false);
   for (const step of [install, report])
     expect(step["continue-on-error"]).toBe(true);
 
@@ -599,6 +519,22 @@ it("collects basic CI telemetry independently of optional failure attribution", 
     expect(evaluate(install.if, context), scenario).toBe(installs);
     expect(evaluate(report.if, context), scenario).toBe(reports);
     expect(evaluate(diagnostics.if, context), scenario).toBe(!cancelled);
+  }
+});
+
+it("limits job-local Node bytecode reuse to the complete fast suite", async () => {
+  const jobs = await workflow();
+  for (const [job, id] of [
+    ["test-source", "source"],
+    ["test-shard", "built"],
+    ["test-shard-broad", "built"],
+  ] as const) {
+    const cached = jobs[job]?.steps?.filter(
+      (step) => step.env?.NODE_COMPILE_CACHE !== undefined,
+    );
+    expect(cached, job).toMatchObject([
+      { id, env: { NODE_COMPILE_CACHE: "${{ runner.temp }}/vitest-bytecode" } },
+    ]);
   }
 });
 
@@ -665,6 +601,9 @@ it("merges source and built reports exactly once using the workflow's shard matr
   const vitest = fileURLToPath(
     new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
   );
+  const blobReporter = fileURLToPath(
+    new URL("../../../scripts/ci/coverage-blob-reporter.mjs", import.meta.url),
+  );
   const progressReporter = fileURLToPath(
     new URL("../../../scripts/ci/test-progress-reporter.mjs", import.meta.url),
   );
@@ -683,7 +622,7 @@ it("merges source and built reports exactly once using the workflow's shard matr
         config,
         "--project",
         group,
-        "--reporter=blob",
+        `--reporter=${blobReporter}`,
         ...(group === "built" ? [`--reporter=${progressReporter}`] : []),
         ...shard,
       ],

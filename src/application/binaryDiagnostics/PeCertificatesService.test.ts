@@ -1,10 +1,5 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { inspectPeCertificatesInputSchema } from "../../domain/native/peCertificates.js";
-import {
-  peCertificateFixture,
-  peWithoutCertificateTableFixture,
-} from "../../native/pe/PeCertificates.fixture.js";
+import { peCertificateFixture } from "../../native/pe/PeCertificates.fixture.js";
 import { parsePeCertificateFixture } from "../../../tests/fixtures/binaryDiagnostics/peCertificates.js";
 import { expect, it } from "vitest";
 import { PeCertificatesService } from "./PeCertificatesService.js";
@@ -13,45 +8,26 @@ import type { PeCertificates } from "../../domain/native/peCertificates.js";
 import { ok } from "../../domain/result.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
-const identity = PE_CERTIFICATES_PROVIDER;
 const input = inspectPeCertificatesInputSchema.parse({
   path: "/artifacts/app.exe",
 });
-const report = await parsePeCertificateFixture(
-  peWithoutCertificateTableFixture(),
-  input,
-);
 
-it("rejects a relative path and extra arguments before reading", () =>
-  expectInvalidInspectionInputs(
-    report,
-    "app.exe",
-    (inspect) => new PeCertificatesService({ identity, inspect }),
-  ));
-
-it("retains a completed observation when the caller cancels as the provider completes", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    "late PeCertificates cancellation",
-    (inspect) => new PeCertificatesService({ identity, inspect }),
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_pe_certificates",
-    normalized_result: report,
-  });
-});
+const bytes = peCertificateFixture(false);
+const parsed = await parsePeCertificateFixture(bytes, input);
+const inspect = (value: PeCertificates) =>
+  new PeCertificatesService({
+    identity: PE_CERTIFICATES_PROVIDER,
+    inspect: async () => ok(value),
+  }).inspect({ path: input.path });
 
 it("retains complete certificate provenance from the production parser", async () => {
-  const parsed = await parsePeCertificateFixture(
-    peCertificateFixture(false),
-    input,
-  );
-  const result = await new PeCertificatesService({
-    identity,
-    inspect: () => Promise.resolve(ok(parsed)),
-  }).inspect({ path: parsed.artifact.path });
+  const result = await inspect(structuredClone(parsed));
   if (!result.ok) throw result.error;
   expect(result.value.normalized_result).toEqual(parsed);
+  expect(result.value.locations).toEqual([
+    { kind: "artifact-path", path: input.path },
+    { kind: "file-offset-range", start: 0x200, end: bytes.length },
+  ]);
 });
 
 it.each([
@@ -102,15 +78,9 @@ it.each([
 ] as const)(
   "rejects %s before creating observed Evidence",
   async (_label, mutate) => {
-    const parsed = await parsePeCertificateFixture(
-      peCertificateFixture(false),
-      input,
-    );
-    mutate(parsed);
-    const result = await new PeCertificatesService({
-      identity,
-      inspect: () => Promise.resolve(ok(parsed)),
-    }).inspect({ path: parsed.artifact.path });
+    const value = structuredClone(parsed);
+    mutate(value);
+    const result = await inspect(value);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
   },

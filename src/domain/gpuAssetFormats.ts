@@ -13,10 +13,30 @@ export const hasDdsHeader = (prefix: Uint8Array): boolean =>
   matchesMagic(prefix, DDS_MAGIC) &&
   (prefix.length < 8 || readUint32At(prefix, 4, true) === 124);
 
+const endsInsideMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+  magic: Uint8Array,
+): boolean =>
+  prefix.length > 0 &&
+  prefix.length === fileSize &&
+  prefix.length < magic.length &&
+  prefix.every((byte, index) => byte === magic[index]);
+
+export const endsInsideDdsMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => endsInsideMagic(prefix, fileSize, DDS_MAGIC);
+
 export const hasGlbHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= GLB_MAGIC.length &&
   matchesMagic(prefix, GLB_MAGIC) &&
   (prefix.length < 8 || readUint32At(prefix, 4, true) === 2);
+
+export const endsInsideGlbMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => endsInsideMagic(prefix, fileSize, GLB_MAGIC);
 
 const KTX_IDENTIFIER_VERSION_BYTES = 6;
 

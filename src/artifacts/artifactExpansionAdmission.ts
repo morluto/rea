@@ -1,40 +1,41 @@
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import { artifactReaderLimitFailure } from "../resources/index.js";
+import { admitArtifactExpansion } from "../resources/index.js";
 
-export const admitRepeatedStoredRanges = (
-  declaredSizes: Iterable<number>,
+export class StoredArtifactExpansion {
+  #bytes = 0n;
+
+  add(size: number | null): void {
+    if (size !== null) this.#bytes += BigInt(size);
+  }
+
+  admit(encodedBytes: number, expandedBytes: number | undefined) {
+    const budget = admitArtifactExpansion(
+      this.#bytes,
+      encodedBytes,
+      expandedBytes,
+    );
+    return { declaredBytes: Number(this.#bytes), budget };
+  }
+}
+
+export const admitRepeatedStoredRanges = <T>(
+  ranges: Iterable<T>,
+  sizeOf: (range: T) => number | null,
   encodedBytes: number,
   expandedBytes: number | undefined,
-): void => {
-  const budget = expandedBytes ?? artifactExpansionBudgetBytes(encodedBytes);
-  let declared = 0;
-  for (const size of declaredSizes) declared += size;
-  admitArtifactExpansion(declared, budget);
-};
-
-export const admitArtifactExpansion = (
-  declared: number | bigint,
-  budget: number,
-): void => {
-  if (
-    typeof declared === "bigint" ? declared > BigInt(budget) : declared > budget
-  )
-    throw artifactReaderLimitFailure(
-      "artifact_limits.expanded_bytes",
-      budget,
-      "bytes",
-      declared,
-      "memory",
-    );
+): number => {
+  const expansion = new StoredArtifactExpansion();
+  for (const range of ranges) expansion.add(sizeOf(range));
+  return expansion.admit(encodedBytes, expandedBytes).budget;
 };
 
 export const admitPositionalRegionBytes = (
   regions: readonly { readonly length: number }[],
   encodedBytes: number,
   expandedBytes: number | undefined,
-): void => {
-  const budget = expandedBytes ?? artifactExpansionBudgetBytes(encodedBytes);
-  let declared = 0n;
-  for (const region of regions) declared += BigInt(region.length);
-  admitArtifactExpansion(declared, budget);
-};
+): number =>
+  admitRepeatedStoredRanges(
+    regions,
+    (region) => region.length,
+    encodedBytes,
+    expandedBytes,
+  );

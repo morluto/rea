@@ -5,17 +5,18 @@ import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { nativeExportsSchema } from "../../../src/domain/native/nativeExports.js";
 import { elfExportImage } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { readNativeExports } from "../../support/cli/nativeExports.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 cliTest.for(["CLI", "stdio MCP"] as const)(
   "keeps unenumerated ELF dynamic exports unsupported through %s",
   async (surface, { cli }) => {
     const root = await createTestTempDirectory("rea-elf-dynamic-exports-");
-    const mcp =
-      surface === "stdio MCP" ? await connectLocalToolsMcp() : undefined;
+    const mcp = surface === "stdio MCP" ? await sharedMcp() : undefined;
     for (const encoding of [
       { bits: 64, little: true },
       { bits: 32, little: false },
@@ -59,8 +60,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   "rejects a non-null reserved ELF symbol through %s",
   async (surface, { cli }) => {
     const root = await createTestTempDirectory("rea-elf-null-symbol-");
-    const mcp =
-      surface === "stdio MCP" ? await connectLocalToolsMcp() : undefined;
+    const mcp = surface === "stdio MCP" ? await sharedMcp() : undefined;
     for (const encoding of [
       { bits: 64, little: true },
       { bits: 32, little: false },
@@ -119,8 +119,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   "keeps exports when the ELF null symbol's st_name is nonzero through %s",
   async (surface, { cli }) => {
     const root = await createTestTempDirectory("rea-elf-null-st-name-");
-    const mcp =
-      surface === "stdio MCP" ? await connectLocalToolsMcp() : undefined;
+    const mcp = surface === "stdio MCP" ? await sharedMcp() : undefined;
     for (const encoding of [
       { bits: 64, little: true },
       { bits: 32, little: false },

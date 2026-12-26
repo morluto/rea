@@ -6,9 +6,11 @@ import { createJvmAnalysisProvider } from "../composition/jvm.js";
 import { JVM_TOOL_CONTRACTS } from "../contracts/jvm/jvmToolContracts.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
+import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import {
   analyzeWithService,
   bindProviderInspection,
+  inspectProviderPath,
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
@@ -42,13 +44,16 @@ export const registerJvmCommands = (
       description:
         "Recover Java sources and a manifest in a new directory with Vineflower",
       positionals: ["path", "output_directory"],
+      evidenceDelivery: true,
+      jsonText: ["producer_limits"],
       fields: {
+        producer_limits: { description: PRODUCER_LIMITS_HELP },
         classpath: {
           description: "Absolute dependency file path (repeatable)",
         },
         class_prefix: { name: "class-prefix" },
       },
     },
-    analyzeWithService(run("decompile_jvm_artifact"), "vineflower"),
+    inspectProviderPath(run("decompile_jvm_artifact"), "vineflower"),
   );
 };
