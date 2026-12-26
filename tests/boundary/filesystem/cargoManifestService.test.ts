@@ -21,6 +21,7 @@ import { inspectApiContractEvidence } from "../../../src/application/apiContract
 import { inspectEvtxArchiveEvidence } from "../../../src/application/evtxArchive/EvtxArchiveService.js";
 import { inspectNetTraceEvidence } from "../../../src/application/netTrace/NetTraceService.js";
 import { inspectNtfsJournalEvidence } from "../../../src/application/ntfs/NtfsJournalService.js";
+import { inspectPerfDataEvidence } from "../../../src/application/perfData/PerfDataService.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
@@ -342,6 +343,10 @@ it("cancels new snapshot requests while an earlier descriptor cleanup is pending
         inspectEvtxArchiveEvidence({ path }, resources, { signal }),
       ],
       [".NET trace", inspectNetTraceEvidence({ path }, resources, { signal })],
+      [
+        "perf recording",
+        inspectPerfDataEvidence({ path }, resources, { signal }),
+      ],
       [
         "NTFS journal",
         inspectNtfsJournalEvidence(

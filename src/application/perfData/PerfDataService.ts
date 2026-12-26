@@ -95,14 +95,16 @@ const readRecording = async (
   signal?: AbortSignal,
 ): Promise<Result<{ bytes: Buffer; sha256: string }, AnalysisError>> => {
   try {
-    const source = await resources.run(() =>
-      readStableArtifact(
-        input.path,
-        input.max_file_bytes,
-        signal,
-        undefined,
-        resources,
-      ),
+    const source = await resources.run(
+      () =>
+        readStableArtifact(
+          input.path,
+          input.max_file_bytes,
+          signal,
+          undefined,
+          resources,
+        ),
+      signal,
     );
     return ok(source);
   } catch (failure: unknown) {
