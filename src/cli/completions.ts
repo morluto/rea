@@ -24,7 +24,7 @@ import {
   type CompletionCommand,
 } from "./completionProtocol.js";
 import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
-import { parseRegisteredCliArguments } from "./argvParser.js";
+import { parseCliArgv, parseRegisteredCliArguments } from "./argvParser.js";
 import {
   cliCommand,
   cliCommands,
@@ -85,7 +85,23 @@ const completionFormats = (cli: CliInstance, global: CliGlobalArguments) => {
       CLI_OUTPUT_FORMATS
     );
   const entry = cliCommand(cli, command[0] ?? "");
-  return (entry && reportFormatsFor(entry.definition)) ?? CLI_OUTPUT_FORMATS;
+  if (entry === undefined) return CLI_OUTPUT_FORMATS;
+  const { definition } = entry;
+  if (typeof definition.reportFormats !== "function")
+    return definition.reportFormats ?? CLI_OUTPUT_FORMATS;
+  const argv = command.slice(1);
+  if (
+    argv.at(-1) === "--format" &&
+    !global.optionValueIndices.has(global.commandIndices.at(-1)!)
+  )
+    argv.pop();
+  const parsed = parseCliArgv(argv, definition);
+  return (
+    reportFormatsFor(
+      definition,
+      parsed.ok ? parsed.value.options : undefined,
+    ) ?? CLI_OUTPUT_FORMATS
+  );
 };
 
 const standardGlobals = (
