@@ -15,6 +15,7 @@ const PUBLIC_SEPARATOR = /[ \t]+/u;
 const SYMBOL_LINE_BREAK = /[\r\n\u2028\u2029]/u;
 const SOURCE_PAIR = /^[0-9]+$/u;
 const COORDINATE = /^[0-9a-f]+:[0-9a-f]+$/iu;
+const COORDINATE_FIELDS = /^[^:\s]+:[^:\s]+$/u;
 const SEGMENT_COLUMNS =
   /^([0-9a-f]+:[0-9a-f]+)[ \t]+([0-9a-f]+)[ \t]+C=(\S+)[ \t]+S=(\S+)[ \t]+G=(\S+)[ \t]+M=/iu;
 const SEGMENT_ATTRIBUTE = /[ \t](ACBP|ALIGN)=([^ \t]*)$/u;
@@ -193,18 +194,21 @@ export const parseDelphiMap = async (
       }
     } else if (active === "lines" && sourceTable !== undefined) {
       const fields = line.matchAll(/[^ \t]+/gu);
+      let malformedLine = false;
       for (const [sourceLine] of fields) {
         if (++scanSteps % MAP_SCAN_YIELD_INTERVAL === 0)
           await yieldArtifactRead(signal);
         const address = fields.next().value?.[0];
+        const hasSourceLineAndAddress =
+          address !== undefined && SOURCE_PAIR.test(sourceLine);
+        const validPair = hasSourceLineAndAddress && COORDINATE.test(address);
+        malformedLine ||= !validPair;
         if (
-          address === undefined ||
-          !SOURCE_PAIR.test(sourceLine) ||
-          !COORDINATE.test(address)
-        ) {
-          malformed("lines");
+          !hasSourceLineAndAddress ||
+          (!validPair && !COORDINATE_FIELDS.test(address))
+        )
           break;
-        }
+        if (!validPair) continue;
         if (
           input.collection === "lines" &&
           matchesAddress(addressKey(address)) &&
@@ -220,6 +224,7 @@ export const parseDelphiMap = async (
           });
         }
       }
+      if (malformedLine) malformed("lines");
     }
   }
   assertArtifactReadActive(signal);
