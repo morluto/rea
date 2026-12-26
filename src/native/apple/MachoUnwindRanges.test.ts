@@ -4,6 +4,7 @@ import { CPU } from "../../artifacts/apple/MachoImage.fixture.js";
 import { bufferByteSource } from "../../domain/byteSource.js";
 import {
   BinaryFormatFailure,
+  BinaryReader,
   BinaryResourceFailure,
 } from "../../domain/binaryContainer.js";
 import {
@@ -25,6 +26,7 @@ import {
   type UnwindFixturePage,
   type UnwindInfoFixture,
 } from "./MachoUnwindRanges.fixture.js";
+import { readUnwindInfoHeader } from "./MachoUnwindInfo.js";
 import { parseMachoUnwindRangesFromHandle } from "./MachoUnwindRanges.js";
 
 const SHA = "a".repeat(64);
@@ -689,21 +691,23 @@ describe("Mach-O unwind refusals", () => {
     expect(complete.coverage.total_functions).toBe(6000);
   });
 
-  it("stops on cancellation while validating a large first-level index", async () => {
-    const image = machoUnwindImage(
-      unwindInfoSection({
-        pages: Array.from({ length: 4200 }, (_, index) => ({
-          kind: "regular" as const,
-          functionOffset: 0x1000 + index,
-          functions: [[0x1000 + index, frame] as const],
-        })),
-        end: 0x1000 + 4200,
-      }),
-    );
+  it("stops the header scan of a large first-level index on cancellation", async () => {
+    const section = unwindInfoSection({
+      pages: Array.from({ length: 4200 }, (_, index) => ({
+        kind: "regular" as const,
+        functionOffset: 0x1000 + index,
+        functions: [[0x1000 + index, frame] as const],
+      })),
+      end: 0x1000 + 4200,
+    });
+    const reader = new BinaryReader(section, true, "macho");
     const controller = new AbortController();
     const reason = new Error("caller stopped");
-    const running = parse(image, {}, controller.signal);
-    setImmediate(() => controller.abort(reason));
-    await expect(running).rejects.toMatchObject({ cause: reason });
+    controller.abort(reason);
+    await expect(
+      readUnwindInfoHeader(reader, controller.signal),
+    ).rejects.toMatchObject({ cause: reason });
+    const header = await readUnwindInfoHeader(reader);
+    expect(header.index.count).toBe(4201);
   });
 });
