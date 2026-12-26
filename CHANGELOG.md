@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Report unknown bFLT coverage for unrecognized revisions or flags used by the format. Preserve coverage when a revision 2 loader ignores stored flags.
+- Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
 
 - Distinguish Python framework availability from other Hopper script failures in macOS startup timeout guidance. [#7954](https://github.com/morluto/rea/issues/7954).
 
@@ -11,6 +11,7 @@
 - Identify Maven POM and OpenAPI JSON files by content in `inspect-artifact` and suggest the matching reader, even when the files have been renamed.
 
 - Report Anvil sector allocations that extend past the end of the file while retaining intact chunk payloads. [#24667](https://github.com/morluto/rea/pull/24667). Thanks @XiaoBinGan.
+- Report unknown bFLT coverage for unrecognized revisions or flags used by the format. Preserve coverage when a revision 2 loader ignores stored flags.
 
 - Load only the managed commands needed for inspection or Evidence workflows. Schema requests and missing-input errors now skip unrelated output schemas. [#15080](https://github.com/morluto/rea/issues/15080).
 
@@ -21,6 +22,8 @@
 - Skip building JavaScript comparison examples when a CLI or MCP session does not request them. [#15080](https://github.com/morluto/rea/issues/15080).
 
 - Reuse completed size checks when linking and reading the same immutable MCP Evidence. Each read still checks the session and its current response limits. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Return an `invalid_request` error with the tool name, validation details and a recovery action when a served environment rejects MCP arguments. Replay answers and errors keep their target-content marker. [#18939](https://github.com/morluto/rea/issues/18939).
 
 - Report missing or invalid MCP tool output as `unreadable_output` with the tool name and a recovery action. [#18939](https://github.com/morluto/rea/issues/18939)
 
@@ -85,6 +88,8 @@
 - Stop the JavaScript graph cache check when a request is cancelled after sealing its Evidence. The finished Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop `compare_process_captures` before validating the second capture if the MCP client cancels during the first. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop `compare_artifacts` before opening the next source or computing the comparison when cancellation reaches the tool after an inspection. Keep completed source observations. [#1065](https://github.com/morluto/rea/issues/1065).
+- Page namespace totals, types ranked by returned fields and methods, and string length counts from retained managed member Evidence. Each view keeps the original selection and coverage. [#4815](https://github.com/morluto/rea/issues/4815). Thanks @fp2s92d5pd-bit.
+
 - Stop indexing or scanning retained JavaScript facts when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating or scanning retained source-to-bundle views when the MCP request is cancelled. The comparison Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop scanning retained artifact inventory matches for a ranked page when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -315,6 +320,8 @@
 - Report incomplete FIT and iNES file reads as read errors. FIT inspection now stops before comparing a partial image with its declared digest, even with `record-and-continue`.
 
 - Report unknown FIT inventory coverage when its devicetree contains memory reservations. The limitation gives the count and first offset and points to `inspect_devicetree` for the records. [#24070](https://github.com/morluto/rea/issues/24070). Thanks @Iyanuoluwa007.
+
+- Recognize a FIT when large root properties push the top-level `/images` node past 4 KiB but its name still fits in the available prefix. Thanks @XiaoBinGan.
 
 - Report the fixed NativeAOT summary byte allowance when even a partial report cannot fit. The error no longer suggests waiting for another analysis to finish. [#14235](https://github.com/morluto/rea/issues/14235).
 

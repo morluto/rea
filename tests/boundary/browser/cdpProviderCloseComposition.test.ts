@@ -2,6 +2,8 @@ import {
   cancelledBy,
   OwnerCancellation,
 } from "../../../src/domain/analysisErrorCore.js";
+import { listBrowserTargetsInputSchema } from "../../../src/domain/browserObservation.js";
+import { listElectronTargetsInputSchema } from "../../../src/domain/javascript/electronObservation.js";
 import { err } from "../../../src/domain/result.js";
 import { analyzeWebBundleInputSchema } from "../../../src/domain/webBundleAnalysis.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
@@ -102,6 +104,73 @@ it.each(
       releaseOwnedCleanup(second);
     }
     expect(composite.cleanupIncomplete).toBe(false);
+  },
+);
+
+it.each(providers)(
+  "$name drains all admitted lists, rejects new work and shares a retryable close",
+  async ({ create, providerId }) => {
+    const provider = create();
+    const refused = cleanupFailure("transport-handle");
+    const release = vi
+      .spyOn(CdpTargetSessionOwner.prototype, "close")
+      .mockRejectedValueOnce(refused);
+    const list = (endpoint: string) => {
+      const input = { cdp_endpoint: endpoint };
+      return provider instanceof CdpBrowserProvider
+        ? provider.listTargets(listBrowserTargetsInputSchema.parse(input))
+        : provider.listTargets(listElectronTargetsInputSchema.parse(input));
+    };
+    const operation =
+      provider instanceof CdpBrowserProvider
+        ? "list_browser_targets"
+        : "list_electron_targets";
+    const open = async () => {
+      const discovery = phaseGate<string>();
+      const host = await startFakeCdpBrowser({ discoveryGate: discovery });
+      const pending = list(host.endpoint);
+      onTestFinished(async () => {
+        discovery.release();
+        await pending;
+        await host.close();
+      });
+      await discovery.reached(pending, "active target discovery");
+      return {
+        pending,
+        endpoint: host.endpoint,
+        finish: () => discovery.release(),
+      };
+    };
+    onTestFinished(async () => {
+      vi.restoreAllMocks();
+      releaseOwnedCleanup(refused);
+      await provider.close();
+    });
+    const first = await open();
+    const second = await open();
+    const closed = {
+      ok: false,
+      error: {
+        _tag: "ProviderAdapterError",
+        providerId,
+        operation,
+        diagnostics: { reason: "provider_closed" },
+      },
+    };
+    const closing = Promise.allSettled([provider.close(), provider.close()]);
+    first.finish();
+    await expect(first.pending).resolves.toMatchObject({ ok: true });
+    expect(release).not.toHaveBeenCalled();
+    await expect(list(first.endpoint)).resolves.toMatchObject(closed);
+    second.finish();
+    await expect(second.pending).resolves.toMatchObject({ ok: true });
+    const rejected = { status: "rejected", reason: refused };
+    expect(await closing).toEqual([rejected, rejected]);
+    expect(release).toHaveBeenCalledTimes(1);
+    await expect(list(first.endpoint)).resolves.toMatchObject(closed);
+    await Promise.all([provider.close(), provider.close()]);
+    await provider.close();
+    expect(release).toHaveBeenCalledTimes(2);
   },
 );
 
