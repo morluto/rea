@@ -3,6 +3,8 @@ import { writeFile } from "node:fs/promises";
 import { buffer } from "node:stream/consumers";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
 import { AsarArtifactReader } from "./AsarArtifactReader.js";
@@ -19,37 +21,29 @@ it.each(["close", "cancel"] as const)(
       path,
       asarHeaderBytes('{"files":{"x":{"size":0,"offset":"0"}}}'),
     );
-    const reader = new AsarArtifactReader(path);
+    const reader = closedAfterTest(new AsarArtifactReader(path));
     const controller = new AbortController();
-    try {
-      const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-      expect((await entries.next()).done).toBe(false);
-      if (interruption === "close") await reader.close();
-      else controller.abort();
-      await expect(entries.next()).rejects.toMatchObject({
-        reason: interruption === "close" ? "unavailable" : "cancelled",
-      });
-    } finally {
-      await reader.close();
-    }
+    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
+    expect((await entries.next()).done).toBe(false);
+    if (interruption === "close") await reader.close();
+    else controller.abort();
+    await expect(entries.next()).rejects.toMatchObject({
+      reason: interruption === "close" ? "unavailable" : "cancelled",
+    });
   },
 );
 
 it("rejects malformed UTF-8 instead of inventing a replacement-character member identity", async () => {
   const root = await createTestTempDirectory("rea-asar-identity-");
   const path = join(root, "app.asar");
-  const reader = new AsarArtifactReader(path);
+  const reader = closedAfterTest(new AsarArtifactReader(path));
   const bytes = asarHeaderBytes('{"files":{"x":{"size":0,"offset":"0"}}}');
   bytes[bytes.indexOf(Buffer.from('"x"')) + 1] = 0xff;
   await writeFile(path, bytes);
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-      message: expect.stringContaining("UTF-8"),
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(collectEntries(reader)).rejects.toMatchObject({
+    reason: "malformed",
+    message: expect.stringContaining("UTF-8"),
+  });
 });
 
 it.each(["�", "é", "日本語", "\uFEFFname"])(
@@ -57,7 +51,7 @@ it.each(["�", "é", "日本語", "\uFEFFname"])(
   async (name) => {
     const root = await createTestTempDirectory("rea-asar-identity-");
     const path = join(root, "app.asar");
-    const reader = new AsarArtifactReader(path);
+    const reader = closedAfterTest(new AsarArtifactReader(path));
     const content = Buffer.from("member bytes");
     await writeFile(
       path,
@@ -69,15 +63,11 @@ it.each(["�", "é", "日本語", "\uFEFFname"])(
         content,
       ]),
     );
-    try {
-      const entries = await collectEntries(reader);
-      expect(entries).toHaveLength(1);
-      expect(entries[0]?.path).toBe(name);
-      const output = await reader.open(entries[0]!);
-      expect((await buffer(output)).equals(content)).toBe(true);
-    } finally {
-      await reader.close();
-    }
+    const entries = await collectEntries(reader);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.path).toBe(name);
+    const output = await reader.open(entries[0]!);
+    expect((await buffer(output)).equals(content)).toBe(true);
   },
 );
 
@@ -86,15 +76,11 @@ it.each(['{"files":', '\uFEFF{"files":{}}'])(
   async (json) => {
     const root = await createTestTempDirectory("rea-asar-identity-");
     const path = join(root, "app.asar");
-    const reader = new AsarArtifactReader(path);
+    const reader = closedAfterTest(new AsarArtifactReader(path));
     await writeFile(path, asarHeaderBytes(json));
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "malformed",
-      });
-    } finally {
-      await reader.close();
-    }
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "malformed",
+    });
   },
 );
 

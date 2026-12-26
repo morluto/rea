@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import { collectEntries } from "../../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { PyInstallerArtifactReader } from "../PyInstallerArtifactReader.js";
@@ -16,16 +18,12 @@ const expectCookieFailure = async (
   message: string,
 ): Promise<void> => {
   const path = await createTestTempFile("rea-pyi-short-cookie-", "app", bytes);
-  const reader = new PyInstallerArtifactReader(path);
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      name: "ArtifactReaderFailure",
-      reason,
-      message: expect.stringContaining(message),
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new PyInstallerArtifactReader(path));
+  await expect(collectEntries(reader)).rejects.toMatchObject({
+    name: "ArtifactReaderFailure",
+    reason,
+    message: expect.stringContaining(message),
+  });
 };
 
 const commonHeader = () => {
@@ -78,19 +76,15 @@ it.each([
     if (requiredBytes === 88) cookie.writeUInt32BE(88, 8);
     const bytes = Buffer.concat([Buffer.alloc(97), cookie]);
     const path = await createTestTempFile("rea-cookie-extent-", "app", bytes);
-    const reader = new PyInstallerArtifactReader(path);
-    try {
-      await expect(collectEntries(reader)).rejects.toMatchObject({
-        reason: "truncated",
-        parseFailure: {
-          format: "pyinstaller",
-          field: "cookie",
-          offset: 97,
-          extent: { availableBytes, requiredBytes },
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new PyInstallerArtifactReader(path));
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        format: "pyinstaller",
+        field: "cookie",
+        offset: 97,
+        extent: { availableBytes, requiredBytes },
+      },
+    });
   },
 );

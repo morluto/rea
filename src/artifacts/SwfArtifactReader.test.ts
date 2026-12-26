@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import {
   collectArtifactTraversal,
   collectEntries,
@@ -65,22 +67,18 @@ it("gives no source location for an image whose stray markers were removed", asy
     swfTag(21, Buffer.concat([Buffer.of(2, 0), spliced])),
   ]);
   const path = await createTestTempFile("rea-swf-", "movie.swf", movie);
-  const reader = new SwfArtifactReader(path);
-  try {
-    expect(await collectEntries(reader)).toMatchObject([
-      {
-        path: "images/1.jpeg",
-        byteOffset: movie.indexOf(jpeg),
-      },
-      {
-        path: "images/2.jpeg",
-        declaredSize: jpeg.length,
-        byteOffset: null,
-      },
-    ]);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new SwfArtifactReader(path));
+  expect(await collectEntries(reader)).toMatchObject([
+    {
+      path: "images/1.jpeg",
+      byteOffset: movie.indexOf(jpeg),
+    },
+    {
+      path: "images/2.jpeg",
+      declaredSize: jpeg.length,
+      byteOffset: null,
+    },
+  ]);
 });
 
 it("cancels ZWS expansion before publishing entries and permits a fresh read", async () => {
