@@ -74,10 +74,9 @@ const ESP_APP_DESCRIPTOR_RESERVED_RANGES = [
   [182, ESP_APP_DESC_BYTES],
 ] as const;
 
-export const espAppDescriptorReservedBytes = (
+const espAppDescriptorReservedBytes = (
   bytes: Uint8Array,
 ): { readonly count: number; readonly firstOffset: number } | undefined => {
-  if (bytes.length < 4 || u32(bytes, 0) !== APP_DESC_MAGIC) return undefined;
   let count = 0;
   let firstOffset: number | undefined;
   for (const [start, end] of ESP_APP_DESCRIPTOR_RESERVED_RANGES)

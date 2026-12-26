@@ -2027,6 +2027,34 @@ it.each([
     "src/domain/native/peImage.ts",
     "src/domain/apple/machoImage.ts",
   ),
+  ...(
+    [
+      ["scripts/lib/verify-commands.mjs", false],
+      ["scripts/lib/verifier-command-owner.mts", true],
+    ] as const
+  ).map(([path, sourceMap]): [string, Record<string, boolean>] => [
+    path,
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      apple: true,
+      readiness: true,
+      packet_capture: true,
+      signal_recording: true,
+      browser: true,
+      binary_layout: true,
+      evm: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      android_metadata: false,
+      web_network: false,
+      web_runtime: false,
+      web_source_map: sourceMap,
+      apk_signature: false,
+      website: false,
+    },
+  ]),
   ["website/src/index.ts", { code: false, website: true, package: false }],
   [
     "website/public/examples/notes-electron/preload.js",
@@ -3033,6 +3061,8 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
       "scripts/lib/verifier-cleanup.mjs",
       "scripts/lib/verifier-fixture.mjs",
       "scripts/lib/verifier-run.mjs",
+      "scripts/lib/verify-commands.mjs",
+      "scripts/lib/verifier-command-owner.mts",
     ].every((helper) =>
       pull_request.paths.some((path) => matchesGlob(helper, path)),
     ),

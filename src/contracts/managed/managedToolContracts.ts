@@ -29,7 +29,7 @@ export const managedTargetInputSchema = z.strictObject({
     .optional(),
 });
 
-export const managedArtifactInputSchema = managedTargetInputSchema.extend({
+const managedArtifactInputSchema = managedTargetInputSchema.extend({
   detail: analysisDetailSchema,
 });
 
@@ -99,7 +99,7 @@ export const MANAGED_TOOL_CONTRACTS = [
     retainedSummary: { evidenceParameters: "omit-detail" },
     ...toolContractMetadata("inspect_managed_members", evidenceEffects),
     description:
-      "Inspect PE/CLI types, members, signatures, CIL hashes/instruction tuples, exception regions, static calls, field accesses and loaded #US strings without executing code. type_names selects exact declaring types and narrows every collection to them: member_refs to rows their bodies use, exported_types to selected names. Tokens remain local to artifact SHA-256/MVID; tuple hashes do not resolve them or fully commit control flow. Omitted detail returns collections when they fit the agent result budget. Above it, a retaining MCP session that offers inspect_analysis_view returns the retained summary when it fits and can be retained; if the summary exceeds the budget or cannot be retained, the call returns resource_constraint with details.reported_limits.agent_budget.next to page the retained record. The CLI returns delivery facts without a summary when the summary does not fit. Other MCP sessions return complete Evidence within the transport limit. detail complete requests inline Evidence within that limit; detail summary retains complete Evidence and returns its summary for inspect_analysis_view kind managed-members using parent_evidence_id. Page types/exported_types/fields/methods/member_refs/call_edges/field_accesses/user_strings or unresolved_definitions for checked rows with failed name columns. Exact names/declaring_types and fields narrow supported rows. Omit body to avoid IL anchors. Unmatched names and incomplete coverage stay explicit.",
+      "Inspect PE/CLI types, members, signatures, CIL hashes/instruction tuples, exception regions, static calls, field accesses and loaded #US strings without executing code. type_names selects exact declaring types and narrows every collection to them: member_refs to rows their bodies use, exported_types to selected names. Tokens remain local to artifact SHA-256/MVID; tuple hashes do not resolve them or fully commit control flow. Omitted detail returns collections when they fit the agent result budget. Above it, a retaining MCP session that offers inspect_analysis_view returns the retained summary when it fits and can be retained; if the summary exceeds the budget or cannot be retained, the call returns resource_constraint with details.reported_limits.agent_budget.next to page the retained record. The CLI returns delivery facts without a summary when the summary does not fit. Other MCP sessions return complete Evidence within the transport limit. detail complete requests inline Evidence within that limit; detail summary retains complete Evidence and returns its summary for inspect_analysis_view kind managed-members using parent_evidence_id. Page types/exported_types/fields/methods/member_refs/call_edges/field_accesses/user_strings or unresolved_definitions for checked rows with failed name columns. Use names or name_contains, declaring_types, namespaces (types/exported_types) and fields to narrow rows. Omit body to avoid IL anchors. Unmatched names and incomplete coverage stay explicit.",
     kind: "managed-provider",
     inputSchema: managedMembersInputSchema,
     outputSchema: managedOutputSchemas.inspect_managed_members,
@@ -147,6 +147,12 @@ export const MANAGED_TOOL_CONTRACTS = [
 ] as const satisfies readonly ToolContract[];
 
 export type ManagedToolName = (typeof MANAGED_TOOL_CONTRACTS)[number]["name"];
+
+export const managedProviderInputSchemas = {
+  inspect_managed_artifact: managedTargetInputSchema,
+  inspect_managed_members: managedMembersInputSchema.omit({ detail: true }),
+  inspect_managed_native_boundaries: managedTargetInputSchema,
+} as const satisfies Record<ManagedToolName, z.ZodObject>;
 
 export const isManagedToolName = (name: string): name is ManagedToolName =>
   MANAGED_TOOL_CONTRACTS.some((contract) => contract.name === name);

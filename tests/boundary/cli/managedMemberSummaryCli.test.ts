@@ -113,10 +113,24 @@ const verifyCliSelection = async ({
     if (result.kind !== "managed-members") throw new Error("Wrong view");
     return result;
   };
+  const unmatched = await read({
+    kind: "managed-members",
+    collection: "methods",
+    declaring_types: ["Fixture.Program"],
+    name_contains: "main",
+    fields: [],
+    offset: 0,
+    limit: 1,
+  });
+  expect(unmatched).toMatchObject({
+    coverage: { total: 0, examined: 0, next_offset: null },
+    page: { collection: "methods", source_count: 2, rows: [] },
+  });
   const selectedView = await read({
     kind: "managed-members",
     collection: "methods",
     names: ["Main"],
+    name_contains: "ai",
     declaring_types: ["Fixture.Program"],
     fields: ["name"],
     offset: 1,
