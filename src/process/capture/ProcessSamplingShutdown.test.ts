@@ -12,6 +12,7 @@ import {
 } from "./ProcessCaptureError.js";
 import { ProcessCaptureResourceScope } from "./ProcessCaptureLifecycle.js";
 import { startProcessSampler } from "./ProcessSampling.js";
+import { waitFor } from "../../../tests/support/testWait.js";
 import { settledCause } from "../../../tests/support/lifecycleHarness.js";
 
 vi.mock("./LinuxProcessSampling.js", async (original) => ({
@@ -56,15 +57,10 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
         { state: "unavailable" as const, reason: "pending sampling identity" },
       ],
     ]);
-    let entered!: () => void;
-    const pendingRead = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
     const environment = vi
       .spyOn(systemProcessOwnershipHost, "environment")
       .mockImplementation(async (_pid, signal) => {
         if (signal === undefined) throw new Error("Missing sampling signal");
-        entered();
         await new Promise<void>((resolve) => {
           if (signal.aborted) resolve();
           else
@@ -131,8 +127,8 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
         vi.restoreAllMocks();
       }
     });
-    await pendingRead;
-    expect(environment).toHaveBeenCalledOnce();
+    await waitFor(() => expect(environment).toHaveBeenCalled());
+    expect(environment.mock.calls).toEqual([[42, expect.any(AbortSignal)]]);
     const outcome = stop();
     if (kind === "opaque-peer") {
       const failure = await settledCause(outcome);
