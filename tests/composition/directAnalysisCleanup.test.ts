@@ -167,6 +167,27 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
     await runProviderAnalysis(guarded, "/missing", "observe_native_calls", {
       breakpoints: [],
     }),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_members",
+      undefined,
+      { type_names: ["Duplicate", "Duplicate"] },
+    ),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_artifact",
+      undefined,
+      { detail: "summary" },
+    ),
+    await runManagedProviderExecution(
+      guarded,
+      "/missing",
+      "inspect_managed_native_boundaries",
+      undefined,
+      { type_names: ["Program"] },
+    ),
     await runProviderAnalysis(guarded, "/missing", "inspect_asset_catalog", {
       limit: -1,
     }),
@@ -182,18 +203,6 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
     address: "table_only",
     extra: true,
   });
-  const managed = await runManagedProviderExecution(
-    guarded,
-    "/missing",
-    "inspect_managed_members",
-    undefined,
-    { type_names: ["Duplicate", "Duplicate"] },
-  );
-  expect(managed.ok).toBe(false);
-  if (!managed.ok)
-    expect(projectAnalysisError(managed.error)).toMatchObject({
-      code: "invalid_request",
-    });
   expect(create).not.toHaveBeenCalled();
   if (xrefs.ok) throw new Error("Expected malformed arguments");
   expect(projectAnalysisError(xrefs.error)).toMatchObject({
