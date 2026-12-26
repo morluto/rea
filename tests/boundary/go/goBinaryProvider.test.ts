@@ -12,7 +12,9 @@ import {
 } from "../../../src/domain/analysisErrorCore.js";
 import { BinaryFormatFailure } from "../../../src/domain/binaryContainer.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { machoImageWithUnknownCommand } from "../../../src/artifacts/apple/MachoImage.fixture.js";
 import {
+  createGoBinaryDiagnosticFixtures,
   createGoBinaryFixture,
   createGoInlineAggregateFixture,
   createGoOverlappingElfFixture,
@@ -118,8 +120,42 @@ it.each([false, true])(
   },
 );
 
+it("admits build strings filling the byte guard without counting their framing", async () => {
+  const maximum = GO_ANALYSIS_BUDGET_DEFAULTS.max_build_info_bytes;
+  const fixture = createGoInlineAggregateFixture(maximum);
+  const root = await createTestTempDirectory("rea-go-exact-guard-");
+  const path = join(root, "exact.elf");
+  await writeFile(path, fixture.bytes);
+  const result = await new GoBinaryProvider().inspect({ path });
+  if (!result.ok) throw result.error;
+  const info = result.value.build_info!;
+  expect(info.version_location.bytes + info.module_location.bytes).toBe(
+    maximum,
+  );
+});
+
+it.each([
+  ...createGoBinaryDiagnosticFixtures(),
+  {
+    name: "misaligned 64-bit Mach-O",
+    bytes: Buffer.from(machoImageWithUnknownCommand(true, 12)),
+    code: "unsupported_target",
+    details: { failure_kind: "malformed" },
+  },
+])("refuses $name as $code", async ({ bytes, code, details }) => {
+  const root = await createTestTempDirectory("rea-go-refused-");
+  const path = join(root, "image.bin");
+  await writeFile(path, bytes);
+  const result = await new GoBinaryProvider().inspect({ path });
+  if (result.ok) throw new Error("Expected a refused image");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code,
+    details: { ...details, path },
+  });
+});
+
 it("preserves the actual build-info byte guard as a resource failure", async () => {
-  const fixture = createGoInlineAggregateFixture(1024 * 1024 + 2);
+  const fixture = createGoInlineAggregateFixture(1024 * 1024 + 1);
   const root = await createTestTempDirectory("rea-go-resource-");
   const path = join(root, "oversized-metadata.elf");
   await writeFile(path, fixture.bytes);
@@ -184,11 +220,15 @@ it("reports unreadable ELF names alongside the no-record limitation", async () =
   expect(result.value).not.toHaveProperty("section_names_limitation");
 });
 
-it("keeps a module-mode build with no dependency records as an observed empty list", async () => {
-  const moduleText =
-    "path\texample.com/tool\n" +
-    "mod\texample.com/tool\t(devel)\t\n" +
-    "build\tGOOS=linux\n";
+it.each([
+  [
+    "module-mode",
+    "mod\texample.com/tool\t(devel)\t\n",
+    { path: "example.com/tool", version: "(devel)" },
+  ],
+  ["GOPATH", "", null],
+])("reads a %s build with no dependency records", async (_mode, mod, main) => {
+  const moduleText = `path\texample.com/tool\n${mod}build\tGOOS=linux\n`;
   const root = await createTestTempDirectory("rea-go-empty-module-deps-");
   const path = join(root, "application.elf");
   await writeFile(path, createGoBinaryFixture({ moduleText }).bytes);
@@ -196,7 +236,7 @@ it("keeps a module-mode build with no dependency records as an observed empty li
   if (!result.ok) throw result.error;
   expect(result.value.build_info?.module_text).toBe(moduleText);
   expect(result.value.build_info?.module).toMatchObject({
-    main: { path: "example.com/tool", version: "(devel)" },
+    main,
     dependencies: [],
     complete: true,
   });

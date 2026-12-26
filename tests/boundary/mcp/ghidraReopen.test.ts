@@ -1,7 +1,8 @@
 import { ok as javaProbeOk, ok } from "../../../src/domain/result.js";
 import type { GhidraJavaObservation } from "../../../src/ghidra/GhidraJavaProbe.js";
 import type { ChildProcess } from "node:child_process";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
 
@@ -14,6 +15,10 @@ import { composeBinarySession } from "../../../src/application/binary/BinarySess
 import { LazyAnalysisProvider } from "../../../src/application/binary/LazyAnalysisProvider.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
+import {
+  ghidraCheckpointSelectionSchema,
+  type GhidraCheckpointSelection,
+} from "../../../src/ghidra/GhidraCheckpoint.js";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import type { GhidraInstallationHost } from "../../../src/ghidra/GhidraInstallation.js";
 import type {
@@ -23,9 +28,11 @@ import type {
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { waitForExit } from "../../support/process/processFixture.js";
+import { observeOutcome } from "../../support/lifecycleHarness.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { readInventory } from "./sessionMcpHarness.js";
 
@@ -88,13 +95,37 @@ const installationHost: GhidraInstallationHost = {
     }),
 };
 
-const connectGhidra = async () => {
+const publishCheckpoint = async (selection: GhidraCheckpointSelection) => {
+  const { directory, target_sha256, base_profile_digest } = selection;
+  const file = `program-${randomUUID()}.gzf`;
+  const program = "another session's program";
+  await mkdir(directory, { mode: 0o700 });
+  await writeFile(join(directory, file), program);
+  await writeFile(
+    join(directory, "current.json"),
+    JSON.stringify({
+      version: 2,
+      target_sha256,
+      base_profile_digest,
+      source: {
+        file,
+        sha256: createHash("sha256").update(program).digest("hex"),
+        kind: "retained",
+      },
+    }),
+  );
+};
+
+const connectGhidra = async (checkpointDirectory?: string) => {
   const directory = await createTestTempDirectory("rea-ghidra-reopen-");
   const target = join(directory, "target.elf");
   const source = elf(2, 1, 62);
   await writeFile(target, source);
   const config = parseConfig({
     GHIDRA_INSTALL_DIR: "/fixture/ghidra_12.2_PUBLIC",
+    ...(checkpointDirectory === undefined
+      ? {}
+      : { REA_GHIDRA_CHECKPOINT_DIR: checkpointDirectory }),
   });
   if (!config.ok) throw config.error;
   const launcher = new FixtureLauncher();
@@ -164,14 +195,21 @@ const connectGhidra = async () => {
     clients,
     launcher,
     close,
+    checkpoint: () =>
+      ghidraCheckpointSelectionSchema.parse(
+        session.analysisProfile()?.parameters.owned_checkpoint,
+      ),
     activity: async () => (await readInventory(mcp)).result.analysis_activity,
     open: () =>
       mcp.callTool({ name: "open_binary", arguments: { path: target } }),
-    query: (addressSuffix: number) =>
-      mcp.callTool({
-        name: "list_strings",
-        arguments: { address: `0x200${addressSuffix}` },
-      }),
+    query: (addressSuffix: number, signal?: AbortSignal) =>
+      mcp.callTool(
+        {
+          name: "list_strings",
+          arguments: { address: `0x200${addressSuffix}` },
+        },
+        signal === undefined ? undefined : { signal },
+      ),
   };
 };
 
@@ -240,7 +278,7 @@ const disconnect = async (
 };
 
 describe.skipIf(process.platform === "win32")(
-  "Ghidra MCP session recovery over Unix sockets",
+  "Ghidra MCP request accounting over Unix sockets",
   () => {
     it("reports only admitted Ghidra work across cancellation and queue drain", async () => {
       const harness = await connectGhidra();
@@ -295,7 +333,12 @@ describe.skipIf(process.platform === "win32")(
         await harness.close();
       }
     });
+  },
+);
 
+describe.skipIf(process.platform === "win32")(
+  "Ghidra MCP session recovery over Unix sockets",
+  () => {
     it("keeps open lazy, reuses a live child, and replaces an exited child on reopen", async () => {
       const harness = closedAfterTest(await connectGhidra());
       expect((await harness.open()).isError).not.toBe(true);
@@ -325,6 +368,55 @@ describe.skipIf(process.platform === "win32")(
       expect((await harness.query(3)).isError).not.toBe(true);
       expect(harness.clients).toHaveLength(2);
       expect(harness.launcher.launches).toHaveLength(2);
+    });
+
+    it("keeps reopen lazy after a caller cancels the first query during Ghidra startup", async () => {
+      const harness = closedAfterTest(await connectGhidra());
+      const caller = new AbortController();
+      harness.launcher.mode = "silent";
+      expect((await harness.open()).isError).not.toBe(true);
+      const query = harness.query(1, caller.signal);
+      let outcome;
+      try {
+        await awaitAcknowledgement(
+          harness.launcher.started,
+          query,
+          "Ghidra startup",
+        );
+      } finally {
+        caller.abort();
+        outcome = await observeOutcome(query);
+      }
+      expect(outcome).toMatchObject({ ok: false });
+
+      harness.launcher.mode = "success";
+      expect((await harness.open()).isError).not.toBe(true);
+      await expectReleased(firstLaunch(harness.launcher));
+      expect(harness.launcher.launches).toHaveLength(1);
+      expect((await harness.query(2)).isError).not.toBe(true);
+      expect(harness.launcher.launches).toHaveLength(2);
+    });
+
+    it("restores the current checkpoint on reopen after another session superseded the selected one", async () => {
+      const harness = closedAfterTest(
+        await connectGhidra(
+          await createTestTempDirectory("rea-ghidra-reopen-checkpoints-"),
+        ),
+      );
+      harness.launcher.mode = "checkpoint";
+      expect((await harness.open()).isError).not.toBe(true);
+      await publishCheckpoint(harness.checkpoint());
+      expect(parseMcpToolError(await harness.query(1))).toMatchObject({
+        error: {
+          message: expect.stringContaining("changed after this session"),
+        },
+      });
+      expect(harness.launcher.launches).toHaveLength(0);
+
+      expect((await harness.open()).isError).not.toBe(true);
+      expect((await harness.query(2)).isError).not.toBe(true);
+      expect(harness.clients).toHaveLength(2);
+      expect(harness.launcher.launches).toHaveLength(1);
     });
 
     it("retires a disconnected live child before lazily starting a replacement", async () => {

@@ -13,7 +13,7 @@ import {
   type WebScreenshotDiff,
 } from "./webScreenshot.js";
 import { unknownTarget } from "./targetIdentity.js";
-import { verifyReconstruction } from "./reconstructionVerification.js";
+import { verifyReconstruction } from "../../tests/support/verifyReconstruction.js";
 import { comparePngScreenshots } from "./pngVisualDiff.js";
 import { reconstructionVerificationResultSchema } from "./reconstructionVerificationSchemas.js";
 
