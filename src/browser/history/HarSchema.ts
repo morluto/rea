@@ -111,6 +111,7 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     nullPostDataText: true,
     failedRequests: true,
   })),
+  { name: "mitmproxy", version: "12.3.2", failedRequests: true },
   ...OBSERVED_CHARLES_VERSIONS.map((version): HarProducerProfile => ({
     name: "Charles Proxy",
     version,

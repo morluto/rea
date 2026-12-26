@@ -37,7 +37,7 @@ const decode = (
 ) =>
   decodeHarCapture(JSON.stringify({ log: { ...log, creator, entries } }), []);
 
-it.each(["12.2.3", "12.3.1"])(
+it.each(["12.2.3", "12.3.1", "12.3.2"])(
   "keeps the other entries of a mitmproxy %s capture with a failed request",
   (version) => {
     const entries = [answered, failed, unfinished, answered];

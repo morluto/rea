@@ -150,10 +150,11 @@ for a missing request body. REA preserves that reported null, omitting the
 optional field only from its validation copy for this exact producer profile;
 it does not invent an empty string or body bytes.
 When a request has no response, such as after a refused connection or a failed
-DNS lookup, the same writer reports `response.status` `0` with an empty
-`response.content` and any error in `response._error`. REA keeps
-the entry as recorded and fills in the required `size` and `mimeType` only in its
-validation copy. The record's `limitations` say that it holds no response.
+DNS lookup, mitmproxy 12.2.3, 12.3.1 and 12.3.2 report `response.status` `0` with
+an empty `response.content` and any error in `response._error`. REA keeps the
+entry as recorded and fills in the required `size` and `mimeType` only in its
+validation copy. The record's `limitations` say that it holds no response. Other
+mitmproxy versions with such an entry stay validation failures.
 The observed Playwright 1.58.2, 1.64.1, 1.65.1 and 1.65.2 profiles can report a bracketed IPv6
 `serverIPAddress`, forwarded from Chromium's `remoteIPAddress` through
 [Playwright's HAR tracer](https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright-core/src/server/har/harTracer.ts).
