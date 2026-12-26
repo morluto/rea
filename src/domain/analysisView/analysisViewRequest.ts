@@ -45,6 +45,7 @@ import {
   nativeInventoryAliasViewRequestSchema,
   nativeInventoryViewRequestSchema,
 } from "./nativeInventoryView.js";
+import { objdumpOutputViewRequestSchema } from "./commandObservationView.js";
 import { evidenceJsonViewRequestSchema } from "./evidenceJsonView.js";
 import { byteEntropyViewRequestSchema } from "./byteEntropyView.js";
 import { fileStringsViewRequestSchema } from "./fileStringsView.js";
@@ -109,6 +110,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   nativeContextViewRequestSchema,
   recordedArrayViewSchema,
   evidenceJsonViewRequestSchema,
+  objdumpOutputViewRequestSchema,
   artifactComparisonViewRequestSchema,
   bundleComparisonViewRequestSchema,
   byteEntropyViewRequestSchema,

@@ -678,6 +678,15 @@ MCP encoding. An oversized single row remains in the complete parent, which
 can be exported. Page exhaustion describes retained rows, not discovery or
 runtime access.
 
+For retained `inspect_with_objdump` Evidence, use
+`view: {"kind":"objdump-output","stream":"stdout","offset":0,"limit":2048}`
+to read exact retained stdout or choose `stderr`. Follow `coverage.next_offset`
+for more text. The offset defaults to zero and the limit to 2,048 UTF-16 code
+units. A page may return fewer units to fit the encoded page budget or preserve
+a complete surrogate pair. Capture status, exit information and both stream
+lengths accompany each page. Exhaustion applies to the retained stream, and
+`capture.output_truncated` still identifies incomplete producer output.
+
 For retained `search_procedures` Evidence, use
 `view: {"kind":"native-inventory-aliases","source_index":0,"offset":0,"limit":32}`
 to page the matching secondary names of one procedure row. Get the original

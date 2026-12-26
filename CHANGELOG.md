@@ -1728,6 +1728,8 @@
 
 - Request an artifact comparison summary while keeping the full comparison Evidence available.
 
+- Read a page of saved objdump stdout or stderr without rerunning the command. Each page includes the capture status and lengths of both streams. [#9324](https://github.com/morluto/rea/pull/9324). Thanks @chessing234.
+
 - Accept Wireshark 5 alongside Wireshark 4 for recorded packet analysis, retaining the existing capability and version checks. [#16699](https://github.com/morluto/rea/pull/16699). Thanks @anant8140.
 
 - Inspect and extract classic Mac PEF containers while keeping loader strings distinct from occupied tables and preserving ignored size fields on non-instantiated sections. [#15140](https://github.com/morluto/rea/pull/15140). Thanks @mvanhorn. Honor the selected expanded-byte allowance for every readable section occurrence.

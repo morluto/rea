@@ -1,3 +1,4 @@
+import { objdumpOutputViewResultSchema } from "./summarySchemas/objdumpSummarySchema.js";
 import { artifactComparisonPageViewResultSchema } from "./artifactComparisonView.js";
 import { bundleComparisonPageViewResultSchema } from "./bundleComparisonView.js";
 import { nativeInventoryOperationSchema } from "../native/nativeInventory.js";
@@ -423,6 +424,7 @@ const machoPageViewResultSchema = viewPageVariants(
 
 export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   artifactComparisonPageViewResultSchema,
+  objdumpOutputViewResultSchema,
   bundleComparisonPageViewResultSchema,
   z.strictObject({
     ...viewResultBase,
