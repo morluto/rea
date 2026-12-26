@@ -208,6 +208,31 @@ const indexedReport: GoBinary = {
 };
 
 const selectedNames = indexedNames.filter((name) => name.startsWith("keep-"));
+
+it("preserves uncertainty when older Go Evidence omits the truncation reason", () => {
+  const literals = indexedReport.string_literals;
+  if (literals === undefined) throw new Error("Expected string literals");
+  const result = projectAnalysisView(
+    {
+      ...parent(),
+      normalizedResult: {
+        ...indexedReport,
+        string_literals: { ...literals, truncated: true },
+      },
+    },
+    { kind: "summary" },
+  );
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      source_coverage: { string_literals: "truncated" },
+      unknowns: expect.arrayContaining([
+        "Go string literals were truncated. The retained Evidence does not record which limits were reached.",
+      ]),
+    },
+  });
+});
+
 it.each([
   { collection: "dependencies", paths: selectedNames },
   { collection: "settings", keys: selectedNames },

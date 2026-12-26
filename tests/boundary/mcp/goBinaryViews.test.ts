@@ -472,16 +472,18 @@ goViewTest(
     });
     await writeFile(path, fixture.bytes);
 
-    const limited = goBinarySummaryViewResultSchema.parse(
-      (
-        await call("inspect_go_binary", {
-          path,
-          include_string_literals: true,
-          max_string_literals: 2,
-          detail: "summary",
-        })
-      ).normalized_result,
-    );
+    const inspect = async (limits: Record<string, number> = {}) =>
+      goBinarySummaryViewResultSchema.parse(
+        (
+          await call("inspect_go_binary", {
+            path,
+            include_string_literals: true,
+            detail: "summary",
+            ...limits,
+          })
+        ).normalized_result,
+      );
+    const limited = await inspect({ max_string_literals: 2 });
     expect(limited.source_coverage.string_literals).toBe("truncated");
     expect(limited.summary.string_literals).toMatchObject({
       evidence_kind: "inferred",
@@ -493,15 +495,7 @@ goViewTest(
       limits_reached: ["max_string_literals"],
     });
 
-    const summary = goBinarySummaryViewResultSchema.parse(
-      (
-        await call("inspect_go_binary", {
-          path,
-          include_string_literals: true,
-          detail: "summary",
-        })
-      ).normalized_result,
-    );
+    const summary = await inspect();
     expect(summary.source_coverage.string_literals).toBe("complete");
     expect(summary.summary.string_literals).toMatchObject({
       evidence_kind: "inferred",
@@ -510,9 +504,42 @@ goViewTest(
       truncated: false,
     });
 
-    expect(
-      limited.unknowns.filter((reason) => !summary.unknowns.includes(reason)),
-    ).toHaveLength(1);
+    const extraUnknowns = (view: typeof summary) =>
+      view.unknowns.filter((reason) => !summary.unknowns.includes(reason));
+    const outputLimit =
+      "The output limit omitted some discovered Go string literals.";
+    const discoveryLimit =
+      "Go string-literal discovery is incomplete because a collection limit was reached.";
+    expect(extraUnknowns(limited)).toEqual([outputLimit]);
+
+    const byteLimited = await inspect({ max_string_bytes: 26 });
+    expect(byteLimited.summary.string_literals).toMatchObject({
+      available_count: 2,
+      discovered_count: 3,
+      limits_reached: ["max_string_bytes"],
+    });
+    expect(extraUnknowns(byteLimited)).toEqual([outputLimit]);
+
+    const discoveryLimited = await inspect({ max_string_candidates: 2 });
+    expect(discoveryLimited.summary.string_literals).toMatchObject({
+      available_count: 2,
+      discovered_count: 2,
+      limits_reached: ["max_string_candidates"],
+    });
+    expect(extraUnknowns(discoveryLimited)).toEqual([discoveryLimit]);
+
+    const mixed = await inspect({
+      max_string_candidates: 2,
+      max_string_literals: 1,
+    });
+    expect(mixed.summary.string_literals).toMatchObject({
+      available_count: 1,
+      discovered_count: 2,
+      limits_reached: ["max_string_candidates", "max_string_literals"],
+    });
+    expect(extraUnknowns(mixed).sort()).toEqual(
+      [outputLimit, discoveryLimit].sort(),
+    );
 
     const source = {
       kind: "retained-evidence",
