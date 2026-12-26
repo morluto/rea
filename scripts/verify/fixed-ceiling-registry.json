@@ -123,6 +123,20 @@
       "reason": "Bounds aggregate UTF-8 bytes of expanded FNT member paths (16 MiB) before allocation so 61,440 files under deep prefixes cannot expand an 8 MiB FNT into gigabytes of retained path strings."
     }
   },
+  "src/artifacts/RenpyArchiveArtifactReader.ts": {
+    "\"The Ren'Py archive index byte allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the stored and decompressed pickle index (64 MiB) so a small archive cannot expand into an unbounded index."
+    },
+    "\"The Ren'Py archive index memory allowance\"": {
+      "class": "representation",
+      "reason": "Bounds the estimated memory of parsed pickle objects (256 MiB) so an index of a few kilobytes cannot expand into gigabytes of discarded lists, calls or memo entries."
+    },
+    "\"The Ren'Py archive index step allowance\"": {
+      "class": "representation",
+      "reason": "Bounds pickle instructions and memo entries (4,194,304) so a compact index cannot build an unbounded object tree."
+    }
+  },
   "src/artifacts/PositionalArtifactReader.ts": {
     "allowance.fixedAllowance.name": {
       "class": "forwarding",
