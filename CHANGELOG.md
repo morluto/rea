@@ -386,6 +386,8 @@
 
 - Distinguish [ActionScript 3 XML operations](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) that escape element content, escape attribute values or check the input to an XML filter. [#24718](https://github.com/morluto/rea/pull/24718). Thanks @XiaoBinGan.
 
+- Read [computed property and XML attribute names](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ActionScript 3. See the runtime key and namespace set together, including an index applied to filtered rows.
+
 - Tell [direct and descendant XML attribute reads](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) apart in ActionScript 3 listings. Both keep the original name index and attribute spelling.
 
 - Follow [ActionScript 3 XML filter loops](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) from each row's attribute or child lookup to its conditional write into the result list.
