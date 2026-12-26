@@ -328,7 +328,10 @@ const suggestedChecks = (
       : !baseline.present
         ? { suggested: [], ...NO_VALUES, ...presenceOnly(baseline, final) }
         : final.format === "sqlite"
-          ? { suggested: rowSuggestions(file, baseline, final), ...NO_VALUES }
+          ? {
+              suggested: rowSuggestions(file, baseline, final, MAX_SUGGESTIONS),
+              ...NO_VALUES,
+            }
           : valueSuggestions(file, baseline, final, document);
   // generation-cap: suggested checks an author picks among
   const suggested = content.suggested.slice(0, MAX_SUGGESTIONS);

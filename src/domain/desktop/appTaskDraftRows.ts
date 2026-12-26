@@ -88,8 +88,26 @@ const indexRows = (table: TableView) => {
   return { keyed, conditions, fullRows, table };
 };
 
-const appendRowCounts = (
+const appendCountChange = (
   suggestions: Suggestion[],
+  condition: { file: string; table: string; where: Record<string, JsonValue> },
+  previous: number,
+  count: number,
+) => {
+  if (previous === count) return;
+  const kind =
+    count === 0
+      ? "row_absent"
+      : previous === 0 && count === 1
+        ? "row_present"
+        : "row_count";
+  if (kind === "row_count")
+    suggestions.push({ kind, ...condition, equals: count });
+  else suggestions.push({ kind, ...condition });
+};
+
+const appendRowCounts = (
+  { suggestions, limit }: { suggestions: Suggestion[]; limit: number },
   tableLocation: { file: string; table: string },
   oldRows: ReturnType<typeof indexRows>,
   newRows: ReturnType<typeof indexRows>,
@@ -103,22 +121,19 @@ const appendRowCounts = (
       (column, index) => column === newRows.table.columns[index],
     );
   for (const [id, { where }] of conditions) {
+    if (suggestions.length >= limit) return;
     const previous = exact
       ? (oldRows.conditions.get(id)?.count ?? 0)
       : countTaskRows(oldRows.table.columns, oldRows.table.rows, where);
     const count = exact
       ? (newRows.conditions.get(id)?.count ?? 0)
       : countTaskRows(newRows.table.columns, newRows.table.rows, where);
-    if (previous === count) continue;
-    const kind =
-      count === 0
-        ? "row_absent"
-        : previous === 0 && count === 1
-          ? "row_present"
-          : "row_count";
-    if (kind === "row_count")
-      suggestions.push({ kind, ...tableLocation, where, equals: count });
-    else suggestions.push({ kind, ...tableLocation, where });
+    appendCountChange(
+      suggestions,
+      { ...tableLocation, where },
+      previous,
+      count,
+    );
   }
 };
 
@@ -126,10 +141,12 @@ export const rowSuggestions = (
   file: string,
   baseline: Version,
   final: Version,
+  limit: number,
 ): Suggestion[] => {
   const before = tableViews(baseline);
   const suggestions: Suggestion[] = [];
   for (const [name, table] of tableViews(final).tables) {
+    if (suggestions.length >= limit) break;
     if (table === undefined) continue;
     const previousTable = before.tables.get(name);
     if (
@@ -163,26 +180,50 @@ export const rowSuggestions = (
     const priorPositions = columnPositions(old.columns);
     const currentKeys = new Set(table.key);
     const priorKeys = new Set(old.key);
+    const insertedConditions = new Set<string>();
     for (const [id, row] of newRows.keyed) {
+      if (suggestions.length >= limit) return suggestions;
       const previous = oldRows.keyed.get(id);
-      const includeColumn =
-        previous === undefined
-          ? (column: string) => !currentKeys.has(column)
-          : (column: string) =>
-              currentKeys.has(column) ||
-              JSON.stringify(row[currentPositions.get(column)!]) !==
-                JSON.stringify(previous[priorPositions.get(column) ?? -1]);
-      push("row_present", rowWhere(table, row, includeColumn), previous);
+      if (previous === undefined) {
+        const where = rowWhere(
+          table,
+          row,
+          (column) => !currentKeys.has(column),
+        );
+        if (Object.keys(where).length === 0) continue;
+        const key = JSON.stringify(where);
+        if (insertedConditions.has(key)) continue;
+        insertedConditions.add(key);
+        appendCountChange(
+          suggestions,
+          { ...tableLocation, where },
+          countTaskRows(old.columns, old.rows, where),
+          countTaskRows(table.columns, table.rows, where),
+        );
+        continue;
+      }
+      const where = rowWhere(
+        table,
+        row,
+        (column) =>
+          currentKeys.has(column) ||
+          JSON.stringify(row[currentPositions.get(column)!]) !==
+            JSON.stringify(previous[priorPositions.get(column) ?? -1]),
+      );
+      push("row_present", where, previous);
     }
-    for (const [id, row] of oldRows.keyed)
+    for (const [id, row] of oldRows.keyed) {
+      if (suggestions.length >= limit) return suggestions;
       if (!newRows.keyed.has(id))
         push(
           "row_absent",
           rowWhere(old, row, (column) => priorKeys.has(column)),
         );
-    appendRowCounts(suggestions, tableLocation, oldRows, newRows);
+    }
+    if (suggestions.length >= limit) return suggestions;
+    appendRowCounts({ suggestions, limit }, tableLocation, oldRows, newRows);
     const equals = table.rows.length;
-    if (old.rows.length !== equals)
+    if (suggestions.length < limit && old.rows.length !== equals)
       suggestions.push({ kind: "row_count", ...tableLocation, equals });
   }
   return suggestions;
