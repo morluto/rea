@@ -211,6 +211,8 @@
 
 - Reject incomplete positional reads during ELF dependency scans before decoding a partial dynamic table.
 
+- Keep compact WebAssembly text forms and forms with leading comments when identifying imports, exports and function signatures. [#24565](https://github.com/morluto/rea/pull/24565). Thanks @samyyy2311.
+
 - Report measured `available_bytes` and `required_bytes` for truncated WebAssembly sections and section-size integers in `inspect-rust-binary` / `inspect_rust_binary`, and for short custom-section-name reads from direct `ByteSource` callers.
 
 - Report structured byte counts for truncated PyInstaller cookies and PYZ headers, including the absolute cookie offset and the decoded PYZ size.

@@ -1,5 +1,4 @@
 import { expect, it } from "vitest";
-import { parseWabtInterface } from "./WabtInterface.js";
 import { parseWabtWat } from "./WabtWat.js";
 
 it("resolves imported index spaces and decoded escaped names without depending on body/type numbering", () => {
@@ -275,20 +274,7 @@ it("resolves repeated typed signatures across many functions while stopping at b
   });
 });
 
-it("marks type index space unknown for commented rec forms and enforces tight interface budgets", () => {
-  const commentedRec = parseWabtInterface([
-    "( (; block comment before head ;) rec (type $a (func)))",
-    "(type (func (param i32)))",
-    "(func $f (type 0))",
-    '(export "f" (func $f))',
-  ]);
-  expect(commentedRec.state).toBe("complete");
-  expect(commentedRec.entries[0]).toMatchObject({
-    name: "f",
-    signature: null,
-    issue: expect.any(String),
-  });
-
+it("enforces tight interface budgets", () => {
   const manyFunctions = Array.from(
     { length: 50 },
     (_, i) =>
@@ -303,3 +289,80 @@ it("marks type index space unknown for commented rec forms and enforces tight in
     ),
   ).toBe(true);
 });
+
+it("keeps compact definitions in the function index space", () => {
+  const compact = parseWabtWat(
+    '(module (func) (func (param i32)) (func (param i64)) (export "f" (func 1)))',
+  );
+  expect(compact.interface.state).toBe("complete");
+  expect(compact.interface.entries).toHaveLength(1);
+  expect(compact.interface.entries[0]).toMatchObject({
+    name: "f",
+    signature: { kind: "func", params: ["i32"], results: [] },
+    issue: null,
+  });
+});
+
+it("recognizes adjacent module fields and quoted names", () => {
+  const adjacentString = parseWabtWat(
+    '(module(import"env""g"(func (param i32))) (export"h"(func 0)))',
+  );
+  expect(adjacentString.imports).toHaveLength(1);
+  expect(adjacentString.exports).toHaveLength(1);
+  expect(adjacentString.interface.entries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        direction: "import",
+        module: "env",
+        name: "g",
+        signature: { kind: "func", params: ["i32"], results: [] },
+      }),
+      expect.objectContaining({
+        direction: "export",
+        name: "h",
+        signature: { kind: "func", params: ["i32"], results: [] },
+      }),
+    ]),
+  );
+});
+
+it("keeps the type index space unknown for a recursive group with leading comments", () => {
+  const commentedRec = parseWabtWat(
+    '(module ( (; comment ;) rec (type (struct)) (type (func))) (type (func (param i32))) (func $f (type 0)) (export "f" (func $f)))',
+  );
+  expect(commentedRec.interface.state).toBe("complete");
+  expect(commentedRec.interface.entries[0]).toMatchObject({
+    name: "f",
+    signature: null,
+    issue: expect.any(String),
+  });
+});
+
+it("reads comments before custom names and payloads", () => {
+  const commentedCustom = parseWabtWat(
+    '(module ( (; c ;) @custom"name"(; c ;) "\\00\\04\\03mod"))',
+  );
+  expect(commentedCustom.customSectionNames).toEqual(["name"]);
+  expect(commentedCustom.debugModuleNames).toEqual(["mod"]);
+  expect(commentedCustom.debugNameMetadata).toBe("complete");
+});
+
+it("accepts comments at both module and field boundaries", () => {
+  const form = '( ;; label\n export;; name\r"f"(func 0))';
+  const result = parseWabtWat(`( (; outer ;) module(; inner ;)(func)${form})`);
+  expect(result.exports).toEqual([form]);
+  expect(result.interface.entries[0]).toMatchObject({
+    name: "f",
+    wat_form: form,
+    signature: { kind: "func", params: [], results: [] },
+  });
+});
+
+it.each(["(modulex (func))", '(module"bad")', "module (func)"])(
+  "rejects a different module prefix in %s",
+  (value) => {
+    expect(() => parseWabtWat(value)).toThrow(
+      expect.objectContaining({ code: "unsupported_module_prefix" }),
+    );
+  },
+);
