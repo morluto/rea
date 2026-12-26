@@ -1208,366 +1208,94 @@ copying license secrets into logs, or killing unrelated Hopper processes.
 
 ## Ghidra
 
-REA connects to an existing Ghidra installation on Linux x64/arm64, macOS x64/arm64,
-or experimental Windows x64 P0.
-It accepts Ghidra 12.x (>=12.2) and the 64-bit full JDK declared by that installation's
-`application.java.min` and `application.java.max`. The JDK's reported platform must also
-map to the same native decompiler directory as the host: a JDK running under
-emulation (for example x86_64 under Rosetta on Apple silicon) or reporting a
-non-host `os.name` fails the doctor
-even when it is an otherwise accepted 64-bit full JDK. Select a matching JDK
-through `JAVA_HOME`; adding another decompiler in the JVM-selected directory
-does not satisfy this host-validated admission rule. Ghidra 12.2 declares
-JDK 25 or newer and sets no maximum. The bridge is verified with Ghidra 12.2
-and JDK 25. Ghidra 12.1 is not accepted: the bridge calls
-`PrototypeModel.getStorageLocations` with the four-argument form added in 12.2,
-and 12.1 only has the three-argument method. A session whose parsed
-`application.version` is 12.2 with patch 0 records known provider
-defect `ghidra-9996`: Clang `-O0` x86-64 switches whose case labels start above
-zero can lose jump-table flow references and yield incorrect decompiler output.
-`12.2`, `12.2.0`, and `12.2.0` with a suffix all carry it.
-[Ghidra #9996](https://github.com/NationalSecurityAgency/ghidra/issues/9996) is
-closed by `c93917a622211349998f641de54cfdbe0e0e5bee` and milestoned for 12.2.1,
-which is not yet released. The limitation clears on parsed `12.2.1` and is
-absent from later patches and later minors. REA's switch verifier compiles with `-O2`, so it does not
-detect this shape. Every admitted build also carries `ghidra-10154`.
-[Ghidra #10154](https://github.com/NationalSecurityAgency/ghidra/issues/10154)
-is open: an AArch64 byte-offset switch bounded only by `and #0xff` loses its
-jump table and the function body stops at the indirect branch. The report's
-example is an optimized Swift enum switch. REA reproduced that instruction
-shape on 12.2 with an AArch64 ELF object whose table has 256 readable bytes.
-A compare-bounded byte switch in that same object still recovers. The issue has no fix commit and no
-milestone, so the record stays on `12.2.1` and every other admitted build
-until a release is known to clear it.
+Use your own Ghidra installation on Linux or macOS (x64 or arm64), or see
+[experimental Windows x64 support](../providers/windows-ghidra-p0.md).
+REA requires Ghidra 12.x starting at 12.2, a 64-bit full JDK in the range
+declared by that Ghidra release, and a native decompiler for the host. The
+bridge was verified with Ghidra 12.2 and JDK 25. Match the JDK to the host OS
+and CPU, including on Apple silicon. Linux also needs
+[a compatible `ps`](#linux-owned-process-prerequisite).
 
-Each record is attached only where its declared scope can apply. `ghidra-9996`
-applies to x86-64 targets and `ghidra-10154` to arm64 and arm64_32 targets; a
-target whose architecture is unknown keeps both. The compiler is rarely
-observable, so it never excludes a record. Operations whose output cannot
-depend on jump-table or function-body recovery (`read_bytes`,
-`search_strings`, `list_strings`, `list_names`, `list_segments`,
-`inspect_native_load_image`, `inspect_native_data_type`, address lookups,
-renames and `health`) carry neither.
-
-In an MCP session, the limitations a Ghidra session shares across calls are
-stated once. These are the analysis and checkpoint caveats, the address
-convention, the PDB state, the build and defect records, and similar session
-facts. Each result replaces them with one limitation naming a retained
-session-context Evidence and links that record in `evidence_links`. Read it
-with `get_evidence_bundle` (`detail: "records"`, `filters.evidence_id`); an
-exported bundle includes it. Results with the same session facts link the same
-record. One-shot CLI calls are one-call sessions and keep these limitations
-inline.
-
-Each installation must include the native decompiler for the host
-architecture in `Ghidra/Features/Decompiler/os/<platform>/` or the corresponding
-`build/os/<platform>/` directory. Linux ARM64 uses `linux_arm_64`. Official
-release archives ship native binaries only for Windows and Linux x64, so on
-Linux ARM64 build them with the release's
-[native component instructions](https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/GhidraDocs/GettingStarted.md#building-native-components).
-REA checks the executable prerequisite by inspecting the file's own executable
-header, so a native component built for another platform or architecture is
-reported as incompatible instead of being admitted from its directory name, and
-a header that cannot be read or recognized is reported as unknown. REA does not
-build or install native tools, or change Gatekeeper quarantine settings.
-
-The adapter supports read-only inventory, search, and function analysis. These
-operations cover metadata,
-decompilation, assembly, resolved calls, typed references, xrefs, function
-dossiers, instructions, recovered data types, measured load mappings, loaded
-memory bytes, and observed file offsets. Independent load-image attestation
-supports DOS MZ, explicitly selected COM, and explicit raw-binary imports;
-PE returns measurements with an unsupported attestation status.
-ELF target opening checks the declared program and section header tables and
-their file-backed ranges before selecting a provider. A declaration beyond EOF
-is refused with its range and the actual file size, including a file cut one
-byte short. This also refuses carved or deliberately damaged copies that retain
-out-of-file declarations; they are not presented as complete smaller programs.
-Files declaring no tables remain valid inputs, subject to the provider's lane.
-Inactive headers, zero-length ranges and `SHT_NOBITS` memory-only sections do
-not require stored payload bytes. Extended counts come from section zero.
-The check streams header records in chunks of at most 64 KiB; it does not decode
-section names, copy payloads or impose the metadata decoder's structural budget.
-Passing it establishes physical range consistency, not complete function
-discovery, loader validity or runtime behavior. Existing ISA/ABI checks remain
-separate, including the bounded recordless MIPS lane.
-Target admission preserves recognized PE/NE/LE/LX signatures separately from
-reader layout support. A Windows header overlapping the first 64 DOS-header
-bytes remains an unsupported layout in this release; it is not reported as an
-invalid offset. Tiny PE files with short optional headers have additional
-unverified loader requirements. A nonzero Windows-header pointer without a
-recognized signature remains an unresolved candidate, with independently
-validated DOS facts in the target error diagnostics; those facts do not prove a
-Windows header absent. When a nonempty relocation table ends inside a complete
-DOS header, the remaining header bytes are DOS padding, so a nonzero dword
-there is not a Windows declaration. An unread signature beyond the current
-probe is requested before that padding rule applies.
-On Linux and macOS, `annotate_native_function` also edits a function name and/or
-entry comments atomically and returns refreshed analysis, and `set_address_name`
-and `set_addresses_names` name a function entry or any other mapped address
-(creating or renaming its primary label) with per-address success results. These
-session metadata edits leave executable bytes unchanged and are discarded on close. GUI controls
-require Hopper; Windows P0 remains read-only.
-
-Windows P0 admits native x86, x86-64, ARMNT (Thumb-2) and ARM64 PE applications and DLLs,
-[DOS MZ executables](../providers/ghidra-dos.md), plus explicitly
-selected [raw NMOS 6502 images](../providers/raw-binary.md#nmos-6502) with a caller-supplied
-entry at file offset 0, on fixed local NTFS/ReFS volumes. Other raw CPU families remain
-unsupported on Windows.
-The npm package bundles native Job Object ownership, protected private runtime
-DACLs, and handle-based path admission; no separate addon installation is needed.
-See the [Windows Ghidra P0 guide](../providers/windows-ghidra-p0.md) for verified scope and
-limitations.
-
-Extract Ghidra and install the JDK outside REA, then export absolute paths:
+On Linux or macOS, extract Ghidra and install the JDK, then run:
 
 ```bash
 export GHIDRA_INSTALL_DIR=/absolute/path/to/ghidra_12.2_PUBLIC
 export JAVA_HOME=/absolute/path/to/jdk-25 # optional if java/javac are on PATH
-rea doctor --json
+rea doctor --provider ghidra --json
 rea setup
 ```
 
-On macOS, [Homebrew OpenJDK is keg-only](https://formulae.brew.sh/formula/openjdk)
-and may be unavailable to the system `java` wrapper. Set `JAVA_HOME` to the
-selected formula's `libexec/openjdk.jdk/Contents/Home`, for example
-`/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home` or
-`/usr/local/opt/openjdk/libexec/openjdk.jdk/Contents/Home`. Use a JDK inside the
-Java version bounds declared by your Ghidra installation; REA does not select
-another JDK when `JAVA_HOME` is explicit or the PATH JVM runs. On macOS,
-when the PATH launcher cannot start a JVM, it tries executable Homebrew
-`opt/openjdk` and installed `opt/openjdk@<major>` candidates, preferring the host
-architecture's prefix and the unversioned formula within each prefix. Versioned
-aliases are considered in ascending major order within Ghidra's declared Java
-bounds; the selected executable still undergoes the normal Java probe and
-admission checks. REA does not invoke Homebrew or install a JDK. Failed
-discovery probes remain available in installation diagnostics. Doctor distinguishes an absent Java
-command from a command that runs and fails, and retains bounded probe output
-and any parsed properties when the selected runtime cannot be admitted. When
-the Java check fails after configuration passes, doctor probes other installed
-JDKs (PATH launchers, plus `/Library/Java/JavaVirtualMachines`,
-`~/Library/Java/JavaVirtualMachines` and Homebrew on macOS, or `/usr/lib/jvm` on
-Linux). It names those that pass every Java admission check in the remediation
-and in the check's `details.compatible_jdks`. It does not change `JAVA_HOME`.
-When Java does not answer within 15 seconds, its version is unknown rather than
-unsuitable: the remediation is to try again when the computer is less busy, and
-doctor does not look for other JDKs.
-
-On Windows, configure the existing installation in PowerShell:
+On Windows, set the paths in PowerShell:
 
 ```powershell
 $env:GHIDRA_INSTALL_DIR = "C:\tools\ghidra_12.2_PUBLIC"
 $env:JAVA_HOME = "C:\Program Files\Java\jdk-25"
-rea doctor --json
-rea providers --json
+rea doctor --provider ghidra --json
+rea setup
 ```
 
-`rea setup` can configure supported Windows agents and install the bundled
-REA skill after approval. Managed registrations use the absolute selected Node or
-Bun runtime and REA entry script, including when setup ran through a package runner. Hopper
-installation remains unavailable on Windows. Setup never installs Ghidra,
-Java, or Python. It preserves valid detected Ghidra/JDK settings in agent
-registrations. See [Windows Ghidra P0](../providers/windows-ghidra-p0.md) for provider diagnostics.
+Review the setup plan and restart the agents it changes. Setup can save the
+verified Ghidra and JDK paths in the registration. It leaves installation and
+updates of both tools to you.
 
-For direct MCP registration, see the [CLI options](cli.md#output-and-exit-status)
-and [client configuration](client-configuration.md). `rea mcp add` writes
-without an approval prompt. Use repeated `--agent` options to select clients.
-Without a selection, REA configures detected user-level clients and Amp. If
-it detects no other clients, it selects the full registration catalog.
-Use `rea setup` for a preview and additional setup steps.
+If doctor reports a problem, check the named prerequisite.
 
-When `GHIDRA_INSTALL_DIR` is unset, doctor and the Ghidra provider also search
-`PATH` for `ghidra` or `ghidraRun`, resolve the selected launcher through its
-real path, and accept it only when that location belongs to a Ghidra tree with
-the application metadata and headless launcher. An explicitly supplied
-`GHIDRA_INSTALL_DIR` always takes precedence, including when it is invalid;
-REA reports that error instead of silently selecting another installation.
-This discovery is read-only and does not execute the Ghidra launcher.
+- **Ghidra path.** Select the extracted root containing
+  `Ghidra/application.properties` and `support/analyzeHeadless` (or
+  `analyzeHeadless.bat`). Restore damaged properties from the selected release.
+  An explicit `GHIDRA_INSTALL_DIR` takes precedence even if it fails validation.
+  With the setting unset, REA can find a Ghidra tree from `ghidra` or
+  `ghidraRun` on `PATH` without running the launcher.
+- **Java.** Set `JAVA_HOME` to a matching full JDK that includes `javac`. On
+  macOS, the Homebrew formula's `libexec/openjdk.jdk/Contents/Home` is one
+  possible home. Doctor can list other installed JDKs in
+  `details.compatible_jdks` after an admission failure. If the Java probe
+  times out, retry when the host is less busy.
+- **Native decompiler.** Check `Ghidra/Features/Decompiler/os/<platform>/` or
+  `build/os/<platform>/`. Linux arm64 uses `linux_arm_64` and requires the
+  release's [native component build](https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/GhidraDocs/GettingStarted.md#building-native-components).
+  See [missing macOS native decompiler](#missing-macos-native-decompiler)
+  for macOS recovery.
 
-Doctor validates the platform, architecture, Ghidra 12.x (>=12.2) application version,
-`support/analyzeHeadless` or `support/analyzeHeadless.bat`, the installation's
-Java major range, 64-bit JDK bitness, and the presence of `javac`/`javac.exe`.
-It also checks that the reported JVM `os.arch` and `os.name` map to the same native decompiler
-directory validated for the host; unrecognized reported architectures or a
-non-host operating system are refused. LaunchSupport overrides of either
-property, including through helper-environment JVM option variables, are
-rejected at launch. `JDK_JAVA_OPTIONS` argument files (`@file`) are expanded
-and inspected with that same check using the Java launcher's argfile quoting,
-comments and continuation rules. The reader admits regular UTF-8 files, retains
-failed descriptor cleanup, and bounds all admitted file contents and the prepared
-environment to 64 KiB per launch. Unreadable, oversized or nested `@` references
-are refused before the analysis JVM starts. Validated bytes are snapshotted under
-the owned runtime root, so later helpers and the analysis JVM do not reopen mutable
-caller files. Repeated references share that launch's snapshot; no live state is
-cached across launches. `JAVA_TOOL_OPTIONS`
-and `_JAVA_OPTIONS` do not expand `@file` tokens, so they remain
-literal-token checks.
-When Java is found through `PATH`, setup records its observed JDK home so GUI
-MCP clients do not depend on an incidental shell path. A caller-selected
-`JAVA_HOME` spelling is preserved when it resolves to that observed JDK. On
-macOS, a discovered Homebrew Cellar home uses the formula's stable `opt` alias
-only when both resolve to the same JDK. The Java check retains the JVM-reported
-home as evidence. Setup shows every exact
-environment entry in its plan, writes only after approval, and never downloads,
-installs, upgrades, or modifies Ghidra or Java.
+Select the engine with `--provider ghidra` on the CLI or
+`provider_id: "ghidra"` in MCP. A session owns one Program in a temporary
+project. Native analysis reads the executable without running it. Linux and
+macOS can edit names and comments in the analysis database. Windows P0
+remains read-only. See [Ghidra provider semantics](../providers/ghidra-provider.md)
+for operation coverage, session limitations, and Evidence.
 
-Installation inspection derives the private configuration directory identity from
-`application.version` and `application.release.name` in
-`Ghidra/application.properties`. The directory's version spelling follows Ghidra
-(for example, `12.1.0` becomes
-`12.1`), while the reported provider version preserves the original value.
-The launcher uses that inspected coordinate; it does not reread the properties
-or guess from the extracted folder's name.
-If the identity is missing, malformed, or unsafe as a single path component,
-the launcher fails before preparing its home/cache/config/temp directories or
-starting Java. The client may already have allocated private runtime/endpoint
-resources and a target snapshot; existing startup-failure cleanup still applies.
-Restore the selected release's properties instead of renaming its installation folder.
-Inspection follows selected properties symlinks, admits only a regular file,
-and caps the metadata payload at 1 MiB under REA's resource budget. A final
-one-byte probe checks for growth. This is not a Java
-Properties format limit. Reads preserve Ghidra's Latin-1 byte mapping and check
-the descriptor and selected name for changes. Permission failures and resource
-refusals remain explicit; failed descriptor cleanup must succeed before that
-owner admits another inspection.
-Native decompiler compatibility inspection follows the selected executable symlink
-and reads at most the first 4096 bytes through the same descriptor owner. It
-checks the full extent and selected name for changes without reading the remainder.
-An unreadable or unrecognized header leaves compatibility unknown; diagnostics
-retain read failures. Cancellation and incomplete cleanup propagate as failures,
-and failed cleanup retains the exact descriptor for retry.
-This coordinate selects only REA's session-private configuration directory, not
-the installation or an existing user configuration directory.
+Ghidra 12.2.0 can miss jump-table flow for some x86-64 Clang `-O0` switches
+with nonzero-based case labels ([Ghidra #9996](https://github.com/NationalSecurityAgency/ghidra/issues/9996)).
+The provider reports a separate limitation for AArch64 byte-offset switches
+bounded by masking alone
+([Ghidra #10154](https://github.com/NationalSecurityAgency/ghidra/issues/10154)).
+Check the session's limitations and disassembly before relying on that
+decompilation.
 
-Each verified session uses an ephemeral temporary project and isolated
-home/cache/config/temp paths. By default REA passes `-readOnly`, `-deleteProject`,
-uses Ghidra's default analysis settings, and loads its packaged Java
-bridge via `-scriptPath` into a new ephemeral project; opt-in
-[existing-project reuse](#reuse-an-existing-ghidra-project) opens only an owned copy. Linux and
-macOS use a current-user-only local bridge socket and descriptor. The
-project remains under the selected temporary directory. If its Unix socket
-pathname would exceed the host's byte limit, REA allocates a separate owner-only
-socket directory under `/tmp` and removes it on close, cancellation, or failure.
-Diagnostics retain the actual endpoint and both owned directories.
-On Linux and macOS, REA starts the inspected JVM directly using Ghidra's own LaunchSupport
-configuration. Apple platform shell wrappers hide their environments from
-ownership inspection, so retaining those wrappers would prevent verified
-process-group cancellation during startup.
-If ownership remains unverifiable, it reports the reason and retains the process
-supervisor and private runtime instead of removing files beneath a live provider.
-Startup preserves an observed launch failure when cancellation arrives during
-rollback. Producer cancellation retains the caller's exact reason separately
-from LaunchSupport warnings and cleanup failures. Failed rollback keeps the
-original process owner for a later cleanup retry.
-The experimental Windows transport uses authenticated IPv4 loopback with a
-private native-owned bearer descriptor and Job Object process ownership.
-
-In the default fresh-import mode, operations begin only after default auto-analysis completes. `open_binary`
-selects and validates the target/provider binding; it does not wait for Ghidra
-import and auto-analysis. The first Ghidra-backed query starts that work lazily.
-The provider startup deadline is 330,000 ms by default for import, analysis,
-bridge, and health readiness. Large binaries can need more: set
-`REA_GHIDRA_STARTUP_TIMEOUT_MS` to an integer between 1 and 2,147,483,647
-milliseconds in the server environment. An absent setting uses the default;
-empty, invalid or out-of-range supplied values fail configuration validation.
-When the deadline elapses, the `provider_timeout` error names
-`REA_GHIDRA_STARTUP_TIMEOUT_MS` with the deadline that was applied. In
-fresh-import mode it also suggests `REA_GHIDRA_DISABLED_ANALYZERS` for analyzers
-that dominate the time and the Program reuse choices below; in existing-project
-mode it omits that import and analyzer advice.
-REA parses the supplied configuration environment and
-passes the deadline to each provider client; a startup failure is returned by the query that triggered it,
-without exposing partial analysis. After a startup runs out its deadline, later
-queries in the same session return that failure immediately instead of importing
-again, until the effective deadline changes or `close_binary` and `open_binary`
-start a new session. This deadline is separate from MCP transport
-initialization and the client's deadline for that individual tool call. A client
-can time out earlier even when Ghidra would complete within its startup deadline.
-See [Ghidra first-query deadlines and recovery](../reference/mcp-contracts.md#ghidra-first-query-deadlines-and-recovery)
-for client options and the close/reopen recovery flow.
-
-The 330-second default can be changed on a running MCP server by setting
-`ghidra.startup_timeout_ms` through `update_analysis_settings`. The next accepted
-operation that starts a provider uses that value; an accepted startup keeps its
-original budget. Changing an environment variable in another shell, or closing
-and reopening a binary, does not change the launch configuration already read
-by that server.
-For a CLI retry with an example 30-minute allowance:
+The first Ghidra-backed query starts import and analysis. It has a 330-second
+startup allowance by default. For a slow CLI import, allow more time:
 
 ```sh
 REA_GHIDRA_STARTUP_TIMEOUT_MS=1800000 rea analyze /absolute/path/to/app.exe --provider ghidra --json
 ```
 
-For MCP, update the runtime setting and resolve any retained cleanup before the
-next startup attempt. Follow the error's close/reopen guidance where needed;
-the settings update does not clear cleanup blockers. To change the launch
-environment instead, export useful Evidence, close the binary and resolve any
-cleanup failure, update the client's REA server launch configuration, then
-restart REA and reconnect. Allow startup plus the query in the client's own
-tool-call deadline; runtime updates do not change that deadline. In the default
-fresh-import mode, each new startup attempt repeats import and analysis; smaller
-result requests do not reduce that prerequisite. A larger time allowance does not raise the JVM heap limit or
-guarantee completion. Keep [heap and host CPU controls](#ghidra-heap-and-cpu-controls)
-appropriate for the machine.
+For MCP, use `ghidra.startup_timeout_ms` in `update_analysis_settings` and
+allow enough time in the client's tool-call deadline. Resolve retained cleanup
+before retrying. See
+[first-query deadlines and recovery](../reference/mcp-contracts.md#ghidra-first-query-deadlines-and-recovery)
+for restart and close/reopen behavior.
 
-For repeated CLI commands on a large binary, explicitly choose where the analyzed
-Program is retained:
-
-- [Owned Program checkpoints](#automatically-checkpoint-an-owned-ghidra-program)
-  (`REA_GHIDRA_CHECKPOINT_DIR`) save completed analysis automatically for supported
-  stock native ELF, PE and Mach-O imports on Linux/macOS. Initial analysis must
-  finish once; later invocations restore the saved Program without auto-analysis.
-  This mode excludes analysis overrides. For customized analysis, reuse a project
-  already analyzed with the desired settings rather than discarding those choices
-  to enable checkpoints.
-- [An existing Ghidra project](#reuse-an-existing-ghidra-project)
-  (`REA_GHIDRA_PROJECT_PATH`, with `REA_GHIDRA_PROGRAM_NAME` when needed) reuses a
-  Program already analyzed and saved in Ghidra. REA opens a private copy without
-  auto-analysis and leaves the caller's project unchanged.
-
-Configure the selection in each CLI invocation's environment or in the MCP server
-registration, then restart that server. A running MCP session already reuses its
-Program across queries. `--snapshot` caches REA query results, not the analyzed
-Ghidra Program: a query absent from that snapshot still needs provider startup.
-Neither reuse mode resumes unfinished initial auto-analysis or removes its
-first-run time and memory requirements.
-
-One session contains exactly one imported Program; use `provider_id: "ghidra"`, `--provider ghidra`, or
-`REA_ANALYSIS_PROVIDER=ghidra` when both Hopper and Ghidra support the target.
-One persistent decompiler is owned by the Program, and a serial queue keeps
-Ghidra API calls on the owning Program thread without a fixed queue length.
-Replies are subject to the
-[bridge reply limit](../reference/rea-limit-inventory.md).
-Ghidra can preserve the imported program when it acknowledges cancellation of a
-read within the grace period. Cancelling edits or reads that miss that deadline
-closes the session. See [Active request cancellation](../providers/ghidra-provider.md#active-request-cancellation).
-`REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS` (an integer from 1 to 2,147,483; absent by
-default, which leaves decompilation unbounded) bounds each native decompile
-instead. This maximum keeps Ghidra’s signed 32-bit seconds-to-milliseconds
-conversion from overflowing. The client must still support a deadline covering
-startup, that limit and operation headroom. Ghidra stops that one decompile and starts a fresh decompiler process
-for the next request. `analyze_function` still returns the function's assembly,
-references and basic blocks, with pseudocode, `native_api` and
-`native_value_flow` unavailable for the reason "exceeded the N-second limit",
-and that dossier is not saved to analysis snapshots. `procedure_pseudo_code`
-fails with `provider_timeout` and that message; other Ghidra tools stay
-available. If the caller also cancels while the timeout settles, the session
-still closes and the message says so. Session reuse concerns an active MCP or
-library session; a standalone CLI command still closes its own session when it
-finishes, so its timeout names `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS` for a new
-invocation instead. In MCP, `ghidra.decompile_timeout_seconds` can override the launch
-value for newly accepted operations on the existing Program; explicit `null`
-removes the deadline. A transient timeout remains uncached so the same function
-can be retried after an update. See the
+To limit a single decompile, use `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS`.
+Under MCP, use `ghidra.decompile_timeout_seconds` for newly accepted calls.
+A bulk operation can attempt several functions in sequence. Split it into
+smaller batches or allow enough time for all attempts. See
 [analysis settings and recovery](../reference/limits-and-recovery.md#runtime-settings-through-mcp).
-Codex/Kimi registrations derived by `rea setup` add the selected launch value
-to the tool deadline as a single-decompile estimate; a runtime update does not
-change that registration. A bulk call can need that limit for
-every attempted function plus listing and file work; select the client deadline
-for the workload, split batches, use `decompile_all` limit/resume, or reduce
-`trace_native_values` `max_functions` to select fewer serial decompiles. Ghidra's own interactive default is 30 seconds. Unresolved computed calls
-remain unknown, reference-kind provenance is preserved, and provider-specific
-pseudocode is never treated as original source or Hopper-equivalent text.
+
+An active MCP session reuses its Program across queries. For repeated CLI
+commands, use an [owned checkpoint](#automatically-checkpoint-an-owned-ghidra-program)
+for supported stock imports, or [reuse an existing project](#reuse-an-existing-ghidra-project)
+for a Program analyzed with custom settings. A REA `--snapshot` retains
+query results, so a query it lacks still needs the provider.
 
 ### Missing macOS native decompiler
 
@@ -1629,135 +1357,46 @@ If your toolchain rejects that deployment-target flag, retry the make with
 
 ### Automatically checkpoint an owned Ghidra Program
 
-On Linux/macOS, opt in with an absolute storage directory:
+On Linux or macOS, choose an absolute directory private to your user:
 
 ```bash
 export REA_GHIDRA_CHECKPOINT_DIR=/absolute/rea-checkpoints
 rea decompile /absolute/target/app --procedure entry --provider ghidra --json
 ```
 
-Use the same setting in the MCP server environment. CLI and MCP share the
-provider-owned implementation. The first successful analysis saves the complete
-Program as a packed `.gzf`. Later processes restore its names, comments, types
-and analysis into a private temporary project with `-noanalysis`. Normal close
-saves metadata changes; unchanged queries do not rewrite the checkpoint.
-The target executable is never executed by this workflow.
+For MCP, set the same variable in the server environment and restart REA.
+The first successful import saves a packed Program (`.gzf`). Later sessions
+restore it without auto-analysis. Normal close saves changed metadata.
+Recovery reaches the last successful save. First-time auto-analysis must
+finish once.
 
-For agents, `open_binary` advertises this startup setting. After selecting Ghidra,
-the default `binary_session` summary reports enabled or ephemeral mode in the
-provider's `capabilities[].shared_limitations`. Successful native results state
-whether initial analysis was created or a verified packed Program was restored.
-No separate save/restore tool or runtime analysis-setting update is required;
-enabling checkpoint mode requires the startup environment and an MCP restart.
+This option supports stock native ELF, PE, and Mach-O imports. Unset it for
+Windows, special loader profiles, existing projects, or analysis overrides
+including custom language, analyzer, seed, and extension settings. Target
+bytes and the analysis profile, including an admitted sibling dSYM, identify
+the saved Program. Results say whether they created fresh analysis or loaded
+a checkpoint. A REA query snapshot is separate. After saving metadata changes,
+reopen without an older snapshot if its analysis identity no longer matches.
 
-Storage is separated by target SHA-256 and analysis-profile identity, including
-the supported Ghidra version and the content digest of a staged sibling dSYM
-when present. That companion digest also binds saved analysis snapshots, so
-adding or changing a dSYM starts a separate analysis and checkpoint instead of
-replaying results produced without its symbols. Identical executable bytes at
-another path can reuse the Program. Only REA-owned Programs are checkpointed.
-Caller-selected existing projects retain their separate read-only workflow
-below.
+Each session restores a private copy. Edit a target in one session at a time.
+If a competing session saves first, the later close reports
+`cleanup_incomplete` and says the edits were superseded. Call `close_binary`
+again to discard them, then reopen the target and reapply the edits. If a
+session instead reports a busy save with retry guidance, retry that call. A
+startup that finds its selected checkpoint replaced requires reopening the
+target.
 
-Several sessions and parallel CLI commands can use one checkpointed target at
-the same time. Each restores the packed Program into its own private project,
-so queries never wait for another session. Two sessions that both open a
-target with no checkpoint both analyze it; the first to finish publishes the
-initial checkpoint and the other keeps its own analysis without publishing a
-second copy.
+A failed write leaves the last saved Program available. Fix the reported
+storage problem and retry close. If the checkpoint is damaged or cannot be
+verified, preserve it for repair or select a fresh directory.
 
-Saving is not merged. A session saves only onto the checkpoint it started
-from, and holds the checkpoint's socket lease only while it publishes. When
-another session saved first, the later session's `close_binary` fails with
-`cleanup_incomplete`, its remediation states that the edits were not saved,
-and the current checkpoint is unchanged. That refusal is permanent for the
-session: call `close_binary` again to discard its edits and release it, then
-reopen the target and reapply them. That close succeeds with
-`result.checkpoint` set to `{"status": "discarded", "reason": "superseded",
-"directory": ...}`, alongside the snapshot receipt when `snapshot_path` was
-given, so the discard is recorded rather than silent. Only the close that
-releases the edits reports it. If a later cleanup step of that close fails,
-the close reports `cleanup_incomplete` with the same object in
-`details.partial_observation.checkpoint`, and its retry returns no second
-report. Until that close, `open_binary` of another target, opening app
-resources, `reset_investigation` and external mutations refuse with
-`capability_unavailable` instead of releasing the edits unreported; call
-`close_binary` first. To avoid the refusal, make edits to one target from one
-session at a time.
+Save waits default to 30,000 ms. Set `REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS` to
+an integer from 50 to 600,000 ms and restart REA to change the wait. Keep it
+within the client's tool-call deadline. Doctor reports invalid values.
 
-Two related refusals are not configuration faults and leave the checkpoint
-intact. A session whose selected checkpoint was replaced before its Ghidra
-process restored it, or whose initial analysis was overtaken by another
-session's saved edits, reports `capability_unavailable` with
-`retryable: false`; reopen the target. A save that waits its whole save wait
-for another session's publication names that session. During startup it
-reports a retryable `capability_unavailable`; during `close_binary` it reports
-`cleanup_incomplete` with `recovery.kind=retry_cleanup` and keeps the session
-and its edits. Repeat the call.
-
-The save wait is 30,000 ms by default. Set
-`REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS` to an integer from 50 to 600,000
-milliseconds in the environment that starts REA to change how long
-`close_binary`, or the first save of a startup, waits for another session's
-publication. The floor is one 50 ms poll of the lease; the maximum is ten
-minutes, past which a held lease is a stalled publisher and not a save in
-progress. REA reads the value when it starts and each session keeps the bound
-it opened with, so a change needs a restart; `update_analysis_settings` does
-not change it and `inspect_analysis_settings` does not list it. The busy
-refusal names the control, the value applied, whether it came from the default
-or the launch environment, and the range, and reports them as an environment
-`details.limit`. An empty, malformed or out-of-range value does not fall back
-to the default: `rea doctor` and registration validation report it, REA still
-starts, and a checkpointed Ghidra session refuses to open with
-`configuration_invalid` until it is corrected. Sessions without a checkpoint
-never apply the wait. The control lengthens only this session's wait; it does
-not shorten the other session's save. It also cannot make an MCP client wait
-longer: the client's own request deadline is separate and unknown to REA, so
-keep the wait below it, or the client gives up while the close continues. A
-forced stop, such as a cancelled request escalating a close, ends the wait
-without publishing.
-
-The directory retains the current manifest and packed Program. Publication
-writes and syncs a new packed file before atomically replacing the manifest;
-superseded files are removed after publication. A failed save preserves the
-previous checkpoint and the live session for retry. Correct the reported storage
-problem, then call `close_binary` again; the refused save described above is
-the exception, where the retry discards. Incomplete cleanup retains its owner.
-Corrupt, malformed or changed checkpoints fail explicitly instead of falling
-back to a fresh import. Preserve that directory and repair it or explicitly
-select a new directory to start fresh.
-
-Recovery reaches **the last successfully saved checkpoint**. Cancellation,
-process failure or a killed CLI can lose later edits; unfinished first-time
-auto-analysis cannot resume midway. This does not restore a whole REA
-investigation, and does not promise host-crash durability. The working project
-remains ephemeral. Packed Program import, checksums, and saving consume disk and
-time proportional to Program size; saving runs once after first analysis and
-again only when the Program changes.
-
-This initial mode supports stock native ELF, PE and Mach-O imports on POSIX.
-Windows, special pinned-loader profiles, committed ELF image bases (the MIPS32
-shared-image lane), caller-selected `.gpr` projects, language/analyzer
-overrides, analysis seeds and extra analysis extensions are not admitted with
-this setting; unset it to use their existing workflows.
-The checkpoint directory must be private to the current user.
-
-REA analysis snapshots remain separate immutable query results. Initial analysis
-has a stable generation bound to the target and analysis profile: publishing its
-first checkpoint neither replaces a live MCP session nor invalidates its initial
-snapshot. Later saved states bind their content digest, so an edited checkpoint
-can require reopening without an older `--snapshot`. Snapshot import and save
-after live metadata mutation remain unavailable as before. Complete Evidence
-retains the checkpoint directory and generation in its analysis profile; restored
-reads also report the packed file's path and verified digest. Returned caveats
-distinguish restored database state from fresh analysis.
-
-Run `npm run verify:ghidra:checkpoints` with your existing Ghidra/JDK installation
-to verify fresh CLI/MCP processes, name/comment/type preservation, competing
-sessions, corruption refusal and explicit recovery. `npm run verify:ghidra:type-edits`
-verifies caller-defined types and function signatures, their refusals and
-their restoration from a checkpoint in a new process. Lifecycle fixtures cover
-save failure/retry and cancellation during checkpoint finalization separately.
+To verify real Ghidra behavior from a source checkout, run
+`npm run verify:ghidra:checkpoints` for restore and save recovery, or
+`npm run verify:ghidra:type-edits` for persisted types and signatures.
 
 ### Reuse an existing Ghidra project
 
@@ -2069,49 +1708,20 @@ verification workflows.
 
 ### Ghidra diagnostics and verification
 
-Unexpected request failures retain their original internal cause. CLI and MCP
-errors expose Error names, messages, and available codes under
-`details.diagnostics.failure_cause`, including bounded nested causes and explicit
-truncation markers. Darwin ownership-helper compilation failures also retain
-the compiler outcome, exit code or signal, and bounded stderr; a timed-out
-compiler remains distinguishable from a compiler that exited with an error.
-The helper compile deadline defaults to 120,000 ms; set
-`REA_SWIFTC_COMPILE_TIMEOUT_MS` to an integer between 1 and 2,147,483,647 in
-the environment that starts REA when a busy host needs longer. Restart REA to
-apply a change; the next ownership-helper compile uses the new value. A
-timeout names that effective deadline.
-On macOS, the Java prerequisite probe waits for this independently bounded
-preparation before starting its 15-second command deadline. Caller cancellation
-still interrupts preparation, and failed helper cleanup remains owned for retry.
-Linux process-table preparation remains inside the command deadline.
-Other rejection values retain their primitive value or an explicit type.
-Shutdown warnings include the failure
-kind, message, and diagnostics, while process and temporary-project cleanup
-continues. These messages redact known bridge authentication tokens and
-preserve local paths and other analysis context.
+Unexpected CLI and MCP failures include the cause in
+`details.diagnostics.failure_cause`. On macOS, inspect the compiler outcome
+if ownership-helper preparation fails. If compilation times out, adjust
+`REA_SWIFTC_COMPILE_TIMEOUT_MS` in the launch environment and restart REA.
+That deadline is separate from the Java prerequisite probe. See
+[Ghidra first-query recovery](../reference/mcp-contracts.md#ghidra-first-query-deadlines-and-recovery).
 
-Run `GHIDRA_INSTALL_DIR=... npm run verify:ghidra` from a source checkout to
-compile and analyze debug and stripped host-native fixtures (ELF on Linux x64/arm64
-or Mach-O on macOS), plus a native DWARF 4 type-layout object. This lane needs a
-host C compiler and the host's GNU demangler native component in addition to
-Ghidra and its JDK; see
-[admitted function-analysis semantics](../providers/ghidra-provider.md#admitted-function-analysis-semantics).
-
-Run `GHIDRA_INSTALL_DIR=... npm run verify:ghidra:cross-format` to add AArch64
-ELF, x86-64 PE, and x86-64 Mach-O fixture coverage. This separate lane needs
-`clang`, LLD, and `lld-link` on `PATH`; `REA_CLANG` and `REA_LLD_LINK` select
-alternate command paths. Missing cross-target tooling does not block the
-host-native Ghidra acceptance lane.
-
-On a controlled Windows x64 runner, use
-`npm run verify:ghidra:windows`. The verifier generates a deterministic native
-PE fixture from source bytes and requires the Windows native authority before
-opening the provider. The controls are implemented on main; see the
-[release boundary](#released-package-and-main). The lane verifies all 27 admitted
-read-only operations, digest identity, and runtime cleanup. The separate
-`verify:ghidra:windows:package` lane checks the packed CLI/MCP boundary with an
-ordinary user. It requires the built Windows native bundle and an existing
-Ghidra/JDK installation; neither is inferred from startup alone.
+From a source checkout, choose the
+[real-toolchain verification lane](../testing-lanes.md#real-toolchain-verification-lanes)
+for your claim. Run `npm run verify:ghidra` for host-native fixtures,
+`npm run verify:ghidra:cross-format` for cross-target coverage, or
+`npm run verify:ghidra:windows` on a controlled Windows x64 host with the
+native controls. The Windows package lane also checks the installed CLI
+and MCP server under an ordinary user.
 
 ## Agent plugins and marketplaces
 
