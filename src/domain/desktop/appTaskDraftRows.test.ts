@@ -169,6 +169,70 @@ it("compares wide reordered rows with a newly added field", () => {
   ]);
 });
 
+describe("new rows with generated keys", () => {
+  const notes = (bodies: string[], firstId = 1) =>
+    database({
+      notes: {
+        ...table(""),
+        rows: bodies.map((body, index) => [firstId + index, body]),
+      },
+    });
+  const matches = (equals: number) => ({
+    kind: "row_count",
+    file: FILE,
+    table: "notes",
+    where: { body: "alpha" },
+    equals,
+  });
+  const total = (equals: number) => ({
+    kind: "row_count",
+    file: FILE,
+    table: "notes",
+    equals,
+  });
+
+  it.each([0, 1])(
+    "checks multiplicity with %i existing matches",
+    (existing) => {
+      const before = notes(["alpha"].slice(0, existing));
+      const after = notes(["alpha", "alpha"]);
+      const checks = draft(before, after)?.suggested ?? [];
+      expect(passing(FILE, notes(["alpha", "beta"]), checks, "sqlite")).toEqual(
+        [false, true],
+      );
+      expect(
+        passing(FILE, notes(["alpha", "alpha"], 40), checks, "sqlite"),
+      ).toEqual([true, true]);
+      expect(checks).toEqual([matches(2), total(2)]);
+    },
+  );
+
+  it("counts retained matches after omitting a timestamp", () => {
+    const saved = (rows: JsonValue[][]) =>
+      database({
+        notes: { ...table(""), columns: ["id", "body", "saved"], rows },
+      });
+    const kept = [1, "alpha", null];
+    const before = saved([kept]);
+    const after = saved([kept, [2, "alpha", "2026-11-04 09:00:00"]]);
+    expect(draft(before, after)?.suggested).toEqual([matches(2), total(2)]);
+  });
+
+  it("keeps a distinct insert beyond the suggestion limit of repeated rows", () => {
+    const after = notes([...Array.from({ length: 12 }, () => "alpha"), "beta"]);
+    expect(draft(notes([]), after)?.suggested).toEqual([
+      matches(12),
+      {
+        kind: "row_present",
+        file: FILE,
+        table: "notes",
+        where: { body: "beta" },
+      },
+      total(13),
+    ]);
+  });
+});
+
 it.each([{ primary_key: [] }, { primary_key: ["id"] }])(
   "counts newly added identical rows with primary key $primary_key",
   ({ primary_key }) => {
