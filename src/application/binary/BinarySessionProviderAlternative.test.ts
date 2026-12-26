@@ -113,9 +113,12 @@ describe("capability refusal names a configured provider that offers it", () => 
         code: "capability_unavailable",
         details: { provider_id: "hopper", operation: "search_bytes" },
       });
-      expect(failure.remediation.action).not.toMatch(/\bformat\b/u);
-      expect(failure.remediation.action).toContain('provider_id "ghidra"');
-      expect(failure.remediation.action).toContain("open_binary");
+      const action = failure.remediation.action;
+      const path = JSON.stringify(session.activeTarget()?.path);
+      expect(action).toContain(path);
+      expect(action.replace(path, "")).not.toMatch(/\bformat\b/u);
+      expect(action).toContain('provider_id "ghidra"');
+      expect(action).toContain("open_binary");
     },
   );
 
