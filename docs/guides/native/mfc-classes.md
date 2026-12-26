@@ -66,8 +66,9 @@ disassembler. Each class has:
 
 Records are recognized by their layout. A class is listed when its base classes
 lead to `CObject` or to an imported base, or when a vftable returns its record.
-Programs built without optimization use longer functions that are not decoded, so
-their vftables and imported bases can be missing.
+Programs built without optimization, or with a stack frame in every function, use
+longer functions that are not decoded, so their classes, vftables and imported
+bases can be missing. The 32-bit `certmgr.dll` in Windows 11 is one example.
 
 If two sections of the image overlap, the shared addresses are not read and
 `coverage.status` is `partial`.
@@ -86,6 +87,7 @@ WinMerge 2.16.60.2 for x86, x64 and ARM64, which links MFC statically, was
 compared with its published PDB files: every class, vftable, `CreateObject` and
 `Serialize` address matches, and so do the object sizes of the x64 build.
 TortoiseSVN 1.14 for x86 and x64 and the MFC 14 DLLs cover DLL-linked programs;
-each imported base ordinal leads to the expected class in the DLL. 305 other
-programs and libraries returned no classes. Programs built without RTTI, or
-without optimization, were not available as real samples.
+each imported base ordinal leads to the expected class in the DLL. The same holds
+for the Windows 11 programs that use the MFC 4.2 DLL, such as `mmc.exe` and
+`eudcedit.exe`. 305 other programs and libraries returned no classes. Programs
+built without RTTI, or without optimization, were not available as real samples.

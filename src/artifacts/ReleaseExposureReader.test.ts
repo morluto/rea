@@ -74,7 +74,11 @@ import { ReleaseExposureReader } from "./ReleaseExposureReader.js";
 import { RegularFileChangedError } from "../filesystem/RegularFile.js";
 import { AsarArtifactReader } from "./AsarArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
-import { withArtifactInventoryMembersInScope } from "./inventory/ArtifactInventory.js";
+import { artifactInventoryResultSchema } from "../domain/artifactGraph.js";
+import {
+  scanArtifactInventoryInScope,
+  withArtifactInventoryMembersInScope,
+} from "./inventory/ArtifactInventory.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 
 const python310Archive = (
@@ -108,16 +112,23 @@ vi.mock("../resources/readStableArtifact.js", async () => {
   };
 });
 
+const readFallbackInventory = async (
+  ...args: Parameters<typeof scanArtifactInventoryInScope>
+) =>
+  artifactInventoryResultSchema.parse(
+    await scanArtifactInventoryInScope(...args),
+  );
+
+const afterInventory =
+  (run: () => void | Promise<void>): typeof readFallbackInventory =>
+  async (...args) => {
+    const inventory = await readFallbackInventory(...args);
+    await run();
+    return inventory;
+  };
+
 const inventoryRead = vi.hoisted(() => ({
-  impl: undefined as
-    | undefined
-    | ((
-        ...args: Parameters<
-          typeof import("./inventory/ArtifactInventory.js").inventoryArtifactInScope
-        >
-      ) => ReturnType<
-        typeof import("./inventory/ArtifactInventory.js").inventoryArtifactInScope
-      >),
+  impl: undefined as typeof readFallbackInventory | undefined,
 }));
 
 const inventoryMemberWrap = vi.hoisted(() => ({
@@ -134,9 +145,6 @@ vi.mock("./inventory/ArtifactInventory.js", async () => {
   >("./inventory/ArtifactInventory.js");
   return {
     ...actual,
-    inventoryArtifactInScope: (
-      ...args: Parameters<typeof actual.inventoryArtifactInScope>
-    ) => (inventoryRead.impl ?? actual.inventoryArtifactInScope)(...args),
     withArtifactInventoryMembersInScope: async <T>(
       ...args: Parameters<typeof actual.withArtifactInventoryMembersInScope<T>>
     ): Promise<T> => {
@@ -778,6 +786,52 @@ it("keeps observed embedded sources when generated coordinates exceed their budg
   expect(sourceMapSourcesStatus(scanned)).toBe("exposed");
 });
 
+it.each(["opening", "admitted", "consuming"] as const)(
+  "ReleaseExposureReader falls back on I/O errors only between admission and consumption (%s)",
+  async (phase) => {
+    const root = await createTestTempDirectory("rea-release-inventory-");
+    const path = join(root, "notes.txt");
+    await writeFile(path, "notes\n");
+    const failure = new ArtifactReaderFailure("io", "inventory read failed");
+    const real = stableRead.impl;
+    const read = vi.fn(real);
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    stableRead.impl = read;
+    if (phase === "consuming") {
+      inventoryMemberWrap.wrap = (members) => ({
+        ...members,
+        readRootBytes: undefined,
+      });
+      read.mockRejectedValueOnce(failure);
+    } else {
+      inventoryRead.impl = (_, options) => {
+        if (phase === "admitted") options.onRootAdmitted?.();
+        throw failure;
+      };
+    }
+    try {
+      const result = await reader.inspect({ path }, undefined, ignoreText);
+      expect(read).toHaveBeenCalledTimes(phase === "opening" ? 0 : 1);
+      if (phase === "admitted") {
+        if (!result.ok) throw result.error;
+        expect(result.value.coverage).toBe("unknown");
+        expect(result.value.limitations).toContain(
+          "Artifact inventory did not complete. Member coverage is unknown.",
+        );
+      } else {
+        expect(result).toMatchObject({
+          ok: false,
+          error: { cause: failure },
+        });
+      }
+    } finally {
+      inventoryRead.impl = undefined;
+      inventoryMemberWrap.wrap = undefined;
+      stableRead.impl = real;
+    }
+  },
+);
+
 describe("ReleaseExposureReader limits", () => {
   it("counts sourcesContent nested past the old depth-8 walker", async () => {
     const root = await createTestTempDirectory("rea-release-exposure-depth-");
@@ -914,14 +968,9 @@ describe("ReleaseExposureReader unpacked ASAR members", () => {
     await writeFile(companion, notes);
     expect((await inspect(archive)).textLocations).toContain("dist/notes.txt");
 
-    const actual = await vi.importActual<
-      typeof import("./inventory/ArtifactInventory.js")
-    >("./inventory/ArtifactInventory.js");
-    inventoryRead.impl = async (...args) => {
-      const inventory = await actual.inventoryArtifactInScope(...args);
-      await writeFile(companion, Buffer.alloc(notes.length, 0x61));
-      return inventory;
-    };
+    inventoryRead.impl = afterInventory(() =>
+      writeFile(companion, Buffer.alloc(notes.length, 0x61)),
+    );
     const reader = new ReleaseExposureReader();
     try {
       const result = await reader.inspect(
@@ -963,15 +1012,10 @@ describe("ReleaseExposureReader unpacked ASAR members", () => {
     await mkdir(dirname(companion), { recursive: true });
     await writeFile(companion, Buffer.alloc(size));
 
-    const actual = await vi.importActual<
-      typeof import("./inventory/ArtifactInventory.js")
-    >("./inventory/ArtifactInventory.js");
     let scanning = false;
-    inventoryRead.impl = async (...args) => {
-      const inventory = await actual.inventoryArtifactInScope(...args);
+    inventoryRead.impl = afterInventory(() => {
       scanning = true;
-      return inventory;
-    };
+    });
     const pulled: number[] = [];
     const open = AsarArtifactReader.prototype.open;
     const spy = vi
@@ -1291,14 +1335,9 @@ describe("ReleaseExposureReader replaced native images", () => {
       },
     ]);
     await writeFile(image, executable);
-    const actual = await vi.importActual<
-      typeof import("./inventory/ArtifactInventory.js")
-    >("./inventory/ArtifactInventory.js");
-    inventoryRead.impl = async (...args) => {
-      const inventory = await actual.inventoryArtifactInScope(...args);
-      await writeFile(image, executable.subarray(0, 64));
-      return inventory;
-    };
+    inventoryRead.impl = afterInventory(() =>
+      writeFile(image, executable.subarray(0, 64)),
+    );
     const reader = new ReleaseExposureReader();
     try {
       const result = await reader.inspect(
@@ -1671,18 +1710,14 @@ describe("ReleaseExposureReader acquisition and sibling review regressions", () 
       ),
     );
     let opened = 0;
-    const actual = await vi.importActual<
-      typeof import("./inventory/ArtifactInventory.js")
-    >("./inventory/ArtifactInventory.js");
-    const acquire = vi.fn<typeof actual.inventoryArtifactInScope>(
-      (path, options) =>
-        actual.inventoryArtifactInScope(path, {
-          ...options,
-          acquisitionLimits: {
-            maximumEntries: entryCap,
-            maximumBytes: MAX_RELEASE_EXPOSURE_INVENTORY_BYTES,
-          },
-        }),
+    const acquire = vi.fn<typeof readFallbackInventory>((path, options) =>
+      readFallbackInventory(path, {
+        ...options,
+        acquisitionLimits: {
+          maximumEntries: entryCap,
+          maximumBytes: MAX_RELEASE_EXPOSURE_INVENTORY_BYTES,
+        },
+      }),
     );
     inventoryRead.impl = acquire;
     let inventoryReader: ArtifactReader | undefined;
@@ -2060,15 +2095,10 @@ const withPostInventoryFallbackArchive = async <T>(
   wrap: (reader: ArtifactReader) => ArtifactReader,
   run: () => Promise<T>,
 ): Promise<T> => {
-  const actual = await vi.importActual<
-    typeof import("./inventory/ArtifactInventory.js")
-  >("./inventory/ArtifactInventory.js");
   let inventoried = false;
-  inventoryRead.impl = async (...args) => {
-    const inventory = await actual.inventoryArtifactInScope(...args);
+  inventoryRead.impl = afterInventory(() => {
     inventoried = true;
-    return inventory;
-  };
+  });
   createdReaders.wrap = (reader, path) =>
     path === archive && inventoried ? wrap(reader) : reader;
   try {
@@ -3472,15 +3502,10 @@ describe("ReleaseExposureReader package traversal coverage", () => {
       { path: "notes.txt", bytes: Buffer.from("plain\n") },
     ]);
     const opaque = "An opaque archive was not expanded.";
-    const actual = await vi.importActual<
-      typeof import("./inventory/ArtifactInventory.js")
-    >("./inventory/ArtifactInventory.js");
     let inventoried = false;
-    inventoryRead.impl = async (...args) => {
-      const inventory = await actual.inventoryArtifactInScope(...args);
+    inventoryRead.impl = afterInventory(() => {
       inventoried = true;
-      return inventory;
-    };
+    });
     let reported = 0;
     createdReaders.wrap = (source) => {
       const entries = source.entries.bind(source);
@@ -4084,14 +4109,9 @@ describe("ReleaseExposureReader bounded listing and cleanup", () => {
     async ({ selected, write }) => {
       const root = await createTestTempDirectory("rea-release-exposure-fd-");
       await write(root);
-      const actual = await vi.importActual<
-        typeof import("./inventory/ArtifactInventory.js")
-      >("./inventory/ArtifactInventory.js");
-      inventoryRead.impl = async (...args) => {
-        const inventory = await actual.inventoryArtifactInScope(...args);
+      inventoryRead.impl = afterInventory(() => {
         regularFiles.failClose = (path) => path.endsWith(selected);
-        return inventory;
-      };
+      });
       regularFiles.closes = 0;
       const reader = new ReleaseExposureReader();
       try {

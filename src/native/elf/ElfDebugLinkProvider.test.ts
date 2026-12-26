@@ -241,40 +241,49 @@ it.each([
     label: "observedBytes above MAX_SAFE_INTEGER",
     observedBytes: BigInt(Number.MAX_SAFE_INTEGER) + 1n,
   },
-])(
-  "omits required_value on max_candidate_bytes refusal when $label",
-  async ({ observedBytes }) => {
-    candidateFailure.current = new ArtifactReaderFailure(
-      "limit",
-      "Candidate exceeded its read budget",
-      observedBytes === undefined ? {} : { observedBytes },
-    );
-    const result = await new ElfDebugLinkProvider().inspect(
-      inspectElfDebugLinkInputSchema.parse({
-        path: "/artifacts/prog",
-        candidate_path: "/artifacts/prog.debug",
-        max_candidate_bytes: 256,
-      }),
-    );
-    if (result.ok) throw new Error("Expected max_candidate_bytes refusal");
-    if (!(result.error instanceof AnalysisResourceConstraintError))
-      throw new Error("Expected AnalysisResourceConstraintError");
-    const projected = projectAnalysisError(result.error);
-    expect(projected.code).toBe("resource_constraint");
-    const details = projected.details as {
-      limit?: Record<string, unknown>;
-      refusal?: Record<string, unknown>;
-      reported_limits?: Record<string, unknown>;
-    };
-    expect(details.limit).not.toHaveProperty("required_value");
-    expect(details.refusal).not.toHaveProperty("required_value");
-    if (observedBytes === undefined) {
-      expect(details.reported_limits).not.toHaveProperty("required");
-    } else {
-      expect(details.reported_limits?.required).toBe(String(observedBytes));
-    }
-  },
-);
+])("reports candidate size recovery with $label", async ({ observedBytes }) => {
+  candidateFailure.current = new ArtifactReaderFailure(
+    "limit",
+    "Candidate exceeded its read budget",
+    observedBytes === undefined ? {} : { observedBytes },
+  );
+  const result = await new ElfDebugLinkProvider().inspect(
+    inspectElfDebugLinkInputSchema.parse({
+      path: "/artifacts/prog",
+      candidate_path: "/artifacts/prog.debug",
+      max_candidate_bytes: 256,
+    }),
+  );
+  if (result.ok) throw new Error("Expected max_candidate_bytes refusal");
+  if (!(result.error instanceof AnalysisResourceConstraintError))
+    throw new Error("Expected AnalysisResourceConstraintError");
+  const projected = projectAnalysisError(result.error);
+  expect(projected.code).toBe("resource_constraint");
+  expect(projected.details).not.toHaveProperty("refusal.required_value");
+  if (observedBytes === undefined) {
+    expect(projected.details).toMatchObject({
+      limit: { parameter: "max_candidate_bytes", effective_value: 256 },
+      refusal: { kind: "adjustable_budget", control: "max_candidate_bytes" },
+      reported_limits: { boundary: "max_candidate_bytes", maximum: 256 },
+    });
+    expect(projected.details).not.toHaveProperty("limit.required_value");
+    expect(projected.details).not.toHaveProperty("reported_limits.required");
+  } else {
+    expect(projected.details).not.toHaveProperty("limit");
+    expect(projected.details).toMatchObject({
+      reported_limits: {
+        boundary: "max_candidate_bytes",
+        maximum: 256,
+        required: String(observedBytes),
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        limit: Number.MAX_SAFE_INTEGER,
+        unit: "bytes",
+      },
+    });
+  }
+});
 
 it("retains the completed image snapshot when ELF decoding fails", async () => {
   const garbage = Buffer.alloc(128, 0x41);
