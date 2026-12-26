@@ -81,6 +81,7 @@ const CHROME_VERIFICATION_ACTIONS = [
 const CHROME_CDP_INPUTS = [
   "src/browser/CdpBrowserProvider.ts",
   "src/browser/CdpConnection.ts",
+  "src/browser/CdpProviderOperations.ts",
   "src/domain/browserObservation.ts",
 ];
 
