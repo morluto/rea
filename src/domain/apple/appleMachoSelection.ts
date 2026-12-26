@@ -275,7 +275,12 @@ const collectSegment = (
     true,
     true,
   );
-  if (!parsed.ok) throw truncatedInput("macho", "Truncated segment command");
+  if (!parsed.ok)
+    throw truncatedInput("macho", "Truncated segment command", {
+      offset: cursor,
+      field: "segment_command",
+      extent: parsed.error.extent,
+    });
   const {
     address,
     nameBytes,
@@ -308,9 +313,16 @@ const collectSegment = (
     state.zeroFills.push(zeroFill);
   if (!unmapped && name !== "__PAGEZERO" && fileOffset === 0n && fileSize > 0n)
     state.baseAddress ??= fileAddress;
-  if (!machoSegmentSectionTableFits(parsed.value, size, true))
-    throw truncatedInput("macho", "Truncated section table");
   const sectionWidth = machoSectionHeaderSize(true);
+  if (!machoSegmentSectionTableFits(parsed.value, size, true))
+    throw truncatedInput("macho", "Truncated section table", {
+      offset: cursor + headerSize,
+      field: "section_table",
+      extent: {
+        availableBytes: size - headerSize,
+        requiredBytes: count * sectionWidth,
+      },
+    });
   for (let section = 0; section < count; section++) {
     const position = cursor + headerSize + section * sectionWidth;
     const parsedSection = readMachoSectionHeader(

@@ -131,6 +131,37 @@ it("inventories segments and signature blocks with root and entry facts", async 
   });
 });
 
+it("keeps ESP image segments in inventory when reserved bytes are nonzero", async () => {
+  const bytes = espImage({
+    segments: ESP32C3_APP_SEGMENTS,
+    hashAppended: false,
+  });
+  bytes[20] = 1;
+  bytes[22] = 2;
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeImage(bytes),
+  );
+  expect(snapshot.manifest.root_format).toBe("esp-image");
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "The first nonzero reserved byte in the ESP image header is at file offset 0x14.",
+  );
+  expect(snapshot.occurrences).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        logical_path: ".",
+        format_metadata: expect.objectContaining({
+          header: expect.objectContaining({ reserved: "00010002" }),
+        }),
+      }),
+      expect.objectContaining({
+        logical_path: "segment-02.bin",
+        source_location: { offset: 352, length: 32 },
+      }),
+    ]),
+  );
+});
+
 it("reports truncation and undescribed trailing bytes as coverage", async () => {
   const bytes = APP.subarray(0, 360);
   const truncated = await scanCanonicalArtifactInventory(

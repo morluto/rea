@@ -582,23 +582,6 @@ export function* projectJavaScriptFactSteps(
   return { rows, total };
 }
 
-export const projectJavaScriptFacts = (
-  nodes: readonly ApplicationNode[],
-  view: FactRequest,
-  cacheOwner?: object,
-  pageEnvelope?: JsonValue,
-): { readonly rows: FactRow[]; readonly total: number } => {
-  const steps = projectJavaScriptFactSteps(
-    nodes,
-    view,
-    cacheOwner,
-    pageEnvelope,
-  );
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
-};
-
 const factGroupPage = <Group>(
   groups: ReadonlyMap<string, Group>,
   { offset, limit }: FactGroupsRequest,

@@ -274,31 +274,47 @@ export const hostFileCapacityConstraint = (
     },
   );
 
+export const parameterFileSizeCeiling = (
+  limit: AnalysisParameterLimit,
+  observedBytes: bigint | undefined,
+): FixedAllowance | undefined =>
+  observedBytes !== undefined && observedBytes > BigInt(limit.maximum)
+    ? {
+        name: `${limit.parameter} maximum`,
+        kind: "input",
+        limit: limit.maximum,
+        unit: limit.unit,
+      }
+    : undefined;
+
 export const parameterFileSizeConstraint = (
   operation: string,
   reason: string,
   limit: AnalysisParameterLimit,
   observedBytes: bigint | undefined,
-  options?: AnalysisErrorOptions,
+  {
+    reportedLimitContext,
+    ...options
+  }: AnalysisErrorOptions & {
+    readonly reportedLimitContext?: Readonly<Record<string, JsonValue>>;
+  } = {},
 ): AnalysisResourceConstraintError => {
+  const observation = fileSizeObservation(observedBytes);
   const reportedLimits = {
+    ...reportedLimitContext,
     [limit.parameter]: limit.effective_value,
-    ...fileSizeObservation(observedBytes),
+    ...observation,
   };
-  if (observedBytes !== undefined && observedBytes > BigInt(limit.maximum))
+  const fileSizeCeiling = parameterFileSizeCeiling(limit, observedBytes);
+  if (fileSizeCeiling !== undefined)
     return fixedCeilingConstraint(
       operation,
       "file-size",
       reason,
-      {
-        name: `${limit.parameter} maximum`,
-        kind: "input",
-        limit: limit.maximum,
-        unit: limit.unit,
-      },
+      fileSizeCeiling,
       { ...options, reportedLimits },
     );
-  const required = reportedLimits.observed_file_bytes;
+  const required = observation.observed_file_bytes;
   return new AnalysisResourceConstraintError(
     operation,
     "file-size",

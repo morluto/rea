@@ -146,6 +146,8 @@ def _view_of(check, entry, form):
         return None, False, f"{check['file']} is binary and has no view"
     if form is not None and entry.get("format") != form:
         return None, False, f"{check['file']} is read as {entry.get('format')}, not {form}"
+    if entry.get("format") == "text" and "pointer" in check:
+        return None, False, f"{check['file']} is read as text, which does not support pointer checks"
     return entry.get("view"), _truncated(entry.get("format"), entry.get("view")), None
 
 

@@ -274,10 +274,29 @@ exact names and defining types, then project columns:
 }
 ```
 
-Filters are exact and case-sensitive; lists are alternatives and filters
-intersect. An empty list matches nothing. Names select `name` in types,
-exported types, fields, methods and member references; in call edges they select
-`target_name`, and in field accesses `field_name`. Declaring-type filters select
+To search the saved report for types with `Json` in their name in one namespace,
+use this view with the same retained source.
+
+```json
+{
+  "kind": "managed-members",
+  "collection": "types",
+  "namespaces": ["Newtonsoft.Json"],
+  "name_contains": "Json",
+  "fields": ["full_name"],
+  "limit": 20
+}
+```
+
+`namespaces` selects exact recorded namespace values on `types` and
+`exported_types`. Use `[""]` for an empty namespace. A nested type keeps its
+recorded namespace even when its enclosing type has another one.
+
+`names` selects exact values and `name_contains` matches one nonempty literal
+substring. Both test `name` in types, exported types, fields, methods and member
+references, `target_name` in call edges and `field_name` in field accesses.
+All filters are case-sensitive and intersect before paging. Values in a list
+are alternatives. An empty list matches nothing. Declaring-type filters select
 `declaring_type` in fields/methods, `parent_name` in member references,
 `target_declaring_type` in call edges and `field_declaring_type` in field accesses.
 Types, exported types and user strings do not accept a declaring-type filter;

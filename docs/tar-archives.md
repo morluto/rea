@@ -31,9 +31,10 @@ bytes, whether or not the header declares `hdrcharset=BINARY`; GNU tar
 writes such names without it. A named `SCHILY.xattr.*` record can contain
 arbitrary attribute bytes, as in archives written by bsdtar (libarchive).
 REA checks the record framing and skips the attribute without displaying or
-restoring it. REA also accepts Latin-1 in `GNU.sparse.name`. Other pax
-values must be UTF-8. Member contents are hashed and classified like ZIP
-members, so an ELF, Godot PCK or
+restoring it. REA also accepts Latin-1 in `GNU.sparse.name`. It does not report
+the values of `GNU.dumpdir`, `GNU.volume.label` and `GNU.volume.filename`, so
+they can hold any bytes. Other pax values must be UTF-8. Member contents are
+hashed and classified like ZIP members, so an ELF, Godot PCK or
 UnityFS member inside a tarball is named by its format.
 
 Directory, symbolic link, device and FIFO headers store no data blocks, as

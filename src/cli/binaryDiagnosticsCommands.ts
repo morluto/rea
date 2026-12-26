@@ -286,6 +286,22 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_privacy_manifests"),
+    callerPathHelp(
+      "Check an app's privacy manifests and compare them with the APIs its code imports",
+      "Local .app directory, IPA, or ZIP that holds an app",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/privacyManifest.js")
+        ).createPrivacyManifestService(),
+      "rea-privacy-manifest",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_kernel_module"),
     callerPathHelp(
       "Inspect Linux kernel module metadata without executing the module",
