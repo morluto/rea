@@ -42,6 +42,7 @@ import {
   type BinaryNinjaBridgeReadyFrame,
 } from "./BinaryNinjaHeadlessProtocolValues.js";
 import {
+  BINARY_NINJA_HEADLESS_LIMITATIONS,
   BINARY_NINJA_HEADLESS_PROVIDER_IDENTITY,
   binaryNinjaHeadlessLimitationsFor,
   isBinaryNinjaHeadlessOperation,
@@ -198,6 +199,7 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
                 bridge: outcome.rawResult,
               },
             }),
+        sessionLimitations: BINARY_NINJA_HEADLESS_LIMITATIONS,
         limitations: [
           ...binaryNinjaHeadlessLimitationsFor(operation),
           ...(outcome.limitations ?? []),

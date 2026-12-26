@@ -342,6 +342,14 @@ describe("Binary Ninja headless function observations", () => {
         }),
       );
       expect(pseudo.result).toContain("return sub_140001100();");
+      expect(pseudo.sessionLimitations).toEqual(address.sessionLimitations);
+      expect(pseudo.sessionLimitations).toEqual(
+        expect.arrayContaining([expect.stringContaining("license")]),
+      );
+      expect(pseudo.limitations).toEqual([
+        ...(pseudo.sessionLimitations ?? []),
+        expect.stringContaining("Pseudo C"),
+      ]);
       const assembly = unwrap(
         await client.execute("procedure_assembly", { procedure: "main" }),
       );

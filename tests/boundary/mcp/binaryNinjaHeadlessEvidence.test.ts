@@ -1,9 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { expect } from "vitest";
+import { z } from "zod";
 
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { createBinaryNinjaHeadlessFixture } from "../../fixtures/binaryNinjaHeadless.js";
+import { evidenceRecordSelectionSchema } from "../../../src/domain/evidenceRecordSummary.js";
+import {
+  createBinaryNinjaHeadlessFixture,
+  expectHeadlessEvidenceParity,
+} from "../../fixtures/binaryNinjaHeadless.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 
@@ -46,6 +51,7 @@ workspaceCliTest(
         expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
         return result.structuredContent;
       };
+      let sessionId: string | undefined;
       const observe = async (
         name: string,
         args: Record<string, unknown> = {},
@@ -57,6 +63,9 @@ workspaceCliTest(
           format: "elf",
         });
         expect(record.provider.id).toBe(provider);
+        expect(record.evidence_links).toHaveLength(1);
+        sessionId ??= record.evidence_links[0];
+        expect(record.evidence_links).toEqual([sessionId]);
         expect(record.raw_result).toMatchObject({
           engine: { raw_sha256: fixture.sha256, view_type: "ELF" },
         });
@@ -72,9 +81,22 @@ workspaceCliTest(
       });
       const main = { procedure: "main" };
       const result = await observe("procedure_pseudo_code", main);
-      expect(result.evidence_id).toBe(direct.evidence_id);
-      expect(result.normalized_result).toEqual(direct.normalized_result);
-      expect(result.raw_result).toEqual(direct.raw_result);
+      const { records } = z
+        .object({ result: evidenceRecordSelectionSchema })
+        .parse(
+          await successful("get_evidence_bundle", {
+            detail: "records",
+            filters: { evidence_id: sessionId },
+          }),
+        ).result;
+      expect(records).toHaveLength(1);
+      expectHeadlessEvidenceParity(direct, result, parseEvidence(records[0]));
+      expect(result.limitations).toContainEqual(
+        expect.stringContaining("Pseudo C"),
+      );
+      expect((await observe("procedure_pseudo_code", main)).evidence_id).toBe(
+        result.evidence_id,
+      );
       expect(
         (await observe("list_procedures")).normalized_result,
       ).toMatchObject([

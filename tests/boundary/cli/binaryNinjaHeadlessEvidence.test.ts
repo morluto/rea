@@ -35,6 +35,11 @@ workspaceCliTest(
       operation: "analyze_function",
       confidence: "observed",
       authority: "shipped-artifact",
+      evidence_links: [],
+      limitations: expect.arrayContaining([
+        expect.stringContaining("license"),
+        expect.stringContaining("Pseudo C"),
+      ]),
       raw_result: {
         engine: {
           view_type: "ELF",

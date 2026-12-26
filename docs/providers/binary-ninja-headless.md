@@ -62,6 +62,8 @@ REA admits PE, ELF and thin Mach-O executables whose detected architecture is x8
 
 ## Coverage and evidence
 
+The CLI includes session limitations in each Evidence record. MCP links them to one shared record for the target and analysis profile. Read it once with `get_evidence_bundle`, using `detail: "records"` and the linked ID in `filters.evidence_id`. Operation-specific limitations stay inline. The CLI and MCP can report the same observations with different Evidence IDs because the IDs cover both limitations and links.
+
 | REA operations                                     | Binary Ninja source                                                       | Coverage boundary                                                                                             |
 | -------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `list_procedures`, `search_procedures`             | `BinaryView.functions`                                                    | Every analyzed function with symbol type, auto flag, thunk flag and complete inclusive body ranges.           |
