@@ -171,12 +171,23 @@ it.each([{ primary_key: [] }, { primary_key: ["id"] }])(
     const row = [null, "A", "B"];
     const before = notes(["id", "title", "body"], [row, row]);
     const after = notes(["body", "id", "title"], [["B", null, "A"]]);
-    expect(draft(before, after)?.change).toMatchObject({
+    const file = draft(before, after);
+    expect(file?.change).toMatchObject({
       removed_count: 1,
       removed: ['notes:["B",null,"A"]#1'],
       added_count: 0,
       changed_count: 0,
     });
+    expect(file?.suggested).toEqual([
+      {
+        kind: "row_count",
+        file: FILE,
+        table: "notes",
+        where: { body: "B", id: null, title: "A" },
+        equals: 1,
+      },
+      { kind: "row_count", file: FILE, table: "notes", equals: 1 },
+    ]);
   },
 );
 

@@ -337,12 +337,10 @@ export const sqliteRowKey = (
       : undefined;
 };
 
-const reorderedColumns = (
+export const sqliteColumnPermutation = (
   columns: readonly JsonValue[],
-  target: JsonValue | undefined,
+  order: readonly JsonValue[],
 ) => {
-  if (!isRecord(target) || !Array.isArray(target.columns)) return undefined;
-  const order = target.columns;
   if (
     columns.length !== order.length ||
     columns.every((column, index) => column === order[index])
@@ -368,7 +366,11 @@ const rowEntries = (
       ? table.primary_key
       : [];
     const keyOf = sqliteRowKey(columns, keyColumns);
-    const order = reorderedColumns(columns, targetTables?.[name]);
+    const target = targetTables?.[name];
+    const order =
+      isRecord(target) && Array.isArray(target.columns)
+        ? sqliteColumnPermutation(columns, target.columns)
+        : undefined;
     const seen = new Map<string, number>();
     for (const row of table.rows) {
       if (!Array.isArray(row)) continue;
