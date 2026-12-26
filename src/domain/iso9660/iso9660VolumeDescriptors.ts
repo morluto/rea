@@ -1,5 +1,6 @@
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { BinaryReader } from "../binaryContainer.js";
+import { NonzeroByteCounts } from "../nonzeroByteCounts.js";
 import { decodeIso9660VolumeDate } from "./iso9660Dates.js";
 import {
   assertIso9660Volume,
@@ -58,6 +59,23 @@ export interface Iso9660VolumeDescriptorSet extends Omit<
 const EL_TORITO_IDENTIFIER = "EL TORITO SPECIFICATION";
 const ROOT_RECORD_OFFSET = 156;
 const ROOT_RECORD_BYTES = 34;
+const RESERVED_DESCRIPTOR_RANGES: readonly (readonly [number, number])[] = [
+  [882, 883],
+  [1395, ISO9660_SECTOR_BYTES],
+];
+
+const reservedDescriptorLimitation = (
+  label: string,
+  sector: Buffer,
+  base: number,
+): string | undefined => {
+  const counts = new NonzeroByteCounts();
+  for (const [start, end] of RESERVED_DESCRIPTOR_RANGES)
+    counts.observe(sector.subarray(start, end), base + start);
+  return counts.firstNonzero === undefined
+    ? undefined
+    : `${String(counts.nonzeroBytes)} nonzero byte(s) in the ISO 9660 ${label} volume descriptor reserved fields, the first at offset ${String(counts.firstNonzero)}, were not interpreted.`;
+};
 
 const textField = (bytes: Buffer, start: number, end: number): string =>
   bytes
@@ -228,6 +246,7 @@ interface DescriptorState {
   bootCatalogSector: number | null;
   readonly skippedJoliet: string[];
   readonly unwalkedTrees: string[];
+  readonly reservedDescriptors: string[];
 }
 
 const jolietIneligibility = (sector: Buffer): string | null => {
@@ -280,6 +299,13 @@ const recordDescriptor = (
     }
     state.primarySector = sector;
     state.primary = primaryVolume(sector, base);
+    const primaryReserved = reservedDescriptorLimitation(
+      "primary",
+      sector,
+      base,
+    );
+    if (primaryReserved !== undefined)
+      state.reservedDescriptors.push(primaryReserved);
     return;
   }
   if (type === 3) return;
@@ -314,6 +340,13 @@ const recordDescriptor = (
     volumeSequenceNumber: set.sequence,
     root: rootRecord(sector, base, set, "joliet"),
   };
+  const jolietReserved = reservedDescriptorLimitation(
+    "Joliet supplementary",
+    sector,
+    base,
+  );
+  if (jolietReserved !== undefined)
+    state.reservedDescriptors.push(jolietReserved);
 };
 
 const completedSet = (
@@ -368,6 +401,7 @@ const completedSet = (
     treeCoverage:
       unwalked.length > 0 ||
       state.skippedJoliet.length > 0 ||
+      state.reservedDescriptors.length > 0 ||
       fileSize !== volumeBytes
         ? "unknown"
         : "complete",
@@ -382,6 +416,7 @@ const completedSet = (
             `${String(fileSize - volumeBytes)} byte(s) after the declared ISO 9660 volume space, starting at offset ${String(volumeBytes)}, were not exposed as entries.`,
           ]
         : []),
+      ...state.reservedDescriptors,
       ...state.skippedJoliet,
       ...(state.joliet === null && state.skippedJoliet.length > 0
         ? [
@@ -422,6 +457,7 @@ export const parseIso9660VolumeDescriptors = (
       bootCatalogSector: null,
       skippedJoliet: [],
       unwalkedTrees: [],
+      reservedDescriptors: [],
     };
     const sectors = Math.floor(bytes.length / ISO9660_SECTOR_BYTES);
     const limit = ISO9660_LIMITS.descriptors;
