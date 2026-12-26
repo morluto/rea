@@ -280,6 +280,10 @@ oversized suffixes and truncated streams remain failures.
 
 A missing section returns success with `auditable_metadata: null` and a
 limitation. Absence of `.dep-v0` does not mean the binary has no dependencies.
+The known revisions are 0, 1, 2 and 8, as listed in the
+[auditable-serde schema](https://github.com/rust-secure-code/cargo-auditable/blob/v0.7.8/auditable-serde/src/lib.rs);
+cargo-auditable 0.7.8 writes revision 2 when it reads `cargo metadata`, as its
+[changelog](https://github.com/rust-secure-code/cargo-auditable/blob/v0.7.8/cargo-auditable/CHANGELOG.md) records.
 Unknown embedded format revisions are retained in `format_version` and
 interpreted using the highest known preceding revision, following the
 cargo-auditable schema. The output includes a limitation that identifies this

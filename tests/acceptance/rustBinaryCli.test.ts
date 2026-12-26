@@ -254,13 +254,16 @@ cliTest(
   },
 );
 
-cliTest(
-  "preserves an unknown cargo-auditable revision and reports its fallback",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-rust-cli-unknown-format-");
+cliTest.for([
+  { format: 2, fallback: null },
+  { format: 4, fallback: 2 },
+])(
+  "preserves cargo-auditable revision $format and reports only an unknown revision's fallback",
+  async ({ format, fallback }, { cli }) => {
+    const root = await createTestTempDirectory("rea-rust-cli-format-revision-");
     const path = join(root, "sample");
     const payload = rustDependencyPayload({
-      format: 4,
+      format,
       packages: [
         { name: "sample", version: "0.1.0", source: "local", root: true },
       ],
@@ -268,11 +271,16 @@ cliTest(
     await writeFile(path, createRustImage({ format: "elf", payload }));
     const evidence = await inspectRustCliEvidence(cli, path);
     const report = rustBinarySchema.parse(evidence.normalized_result);
-    expect(report.auditable_metadata?.format_version).toBe(4);
-    expect(report.limitations.join("\n")).toContain(
-      "highest known preceding revision (1)",
+    expect(report.auditable_metadata?.format_version).toBe(format);
+    const limitations = report.limitations.join("\n");
+    if (fallback === null) {
+      expect(limitations).not.toContain("format revision");
+      return;
+    }
+    expect(limitations).toContain(
+      `highest known preceding revision (${String(fallback)})`,
     );
-    expect(report.limitations.join("\n")).toContain(
+    expect(limitations).toContain(
       "this specific revision has not been independently verified",
     );
   },
