@@ -1885,6 +1885,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
             ));
             if (selection.has("undefined_function_entry"))
                 limitations.add(0, undefinedFunctionLimitation(selection));
+            String diagnostic = decompilerDiagnostic(results);
+            if (diagnostic != null)
+                limitations.add(canonicalAddress(decompiled.getEntryPoint()) + ": " + diagnostic);
             JsonObject result = functionObservation(
                 value == null ? JsonNull.INSTANCE : GSON.toJsonTree(value),
                 limitations
@@ -3864,9 +3867,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
         for (String limitation : calls.limitations()) {
             limitations.add(limitation);
         }
-        if (decompilation != null && decompilation.getErrorMessage() != null &&
-            !decompilation.getErrorMessage().isBlank()) {
-            limitations.add("Ghidra decompiler diagnostic: " + decompilation.getErrorMessage());
+        List<String> observationLimits = new ArrayList<>(calls.limitations());
+        String diagnostic = decompilerDiagnostic(decompilation);
+        if (diagnostic != null) {
+            limitations.add(diagnostic);
+            observationLimits.add(canonicalAddress(function.getEntryPoint()) + ": " + diagnostic);
         }
         if (decompilerFailure != null) {
             limitations.add(
@@ -3882,7 +3887,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (unrepresentedCaller(function, reference, callerFunctions)) missingCallers++;
         }
         missingCallers += unrepresentedThunkCalls(function, callerFunctions);
-        return new FunctionAnalysisObservation(result, calls.limitations(),
+        return new FunctionAnalysisObservation(result, observationLimits,
             callRelationshipCoverage(calls, missingCallers), decompilerFailure != null);
     }
 
@@ -6730,6 +6735,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
             ") and repeat the selected operation on this Program without restarting REA. " +
             "For a one-shot CLI retry, set REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB to a larger MiB value in the environment that starts the next rea invocation, then repeat the selected operation; the previous invocation's Program is no longer active. " +
             "Runtime null or an omitted launch seed restores the installed Ghidra default. This does not raise the decompile deadline, high-pcode projection budgets or MCP client limits.";
+    }
+
+    private static String decompilerDiagnostic(DecompileResults results) {
+        String message = results == null ? null : results.getErrorMessage();
+        return message == null || message.isBlank() ? null : "Ghidra decompiler diagnostic: " + message;
     }
 
     private static String decompiledText(DecompileResults results) {

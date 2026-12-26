@@ -344,6 +344,16 @@ When the provider returns null pseudocode, the item reports
 [batch result contract](../../reference/mcp-contracts.md#selected-batch-decompile-results)
 for item status, identity, and retained views.
 
+Check each item's `limitations` even when it returns pseudocode. Ghidra can
+return code and a diagnostic together. For functions with a structured
+decompiler warning or diagnostic, `inspect_native_api` keeps the boundary
+facts and adds a verification question to `residual_unknowns`.
+`trace_native_values` records the affected procedure in `unknowns`, including
+a callee reached during traversal. Use the function dossier and disassembly
+to check the affected code. Silence does not establish complete recovery.
+After an annotation, the returned Evidence carries the refreshed dossier's
+limitations. Text in a user comment does not establish a decompiler warning.
+
 ```json
 {
   "name": "batch_decompile",

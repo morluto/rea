@@ -1,3 +1,4 @@
+import { decompilerWarningLimitation } from "../domain/native/decompilerCompleteness.js";
 import { GHIDRA_FUNCTION_OPERATIONS } from "./GhidraFunctionOperations.js";
 import { nativeAddressObservationSchema } from "../domain/native/nativeAddress.js";
 import { addressDistance } from "../domain/native/addressCoordinate.js";
@@ -444,6 +445,19 @@ export interface ParsedGhidraFunctionResult {
   readonly relationshipCoverage?: RelationshipCoverage;
 }
 
+const functionResultLimitations = (
+  result: z.output<(typeof resultSchemas)[GhidraFunctionOperation]>,
+  limitations: readonly string[],
+): readonly string[] => {
+  if (result === null || typeof result !== "object") return limitations;
+  if ("dossier" in result) return result.dossier.limitations;
+  if (!("decompiler_completeness" in result)) return limitations;
+  const warning = decompilerWarningLimitation(result.decompiler_completeness);
+  return warning === undefined
+    ? limitations
+    : [...limitations, `${result.procedure.address}: ${warning}`];
+};
+
 export const parseGhidraFunctionResult = (
   operation: GhidraFunctionOperation,
   value: JsonValue,
@@ -490,7 +504,10 @@ export const parseGhidraFunctionResult = (
   return parsed.success
     ? ok({
         value: parsed.data as JsonValue,
-        limitations: observation.limitations,
+        limitations: functionResultLimitations(
+          parsed.data,
+          observation.limitations,
+        ),
         ...(observation.cache_policy === undefined
           ? {}
           : { cachePolicy: observation.cache_policy }),

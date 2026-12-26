@@ -21,6 +21,40 @@ import {
   ghidraReferenceEdge,
 } from "../domain/ghidraValues.fixture.js";
 
+it("takes annotation caveats from the validated readback and ignores authored warning text", () => {
+  const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
+  const limitation = "The decompiler reported a warning after the edit.";
+  const readback = {
+    annotations: {
+      address: dossier.procedure.address,
+      name: dossier.procedure.name,
+      comment: "WARNING: authored by the analyst",
+      inline_comment: null,
+      signature: "int fixture_main(void)",
+      signature_source: "default",
+      calling_convention: "unknown",
+    },
+    dossier: { ...dossier, limitations: [...dossier.limitations, limitation] },
+    effects: {
+      scope: "session-analysis-database",
+      source_bytes_modified: false,
+      persists_after_close: false,
+    },
+  };
+  const result = parseGhidraFunctionResult(
+    "annotate_native_function",
+    readback,
+  );
+  if (!result.ok) throw result.error;
+  expect(result.value.limitations).toEqual(readback.dossier.limitations);
+  expect(
+    parseGhidraFunctionResult("annotate_native_function", {
+      ...readback,
+      annotations: { ...readback.annotations, address: "0xdead" },
+    }).ok,
+  ).toBe(false);
+});
+
 const observationOperations: ReadonlySet<GhidraFunctionOperation> = new Set([
   "analyze_function",
   "procedure_assembly",
