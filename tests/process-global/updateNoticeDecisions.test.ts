@@ -14,6 +14,7 @@ import {
 
 import {
   availableUpdate,
+  refreshUpdateCache,
   UPDATE_CHECK_FLAG,
   type UpdateEnvironment,
 } from "../../src/cli/updateNotice.js";
@@ -242,6 +243,48 @@ it("honors npm's lowercase notifier setting from a Windows environment snapshot"
     (await decide({ current: "7.0.0", cache, platform: "win32" })).update
       ?.latest,
   ).toBe("7.1.0");
+});
+
+it("reads cached notices without scheduling or recording an offline refresh", async () => {
+  const cache = {
+    registryKey,
+    checkedAt: Date.now() - DAY_MS,
+    latest: "7.1.0",
+  };
+  const variables = { npm_config_offline: "true" };
+  const stale = await decide({ current: "7.0.0", cache, variables });
+  expect(stale.update?.latest).toBe("7.1.0");
+  expect(stale.refreshes).toBe(0);
+  expect(stale.cache).toBe(JSON.stringify(cache));
+  const missing = await decide({ current: "7.0.0", variables });
+  expect(missing.refreshes).toBe(0);
+  expect(missing.cache).toBeUndefined();
+});
+
+it("allows an online refresh when npm only prefers offline access", async () => {
+  const decision = await decide({
+    current: "7.0.0",
+    variables: {
+      npm_config_offline: "false",
+      npm_config_prefer_offline: "true",
+    },
+  });
+  expect(decision.refreshes).toBe(1);
+});
+
+it("skips registry access in an offline update child", async () => {
+  const root = await createTestTempDirectory("rea-offline-update-");
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ "dist-tags": { latest: "7.1.0" } }));
+  await refreshUpdateCache("rea", "7.0.0", {
+    platform: "linux",
+    variables: { XDG_CACHE_HOME: root, NPM_CONFIG_OFFLINE: "true" },
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  await expect(readFile(cachePath(root))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("announces a stale cached release while refreshing it once in a detached child", async () => {
