@@ -246,6 +246,18 @@ separate functions. Leaf functions have no entry, so a missing entry is not
 absence. Compare provider addresses minus `image_base` with the RVAs. See
 [PE x64 exception-directory function ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-unwind-ranges.md).
 
+## MFC classes and saved-file formats
+
+Use `inspect_mfc_classes` for an explicit local PE image when the question is
+which C++ classes an MFC program has, or which code reads and writes its document
+files. The CLI equivalent is `inspect-mfc-classes PATH`. Start with
+`kind: "serializable"`, then analyze each `serialize` address with the selected
+deep-analysis provider after adding `image_base` to the RVA. A document class can
+also save data in `Serialize` without a schema number, so check classes whose
+`serialize_shared_by` is `0` too. Treat an `ambiguous` or `other-types` vftable
+link as candidates, not as the class's own functions. See
+[MFC classes](https://github.com/morluto/rea/blob/main/docs/guides/native/mfc-classes.md).
+
 ## Mach-O function starts and data in code
 
 Use `inspect_macho_function_starts` for an explicit local thin Mach-O, or one
@@ -396,6 +408,17 @@ artifact identity, slice facts and unjoined reasons; a joined static address
 does not resolve function names or dSYM symbols. See
 [Apple IPS crash reports](https://github.com/morluto/rea/blob/main/docs/apple-ips.md).
 
+## Apple privacy manifests
+
+Use `inspect_privacy_manifests` when the question is why App Store Connect
+rejects an app for its privacy manifest or a required-reason API, or what data
+and tracking an app declares. Select the whole app or IPA so that every
+framework and extension is compared with its own manifest. The CLI equivalent is
+`inspect-privacy-manifests PATH`. A declaration in an SDK's resource bundle does
+not cover the executable it is linked into. Do not report `not_established` as a
+missing declaration, or `declared_without_import` as an error. See
+[Apple privacy manifests](https://github.com/morluto/rea/blob/main/docs/guides/apple/privacy-manifests.md).
+
 ## Apple provisioning profiles
 
 Use `inspect_provisioning_profile` when the question is what an app is allowed
@@ -479,11 +502,12 @@ not verified. Missing optional fields stay null. See
 
 ## Erlang BEAM files
 
-Use `inspect_erlang_beam` for an explicit local `FOR1`/`BEAM` file when the
+Use `inspect_erlang_beam` for an explicit local `FOR1`/`BEAM` file, plain or
+gzip-compressed, when the
 question concerns IFF chunks, atom names, exports, imports, lambdas, or the
 Code header. No `open_binary`, Erlang installation, or bytecode execution is
 required. The CLI equivalent is `inspect-erlang-beam PATH`. Preserve artifact
-SHA-256, chunk file ranges, 1-based atom indices, and original atom spellings.
+SHA-256, chunk byte ranges, 1-based atom indices, and original atom spellings.
 Missing optional tables stay null. For a few facts, use `detail: "summary"` with
 a `beam` view selecting a collection, exact names/indices and fields; read later
 pages from `parent_evidence_id` or the complete Evidence bundle. Same-name
@@ -1269,6 +1293,8 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 
 - [Game Boy ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/game-boy-roms.md)
 - [Game Boy Advance ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/gba-roms.md)
+- [Java Card CAP files](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/java-card-cap.md)
+- [Ren'Py archives](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/renpy-archives.md)
 - [Nintendo DS ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/nds-roms.md)
 - [Sega Mega Drive ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mega-drive-roms.md)
 - [Nintendo 64 ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/n64-roms.md)

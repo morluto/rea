@@ -29,11 +29,20 @@ import { createServer } from "../../../src/server/createServer.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
-const connect = async (name: string) => {
+const connect = async (name: string, agentBudgetBytes?: number) => {
   const session = createTestBinarySession(() => {
     throw new Error("No provider needed");
   });
-  const server = createServer({ kind: "session", session });
+  const server = createServer(
+    { kind: "session", session },
+    agentBudgetBytes === undefined
+      ? undefined
+      : {
+          environment: {
+            REA_AGENT_RESULT_BUDGET_BYTES: String(agentBudgetBytes),
+          },
+        },
+  );
   const client = await linkFixtureClient(server, { name, version: "1" });
   onTestFinished(async () => {
     await client.close();
@@ -76,12 +85,16 @@ const fileStringsSummary = (evidenceId: string) => ({
   },
 });
 
-it.each(["producer", "retained view"] as const)(
+it.each(["producer", "retained view", "agent budget"] as const)(
   "stops a file-strings summary requested through %s when the caller cancels",
   async (route) => {
     const count = 300;
     const path = await writeFixtureStrings(count);
-    const { client, session } = await connect("file-strings-cancel-summary");
+    const agentBudgetBytes = 16 * 1024;
+    const { client, session } = await connect(
+      "file-strings-cancel-summary",
+      route === "agent budget" ? agentBudgetBytes : undefined,
+    );
     const args = { path, encodings: ["utf-8"] };
     const complete =
       route === "retained view"
@@ -94,7 +107,8 @@ it.each(["producer", "retained view"] as const)(
       complete === undefined
         ? {
             name: "inspect_file_strings",
-            arguments: { ...args, detail: "summary" },
+            arguments:
+              route === "producer" ? { ...args, detail: "summary" } : args,
           }
         : fileStringsSummary(
             parseEvidence(complete.structuredContent).evidence_id,
@@ -138,6 +152,25 @@ it.each(["producer", "retained view"] as const)(
         fileStringsSchema.parse(parent.normalized_result).strings,
       ).toHaveLength(count);
       await expect(client.ping()).resolves.toEqual({});
+
+      if (route === "agent budget") {
+        const retried = await client.callTool(request);
+        expect(retried.isError).not.toBe(true);
+        expect(retried.structuredContent).toMatchObject({
+          summary: {
+            normalized_result: {
+              kind: "summary",
+              parent_evidence_id: parent.evidence_id,
+              summary: { string_count: count },
+            },
+          },
+          delivery: {
+            kind: "agent-budget-summary",
+            budget_bytes: agentBudgetBytes,
+            evidence_id: parent.evidence_id,
+          },
+        });
+      }
 
       await unlink(path);
       const retried = await client.callTool(

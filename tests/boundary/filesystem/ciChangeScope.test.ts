@@ -611,6 +611,7 @@ it.each([
   [
     "scripts/lib/canonical-output-schema.mjs",
     [
+      "android_cli_mcp",
       "apple",
       "packet_capture",
       "signal_recording",
@@ -620,7 +621,10 @@ it.each([
       "go_binary",
     ],
   ],
-  ["scripts/lib/artifact-e2e.mjs", ["apple", "browser", "go_binary"]],
+  [
+    "scripts/lib/artifact-e2e.mjs",
+    ["android_cli_mcp", "apple", "browser", "go_binary"],
+  ],
 ])(
   "selects hosted consumers of shared verifier input %s",
   async (path, lanes) => {
@@ -632,6 +636,57 @@ it.each([
     expect(plan.appleSuites).toEqual(["tests", "formats"]);
   },
 );
+
+const fixtureLifecycleLanes = {
+  apple: true,
+  binary_layout: true,
+  evm: true,
+  apk_signature: true,
+  javascript_recovery: true,
+  recorded_crash: true,
+  ghidra_bridge: true,
+  packet_capture: true,
+  signal_recording: true,
+  web_network: true,
+  agentenv: true,
+  go_binary: true,
+  android_cli_mcp: true,
+};
+
+it.each([
+  ["scripts/fixtures/apple/macos-bundle.mjs", { apple: true }],
+  ["scripts/lib/verifier-artifact-scope.mjs", { apple: true }],
+  [
+    "scripts/lib/verifier-cleanup.mjs",
+    {
+      ...fixtureLifecycleLanes,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+    },
+  ],
+  ["scripts/lib/verifier-file-sha256.mjs", { apple: true }],
+  ["scripts/lib/verifier-fixture.mjs", fixtureLifecycleLanes],
+  ["scripts/lib/fixture-download.mjs", { apple: false }],
+])(
+  "routes hosted artifact and fixture verifiers for %s",
+  async (path, expected) => {
+    const plan = await classifyPaths([path]);
+    expect(plan).toMatchObject(expected);
+    if (expected.apple) expect(plan.appleSuites).toContain("formats");
+  },
+);
+
+it.each([
+  ["src/resources/AnalysisCleanupLease.ts", true],
+  ["scripts/lib/verifier-cleanup.mjs", true],
+  ["scripts/lib/verifier-fixture.mjs", true],
+  ["scripts/verify-go-binary.mjs", true],
+  ["scripts/lib/verifier-run.mjs", true],
+  ["scripts/lib/release-package-canary.mjs", false],
+])("routes real Go verification for %s", async (path, selected) => {
+  expect(await classifyPaths([path])).toMatchObject({ go_binary: selected });
+});
 
 it("selects PR CI health tests while preserving the full suite for shared CI inputs", async () => {
   const { directory } = await fixture();
@@ -864,6 +919,37 @@ it("selects only affected Windows candidates from a mixed test plan", async () =
     candidates: { mode: "selected", files: [portable, windows], shards: 1 },
     confirmed: { mode: "selected", files: [windows], shards: 1 },
   });
+});
+
+it.each([
+  ["tshark-stub.cmd", true],
+  ["capinfos-stub.cmd", true],
+  ["tshark-stub.sh", false],
+  ["capinfos-stub.sh", false],
+] as const)("routes %s changes to its test host", async (stub, windows) => {
+  const { directory } = await fixture();
+  const suites = [
+    "tests/boundary/pcap/pcapProviderCrossPlatform.test.ts",
+    "tests/boundary/pcap/pcapProviderWindowsStubs.test.ts",
+  ];
+  const path = "tests/fixtures/pcap/" + stub;
+  for (const suite of suites)
+    await change(
+      directory,
+      [suite],
+      await readFile(join(repositoryRoot, suite), "utf8"),
+    );
+  const base = await change(directory, [path]);
+  const head = await change(directory, [path], "updated fixture");
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: false,
+    windowsTestFiles: windows ? suites : [],
+    ...(windows ? { testSelection: { mode: "selected", files: suites } } : {}),
+  });
+  if (windows)
+    expect(await confirmWindowsCandidates(directory)).toMatchObject({
+      confirmed: { mode: "selected", files: suites, shards: 1 },
+    });
 });
 
 const windowsOnlyTest =
@@ -1749,6 +1835,61 @@ it("fails classification rather than treating an invalid Git comparison as a sco
   expect(await readFile(join(directory, "scope-output"), "utf8")).toBe("");
 });
 
+it.each([
+  "scripts/lib/verifier-command-owner.mts",
+  "scripts/lib/verifier-source-loader.mjs",
+])("retains runtime and AgentEnv coverage for %s", async (path) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    agentenv: true,
+    runtime: true,
+  });
+});
+
+it.each([
+  [
+    "scripts/lib/verifier-fixture.mjs",
+    {
+      packet_capture: true,
+      signal_recording: true,
+      web_network: true,
+      runtime: true,
+      package: true,
+      agentenv: true,
+      go_binary: true,
+      android_cli_mcp: true,
+    },
+  ],
+  [
+    "scripts/lib/verifier-file-sha256.mjs",
+    {
+      packet_capture: true,
+      signal_recording: false,
+      web_network: true,
+      android_metadata: true,
+      android_cli_mcp: false,
+    },
+  ],
+] as const)("selects real capture checks for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
+});
+
+it.each([
+  ["scripts/lib/npm-invocation.mjs", true],
+  ["scripts/lib/package-command-owner.mts", true],
+  ["scripts/lib/verify-package-commands.mjs", true],
+  ["scripts/lib/verify-package-listing.mjs", false],
+])("selects direct package verifier consumers for %s", async (path, shared) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    code: true,
+    runtime: true,
+    package: true,
+    apple: shared,
+    browser: shared,
+    web_source_map: shared,
+    agentenv: shared,
+  });
+});
+
 it("retains native Inspector verification on every documented package host", async () => {
   const stepSchema = z.object({
     run: z.string().optional(),
@@ -1818,6 +1959,52 @@ const scopeCases = (expected: Record<string, boolean>, ...paths: string[]) =>
   paths.map((path): [string, Record<string, boolean>] => [path, expected]);
 
 it.each([
+  ...scopeCases(
+    { android_metadata: true, android_cli_mcp: false },
+    "scripts/lib/fixture-download.mjs",
+    "tests/conformance/android/ReaJadxMetadataRegression.java",
+  ),
+  ...scopeCases(
+    { android_cli_mcp: true },
+    "scripts/verify/android/analysis.mjs",
+    "scripts/verify/android/windows-lifecycle.mjs",
+    "src/android/JadxConfiguration.ts",
+    "src/cli/androidCommands.ts",
+    "src/composition/android.ts",
+    "scripts/lib/jadx-configuration-inspection.mjs",
+    "scripts/lib/mcp-verifier-results.mjs",
+    "scripts/lib/owned-mcp-stdio.mjs",
+    "bridge/android/ReaJadxBridge.java",
+  ),
+  ...scopeCases(
+    { runtime: true, android_cli_mcp: true, android_metadata: false },
+    "scripts/lib/verifier-source-loader.mjs",
+    "scripts/lib/verify-commands.mjs",
+    "scripts/lib/verifier-command-owner.mts",
+  ),
+  [
+    "scripts/verify/jvm/outputs.mjs",
+    { android_metadata: false, android_cli_mcp: false },
+  ],
+])("routes real Android checks for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
+});
+
+it.each([
+  ["src/browser/CdpCaptureEventHandlers.ts", { web_runtime: true }],
+  ["src/browser/assets/PageScriptCapture.ts", { web_runtime: true }],
+  [
+    "scripts/verify-solc-artifacts.mjs",
+    { code: true, evm: true, package: false, browser: false },
+  ],
+  [
+    "scripts/lib/evm-verifier-cancellation.mjs",
+    { code: true, evm: true, package: false, browser: false },
+  ],
+  [
+    "scripts/fixtures/solidity/compiler-artifacts.sol",
+    { code: true, evm: true, package: false, browser: false },
+  ],
   [
     "src/evm/client.ts",
     {
@@ -1939,6 +2126,34 @@ it.each([
     "src/domain/native/peImage.ts",
     "src/domain/apple/machoImage.ts",
   ),
+  ...(
+    [
+      ["scripts/lib/verify-commands.mjs", false],
+      ["scripts/lib/verifier-command-owner.mts", true],
+    ] as const
+  ).map(([path, sourceMap]): [string, Record<string, boolean>] => [
+    path,
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      apple: true,
+      readiness: true,
+      packet_capture: true,
+      signal_recording: true,
+      browser: true,
+      binary_layout: true,
+      evm: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      android_metadata: false,
+      web_network: false,
+      web_runtime: true,
+      web_source_map: sourceMap,
+      apk_signature: false,
+      website: false,
+    },
+  ]),
   ["website/src/index.ts", { code: false, website: true, package: false }],
   [
     "website/public/examples/notes-electron/preload.js",
@@ -2002,6 +2217,25 @@ it.each([
     },
   ],
   [
+    "scripts/lib/verify-package-core.mjs",
+    { package: true, recorded_crash: true },
+  ],
+  [
+    "scripts/lib/verify-package-listing.mjs",
+    { package: true, recorded_crash: false },
+  ],
+  [
+    "src/domain/portableBundleName.ts",
+    {
+      code: true,
+      runtime: true,
+      agentenv: true,
+      go_binary: false,
+      web_network: false,
+      package: false,
+    },
+  ],
+  [
     "src/process/RegularFileRead.ts",
     {
       code: true,
@@ -2020,12 +2254,25 @@ it.each([
       browser: true,
       agentenv: true,
       go_binary: false,
+      web_network: true,
     },
     "src/domain/analysisView/recordedExchangeBody.ts",
     "src/domain/analysisView/recordedMediaType.ts",
     "src/domain/analysisView/recordedResponseBody.ts",
     "src/domain/analysisView/webNetworkRouteTemplates.ts",
+    "src/domain/analysisView/WebNetworkProjectionAccumulator.ts",
   ),
+  [
+    "src/domain/analysisView/scenarioCaptureRecords.ts",
+    {
+      code: true,
+      runtime: true,
+      browser: true,
+      agentenv: true,
+      go_binary: false,
+      web_network: false,
+    },
+  ],
   [
     "src/application/FirmwareAnalysisService.ts",
     { code: true, runtime: true, agentenv: false },
@@ -2140,6 +2387,7 @@ it.each([
     "bridge/native/rea_lldb_tracer.py",
     { code: true, runtime: true, apple: true, python: true },
   ],
+  ["tests/conformance/binary-ninja/probe_headless_api.py", { python: true }],
   [
     ".github/actions/prepare-provider-verification/action.yml",
     {
@@ -2164,6 +2412,29 @@ it.each([
     ".github/actions/prepare-google-chrome/action.yml",
     ".github/actions/prepare-google-chrome/action.yaml",
   ),
+  ...scopeCases(
+    {
+      code: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      web_network: false,
+    },
+    "scripts/lib/browser-process-startup.mts",
+    "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
+  ),
+  [
+    "scripts/lib/verifier-source-loader.mjs",
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      website: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+    },
+  ],
   ...scopeCases(
     {
       code: true,
@@ -2368,6 +2639,38 @@ it.each<[string[], object]>([
   expect(await classifyPaths(paths)).toMatchObject(expected);
 });
 
+it.each([
+  ...scopeCases(
+    {
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+      web_network: false,
+    },
+    "src/browser/CdpBrowserProvider.ts",
+    "src/browser/CdpConnection.ts",
+    "src/browser/CdpProviderOperations.ts",
+    "src/domain/browserObservation.ts",
+  ),
+  ...scopeCases(
+    {
+      browser: true,
+      web_runtime: false,
+      web_source_map: false,
+      web_network: false,
+    },
+    "scripts/fixtures/browser-network-site.mjs",
+    "scripts/fixtures/browser-request-site.mjs",
+    "scripts/lib/verifier-http-server.mjs",
+  ),
+  [
+    "scripts/verify-web-network-captures.mjs",
+    { web_runtime: false, web_source_map: false, web_network: true },
+  ],
+])("routes real Chrome verifiers for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
+});
+
 const verifyEvm = "node scripts/verify-evm-interface.mjs";
 const hostChecks = { code: true, runtime: true, package: true };
 const noHosts = { code: true, package: false, evm: false, browser: false };
@@ -2383,6 +2686,17 @@ it.each<[string, string, string, Record<string, boolean>]>([
     verifyEvm,
     `${verifyEvm} && npm run compile`,
     { ...noHosts, runtime: true },
+  ],
+  [
+    "verify:android",
+    "npm run build:cached && node scripts/verify/android/analysis.mjs",
+    "npm run build:cached && node scripts/verify/android/analysis.mjs --verbose",
+    {
+      code: true,
+      android_metadata: false,
+      android_cli_mcp: true,
+      runtime: false,
+    },
   ],
   [
     "verify:keyed-archive",
@@ -2733,7 +3047,27 @@ it.each([
   ),
   [
     "scripts/lib/owned-mcp-stdio.mjs",
-    { code: true, readiness: true, runtime: true, package: false },
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      readiness: true,
+      packet_capture: true,
+      signal_recording: true,
+      apple: true,
+      browser: true,
+      binary_layout: true,
+      evm: true,
+      javascript_recovery: true,
+      recorded_crash: true,
+      web_network: true,
+      ghidra_bridge: true,
+      go_binary: true,
+      android_metadata: false,
+      agentenv: false,
+      web_runtime: true,
+      web_source_map: false,
+    },
   ],
   [
     "tests/conformance/readiness/report/reconstructionReadiness.test.ts",
@@ -2852,14 +3186,29 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   const { pull_request } = z
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
     .parse(workflow.on);
+  expect(pull_request.paths).toContain(
+    "scripts/lib/verifier-source-loader.mjs",
+  );
   expect(
     [
+      "scripts/lib/owned-mcp-stdio.mjs",
       "scripts/lib/mcp-verifier-results.mjs",
+      "scripts/lib/complete-evidence.mjs",
+      "scripts/lib/verifier-cleanup.mjs",
+      "scripts/lib/verifier-fixture.mjs",
       "scripts/lib/verifier-run.mjs",
+      "scripts/lib/verify-commands.mjs",
+      "scripts/lib/verifier-command-owner.mts",
+      "scripts/lib/windows-owned-command.mjs",
     ].every((helper) =>
       pull_request.paths.some((path) => matchesGlob(helper, path)),
     ),
   ).toBe(true);
+  expect(
+    pull_request.paths.some((path) =>
+      matchesGlob("scripts/lib/release-package-canary.mjs", path),
+    ),
+  ).toBe(false);
 });
 
 it("selects native MCP registration for production CLI and stdio entry point changes", async () => {
@@ -3062,6 +3411,31 @@ it.each(["typescript", "tsrs"])(
     });
   },
 );
+
+it("lists every path when a Git tree exceeds one MiB of names", async () => {
+  const { directory, base } = await fixture();
+  const blob = await git(directory, ["rev-parse", base + ":README.md"]);
+  const paths = Array.from(
+    { length: 6000 },
+    (_, index) =>
+      String(index).padStart(4, "0") + "-" + "a".repeat(170) + ".ts",
+  );
+  const entries = paths.map((name) =>
+    Buffer.concat([
+      Buffer.from("100644 " + name + "\0"),
+      Buffer.from(blob, "hex"),
+    ]),
+  );
+  await writeFile(join(directory, "large-tree"), Buffer.concat(entries));
+  const tree = await git(directory, [
+    "hash-object",
+    "-w",
+    "-t",
+    "tree",
+    "large-tree",
+  ]);
+  expect(gitRepository(directory).listFiles(tree, [])).toEqual(paths);
+});
 
 it("reads blobs at the requested revision with tabs and newlines in their paths", async ({
   skip,

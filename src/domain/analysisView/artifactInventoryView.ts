@@ -1,10 +1,13 @@
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 import {
   analysisViewInputError,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
+import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   artifactGraphManifestSchema,
   artifactInventoryCoverageSchema,
@@ -31,8 +34,8 @@ import { sortedPrefix, uniqueSorted } from "../canonicalOrdering.js";
 import { err, ok, type Result } from "../result.js";
 import {
   validateArtifactInventorySubject,
-  parseArtifactInspectionInventoryResult,
-  parseArtifactInventoryResult,
+  parseArtifactInspectionInventoryResultSteps,
+  parseArtifactInventoryResultSteps,
   ArtifactInventoryValidationError,
   type InventorySet,
 } from "../artifactInventoryEvidence.js";
@@ -173,7 +176,7 @@ export const formatRecordPageSource = (
   const operation = parent.operation;
   if (operation !== "inventory_artifact" && operation !== "inspect_artifact")
     return invalidInventorySource(INVENTORY_SOURCE_REQUIRED);
-  const parsed = parseSource(parent);
+  const parsed = finishInventoryProjection(parseSourceSteps(parent));
   if (!parsed.ok) return parsed;
   const {
     inventory: { manifest },
@@ -258,11 +261,14 @@ interface InventorySource {
   readonly evidenceIds: readonly string[];
   readonly inspection: ArtifactInspectionResult | null;
   readonly rootMetadata: ArtifactFormatMetadata | null;
-  nodeIndex?: ReadonlyMap<string, number>;
   byId?: ReadonlyMap<string, number>;
-  byPath?: ReadonlyMap<string, readonly number[]>;
   byKind?: ReadonlyMap<ArtifactOccurrence["entry_kind"], readonly number[]>;
   counts?: InventoryCounts;
+  lastOrderedOccurrences?: {
+    readonly key: string;
+    readonly candidateIndices: readonly number[];
+    readonly total: number;
+  };
 }
 
 const checkedSources = new WeakMap<
@@ -270,9 +276,9 @@ const checkedSources = new WeakMap<
   { readonly operation: string; readonly source: InventorySource }
 >();
 
-const parseSource = (
+function* parseSourceSteps(
   parent: AnalysisViewParent,
-): Result<InventorySource, AnalysisError> => {
+): Generator<void, Result<InventorySource, AnalysisError>> {
   const key = parent.normalizedResult;
   const reusable =
     parent.sealedResult === true &&
@@ -291,35 +297,41 @@ const parseSource = (
     }
     return ok(cached.source);
   }
-  const parsed = parseSourceUncached(parent);
+  const parsed = yield* parseSourceUncached(parent);
   if (parsed.ok && reusable)
     checkedSources.set(key, {
       operation: parent.operation,
       source: parsed.value,
     });
   return parsed;
-};
+}
 
-const parseSourceUncached = (
+function* parseSourceUncached(
   parent: AnalysisViewParent,
-): Result<InventorySource, AnalysisError> => {
+): Generator<void, Result<InventorySource, AnalysisError>> {
   try {
     const { normalizedResult, subject, operation } = parent;
     const source =
       operation === "inventory_artifact"
         ? {
-            inventory: parseArtifactInventoryResult(normalizedResult, subject),
+            inventory: yield* parseArtifactInventoryResultSteps(
+              normalizedResult,
+              subject,
+            ),
             evidenceIds: [],
             inspection: null,
           }
-        : parseArtifactInspectionInventoryResult(normalizedResult, subject);
+        : yield* parseArtifactInspectionInventoryResultSteps(
+            normalizedResult,
+            subject,
+          );
     const rootMetadata =
       artifactRootOccurrence(source.inventory)?.format_metadata ?? null;
     return ok({ ...source, rootMetadata });
   } catch (cause: unknown) {
     return sourceFailure(parent.normalizedResult, cause);
   }
-};
+}
 
 const sourceFailure = (
   input: unknown,
@@ -331,19 +343,25 @@ const sourceFailure = (
   return invalidInventorySource(cause.message);
 };
 
-export const projectArtifactInventoryView = (
-  parent: AnalysisViewParent,
-  view: AdmittedView,
-) => {
-  const steps = projectArtifactInventoryViewSteps(parent, view, false);
+const finishInventoryProjection = <Value>(
+  steps: Generator<void, Value>,
+): Value => {
   let step = steps.next();
   while (!step.done) step = steps.next();
   return step.value;
 };
 
-export function* prepareArtifactOccurrencesProjector(
+export const projectArtifactInventoryView = (
   parent: AnalysisViewParent,
-  view: OccurrenceView,
+  view: AdmittedView,
+) =>
+  finishInventoryProjection(
+    projectArtifactInventoryViewSteps(parent, view, false),
+  );
+
+export function* prepareArtifactInventoryProjector(
+  parent: AnalysisViewParent,
+  view: OccurrenceView | SummaryAnalysisView,
 ): Generator<
   void,
   (() => ReturnType<typeof projectArtifactInventoryView>) | undefined
@@ -372,7 +390,7 @@ function* projectArtifactInventoryViewSteps(
   assertOwnedView<
     SummaryAnalysisView | z.output<typeof artifactInventoryViewRequestSchema>
   >(view, "summary", "inventory");
-  const parsed = parseSource(parent);
+  const parsed = yield* parseSourceSteps(parent);
   if (!parsed.ok) return parsed;
   const source = parsed.value;
   const { inventory, inspection, rootMetadata } = source;
@@ -407,6 +425,7 @@ function* projectArtifactInventoryViewSteps(
     inventory.manifest.root_format === "game-boy-rom" ||
     inventory.manifest.root_format === "gba-rom" ||
     inventory.manifest.root_format === "nds" ||
+    inventory.manifest.root_format === "renpy-archive" ||
     inventory.manifest.root_format === "anvil-region" ||
     inventory.manifest.root_format === "lua-bytecode" ||
     inventory.manifest.root_format === "mega-drive-rom" ||
@@ -426,7 +445,7 @@ function* projectArtifactInventoryViewSteps(
     inventory.manifest.root_format === "romfs" ||
     inventory.manifest.root_format === "ext4" ||
     inventory.manifest.root_format === "erofs";
-  const counts = inventoryCounts(source);
+  const counts = yield* inventoryCountSteps(source);
   const limitations = uniqueSorted([
     ...parent.limitations,
     ...inventory.limitations,
@@ -563,7 +582,7 @@ function* projectArtifactInventoryViewSteps(
           view,
           selection,
           owner,
-          INVENTORY_SELECTION_BATCH_SIZE,
+          INVENTORY_OCCURRENCE_CHECKPOINT_ROWS,
         )
       : selectByteBoundedViewRows(rows, view, selection, owner);
     if (interruptible) yield;
@@ -576,33 +595,25 @@ function* projectArtifactInventoryViewSteps(
           matches,
           project,
           candidateIndices,
-          INVENTORY_SELECTION_BATCH_SIZE,
+          INVENTORY_OCCURRENCE_CHECKPOINT_ROWS,
         )
       : selectViewRows(rows, single, matches, project, candidateIndices);
     if (interruptible) yield;
     return inventoryPage(fallback, matchingTotal);
   };
   if (view.collection === "occurrences") {
-    const rows = inventory.occurrences;
-    const { candidateIndices, matches } = yield* occurrenceSelectionSteps(
+    const selection = yield* occurrenceSelectionSteps(
       source,
       view,
       cooperative,
     );
-    if (cooperative) yield;
-    const total = candidateIndices?.length ?? rows.length;
-    const indices =
-      view.order_by === undefined
-        ? candidateIndices
-        : sizeOrder(rows, candidateIndices, view.order_by, total, view);
-    if (cooperative) yield;
     const { fields } = view;
     return yield* deliverRows(
-      rows,
+      inventory.occurrences,
       (row) => selectOccurrenceFields(row, fields),
-      indices,
-      matches,
-      view.order_by === undefined ? undefined : total,
+      selection.candidateIndices,
+      selection.matches,
+      selection.total,
     );
   }
   if (view.collection === "nodes") {
@@ -644,7 +655,9 @@ const sizeOrder = (
     : (selected ?? rows.map((_, index) => index)).sort(compare);
 };
 
-const inventoryCounts = (source: InventorySource): InventoryCounts => {
+function* inventoryCountSteps(
+  source: InventorySource,
+): Generator<void, InventoryCounts> {
   if (source.counts !== undefined) return source.counts;
   const kinds = { file: 0, directory: 0, symlink: 0, slice: 0, metadata: 0 };
   const hashes = {
@@ -653,24 +666,26 @@ const inventoryCounts = (source: InventorySource): InventoryCounts => {
     unavailable: 0,
     "not-hashed": 0,
   };
-  for (const occurrence of source.inventory.occurrences) {
+  for (const [index, occurrence] of source.inventory.occurrences.entries()) {
+    if (index > 0 && index % INVENTORY_OCCURRENCE_CHECKPOINT_ROWS === 0) yield;
     kinds[occurrence.entry_kind]++;
     if (occurrence.entry_kind === "file" || occurrence.entry_kind === "slice")
       hashes[occurrence.hash_status]++;
   }
+  yield;
   source.counts = Object.freeze({
     kinds: Object.freeze(kinds),
     hashes: Object.freeze(hashes),
   });
   return source.counts;
-};
+}
 
 type OccurrenceView = Extract<
   z.output<typeof artifactInventoryViewRequestSchema>,
   { kind: "inventory"; collection: "occurrences" }
 >;
 
-const INVENTORY_SELECTION_BATCH_SIZE = 512;
+const INVENTORY_OCCURRENCE_CHECKPOINT_ROWS = 512;
 
 function* occurrenceSelectionSteps(
   source: InventorySource,
@@ -679,8 +694,9 @@ function* occurrenceSelectionSteps(
 ): Generator<
   void,
   {
-    readonly candidateIndices?: number[];
+    readonly candidateIndices?: readonly number[];
     readonly matches?: (row: ArtifactOccurrence) => boolean;
+    readonly total?: number;
   }
 > {
   const selectors = [
@@ -690,6 +706,57 @@ function* occurrenceSelectionSteps(
     view.artifact_kinds,
     view.path_globs,
   ];
+  const order = view.order_by;
+  const key =
+    order === undefined
+      ? undefined
+      : sha256Hex(JSON.stringify([selectors, order.field, order.direction]));
+  const cached = source.lastOrderedOccurrences;
+  if (
+    cached !== undefined &&
+    cached.key === key &&
+    (view.offset >= cached.total ||
+      cached.candidateIndices.length >=
+        Math.min(cached.total, view.offset + view.limit))
+  ) {
+    if (cooperative) yield;
+    return cached;
+  }
+  const selected = yield* matchingOccurrenceSteps(
+    source,
+    view,
+    selectors,
+    cooperative,
+  );
+  if (cooperative) yield;
+  if (order === undefined || key === undefined) return selected;
+  const rows = source.inventory.occurrences;
+  const total = selected.candidateIndices?.length ?? rows.length;
+  const candidateIndices = sizeOrder(
+    rows,
+    selected.candidateIndices,
+    order,
+    total,
+    view,
+  );
+  if (cooperative) yield;
+  const ranked = { key, candidateIndices, total };
+  source.lastOrderedOccurrences = ranked;
+  return ranked;
+}
+
+function* matchingOccurrenceSteps(
+  source: InventorySource,
+  view: OccurrenceView,
+  selectors: readonly (readonly string[] | undefined)[],
+  cooperative: boolean,
+): Generator<
+  void,
+  {
+    readonly candidateIndices?: number[];
+    readonly matches?: (row: ArtifactOccurrence) => boolean;
+  }
+> {
   if (selectors.every((selector) => selector === undefined)) return {};
   if (selectors.some((selector) => selector?.length === 0))
     return { candidateIndices: [] };
@@ -711,7 +778,8 @@ function* occurrenceSelectionSteps(
   let examined = 0;
   for (const index of exact ?? rows.keys()) {
     if (matches(rows[index]!)) candidateIndices.push(index);
-    if (cooperative && ++examined % INVENTORY_SELECTION_BATCH_SIZE === 0) yield;
+    if (cooperative && ++examined % INVENTORY_OCCURRENCE_CHECKPOINT_ROWS === 0)
+      yield;
   }
   if (view.order_by === undefined)
     candidateIndices.sort((left, right) => left - right);
@@ -719,9 +787,20 @@ function* occurrenceSelectionSteps(
 }
 
 const indicesForValues = <Value>(
-  values: readonly Value[] | undefined,
+  values: readonly Value[],
   index: ReadonlyMap<Value, number | readonly number[]>,
-): number[] => [...new Set(values)].flatMap((value) => index.get(value) ?? []);
+): readonly number[] => {
+  const targets = new Set(values);
+  const indices: number[] = [];
+  for (const value of targets) {
+    const matches = index.get(value);
+    if (matches === undefined) continue;
+    if (typeof matches === "number") indices.push(matches);
+    else if (targets.size === 1) return matches;
+    else for (const ordinal of matches) indices.push(ordinal);
+  }
+  return indices;
+};
 
 const identityIndex = <Row>(
   rows: readonly Row[],
@@ -733,31 +812,51 @@ const identityIndex = <Row>(
   return lookup;
 };
 
-const occurrenceGroups = <Key extends "logical_path" | "entry_kind">(
+const occurrenceKindGroups = (
   rows: readonly ArtifactOccurrence[],
-  key: Key,
-): ReadonlyMap<ArtifactOccurrence[Key], readonly number[]> => {
-  const lookup = new Map<ArtifactOccurrence[Key], number[]>();
+): ReadonlyMap<ArtifactOccurrence["entry_kind"], readonly number[]> => {
+  const lookup = new Map<ArtifactOccurrence["entry_kind"], number[]>();
   for (let index = 0; index < rows.length; index++)
-    appendToMapList(lookup, rows[index]![key], index);
+    appendToMapList(lookup, rows[index]!.entry_kind, index);
   return lookup;
+};
+
+const indicesForOrderedValues = <Key extends string>(
+  rows: readonly Readonly<Record<Key, string>>[],
+  key: Key,
+  values: readonly string[],
+): number[] => {
+  const targets = new Set(values);
+  const indices: number[] = [];
+  if (targets.size * Math.ceil(Math.log2(rows.length + 1)) >= rows.length) {
+    for (let index = 0; index < rows.length; index++)
+      if (targets.has(rows[index]![key])) indices.push(index);
+    return indices;
+  }
+  for (const value of targets) {
+    const start = partitionPoint(
+      rows.length,
+      (index) => compareUnicodeCodePoints(rows[index]![key], value) < 0,
+    );
+    for (let index = start; rows[index]?.[key] === value; index++)
+      indices.push(index);
+  }
+  return indices;
 };
 
 const exactCandidates = (
   source: InventorySource,
   view: OccurrenceView,
-): number[] | undefined => {
+): readonly number[] | undefined => {
   const rows = source.inventory.occurrences;
   if (view.occurrence_ids !== undefined) {
     source.byId ??= identityIndex(rows, (row) => row.occurrence_id);
     return indicesForValues(view.occurrence_ids, source.byId);
   }
-  if (view.logical_paths !== undefined) {
-    source.byPath ??= occurrenceGroups(rows, "logical_path");
-    return indicesForValues(view.logical_paths, source.byPath);
-  }
+  if (view.logical_paths !== undefined)
+    return indicesForOrderedValues(rows, "logical_path", view.logical_paths);
   if (view.entry_kinds !== undefined) {
-    source.byKind ??= occurrenceGroups(rows, "entry_kind");
+    source.byKind ??= occurrenceKindGroups(rows);
     return indicesForValues(view.entry_kinds, source.byKind);
   }
   return undefined;
@@ -769,11 +868,11 @@ const nodeIndices = (
 ): number[] | undefined => {
   if (ids === undefined) return undefined;
   if (ids.length === 0) return [];
-  const byId = (source.nodeIndex ??= identityIndex(
+  return indicesForOrderedValues(
     source.inventory.nodes,
-    (row) => row.artifact_id,
-  ));
-  return indicesForValues(ids, byId).sort((left, right) => left - right);
+    "artifact_id",
+    ids,
+  ).sort((left, right) => left - right);
 };
 
 const selectFields = <Row extends object>(

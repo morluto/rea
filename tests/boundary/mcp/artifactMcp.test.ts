@@ -465,9 +465,15 @@ it("distinguishes a streamed ZIP prefix from the final total on the same open ar
     details: { reader_limit: { lower_bound: 12, can_increase: true } },
   });
   expect(prefix).not.toHaveProperty("details.reader_limit.required_value");
+  expect(prefix.remediation.action).toContain("artifact_limits.expanded_bytes");
+  expect(prefix.remediation.action).not.toContain("--artifact-limits");
+  expect(prefix.remediation.action).not.toContain(prefix.message);
+  expect(prefix.message).toContain("at least 12 bytes");
   const final = parseMcpToolError(await inspect(12)).error;
   expect(final).toHaveProperty("details.reader_limit.required_value", 25);
   expect(final).not.toHaveProperty("details.reader_limit.lower_bound");
+  expect(final.remediation.action).not.toContain(final.message);
+  expect(final.message).toContain("requires 25 bytes");
   expect((await inspect(25)).isError).not.toBe(true);
 });
 

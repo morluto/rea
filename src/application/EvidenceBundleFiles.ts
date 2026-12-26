@@ -35,6 +35,7 @@ import {
   snapshotWrongEvidenceKind,
 } from "./EvidenceFileEnvelope.js";
 import { readJsonFile } from "./JsonFiles.js";
+import { readAnalysisSnapshot } from "./binary/AnalysisSnapshotFiles.js";
 import {
   writeTextParts,
   type ArtifactResourceScope,
@@ -80,6 +81,31 @@ export const readImmutableEvidenceBundle = (
   operation = "import_evidence_bundle",
 ): Promise<Result<EvidenceBundle, EvidenceBundleFileFailure>> =>
   readBundle(path, true, signal, resources, operation);
+
+export const readEvidenceImport = async (
+  path: string,
+  options: { readonly snapshot: boolean; readonly immutable?: true },
+  signal?: AbortSignal,
+  resources?: ArtifactResourceScope,
+): Promise<Result<EvidenceBundle, EvidenceBundleFileFailure>> => {
+  const operation = "import_evidence_bundle";
+  if (!options.snapshot)
+    return readBundle(
+      path,
+      options.immutable === true,
+      signal,
+      resources,
+      operation,
+    );
+  const loaded = await readAnalysisSnapshot(path, signal, resources, operation);
+  if (!loaded.ok) return loaded;
+  return validateBundlePayloads(
+    loaded.value.evidence_bundle,
+    path,
+    operation,
+    signal,
+  );
+};
 
 export const readComparisonEvidenceBundles = async (
   leftPath: string,

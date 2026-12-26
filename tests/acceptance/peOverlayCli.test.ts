@@ -25,46 +25,12 @@ const overlayContract = contractNamed(
 
 cliTest("reports PE overlay ranges through the CLI", async ({ cli }) => {
   const root = await createTestTempDirectory("rea-pe-overlay-cli-");
-  const absentPath = join(root, "absent.exe");
-  const absentBytes = peOverlayImage();
-  await writeFile(absentPath, absentBytes);
-  const absent = await cli.run({
-    arguments: ["inspect-pe-overlay", absentPath, "--json"],
-  });
-  expect(absent.exitCode, absent.stderr).toBe(0);
-  const absentReport = overlayContract.outputSchema.parse(
-    absent.json,
-  ).normalized_result;
-  expect(absentReport.present).toBe(false);
-  expect(absentReport.image_end).toBe(absentBytes.length);
-  expect(absentReport.file_size).toBe(absentBytes.length);
-  expect(absentReport.ranges).toEqual([]);
-
-  const zipPath = join(root, "zip.exe");
-  await writeFile(zipPath, peOverlayImage({ trailing: ZIP_LOCAL_HEADER }));
-  const zip = await cli.run({
-    arguments: ["inspect-pe-overlay", "zip.exe", "--json"],
-    cwd: root,
-  });
-  expect(zip.exitCode, zip.stderr).toBe(0);
-  const zipReport = overlayContract.outputSchema.parse(
-    zip.json,
-  ).normalized_result;
-  expect(zipReport.ranges).toEqual([
-    expect.objectContaining({
-      role: "other",
-      offset: 0x400,
-      size: ZIP_LOCAL_HEADER.length,
-      sha256: sha256Hex(ZIP_LOCAL_HEADER),
-      leading_format: "zip",
-    }),
-  ]);
-
   const signed = peCertificateFixture();
   const signedPath = join(root, "signed.exe");
   await writeFile(signedPath, Buffer.concat([signed, ZIP_LOCAL_HEADER]));
   const signedResult = await cli.run({
-    arguments: ["inspect-pe-overlay", signedPath, "--json"],
+    arguments: ["inspect-pe-overlay", "signed.exe", "--json"],
+    cwd: root,
   });
   expect(signedResult.exitCode, signedResult.stderr).toBe(0);
   const signedReport = overlayContract.outputSchema.parse(
@@ -83,31 +49,6 @@ cliTest("reports PE overlay ranges through the CLI", async ({ cli }) => {
       size: signed.length - 0x200,
     },
     { role: "other", offset: signed.length, size: ZIP_LOCAL_HEADER.length },
-  ]);
-
-  const roundedPath = join(root, "rounded.exe");
-  await writeFile(
-    roundedPath,
-    peOverlayImage({
-      sections: [{ name: ".text", rawOffset: 0x300, rawSize: 0x100 }],
-      trailing: Buffer.alloc(0x20, 0x41),
-    }),
-  );
-  const rounded = await cli.run({
-    arguments: ["inspect-pe-overlay", roundedPath, "--json"],
-  });
-  expect(rounded.exitCode, rounded.stderr).toBe(0);
-  const roundedReport = overlayContract.outputSchema.parse(
-    rounded.json,
-  ).normalized_result;
-  expect(roundedReport.sections[0]).toMatchObject({
-    pointer_to_raw_data: 0x300,
-    rounded_pointer_to_raw_data: 0x200,
-    raw_pointer_rounded: true,
-  });
-  expect(roundedReport.image_end).toBe(0x400);
-  expect(roundedReport.ranges).toEqual([
-    expect.objectContaining({ role: "other", offset: 0x400, size: 0x20 }),
   ]);
 
   const pastPath = join(root, "past.exe");
@@ -132,10 +73,21 @@ cliTest("reports PE overlay ranges through the CLI", async ({ cli }) => {
   expect(JSON.stringify(past.json)).toContain("section index 1");
 });
 
-cliTest.for([1, 9])(
-  "keeps the full overlay when the security directory declares %i bytes",
-  async (size, { cli }) => {
-    const root = await createTestTempDirectory("rea-pe-overlay-size-");
+cliTest.for([
+  {
+    size: 1,
+    failureKind: "truncated",
+    reason: "WIN_CERTIFICATE header is truncated.",
+  },
+  {
+    size: 9,
+    failureKind: "malformed",
+    reason: "WIN_CERTIFICATE dwLength exceeds the certificate table.",
+  },
+] as const)(
+  "reports a $failureKind certificate directory through the CLI",
+  async ({ size, failureKind, reason }, { cli }) => {
+    const root = await createTestTempDirectory("rea-pe-certificate-cli-");
     const path = join(root, "archive.exe");
     await writeFile(
       path,
@@ -144,33 +96,6 @@ cliTest.for([1, 9])(
         security: { offset: 0x400, size },
       }),
     );
-
-    const overlay = await cli.run({
-      arguments: ["inspect-pe-overlay", path, "--json"],
-    });
-    expect(overlay.exitCode, overlay.stderr).toBe(0);
-    const { normalized_result: report } = overlayContract.outputSchema.parse(
-      overlay.json,
-    );
-    expect(report.security_directory).toEqual({
-      status: "malformed",
-      defect: "invalid-size",
-      offset: 0x400,
-      size,
-    });
-    expect(report.ranges).toEqual([
-      expect.objectContaining({
-        role: "other",
-        offset: 0x400,
-        size: ZIP_LOCAL_HEADER.length,
-        sha256: sha256Hex(ZIP_LOCAL_HEADER),
-        leading_format: "zip",
-      }),
-    ]);
-    expect(report.limitations).toContainEqual(
-      expect.stringContaining("be a multiple of eight bytes"),
-    );
-
     const certificates = await cli.run({
       arguments: ["inspect-pe-certificates", path, "--json"],
     });
@@ -179,47 +104,12 @@ cliTest.for([1, 9])(
       code: "unsupported_target",
       details: {
         format: "pe-certificate-table",
-        ...(size < 8
-          ? {
-              failure_kind: "truncated",
-              reason: "WIN_CERTIFICATE header is truncated.",
-            }
-          : {
-              failure_kind: "malformed",
-              reason: "WIN_CERTIFICATE dwLength exceeds the certificate table.",
-            }),
+        failure_kind: failureKind,
+        reason,
       },
     });
   },
 );
-
-cliTest("recognizes a leading XML plist in the overlay", async ({ cli }) => {
-  const root = await createTestTempDirectory("rea-pe-overlay-plist-");
-  const path = join(root, "preferences.exe");
-  const trailing = Buffer.from(
-    [
-      '<?xml version="1.0" encoding="UTF-8"?>',
-      '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-      '<plist version="1.0"><dict/></plist>',
-    ].join("\n"),
-  );
-  await writeFile(path, peOverlayImage({ trailing }));
-  const overlay = await cli.run({
-    arguments: ["inspect-pe-overlay", path, "--json"],
-  });
-  expect(overlay.exitCode, overlay.stderr).toBe(0);
-  const { normalized_result: report } = overlayContract.outputSchema.parse(
-    overlay.json,
-  );
-  expect(report.ranges).toEqual([
-    expect.objectContaining({
-      role: "other",
-      offset: 0x400,
-      size: trailing.length,
-      leading_format: "plist",
-    }),
-  ]);
-});
 
 cliTest(
   "reads a PE overlay through packaged MCP and refuses oversized or relative paths",

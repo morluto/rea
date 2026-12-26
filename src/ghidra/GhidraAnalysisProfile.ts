@@ -36,7 +36,10 @@ import {
   ghidraRiscvLanguageOverride,
   ghidraRiscvProfileParameters,
 } from "./GhidraRiscvProfile.js";
-import { ghidraXtensaProfileParameters } from "./GhidraXtensaProfile.js";
+import {
+  ghidraXtensaLanguageUnsupportedReason,
+  ghidraXtensaProfileParameters,
+} from "./GhidraXtensaProfile.js";
 import {
   ghidraPowerPcLanguage,
   ghidraPowerPcProfileParameters,
@@ -273,6 +276,19 @@ export const resolveGhidraAnalysisProfile = async (
   const dosCom = target.format === "dos-com";
   const dos = dosMz || dosCom;
   const pinnedLanguage = ghidraPinnedLanguage(target);
+  const xtensaLanguageReason = ghidraXtensaLanguageUnsupportedReason(
+    target,
+    languageOverride?.languageId,
+  );
+  if (xtensaLanguageReason !== null && languageOverride !== undefined)
+    return err(
+      languageOverrideConflict(languageOverride, xtensaLanguageReason, {
+        languageId: "Xtensa:LE:32:default",
+        ...(languageOverride.compilerSpecId === undefined
+          ? {}
+          : { compilerSpecId: languageOverride.compilerSpecId }),
+      }),
+    );
   const callerMaySelectLegacyMipsLanguage =
     target.architecture === "mips" && isLegacyMipsAdmission(target);
   if (

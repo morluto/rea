@@ -1335,8 +1335,9 @@ If an MP3 block has fewer than four bytes, REA keeps the entire block.
 Missing counts are null and artifact comparison marks those fields as
 unreadable.
 
-A header with an invalid length or nonzero reserved bits ends the previous
-stream. So does a `SoundStreamHead2` tag that declares 5.5 kHz for MP3 data.
+A header with an invalid length, nonzero reserved bits or a reserved compression
+format (7–10 or 12–15) ends the previous stream. So does a `SoundStreamHead2`
+tag that declares 5.5 kHz for MP3 data.
 The playback rate is advisory and can differ from the data rate.
 The limitation names the reason. REA skips blocks
 without a readable header on their timeline and keeps only the first block

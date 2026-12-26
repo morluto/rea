@@ -8,6 +8,7 @@ import { createCommandCli } from "../../support/cli/commandCli.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
+import { decode as decodeToon } from "@toon-format/toon";
 import { estimateTokenCount } from "tokenx";
 import { expect, it } from "vitest";
 import { parseAllDocuments } from "yaml";
@@ -76,6 +77,21 @@ const runFilteredCli = (
     ],
     expectedExitCode,
   );
+
+it.each([
+  [9007199254740993n, "9007199254740993"],
+  [-9007199254740993n, "-9007199254740993"],
+  [9007199254740991n, Number.MAX_SAFE_INTEGER],
+] as const)(
+  "preserves TOON integer %s when selecting a single field",
+  async (count, expected) => {
+    const result = { count };
+    const complete = await runFilteredCli(result, "toon");
+    const selected = await runFilteredCli(result, "toon", "count");
+    expect(decodeToon(complete)).toEqual({ count: expected });
+    expect(decodeToon(selected)).toBe(expected);
+  },
+);
 
 it.each([
   "report\n",
@@ -221,6 +237,11 @@ it.each([
   ["rows[1,].name", ["second", "third"]],
   ["rows[-1,].name", ["third"]],
   ["rows[,2].name", ["first", "second"]],
+  ["rows[0,1.99999999999999999].name", ["first"]],
+  ["rows[1.99999999999999999,].name", ["second", "third"]],
+  ["rows[-1.99999999999999999,].name", ["third"]],
+  ["rows[ -.99999999999999999 , 1. ].name", ["first"]],
+  ["rows[.9,-.9].name", []],
   ["rows[-9,2].name", ["first", "second"]],
   ["rows[2,1].name", []],
   ["rows[].name", ["first", "second", "third"]],
@@ -767,6 +788,16 @@ it("expires whole-row and field selections at shared boundaries and skips gaps",
       ],
     });
   }
+});
+
+it.each([
+  "values[0,1][0,1].value,values[0,1].1.value",
+  "values[0,1].1.value,values[0,1][0,1].value",
+])("unions a nested slice with a numeric cell path: %s", async (filter) => {
+  const values = [[{ value: "left", type: "text" }, { value: "right" }, {}]];
+  expect(JSON.parse(await runFilteredCli({ values }, "json", filter))).toEqual({
+    values: [[{ value: "left" }, { value: "right" }]],
+  });
 });
 
 it("reports conflicting nested properties in selector order even when their slices start later", async () => {

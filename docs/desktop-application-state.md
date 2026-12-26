@@ -351,7 +351,8 @@ each, with counts):
   written `~0` and `~1` as in a JSON pointer, so `[a/b]` `c` and `[a]` `b/c`
   stay apart.
 - `rows` for SQLite: `table:` and the row's primary key, or the whole row when
-  the table has none.
+  the table has none. When a table rebuild only reorders the columns, REA
+  compares cells by column name and lists whole rows in the final column order.
 - `content` for binary files, and `unreadable` when either version has no
   view.
 

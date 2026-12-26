@@ -16,6 +16,7 @@ import { resolveHopperAnalysisProfile } from "../dist/hopper/HopperAnalysisProfi
 import { HopperApplicationLauncher } from "../dist/hopper/BridgeLauncher.js";
 import { HopperClient } from "../dist/hopper/HopperClient.js";
 import { HOPPER_PROVIDER_IDENTITY } from "../dist/hopper/HopperProviderMetadata.js";
+import { HOPPER_SHUTDOWN_TIMEOUT_MS } from "../dist/hopper/HopperSessionValues.js";
 import { loadRealHopperFixtureTargets } from "./lib/real-hopper-fixture.mjs";
 
 assert.equal(platform(), "darwin", "This lane requires native macOS Hopper");
@@ -152,7 +153,15 @@ async function verifyActiveDeadline(client, address) {
     activity?.requestId === timeout.requestId &&
     activity.operation === timeout.operation &&
     activity.callerState === "timed_out";
-  const health = await client.callToolIfReady("health");
+  const signal = AbortSignal.timeout(HOPPER_SHUTDOWN_TIMEOUT_MS);
+  const health = await client.callToolIfReady("health", {}, { signal });
+  if (signal.aborted)
+    throw new Error(
+      "Timed out waiting for health on the existing Hopper bridge",
+      {
+        cause: signal.reason,
+      },
+    );
   assert.ok(health, "Cannot verify recovery on the existing Hopper bridge");
   if (!health.ok) throw health.error;
   assert.equal(client.requestActivity(), null);

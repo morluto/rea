@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 
+import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { jvmFixtureExecution } from "../../fixtures/jvmExecution.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -618,6 +619,44 @@ describe("CLI one-shot command imports", () => {
     ).resolves.toEqual(new Set(["inspect-byte-entropy"]));
   });
 
+  it("opens a managed target without loading desktop providers or the shared operation catalog", async () => {
+    const dir = await createTestTempDirectory("rea-managed-startup-");
+    const target = join(dir, "sample.dll");
+    await writeFile(target, buildManagedPeFixture());
+    const modules = [
+      ...BUNDLED_WORKFLOWS,
+      {
+        name: "managed",
+        path: "/dist/dotnet/ManagedStaticProvider.js",
+        bundledSource: true,
+      },
+      {
+        name: "ghidra",
+        path: "/dist/ghidra/GhidraProvider.js",
+        bundledSource: true,
+      },
+      {
+        name: "hopper",
+        path: "/dist/hopper/HopperProvider.js",
+        bundledSource: true,
+      },
+      { name: "ida", path: "/dist/ida/IdaProvider.js", bundledSource: true },
+      { name: "kuna", path: "/dist/kuna/KunaProvider.js", bundledSource: true },
+    ];
+    await expect(
+      resolvedPackages(
+        [
+          "scripts/rea.mjs",
+          "inspect-managed-artifact",
+          target,
+          "--json",
+          "--no-retain",
+        ],
+        modules,
+      ),
+    ).resolves.toEqual(new Set(["managed"]));
+  });
+
   it("loads summary projection and bundle delivery only when requested", async () => {
     const source = await createTestTempDirectory("rea-cli-js-summary-imports-");
     await writeFile(join(source, "index.js"), "export const answer = 42;\n");
@@ -770,6 +809,39 @@ describe("Bundled heavy startup controls", () => {
       HEAVY_SHARED_MODULES,
     );
     expect(appContractResolved).toContain("application-tool-contracts");
+  });
+
+  it("skips unrelated output schemas and defers managed workflows during inspection", async () => {
+    const entries = [
+      {
+        name: "shared",
+        path: "/dist/contracts/toolOutputSchemaGroups.js",
+        bundledSource: true,
+      },
+      {
+        name: "inspection",
+        path: "/dist/contracts/managed/managedToolContracts.js",
+        bundledSource: true,
+      },
+      {
+        name: "workflow",
+        path: "/dist/contracts/managed/managedWorkflowToolContracts.js",
+        bundledSource: true,
+      },
+      {
+        name: "comparison",
+        path: "/dist/application/managed/ManagedMemberComparisonService.js",
+        bundledSource: true,
+      },
+    ];
+    const resolveSchema = (name: string) =>
+      resolvedPackages(["scripts/rea.mjs", name, "--schema"], entries);
+    const comparison = await resolveSchema("compare-managed-members");
+    expect(comparison).toContain("workflow");
+    expect(comparison).not.toContain("shared");
+    await expect(resolveSchema("inspect-managed-artifact")).resolves.toEqual(
+      new Set(["inspection"]),
+    );
   });
 
   it("does not load AnalysisView, session, or application contract barrels for single-command startup", async () => {

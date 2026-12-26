@@ -55,8 +55,6 @@ export const createElectronEvidence = (
 const parameters = (
   input: ListElectronTargetsInput | InspectElectronPageInput,
 ): EvidenceObservation["parameters"] => ({
-  // A browser socket's identifier gates access, so Evidence keeps the
-  // redacted endpoint.
   cdp_endpoint: input.cdp_endpoint.recorded,
   ...("target_id" in input
     ? {

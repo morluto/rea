@@ -13,6 +13,10 @@ import { once } from "node:events";
 import { expect } from "vitest";
 import { UNKNOWN_CONTRACT_EXAMPLES } from "../../../src/contracts/unknownContractExamples.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
+import {
+  CPU,
+  machoImage,
+} from "../../../src/artifacts/apple/MachoImage.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { waitForExit } from "../../support/process/processFixture.js";
@@ -126,6 +130,32 @@ cliTest(
     expect(valid.exitCode).toBe(0);
     expect(lines(valid.stdout)).toMatchObject([
       { id: list.id, tool: list.tool, status: "ok" },
+    ]);
+  },
+);
+
+cliTest.for([
+  ["default output", []],
+  ["--jsonl", ["--jsonl"]],
+  ["--format jsonl", ["--format", "jsonl"]],
+] as const)(
+  "writes one JSONL error for invalid batch arguments with %s",
+  async ([_name, flags], { cli }) => {
+    const failure = await cli.run({
+      arguments: ["batch", "-", "--timeout-ms", "0", ...flags],
+      input: "not JSON",
+    });
+    expect(failure.exitCode).toBe(1);
+    expect(lines(failure.stdout)).toMatchObject([
+      {
+        $rea: "jsonl/v1",
+        type: "error",
+        ok: false,
+        result: {
+          code: "VALIDATION_ERROR",
+          fieldErrors: [{ path: "timeoutMs" }],
+        },
+      },
     ]);
   },
 );
@@ -431,7 +461,7 @@ cliTest.for([
   },
 );
 
-cliTest.for(["../escape", "CON", "x.", "A/a"])(
+cliTest.for(["../escape", "CON", "COM0", "lpt0.review", "x.", "A/a"])(
   "rejects nonportable output ID %s",
   async (id, { cli }) => {
     const root = await createTestTempDirectory("rea-batch-id-");
@@ -685,6 +715,103 @@ cliTest.for([2, 3])(
   },
 );
 
+cliTest.skipIf(process.platform !== "darwin")(
+  "reports the saved snapshot path when a batch is cancelled after publication",
+  async ({ cli }) => {
+    const root = await realpath(
+      await createTestTempDirectory("rea-batch-snapshot-cancel-"),
+    );
+    const binary = join(root, "owned.macho");
+    const snapshot = join(root, "snapshot.json");
+    const marker = join(root, "observed.json");
+    await writeFile(binary, machoImage({ cpu: CPU.arm64, commands: [] }));
+    const result = await cli.run({
+      arguments: ["batch", "-", "--target", binary, "--snapshot", snapshot],
+      input: JSON.stringify([
+        {
+          id: "dispatch",
+          tool: "inspect_native_dispatch_metadata",
+          arguments: {},
+        },
+      ]),
+      freshProcess: true,
+      environment: {
+        HOME: root,
+        REA_ANALYSIS_PROVIDER: "auto",
+        HOPPER_LAUNCHER_PATH: join(root, "missing-hopper"),
+        GHIDRA_INSTALL_DIR: join(root, "missing-ghidra"),
+        JAVA_HOME: join(root, "missing-java"),
+        REA_IDA_MCP_CONFIG: join(root, "missing-ida.json"),
+        REA_KUNA_COMMAND: join(root, "missing-kuna"),
+        REA_KUNA_CACHE_DIR: join(root, "missing-kuna-cache"),
+        REA_LOG_LEVEL: "silent",
+        NODE_OPTIONS: `--import=${pathToFileURL(resolve("tests/fixtures/evidencePublicationPreload.mjs")).href}`,
+        REA_TEST_EVIDENCE_PUBLICATION: JSON.stringify({
+          prefix: join(root, ".rea-write-"),
+          marker,
+          phase: "publication",
+          signal: "SIGTERM",
+          delivery: "event",
+        }),
+      },
+    });
+    expect(result.exitCode, result.stderr + result.stdout.slice(-1500)).toBe(
+      143,
+    );
+    expect(JSON.parse(await readFile(marker, "utf8"))).toMatchObject({
+      phase: "publication",
+      signal: "SIGTERM",
+    });
+    const responses = lines(result.stdout);
+    expect(responses).toMatchObject([
+      { id: "batch-open", status: "ok" },
+      { id: "dispatch", status: "ok" },
+    ]);
+    expect(JSON.parse(await readFile(snapshot, "utf8"))).toMatchObject({
+      evidence_bundle: {
+        records: expect.arrayContaining([responses[1].result]),
+      },
+    });
+    expect(lines(result.stderr)).toMatchObject([
+      {
+        id: null,
+        tool: "batch",
+        status: "error",
+        error: {
+          category: "cancelled",
+          details: {
+            diagnostics: { batch_failed: false, published_path: snapshot },
+          },
+        },
+      },
+    ]);
+  },
+);
+
+cliTest(
+  "rejects directory-form snapshot paths before creating any batch outputs",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-batch-snapshot-directory-");
+    const directory = join(root, "results");
+    const endings =
+      process.platform === "win32"
+        ? ["/", "\\", "/.", "\\.."]
+        : ["/", "/.", "/.."];
+    for (const ending of endings) {
+      const path = join(root, "missing") + ending;
+      const result = await cli.run({
+        arguments: ["batch", "-", "--out", directory, "--snapshot", path],
+        input: JSON.stringify([list]),
+      });
+      expect(await readdir(root)).toEqual([]);
+      expect(result.exitCode).toBe(1);
+      expect(lines(result.stdout)).toMatchObject([
+        { id: null, error: { details: { reason: "not-file", path } } },
+      ]);
+    }
+  },
+);
+
 cliTest.runIf(process.platform !== "win32")(
   "writes through the selected parent and catches aliased snapshot destinations before dispatch",
   async ({ cli }) => {
@@ -695,17 +822,6 @@ cliTest.runIf(process.platform !== "win32")(
     await symlink(join(target, "child"), link);
     const out = `${link}/../results`;
     const input = JSON.stringify([list]);
-    const trailing = await cli.run({
-      arguments: ["batch", "-", "--snapshot", `${target}/missing/`],
-      input,
-    });
-    expect(trailing.exitCode).toBe(1);
-    expect(lines(trailing.stdout)).toMatchObject([
-      {
-        id: null,
-        error: { details: { reason: "not-file", path: `${target}/missing/` } },
-      },
-    ]);
     const collision = await cli.run({
       arguments: [
         "batch",

@@ -9,12 +9,14 @@ import { BinaryReader } from "../domain/binaryContainer.js";
 import {
   decodeLimit,
   malformedInput,
+  ParseFailureError,
   truncatedInput,
 } from "../domain/parseFailure.js";
 import type {
   ErlangBeam,
   InspectErlangBeamInput,
 } from "../domain/erlang/beam.js";
+import { openBeamForm } from "./BeamCompression.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
@@ -49,7 +51,7 @@ const requireRange = (
   if (!isSafeByteRange(offset, length) || offset > boundary - length)
     failTruncated(
       detail ??
-        `BEAM range ${String(offset)} + ${String(length)} leaves the artifact.`,
+        `BEAM range ${String(offset)} + ${String(length)} leaves the module.`,
       {
         offset,
         field,
@@ -270,7 +272,39 @@ const beamLimitations = (
 };
 
 export const parseErlangBeamFromHandle = async (
-  handle: StableArtifactHandle,
+  stored: StableArtifactHandle,
+  artifact: ErlangBeam["artifact"],
+  input: InspectErlangBeamInput,
+): Promise<ErlangBeam> => {
+  const form = await openBeamForm(stored, input);
+  try {
+    return await parseBeamForm(form, artifact, input);
+  } catch (cause) {
+    if (
+      form.decompressed === undefined ||
+      !(cause instanceof ParseFailureError)
+    )
+      throw cause;
+    const failure = cause.failure;
+    throw new ParseFailureError(
+      {
+        ...failure,
+        detail: `Decompressed BEAM module. ${failure.detail}`,
+        ...(failure.offset === undefined
+          ? {}
+          : { offsetSpace: "decompressed" }),
+      },
+      { cause },
+    );
+  }
+};
+
+const parseBeamForm = async (
+  {
+    handle,
+    decompressed,
+    limitations: storageLimitations,
+  }: Awaited<ReturnType<typeof openBeamForm>>,
   artifact: ErlangBeam["artifact"],
   input: InspectErlangBeamInput,
 ): Promise<ErlangBeam> => {
@@ -345,14 +379,13 @@ export const parseErlangBeamFromHandle = async (
     ["ImpT", importTable?.trailingBytes ?? 0],
     ["FunT", lambdaTable?.trailingBytes ?? 0],
   ] as const;
-  const unexamined = beamLimitations(
-    paddingLimitations,
-    formEnd,
-    trailingBytes,
-    tableTails,
-  );
+  const unexamined = [
+    ...storageLimitations,
+    ...beamLimitations(paddingLimitations, formEnd, trailingBytes, tableTails),
+  ];
   return {
     artifact,
+    ...(decompressed === undefined ? {} : { decompressed }),
     form: { location: { offset: 0, bytes: formEnd }, size: formSize },
     chunks,
     atoms,

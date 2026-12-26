@@ -121,32 +121,31 @@ describe("JSON-line bridge reader", () => {
     expect(delivered).toEqual([4]);
   });
 
-  it("refuses an unterminated reply past the ceiling without waiting for its LF", () => {
-    const { reader, failures } = readerFor({ maxReplyBytes: 1024 });
-
-    reader.push(Buffer.from('{"id":1,"ok":true,"result":"'));
-    reader.push(Buffer.alloc(1024, 0x78));
-
-    expect(failures).toEqual([
-      { kind: "reply_oversize", maximumBytes: 1024, observedBytes: 1052 },
-    ]);
-  });
-
-  it("refuses a complete reply line longer than the ceiling", () => {
-    const { reader, delivered, failures } = readerFor({
-      inFlight: [1],
-      maxReplyBytes: 64,
-    });
-
-    reader.push(
-      Buffer.from(`{"id":1,"ok":true,"result":"${"x".repeat(64)}"}\n`),
-    );
-
-    expect(delivered).toEqual([]);
-    expect(failures).toMatchObject([
-      { kind: "reply_oversize", maximumBytes: 64 },
-    ]);
-  });
+  it.each(["complete", "unterminated"] as const)(
+    "refuses an oversized %s reply before delivery",
+    (frame) => {
+      const { reader, delivered, failures } = readerFor({
+        inFlight: [1],
+        maxReplyBytes: 64,
+      });
+      const prefix = '{"id":1,"ok":true,"result":"';
+      const content = "x".repeat(64);
+      if (frame === "complete")
+        reader.push(Buffer.from(`${prefix}${content}"}\n`));
+      else {
+        reader.push(Buffer.from(prefix));
+        reader.push(Buffer.from(content));
+      }
+      expect(delivered).toEqual([]);
+      expect(failures).toEqual([
+        {
+          kind: "reply_oversize",
+          maximumBytes: 64,
+          observedBytes: frame === "complete" ? 94 : 92,
+        },
+      ]);
+    },
+  );
 
   it("reports malformed UTF-8 as its own failure", () => {
     const { reader, failures } = readerFor({ inFlight: [1] });

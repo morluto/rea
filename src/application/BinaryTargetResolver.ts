@@ -7,6 +7,7 @@ import {
   artifactNameForClassification,
   namedArtifactFormat,
 } from "../domain/artifactNameSelection.js";
+import { mayHaveSourceMapPrefix } from "../domain/sourceMapPrefix.js";
 import { createCachedPrefixReader } from "../filesystem/readFileHandleRange.js";
 import { hasXarMagic } from "../domain/binaryContainer.js";
 import {
@@ -144,7 +145,7 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
 const UNRECOGNIZED_FORMAT_REMEDIATION =
-  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
+  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. If it could be a device update, extract_firmware looks for firmware layers anywhere in it, such as a compressed file system, and returns the programs inside. It needs Linux and Unblob. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
 
 export interface BinaryTargetResolverOptions {
   readonly cwd?: string;
@@ -1325,7 +1326,11 @@ const detectArtifactFormat = async (
   if (isTruncatedQualcommMbnSelection(path, recognitionPrefix, initial.size))
     return "qualcomm-mbn";
   const named = namedArtifactFormat(lower);
-  if (named !== undefined && !claimsExecutableHeader(magic, initial.size))
+  if (
+    named !== undefined &&
+    !claimsExecutableHeader(magic, initial.size) &&
+    (named !== "source-map" || mayHaveSourceMapPrefix(magic))
+  )
     return named;
   if (isTruncatedRiffXma2Selection(path, recognitionPrefix, initial.size))
     return "riff-xma2";

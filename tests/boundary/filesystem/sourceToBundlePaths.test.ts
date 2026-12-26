@@ -8,7 +8,7 @@ import { expect, it } from "vitest";
 import { analyzeJavaScriptFixture } from "../../support/javascriptApplicationScope.js";
 import { parseApplicationGraphEvidence } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
 import { findApplicationFeatureSeeds } from "../../../src/domain/javascript/javascriptFeatureSeed.js";
-import { compareSourceToBundle } from "../../../src/domain/javascript/sourceToBundleComparison.js";
+import { compareSourceToBundle } from "../../support/sourceToBundle.js";
 import {
   resolveJavaScriptSourceMapReference,
   resolveJavaScriptSourceMapUrl,
