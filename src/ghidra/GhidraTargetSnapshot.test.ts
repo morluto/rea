@@ -71,11 +71,18 @@ const stagedSnapshot = (source: string, runtime: string, sha256: string) => {
   return {
     stagedBundle,
     stagedDwarf: join(stagedBundle, "Contents", "Resources", "DWARF", name),
-    stage: (options: Parameters<typeof createGhidraTargetSnapshot>[3] = {}) =>
-      createGhidraTargetSnapshot(source, runtime, sha256, {
-        platform: "linux",
-        ...options,
-      }),
+    stage: async (
+      options: Parameters<typeof createGhidraTargetSnapshot>[3] = {},
+    ) => {
+      const snapshot = await createGhidraTargetSnapshot(
+        source,
+        runtime,
+        sha256,
+        { platform: "linux", ...options },
+      );
+      expect(snapshot.path).toBe(join(runtime, name));
+      return snapshot;
+    },
     expectNoStagedCompanion: () =>
       expect(stat(stagedBundle)).rejects.toMatchObject({ code: "ENOENT" }),
   };
