@@ -25,60 +25,58 @@ it("decodes strings that span short physical reads at their file offsets", async
   ]);
   await writeFile(path, bytes);
   let shortReads = 0;
-  const service = new FileStringsService({
-    stat,
-    open: async (...args) => {
-      const file = await open(...args);
-      const read = file.read.bind(file);
-      Object.defineProperty(file, "read", {
-        value: async (
-          buffer: Buffer,
-          offset: number,
-          length: number,
-          position: number,
-        ) => {
-          const result = await read(
-            buffer,
-            offset,
-            Math.min(length, 7),
-            position,
-          );
-          if (result.bytesRead > 0 && result.bytesRead < length)
-            shortReads += 1;
-          return result;
-        },
-      });
-      return file;
+  const service = closedAfterTest(
+    new FileStringsService({
+      stat,
+      open: async (...args) => {
+        const file = await open(...args);
+        const read = file.read.bind(file);
+        Object.defineProperty(file, "read", {
+          value: async (
+            buffer: Buffer,
+            offset: number,
+            length: number,
+            position: number,
+          ) => {
+            const result = await read(
+              buffer,
+              offset,
+              Math.min(length, 7),
+              position,
+            );
+            if (result.bytesRead > 0 && result.bytesRead < length)
+              shortReads += 1;
+            return result;
+          },
+        });
+        return file;
+      },
+    }),
+  );
+  const result = await service.inspect({ path, offset: 1 });
+  if (!result.ok) throw result.error;
+  const report = fileStringsSchema.parse(result.value.normalized_result);
+  expect(report.window).toEqual({ offset: 1, length: bytes.length - 1 });
+  expect(report.strings).toEqual([
+    {
+      offset: 3,
+      byte_length: 15,
+      encoding: "utf-8",
+      length: 13,
+      value: "prefix-€-text",
     },
-  });
-  try {
-    const result = await service.inspect({ path, offset: 1 });
-    if (!result.ok) throw result.error;
-    const report = fileStringsSchema.parse(result.value.normalized_result);
-    expect(report.window).toEqual({ offset: 1, length: bytes.length - 1 });
-    expect(report.strings).toEqual([
-      {
-        offset: 3,
-        byte_length: 15,
-        encoding: "utf-8",
-        length: 13,
-        value: "prefix-€-text",
-      },
-      {
-        offset: 21,
-        byte_length: 22,
-        encoding: "utf-16le",
-        length: 11,
-        value: "wide string",
-      },
-    ]);
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
-    expect(report.artifact).toEqual({ path, bytes: bytes.length, sha256 });
-    expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
-    expect(shortReads).toBeGreaterThan(0);
-  } finally {
-    await service.close();
-  }
+    {
+      offset: 21,
+      byte_length: 22,
+      encoding: "utf-16le",
+      length: 11,
+      value: "wide string",
+    },
+  ]);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  expect(report.artifact).toEqual({ path, bytes: bytes.length, sha256 });
+  expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
+  expect(shortReads).toBeGreaterThan(0);
 });
 
 it("forwards the caller's cancellation to the inspection", async () => {
