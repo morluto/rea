@@ -1894,6 +1894,8 @@ it.each([
 });
 
 it.each([
+  ["src/browser/CdpCaptureEventHandlers.ts", { web_runtime: true }],
+  ["src/browser/assets/PageScriptCapture.ts", { web_runtime: true }],
   [
     "scripts/verify-solc-artifacts.mjs",
     { code: true, evm: true, package: false, browser: false },

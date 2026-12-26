@@ -677,6 +677,10 @@
 
 - Decode inline `data:` source maps in web bundle analysis without fetching them, and report only `data:` for them in passive script inventory. [#23275](https://github.com/morluto/rea/pull/23275). Thanks @sx4im.
 
+- Attribute observed browser worker scripts and activity to selected targets, retain unknown ownership when the browser cannot establish it, and include approved worker sources in script exports. Inline source-map declarations retain the `data:` marker. [#883](https://github.com/morluto/rea/issues/883). Thanks @cyanseek.
+
+- Compare partially known HTTP response samples within a per-comparison work limit. Report unresolved comparisons alongside any confirmed changes. [#2068](https://github.com/morluto/rea/pull/2068). Thanks @cyanseek.
+
 - Accept Playwright 1.65.2 HAR captures that contain a failed request or an IPv6 server address. [#23531](https://github.com/morluto/rea/pull/23531). Thanks @Plastic-time.
 
 - Report .NET resource name records that the hash table does not list as unknown inventory coverage, instead of complete. [#24020](https://github.com/morluto/rea/pull/24020). Thanks @Plastic-time.
