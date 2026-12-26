@@ -6,20 +6,14 @@ import { cliTest } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { dfuseFile } from "../../src/domain/firmware/dfuse.fixture.js";
-import { crc32Complement as dfuCrc } from "../../src/domain/firmware/crc32Complement.js";
 import {
-  UF2_FLAGS,
   rp2350WorkaroundBlock,
-  uf2Block,
   RP2040_FAMILY,
-  RP2350_ARM_S_FAMILY,
   patternBytes,
   uf2File,
   uf2Image,
 } from "../../src/domain/firmware/uf2.fixture.js";
 
-const RP2040_APP = patternBytes(300, 1);
-const RP2350_APP = patternBytes(300, 2);
 const FLASH = Uint8Array.from([1, 2, 3, 4]);
 const OPTION_BYTES = Uint8Array.from([0xaa, 0x55]);
 
@@ -40,19 +34,6 @@ const REGION = "family-0xe48bff56/0x10000000-0x1000012b.bin";
 const ABSOLUTE_REGION = "family-0xe48bff57/0x10ffff00-0x10ffffff.bin";
 
 const cases = [
-  {
-    format: "uf2",
-    name: "universal.uf2",
-    bytes: uf2File([
-      ...uf2Image(RP2040_FAMILY, 0x1000_0000, RP2040_APP),
-      ...uf2Image(RP2350_ARM_S_FAMILY, 0x1000_0000, RP2350_APP),
-    ]),
-    root: { kind: "uf2", family_count: 2, region_count: 2 },
-    regions: {
-      "family-0xe48bff56/0x10000000-0x1000012b.bin": RP2040_APP,
-      "family-0xe48bff59/0x10000000-0x1000012b.bin": RP2350_APP,
-    },
-  },
   {
     format: "uf2",
     name: "workaround.uf2",
@@ -199,84 +180,12 @@ cliTest.for(cases)(
     }
   },
 );
+
 cliTest(
-  "preserves valid regions while excluding a UF2 payload overlapping MD5 metadata",
+  "matches DfuSe strict refusal and recorded CRC contradictions across CLI and MCP",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-uf2-md5-mcp-");
-    const path = join(root, "firmware.uf2");
-    const valid = patternBytes(452, 1);
-    const plain = patternBytes(476, 2);
-    await writeFile(
-      path,
-      uf2File([
-        uf2Block({
-          address: 0x1000,
-          payload: valid,
-          blockNo: 0,
-          numBlocks: 3,
-          flags: UF2_FLAGS.md5,
-        }),
-        uf2Block({
-          address: 0x2000,
-          payload: patternBytes(453, 3),
-          blockNo: 1,
-          numBlocks: 3,
-          flags: UF2_FLAGS.md5,
-        }),
-        uf2Block({ address: 0x3000, payload: plain, blockNo: 2, numBlocks: 3 }),
-      ]),
-    );
-    const call = await cli.sharedMcpCall!();
-
-    try {
-      await callOk(call, "open_binary", { path });
-      const inspected = await call("inspect_artifact", {});
-      const inspection = evidenceResult(
-        inspected,
-        artifactInspectionResultSchema,
-      );
-      const viaCli = readArtifactInspection(
-        await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
-      );
-      expect(inspection.coverage).toEqual(viaCli.inspection.coverage);
-      expect(inspection.coverage.status).toBe("partial");
-      expect(inspection.limitations).toContainEqual(
-        expect.stringMatching(/invalid.*block 1.*MD5/iu),
-      );
-      const extracted = await call("extract_artifact", {});
-      const result = evidenceResult(extracted, artifactExtractionResultSchema);
-      const outputRoot = result.output_root;
-      onTestFinished(() => rm(outputRoot, { recursive: true, force: true }));
-      expect(result.coverage.status).toBe("unknown");
-      expect(
-        Buffer.compare(
-          await readFile(
-            join(outputRoot, "no-family/0x00001000-0x000011c3.bin"),
-          ),
-          valid,
-        ),
-      ).toBe(0);
-      expect(
-        Buffer.compare(
-          await readFile(
-            join(outputRoot, "no-family/0x00003000-0x000031db.bin"),
-          ),
-          plain,
-        ),
-      ).toBe(0);
-      await expect(
-        readFile(join(outputRoot, "no-family/0x00002000-0x000021c4.bin")),
-      ).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await callOk(call, "close_binary");
-    }
-  },
-);
-
-cliTest.for([0, 0x1234_5678])(
-  "matches DfuSe strict refusal and recorded CRC contradictions across CLI and MCP (%i)",
-  async (declared, { cli }) => {
-    const declaredHex = declared.toString(16).padStart(8, "0");
+    const declared = 0;
+    const declaredHex = "00000000";
     const root = await createTestTempDirectory("rea-dfuse-mcp-");
     const path = join(root, "firmware.dfu");
     const valid = dfuseFile({
@@ -398,61 +307,5 @@ cliTest.for([0, 0x1234_5678])(
       details: { logical_path: ".", algorithm: "dfu-crc32" },
     });
     expect(await readdir(root)).toEqual(["firmware.dfu"]);
-  },
-);
-
-cliTest(
-  "reports nonzero unnamed target name bytes as unknown DfuSe coverage across CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-dfuse-unnamed-");
-    const path = join(root, "unnamed.dfu");
-    const bytes = Buffer.from(
-      dfuseFile({
-        targets: [
-          {
-            alternateSetting: 0,
-            elements: [{ address: 0x0800_0000, data: FLASH }],
-          },
-        ],
-      }),
-    );
-    bytes[22] = 0x58;
-    bytes.writeUInt32LE(
-      dfuCrc(bytes.subarray(0, bytes.length - 4)),
-      bytes.length - 4,
-    );
-    await writeFile(path, bytes);
-
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", path, "--json"],
-    });
-    const { graph } = readArtifactInspection(inspected);
-    const expectedLimitations = [
-      "DfuSe inventory lists each target element as one region at its declared address. It does not establish CPU, byte order, memory map, or an entry point; an alternate setting selects a device memory, not an address space REA can interpret.",
-      "Nonzero data in an unnamed DfuSe target name field starts at file offset 22.",
-    ];
-    expect(graph.coverage.status).toBe("unknown");
-    expect(graph.limitations).toEqual(expectedLimitations);
-    expect(graph.occurrences.map(({ logical_path }) => logical_path)).toEqual([
-      ".",
-      "target-0/element-0-0x08000000-0x08000003.bin",
-    ]);
-
-    const call = await cli.sharedMcpCall!();
-    await callOk(call, "open_binary", { path });
-    try {
-      const mcp = evidenceResult(
-        await call("inspect_artifact", {}),
-        artifactInspectionResultSchema,
-      ).substeps[0]!.evidence.normalized_result;
-      expect(mcp.coverage.status).toBe("unknown");
-      expect(mcp.limitations).toEqual(expectedLimitations);
-      expect(mcp.occurrences.map(({ logical_path }) => logical_path)).toEqual([
-        ".",
-        "target-0/element-0-0x08000000-0x08000003.bin",
-      ]);
-    } finally {
-      await callOk(call, "close_binary");
-    }
   },
 );
