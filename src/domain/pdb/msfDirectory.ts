@@ -53,10 +53,16 @@ export class MsfBlockClaims {
 
 const readBlockIndexes = (
   reader: BinaryReader,
-  offset: number,
-  count: number,
   claims: MsfBlockClaims,
-  owner: string,
+  {
+    owner,
+    offset,
+    count,
+  }: {
+    readonly owner: string;
+    readonly offset: number;
+    readonly count: number;
+  },
 ): Uint32Array => {
   const blocks = new Uint32Array(count);
   for (let index = 0; index < count; index++) {
@@ -86,13 +92,11 @@ export const parseMsfBlockMap = (
   claims: MsfBlockClaims,
 ): MsfStream => ({
   bytes: superblock.directoryBytes,
-  blocks: readBlockIndexes(
-    new BinaryReader(bytes, true, PDB_FORMAT),
-    0,
-    msfBlocksFor(superblock.directoryBytes, superblock.blockSize),
-    claims,
-    "stream directory",
-  ),
+  blocks: readBlockIndexes(new BinaryReader(bytes, true, PDB_FORMAT), claims, {
+    owner: "stream directory",
+    offset: 0,
+    count: msfBlocksFor(superblock.directoryBytes, superblock.blockSize),
+  }),
 });
 
 export const parseMsfDirectory = (
@@ -124,7 +128,11 @@ export const parseMsfDirectory = (
       );
     streams.push({
       bytes: nil ? null : size,
-      blocks: readBlockIndexes(reader, at, blocks, claims, owner),
+      blocks: readBlockIndexes(reader, claims, {
+        owner,
+        offset: at,
+        count: blocks,
+      }),
     });
     at += blocks * MSF_INDEX_BYTES;
   }
@@ -140,8 +148,7 @@ export const parseMsfDirectory = (
 export function* msfStreamRanges(
   stream: MsfStream,
   blockSize: number,
-  start: number,
-  length: number,
+  { offset: start, length }: MsfByteRange,
 ): Generator<MsfByteRange, void, undefined> {
   const end = start + length;
   let at = start;

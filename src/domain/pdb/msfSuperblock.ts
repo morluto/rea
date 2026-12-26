@@ -7,20 +7,20 @@ import {
 } from "../parseFailure.js";
 
 export const PDB_FORMAT = "pdb";
-export const MSF_SUPERBLOCK_BYTES = 56;
+const MSF_SUPERBLOCK_BYTES = 56;
 export const MSF_BLOCK_SIZES = [512, 1024, 2048, 4096] as const;
-export type MsfBlockSize = (typeof MSF_BLOCK_SIZES)[number];
+type MsfBlockSize = (typeof MSF_BLOCK_SIZES)[number];
 
 const LARGE_BLOCK_SIZES: readonly number[] = [8192, 16384, 32768];
-export const MSF_7_MAGIC = Buffer.from(
+const MSF_7_MAGIC = Buffer.from(
   "Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0",
   "latin1",
 );
-export const MSF_2_MAGIC = Buffer.from(
+const MSF_2_MAGIC = Buffer.from(
   "Microsoft C/C++ program database 2.00\r\n\x1aJG",
   "latin1",
 );
-export const PORTABLE_PDB_MAGIC = Buffer.from("BSJB", "latin1");
+const PORTABLE_PDB_MAGIC = Buffer.from("BSJB", "latin1");
 
 export const MSF_INDEX_BYTES = 4;
 

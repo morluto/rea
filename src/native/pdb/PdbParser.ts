@@ -25,6 +25,7 @@ import {
   msfStreamRanges,
   parseMsfBlockMap,
   parseMsfDirectory,
+  type MsfByteRange,
   type MsfStream,
 } from "../../domain/pdb/msfDirectory.js";
 import {
@@ -49,7 +50,7 @@ const TYPE_STREAM = 2;
 const ID_STREAM = 4;
 const EMPTY = Buffer.alloc(0);
 
-export const pdbStoredName = (bytes: Buffer): PdbStoredName => {
+const storedName = (bytes: Buffer): PdbStoredName => {
   const text = decodeUtf8PreservingBomOrNull(bytes);
   return text === null ? { text, bytes_hex: bytes.toString("hex") } : { text };
 };
@@ -58,11 +59,10 @@ const readStream = async (
   handle: StableArtifactHandle,
   { blockSize }: MsfSuperblock,
   stream: MsfStream,
-  start: number,
-  length: number,
+  span: MsfByteRange,
 ): Promise<Buffer> => {
   const parts: Buffer[] = [];
-  for (const range of msfStreamRanges(stream, blockSize, start, length))
+  for (const range of msfStreamRanges(stream, blockSize, span))
     parts.push(
       await readAdmittedRange("PDB", handle, range.offset, range.length),
     );
@@ -80,13 +80,10 @@ const readContainer = async (handle: StableArtifactHandle) => {
   );
   const streams = parseMsfDirectory(
     superblock,
-    await readStream(
-      handle,
-      superblock,
-      directory,
-      0,
-      superblock.directoryBytes,
-    ),
+    await readStream(handle, superblock, directory, {
+      offset: 0,
+      length: superblock.directoryBytes,
+    }),
     claims,
   );
   return { superblock, streams };
@@ -131,8 +128,8 @@ const pageModules = async (
     total,
     rows: selected.map((record, index) => ({
       index: offset + index,
-      name: pdbStoredName(record.name),
-      object_file: pdbStoredName(record.objectFile),
+      name: storedName(record.name),
+      object_file: storedName(record.objectFile),
       symbol_stream: record.symbolStream,
       source_file_count: record.sourceFiles,
     })),
@@ -210,13 +207,10 @@ export const parsePdbFromHandle = async (
     const available = (stream?.bytes ?? 0) - start;
     return stream === undefined || available <= 0
       ? Promise.resolve(EMPTY)
-      : readStream(
-          handle,
-          superblock,
-          stream,
-          start,
-          Math.min(length, available),
-        );
+      : readStream(handle, superblock, stream, {
+          offset: start,
+          length: Math.min(length, available),
+        });
   };
   const identity = parsePdbInfo(
     await read(PDB_INFO_STREAM, 0, PDB_INFO_HEADER_BYTES),

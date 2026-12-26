@@ -126,7 +126,7 @@ const streamSchema = z.strictObject({
 });
 export type PdbStream = z.infer<typeof streamSchema>;
 
-export const PDB_UNREAD_CONTENT = [
+const PDB_UNREAD_CONTENT = [
   "public_symbols",
   "global_symbols",
   "types",
