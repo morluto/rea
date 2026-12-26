@@ -7,6 +7,7 @@ import { localPathStringSchema } from "../domain/localPath.js";
 import { analysisProviderSelectorSchema } from "../domain/providerSelection.js";
 import { logCliOutcome } from "../cliLogging.js";
 import { registerCliCommand } from "./commandRegistry.js";
+import { cliDecimalField } from "./options.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import {
   AnalysisInputError,
@@ -38,7 +39,7 @@ const batchOptionsSchema = z.object({
   snapshot: localPathStringSchema
     .optional()
     .describe("Save an analysis snapshot before closing"),
-  timeoutMs: timerDurationMsSchema
+  timeoutMs: cliDecimalField(timerDurationMsSchema)
     .optional()
     .describe("Per-call MCP timeout in milliseconds"),
 });

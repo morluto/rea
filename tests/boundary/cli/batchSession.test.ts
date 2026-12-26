@@ -93,6 +93,8 @@ cliTest(
       ["snapshot", ["-", "--snapshot", ""]],
       ["provider", ["-", "--provider", ""]],
       ["timeoutMs", ["-", "--timeout-ms", "0"]],
+      ["timeoutMs", ["-", "--timeout-ms", "0x10"]],
+      ["timeoutMs", ["-", "--timeout-ms", "1e3"]],
       ["timeoutMs", ["-", "--timeout-ms", "2147483648"]],
     ] as const) {
       const failure = await cli.run({
