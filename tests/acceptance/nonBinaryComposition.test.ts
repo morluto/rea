@@ -42,6 +42,31 @@ const connect = async (environment: NodeJS.ProcessEnv) => {
   return client;
 };
 
+cliTest(
+  "rejects method mapping limits without a mapping path before opening the APK",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-android-mapping-selection-",
+    );
+    const result = await cli.run({
+      arguments: [
+        "inspect-android-method",
+        join(root, "absent.apk"),
+        "org.example.Control",
+        "run",
+        "--mapping-limits",
+        '{"index_bytes":1}',
+        "--json",
+      ],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "invalid_request",
+      details: { issues: [{ path: ["mappingLimits"] }] },
+    });
+  },
+);
+
 for (const { jarConfigured, setting } of [
   { jarConfigured: false, setting: "REA_JADX_MCP_JAR" },
   { jarConfigured: true, setting: "JAVA_HOME" },

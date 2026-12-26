@@ -9,6 +9,11 @@ on:
         required: false
         type: string
         default: ""
+      windows_native_artifact:
+        description: Matching Windows native controls from the calling CI run.
+        required: false
+        type: string
+        default: ""
       remote_cache_write:
         description: Trusted release qualification may publish the remote cache.
         required: false
@@ -30,6 +35,55 @@ env:
   TURBO_CACHE: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && 'local:rw,remote:rw' || 'local:rw' }}"
 
 jobs:
+  compiler-artifact-portability:
+    name: Compiler artifact contracts (${{ matrix.os }})
+    needs: real-evm-interface
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - name: Cache npm package downloads
+        id: npm-cache
+        uses: ./.github/actions/npm-cache
+      - run: npm ci
+      - if: runner.os == 'Windows'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.windows_native_artifact || 'evm-windows-native-controls' }}
+          path: native/windows/build/
+      - if: runner.os == 'Windows'
+        run: npm run verify:windows-native:artifact
+      - uses: ./.github/actions/portable-build-cache
+        with:
+          build_cache_artifact: ${{ inputs.build_cache_artifact }}
+      - name: Verify portable parsing, Evidence and unsupported-host semantics
+        run: >-
+          npm run test:focused --
+          src/domain/evm/solcArtifactSelection.test.ts
+          src/domain/evm/evmInterface.test.ts
+          src/evm/EvmCompilerArtifactView.test.ts
+          tests/boundary/evm/evmoleInterfaceProvider.test.ts
+      - name: Verify public CLI refuses unsupported EVM hosts
+        run: >-
+          node --input-type=module -e "import assert from 'node:assert/strict';
+          import { spawnSync } from 'node:child_process';
+          assert.ok(['darwin', 'win32'].includes(process.platform));
+          const result = spawnSync(process.execPath,
+          ['scripts/rea.mjs', 'inspect-evm-interface', 'selected.json', 'solc-json',
+          '--source-unit', 'source.sol', '--contract-name', 'C', '--bytecode-kind', 'creation', '--json'],
+          { encoding: 'utf8' });
+          assert.equal(result.error, undefined);
+          assert.equal(result.status, 1);
+          assert.equal(JSON.parse(result.stdout).code, 'capability_unavailable');"
+
   real-evm-interface:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -46,6 +100,17 @@ jobs:
       - uses: ./.github/actions/portable-build-cache
         with:
           build_cache_artifact: ${{ inputs.build_cache_artifact }}
+      - name: Prepare standalone Windows cross compiler
+        if: inputs.windows_native_artifact == ''
+        uses: ./.github/actions/windows-cross-compiler
+      - if: inputs.windows_native_artifact == ''
+        run: npm run build:windows-native && npm run verify:windows-native:artifact
+      - if: inputs.windows_native_artifact == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evm-windows-native-controls
+          path: native/windows/build/
+          if-no-files-found: error
       - name: Acquire unchanged fixture compiler in isolated runner storage
         shell: bash
         run: |
@@ -63,5 +128,7 @@ jobs:
         run: npm run verify:solidity:metadata
       - name: Map every PC of owned compiler artifacts to source
         run: npm run verify:solidity:source-map
+      - name: Verify exact compiler artifacts through public CLI and MCP
+        run: npm run verify:solc:artifacts
       - name: Verify ABI selectors and event topics against the compiler
         run: npm run verify:solidity:abi

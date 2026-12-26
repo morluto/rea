@@ -18,5 +18,6 @@
   "inspect-desktop-application-state: no contract inspect_desktop_application_state",
   "export-desktop-application: no contract export_desktop_application",
   "describe-desktop-application-task: no contract describe_desktop_application_task",
-  "capture-desktop-application: no contract capture_desktop_application"
+  "capture-desktop-application: no contract capture_desktop_application",
+  "batch: no contract batch"
 ]
