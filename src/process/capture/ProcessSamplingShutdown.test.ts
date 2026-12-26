@@ -1,4 +1,4 @@
-import { expect, it, onTestFinished, vi } from "vitest";
+import { assert, expect, it, onTestFinished, vi } from "vitest";
 import { failedInspectionDescriptor } from "../../../tests/fixtures/processInspectionCleanup.js";
 import {
   assertProcessOwnershipInspectionActive,
@@ -13,6 +13,7 @@ import {
 import { ProcessCaptureResourceScope } from "./ProcessCaptureLifecycle.js";
 import { startProcessSampler } from "./ProcessSampling.js";
 import { waitFor } from "../../../tests/support/testWait.js";
+import { settledCause } from "../../../tests/support/lifecycleHarness.js";
 
 vi.mock("./LinuxProcessSampling.js", async (original) => ({
   ...(await original<typeof import("./LinuxProcessSampling.js")>()),
@@ -68,19 +69,15 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
         try {
           assertProcessOwnershipInspectionActive(signal);
         } catch (cancellation) {
-          if (kind === "opaque-peer")
-            return settleSamplingReads([
-              Promise.reject(cancellation),
-              Promise.reject(physical),
-            ]).then(
-              () => {
-                throw new Error("Expected failed peers");
-              },
-              (cause: unknown) => {
-                original = cause;
-                throw cause;
-              },
+          if (kind === "opaque-peer") {
+            original = await settledCause(
+              settleSamplingReads([
+                Promise.reject(cancellation),
+                Promise.reject(physical),
+              ]),
             );
+            throw original;
+          }
           original =
             kind === "plain"
               ? cancellation
@@ -116,8 +113,6 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
       file?.allow();
       try {
         try {
-          await scope.close();
-        } finally {
           await stop().catch((cause: unknown) => {
             if (
               !(cause instanceof ProcessCaptureInspectionFailure) &&
@@ -125,18 +120,19 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
             )
               throw cause;
           });
+        } finally {
+          await scope.close();
         }
       } finally {
         vi.restoreAllMocks();
       }
     });
-    await waitFor(() => expect(environment).toHaveBeenCalledOnce());
+    await waitFor(() => expect(environment).toHaveBeenCalled());
+    expect(environment.mock.calls).toEqual([[42, expect.any(AbortSignal)]]);
     const outcome = stop();
     if (kind === "opaque-peer") {
-      const failure: unknown = await outcome.catch((cause: unknown) => cause);
-      expect(failure).toBeInstanceOf(ProcessCaptureSamplingFailure);
-      if (!(failure instanceof ProcessCaptureSamplingFailure))
-        throw new Error("Expected physical batch");
+      const failure = await settledCause(outcome);
+      assert.instanceOf(failure, ProcessCaptureSamplingFailure);
       expect(failure.samplingFailure).toBe(original);
       expect(failure.userCategory).toBeUndefined();
       expect(failure.samplingFailure.outcomes[1]).toEqual({
@@ -152,10 +148,8 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
         },
       });
     } else {
-      const failure: unknown = await outcome.catch((cause: unknown) => cause);
-      expect(failure).toBeInstanceOf(ProcessCaptureInspectionFailure);
-      if (!(failure instanceof ProcessCaptureInspectionFailure))
-        throw new Error("Expected retained physical failure");
+      const failure = await settledCause(outcome);
+      assert.instanceOf(failure, ProcessCaptureInspectionFailure);
       expect(failure.inspectionFailure).toBe(original);
       expect(failure.userCategory).toBeUndefined();
       expect(failure.cleanupIncomplete).toBe(true);
@@ -166,8 +160,7 @@ it.each(["plain", "all-cancel", "mixed-fd", "opaque-peer"] as const)(
       expect(file.handle.fd).toBe(-1);
       expect(failure.cleanupIncomplete).toBe(false);
       expect(failure.inspectionFailure).toBe(original);
-      if (!(original instanceof ProcessOwnershipIdentityBatchFailure))
-        throw new Error("Expected batch");
+      assert.instanceOf(original, ProcessOwnershipIdentityBatchFailure);
       expect(original.observations).toBe(observations);
     }
   },

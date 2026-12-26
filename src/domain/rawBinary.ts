@@ -1,4 +1,3 @@
-import { CORTEX_M_VECTOR_TABLE_ALIGNMENT } from "./firmware/cortexMStackPointer.js";
 import { hexLiteral as hexAddress } from "./hexLiteral.js";
 import { hexWord } from "../kernel/hexWord.js";
 import { z } from "zod";
@@ -184,7 +183,7 @@ const addressWidth = (architecture: BinaryArchitecture): bigint =>
       ? 0xffffffffn
       : 0xffffffffffffffffn;
 
-const VECTOR_TABLE_ALIGNMENT = BigInt(CORTEX_M_VECTOR_TABLE_ALIGNMENT);
+export const VECTOR_TABLE_ALIGNMENT = 128n;
 const VECTOR_TABLE_READ_BYTES = 8;
 const VECTOR_TABLE_READ_LAST = BigInt(VECTOR_TABLE_READ_BYTES - 1);
 const selectionRejected = (

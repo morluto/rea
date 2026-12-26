@@ -4,7 +4,10 @@ import {
 } from "../domain/native/nativeOperations.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
+import { retainedEvidencePagingCall } from "./retainedEvidenceResource.js";
+import { analysisViewParentOf } from "../application/analysisView/AnalysisViewEvidence.js";
 import { summarizeOverBudgetEvidence } from "../application/analysisView/AnalysisViewService.js";
+import { firstNativeFeatureTraceView } from "../domain/analysisView/nativeFeatureTraceView.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../domain/agentResultBudget.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import { inspectAnalysisViewInputSchema } from "../domain/analysisView/analysisViewRequest.js";
@@ -16,13 +19,16 @@ import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 export const createToolResultDelivery = (
   maximumResponseBytes: number | undefined,
   environment: Readonly<Record<string, string | undefined>> = {},
+  channel: "mcp" | "local" = "mcp",
 ): ToolResultDelivery =>
   new ToolResultDelivery(
     maximumResponseBytes ?? STDIO_DEFAULT_MAX_BUFFER_SIZE,
-    retainedEvidenceContinuation,
-    undefined,
-    environment[AGENT_RESULT_BUDGET_ENVIRONMENT],
-    summarizeOverBudgetEvidence,
+    {
+      nativeContinuation: retainedEvidenceContinuation,
+      channel,
+      agentBudgetSeed: environment[AGENT_RESULT_BUDGET_ENVIRONMENT],
+      summarizeEvidence: summarizeOverBudgetEvidence,
+    },
   );
 
 const smallerPage = (
@@ -73,12 +79,24 @@ const retainedEvidenceContinuation = (
   const smaller = smallerPage(selected);
   if (smaller === null) return {};
   const view = smaller ?? aliases ?? ownerFirstPage(evidence);
-  return view === undefined
-    ? {}
-    : continuationOf(
-        { kind: "retained-evidence", evidence_id: evidence.evidence_id },
-        view,
-      );
+  if (view === undefined) return {};
+  const continuation = continuationOf(
+    { kind: "retained-evidence", evidence_id: evidence.evidence_id },
+    view,
+  );
+  if (
+    evidence.operation !== "trace_feature" ||
+    continuation.continuation === undefined
+  )
+    return continuation;
+  const paging = retainedEvidencePagingCall(evidence.evidence_id);
+  return {
+    ...continuation,
+    fallback_continuation: {
+      name: paging.operation,
+      arguments: paging.arguments,
+    },
+  };
 };
 
 const firstPage = (kind: string, collection?: string): JsonValue => ({
@@ -97,6 +115,8 @@ const ownerFirstPage = (evidence: Evidence): JsonValue | undefined => {
       return { kind: "native", facet: "pseudocode", offset: 0 };
     case "inspect_native_instruction":
       return firstPage("native-instruction-references", "incoming_references");
+    case "trace_feature":
+      return firstNativeFeatureTraceView(analysisViewParentOf(evidence));
     case "trace_application_feature":
       return firstPage("feature-trace", "paths");
     case "batch_decompile":

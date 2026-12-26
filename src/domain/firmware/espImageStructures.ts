@@ -65,7 +65,28 @@ export const ESP_DESCRIPTOR_LIMITATIONS = {
     `ESP image descriptor field ${field} is not valid UTF-8; its text is unknown.`,
   reservedBytesNotZero:
     "ESP image segment 0 begins with the bootloader descriptor magic 0x50, but its reserved bytes are not zero; it is not read as an esp_bootloader_desc_t.",
+  appReservedBytesNotZero: (count: number, firstOffset: number): string =>
+    `ESP image app descriptor reserved bytes contain ${String(count)} nonzero byte(s), the first at descriptor offset ${String(firstOffset)}; they were not interpreted.`,
 } as const;
+
+const ESP_APP_DESCRIPTOR_RESERVED_RANGES = [
+  [8, 16],
+  [182, ESP_APP_DESC_BYTES],
+] as const;
+
+const espAppDescriptorReservedBytes = (
+  bytes: Uint8Array,
+): { readonly count: number; readonly firstOffset: number } | undefined => {
+  let count = 0;
+  let firstOffset: number | undefined;
+  for (const [start, end] of ESP_APP_DESCRIPTOR_RESERVED_RANGES)
+    for (let at = start; at < Math.min(end, bytes.length); at += 1)
+      if (bytes[at] !== 0) {
+        count += 1;
+        firstOffset ??= at;
+      }
+  return firstOffset === undefined ? undefined : { count, firstOffset };
+};
 
 export const decodeEspDescriptor = (
   bytes: Uint8Array,
@@ -80,6 +101,14 @@ export const decodeEspDescriptor = (
   };
   if (bytes.length >= 4 && u32(bytes, 0) === APP_DESC_MAGIC) {
     const held = (end: number): boolean => bytes.length >= end;
+    const reserved = espAppDescriptorReservedBytes(bytes);
+    if (reserved !== undefined)
+      limitations.push(
+        ESP_DESCRIPTOR_LIMITATIONS.appReservedBytesNotZero(
+          reserved.count,
+          reserved.firstOffset,
+        ),
+      );
     return {
       kind: "app",
       offset,

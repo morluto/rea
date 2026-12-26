@@ -2,6 +2,8 @@ import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 import { admitElfLoadSegment, elfLoadSpans } from "../elfProgramHeader.js";
 import {
   declaredFileRange,
+  requireBinaryFileOffset,
+  truncatedBinaryFileRange,
   BinaryFormatFailure,
   type BinaryContainer,
   type ElfDynamicSegment,
@@ -44,28 +46,19 @@ export const elfSectionLocation = (
   };
 };
 
-const requireElfFileRange = (
+const requireElfLoadRange = (
   fileSize: number,
   offset: bigint,
   size: bigint,
-  label: string,
 ): void => {
-  const end = BigInt(fileSize);
-  const message = `${label} range is outside the file`;
-  if (offset < 0n || offset > end)
-    throw new BinaryFormatFailure("malformed", message, {
+  if (size === 0n) return;
+  const field = "ELF load segment";
+  const start = requireBinaryFileOffset(fileSize, offset, "elf", field);
+  if (size > BigInt(fileSize - start))
+    throw truncatedBinaryFileRange(fileSize, size, {
       format: "elf",
-      field: label,
-      ...(offset >= BigInt(Number.MIN_SAFE_INTEGER) &&
-      offset <= BigInt(Number.MAX_SAFE_INTEGER)
-        ? { offset: Number(offset) }
-        : {}),
-    });
-  if (size > end - offset)
-    throw new BinaryFormatFailure("truncated", message, {
-      format: "elf",
-      field: label,
-      offset: Number(offset),
+      field,
+      offset: start,
     });
 };
 
@@ -102,8 +95,7 @@ export const readElfImageFromDirectorySize = (
     const admitted = admitElfLoadSegment(span, bits);
     if (!admitted.ok)
       throw new BinaryFormatFailure("malformed", admitted.error.message);
-    if (size !== 0n)
-      requireElfFileRange(fileSize, fileOffset, size, "ELF load segment");
+    requireElfLoadRange(fileSize, fileOffset, size);
     const { fileBacked: mapping, zeroFill } = elfLoadSpans(span);
     if (mapping !== undefined) {
       mappings.push(mapping);

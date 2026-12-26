@@ -1,8 +1,15 @@
 import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 import type { TaskFileView } from "./appTaskChecks.js";
+import { textView } from "./stateFormats.js";
+
+const interrupted = "Documents/settings.json";
 
 export const CHECK_VIEWS: Readonly<Record<string, TaskFileView>> = {
+  [interrupted]: {
+    format: "text",
+    view: textView('{"obsolete":true,"other":'),
+  },
   "Documents/todo.txt": {
     format: "text",
     view: {
@@ -574,6 +581,15 @@ const SELECTOR_CASES: readonly (readonly [DesktopTaskCheckInput, boolean])[] = [
     true,
   ],
   [valueCheck("value_equals", plate, "/entries/0/name", "Document.xml"), true],
+  [
+    valueCheck(
+      "value_equals",
+      plate,
+      "/entries/[name=shape.brp]/view/lines/0",
+      "a",
+    ),
+    true,
+  ],
   [
     {
       kind: "value_absent",
@@ -1831,6 +1847,13 @@ export const CHECK_CASES: readonly (readonly [
     false,
   ],
   [{ kind: "line_count", file: absent, exact: "x", equals: 0 }, true],
+  [{ kind: "file_present", file: interrupted }, true],
+  [{ kind: "value_absent", file: interrupted, pointer: "/obsolete" }, false],
+  [valueCheck("value_equals", interrupted, "/line_count", 1), false],
+  [
+    { kind: "member_count", file: interrupted, pointer: "/lines", equals: 1 },
+    false,
+  ],
   [
     valueCheck(
       "value_equals",

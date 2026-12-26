@@ -1,6 +1,7 @@
 import { expect, it, onTestFinished } from "vitest";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { consoleEvents } from "../../fixtures/fakeCdpBrowserEvents.js";
@@ -21,9 +22,7 @@ const connect = async (
   });
   const { call, reply } = await listedEvidenceCaller(client);
   const page = {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   };
   return { call, reply, page };
@@ -43,11 +42,15 @@ it("compares retained captures named by summary or complete Evidence ID", async 
   const afterParent = after.evidence_links[0];
 
   const compared = await call("compare_web_captures", {
+    max_response_match_work: 123,
     before: { inspection: retained(before.evidence_id) },
     after: { inspection: retained(afterParent) },
   });
   expect(compared).toMatchObject({
     operation: "compare_web_captures",
+    normalized_result: {
+      response_matching: { work_limit: 123, source: "parameter" },
+    },
     evidence_links: [beforeParent, afterParent],
   });
 });
@@ -70,6 +73,9 @@ it("compares referenced captures exactly as the same captures inline", async () 
     after: { inspection: retained(after.evidence_id) },
   });
   expect(referenced.normalized_result).toEqual(inline.normalized_result);
+  expect(inline.normalized_result).toMatchObject({
+    response_matching: { source: "default", limited: false, recovery: null },
+  });
   expect(referenced.parameters).toEqual(inline.parameters);
   expect(inline.evidence_links).toEqual([]);
   expect(referenced.evidence_links).toEqual([
@@ -118,10 +124,12 @@ it("names retained references when inline captures exceed the input allowance", 
     before: { inspection: capture.normalized_result },
     after: { inspection: capture.normalized_result },
   });
-  expect(refused.isError).toBe(true);
-  expect(JSON.stringify(refused.content)).toContain(
-    "If the source Evidence is retained, use",
-  );
+  const { error } = parseMcpToolError(refused);
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: { reported_limits: { max_input_elements: 1024 } },
+    remediation: { action: expect.stringContaining("retained-evidence") },
+  });
   const referenced = await call("compare_web_captures", {
     before: { inspection: retained(capture.evidence_id) },
     after: { inspection: retained(capture.evidence_id) },

@@ -682,6 +682,48 @@ it("delivers the selected retained page in one analysis and reads it later witho
   expect(provider.execute).not.toHaveBeenCalled();
 });
 
+it("preserves the completed APK Evidence when cancellation is queued before summary projection", async () => {
+  const path = join(
+    await createTestTempDirectory("rea-summary-cancel-"),
+    "selected.apk",
+  );
+  const parent = createEvidence(
+    { path, sha256: "a".repeat(64), format: "apk" },
+    { id: "jadx", name: "JADX", version: JADX_RELEASE.version },
+    {
+      operation: "inspect_android_package",
+      parameters: { path },
+      result: androidPackageReport(),
+    },
+  );
+  const controller = new AbortController();
+  const reason = { request: "stop before building the retained APK summary" };
+  const execute = vi.fn(async () => {
+    const scheduled = setImmediate(() => controller.abort(reason));
+    onTestFinished(() => clearImmediate(scheduled));
+    return ok(parent);
+  });
+  const recordEvidence = vi.fn(() => ok("added" as const));
+  const evidenceById = vi.fn(() => parent);
+  const result = await executeRetainedSummaryOperation(
+    { execute },
+    "inspect_android_package",
+    androidPackageInspectionInputSchema,
+    { path, detail: "summary" },
+    { recordEvidence, evidenceById },
+    { signal: controller.signal },
+  );
+
+  expect(execute).toHaveBeenCalledOnce();
+  if (result.ok)
+    throw new Error("Expected cancellation before summary projection");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(reason);
+  expect(result.error.partialObservation).toBe(parent);
+  expect(recordEvidence).not.toHaveBeenCalled();
+  expect(evidenceById).not.toHaveBeenCalled();
+});
+
 it("continues retained JNI declarations when a page exceeds its byte allowance", async () => {
   const descriptor = "(" + "I".repeat(560_000) + ")I";
   const { client, apk, selection, declarations, execute } =

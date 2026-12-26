@@ -100,12 +100,30 @@ export const CLI_REPORT_WITH_TABLES_FORMATS = CLI_OUTPUT_FORMATS.filter(
 export const validateReportOutput = (
   output: ParsedCliOutputArguments,
   formats: readonly CliOutputFormat[] | undefined,
+  recordStream = false,
 ): CliOutputArgumentValidation => {
-  if (
-    !output.validation.ok ||
-    formats === undefined ||
-    formats.includes(output.format)
-  )
+  if (!output.validation.ok) return output.validation;
+  if (recordStream) {
+    if (
+      (!output.formatExplicit || output.format === "jsonl") &&
+      !output.fullOutput &&
+      !output.tokenCount &&
+      !output.tokenWindow &&
+      output.filterOutput === undefined &&
+      output.columns === undefined
+    )
+      return output.validation;
+    return {
+      ok: false,
+      format: output.format === "jsonl" ? "jsonl" : "json",
+      code: "UNSUPPORTED_OUTPUT_COMBINATION",
+      message: "Batch writes one complete JSONL record per call.",
+      remediation: {
+        action: "Remove global output controls or use only --format jsonl.",
+      },
+    };
+  }
+  if (formats === undefined || formats.includes(output.format))
     return output.validation;
   const action = "Use --format json for the complete report.";
   return {
@@ -240,16 +258,14 @@ export const readCliOutputArguments = (
 export const missingCliOutputValueMessage = (flag: string): string =>
   `${flag} requires a value, as in ${flag} <value> or ${flag}=<value>.`;
 
-const discoveryRowFormatFlag = (
-  global: CliGlobalArguments,
+export const discoveryDocumentFlag = (
+  flags: ReadonlySet<string>,
 ): "--llms" | "--llms-full" | "--schema" | undefined => {
-  const { command, flags } = global;
   const help = flags.has("--help") || flags.has("-h");
   if ((flags.has("--update") && !help) || flags.has("--mcp")) return undefined;
   if (flags.has("--llms-full")) return "--llms-full";
   if (flags.has("--llms")) return "--llms";
-  if (flags.has("--version") && !help) return undefined;
-  if (command.length === 0 || help) return undefined;
+  if (flags.has("--version") || help) return undefined;
   if (flags.has("--schema")) return "--schema";
   return undefined;
 };
@@ -301,8 +317,13 @@ const validateCliOutputControls = (
       "MISSING_OUTPUT_VALUE",
       missingCliOutputValueMessage(missingValue),
     );
-  const discoveryFlag = delimited ? discoveryRowFormatFlag(global) : undefined;
-  if (delimited && discoveryFlag !== undefined)
+  const discoveryFlag = delimited
+    ? discoveryDocumentFlag(global.flags)
+    : undefined;
+  if (
+    discoveryFlag !== undefined &&
+    (discoveryFlag !== "--schema" || global.command.length > 0)
+  )
     return reject(
       "UNSUPPORTED_OUTPUT_COMBINATION",
       `${discoveryFlag} returns a complete document and does not support --format ${format}. Use --format json for the complete document. CSV/TSV output is available only for selected row collections.`,

@@ -6,10 +6,8 @@ import { readUint32At } from "../binaryContainer.js";
 import { boundedList, describeBoundedList } from "../boundedList.js";
 import type { SilabsGblMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
-import {
-  CORTEX_M_VECTOR_TABLE_ALIGNMENT,
-  isCortexMSramPointer,
-} from "./cortexMStackPointer.js";
+import { VECTOR_TABLE_ALIGNMENT } from "../rawBinary.js";
+import { isCortexMSramPointer } from "./firmwareFunctionPointerBase.js";
 import {
   createBufferedRegionDecoder,
   type RegionDecodeFailure,
@@ -466,7 +464,7 @@ const vectorTableOf = (
 ): SilabsGblEntry["vectorTable"] => {
   if (
     region.bytes.length < 8 ||
-    region.address % CORTEX_M_VECTOR_TABLE_ALIGNMENT !== 0
+    BigInt(region.address) % VECTOR_TABLE_ALIGNMENT !== 0n
   )
     return null;
   const initialStackPointer = readUint32At(region.bytes, 0, true);

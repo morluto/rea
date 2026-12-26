@@ -88,7 +88,10 @@ work allowance. Each form read and each `DW_FORM_indirect` hop costs one step
 of that allowance; units read after it runs out report `decode_budget`. A `.dwo` object is `partial` because its
 `.debug_info.dwo` is not read. An image whose `.debug_types` section stores bytes,
 as `-gdwarf-4 -fdebug-types-section` writes, is also `partial`, and
-`omissions` names the section. `debug_info` is `absent` when this file declares
+`omissions` names the section. In an ELF object, a `.debug_info` outside a
+section group is read before grouped copies. For an object built with
+`-gdwarf-5 -fdebug-types-section`, the report lists the compile unit and counts
+the grouped type-unit sections as further sections that were not read. `debug_info` is `absent` when this file declares
 no `.debug_info`, or declares one that stores no bytes. The report then lists no units, and
 coverage is `complete` unless type units were left unread. That does not establish that a separate debug file
 is absent. For ELF and PE, the limitations then name

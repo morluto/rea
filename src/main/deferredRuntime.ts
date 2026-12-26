@@ -132,14 +132,10 @@ export const runDeferred = async (
   config: AppConfig,
 ): Promise<number> => {
   const toolFamilies = toolFamilyScope(config.mcpToolFamilies);
-  let firstCatalog =
-    toolFamilies !== undefined && config.mcpToolCatalogProfile === "hot-cold"
-      ? undefined
-      : readCatalog();
+  let firstCatalog: RecordedMcpCatalog | undefined = readCatalog();
   if (
-    firstCatalog === undefined ||
-    (config.mcpOutputSchemaProfile === "compact" &&
-      firstCatalog.compactOutputSchemas === undefined)
+    config.mcpOutputSchemaProfile === "compact" &&
+    firstCatalog.compactOutputSchemas === undefined
   ) {
     const { runEager } = await import("./eagerRuntime.js");
     return runEager(dependencies, config);

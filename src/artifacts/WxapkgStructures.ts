@@ -112,7 +112,7 @@ export const readWxapkgHeader = async (
   const facts = readWxapkgHeaderFacts(prefix);
   if (facts === undefined) return undefined;
   const indexes = resolveWxapkgIndexLayouts(facts, size);
-  if (!indexes.ok) throw wxapkgIndexLayoutFailure(indexes.error);
+  if (!indexes.ok) throw wxapkgIndexLayoutFailure(indexes.error, size);
   return {
     ...facts,
     layout: { status: "available", indexLayouts: indexes.value },
@@ -121,11 +121,23 @@ export const readWxapkgHeader = async (
 
 const wxapkgIndexLayoutFailure = (
   failure: WxapkgIndexLayoutFailure,
+  availableBytes: number,
 ): ArtifactReaderFailure =>
   wxapkgTruncatedFailure(
     failure._tag === "DataRegionExceedsFile"
       ? "declared data region exceeds the file"
       : "declared member table exceeds the file",
+    failure.requiredBytes === undefined
+      ? undefined
+      : {
+          field:
+            failure._tag === "DataRegionExceedsFile"
+              ? "data_region"
+              : "member_table",
+          offset: 0,
+          availableBytes,
+          requiredBytes: failure.requiredBytes,
+        },
   );
 
 export const readWxapkgFileTable = async (
@@ -168,8 +180,14 @@ export const readWxapkgFileTable = async (
     size,
     signal,
   );
-  if (table.length < header.fileCount * WXAPKG_MIN_ROW_BYTES)
-    throw wxapkgTruncatedFailure("member table is truncated");
+  const minTableBytes = header.fileCount * WXAPKG_MIN_ROW_BYTES;
+  if (table.length < minTableBytes)
+    throw wxapkgTruncatedFailure("member table is truncated", {
+      offset: tableStart,
+      field: "member_table",
+      availableBytes: table.length,
+      requiredBytes: minTableBytes,
+    });
   const reader = new BinaryReader(table, false, "wxapkg");
   const members: WxapkgMember[] = [];
   let cursor = 0;
@@ -177,7 +195,12 @@ export const readWxapkgFileTable = async (
     if (index % 256 === 0) await setImmediate();
     assertArtifactReadActive(signal);
     if (cursor + 4 > table.length)
-      throw wxapkgTruncatedFailure("member row is truncated");
+      throw wxapkgTruncatedFailure("member row is truncated", {
+        offset: tableStart + cursor,
+        field: "member_row",
+        availableBytes: Math.max(0, table.length - cursor),
+        requiredBytes: 4,
+      });
     const nameLength = reader.u32(cursor);
     cursor += 4;
     if (
@@ -218,7 +241,12 @@ export const readWxapkgFileTable = async (
   if (!admitted.ok) {
     switch (admitted.error._tag) {
       case "TruncatedRows":
-        throw wxapkgTruncatedFailure("member table is truncated");
+        throw wxapkgTruncatedFailure("member table is truncated", {
+          offset: tableStart,
+          field: "member_table",
+          availableBytes: admitted.error.availableBytes,
+          requiredBytes: admitted.error.requiredBytes,
+        });
       case "MemberOutsideDataRegion":
         throw wxapkgFormatFailure(
           `member exceeds the data region: ${admitted.error.member.path}`,

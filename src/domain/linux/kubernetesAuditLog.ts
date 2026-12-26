@@ -3,8 +3,9 @@ import type { kubernetesAuditLogMetadataSchema } from "../formatMetadata/android
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 import {
   AuditLogLines,
-  auditLogFileSizeLimit,
   malformedAuditLog,
+  type AuditLogDecodeFailure,
+  type AuditLogDecoder,
 } from "./auditLogLines.js";
 import { ok, type Result } from "../result.js";
 import { z } from "zod";
@@ -27,12 +28,7 @@ import {
   type KubernetesAuditLineParse,
   parseKubernetesAuditLine,
 } from "./kubernetesAuditRecord.js";
-import type {
-  RegionDecodeFailure,
-  RegionDecoder,
-} from "../firmware/regionDecoder.js";
 
-export const KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES = 1024 * 1024 * 1024 * 4;
 export const KUBERNETES_AUDIT_INLINE_EVENT_LIMIT = 32;
 export const KUBERNETES_AUDIT_INLINE_DIAGNOSTIC_LIMIT = 16;
 export const KUBERNETES_AUDIT_INLINE_VERB_LIMIT = 32;
@@ -224,7 +220,7 @@ class KubernetesAuditScanner extends AuditLogLines {
   #unsupportedVersionLineCount = 0;
   #depthLimitedLines = 0;
 
-  finish(): Result<KubernetesAuditInventory, RegionDecodeFailure> {
+  finish(): Result<KubernetesAuditInventory, AuditLogDecodeFailure> {
     this.finishPendingLine();
     if (this.lineNumber === 0)
       return malformedAuditLog("file holds no Kubernetes audit records");
@@ -597,8 +593,6 @@ class KubernetesAuditScanner extends AuditLogLines {
 }
 
 export const createKubernetesAuditLogDecoder = (
-  fileBytes: number,
   maxLineBytes = DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS.line_bytes,
-): Result<RegionDecoder<KubernetesAuditInventory>, RegionDecodeFailure> =>
-  auditLogFileSizeLimit(fileBytes, KUBERNETES_AUDIT_LOG_MAX_FILE_BYTES) ??
-  ok(new KubernetesAuditScanner(maxLineBytes));
+): AuditLogDecoder<KubernetesAuditInventory> =>
+  new KubernetesAuditScanner(maxLineBytes);

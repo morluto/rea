@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse } from "@babel/parser";
 import traverse from "@babel/traverse";
+import { VISITOR_KEYS } from "@babel/types";
 
 import { projectForTest } from "../lib/test-projects.mjs";
 import {
@@ -430,6 +431,26 @@ function* caseConditions(argument, initializer) {
   }
 }
 
+/** @param {import("@babel/types").Node} tree */
+function releasePlatformGateCaches(tree) {
+  traverse.cache.path.delete(tree);
+  const pending = [tree];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    traverse.cache.scope.delete(node);
+    for (const key of VISITOR_KEYS[node.type] ?? []) {
+      const child = node[key];
+      if (!child) continue;
+      if (!Array.isArray(child)) {
+        pending.push(child);
+        continue;
+      }
+      for (const entry of child) {
+        if (entry) pending.push(entry);
+      }
+    }
+  }
+}
+
 const hasPlatformGate = (source, target) => {
   const windows = target === "win32";
   const excludedHosts = windows ? ["linux", "darwin"] : ["linux"];
@@ -485,6 +506,7 @@ const hasPlatformGate = (source, target) => {
       if (gated) path.stop();
     },
   });
+  releasePlatformGateCaches(tree);
   return gated;
 };
 

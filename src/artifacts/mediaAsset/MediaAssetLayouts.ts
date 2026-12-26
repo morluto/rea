@@ -21,6 +21,7 @@ import { byteToHex } from "../../kernel/byteToHex.js";
 import { truncatedInput } from "../../domain/parseFailure.js";
 import {
   OPUS_HEAD,
+  readWaveChunkHeader,
   VK_PIPELINE_CACHE_HEADER_SIZE,
   VK_PIPELINE_CACHE_HEADER_VERSION_ONE,
   WAVE_FORMAT_XMA2,
@@ -198,6 +199,16 @@ const opusIndexedRouting = (
     limitations.push("OpusHead family 0 only supports mono or stereo.");
   if (mappingFamily === 1 && channelCount > 8)
     limitations.push("OpusHead family 1 supports at most eight channels.");
+  if (mappingFamily === 2 || mappingFamily === 3) {
+    const ambisonicChannels = Math.floor(Math.sqrt(channelCount)) ** 2;
+    if (
+      channelCount !== ambisonicChannels &&
+      channelCount !== ambisonicChannels + 2
+    )
+      limitations.push(
+        `OpusHead family ${String(mappingFamily)} declares ${String(channelCount)} output channels. RFC 8486 requires a square number of Ambisonic channels with an optional stereo pair.`,
+      );
+  }
   if (mappingFamily !== 1 && mappingFamily !== 2 && mappingFamily !== 255)
     return {};
   const mapStart = OPUS_HEAD_BYTES + 2;
@@ -709,6 +720,7 @@ export const riffXma2Layout = async (
   const containerEnd = Math.min(fileSize, declaredEnd);
   const chunks: RiffXma2Metadata["chunks"] = [];
   const regions: MediaAssetRegion[] = [];
+  let fmt: RiffXma2Metadata["chunks"][number] | undefined;
   let laterFmt = 0;
   let at = 12;
   let incompleteFraming = false;
@@ -722,13 +734,33 @@ export const riffXma2Layout = async (
       incompleteFraming = true;
       break;
     }
-    const id = headerBytes.toString("latin1", 0, 4);
-    const size = new BinaryReader(headerBytes, true, "riff-xma2").u32(4);
-    const dataAt = at + 8;
-    const payloadEnd = dataAt + size;
-    const alignedEnd = payloadEnd + (size & 1);
-    if (chunks.length > 0 && id === "fmt ") laterFmt++;
-    chunks.push({ id, offset: dataAt, length: size });
+    const { chunk, payloadEnd, alignedEnd, hasListType } = readWaveChunkHeader(
+      headerBytes,
+      at,
+    );
+    const { id, offset: dataAt, length: size } = chunk;
+    const listType =
+      fmt === undefined && hasListType && dataAt + 4 <= containerEnd
+        ? await readRange(dataAt, 4)
+        : undefined;
+    if (listType === "truncated") {
+      incompleteFraming = true;
+      break;
+    }
+    if (
+      fmt === undefined &&
+      (id === "data" || listType?.toString("latin1") === "wavl")
+    )
+      throw malformed(
+        "riff-xma2",
+        "WAVE audio data precedes the fmt chunk",
+        at,
+      );
+    if (id === "fmt ") {
+      if (fmt === undefined) fmt = chunk;
+      else laterFmt++;
+    }
+    chunks.push(chunk);
     if (payloadEnd > containerEnd) {
       incompleteFraming = true;
       limitations.push(
@@ -771,9 +803,8 @@ export const riffXma2Layout = async (
     );
   }
 
-  const fmt = chunks[0];
-  if (fmt?.id !== "fmt ")
-    throw malformed("riff-xma2", "the first WAVE chunk is not fmt", 12);
+  if (fmt === undefined)
+    throw malformed("riff-xma2", "WAVE fmt chunk is missing", 12);
   if (laterFmt > 0)
     limitations.push(
       `${String(laterFmt)} further fmt chunk(s) follow the first; only the first was interpreted.`,
@@ -897,6 +928,25 @@ const BINK2_EXTRA_WORD_REVISIONS = new Set("ijk");
 const BINK_MAX_AUDIO_TRACKS = 256;
 const BINK2_UNSETTLED_VIDEO_FLAGS = 0x0000_0004 | 0x0001_0000;
 
+const bink2FrameLimitations = (
+  header: Pick<
+    Bink2Metadata,
+    "fps_numerator" | "fps_denominator" | "largest_frame_size"
+  >,
+  declaredEnd: number,
+): string[] => {
+  const limitations: string[] = [];
+  if (header.fps_numerator === 0 || header.fps_denominator === 0)
+    limitations.push(
+      `Bink 2 declares frame rate ${String(header.fps_numerator)}/${String(header.fps_denominator)}. Both terms must be nonzero.`,
+    );
+  if (header.largest_frame_size > declaredEnd)
+    limitations.push(
+      `Bink 2 declares a largest frame of ${String(header.largest_frame_size)} bytes, exceeding the declared file size of ${String(declaredEnd)} bytes.`,
+    );
+  return limitations;
+};
+
 export const bink2Layout = (
   header: Buffer,
   fileSize: number,
@@ -951,6 +1001,7 @@ export const bink2Layout = (
     audio_track_count: audioTrackCount,
     declared_size_field: declaredSizeField,
   };
+  const frameLimitations = bink2FrameLimitations(metadataBase, declaredEnd);
   const tracksOffset =
     BINK2_FIXED_HEADER_BYTES +
     (revisionChar !== null && BINK2_EXTRA_WORD_REVISIONS.has(revisionChar)
@@ -974,6 +1025,7 @@ export const bink2Layout = (
       limitations: [
         unplaced ??
           `Bink 2 audio track tables end at offset ${String(tracksEnd)} but the file declares only ${String(declaredEnd)} bytes; the audio track tables, frame-offset table and frames were not listed.`,
+        ...frameLimitations,
         ...fitted.limitations.filter(
           (line) => !line.includes("follow the last declared"),
         ),
@@ -1016,14 +1068,18 @@ export const bink2Layout = (
     limitations: tableBeyondDeclaredEnd
       ? [
           `Bink 2 header tables end at offset ${String(framesOffset)} but the file declares only ${String(declaredEnd)} bytes; the frame-offset table and frames were not listed.`,
+          ...frameLimitations,
           ...fitted.limitations.filter(
             (line) =>
               !line.includes("follow the last declared") &&
               !line.includes("was not listed"),
           ),
         ]
-      : fitted.limitations,
-    regionsExamined: tableBeyondDeclaredEnd ? "unknown" : "complete",
+      : [...frameLimitations, ...fitted.limitations],
+    regionsExamined:
+      tableBeyondDeclaredEnd || frameLimitations.length > 0
+        ? "unknown"
+        : "complete",
   };
 };
 
