@@ -31,7 +31,10 @@ import {
   elfRelativeRelocationType,
   elfSectionRelocationExtent,
 } from "../../domain/native/elfPointerRelocations.js";
-import type { NativeSection } from "../../domain/native/nativeSectionDirectory.js";
+import {
+  elfSectionCompression,
+  type NativeSection,
+} from "../../domain/native/nativeSectionDirectory.js";
 import type { InitializerNotes } from "./initializerNotes.js";
 import {
   withheldInitializerSymbolName,
@@ -526,9 +529,6 @@ const applicable = (
   return encoding;
 };
 
-const storesCompressedData = (section: NativeSection): boolean =>
-  section.compressed || section.name?.startsWith(".zdebug_") === true;
-
 export const sectionRelocations = async (
   input: SectionRelocInput,
 ): Promise<SectionRelocationScan> => {
@@ -626,7 +626,7 @@ export const sectionRelocations = async (
       skip(section);
       continue;
     }
-    if (target !== undefined && storesCompressedData(target)) {
+    if (target !== undefined && elfSectionCompression(target) !== null) {
       skip(section);
       continue;
     }
