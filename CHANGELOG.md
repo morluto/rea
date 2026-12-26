@@ -183,6 +183,8 @@
 
 - Keep ISO 9660 images recognizable when their system area starts with `NSO0` and contains no complete Switch executable layout. [#16515](https://github.com/morluto/rea/issues/16515).
 
+- Reject invalid DER booleans and redundant integer sign bytes in Apple property lists. Keep required sign bytes on positive and negative integers. [#24939](https://github.com/morluto/rea/pull/24939) Thanks @XiaoBinGan.
+
 - Reject DER property lists with indefinite lengths or extra length octets, including inside a dictionary entry. [#24846](https://github.com/morluto/rea/pull/24846). Thanks @XiaoBinGan.
 
 - Keep the parsed Apple IPS report and flag incomplete Mach-O reads as integrity failures instead of reporting an unreadable image.
