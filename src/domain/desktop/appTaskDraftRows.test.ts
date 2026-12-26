@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import { evaluateTaskChecks } from "./appTaskChecks.js";
-import { draftOf, statePath } from "./appTaskDraft.fixture.js";
+import { draftOf, passing, statePath } from "./appTaskDraft.fixture.js";
 
 const FILE = "Documents/notes.db";
 const table = (body: string, truncated = false) => ({
@@ -111,6 +111,21 @@ describe("SQLite draft row boundaries", () => {
     expect(file?.suggested).toEqual([{ kind: "file_present", file: FILE }]);
   });
 
+  it("retains changed cells when a rebuild leaves the row array identical", () => {
+    const notes = (columns: string[], row: JsonValue[]) =>
+      database({
+        notes: { ...table(""), columns, rows: [row] },
+      });
+    const before = notes(["id", "title", "body"], [1, "A", "B"]);
+    const reordered = ["id", "body", "title"];
+    const after = notes(reordered, [1, "A", "B"]);
+    const file = draft(before, after);
+    expect(file?.change).toMatchObject({ changed: ["notes:[1]"] });
+    const checks = file?.suggested ?? [];
+    expect(passing(FILE, before, checks, "sqlite")).toEqual([false]);
+    expect(passing(FILE, after, checks, "sqlite")).toEqual([true]);
+  });
+
   it("compares keyed rows by column names through a table rebuild", () => {
     const before = database({ notes: table("kept") });
     const reordered = (body: string) =>
@@ -122,7 +137,7 @@ describe("SQLite draft row boundaries", () => {
           truncated: false,
         },
       });
-    expect(draft(before, reordered("kept"))?.suggested ?? []).toEqual([]);
+    expect(draft(before, reordered("kept"))).toBeUndefined();
     const after = reordered("edited");
     const checks = draft(before, after)?.suggested ?? [];
     expect(checks).toEqual([
@@ -144,6 +159,65 @@ describe("SQLite draft row boundaries", () => {
         ).map((result) => result.passed),
       ).toEqual([passed]);
   });
+});
+
+it.each([{ primary_key: [] }, { primary_key: ["id"] }])(
+  "counts duplicate removals after a reorder with primary key $primary_key",
+  ({ primary_key }) => {
+    const notes = (columns: string[], rows: JsonValue[][]) =>
+      database({
+        notes: { columns, primary_key, rows, truncated: false },
+      });
+    const row = [null, "A", "B"];
+    const before = notes(["id", "title", "body"], [row, row]);
+    const after = notes(["body", "id", "title"], [["B", null, "A"]]);
+    const file = draft(before, after);
+    expect(file?.change).toMatchObject({
+      removed_count: 1,
+      removed: ['notes:["B",null,"A"]#1'],
+      added_count: 0,
+      changed_count: 0,
+    });
+    expect(file?.suggested).toEqual([
+      {
+        kind: "row_count",
+        file: FILE,
+        table: "notes",
+        where: { body: "B", id: null, title: "A" },
+        equals: 1,
+      },
+      { kind: "row_count", file: FILE, table: "notes", equals: 1 },
+    ]);
+  },
+);
+
+it("reuses keyless row counts after a column reorder", () => {
+  const rows = Array.from({ length: 128 }, (_, i) => [i, "note"]);
+  const reordered = rows.map((row) => row.toReversed());
+  let reads = 0;
+  Object.defineProperty(rows[0]!, 0, {
+    get() {
+      reads += 1;
+      return 0;
+    },
+  });
+  const notes = (columns: string[], entries: JsonValue[][]) =>
+    database({
+      notes: { columns, primary_key: [], rows: entries, truncated: false },
+    });
+  const before = notes(["seq", "body"], rows);
+  const after = notes(["body", "seq"], [...reordered, ["note", 0]]);
+  expect(draft(before, after)?.suggested).toEqual([
+    {
+      kind: "row_count",
+      file: FILE,
+      table: "notes",
+      where: { body: "note", seq: 0 },
+      equals: 2,
+    },
+    { kind: "row_count", file: FILE, table: "notes", equals: 129 },
+  ]);
+  expect(reads).toBeLessThan(rows.length);
 });
 
 it("compares wide reordered rows with a newly added field", () => {
@@ -169,6 +243,102 @@ it("compares wide reordered rows with a newly added field", () => {
   ]);
 });
 
+describe("new rows with generated keys", () => {
+  const notes = (bodies: string[], firstId = 1) =>
+    database({
+      notes: {
+        ...table(""),
+        rows: bodies.map((body, index) => [firstId + index, body]),
+      },
+    });
+  const matches = (equals: number) => ({
+    kind: "row_count",
+    file: FILE,
+    table: "notes",
+    where: { body: "alpha" },
+    equals,
+  });
+  const total = (equals: number) => ({
+    kind: "row_count",
+    file: FILE,
+    table: "notes",
+    equals,
+  });
+
+  it.each([0, 1])(
+    "checks multiplicity with %i existing matches",
+    (existing) => {
+      const before = notes(["alpha"].slice(0, existing));
+      const after = notes(["alpha", "alpha"]);
+      const checks = draft(before, after)?.suggested ?? [];
+      expect(passing(FILE, notes(["alpha", "beta"]), checks, "sqlite")).toEqual(
+        [false, true],
+      );
+      expect(
+        passing(FILE, notes(["alpha", "alpha"], 40), checks, "sqlite"),
+      ).toEqual([true, true]);
+      expect(checks).toEqual([matches(2), total(2)]);
+    },
+  );
+
+  it("counts retained matches after omitting a timestamp", () => {
+    const saved = (rows: JsonValue[][]) =>
+      database({
+        notes: { ...table(""), columns: ["id", "body", "saved"], rows },
+      });
+    const kept = [1, "alpha", null];
+    const before = saved([kept]);
+    const after = saved([kept, [2, "alpha", "2026-11-04 09:00:00"]]);
+    expect(draft(before, after)?.suggested).toEqual([matches(2), total(2)]);
+  });
+
+  it("keeps a distinct insert beyond the suggestion limit of repeated rows", () => {
+    const after = notes([...Array.from({ length: 12 }, () => "alpha"), "beta"]);
+    expect(draft(notes([]), after)?.suggested).toEqual([
+      matches(12),
+      {
+        kind: "row_present",
+        file: FILE,
+        table: "notes",
+        where: { body: "beta" },
+      },
+      total(13),
+    ]);
+  });
+});
+
+it.each([{ primary_key: [] }, { primary_key: ["id"] }])(
+  "counts newly added identical rows with primary key $primary_key",
+  ({ primary_key }) => {
+    const notes = (...bodies: string[]) =>
+      database({
+        notes: {
+          columns: ["id", "body"],
+          primary_key,
+          rows: bodies.map((body) => [null, body]),
+          truncated: false,
+        },
+      });
+    const after = notes("alpha", "alpha");
+    const checks = draft(notes(), after)?.suggested ?? [];
+    expect(passing(FILE, after, checks, "sqlite")).toEqual([true, true]);
+    expect(passing(FILE, notes("alpha", "beta"), checks, "sqlite")).toEqual([
+      false,
+      true,
+    ]);
+    expect(checks).toEqual([
+      {
+        kind: "row_count",
+        file: FILE,
+        table: "notes",
+        where: { id: null, body: "alpha" },
+        equals: 2,
+      },
+      { kind: "row_count", file: FILE, table: "notes", equals: 2 },
+    ]);
+  },
+);
+
 it("distinguishes full keyless row counts from projected matches", () => {
   const notes = (rows: JsonValue[][]) =>
     database({
@@ -188,6 +358,48 @@ it("distinguishes full keyless row counts from projected matches", () => {
     { kind: "row_absent", where: { body: "alpha", saved: 0 } },
   ]);
   expect(draft(before, notes([repeated, stamp]))?.suggested).toMatchObject([
+    { kind: "file_present", file: FILE },
     { kind: "row_absent", where: { body: "alpha", saved: 0 } },
   ]);
 });
+
+it.each(["insert", "delete"] as const)(
+  "stops matching rows once a bulk %s fills the draft",
+  (operation) => {
+    const deleting = operation === "delete";
+    const rows = Array.from({ length: 128 }, (_, id) => [
+      id,
+      "2026-11-04 09:00:00",
+    ]);
+    let reads = 0;
+    Object.defineProperty(rows[0]!, 0, {
+      get() {
+        reads += 1;
+        return 0;
+      },
+    });
+    const notes = (entries: JsonValue[][]) =>
+      database({
+        notes: {
+          columns: ["id", "saved"],
+          primary_key: deleting ? ["id"] : [],
+          rows: entries,
+          truncated: false,
+        },
+      });
+    const before = notes(deleting ? rows : []);
+    const after = notes(deleting ? rows.slice(0, 1) : rows);
+    const checks = draft(before, after)?.suggested ?? [];
+    expect(checks).toHaveLength(10);
+    expect(checks[0]?.kind).toBe(deleting ? "file_present" : "row_present");
+    expect(checks.at(-1)).toEqual({
+      kind: deleting ? "row_absent" : "row_present",
+      file: FILE,
+      table: "notes",
+      where: { id: 9 },
+    });
+    expect(reads).toBeLessThan(rows.length);
+    expect(passing(FILE, after, checks, "sqlite").every(Boolean)).toBe(true);
+    expect(passing(FILE, before, checks, "sqlite").every(Boolean)).toBe(false);
+  },
+);

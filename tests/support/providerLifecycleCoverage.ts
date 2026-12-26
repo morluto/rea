@@ -487,6 +487,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/providers/ghidra/ghidraClient.test.ts",
           "retains the identity refusal when cancellation arrives during final startup cleanup",
         ),
+        test(
+          "tests/boundary/mcp/ghidraReopen.test.ts",
+          "keeps reopen lazy after a caller cancels the first query during Ghidra startup",
+        ),
       ),
       cleanup: covered(
         test(
@@ -502,6 +506,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         test(
           "tests/boundary/providers/ghidra/ghidraClient.test.ts",
           "redacts authentication after failed startup cleanup and retry",
+        ),
+        test(
+          "tests/boundary/mcp/ghidraReopen.test.ts",
+          "restores the current checkpoint on reopen after another session superseded the selected one",
         ),
       ),
     },
@@ -1115,7 +1123,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/application/analysisView/AnalysisViewService.test.ts",
-        "returns typed cancellation when a running file request is aborted",
+        "preserves file cancellation %s",
       ),
     ),
   ),
@@ -1670,6 +1678,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-jvm-debug-metadata": inProcess(
+    covered(
+      test(
+        "tests/acceptance/jvmDebugMetadataCli.test.ts",
+        "binds JVM debug metadata to the exact multi-release JAR member through CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "tests/process-global/jvmDebugMetadataLifetime.test.ts",
+        "retains the selected artifact identity on cancellation during final close",
+      ),
+    ),
+  ),
   "rea-native-exports": inProcess(
     covered(
       test(
@@ -1739,6 +1761,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       test(
         "tests/boundary/filesystem/peResources.test.ts",
         "admits the largest measured stock Windows resource table by default",
+      ),
+    ),
+    SHARED_INSPECTION_CANCEL,
+  ),
+  "rea-mfc-classes": inProcess(
+    covered(
+      test(
+        "tests/acceptance/mfcClassesCli.test.ts",
+        "lists MFC classes identically over CLI and MCP",
       ),
     ),
     SHARED_INSPECTION_CANCEL,
@@ -1856,6 +1887,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-privacy-manifest": inProcess(
+    covered(
+      test(
+        "tests/acceptance/privacyManifestCli.test.ts",
+        "matches privacy reports and refusals across CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/apple/PrivacyManifestProvider.test.ts",
+        "returns a cancellation instead of a partial report",
+      ),
+    ),
+  ),
   "rea-provisioning-profile": inProcess(
     covered(
       test(
@@ -1883,7 +1928,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/vsixPackageMcp.test.ts",
-        "advertises inspect_vsix_package and reads package identity (%j)",
+        "advertises inspect_vsix_package and reads package identity",
       ),
     ),
     SHARED_INSPECTION_CANCEL,

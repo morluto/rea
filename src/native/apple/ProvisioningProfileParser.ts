@@ -26,10 +26,10 @@ import { certificateFacts } from "../../domain/x509Certificate.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import {
-  decodeProvisioningPropertyList,
+  decodeApplePropertyList,
   projectPropertyList,
   type DecodedPropertyList,
-} from "./ProvisioningPropertyList.js";
+} from "./ApplePropertyList.js";
 
 export interface ParsedProvisioningProfile {
   readonly facts: ProvisioningProfileFacts;
@@ -107,7 +107,7 @@ const hasPropertyListStart = (bytes: Uint8Array): boolean =>
 
 const payloadPropertyList = (payload: Buffer): DecodedPropertyList => {
   try {
-    return decodeProvisioningPropertyList(payload);
+    return decodeApplePropertyList(payload);
   } catch (cause: unknown) {
     if (!(cause instanceof ParseFailureError) || cause.kind === "limit")
       throw cause;

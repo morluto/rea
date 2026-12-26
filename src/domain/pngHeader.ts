@@ -9,6 +9,9 @@ const PNG_CHUNK_OVERHEAD = 12;
 export const hasPngSignature = (bytes: Buffer): boolean =>
   bytes.subarray(0, 8).equals(PNG_SIGNATURE);
 
+export const pngSignatureOffset = (bytes: Buffer): number =>
+  bytes.indexOf(PNG_SIGNATURE);
+
 interface PngChunk {
   readonly type: string;
   readonly data: Buffer;

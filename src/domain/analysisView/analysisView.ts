@@ -234,6 +234,13 @@ export function* prepareReportArrayProjector(
     }
     case "source-to-bundle":
     case "summary": {
+      if (
+        view.kind === "summary" &&
+        parent.operation === EXTRACT_ARTIFACT_OPERATION
+      ) {
+        const result = yield* projectArtifactExtractionViewSteps(parent, view);
+        return () => result;
+      }
       if (parent.operation !== "compare_source_to_bundle") return undefined;
       const result = yield* projectSourceToBundleViewSteps(parent, view);
       return () => result;

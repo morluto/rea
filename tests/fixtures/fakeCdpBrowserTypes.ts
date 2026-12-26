@@ -67,6 +67,7 @@ export interface FakeOptions {
   readonly malformedEventShapeOnMethod?: string;
   readonly closeOnMethod?: string;
   readonly hangOnMethod?: string;
+  readonly hangOnCommand?: (command: FakeCdpCommand) => boolean;
   readonly unsupportedMethods?: readonly string[];
   readonly frameUrlAfterFirstRead?: string;
   readonly navigateDuringCaptureUrl?: string;

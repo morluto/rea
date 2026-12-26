@@ -1,4 +1,8 @@
 import {
+  inspectMfcClassesInputSchema,
+  mfcClassesSchema,
+} from "../../domain/native/mfcClasses.js";
+import {
   DELPHI_MAP_OPERATION,
   delphiMapSchema,
   inspectDelphiMapInputSchema,
@@ -75,6 +79,10 @@ import {
   evidenceEffects,
   toolEffects,
 } from "../toolEffects.js";
+import {
+  inspectPrivacyManifestsInputSchema,
+  privacyManifestReportSchema,
+} from "../../domain/apple/privacyManifestReport.js";
 import {
   inspectProvisioningProfileInputSchema,
   provisioningProfileReportSchema,
@@ -387,6 +395,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: "inspect_mfc_classes",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_mfc_classes", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "List the MFC runtime classes (CRuntimeClass) in an x86, x64 or ARM64 PE image, statically or DLL-linked, with or without RTTI: name, object size, schema number, CreateObject, base class, vftables and the Serialize(CArchive&) address. Use kind serializable to find the classes that define a program's saved-file format, then analyze each Serialize address. A vftable is tied to its class when RTTI names it (exact) or it is the only one (single); otherwise all candidates are listed. Bases imported from the MFC DLL by ordinal have no name. No execution or disassembler.",
+    inputSchema: inspectMfcClassesInputSchema,
+    outputSchema: evidenceResultOf(mfcClassesSchema),
+    examples: [
+      {
+        title: "Find the classes that a program can save to a file",
+        input: { path: "/artifacts/program.exe", kind: "serializable" },
+      },
+    ],
+  },
+  {
     name: "inspect_macho_function_starts",
     availability: "standalone",
     cli: true,
@@ -452,6 +477,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           path: "/artifacts/App.ipa",
           bundle_path: "Payload/App.app/PlugIns/Widget.appex",
         },
+      },
+    ],
+  },
+  {
+    name: "inspect_privacy_manifests",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_privacy_manifests", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Find every PrivacyInfo.xcprivacy in an Apple app, check it against Apple's documented keys, values and rules, and compare each bundle's declared required-reason API categories with the C functions its executables import. Reads an .app directory, IPA or ZIP on any OS without running the app. missing means that the bundle's own manifest does not declare an imported API; applicability says whether Apple requires it on that platform. UserDefaults, active keyboards and other Objective-C or Swift API uses stay not_established.",
+    inputSchema: inspectPrivacyManifestsInputSchema,
+    outputSchema: evidenceResultOf(privacyManifestReportSchema),
+    examples: [
+      {
+        title: "Check an app's privacy manifests",
+        input: { path: "/artifacts/App.ipa" },
       },
     ],
   },

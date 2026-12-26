@@ -26,6 +26,7 @@ import {
   startsWasmModule,
   readRustWasmSectionsFromReader,
 } from "./RustWasmImage.js";
+import { readAdmittedRange } from "../resources/index.js";
 import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
 
 const RUSTC_PREFIX = Buffer.from("/rustc/");
@@ -161,7 +162,15 @@ const rustcCommitFromReader = async (
     while (cursor < range.end && retention.limit === undefined) {
       if (cursor > range.offset) await pause();
       const length = Math.min(RUSTC_SCAN_WINDOW_BYTES, range.end - cursor);
-      const chunk = await readByteSourceSlice(source, cursor, length);
+      const chunk =
+        source.prefix !== undefined && cursor + length <= source.prefix.length
+          ? source.prefix.subarray(cursor, cursor + length)
+          : await readAdmittedRange(
+              "Rust compiler path scan",
+              source,
+              cursor,
+              length,
+            );
       collectHashesInChunk(chunk, cursor, retention);
       if (cursor + length >= range.end) break;
       cursor += length - RUSTC_SCAN_OVERLAP_BYTES;

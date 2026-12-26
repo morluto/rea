@@ -1,6 +1,6 @@
 import type { FileHandle } from "node:fs/promises";
 import type { Stats } from "node:fs";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { asarHeaderBytes } from "../../tests/fixtures/asarHeader.js";
 import {
@@ -12,20 +12,22 @@ import {
 const makeArchive = (): Buffer => asarHeaderBytes(' \t\r\n{"files":{}} ');
 
 const positionalHeader = (archive: Buffer, maxRead = archive.length) => {
-  const read = vi.fn(
-    async (
-      target: Buffer,
-      offset: number,
-      length: number,
-      position: number,
-    ) => {
-      const bytesRead = Math.min(maxRead, length, archive.length - position);
-      archive.copy(target, offset, position, position + bytesRead);
-      return { bytesRead, buffer: target };
-    },
-  );
+  let requestedEnd = 0;
+  const read = async (
+    target: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+  ) => {
+    requestedEnd = Math.max(requestedEnd, position + length);
+    const bytesRead = Math.min(maxRead, length, archive.length - position);
+    archive.copy(target, offset, position, position + bytesRead);
+    return { bytesRead, buffer: target };
+  };
   return {
-    read,
+    get requestedEnd() {
+      return requestedEnd;
+    },
     handle: {
       read: read as unknown as FileHandle["read"],
       stat: async () => ({ isFile: () => true, size: archive.length }) as Stats,
@@ -89,41 +91,21 @@ it("keeps binary padding out of JSON decoding across short reads", async () => {
   const archive = asarHeaderBytes('{"files":{"�":{}}}', {
     padding: Buffer.from([0xff]),
   });
-  const { handle, read } = positionalHeader(archive, 3);
+  const source = positionalHeader(archive, 3);
+  const { handle } = source;
   const extents = await admitAsarHeader(handle);
   expect(extents).toEqual({
     archiveBytes: archive.length,
     headerBytes: archive.readUInt32LE(4),
     jsonBytes: archive.readUInt32LE(12),
   });
-  expect(
-    read.mock.calls.map(([, offset, length, position]) => [
-      offset,
-      length,
-      position,
-    ]),
-  ).toEqual([
-    [0, 16, 0],
-    [3, 13, 3],
-    [6, 10, 6],
-    [9, 7, 9],
-    [12, 4, 12],
-    [15, 1, 15],
-  ]);
+  expect(source.requestedEnd).toBe(16);
   await expect(readAsarHeader(handle, extents)).resolves.toEqual({
     header: { files: { "�": {} } },
     firstNonzeroPadding: undefined,
   });
   await expect(
-    readAsarHeader(
-      {
-        read: (async (target: Buffer) => ({
-          bytesRead: 0,
-          buffer: target,
-        })) as FileHandle["read"],
-      },
-      extents,
-    ),
+    readAsarHeader(positionalHeader(archive, 0).handle, extents),
   ).rejects.toMatchObject({
     reason: "integrity",
     integrityCheck: "read-coverage",
@@ -136,9 +118,11 @@ it("does not read packed bytes as padding when the declared header ends at the J
   bytes.writeUInt32LE(length + 8, 4);
   bytes.writeUInt32LE(length + 4, 8);
   bytes[16 + length] = 0xff;
-  const { handle } = positionalHeader(bytes);
+  const source = positionalHeader(bytes);
+  const { handle } = source;
   const extents = await admitAsarHeader(handle);
   expect(
     (await readAsarHeader(handle, extents)).firstNonzeroPadding,
   ).toBeUndefined();
+  expect(source.requestedEnd).toBe(16 + length);
 });

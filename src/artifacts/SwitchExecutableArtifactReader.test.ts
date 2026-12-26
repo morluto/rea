@@ -248,6 +248,41 @@ it("reports not-checked when the header does not ask for a hash check", async ()
   expect(statuses).toEqual(["not-checked", "not-checked", "not-checked"]);
 });
 
+it("reports unknown NRO flag bits as unknown coverage while keeping its assets", async () => {
+  const bytes = buildNro({
+    assets: { icon: Buffer.from("icon-bytes") },
+  });
+  bytes.writeUInt32LE(0x4, 0x1c);
+  const path = await writeCarrier("unknown-flags.nro", bytes);
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "NRO flags set unknown bits 0x4; they are reported but not interpreted.",
+  );
+  const root = snapshot.occurrences.find((row) => row.logical_path === ".");
+  expect(root?.format_metadata).toMatchObject({
+    kind: "switch-executable",
+    format: "nro",
+    flags: 4,
+    unknown_flags: 4,
+  });
+  expect(snapshot.occurrences.map((row) => row.logical_path).sort()).toEqual([
+    ".",
+    "assets/icon.jpg",
+    "data.bin",
+    "rodata.bin",
+    "text.bin",
+  ]);
+  const reader = closedAfterTest(
+    new SwitchExecutableArtifactReader(path, "nro"),
+  );
+  const { entries } = await collectEntriesWithCoverage(reader);
+  const icon = entries.find((entry) => entry.path === "assets/icon.jpg");
+  if (icon === undefined) throw new Error("The NRO icon was not listed.");
+  const iconBytes = await buffer(await reader.open(icon));
+  expect(iconBytes.equals(Buffer.from("icon-bytes"))).toBe(true);
+});
+
 it("inventories NRO segments and ASET icon, NACP and RomFS", async () => {
   const path = await writeCarrier(
     "app.nro",
@@ -333,6 +368,27 @@ it("keeps NRO assets when bytes follow the last ASET range", async () => {
     expect.arrayContaining([
       expect.stringContaining(`5 byte(s) at offset ${String(image.length)}`),
     ]),
+  );
+});
+
+it("opens NRO text including the startup header from offset zero", async () => {
+  const image = buildNro();
+  const textEnd = image.readUInt32LE(0x28);
+  image.writeUInt32LE(0, 0x20);
+  image.writeUInt32LE(textEnd, 0x24);
+  const path = await writeCarrier("homebrew.nro", image);
+  const reader = closedAfterTest(
+    new SwitchExecutableArtifactReader(path, "nro"),
+  );
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  expect(coverage.at(-1)).toMatchObject({ status: "complete" });
+  const text = entries.find((entry) => entry.path === "text.bin");
+  expect(text?.formatMetadata).toMatchObject({
+    file_offset: 0,
+    file_size: textEnd,
+  });
+  expect(await buffer(await reader.open(text!))).toEqual(
+    image.subarray(0, textEnd),
   );
 });
 

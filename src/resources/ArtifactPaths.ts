@@ -10,6 +10,8 @@ const ABSOLUTE_DRIVE_PATH = /^[A-Za-z]:[\\/]/u;
 
 const NONCANONICAL_ARTIFACT_SEGMENT = /(?:^|\/)\.{0,2}(?:\/|$)/u;
 
+const REDUNDANT_SEGMENTS = /(^|\/)(?:\.?\/)+/gu;
+
 const PATH_DIAGNOSTIC_CODE_UNITS = 128;
 const pathDiagnostic = (path: string): string =>
   quotedExcerpt(path, PATH_DIAGNOSTIC_CODE_UNITS);
@@ -55,15 +57,15 @@ export class DestinationPathUnrepresentableFailure extends ArtifactReaderFailure
   }
 }
 
-export const withoutCurrentDirectoryPrefix = (name: string): string =>
-  name.replace(/^(?:\.\/)+/u, "");
+export const withoutRedundantSegments = (name: string): string =>
+  name.startsWith("/") ? name : name.replace(REDUNDANT_SEGMENTS, "$1");
 
-export const currentDirectoryPrefixLimitation = (
+export const redundantSegmentsLimitation = (
   format: "ZIP" | "tar",
   members: number,
   prefix: "./" | ".\\" = "./",
 ): string =>
-  `${String(members)} ${format} member name(s) have a leading current-directory prefix (${prefix}) omitted from their logical paths; each occurrence's source_path keeps the recorded name.`;
+  `${String(members)} ${format} member name(s) have empty or "." folder segments, such as a leading ${prefix}, omitted from their logical paths; each occurrence's source_path keeps the recorded name.`;
 
 export const absoluteArtifactPathBasename = (
   input: string,
