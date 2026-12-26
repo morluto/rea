@@ -761,6 +761,64 @@ describe("dyld load order", () => {
     },
   );
 
+  it("keeps a definite sibling separate from the conditional chain that expands it", async () => {
+    const [a, b, c] = ["A", "B", "C"].map(
+      (name) => `Contents/MacOS/${name}.dylib`,
+    ) as [string, string, string];
+    const trace = await traceDylibLoading(
+      memoryView({
+        [MAIN]: executable({
+          dependencies: [
+            dependency("@loader_path/A.dylib"),
+            dependency("@loader_path/B.dylib"),
+          ],
+        }),
+        [a]: parsed(
+          slice({
+            rpaths: ["@loader_path/search", "@loader_path"],
+            dependencies: [
+              dependency("@rpath/B.dylib"),
+              dependency("@loader_path/C.dylib"),
+            ],
+          }),
+        ),
+        "Contents/MacOS/search/B.dylib": parsed(slice({ platform: 999 })),
+        [b]: parsed(
+          slice({
+            install_name: "@rpath/cached-B.dylib",
+            dependencies: [dependency("@rpath/missing.dylib")],
+          }),
+        ),
+        [c]: parsed(
+          slice({ dependencies: [dependency("@rpath/cached-B.dylib")] }),
+        ),
+      }),
+      { roots: [MAIN] },
+    );
+    expect(edgeFor(trace, a, "@rpath/B.dylib")).toMatchObject({
+      resolution: { status: "conditional", image: b },
+      candidates: [{ outcome: "undetermined" }, { outcome: "resolved" }],
+    });
+    expect(edgeFor(trace, MAIN, "@loader_path/B.dylib")).toMatchObject({
+      loader_conditional: false,
+      resolution: { status: "resolved", image: b },
+    });
+    expect(edgeFor(trace, b, "@rpath/missing.dylib")).toMatchObject({
+      loader_conditional: true,
+      via: [MAIN, a, b],
+      resolution: { status: "unresolved" },
+    });
+    expect(
+      trace.findings.find(({ kind }) => kind === "required-load-unresolved")
+        ?.explanation,
+    ).toContain("dependency-expansion chain");
+    expect(edgeFor(trace, c, "@rpath/cached-B.dylib")).toMatchObject({
+      loader_conditional: false,
+      resolution: { status: "resolved", image: b },
+      candidates: [{ source: "already-loaded" }],
+    });
+  });
+
   it("loads each image once per process and reuses matching install names", async () => {
     const a = "Contents/Frameworks/libA.dylib";
     const b = "Contents/Frameworks/libB.dylib";
