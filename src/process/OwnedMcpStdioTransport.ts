@@ -11,6 +11,7 @@ import { finished } from "node:stream/promises";
 import type {
   OwnedProviderProcessSpawnOptions,
   ProcessDiagnosticBudget,
+  ProviderProcessHandle,
   SpawnedOwnedProviderProcess,
 } from "./ProviderProcess.js";
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
@@ -54,7 +55,7 @@ export class OwnedMcpStdioTransport implements Transport {
   onerror: Transport["onerror"];
   onmessage: Transport["onmessage"];
   readonly runId = randomUUID();
-  #spawned: SpawnedOwnedProviderProcess | undefined;
+  #protocolProcess: ProviderProcessHandle | undefined;
   #supervisor: ProviderProcessSupervisor | undefined;
   #frameBuffer = Buffer.alloc(0);
   #frameLength = 0;
@@ -62,7 +63,6 @@ export class OwnedMcpStdioTransport implements Transport {
   #started = false;
   #closed = false;
   readonly #pendingWrites = new Set<(error: Error) => void>();
-  #writesEnded = false;
   #inputEnded = false;
   #onCloseNotified = false;
   readonly #cleanup = new AnalysisCleanupLease(
@@ -122,7 +122,6 @@ export class OwnedMcpStdioTransport implements Transport {
           ? this.#acquisition.signal
           : AbortSignal.any([this.options.signal, this.#acquisition.signal]),
     });
-    this.#spawned = spawned;
     this.#supervisor = new ProviderProcessSupervisor(
       {
         ...spawned,
@@ -161,16 +160,12 @@ export class OwnedMcpStdioTransport implements Transport {
     if (this.#closed)
       throw new Error(`${this.settings.label} transport closed during startup`);
     if (this.#supervisor.observedExit() !== undefined) this.#exit();
+    else this.#protocolProcess = spawned.process;
   }
 
   async send(message: JSONRPCMessage): Promise<void> {
-    const input = this.#spawned?.process.stdin;
-    if (
-      this.#closed ||
-      this.#writesEnded ||
-      input === undefined ||
-      input === null
-    )
+    const input = this.#protocolProcess?.stdin;
+    if (input === undefined || input === null)
       throw new Error(
         `${this.settings.label} protocol process is not writable`,
       );
@@ -195,12 +190,17 @@ export class OwnedMcpStdioTransport implements Transport {
 
   close(): Promise<void> {
     this.#closed = true;
+    this.#protocolProcess = undefined;
     return this.#cleanup.release();
   }
 
   interrupt(reason: unknown): Promise<void> {
     this.#failure ??= { kind: "interrupted", reason };
     return this.close();
+  }
+
+  get pid(): number | null {
+    return this.#protocolProcess?.pid ?? null;
   }
 
   diagnostics(): AnalysisCapturedOutput | undefined {
@@ -241,7 +241,7 @@ export class OwnedMcpStdioTransport implements Transport {
       () => undefined,
       (cause: unknown) => cause,
     );
-    const process = this.#spawned?.process;
+    const process = this.#supervisor?.launch.process;
     process?.stdout?.off("data", this.#read);
     process?.stdout?.off("error", this.#error);
     process?.stderr?.off("data", this.#countStderr);
@@ -361,7 +361,7 @@ export class OwnedMcpStdioTransport implements Transport {
     this.onclose?.();
   }
   #endWrites(): void {
-    this.#writesEnded = true;
+    this.#protocolProcess = undefined;
     for (const reject of this.#pendingWrites)
       reject(
         new Error(`${this.settings.label} protocol process is not writable`),
@@ -374,6 +374,7 @@ export class OwnedMcpStdioTransport implements Transport {
     if (this.settings.notifyOnExit === true) this.#notifyClosed();
   };
   readonly #outputClosed = (): void => {
+    this.#endWrites();
     if (this.settings.notifyOnExit !== true) this.#notifyClosed();
   };
   readonly #countStderr = (chunk: Buffer | string): void => {
