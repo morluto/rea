@@ -124,6 +124,8 @@
 
 - Start JavaScript analysis workers faster by keeping archive readers and runtime version checks out of the source analysis process.
 
+- Include available and required byte counts when a binary field or table runs past its input buffer. Omit sizes that would lose precision.
+
 - Keep JavaScript `Headers.get()` lookups out of the endpoint inventory after a call to `Headers.getSetCookie()`. [#24206](https://github.com/morluto/rea/pull/24206). Thanks @XiaoBinGan.
 
 - Report available and required bytes from the pickle opcode start when a fixed operand, length field, payload or FRAME is cut short.
