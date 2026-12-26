@@ -25,6 +25,7 @@ import { verifyGhidraProjectIdentity } from "./real-ghidra-project-identity.mjs"
 import { verifyGhidraSocketBoundary } from "./real-ghidra-socket-boundary.mjs";
 import {
   completeEvidenceCliArguments,
+  requireCliEvidence,
   completeEvidenceClient,
 } from "./complete-evidence.mjs";
 
@@ -259,7 +260,7 @@ async function verifyNativeValueAdapters(
     ],
     { env, timeout: 240000, maxBuffer: 72 * 1024 * 1024 },
   );
-  const evidence = parseEvidence(JSON.parse(stdout));
+  const evidence = await requireCliEvidence(stdout);
   assert.equal(evidence.operation, "trace_native_values");
   assert.equal(evidence.provider.id, "rea-workflow");
   const workflowProfile = analysisProfileSchema.parse(

@@ -24,10 +24,16 @@ export const evidenceFileReferenceSchema = z.strictObject({
     ),
 });
 
-import { evidenceSchema } from "./evidence.js";
+import { evidenceDeliverySchema } from "./sourceClosure.js";
+
+const annotatedEvidenceInput = evidenceDeliverySchema.overwrite((input) => {
+  if (!Object.hasOwn(input, "source_closure")) return input;
+  const { source_closure: _note, ...record } = input;
+  return record;
+});
 
 export const evidenceInputSchema = declareEvidenceInput(
-  z.union([evidenceSchema, retainedEvidenceReferenceSchema]),
+  z.union([annotatedEvidenceInput, retainedEvidenceReferenceSchema]),
 );
 export type EvidenceInput = z.output<typeof evidenceInputSchema>;
 

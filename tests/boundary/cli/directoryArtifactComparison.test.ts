@@ -13,6 +13,7 @@ import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
+import { expectCliEvidence } from "../../support/cli/expectCliEvidence.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const executable = (marker: number) =>
@@ -78,7 +79,7 @@ const builds = async (prefix: string) => {
 cliTest(
   "inspects and compares two build-output directories through the CLI",
   async ({ cli }) => {
-    const { root, left, right } = await builds("rea-directory-compare-cli-");
+    const { root, left } = await builds("rea-directory-compare-cli-");
 
     const inspected = await cli.run({
       arguments: ["inspect-artifact", left, "--json"],
@@ -160,7 +161,7 @@ cliTest(
     });
     expect(zipped.exitCode, zipped.stderr).toBe(0);
     const zippedComparison = artifactComparisonResultSchema.parse(
-      parseEvidence(zipped.json).normalized_result,
+      expectCliEvidence(zipped.json).normalized_result,
     );
     expect(classifications(zippedComparison)).toEqual(
       classifications(comparison),

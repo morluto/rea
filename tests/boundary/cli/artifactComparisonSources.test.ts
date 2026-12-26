@@ -10,6 +10,7 @@ import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { expectCliEvidence } from "../../support/cli/expectCliEvidence.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const writeZip = async (
@@ -160,7 +161,7 @@ cliTest.for(["compact"] as const)(
         cwd: root,
       });
       expect(compared.exitCode, compared.stderr).toBe(0);
-      expect(parseEvidence(compared.json).evidence_id).toBe(expectedId);
+      expect(expectCliEvidence(compared.json).evidence_id).toBe(expectedId);
     }
 
     await client.close();
@@ -370,6 +371,17 @@ cliTest(
       arguments: ["compare-artifacts", document, "--json"],
     });
     expect(baseline.exitCode, baseline.stderr).toBe(0);
-    expect(parseEvidence(baseline.json)).toEqual(complete);
+    expect(baseline.json).toMatchObject({
+      source_closure: {
+        publication: "not_published",
+        complete: false,
+        omitted: expect.arrayContaining(
+          complete.evidence_links.map((evidence_id) =>
+            expect.objectContaining({ evidence_id }),
+          ),
+        ),
+      },
+    });
+    expect(expectCliEvidence(baseline.json)).toEqual(complete);
   },
 );

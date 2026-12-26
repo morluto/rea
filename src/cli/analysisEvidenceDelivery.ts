@@ -51,6 +51,11 @@ import {
   boundedFailureSummary,
   failureEvidence,
 } from "../domain/agentBudgetFailure.js";
+import type {
+  SourceClosure,
+  SourceClosureRequest,
+} from "../application/AnalysisEvidenceSources.js";
+import { SOURCE_CLOSURE_FIELD } from "../domain/sourceClosure.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { isRecord } from "../kernel/isRecord.js";
 import {
@@ -62,6 +67,7 @@ import {
 import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
 
 interface CliEvidencePublication {
+  readonly snapshotAvailable?: true;
   readonly view?: AnalysisViewRequest;
   readonly operation: string;
   readonly signal: AbortSignal;
@@ -144,6 +150,21 @@ export const deliverCliAnalysisEvidence = async (
   });
 };
 
+const NOTE_MEMBER_OVERHEAD_BYTES = 1;
+
+const sourceClosureFor = async (
+  request: SourceClosureRequest,
+  input: CliEvidencePublication,
+): Promise<SourceClosure | undefined> => {
+  const { analysisSourceClosure } =
+    await import("../application/AnalysisEvidenceSources.js");
+  return analysisSourceClosure(
+    request,
+    input.sourceEvidence ?? [],
+    input.snapshotAvailable,
+  );
+};
+
 const withUndeliveredSourceClosure = async (
   failure: AnalysisErrorProjection,
   input: CliEvidencePublication,
@@ -151,12 +172,13 @@ const withUndeliveredSourceClosure = async (
   if (input.evidenceOutput === undefined) return failure;
   const { details } = failure;
   if (details?.partial_observation === undefined) return failure;
-  const { undeliveredSourceClosure } =
-    await import("../application/AnalysisEvidenceSources.js");
-  const closure = undeliveredSourceClosure(
-    details.partial_observation,
-    input.sourceEvidence ?? [],
-    { inlineRecords: (input.sensitiveValues?.length ?? 0) === 0 },
+  const closure = await sourceClosureFor(
+    {
+      kind: "partial",
+      observation: details.partial_observation,
+      inlineRecords: (input.sensitiveValues?.length ?? 0) === 0,
+    },
+    input,
   );
   return closure === undefined
     ? failure
@@ -167,6 +189,10 @@ export const publishCliAnalysisEvidence = (
   result: DirectAnalysisResult<Evidence>,
   input: CliEvidencePublication,
 ): Promise<CliOutcome> => {
+  const publication: CliEvidencePublication =
+    "snapshotAvailable" in result && result.snapshotAvailable
+      ? { ...input, snapshotAvailable: true }
+      : input;
   const capturedSources = [
     ...(input.sourceEvidence ?? []),
     ...(result.sourceEvidence ?? []),
@@ -174,8 +200,8 @@ export const publishCliAnalysisEvidence = (
   return publishCliEvidenceOutcome(
     directAnalysisOutcome(result),
     capturedSources.length === 0
-      ? input
-      : { ...input, sourceEvidence: capturedSources },
+      ? publication
+      : { ...publication, sourceEvidence: capturedSources },
   );
 };
 
@@ -208,11 +234,33 @@ export const publishCliEvidenceOutcome = async (
     inputError.retainPartialObservation(complete);
     return cliAnalysisFailure(projectFailure(inputError));
   }
-  const overBudget = budgetDelivery(complete, input);
-  if (evidenceOutput === undefined)
-    return overBudget === undefined
-      ? new CliOutcome(complete)
-      : deliverRetainedSummary(complete, input, overBudget, projectFailure);
+  const sourceClosure =
+    evidenceOutput === undefined
+      ? await sourceClosureFor({ kind: "delivered", evidence: complete }, input)
+      : undefined;
+  const noteBytes =
+    sourceClosure === undefined
+      ? undefined
+      : jsonValueByteLength({
+          [SOURCE_CLOSURE_FIELD]: sourceClosure,
+        }) - NOTE_MEMBER_OVERHEAD_BYTES;
+  const overBudget = budgetDelivery(complete, input, noteBytes);
+  if (evidenceOutput === undefined) {
+    if (overBudget !== undefined) {
+      const summary = await deliverRetainedSummary(
+        complete,
+        input,
+        overBudget,
+        projectFailure,
+      );
+      if (summary !== undefined) return summary;
+    }
+    return new CliOutcome(
+      sourceClosure === undefined
+        ? complete
+        : { ...complete, source_closure: sourceClosure },
+    );
+  }
   const outputPath = absoluteCallerPath(evidenceOutput);
   const published = await publishDeliveredEvidence(
     complete,
@@ -263,9 +311,9 @@ const deliverRetainedSummary = async (
   projectFailure: (
     error: AnalysisError,
   ) => ReturnType<typeof projectAnalysisError>,
-): Promise<CliOutcome> => {
+): Promise<CliOutcome | undefined> => {
   const summary = await overBudgetSummary(complete);
-  if (summary === undefined) return new CliOutcome(complete);
+  if (summary === undefined) return undefined;
   const retained = await retainOverBudgetEvidence(
     complete,
     input,
@@ -281,7 +329,7 @@ const deliverRetainedSummary = async (
     );
   const recovery = rerunRecovery(input, retained?.error.reason);
   return recovery === undefined
-    ? new CliOutcome(complete)
+    ? undefined
     : budgetedSummaryOutcome({ summary }, (withheld) =>
         overBudget(recovery, withheld),
       );

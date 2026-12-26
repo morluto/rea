@@ -19,8 +19,12 @@ export const analysisEvidenceSources = (
 
 const SOURCE_CLOSURE_INLINE_BYTES = 64 * 1024;
 const SOURCE_CLOSURE_LISTED_OMISSIONS = 64;
+const SNAPSHOT_SOURCE_CLOSURE_RECOVERY =
+  "No standalone bundle was written. Reopen the matching target and profile with open_binary, passing your --snapshot file as snapshot_path. Call export_evidence_bundle and check the cited Evidence IDs. Only saved records can be recovered this way. A new observation may differ.";
 const SOURCE_CLOSURE_RECOVERY =
   "No bundle was written and this invocation retains nothing after exit. Keep any records shown here, or run the operation again after following remediation; that is a new observation and may differ.";
+const DELIVERED_SOURCE_CLOSURE_RECOVERY =
+  "No bundle was written, and this invocation retains nothing after exit. Rerun the same command with --evidence_output <new-bundle-path> to save the next result and its available linked records. This is a new observation and may differ.";
 
 export type SourceClosureOmission = {
   readonly evidence_id: string;
@@ -44,17 +48,32 @@ export type UnavailableSourceClosure = {
   readonly recovery: string;
 };
 
+export type SourceClosure = UndeliveredSourceClosure | UnavailableSourceClosure;
+
+export type SourceClosureRequest =
+  | { readonly kind: "delivered"; readonly evidence: Evidence }
+  | {
+      readonly kind: "partial";
+      readonly observation: unknown;
+      readonly inlineRecords: boolean;
+    };
+
 const collectSourceClosure = (
   observation: Evidence,
   captured: readonly Evidence[],
-  options: { readonly inlineRecords: boolean },
+  options: {
+    readonly inlineRecords: boolean;
+    readonly recovery: string;
+    readonly includeCaptured: boolean;
+  },
 ): UndeliveredSourceClosure | undefined => {
   const inspection = analysisEvidenceSources(observation);
   const embedded = indexEvidenceById(inspection.ok ? inspection.value : []);
   const held = indexEvidenceById(captured);
   const closure = new Set([observation.evidence_id]);
   for (const evidenceId of observation.evidence_links) closure.add(evidenceId);
-  for (const evidenceId of held.keys()) closure.add(evidenceId);
+  if (options.includeCaptured)
+    for (const evidenceId of held.keys()) closure.add(evidenceId);
   const records: Evidence[] = [];
   const omitted: SourceClosureOmission[] = [];
   let omittedCount = 0;
@@ -88,26 +107,38 @@ const collectSourceClosure = (
     records,
     omitted_count: omittedCount,
     omitted,
-    recovery: SOURCE_CLOSURE_RECOVERY,
+    recovery: options.recovery,
   };
 };
 
-export const undeliveredSourceClosure = (
-  partialObservation: unknown,
+export const analysisSourceClosure = (
+  request: SourceClosureRequest,
   captured: readonly Evidence[],
-  options: { readonly inlineRecords: boolean },
-): UndeliveredSourceClosure | UnavailableSourceClosure | undefined => {
+  snapshotAvailable = false,
+): SourceClosure | undefined => {
+  const delivered = request.kind === "delivered";
+  const recovery = snapshotAvailable
+    ? SNAPSHOT_SOURCE_CLOSURE_RECOVERY
+    : delivered
+      ? DELIVERED_SOURCE_CLOSURE_RECOVERY
+      : SOURCE_CLOSURE_RECOVERY;
   try {
-    const observation = recognizeEvidence(partialObservation);
-    return !observation.ok || observation.value === undefined
-      ? undefined
-      : collectSourceClosure(observation.value, captured, options);
+    const record = delivered
+      ? ok(request.evidence)
+      : recognizeEvidence(request.observation);
+    if (!record.ok || record.value === undefined) return undefined;
+    const closure = collectSourceClosure(record.value, captured, {
+      inlineRecords: !delivered && request.inlineRecords,
+      includeCaptured: !delivered,
+      recovery,
+    });
+    return delivered && closure?.complete === true ? undefined : closure;
   } catch (cause: unknown) {
     return {
       publication: "not_published",
       complete: false,
       collection_failure: cause instanceof Error ? cause.name : "unknown",
-      recovery: SOURCE_CLOSURE_RECOVERY,
+      recovery,
     };
   }
 };

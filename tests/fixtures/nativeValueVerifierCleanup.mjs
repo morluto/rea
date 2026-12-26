@@ -4,7 +4,14 @@ import { registerHooks } from "node:module";
 
 import { nativeCleanupState } from "./nativeVerifierCleanupMock.mjs";
 
-const faults = new Set(["none", "client", "transport", "both", "early"]);
+const faults = new Set([
+  "none",
+  "client",
+  "transport",
+  "both",
+  "early",
+  "evidence",
+]);
 const fault = process.argv[2];
 if (!faults.has(fault))
   throw new Error(`Unexpected native verifier cleanup fault: ${String(fault)}`);
@@ -21,6 +28,11 @@ const redirected = new Set([
 registerHooks({
   resolve(specifier, context, next) {
     const parent = context.parentURL ? new URL(context.parentURL).pathname : "";
+    if (
+      parent.endsWith("/scripts/lib/complete-evidence.mjs") &&
+      specifier.endsWith("/evidenceValidation.js")
+    )
+      return { shortCircuit: true, url: mockUrl };
     if (!parent.endsWith("/scripts/lib/native-value-e2e.mjs"))
       return next(specifier, context);
     if (
@@ -72,7 +84,7 @@ try {
     failures.includes(nativeCleanupState.primary),
     "Original verification failure was lost",
   );
-  if (fault === "early") {
+  if (fault === "early" || fault === "evidence") {
     assert.deepEqual(nativeCleanupState.events, ["rm"]);
     assert.equal(present, false);
   } else {

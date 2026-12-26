@@ -21,6 +21,7 @@ import {
 } from "../domain/analysisErrorCleanup.js";
 
 export interface DirectAnalysisContext {
+  readonly snapshotAvailable?: true;
   readonly callerInputPath?: string;
   readonly cleanup?: {
     readonly error: AnalysisError;

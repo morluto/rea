@@ -18,6 +18,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { parseAnalysisInput } from "./AnalysisInput.js";
+import { withoutDeliveryNote } from "../domain/sourceClosure.js";
 import {
   readEvidenceFileSource,
   type EvidenceFileReadOptions,
@@ -92,7 +93,7 @@ export function resolveEvidenceRequest(
     (input, path) => {
       if (options.signal?.aborted)
         return err(cancelledBy(operation, options.signal));
-      let selected = input;
+      let selected = withoutDeliveryNote(input);
       if (typeof input === "object" && input !== null && "kind" in input) {
         const reference = retainedEvidenceReferenceSchema.safeParse(input);
         if (!reference.success)

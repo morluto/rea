@@ -63,7 +63,7 @@ import {
   javascriptFactGroupsViewRequestSchema,
   javascriptFactsViewRequestSchema,
 } from "./javascriptFactsView.js";
-import { evidenceSchema } from "../evidence.js";
+import { evidenceDeliverySchema } from "../sourceClosure.js";
 import { declareEvidenceReferenceAlternative } from "../evidenceInputContract.js";
 import { apiSurfaceViewSchema } from "./apiSurfaceSchema.js";
 import { evmViewRequestSchema } from "./evmInterfaceView.js";
@@ -185,7 +185,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
 
 const inlineEvidenceInputSchema = z.unknown().nonoptional();
 inlineEvidenceInputSchema._zod.processJSONSchema =
-  evidenceSchema._zod.processJSONSchema;
+  evidenceDeliverySchema._zod.processJSONSchema;
 
 export const analysisViewSourceSchema = declareEvidenceReferenceAlternative(
   z.discriminatedUnion("kind", [

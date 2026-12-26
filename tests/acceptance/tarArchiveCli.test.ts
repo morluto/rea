@@ -8,7 +8,7 @@ import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { tarFixture, tarHeader, tarMembers } from "../fixtures/tar.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
+import { expectCliEvidence } from "../support/cli/expectCliEvidence.js";
 
 // distinct-adapter: CLI compares two tar files and checks the refusal's exit status. MCP checks summary, retained views and extraction in one session.
 cliTest(
@@ -37,7 +37,7 @@ cliTest(
       });
       expect(result.exitCode, result.stdout + result.stderr).toBe(0);
       return artifactComparisonResultSchema.parse(
-        parseEvidence(result.json).normalized_result,
+        expectCliEvidence(result.json).normalized_result,
       );
     };
     expect(await compare(left)).toMatchObject({

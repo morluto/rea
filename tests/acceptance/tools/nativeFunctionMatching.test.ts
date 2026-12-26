@@ -8,6 +8,7 @@ import {
   type TestCli,
 } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { expectCliEvidence } from "../../support/cli/expectCliEvidence.js";
 import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 import {
   connectLocalToolsMcp,
@@ -212,7 +213,7 @@ const verifyPortableCli = async (
     ],
   });
   expect(cliFull.exitCode, cliFull.stderr).toBe(0);
-  expect(parseEvidence(cliFull.json).evidence_id).toBe(evidenceId);
+  expect(expectCliEvidence(cliFull.json).evidence_id).toBe(evidenceId);
   await writeFile(inputPath, JSON.stringify(input));
   const cliSummary = await cli.run({
     arguments: [
@@ -280,7 +281,7 @@ const verifyPortableCli = async (
     ),
   });
   expect(page.exitCode, page.stderr).toBe(0);
-  expect(parseEvidence(page.json).normalized_result).toMatchObject({
+  expect(expectCliEvidence(page.json).normalized_result).toMatchObject({
     parent_evidence_id: evidenceId,
     coverage: { total: 2, next_offset: null, exhausted: true },
     items: [

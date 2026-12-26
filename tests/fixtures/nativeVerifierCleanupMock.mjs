@@ -135,6 +135,10 @@ export class StdioClientTransport {
 }
 
 export const parseEvidence = (value) => value;
+export const readEvidence = (value) =>
+  nativeCleanupState.fault === "evidence"
+    ? { ok: false, error: nativeCleanupState.primary }
+    : { ok: true, value };
 export const analysisProfileSchema = { parse: (value) => value };
 export const nativeValueTraceSchema = { parse: (value) => value };
 export function requireMcpEvidenceBundle() {}

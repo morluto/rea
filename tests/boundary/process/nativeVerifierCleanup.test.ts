@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { processTest } from "../../support/process/processFixture.js";
 
-processTest.for(["none", "client", "transport", "both", "early"])(
+processTest.for(["none", "client", "transport", "both", "early", "evidence"])(
   "preserves native verifier failure and cleanup ownership (fault: $0)",
   async (fault, { processes }) => {
     const result = await processes.run(process.execPath, [

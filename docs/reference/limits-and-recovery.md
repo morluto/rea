@@ -709,6 +709,42 @@ the delivery facts describe how to recover the complete result:
     fails keeps its receipt, paging cursor, and `retention_failure`. The
     rerun arrays contain only recovery flags, so reuse the original inputs.
 
+### Sources a complete one-shot result cites
+
+A complete CLI result that fits the agent result budget is delivered as its own
+record. When that record cites linked Evidence this invocation does not carry,
+the delivery adds a sibling `source_closure` block, the same shape a failed
+publication uses:
+
+- `publication` is `not_published` when no standalone bundle was written.
+  A saved analysis snapshot can still hold linked records.
+- `records` stays empty and `omitted` names each cited identity, `not_inlined`
+  when this invocation captured it without delivering it and `not_captured`
+  when it never held it, such as a provider source the session released.
+  `omitted_count` counts every identity and `omitted` lists up to 64 of them.
+- When the command saves or reuses a snapshot, follow `recovery` to
+  [export the snapshot Evidence](../getting-started/cli.md#use-snapshot-evidence-in-file-based-workflows)
+  and check the cited IDs. Only records in that snapshot can be recovered
+  this way. To save a new observation and its available sources, run the
+  command with `--evidence_output <new-bundle-path>`. The result may differ.
+
+The note sits next to the record. Its bytes count against the agent result
+budget, while the record's bytes, Evidence ID and field paths stay the same.
+If the note pushes an unfiltered result over budget, the CLI uses the
+over-budget delivery described above.
+
+**Filtering turns off automatic retention.** With
+`--filter-output evidence_links` alone, the output contains IDs and drops the
+note. Those IDs do not guarantee that the linked records were saved. Use
+`--filter-output evidence_links,source_closure` to include the note when
+present. To save the result and the available linked records, use
+`--evidence_output <new-bundle-path>` even when filtering the printed output.
+
+To use the result again, pass the complete, unfiltered `--json` document as
+inline Evidence or save it as an `evidence-file` source. The reader separates
+the note before authenticating the record. A record that already embeds every
+source it cites, such as an `inspect-artifact` result, needs no note.
+
 A failure's `details.partial_observation`, when it is the complete
 Evidence of work that finished before the failure, gets the same decision
 with the budget the rest of the failure leaves. When it fits, it is delivered as

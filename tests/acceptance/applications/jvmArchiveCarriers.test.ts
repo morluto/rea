@@ -22,6 +22,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { rewriteZipMemberName } from "../../fixtures/zipNames.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { callOk } from "../../support/mcp/toolResult.js";
+import { expectCliEvidence } from "../../support/cli/expectCliEvidence.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const sharedMcp = lazyLocalToolsMcp();
@@ -520,9 +521,12 @@ cliTest(
       });
       expect(compared.exitCode, compared.stdout + compared.stderr).toBe(0);
       const response = await callOk(call, "compare_artifacts", args);
-      for (const result of [compared.json, response.structuredContent]) {
+      for (const result of [
+        expectCliEvidence(compared.json),
+        parseEvidence(response.structuredContent),
+      ]) {
         const comparison = artifactComparisonResultSchema.parse(
-          parseEvidence(result).normalized_result,
+          result.normalized_result,
         );
         const change = comparison.changes.find(
           (row) => row.logical_path === expectedPath,

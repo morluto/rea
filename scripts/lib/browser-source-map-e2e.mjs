@@ -15,7 +15,10 @@ import { mcpTextValue } from "./mcp-verifier-results.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { createPackageVerifierCommands } from "./verify-package-commands.mjs";
 import { importVerifierSource } from "./verifier-source-loader.mjs";
-import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
+import {
+  completeEvidenceCliArguments,
+  requireCliEvidence,
+} from "./complete-evidence.mjs";
 
 const { BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS } = await importVerifierSource(
   new URL("./browser-process-startup.mts", import.meta.url).href,
@@ -60,7 +63,7 @@ export async function verifyBrowserSourceMap(
         ],
         { env, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
       );
-      return parseEvidence(JSON.parse(stdout));
+      return requireCliEvidence(stdout);
     };
     transport = browserVerifierMcpTransport(entrypoint, env);
     client = browserVerifierMcpClient("source-map-real-e2e");
