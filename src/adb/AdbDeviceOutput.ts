@@ -102,17 +102,17 @@ export const hasOnlySuccessfulAdbStartupNotices = (output: string): boolean => {
   return started;
 };
 
-const MAX_SCREENCAP_NOTICE_BYTES = 1024;
+const SCREENCAP_NOTICE_LINE = /^[\t\r\n\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]+\n$/u;
 
 export const splitScreencapOutput = (
   output: Buffer,
 ): { readonly png: Buffer; readonly notice: string | null } => {
   const unsplit = { png: output, notice: null };
   const offset = pngSignatureOffset(output);
-  if (offset <= 0 || offset > MAX_SCREENCAP_NOTICE_BYTES) return unsplit;
+  if (offset <= 0) return unsplit;
   const prefix = output.subarray(0, offset);
   const text = prefix.toString("utf8");
-  if (!isUtf8(prefix) || !/^[\t\r\n\P{Cc}]+\n$/u.test(text)) return unsplit;
+  if (!isUtf8(prefix) || !SCREENCAP_NOTICE_LINE.test(text)) return unsplit;
   const notice = text.trim();
   return {
     png: output.subarray(offset),

@@ -1833,6 +1833,13 @@ export class AdbProvider {
       return err(
         new AnalysisProtocolError(
           "screencap returned an invalid PNG header; the device may not expose a display",
+          {
+            capturedOutput: {
+              stdout: captured.value.stdout.toString("utf8"),
+              stderr: captured.value.stderr,
+              truncated: false,
+            },
+          },
         ),
       );
     return this.#withRuntimeRoot(
@@ -1885,13 +1892,16 @@ export class AdbProvider {
           },
           provider,
           {
+            ...(notice === null
+              ? {}
+              : { rawResult: { screencap_notice: notice } }),
             limitations: [
               "The capture is one frame at read time; no recording or interaction occurred",
               "PNG signature, IHDR framing, checksum, dimensions, and encoding fields are validated. Pixel data remains undecoded",
               ...(notice === null
                 ? []
                 : [
-                    `screencap printed a notice before the PNG; screen.png contains only the PNG. When several displays exist, screencap chooses one itself. Notice: ${JSON.stringify(notice)}`,
+                    "screencap printed a notice before the PNG; screen.png contains only the PNG. When several displays exist, screencap chooses one itself. The full notice is in raw_result.screencap_notice",
                   ]),
               ...(usedExclusiveFallback
                 ? [

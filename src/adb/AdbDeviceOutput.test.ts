@@ -799,16 +799,26 @@ describe("splitScreencapOutput", () => {
     expect(split.png.equals(png)).toBe(true);
   });
 
+  it("separates a notice longer than 1024 bytes from the PNG", () => {
+    const notice = `[Warning] ${"x".repeat(1500)}`;
+    const split = splitScreencapOutput(
+      Buffer.concat([Buffer.from(`${notice}\n`), png]),
+    );
+    expect(split.notice).toBe(notice);
+    expect(split.png.equals(png)).toBe(true);
+  });
+
   it.each([
     ["output that starts with the PNG", png],
     ["output without a PNG", Buffer.from("[Warning] no display\n")],
     ["a binary prefix", Buffer.concat([Buffer.from([0, 1, 10]), png])],
     ["invalid UTF-8", Buffer.concat([Buffer.from([0xff, 10]), png])],
     ["an unterminated line", Buffer.concat([Buffer.from("notice"), png])],
-    [
-      "an oversized prefix",
-      Buffer.concat([Buffer.from(`${"a".repeat(1024)}\n`), png]),
-    ],
+    ["a zero-width space", Buffer.concat([Buffer.from("\u200B\n"), png])],
+    ["a right-to-left override", Buffer.concat([Buffer.from("\u202E\n"), png])],
+    ["a line separator", Buffer.concat([Buffer.from("\u2028\n"), png])],
+    ["a private-use character", Buffer.concat([Buffer.from("\uE000\n"), png])],
+    ["an unassigned code point", Buffer.concat([Buffer.from("\u0378\n"), png])],
   ])("leaves %s unchanged", (_name, output) => {
     expect(splitScreencapOutput(output)).toEqual({ png: output, notice: null });
   });

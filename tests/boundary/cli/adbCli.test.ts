@@ -168,13 +168,17 @@ exit 1
     const output = JSON.parse(result.stdout) as {
       normalized_result: unknown;
       limitations: string[];
+      raw_result: unknown;
     };
     expect(
       adbResultSchemas.capture_adb_screen.parse(output.normalized_result),
     ).toMatchObject({ width: 1, height: 1, bytes: png.byteLength });
     expect(output.limitations).toContainEqual(
-      expect.stringContaining(warning.trim()),
+      expect.stringContaining("screencap printed a notice before the PNG"),
     );
+    expect(output.raw_result).toEqual({
+      screencap_notice: warning.trim(),
+    });
     expect((await readFile(join(outputPath, "screen.png"))).equals(png)).toBe(
       true,
     );

@@ -1744,8 +1744,33 @@ it("captures the PNG that follows a screencap multiple-display warning", async (
     sha256: createHash("sha256").update(SCREEN_PNG).digest("hex"),
   });
   expect(captured.value.limitations).toContain(
-    `screencap printed a notice before the PNG; screen.png contains only the PNG. When several displays exist, screencap chooses one itself. Notice: ${JSON.stringify(warning)}`,
+    "screencap printed a notice before the PNG; screen.png contains only the PNG. When several displays exist, screencap chooses one itself. The full notice is in raw_result.screencap_notice",
   );
+  expect(captured.value.rawResult).toEqual({ screencap_notice: warning });
+  expect((await readFile(join(output, "screen.png"))).equals(SCREEN_PNG)).toBe(
+    true,
+  );
+});
+
+it("captures the PNG after a screencap warning longer than 1024 bytes", async () => {
+  const warning = `[Warning] Multiple displays were found; ${"details ".repeat(200).trim()}`;
+  const { binary, root } = await writeScreenStub(
+    Buffer.concat([Buffer.from(`${warning}\n`), SCREEN_PNG]),
+  );
+  const output = join(root, "captures");
+  const provider = providerOver(binary);
+  onTestFinished(() => provider.close());
+  const captured = await provider.execute({
+    operation: "capture_adb_screen",
+    input: { serial: "foldable", output_directory: output },
+  });
+  if (!captured.ok) throw captured.error;
+  expect(captured.value.result).toMatchObject({
+    width: 1,
+    height: 1,
+    bytes: SCREEN_PNG.byteLength,
+  });
+  expect(captured.value.rawResult).toEqual({ screencap_notice: warning });
   expect((await readFile(join(output, "screen.png"))).equals(SCREEN_PNG)).toBe(
     true,
   );
@@ -1753,8 +1778,8 @@ it("captures the PNG that follows a screencap multiple-display warning", async (
 
 it.each([
   {
-    name: "only a warning without a PNG",
-    output: Buffer.from("[Warning] Multiple displays were found\n"),
+    name: "only a device error message without a PNG",
+    output: Buffer.from("Failed to get ID for any displays.\n"),
   },
   {
     name: "a warning before a truncated PNG header",
@@ -1776,7 +1801,16 @@ it.each([
       input: { serial: "emulator-5554", output_directory: output },
     }),
   );
-  expect(projectAnalysisError(error).code).toBe("unreadable_output");
+  expect(projectAnalysisError(error)).toMatchObject({
+    code: "unreadable_output",
+    details: {
+      captured_output: {
+        stdout: screencap.toString("utf8"),
+        stderr: "",
+        truncated: false,
+      },
+    },
+  });
   await expect(readFile(join(output, "screen.png"))).rejects.toMatchObject({
     code: "ENOENT",
   });

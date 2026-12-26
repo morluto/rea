@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Capture the screen of Android devices with several displays when `screencap` prints a warning before the PNG. The notice appears in `limitations`.
+- Capture the screen of Android devices with several displays when `screencap` prints a warning before the PNG. `limitations` notes the notice and `raw_result.screencap_notice` holds its full text.
 
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
 
