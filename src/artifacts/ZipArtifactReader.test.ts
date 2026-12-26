@@ -490,12 +490,9 @@ describe("ZipArtifactReader positional reads", () => {
         const [buffer, offset, length, position] = args;
         return nativeRead(buffer, offset, Math.min(length, 3), position);
       });
-    const reader = new ZipArtifactReader(
-      fixture.path,
-      "zip",
-      undefined,
-      fixture,
-    );
+    const reader = new ZipArtifactReader(fixture.path, "zip", {
+      admitted: fixture,
+    });
     try {
       const entries = await collectEntries(reader);
       expect(entries.map(({ path }) => path)).toEqual(["member.txt"]);
@@ -526,12 +523,9 @@ describe("ZipArtifactReader positional reads", () => {
         if (calls++ > 0) return { buffer, bytesRead: 0 };
         return nativeRead(buffer, offset, Math.min(length, 3), position);
       });
-    const reader = new ZipArtifactReader(
-      fixture.path,
-      "zip",
-      undefined,
-      fixture,
-    );
+    const reader = new ZipArtifactReader(fixture.path, "zip", {
+      admitted: fixture,
+    });
     try {
       await expect(enumerate(reader)).rejects.toMatchObject({
         reason: "integrity",
@@ -546,12 +540,9 @@ describe("ZipArtifactReader positional reads", () => {
 
   it("returns the requested ZIP bytes when optional read-ahead fails", async () => {
     const fixture = await admittedZip();
-    const reader = new ZipArtifactReader(
-      fixture.path,
-      "zip",
-      undefined,
-      fixture,
-    );
+    const reader = new ZipArtifactReader(fixture.path, "zip", {
+      admitted: fixture,
+    });
     try {
       const [entry] = await collectEntries(reader);
       if (entry === undefined) throw new Error("Expected a ZIP member");
@@ -579,7 +570,10 @@ describe("ZipArtifactReader positional reads", () => {
   it("keeps metadata allocation admission ahead of short reads", async () => {
     const fixture = await admittedZip();
     const reads = vi.spyOn(fixture.positional, "read");
-    const reader = new ZipArtifactReader(fixture.path, "zip", 2, fixture);
+    const reader = new ZipArtifactReader(fixture.path, "zip", {
+      maximumMetadataReadBytes: 2,
+      admitted: fixture,
+    });
     try {
       await expect(enumerate(reader)).rejects.toMatchObject({
         reason: "limit",
@@ -609,12 +603,9 @@ describe("ZipArtifactReader positional reads", () => {
         controller.abort();
         return result;
       });
-    const reader = new ZipArtifactReader(
-      fixture.path,
-      "zip",
-      undefined,
-      fixture,
-    );
+    const reader = new ZipArtifactReader(fixture.path, "zip", {
+      admitted: fixture,
+    });
     const iterator = reader.entries(controller.signal)[Symbol.asyncIterator]();
     try {
       await expect(iterator.next()).rejects.toMatchObject({
@@ -632,12 +623,9 @@ describe("ZipArtifactReader positional reads", () => {
     const fixture = await admittedZip();
     await writeFile(fixture.path, Buffer.alloc(0));
     const reads = vi.spyOn(fixture.positional, "read");
-    const reader = new ZipArtifactReader(
-      fixture.path,
-      "zip",
-      undefined,
-      fixture,
-    );
+    const reader = new ZipArtifactReader(fixture.path, "zip", {
+      admitted: fixture,
+    });
     try {
       await expect(enumerate(reader)).rejects.toMatchObject({
         reason: "integrity",
@@ -662,7 +650,7 @@ it("serves adjacent stored ZIP members from the read-ahead window", async () => 
   await writeFile(path, await writer.close());
 
   const admitted = await openRegularFile(path, { symlinks: "reject" });
-  const reader = new ZipArtifactReader(path, "zip", undefined, admitted);
+  const reader = new ZipArtifactReader(path, "zip", { admitted });
   const reads = vi.spyOn(admitted.handle, "read");
   try {
     const entries = await collectEntries(reader);
@@ -706,7 +694,7 @@ it("reads sequential ZIP members in bulk and still checks the source for each on
   await writeFile(path, await writer.close());
 
   const admitted = await openRegularFile(path, { symlinks: "reject" });
-  const reader = new ZipArtifactReader(path, "zip", undefined, admitted);
+  const reader = new ZipArtifactReader(path, "zip", { admitted });
   const reads = vi.spyOn(admitted.handle, "read");
   const checks = vi.spyOn(admitted.handle, "stat");
   try {
@@ -876,13 +864,7 @@ describe("ZipArtifactReader decompression budget", () => {
         await createTestTempDirectory("rea-zip-prefix-"),
         sizes,
       );
-      const reader = new ZipArtifactReader(
-        path,
-        "zip",
-        undefined,
-        undefined,
-        10,
-      );
+      const reader = new ZipArtifactReader(path, "zip", { expandedBytes: 10 });
       const iterator = reader.entries()[Symbol.asyncIterator]();
       try {
         for (const size of yielded)
@@ -1289,7 +1271,9 @@ it("joins an admitted ZIP enumeration before reader close completes", async () =
       await release.promise;
       return nativeRead(...args);
     });
-  const reader = new ZipArtifactReader(fixture.path, "zip", undefined, fixture);
+  const reader = new ZipArtifactReader(fixture.path, "zip", {
+    admitted: fixture,
+  });
   const traversal = reader.entries()[Symbol.asyncIterator]();
   const next = traversal.next();
   try {
@@ -1324,7 +1308,9 @@ it("joins the final member accounting read before closing its source", async () 
   const fixture = await admittedZip();
   const reached = createDeferred<void>();
   const release = createDeferred<void>();
-  const reader = new ZipArtifactReader(fixture.path, "zip", undefined, fixture);
+  const reader = new ZipArtifactReader(fixture.path, "zip", {
+    admitted: fixture,
+  });
   const traversal = reader.entries()[Symbol.asyncIterator]();
   let next: Promise<IteratorResult<ArtifactEntry>> | undefined;
   const nativeRead = fixture.positional.read.bind(fixture.positional);
@@ -1416,12 +1402,9 @@ it.each([false, true])(
   "rejects ZIP carrier mutation after enumeration (borrowed=%s)",
   async (borrowed) => {
     const fixture = await admittedZip();
-    const reader = new ZipArtifactReader(
-      fixture.path,
-      "zip",
-      undefined,
-      borrowed ? fixture : undefined,
-    );
+    const reader = new ZipArtifactReader(fixture.path, "zip", {
+      admitted: borrowed ? fixture : undefined,
+    });
     try {
       const entries = await collectEntries(reader);
       expect(entries).toHaveLength(1);
@@ -1493,14 +1476,7 @@ it("refuses a ZIP whose central directory exceeds the member count", async () =>
   for (const name of ["a", "b", "c", "d", "e"])
     await writer.add(name, new TextReader(""), { level: 0 });
   await writeFile(path, await writer.close());
-  const reader = new ZipArtifactReader(
-    path,
-    "zip",
-    undefined,
-    undefined,
-    undefined,
-    2,
-  );
+  const reader = new ZipArtifactReader(path, "zip", { memberCount: 2 });
   const failure = await collectEntries(reader).then(
     () => undefined,
     (cause: unknown) => cause,
@@ -1529,14 +1505,7 @@ it("reports a ZIP64 total as the member-count requirement", async () => {
   const zip64End = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x06, 0x06]));
   expect(bytes.readBigUInt64LE(zip64End + 32)).toBe(5n);
   await writeFile(path, bytes);
-  const reader = new ZipArtifactReader(
-    path,
-    "zip",
-    undefined,
-    undefined,
-    undefined,
-    2,
-  );
+  const reader = new ZipArtifactReader(path, "zip", { memberCount: 2 });
   const failure = await collectEntries(reader).then(
     () => undefined,
     (cause: unknown) => cause,
@@ -1690,7 +1659,9 @@ describe("ZipArtifactReader cut archives", () => {
     const bytes = Buffer.from(await writer.close());
     const path = join(directory, "cut.zip");
     await writeFile(path, bytes.subarray(0, budget * 2));
-    const reader = new ZipArtifactReader(path, "zip", budget);
+    const reader = new ZipArtifactReader(path, "zip", {
+      maximumMetadataReadBytes: budget,
+    });
     try {
       await expect(collectEntries(reader)).rejects.toMatchObject({
         reason: "truncated",

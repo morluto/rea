@@ -33,7 +33,10 @@ export const unicodePathExtra = (
   return field;
 };
 
-export const zipArchive = (members: readonly ZipMember[]): Buffer => {
+export const zipArchive = (
+  members: readonly ZipMember[],
+  directorySuffix?: Uint8Array,
+): Buffer => {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let listed = 0;
@@ -92,6 +95,8 @@ export const zipArchive = (members: readonly ZipMember[]): Buffer => {
     }
     offset += local.length + name.length + stored.length;
   }
+  if (directorySuffix !== undefined)
+    centrals.push(Buffer.from(directorySuffix));
   const directory = Buffer.concat(centrals);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);

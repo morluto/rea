@@ -1,6 +1,12 @@
 import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
+export const ZIP_DIRECTORY_SIGNATURE = {
+  signature: 0x05054b50,
+  bytes: 6,
+  sizeOffset: 4,
+} as const;
+
 export const ZIP_EOCD_BYTES = 22;
 export const ZIP_MAX_COMMENT_BYTES = 0xffff;
 

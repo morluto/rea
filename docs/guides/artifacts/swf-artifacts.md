@@ -275,6 +275,25 @@ distinct string literals. Movies before version 7 compare keys without
 regard to case. A `__proto__` key or an element with a deferred read stops
 reconstruction.
 
+When a function builds an array from calls, REA saves each result in
+the order the calls run. For example, if the movie calls `right()` and
+then `left()`, the array holds the result of `left()` first.
+
+```actionscript
+var element2 = right();
+var element1 = left();
+trace([element1, element2]);
+```
+
+This requires a straight-line expression. REA stops if a temporary
+would hide another name or a call would move ahead of a pending read.
+It leaves calls inside object literals and argument lists unsupported.
+
+If the compiler has already saved the results in function registers,
+the array can read those slots directly. Repeated slots keep their
+positions. The reader stops when one array mixes register reads with
+new calls, or when a surrounding expression requires a constant.
+
 MTASC pushes object properties in source order. REA keeps that order so
 recompiling the listing with MTASC preserves the order in which a
 `for…in` loop visits the keys.
@@ -362,6 +381,13 @@ to slot 0 is local. A zero in the parameter table still means the argument
 has no assigned register. REA skips the listing if a generated name
 would hide a parameter. In SWF 6, this includes names that differ
 only by case, such as `Register2` and `register2`.
+
+If the active constant pool already contains `register2`, REA names
+the new function register `register2_`. This keeps a loop key called
+`register2` separate from a counter in slot 2. The name stays with the
+register if the pool changes. If a parameter or variable also uses the
+alternate name, reconstruction stops.
+
 A store leaves the saved value on the stack.
 A following read can use that name without repeating the expression.
 For stores inside a loop test, the listing puts the writes and an explicit
@@ -585,6 +611,21 @@ value, as in `var local4 = AVM2.nextname(obj, pos);`. The assignment must
 be outside any conditional arm within the loop. REA stops tracking the
 new local at the loop test, which can run before the first iteration.
 
+An XML filter such as `rows.(@key == "yes")` can compile to a loop.
+`AVM2.checkfilter(rows)` checks the input. Each iteration saves the
+current row, then `AVM2.pushwith(local4)` adds it to the lookup scope.
+For example, `AVM2.getlex(AVM2.attribute(2, "key"))` reads the attribute
+named by ABC entry 2. A child named `key` would use a different entry
+and omit the `attribute` wrapper.
+
+A matching row can produce
+`AVM2.setproperty(local5, AVM2.multinameL(3, local3), local4);`.
+The destination is `local5`, entry 3 supplies the namespace set,
+`local3` supplies the runtime index and `local4` holds the row.
+`AVM2.popscope()` restores the previous scope before the next loop test.
+REA requires the write to use the saved row and the filter branches to
+meet at the scope exit. It leaves the namespace choice to the runtime.
+
 For a call through a function value, `AVM2.call(fn, receiver, value)`
 preserves the receiver and argument order. `AVM2.global` denotes the global
 scope. `AVM2.newfunction(11)` creates a closure over the current scope.
@@ -735,8 +776,11 @@ A test can start with debug records. A `continue` still targets the
 original start of the test, before those records.
 
 Apache Royale can place strict comparisons after the case bodies.
-REA follows a table that tests one register against distinct signed
-bytes or strings in case order. The table can jump to a default label
+REA follows a table that tests one register against distinct numbers
+or strings in case order. Numeric labels can be signed bytes, signed
+shorts, integers, unsigned integers or finite doubles. Two encodings
+of the same number count as a duplicate label.
+The table can jump to a default label
 or fall through to the shared exit. Without a default, the last case
 must jump directly over the table to that exit. Strict comparisons
 keep the number 10 separate from the string `"10"`. REA reads at most
@@ -926,6 +970,12 @@ A string conversion prints as `String(value)`. An object conversion prints
 as `AVM2.convert_o(value)`. It throws for `null` or `undefined` and leaves
 other values unchanged.
 
+In an XML literal, `AVM2.esc_xelem(value)` escapes element content and
+`AVM2.esc_xattr(value)` escapes an attribute value. Before an XML filter,
+`AVM2.checkfilter(rows)` keeps the input if it is an `XML` or `XMLList`
+and throws a `TypeError` otherwise. These helpers describe the bytecode.
+REA does not evaluate the XML or run the filter.
+
 A coercion to a string or object maps both `null` and `undefined` to `null`.
 The listing keeps
 `AVM2.coerce_s(value)` or `AVM2.coerce_o(value)` as pseudocode when that
@@ -1046,6 +1096,12 @@ mask. If it does not fit, the whole tag payload stays in a `.bin` file with
 `conversion: "limited"` and `conversion_limits`. Skipping a leading pair
 alone needs no copy. An uncompressed movie can still report a direct
 `source_location` for those bytes.
+
+The minimum movie versions are SWF 2 for `DefineBitsJPEG2`, SWF 3 for
+`DefineBitsJPEG3` and SWF 10 for `DefineBitsJPEG4`. In an older movie,
+a complete image tag stays in one file such as `images/1.bin` with
+`conversion: "unsupported"`. It includes the character ID and any
+opacity data. A missing image payload still reports `malformed`.
 
 An unrecognized format or invalid header
 leaves the complete tag payload in a `.bin` file with `conversion` set to
@@ -1189,8 +1245,9 @@ When the WAV would exceed that allowance, `conversion_limits` on the
 original sound lists each blocking parameter, its effective value and
 the minimum needed for this sound, including earlier conversions and WAV
 padding. Raise the listed values within the supported range and inspect
-again. Unsupported formats and mismatched sample counts keep their raw
-data without a limit warning.
+again. Defined codecs without a converter and mismatched sample counts
+keep their raw data without a limit warning. REA rejects a movie with a
+reserved event sound format (7–10 or 12–15) and reports the format number.
 
 `sound_format`, `rate_code`, `sample_bits`, `channels` and `sample_count`
 describe the [SWF declaration](https://open-flash.github.io/mirrors/swf-spec-19.pdf#page=180).
@@ -1248,7 +1305,8 @@ and, for MP3, a signed `latency_seek`. A block may contain zero samples.
 
 If an MP3 block has fewer than four bytes, REA keeps the entire block.
 Missing counts are null and artifact comparison marks those fields as
-unreadable. A damaged header ends the previous stream. REA skips blocks
+unreadable. A header with an invalid length or nonzero reserved bits
+ends the previous stream. The limitation names the reason. REA skips blocks
 without a readable header on their timeline and keeps only the first block
 per frame in each stream. These cases mark coverage as `unknown` and leave
 later entries available when the tag boundaries are intact.

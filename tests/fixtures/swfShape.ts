@@ -80,6 +80,39 @@ export const swfShape = (
   );
 };
 
+export const lastStyleShape = (
+  code: 2 | 22,
+  count: number,
+  encodedCount: readonly number[],
+) => {
+  const width = Math.ceil(Math.log2(count + 1));
+  const selectLast = bits(count, width);
+  const records =
+    "001100" +
+    selectLast +
+    selectLast +
+    line(false, 1000) +
+    line(true, 600) +
+    line(false, -1000) +
+    line(true, -600) +
+    "000000";
+  return swfTag(
+    code,
+    Buffer.concat([
+      Buffer.of(41, 0),
+      rect(0, 20),
+      Buffer.from(encodedCount),
+      Buffer.alloc(4 * (count - 1)),
+      Buffer.of(0, 20, 100, 180),
+      Buffer.from(encodedCount),
+      Buffer.alloc(5 * (count - 1), Buffer.of(40, 0, 0, 0, 0)),
+      Buffer.of(40, 0, 50, 20, 40),
+      Buffer.of((width << 4) | width),
+      pack(records),
+    ]),
+  );
+};
+
 export const gradientShape = (
   code: 2 | 22 | 32 | 83,
   fill: number,

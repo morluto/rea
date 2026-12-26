@@ -2,7 +2,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { cliFailureFromDocument } from "../../../src/cliLogging.js";
+import { publishCliEvidenceOutcome } from "../../../src/cli/analysisEvidenceDelivery.js";
 import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import {
   FAILURE_DELIVERY,
@@ -15,7 +16,7 @@ import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisR
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
-// distinct-adapter: CLI calls publishCliAnalysisEvidence directly and checks retained cache-file delivery, complete failure fallback and interactive-terminal retrieval facts. MCP drives an in-memory client/server and checks session retention, resource links and property-based reply bounds.
+// distinct-adapter: CLI calls publishCliEvidenceOutcome directly and checks retained cache-file delivery, complete failure fallback and interactive-terminal retrieval facts. MCP drives an in-memory client/server and checks session retention, resource links and property-based reply bounds.
 
 const stopped = projectAnalysisError(
   new AnalysisResourceConstraintError(
@@ -50,15 +51,12 @@ const publish = (
 ) =>
   withCliEvidencePublication(
     () =>
-      publishCliAnalysisEvidence(
-        { ok: false, error: printed },
-        {
-          operation: "extract_artifact",
-          signal: new AbortController().signal,
-          detail: undefined,
-          evidenceOutput: undefined,
-        },
-      ),
+      publishCliEvidenceOutcome(cliFailureFromDocument(printed), {
+        operation: "extract_artifact",
+        signal: new AbortController().signal,
+        detail: undefined,
+        evidenceOutput: undefined,
+      }),
     retention === undefined ? {} : { retention },
   );
 

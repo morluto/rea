@@ -7,6 +7,7 @@ import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComp
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
+import { recordUnknownInputSchema } from "../../../src/domain/residualUnknown.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -175,6 +176,55 @@ const errorClient = async () => {
   });
   return { session, server, client };
 };
+
+it("stops encoding a cancelled Unknown page and returns the same page on retry", async () => {
+  const { session, server, client } = await errorClient();
+  const recorded = session.recordUnknown(
+    recordUnknownInputSchema.parse({
+      question: `Fixture question ${"x".repeat(384 * 1_024)}`,
+      severity: "medium",
+      domain: "encoding-fixture",
+    }),
+  );
+  if (!recorded.ok) throw recorded.error;
+  const request = {
+    name: "list_unknowns",
+    arguments: { offset: 0, limit: 1, domain: "encoding-fixture" },
+  };
+  const expected = session.listUnknownsPage(request.arguments);
+  expect(expected).toMatchObject({ items: [recorded.value], total: 1 });
+
+  const frames = vi.spyOn(InMemoryTransport.prototype, "send");
+  try {
+    await cancelDuringEncoding(server, client, request, ({ result }) => {
+      if (!isRecord(result) || !Array.isArray(result.items)) return false;
+      const first: unknown = result.items[0];
+      return isRecord(first) && first.unknown_id === recorded.value.unknown_id;
+    });
+    const submitted = frames.mock.calls
+      .map(([message]) => message)
+      .find(
+        (message) => "method" in message && message.method === "tools/call",
+      );
+    if (submitted === undefined || !("id" in submitted))
+      throw new Error("Missing list_unknowns request");
+    expect(
+      frames.mock.calls.some(
+        ([message]) =>
+          "id" in message &&
+          message.id === submitted.id &&
+          ("result" in message || "error" in message),
+      ),
+    ).toBe(false);
+  } finally {
+    frames.mockRestore();
+  }
+
+  expect(session.listUnknownsPage(request.arguments)).toEqual(expected);
+  const reply = await client.callTool(request);
+  expect(reply.isError).not.toBe(true);
+  expect(reply.structuredContent).toEqual({ result: expected });
+});
 
 it("does not restart a cancelled input error during reply recovery", async () => {
   const { server, client } = await errorClient();
