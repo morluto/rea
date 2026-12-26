@@ -7,6 +7,7 @@ import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory
 import { err, ok, type Result } from "../domain/result.js";
 import {
   runUpdate,
+  type InstallFailure,
   type ReleaseLookupFailure,
   type UpdateHost,
   type UpdateInstallation,
@@ -36,7 +37,7 @@ class FakeUpdateHost implements UpdateHost {
     prefix: "/fixture",
     packageRoot: "/fixture/lib/node_modules/rea-agents",
   };
-  installResult: Result<void, string> = ok(undefined);
+  installResult: Result<void, InstallFailure> = ok(undefined);
   verified: Result<string, string> = ok("3.3.0");
   maintenance: IntegrationMaintenance = {
     status: "current",
@@ -59,7 +60,7 @@ class FakeUpdateHost implements UpdateHost {
     _installation: UpdateInstallation,
     version: string,
     output: UpdateOutput,
-  ): Promise<Result<void, string>> => {
+  ): Promise<Result<void, InstallFailure>> => {
     this.installedVersions.push(version);
     this.output = output;
     return Promise.resolve(this.installResult);
@@ -421,7 +422,24 @@ describe("update failures and version boundaries", () => {
       installedVersion: "3.3.0",
     });
   });
+});
 
+describe("update installation failures", () => {
+  it("preserves the runtime lookup failure and stops before verification", async () => {
+    const host = new FakeUpdateHost();
+    host.installResult = err({ kind: "node-path", detail: "ENOENT" });
+    const r = await runUpdate("3.2.1", host);
+    expect(r).toMatchObject({
+      status: "failed",
+      reason: "install",
+      remediation: expect.stringContaining("ENOENT"),
+    });
+    expect(r).toHaveProperty(
+      "remediation",
+      expect.stringContaining("node --version"),
+    );
+    expect(host.verifiedInstallation).toBeUndefined();
+  });
   it("refuses to create a global installation for an unrelated invocation", async () => {
     const host = new FakeUpdateHost();
     host.installationResult = undefined;
@@ -457,7 +475,10 @@ describe("update failures and version boundaries", () => {
 
   it("reports actual npm failures and skips verification", async () => {
     const host = new FakeUpdateHost();
-    host.installResult = err("EACCES /fixture/lib/node_modules/rea-agents");
+    host.installResult = err({
+      kind: "command",
+      detail: "EACCES /fixture/lib/node_modules/rea-agents",
+    });
     const result = await runUpdate("3.2.1", host);
     expect(result).toMatchObject({ status: "failed", reason: "install" });
     expect(result).toHaveProperty(

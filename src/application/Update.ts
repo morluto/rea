@@ -36,6 +36,11 @@ export type ReleaseLookupFailure =
   | { readonly kind: "unsupported-package-manager"; readonly detail: string }
   | { readonly kind: "invalid-metadata"; readonly detail: string };
 
+export type InstallFailure =
+  | { readonly kind: "package-runtime" }
+  | { readonly kind: "node-path"; readonly detail: string }
+  | { readonly kind: "command"; readonly detail: string };
+
 export interface UpdateHost {
   installation(): Promise<
     UpdateInstallation | { readonly manager: "nix" } | undefined
@@ -47,7 +52,7 @@ export interface UpdateHost {
     installation: UpdateInstallation,
     version: string,
     output: UpdateOutput,
-  ): Promise<Result<void, string>>;
+  ): Promise<Result<void, InstallFailure>>;
   installedVersion(
     installation: UpdateInstallation,
   ): Promise<Result<string, string>>;
@@ -151,6 +156,30 @@ const versionCheckRemediation = (
   }
 };
 
+const installRemediation = (
+  installation: UpdateInstallation,
+  version: string,
+  failure: InstallFailure,
+): string => {
+  const location =
+    installation.manager === "npm"
+      ? installation.prefix
+      : installation.globalDirectory;
+  switch (failure.kind) {
+    case "package-runtime":
+      return [
+        "REA stopped before updating because the update would replace the copy of Node.js running REA.",
+        "Open a terminal that uses a separate installation of Node.js and run npm prefix --global --workspaces=false.",
+        `If it shows ${location}, run npm install --global --workspaces=false --ignore-scripts ${PRODUCT_IDENTITY.packageName}@${version}.`,
+        "You can ask your agent to check which Node.js and npm folder you are using before updating.",
+      ].join(" ");
+    case "node-path":
+      return `REA could not check which copy of Node.js is running and stopped before updating. ${failure.detail} Run node --version in a new terminal or ask your agent to check your Node.js installation.`;
+    case "command":
+      return `REA could not install ${version} in ${location}: ${failure.detail}. Repair this ${installation.manager} installation, then rerun rea update.`;
+  }
+};
+
 export const runUpdate = async (
   currentVersion: string,
   host: UpdateHost,
@@ -247,8 +276,26 @@ const runUpdateWorkflow = async (
       currentVersion,
       latestVersion: targetVersion,
       reason: "install",
-      remediation: `REA could not install ${targetVersion} in ${installation.manager === "npm" ? installation.prefix : installation.globalDirectory}: ${installed.error}. Repair this ${installation.manager} installation, then rerun rea update.`,
+      remediation: installRemediation(
+        installation,
+        targetVersion,
+        installed.error,
+      ),
     };
+  return verifyInstalledUpdate(
+    host,
+    installation,
+    currentVersion,
+    targetVersion,
+  );
+};
+
+const verifyInstalledUpdate = async (
+  host: UpdateHost,
+  installation: UpdateInstallation,
+  currentVersion: string,
+  targetVersion: string,
+): Promise<UpdateResult> => {
   const verified = await host.installedVersion(installation);
   if (!verified.ok || verified.value !== targetVersion)
     return {

@@ -2747,6 +2747,8 @@
 
 - Run Linux package installation checks in parallel using separate install prefixes.
 
+- Stop Windows npm updates before they replace the running copy of Node.js. Verify the new REA version through the launcher in the same npm prefix. [#18495](https://github.com/morluto/rea/pull/18495). Thanks @AmirMDEV.
+
 - Use the Actions runner’s temporary directory for Windows package installs and updates.
 
 - Run the Windows compiler and the native capability checks on separate CI runners.

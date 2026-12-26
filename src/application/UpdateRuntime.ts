@@ -2,7 +2,8 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { realpath, stat } from "node:fs/promises";
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import { join, posix, resolve } from "node:path";
+import { withinLexicalDirectory } from "../filesystem/cacheDirectory.js";
+import { join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lt, valid } from "semver";
 
@@ -178,6 +179,61 @@ const packageManagerContext = (
       }
     : { environment, workingDirectory: undefined };
 
+const installedScript = (installation: UpdateInstallation) =>
+  join(installation.packageRoot, "scripts", "rea.mjs");
+
+const packageInstaller = (
+  commands: UpdateCommandRunner,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): Pick<UpdateHost, "installVersion" | "installedVersion"> => {
+  const windowsNpm = (installation: UpdateInstallation) =>
+    platform === "win32" && installation.manager === "npm"
+      ? installation
+      : undefined;
+  return {
+    installVersion: async (installation, version, output) => {
+      const npm = windowsNpm(installation);
+      if (npm !== undefined) {
+        let executable: string;
+        try {
+          executable = await realpath(process.execPath);
+        } catch (cause: unknown) {
+          return err({ kind: "node-path", detail: errorMessage(cause) });
+        }
+        if (
+          withinLexicalDirectory(
+            executable.toLowerCase(),
+            npm.packageRoot.toLowerCase(),
+            platform,
+          )
+        )
+          return err({ kind: "package-runtime" });
+      }
+      const context = packageManagerContext(installation, environment);
+      const result = await commands.runInstall(
+        updateInstallCommand(installation, version),
+        context.environment,
+        output,
+        context.workingDirectory,
+      );
+      return result.ok
+        ? ok(undefined)
+        : err({ kind: "command", detail: result.error });
+    },
+    installedVersion: async (installation) => {
+      const npm = windowsNpm(installation);
+      const result = await commands.runProbe(
+        npm !== undefined
+          ? [win32.join(npm.prefix, "rea.cmd"), "--version"]
+          : [process.execPath, installedScript(installation), "--version"],
+        environment,
+      );
+      return result.ok ? result : err(result.error.detail);
+    },
+  };
+};
+
 export const systemUpdateHost = (
   packageRoot = fileURLToPath(new URL("../..", import.meta.url)),
   home: string | undefined = undefined,
@@ -251,27 +307,7 @@ export const systemUpdateHost = (
         });
       return npmReleaseLookup(result.ok ? result : err(result.error.detail));
     },
-    installVersion: async (installation, version, output) => {
-      const context = packageManagerContext(installation, environment);
-      const result = await commands.runInstall(
-        updateInstallCommand(installation, version),
-        context.environment,
-        output,
-        context.workingDirectory,
-      );
-      return result.ok ? ok(undefined) : result;
-    },
-    installedVersion: async (installation) => {
-      const result = await commands.runProbe(
-        [
-          process.execPath,
-          join(installation.packageRoot, "scripts", "rea.mjs"),
-          "--version",
-        ],
-        environment,
-      );
-      return result.ok ? result : err(result.error.detail);
-    },
+    ...packageInstaller(commands, environment, platform),
     optionalProviderReadiness: async (installation) => [
       await fridaBindingReadiness(
         installation.packageRoot,
@@ -282,7 +318,7 @@ export const systemUpdateHost = (
     planMaintenance: (installation) =>
       planIntegrationMaintenance(
         home ?? homeDirectoryFromEnvironment(environment, platform),
-        join(installation.packageRoot, "scripts", "rea.mjs"),
+        installedScript(installation),
         environment,
         async (command) => {
           const result = await commands.runProbe(command, environment);

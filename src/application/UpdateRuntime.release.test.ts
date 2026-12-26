@@ -1,5 +1,5 @@
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { dirname, join, win32 } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -10,7 +10,7 @@ import {
   UpdateCommandRunner,
   type UpdateCommandFailure,
 } from "./UpdateCommandRunner.js";
-import { runUpdate } from "./Update.js";
+import { runUpdate, type UpdateInstallation } from "./Update.js";
 import { systemUpdateHost } from "./UpdateRuntime.js";
 
 const installation = {
@@ -184,3 +184,171 @@ describe("npm latest release metadata", () => {
     ]);
   });
 });
+
+describe("Windows npm updates", () => {
+  it("stops before replacing the Node executable and explains how to update from another installation", async () => {
+    const packageRoot = dirname(await realpath(process.execPath)).toUpperCase();
+    const prefix = String.raw`C:\Example Prefix`;
+    const install = vi
+      .spyOn(UpdateCommandRunner.prototype, "runInstall")
+      .mockResolvedValue(ok(""));
+    const host = systemUpdateHost(undefined, undefined, {}, "win32");
+    try {
+      const result = await runUpdate("7.0.0", {
+        ...host,
+        installation: async () => ({ manager: "npm", packageRoot, prefix }),
+        latestVersion: async () => ok("7.1.0"),
+        installedVersion: async () => {
+          throw new Error("unexpected verification");
+        },
+      });
+      expect(install).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ status: "failed", reason: "install" });
+      expect(result).toHaveProperty(
+        "remediation",
+        expect.stringContaining("npm prefix --global"),
+      );
+      expect(result).toHaveProperty(
+        "remediation",
+        expect.stringContaining(prefix),
+      );
+      expect(result).toHaveProperty(
+        "remediation",
+        expect.stringContaining("rea-agents@7.1.0"),
+      );
+      expect(result).toHaveProperty(
+        "remediation",
+        expect.not.stringContaining("rerun rea update"),
+      );
+    } finally {
+      install.mockRestore();
+    }
+  });
+  it("checks the launcher from the same npm prefix and keeps the other verification paths", async () => {
+    const prefix = String.raw`C:\Example Prefix`;
+    const packageRoot = win32.join(
+      prefix,
+      "node_modules",
+      PRODUCT_IDENTITY.packageName,
+    );
+    const npm = { manager: "npm", prefix, packageRoot } as const;
+    const bun = {
+      manager: "bun",
+      globalDirectory: prefix,
+      packageRoot,
+    } as const;
+    const script = [
+      process.execPath,
+      join(packageRoot, "scripts", "rea.mjs"),
+      "--version",
+    ];
+    const checks: readonly [
+      NodeJS.Platform,
+      UpdateInstallation,
+      readonly string[],
+    ][] = [
+      ["win32", npm, [win32.join(prefix, "rea.cmd"), "--version"]],
+      ["win32", bun, script],
+      ["linux", npm, script],
+    ];
+    const install = vi
+      .spyOn(UpdateCommandRunner.prototype, "runInstall")
+      .mockResolvedValue(ok(""));
+    const probe = vi
+      .spyOn(UpdateCommandRunner.prototype, "runProbe")
+      .mockResolvedValue(ok("7.1.0"));
+    try {
+      for (const [platform, selected, command] of checks) {
+        const host = systemUpdateHost(undefined, undefined, {}, platform);
+        try {
+          expect(
+            await host.installVersion(selected, "7.1.0", "structured"),
+          ).toEqual(ok(undefined));
+          expect(await host.installedVersion(selected)).toEqual(ok("7.1.0"));
+          expect(probe.mock.lastCall?.[0]).toEqual(command);
+        } finally {
+          await host.close?.();
+        }
+      }
+      expect(install).toHaveBeenCalledTimes(checks.length);
+    } finally {
+      probe.mockRestore();
+      install.mockRestore();
+    }
+  });
+});
+
+it.skipIf(process.platform !== "win32")(
+  "reads the upgraded version through the npm-generated Windows launcher",
+  async () => {
+    const root = await createTestTempDirectory("rea-update-");
+    const prefix = join(root, "npm prefix");
+    const fixture = join(root, "fixture");
+    const bin = join(root, "bin");
+    const name = PRODUCT_IDENTITY.packageName;
+    const environment = {
+      ...process.env,
+      npm_config_cache: join(root, "cache"),
+    };
+    const commands = new UpdateCommandRunner();
+    const host = systemUpdateHost(undefined, root, environment);
+    try {
+      await mkdir(fixture);
+      await mkdir(bin);
+      const installed = {
+        manager: "npm",
+        prefix,
+        packageRoot: join(prefix, "node_modules", name),
+      } as const;
+      for (const version of ["1.0.0", "1.0.1"]) {
+        await writeFile(
+          join(fixture, "package.json"),
+          JSON.stringify({ name, version, bin: { rea: "rea.mjs" } }),
+        );
+        await writeFile(
+          join(fixture, "rea.mjs"),
+          `#!/usr/bin/env node\nconsole.log(${JSON.stringify(version)});\n`,
+        );
+        const packed = await commands.runProbe(
+          [
+            "npm",
+            "pack",
+            "--workspaces=false",
+            fixture,
+            "--ignore-scripts",
+            "--offline",
+            "--pack-destination",
+            bin,
+          ],
+          environment,
+        );
+        expect(packed).toEqual(ok(`${name}-${version}.tgz`));
+        const upgraded = await commands.runInstall(
+          [
+            "npm",
+            "install",
+            "--global",
+            "--workspaces=false",
+            "--no-audit",
+            "--no-fund",
+            "--prefix",
+            prefix,
+            "--ignore-scripts",
+            "--offline",
+            join(bin, `${name}-${version}.tgz`),
+          ],
+          environment,
+          "structured",
+        );
+        expect(upgraded).toMatchObject({ ok: true });
+        await expect(host.installedVersion(installed)).resolves.toEqual(
+          ok(version),
+        );
+      }
+    } finally {
+      await host.close?.();
+      await commands.close();
+    }
+  },
+  30_000,
+);

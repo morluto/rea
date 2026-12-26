@@ -118,7 +118,8 @@ describe("CLI command outcome classification", () => {
         Promise.resolve(
           err({ kind: "unavailable", detail: "registry unavailable" }),
         ),
-      installVersion: () => Promise.resolve(err("not called")),
+      installVersion: () =>
+        Promise.resolve(err({ kind: "command", detail: "not called" })),
       installedVersion: () => Promise.resolve(err("not called")),
       optionalProviderReadiness: () => Promise.resolve([]),
       planMaintenance: () =>

@@ -1390,6 +1390,7 @@ jobs:
           src/process/ProcessOwnership.validation.test.ts
           src/process/WindowsBatchCommand.test.ts
           src/application/Update.test.ts
+          src/application/UpdateRuntime.release.test.ts
           tests/process-global/updateMaintenance.test.ts
           tests/process-global/runnerCancellation.test.ts
           tests/process-global/windowsOwnedCommand.test.ts
