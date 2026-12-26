@@ -67,32 +67,32 @@ export const openBinaryInputSchema = z
     format: targetFormatHintSchema
       .optional()
       .describe(
-        "Explicit interpretation: dos-com or raw-binary (headerless), gamecube-dol (GameCube/Wii DOL, never auto-detected), esp-flash-image (an ESP flash dump read with flash_offset and partition_table_offset), or esp8266-image (an ESP8266 firmware image, never auto-detected because it shares the ESP32 image magic). Omission preserves header-based detection.",
+        "Explicit interpretation: dos-com or raw-binary (headerless), intel-hex-program (an ARM M-profile program selected from Intel HEX records), gamecube-dol (GameCube/Wii DOL, never auto-detected), esp-flash-image (an ESP flash dump read with flash_offset and partition_table_offset), or esp8266-image (an ESP8266 firmware image, never auto-detected because it shares the ESP32 image magic). Omission preserves header-based detection, which opens Intel HEX as an archive.",
       ),
     architecture: binaryArchitectureSchema
       .optional()
       .describe(
-        "Caller-supplied CPU family. Required with format=raw-binary; rejected otherwise. format=gamecube-dol takes powerpc from the header, so it must be omitted.",
+        "Caller-supplied CPU family. Required with format=raw-binary and format=intel-hex-program (arm). Omit for other formats.",
       ),
     entry_point: rawBinaryEntryPointSchema
       .optional()
       .describe(
-        "Caller-supplied code entry address (0xhex). Without base_address, file offset 0 is also mapped here. Required with format=raw-binary unless architecture_variant is given; rejected otherwise. Optional with format=gamecube-dol; must equal the DOL header entry.",
+        "Caller-supplied code entry address (0xhex). With format=raw-binary, file offset 0 is also mapped here unless base_address is supplied. Required for raw-binary without architecture_variant. Optional for gamecube-dol and must equal the DOL header entry. Omit for other formats.",
       ),
     base_address: rawBinaryBaseAddressSchema
       .optional()
       .describe(
-        "Address of raw file offset 0 (0xhex), separate from entry_point. Only with architecture_variant.",
+        "Address of raw file offset 0 (0xhex), separate from entry_point. Only with format=raw-binary and architecture_variant.",
       ),
     architecture_variant: architectureVariantSchema
       .optional()
       .describe(
-        "ARM M-profile variant of a raw image (raw dumps do not record it), decoded in Thumb state. Requires format=raw-binary, architecture=arm and base_address; an odd entry_point is refused.",
+        "ARM M-profile variant decoded in Thumb state. Requires architecture=arm. Required for intel-hex-program. With raw-binary it also requires base_address and an even entry_point if supplied.",
       ),
     vector_table_address: rawBinaryVectorTableAddressSchema
       .optional()
       .describe(
-        "Address of the M-profile vector table (0xhex) when it is not at base_address, such as after a bootloader header. Only when entry_point is omitted.",
+        "Address of the M-profile vector table (0xhex). Required for intel-hex-program as an explicit 32-bit address aligned to 128 bytes. With raw-binary, supply it to override base_address as the vector-table location when entry_point is omitted.",
       ),
     flash_offset: espFlashAddressSchema
       .optional()

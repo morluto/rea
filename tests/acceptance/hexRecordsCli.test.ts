@@ -12,7 +12,10 @@ import {
 } from "../fixtures/artifactInventoryMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
-import { INTEL_HEX_I32_GAP } from "../../src/domain/firmware/hexRecords.fixture.js";
+import {
+  INTEL_HEX_I32_GAP,
+  intelHexRecord,
+} from "../../src/domain/firmware/hexRecords.fixture.js";
 import { artifactFormatDescriptor } from "../../src/artifacts/artifactFormats.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import {
@@ -157,7 +160,37 @@ cliTest.for(cases)(
           },
         ],
       ]);
+      const programProbe = inspection.next_probes[1];
+      expect(programProbe?.rationale).toContain(
+        "Ask the caller which device the file is for if unknown",
+      );
+      expect(programProbe?.rationale).toContain(
+        "provider_id ghidra, format intel-hex-program, architecture arm, and that architecture_variant",
+      );
+      expect(programProbe?.rationale).toContain(
+        "explicit vector_table_address and omit base_address and entry_point",
+      );
+      expect(programProbe?.rationale).toMatch(
+        /address is unknown, try 0x8000000\. REA refuses/u,
+      );
+      expect(programProbe?.rationale).toMatch(
+        /inspect_native_load_image.*Reset.*entry\.address/u,
+      );
     }
+    expect(inspection.next_probes).toEqual([
+      expect.objectContaining({
+        operation: "extract_artifact",
+        authority: "artifact-bytes",
+      }),
+      ...(name === "firmware.hex"
+        ? [
+            expect.objectContaining({
+              operation: "open_binary",
+              authority: "native-analysis-provider",
+            }),
+          ]
+        : []),
+    ]);
     const cliRoot = await extractCliRegions(cli, source, directory);
     const call = await cli.sharedMcpCall!();
     await callOk(call, "open_binary", { path: source });
@@ -302,6 +335,128 @@ cliTest(
         await rm(outputRoot, { recursive: true, force: true });
       const closed = await call("close_binary", {});
       expect(closed.isError, JSON.stringify(closed)).not.toBe(true);
+    }
+  },
+);
+
+cliTest.for([
+  {
+    reason: "termination is missing",
+    text: INTEL_HEX_I32_GAP.replace(/:00000001FF\n$/u, ""),
+    status: "unknown",
+    termination: "absent",
+  },
+  {
+    reason: "the file uses segmented data addresses",
+    text: INTEL_HEX_I32_GAP.replace(
+      /^:020000040800F2/u,
+      intelHexRecord(2, 0, [0x08, 0x00]),
+    ),
+    status: "complete",
+    termination: "present",
+  },
+])(
+  "suggests only extraction when $reason",
+  async ({ text, status, termination }, { cli }) => {
+    const directory = await createTestTempDirectory("rea-hex-cli-");
+    const source = join(directory, "firmware.hex");
+    await writeFile(source, text);
+    const response = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    const { inspection, graph } = readArtifactInspection(response);
+    expect(graph.manifest.root_format).toBe("intel-hex");
+    expect(graph.coverage.status).toBe(status);
+    expect(
+      graph.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({ kind: "hex-records", region_count: 2, termination });
+    expect(inspection.next_probes).toEqual([
+      expect.objectContaining({
+        operation: "extract_artifact",
+        authority: "artifact-bytes",
+      }),
+    ]);
+  },
+);
+
+cliTest.for([false, true])(
+  "distinguishes type 03 from segmented data when a segment base is present (%s)",
+  async (segmented, { cli }) => {
+    const directory = await createTestTempDirectory("rea-hex-start-");
+    const path = join(directory, "start.hex");
+    const records = [
+      ...(segmented ? [intelHexRecord(2, 0, [0, 0])] : []),
+      intelHexRecord(0, 512, [0, 32, 0, 32, 1, 32, 0, 0]),
+      intelHexRecord(0, 8192, [112, 71]),
+      intelHexRecord(3, 0, [0, 0, 32, 1]),
+      intelHexRecord(1, 0),
+      "",
+    ];
+    await writeFile(path, records.join("\r\n"));
+    const { inspection, graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+    );
+    expect(
+      graph.occurrences.find((r) => r.logical_path === ".")?.format_metadata,
+    ).toMatchObject({
+      variant: "I16HEX",
+      start_segment_cs: 0,
+      start_segment_ip: 8193,
+    });
+    expect(inspection.next_probes.map((probe) => probe.operation)).toEqual(
+      segmented ? ["extract_artifact"] : ["extract_artifact", "open_binary"],
+    );
+  },
+);
+
+cliTest.skipIf(process.platform === "win32")(
+  "names the program format when an engine is asked to read an Intel HEX container",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-hex-program-route-");
+    const path = join(root, "firmware.hex");
+    await writeFile(path, INTEL_HEX_I32_GAP);
+    for (const selection of [["--provider", "ghidra"], []]) {
+      const refused = await cli.run({
+        arguments: ["list-procedures", path, ...selection, "--json"],
+      });
+      expect(refused.exitCode, refused.stderr).toBe(1);
+      expect(refused.json).toMatchObject({
+        code: "capability_unavailable",
+        retry_class: "change_first",
+        remediation: {
+          action: expect.stringMatching(
+            /--provider ghidra, --target-format "intel-hex-program", --architecture "arm".*--architecture-variant.*--vector-table-address.*inspect-artifact.*path/u,
+          ),
+        },
+        details: { selection_reason: "target_unsupported" },
+      });
+    }
+    const call = await cli.sharedMcpCall!();
+    const action = expect.stringMatching(
+      /provider_id "ghidra", format "intel-hex-program", architecture "arm".*architecture_variant.*vector_table_address.*inspect_artifact.*path/u,
+    ) as unknown;
+    const refusal = {
+      error: {
+        code: "capability_unavailable",
+        retry_class: "change_first",
+        remediation: { action },
+        details: { selection_reason: "target_unsupported" },
+      },
+    };
+    expect(
+      parseMcpToolError(
+        await call("open_binary", { path, provider_id: "ghidra" }),
+      ),
+    ).toMatchObject(refusal);
+    await callOk(call, "inspect_artifact", { path });
+    await callOk(call, "open_binary", { path });
+    try {
+      expect(
+        parseMcpToolError(await call("list_procedures", {})),
+      ).toMatchObject(refusal);
+    } finally {
+      await callOk(call, "close_binary");
     }
   },
 );

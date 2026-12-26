@@ -1,5 +1,7 @@
 import { expect, it, onTestFinished } from "vitest";
+import { createCli } from "../../../src/cli.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
+import { DISCOVER_TOOLS } from "../../../src/contracts/catalog/catalogDiscovery.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -10,11 +12,64 @@ import {
   nativeDolLoadImageFixture,
   nativeRawLoadImageFixture,
 } from "../../fixtures/nativeLoadImage.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { connectFirmwareInspectionClient } from "../../support/mcp/firmwareInspectionFixture.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
+
+const connectMcp = lazyLocalToolsMcp();
+
+it("advertises selected firmware mapping verification in CLI help and the MCP catalog", async () => {
+  const { client } = await connectMcp();
+  const { tools } = await client.listTools();
+  const description = (name: string) =>
+    tools.find((tool) => tool.name === name)?.description ?? "";
+  const mcpDescription = description("inspect_native_load_image");
+  expect(description("open_binary")).toContain(
+    "For a *-program format, first run inspect_artifact",
+  );
+  expect(mcpDescription).not.toContain(
+    "other formats retain observations with unsupported verification",
+  );
+
+  const compact = await connectFirmwareInspectionClient(
+    "load-image-discovery",
+    {
+      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+      REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+    },
+  );
+  const discovery = await compact.callTool({
+    name: "discover_tools",
+    arguments: { query: "inspect_native_load_image", load: false },
+  });
+  expect(discovery.isError).not.toBe(true);
+  const { tools: matches } = DISCOVER_TOOLS.outputSchema.parse(
+    discovery.structuredContent,
+  );
+
+  const { stdout, exitCode } = await serveInProcessCli(createCli({}), [
+    "inspect-native-load-image",
+    "--help",
+  ]);
+  expect(exitCode).toBe(0);
+  for (const [surface, description] of [
+    ["MCP catalog", mcpDescription],
+    [
+      "MCP discovery",
+      matches.find((tool) => tool.name === "inspect_native_load_image")
+        ?.description ?? "",
+    ],
+    ["CLI help", stdout.split("Usage:")[0] ?? ""],
+  ]) {
+    expect(description, surface).toContain("intel-hex-program");
+    expect(description, surface).toMatch(/\bmappings?\b/iu);
+    expect(description, surface).toMatch(/\bhardware\b/iu);
+  }
+});
 
 it("preserves raw and DOL verification facts and selected DOL sections through the advertised SDK output", async () => {
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await connectMcp();
   for (const { report, format } of [
     { report: nativeRawLoadImageFixture(), format: "raw-binary" },
     { report: nativeDolLoadImageFixture(), format: "gamecube-dol" },

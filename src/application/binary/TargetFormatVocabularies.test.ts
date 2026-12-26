@@ -69,6 +69,31 @@ const TARGETS: TargetFixtures = {
     ...singleArchitectureTarget("raw-binary", "m68k"),
     rawLoad: rawLoadAtEntry("0x1000"),
   },
+  "intel-hex-program": {
+    ...singleArchitectureTarget("intel-hex-program", "arm"),
+    byteOrder: "little",
+    bits: 32,
+    packedSha256: "b".repeat(64),
+    intelHex: {
+      selection: { variant: "armv7-m", vectorAddress: 0 },
+      initialStackPointer: 0x20001000,
+      resetWord: 9,
+      resetAddress: 8,
+      declaredStart: null,
+      decodedBytes: 10,
+      regions: [
+        {
+          ordinal: 0,
+          start: 0,
+          length: 10,
+          firstLine: 1,
+          lastLine: 1,
+          recordCount: 1,
+          sha256: "b".repeat(64),
+        },
+      ],
+    },
+  },
   "gamecube-dol": {
     ...singleArchitectureTarget("gamecube-dol", "powerpc"),
     byteOrder: "big",
@@ -257,6 +282,7 @@ describe("target format vocabularies", () => {
       "dos-com": "executable",
       "raw-binary": "executable",
       "gamecube-dol": "executable",
+      "intel-hex-program": "executable",
       "esp-flash-image": "archive",
       "esp8266-image": "archive",
     });

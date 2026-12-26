@@ -5,6 +5,12 @@ import type { ArchitectureVariant } from "../architectureVariant.js";
 import { malformedInput, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
+  ARM_EXTERNAL_IRQ_BASE,
+  VECTOR_WORD_BYTES as WORD_BYTES,
+  decodeArmMProfileHandler,
+  decodeArmMProfileVectorWords,
+} from "./armMProfileVectorWords.js";
+import {
   ARM_AR_VBAR_ALIGNMENT_BYTES,
   ARM_AR_VECTOR_SLOT_COUNT,
   decodeArmArVectorSlots,
@@ -33,8 +39,6 @@ import {
 } from "./firmwareVectorTable.js";
 
 const POINTER_TABLE_REQUIRED_LEADING_SLOTS = 2;
-const ARM_EXTERNAL_IRQ_BASE = 16;
-const WORD_BYTES = 4;
 const ADDRESS_SPACE_END = 0x1_0000_0000;
 
 type ArmSlotIdentity = Pick<
@@ -107,39 +111,26 @@ const decodeArmWordStatus = (
       status: "stack_pointer",
     };
   }
-  if (rawWord === 0) {
+  const handler = decodeArmMProfileHandler(rawWord);
+  if (handler.status === "null_entry" || handler.status === "erased_entry") {
     return {
       target_code_address: null,
       thumb_bit_set: null,
-      status: "null_entry",
+      status: handler.status,
     };
   }
-  if (rawWord === 0xffffffff) {
-    return {
-      target_code_address: null,
-      thumb_bit_set: null,
-      status: "erased_entry",
-    };
-  }
+  const thumb = handler.status === "active";
   if (kind === "reserved") {
     return {
       target_code_address: null,
-      thumb_bit_set: (rawWord & 1) === 1,
+      thumb_bit_set: thumb,
       status: "nonzero_reserved",
     };
   }
-  const thumbBit = (rawWord & 1) === 1;
-  if (!thumbBit) {
-    return {
-      target_code_address: hex32(rawWord),
-      thumb_bit_set: false,
-      status: "invalid_even_thumb_address",
-    };
-  }
   return {
-    target_code_address: hex32((rawWord & ~1) >>> 0),
-    thumb_bit_set: true,
-    status: "active",
+    target_code_address: hex32(thumb ? handler.address : rawWord),
+    thumb_bit_set: thumb,
+    status: handler.status,
   };
 };
 
@@ -222,6 +213,7 @@ const decodeArmVectorEntries = (
   entryCount: number,
   anomalies: string[],
 ): {
+  readonly initialSpWord: number | null;
   readonly entries: ArmVectorEntry[];
   readonly activeTargets: readonly {
     readonly slotIndex: number;
@@ -232,10 +224,17 @@ const decodeArmVectorEntries = (
   const entries: ArmVectorEntry[] = [];
   const activeTargets: { slotIndex: number; address: string }[] = [];
   const activeIrqs: number[] = [];
+  const leadingWords =
+    entryCount >= POINTER_TABLE_REQUIRED_LEADING_SLOTS
+      ? decodeArmMProfileVectorWords(options.tableBytes)
+      : entryCount === 1
+        ? [readUint32At(options.tableBytes, 0, true)]
+        : [];
 
   for (let i = 0; i < entryCount; i += 1) {
     const rel = i * WORD_BYTES;
-    const rawWord = readUint32At(options.tableBytes, rel, true);
+    const rawWord =
+      leadingWords[i] ?? readUint32At(options.tableBytes, rel, true);
     const identity = decodeArmSlotIdentity(i, architecture, options.svdMap);
     const wordStatus = decodeArmWordStatus(identity.kind, rawWord);
     const slotAddress = hex32(vtorAddress + rel);
@@ -267,7 +266,12 @@ const decodeArmVectorEntries = (
       ...wordStatus,
     });
   }
-  return { entries, activeTargets, activeIrqs };
+  return {
+    initialSpWord: leadingWords[0] ?? null,
+    entries,
+    activeTargets,
+    activeIrqs,
+  };
 };
 
 export const minimumVectorTableBytes = (
@@ -653,15 +657,14 @@ const buildArmVectorReport = (
       "No svd_xml profile was supplied; external IRQ slots (index >= 16) preserve observed handler addresses with name: null.",
     );
   }
-  const { entries, activeTargets, activeIrqs } = decodeArmVectorEntries(
-    options,
-    architecture,
-    vtorUnsigned,
-    entryCount,
-    anomalies,
-  );
-  const initialSpWord =
-    entryCount > 0 ? readUint32At(options.tableBytes, 0, true) : null;
+  const { initialSpWord, entries, activeTargets, activeIrqs } =
+    decodeArmVectorEntries(
+      options,
+      architecture,
+      vtorUnsigned,
+      entryCount,
+      anomalies,
+    );
   const resetEntry = entries[1];
   if (initialSpWord === 0 || initialSpWord === 0xffff_ffff) {
     anomalies.push(

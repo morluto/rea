@@ -9,8 +9,9 @@ import {
 import {
   binaryTargetIdentity,
   fileTargetIdentitySchema,
+  fileTargetSelectionIssue,
+  intelHexProgramDeclaration,
   sameTargetIdentity,
-  type FileTargetSelection,
 } from "./targetIdentity.js";
 
 import {
@@ -76,26 +77,25 @@ const architectureSchema = z.enum(BINARY_ARCHITECTURES);
 const formatSchema = z.enum(BINARY_TARGET_FORMATS);
 const kindSchema = z.enum(["executable", "database", "archive", "artifact"]);
 type SnapshotFormat = z.infer<typeof formatSchema>;
-const SNAPSHOT_SELECTION_KINDS: Partial<
-  Record<SnapshotFormat, FileTargetSelection["kind"]>
-> = {
-  "raw-binary": "entry-point",
-  "gamecube-dol": "entry-point",
-  "esp-flash-image": "esp-flash",
-  "mach-o-universal": "universal-slice",
-};
 const RAW_ONLY = new Set<string>(RAW_ONLY_ARCHITECTURES);
 const snapshotArchitectureAllowed = (
   format: SnapshotFormat,
   architecture: string | null,
-): boolean =>
-  format === "raw-binary"
-    ? architecture !== null
-    : format === "gamecube-dol"
-      ? architecture === "powerpc"
-      : format === "esp-flash-image"
-        ? architecture === null
-        : architecture === null || !RAW_ONLY.has(architecture);
+): boolean => {
+  switch (format) {
+    case "raw-binary":
+      return architecture !== null;
+    case "gamecube-dol":
+      return architecture === "powerpc";
+    case "esp-flash-image":
+      return architecture === null;
+    case "intel-hex-program":
+      return architecture === intelHexProgramDeclaration.architecture.value;
+    default:
+      return architecture === null || !RAW_ONLY.has(architecture);
+  }
+};
+
 const snapshotTargetShape = {
   kind: kindSchema,
   identity: fileTargetIdentitySchema.extend({
@@ -126,15 +126,12 @@ const targetSchema = z
         path: ["identity", "architecture"],
         message: `Snapshot target architecture ${String(identity.architecture)} does not apply to format ${identity.format}`,
       });
-    const expected = SNAPSHOT_SELECTION_KINDS[identity.format] ?? null;
-    if ((identity.selection?.kind ?? null) !== expected)
+    const message = fileTargetSelectionIssue(identity, "open-target");
+    if (message !== undefined)
       context.addIssue({
         code: "custom",
         path: ["identity", "selection"],
-        message:
-          expected === null
-            ? `Snapshot target format ${identity.format} makes no selection`
-            : `Snapshot target format ${identity.format} requires a ${expected} selection`,
+        message,
       });
     if (
       "debug_companion" in target &&
@@ -903,14 +900,18 @@ const restoreSnapshot = (
     if (
       evidence.predicate_type !== "rea.analysis" ||
       evidence.authority !== "shipped-artifact" ||
-      evidenceFileTarget(evidence)?.sha256 !== header.target.identity.sha256 ||
       evidence.analysis_profile === null ||
-      (evidence.confidence !== "observed" && evidence.confidence !== "derived")
+      (evidence.confidence !== "observed" &&
+        evidence.confidence !== "derived") ||
+      !snapshotSubjectMatchesTarget(evidence.subject, header.target)
     )
       continue;
     if (
       evidence.confidence === "observed" &&
-      !isCorrespondingEvidence(evidence, header)
+      !analysisProfilesEqual(
+        evidence.analysis_profile,
+        header.binding.analysis_profile,
+      )
     )
       continue;
     const query = compositeKey([
@@ -1013,14 +1014,19 @@ const hasCanonicalQueryOrder = (
   return true;
 };
 
-const subjectNamesSnapshotTarget = (
-  evidence: Evidence,
+export const snapshotSubjectMatchesTarget = (
+  subject: Evidence["subject"],
   target: AnalysisSnapshotTarget,
 ): boolean => {
-  const file = evidenceFileTarget(evidence);
+  const file = subject.identity;
   const expected = target.identity;
-  if (file === undefined || file.sha256 !== expected.sha256) return false;
-  return file.format !== expected.format || sameTargetIdentity(file, expected);
+  if (file.kind !== "file" || file.sha256 !== expected.sha256) return false;
+  if (file.format === expected.format)
+    return sameTargetIdentity(file, expected);
+  return (
+    file.format !== "intel-hex-program" &&
+    expected.format !== "intel-hex-program"
+  );
 };
 
 const isCorrespondingEvidence = (
@@ -1030,7 +1036,7 @@ const isCorrespondingEvidence = (
   evidence.predicate_type === "rea.analysis" &&
   evidence.confidence === "observed" &&
   evidence.authority === "shipped-artifact" &&
-  subjectNamesSnapshotTarget(evidence, snapshot.target) &&
+  snapshotSubjectMatchesTarget(evidence.subject, snapshot.target) &&
   evidence.analysis_profile !== null &&
   analysisProfilesEqual(
     evidence.analysis_profile,
@@ -1075,7 +1081,7 @@ const isWorkflowEvidence = (
   evidence.predicate_type === "rea.analysis" &&
   evidence.confidence === "derived" &&
   evidence.authority === "shipped-artifact" &&
-  subjectNamesSnapshotTarget(evidence, snapshot.target) &&
+  snapshotSubjectMatchesTarget(evidence.subject, snapshot.target) &&
   evidence.analysis_profile !== null &&
   analysisProfilesEqual(
     evidence.analysis_profile,

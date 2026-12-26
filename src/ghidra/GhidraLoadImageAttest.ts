@@ -16,6 +16,10 @@ import {
 } from "./GhidraLoadImageValues.js";
 import { attestGhidraDolLoadImage } from "./GhidraDolLoadImage.js";
 import {
+  attestGhidraIntelHexLoadImage,
+  withoutGhidraIntelHexFileOffsets,
+} from "./GhidraIntelHexLoadImage.js";
+import {
   ghidraUnverifiedLoadImageReason,
   isGhidraVerifiedLoadImageFormat,
 } from "./GhidraVerifiedLoadImageFormats.js";
@@ -74,7 +78,10 @@ const comparisonFailure = (
     partialObservation: {
       kind: "native-load-image",
       stage: "measured",
-      observations: input.measured,
+      observations:
+        input.target.format === "intel-hex-program"
+          ? withoutGhidraIntelHexFileOffsets(input.measured)
+          : input.measured,
     },
   });
 
@@ -136,10 +143,19 @@ const compareLoadImage = async (
         partialObservation: {
           kind: "native-load-image",
           stage: "measured",
-          observations,
+          observations:
+            target.format === "intel-hex-program"
+              ? withoutGhidraIntelHexFileOffsets(observations)
+              : observations,
         },
       }),
     );
+  if (target.format === "intel-hex-program") {
+    const attested = attestGhidraIntelHexLoadImage(target, observations);
+    return attested.ok
+      ? attested
+      : err(comparisonFailure(input, attested.error));
+  }
   const sourceFailure = (failure: GhidraSessionError): AnalysisError =>
     mapSessionError(
       failure.withDiagnostics({

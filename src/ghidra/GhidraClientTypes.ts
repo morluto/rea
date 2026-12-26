@@ -6,6 +6,7 @@ import type { GhidraCheckpointSaveWait } from "../config/ghidraCheckpointSaveWai
 import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
 import type {
   UniversalMachOSlice,
+  BinaryTarget,
   MachODebugCompanion,
 } from "../domain/binaryTargetTypes.js";
 import type { Result } from "../domain/result.js";
@@ -56,6 +57,10 @@ export interface GhidraClientOptions {
   readonly diagnosticsDir?: string;
   readonly targetPath: string;
   readonly targetSha256: string;
+  readonly intelHexTarget?: Extract<
+    BinaryTarget,
+    { format: "intel-hex-program" }
+  >;
   readonly companionDsymSha256?: string | null;
   readonly existingProject?: boolean;
   readonly debugCompanion?: MachODebugCompanion;

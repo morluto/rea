@@ -1,4 +1,5 @@
 import { readUint16At, readUint32At } from "../binaryContainer.js";
+import { ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES } from "./firmwareArmExceptions.js";
 
 const BASE_STEP_BYTES = 0x20;
 const STEP_HALFWORDS = BASE_STEP_BYTES / 2;
@@ -11,7 +12,6 @@ const MIN_LEAD_OVER_NEXT_BASE = 2;
 const MAX_PROGRAMS_PER_REGION = 8;
 const MIN_DISTINCT_HANDLERS = 2;
 const HANDLERS_ON_CODE_SHARE = 0.8;
-const VECTOR_TABLE_ALIGNMENT_BYTES = 128;
 export const VECTOR_TABLE_STEP_BYTES = 32;
 const YIELD_BYTES = 1024 * 1024;
 const YIELD_PAIRS = 1 << 22;
@@ -391,7 +391,8 @@ export const placeVectorTables = async (
     const resetClaims = await readResetClaims(bytes, inRegion, checkActive);
     const canHoldTable = (address: number): boolean =>
       memoryRegion(address) === region &&
-      (address % VECTOR_TABLE_ALIGNMENT_BYTES === 0 || tables.length === 1);
+      (address % ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES === 0 ||
+        tables.length === 1);
     for (const evidence of programs)
       for (const [index, table] of inRegion.entries()) {
         const { base } = evidence;

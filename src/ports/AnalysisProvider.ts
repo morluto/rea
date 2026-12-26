@@ -414,6 +414,7 @@ export type ProviderTargetSupport =
         | "managed_target_unsupported"
         | "function_bounds_unsupported";
       readonly reason: string;
+      readonly remediation?: string;
       readonly diagnostics: Readonly<Record<string, JsonValue>>;
     };
 

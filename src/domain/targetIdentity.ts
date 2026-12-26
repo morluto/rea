@@ -1,6 +1,7 @@
 import { canonicalJsonSerializer } from "./canonicalDigest.js";
 import { z } from "zod";
 
+import { architectureVariantSchema } from "./architectureVariant.js";
 import type {
   BinaryTarget,
   UniversalMachOSliceIdentity,
@@ -10,6 +11,7 @@ import {
   DIRECTORY_TREE_DIGEST_ALGORITHM,
   DIRECTORY_TREE_DIGEST_VERSION,
 } from "./directoryTreeDigest.js";
+import { ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES } from "./firmware/firmwareArmExceptions.js";
 import {
   rawBinaryEntryPointSchema,
   rawLoadIdentity,
@@ -19,6 +21,26 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const flashOffsetSchema = z.number().int().min(0).max(0xffff_ffff).nullable();
 const fatCpuSchema = z.number().int().min(0).max(0xffff_ffff).nullable();
+
+export const intelHexProgramDeclaration = {
+  format: z.literal("intel-hex-program"),
+  architecture: z.literal("arm"),
+};
+
+const addressedProgramSelectionSchema = z.strictObject({
+  kind: z.literal("addressed-program"),
+  version: z.literal(1),
+  architecture_variant: architectureVariantSchema,
+  vector_table_address: z
+    .string()
+    .regex(/^0x(?:0|[1-9a-f][0-9a-f]{0,7})$/u, {
+      message: "Expected a canonical lowercase 32-bit hexadecimal address",
+    })
+    .refine(
+      (address) => Number(address) % ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES === 0,
+      `Vector table address must be aligned to ${String(ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES)} bytes`,
+    ),
+});
 
 export const fileTargetSelectionSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -38,6 +60,7 @@ export const fileTargetSelectionSchema = z.discriminatedUnion("kind", [
     cpu_type: fatCpuSchema,
     cpu_subtype: fatCpuSchema,
   }),
+  addressedProgramSelectionSchema,
 ]);
 
 export type FileTargetSelection = z.infer<typeof fileTargetSelectionSchema>;
@@ -57,6 +80,30 @@ export interface FileTargetIdentity {
   readonly architecture: string | null;
   readonly selection: FileTargetSelection | null;
 }
+
+const selectionKindByFormat = new Map<string, FileTargetSelection["kind"]>([
+  ["raw-binary", "entry-point"],
+  ["gamecube-dol", "entry-point"],
+  ["esp-flash-image", "esp-flash"],
+  ["mach-o-universal", "universal-slice"],
+  [intelHexProgramDeclaration.format.value, "addressed-program"],
+]);
+
+export const fileTargetSelectionIssue = (
+  { format, selection }: Pick<FileTargetIdentity, "format" | "selection">,
+  role: "observation" | "open-target",
+): string | undefined => {
+  const expected = selectionKindByFormat.get(format);
+  if (selection !== null && selection.kind !== expected)
+    return `A ${selection.kind} selection does not apply to format ${format}`;
+  if (
+    selection === null &&
+    expected !== undefined &&
+    (role === "open-target" || expected === "addressed-program")
+  )
+    return `Format ${format} requires a ${expected} selection`;
+  return undefined;
+};
 
 export const directoryTargetIdentitySchema = z.strictObject({
   kind: z.literal("directory"),
@@ -214,23 +261,36 @@ const rawBinarySelection = (
 
 export const binaryTargetSelection = (
   target: BinaryTarget,
-): FileTargetSelection | null =>
-  target.format === "raw-binary"
-    ? rawBinarySelection(target.rawLoad)
-    : target.format === "gamecube-dol"
-      ? { kind: "entry-point", entry_point: target.entryPoint }
-      : target.format === "esp-flash-image"
-        ? {
-            kind: "esp-flash",
-            flash_offset: target.espFlash.flashOffset,
-            partition_table_offset: target.espFlash.partitionTableOffset,
-          }
-        : target.format === "mach-o-universal"
-          ? universalSliceSelection(
-              target.universalSlice,
-              target.universalSlices,
-            )
-          : null;
+): FileTargetSelection | null => {
+  switch (target.format) {
+    case "raw-binary":
+      return rawBinarySelection(target.rawLoad);
+    case "gamecube-dol":
+      return { kind: "entry-point", entry_point: target.entryPoint };
+    case "esp-flash-image":
+      return {
+        kind: "esp-flash",
+        flash_offset: target.espFlash.flashOffset,
+        partition_table_offset: target.espFlash.partitionTableOffset,
+      };
+    case "mach-o-universal":
+      return universalSliceSelection(
+        target.universalSlice,
+        target.universalSlices,
+      );
+    case "intel-hex-program": {
+      const { variant, vectorAddress } = target.intelHex.selection;
+      return {
+        kind: "addressed-program",
+        version: 1,
+        architecture_variant: variant,
+        vector_table_address: `0x${vectorAddress.toString(16)}`,
+      };
+    }
+    default:
+      return null;
+  }
+};
 
 export const binaryTargetIdentity = (
   target: BinaryTarget,

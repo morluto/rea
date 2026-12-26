@@ -1,3 +1,4 @@
+import { intelHexInventorySupportsFlatAddresses } from "./firmware/hexRecords.js";
 import { readEvidencePayload } from "./evidenceValidation.js";
 import type { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { ok, type Result } from "./result.js";
@@ -30,6 +31,7 @@ import {
   isStandaloneArtifactFormat,
   type StandaloneArtifactFormat,
 } from "./artifactFormatRecognition.js";
+import { boundedList } from "./boundedList.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
 import { jarLookup } from "./java/jarClassSelection.js";
 import { isZipJvmArchiveFormat } from "./zipPackageFormat.js";
@@ -41,6 +43,8 @@ import {
 } from "./evidence.js";
 import { offsetText } from "./firmware/espImageStructures.js";
 import type { EspImageMetadata } from "./formatMetadata/firmwareMetadata.js";
+import { ARM_M_PROFILE_VECTOR_PREFIX_BYTES } from "./firmware/armMProfileVectorWords.js";
+import { ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES } from "./firmware/firmwareArmExceptions.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -451,6 +455,7 @@ const formatProbes = (
               "For suspected code, try inspect_firmware_architecture_candidates on the extracted file. Confirm the CPU and addresses from device or build information. " +
               "Use the default raw-binary mapping only for a confirmed code entry at offset zero. For Cortex-M, set architecture_variant and base_address. Omit entry_point to derive Reset from a known vector table.",
           ),
+          ...(format === "intel-hex" ? intelHexProgramProbes(inventory) : []),
         ]
       : [];
   if (format === "bflt") return bfltProbes(inventory);
@@ -521,6 +526,65 @@ const cargoManifestProbe = (
       "Read this Cargo.toml with inspect_cargo_manifest: declarations are inventoried offline and no build, registry or network request runs.",
     authority: "artifact-bytes",
   };
+};
+
+const INTEL_HEX_PROGRAM_SUGGESTED_TABLES = 3;
+
+const alignedVectorPrefixes = (
+  inventory: ArtifactInventoryResult,
+): readonly { readonly address: number; readonly startsRegion: boolean }[] =>
+  inventory.occurrences.flatMap(({ format_metadata: region }) => {
+    if (region?.kind !== "hex-record-region") return [];
+    const { start_address: start, end_address: end } = region;
+    const address =
+      Math.ceil(start / ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES) *
+      ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES;
+    return address + ARM_M_PROFILE_VECTOR_PREFIX_BYTES - 1 <= end
+      ? [{ address, startsRegion: address === start }]
+      : [];
+  });
+
+const vectorTableSuggestion = (
+  tables: ReturnType<typeof alignedVectorPrefixes>,
+): string => {
+  const { items, omitted } = boundedList(
+    tables.filter(({ startsRegion }) => startsRegion),
+    INTEL_HEX_PROGRAM_SUGGESTED_TABLES,
+  );
+  const starts = items.map(({ address }) => offsetText(address));
+  const rest = omitted === 0 ? "" : `, then ${String(omitted)} later starts`;
+  return starts.length === 0
+    ? ""
+    : `The table is often at the start of a region. If its address is unknown, try ${starts.join(", then ")}${rest}. REA refuses an address whose Reset word does not lead to an instruction in the file. `;
+};
+
+const intelHexProgramProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] => {
+  const root = artifactRootOccurrence(inventory)?.format_metadata;
+  if (
+    inventory.coverage.status !== "complete" ||
+    root?.kind !== "hex-records" ||
+    !intelHexInventorySupportsFlatAddresses(root) ||
+    root.region_count < 2
+  )
+    return [];
+
+  const tables = alignedVectorPrefixes(inventory);
+  return tables.length > 0
+    ? [
+        {
+          operation: "open_binary",
+          rationale:
+            "To follow Cortex-M startup across regions with Ghidra 12.2 on Linux or macOS, find the architecture variant from the device's chip. Ask the caller which device the file is for if unknown. " +
+            "If they choose Ghidra, open the original file with provider_id ghidra, format intel-hex-program, architecture arm, and that architecture_variant. " +
+            "Supply an explicit vector_table_address and omit base_address and entry_point. " +
+            vectorTableSuggestion(tables) +
+            "Use inspect_native_load_image to check the mapping and find where Reset starts (entry.address) for that table.",
+          authority: "native-analysis-provider",
+        },
+      ]
+    : [];
 };
 
 const dotnetResourcesProbes = (

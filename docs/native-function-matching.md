@@ -50,9 +50,15 @@ can still match when the file digest and target selection agree.
 Adjacent, consistent overlapping and partially returned reads compose by their
 observed extent; conflicting intervals remain gaps. A byte match requires every
 body byte, equal total size, equal ordered range lengths, a unique SHA-256
-fingerprint and the same known architecture. Extents are never guessed from the
-next entry, and relocations are not normalized. A larger mapped read can serve
-several observed bodies; only needed ranges need to be captured.
+fingerprint and the same known architecture. For ARM, different selected
+instruction modes or architecture variants rule out a byte match. If only one
+view selects a mode, identical bytes remain unresolved candidates. For example,
+a Cortex-M Intel HEX program can match bytes in a raw image with the same
+variant. An ELF inventory alone leaves the mode of each function unknown.
+
+REA uses the observed body ranges and leaves relocation bytes unchanged. A
+larger mapped read can serve several observed bodies. You only need to capture
+the ranges you want to compare.
 
 If a selected read returns `evidence_integrity_mismatch` with `details.reason`
 set to `requested_address_unverified` or `address_space_unverified`, use

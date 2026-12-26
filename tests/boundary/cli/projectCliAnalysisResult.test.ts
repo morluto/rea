@@ -676,6 +676,21 @@ it.each([
       '--entry-point "0x8000"',
     ],
   },
+  {
+    label: "selected Intel HEX program",
+    selection: {
+      format: "intel-hex-program",
+      architecture: "arm",
+      architecture_variant: "armv7-m",
+      vector_table_address: "0x8000a80",
+    },
+    flags: [
+      '--target-format "intel-hex-program"',
+      '--architecture "arm"',
+      '--architecture-variant "armv7-m"',
+      '--vector-table-address "0x8000a80"',
+    ],
+  },
 ])(
   "spells a provider alternative for $label with CLI commands and flags",
   ({ selection, flags }) => {

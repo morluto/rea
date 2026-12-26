@@ -33,13 +33,15 @@ export const ARM_SYSTEM_EXCEPTIONS: Readonly<
   "armv8.1-m.main": ARMV8M_MAINLINE_SYSTEM_EXCEPTIONS,
 };
 
+export const ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES = 128;
+
 export const ARM_MIN_VTOR_ALIGNMENT_BYTES: Readonly<
   Record<ArchitectureVariant, number | null>
 > = {
   "armv6-m": null,
-  "armv7-m": 128,
-  "armv7e-m": 128,
-  "armv8-m.base": 128,
-  "armv8-m.main": 128,
-  "armv8.1-m.main": 128,
+  "armv7-m": ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES,
+  "armv7e-m": ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES,
+  "armv8-m.base": ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES,
+  "armv8-m.main": ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES,
+  "armv8.1-m.main": ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES,
 };

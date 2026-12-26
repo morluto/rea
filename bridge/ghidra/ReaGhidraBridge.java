@@ -180,6 +180,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private final NavigableMap<Address, LoaderInitializedRelocation> loaderInitializedRelocations =
         new TreeMap<>();
     private String admittedTargetSha256;
+    private boolean derivedTargetBacking;
     private long targetFileOffsetBase;
     private static final Set<String> DESCRIPTOR_KEYS = Set.of(
         "transport",
@@ -293,6 +294,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         checkpointDirectory = descriptorPath.toAbsolutePath().normalize().getParent();
         SessionDescriptor descriptor = readDescriptor(descriptorPath);
         existingProject = descriptor.existingProject;
+        derivedTargetBacking = descriptor.derivedTargetBacking;
         decompileTimeoutSeconds = descriptor.decompileTimeoutSeconds();
         entryContextRegisters = descriptor.entryContextRegisters();
         if (!isWindowsHost()) {
@@ -303,17 +305,27 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
         sessionDefaultAddressSpace =
             currentProgram.getAddressFactory().getDefaultAddressSpace();
-        if (currentProgram.getExecutableFormat().equals("Old-style DOS Executable (COM)") &&
-            !currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
-                .getBoolean("REA DOS COM prepared", false)) {
+        String executableFormat = currentProgram.getExecutableFormat();
+        Options programInfo = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO);
+        boolean intelHexPrepared = programInfo.getBoolean("REA Intel HEX prepared", false);
+        if (derivedTargetBacking) {
+            if (!"Raw Binary".equals(executableFormat) || !intelHexPrepared ||
+                !currentProgram.getImageBase().equals(sessionDefaultAddressSpace.getAddress(0))) {
+                throw new IllegalStateException("REA Intel HEX requires a prepared Raw Binary with image base zero");
+            }
+        }
+        else if (intelHexPrepared) {
+            throw new IllegalStateException("REA Intel HEX preparation requires a derived target descriptor");
+        }
+        else if ("Old-style DOS Executable (COM)".equals(executableFormat) &&
+            !programInfo.getBoolean("REA DOS COM prepared", false)) {
             throw new IllegalStateException("REA DOS COM entry/context preparation failed");
         }
-        if (currentProgram.getExecutableFormat().equals("Raw Binary")) {
+        else if ("Raw Binary".equals(executableFormat)) {
             boolean dosCom = currentProgram.getLanguageID().getIdAsString()
                 .equals("x86:LE:16:Real Mode");
             String preparation = dosCom ? "REA DOS COM prepared" : "REA raw binary prepared";
-            if (!currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
-                .getBoolean(preparation, false)) {
+            if (!programInfo.getBoolean(preparation, false)) {
                 throw new IllegalStateException(
                     dosCom ? "REA DOS COM entry/context preparation failed" :
                         "REA raw binary entry preparation failed"
@@ -332,7 +344,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             identityAdmissionFailure = "import_identity_mismatch";
         }
         admittedTargetSha256 = descriptor.targetSourceSha256;
-        if (identityAdmissionFailure == null &&
+        if (identityAdmissionFailure == null && !derivedTargetBacking &&
             !admittedTargetSha256.equals(descriptor.targetSha256) &&
             !holdsTargetSource()) {
             identityAdmissionFailure = "import_identity_mismatch";
@@ -925,7 +937,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 int sourceIndex = backing == null ? -1 : files.indexOf(backing);
                 if (sourceIndex < 0) mapping.add("source_file_index", JsonNull.INSTANCE);
                 else mapping.addProperty("source_file_index", sourceIndex);
-                long offset = source.getFileBytesOffset();
+                long offset = derivedTargetBacking ? -1 : source.getFileBytesOffset();
                 if (offset < 0) mapping.add("file_offset", JsonNull.INSTANCE);
                 else mapping.addProperty("file_offset", offset);
                 if (block.isInitialized()) mapping.addProperty("sha256", hashMemory(source.getMinAddress(), source.getLength()));
@@ -1696,6 +1708,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private record TargetFileOffset(Long offset, int mappings) {}
 
     private TargetFileOffset targetFileOffset(MemoryBlock block, Address address) throws Exception {
+        if (derivedTargetBacking) return new TargetFileOffset(null, 0);
         Long offset = null;
         int mappings = 0;
         for (MemoryBlockSourceInfo source : block.getSourceInfos()) {
@@ -1928,13 +1941,15 @@ public final class ReaGhidraBridge extends HeadlessScript {
         long localOffset = offset - targetFileOffsetBase;
         monitor.checkCancelled();
         Set<Address> mappedAddresses = new java.util.LinkedHashSet<>();
-        for (MemoryBlock block : currentProgram.getMemory().getBlocks()) {
-            for (MemoryBlockSourceInfo source : block.getSourceInfos()) {
-                monitor.checkCancelled();
-                FileBytes backing = source.getFileBytes().orElse(null);
-                if (backing == null || !isTargetSource(backing)) continue;
-                Address mapped = localOffset < 0 ? null : source.locateAddressForFileOffset(localOffset);
-                if (mapped != null) mappedAddresses.add(mapped);
+        if (!derivedTargetBacking) {
+            for (MemoryBlock block : currentProgram.getMemory().getBlocks()) {
+                for (MemoryBlockSourceInfo source : block.getSourceInfos()) {
+                    monitor.checkCancelled();
+                    FileBytes backing = source.getFileBytes().orElse(null);
+                    if (backing == null || !isTargetSource(backing)) continue;
+                    Address mapped = localOffset < 0 ? null : source.locateAddressForFileOffset(localOffset);
+                    if (mapped != null) mappedAddresses.add(mapped);
+                }
             }
         }
         List<Address> candidates = new ArrayList<>(mappedAddresses);
@@ -8521,6 +8536,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             keys.add("target_file_offset_base");
         if (parsed.isJsonObject() && parsed.getAsJsonObject().has("target_source_sha256"))
             keys.add("target_source_sha256");
+        if (parsed.isJsonObject() && parsed.getAsJsonObject().has("target_backing"))
+            keys.add("target_backing");
         if (parsed.isJsonObject() && parsed.getAsJsonObject().has("entry_context_register"))
             keys.add("entry_context_register");
         JsonObject object = requireObject(parsed, keys);
@@ -8548,19 +8565,36 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (fileOffsetBase < 0 || fileOffsetBase > 9007199254740991L)
                 throw new IllegalArgumentException("REA session descriptor is invalid");
         }
+        boolean existingProject = object.has("existing_project") && requireBoolean(object, "existing_project");
+        boolean derivedTargetBacking = object.has("target_backing");
+        if (derivedTargetBacking && (!"derived".equals(requireString(object, "target_backing")) ||
+            existingProject || fileOffsetBase != 0 || !object.has("target_source_sha256"))) {
+            throw new IllegalArgumentException("REA session descriptor has invalid derived target backing");
+        }
+        String targetSha256 = requireSha256(object, "target_sha256");
+        String targetSourceSha256 = targetSha256;
+        if (derivedTargetBacking) {
+            targetSourceSha256 = requireSha256(object, "target_source_sha256");
+            if (targetSourceSha256.equals(targetSha256))
+                throw new IllegalArgumentException("REA derived target requires a distinct source SHA-256");
+        }
+        else if (object.has("target_source_sha256")) {
+            targetSourceSha256 = requireString(object, "target_source_sha256");
+        }
         return new SessionDescriptor(
             requireString(object, "transport"),
             requireString(object, "endpoint_path"),
             requireString(object, "token"),
             requireString(object, "run_id"),
-            requireSha256(object, "target_sha256"),
+            targetSha256,
             requireString(object, "provider_version"),
             requireString(object, "profile_digest"),
             object.has("analysis_extensions") ? object.getAsJsonArray("analysis_extensions") : new JsonArray(),
             decompileTimeout,
-            object.has("existing_project") && requireBoolean(object, "existing_project"),
+            existingProject,
             fileOffsetBase,
-            requireString(object, object.has("target_source_sha256") ? "target_source_sha256" : "target_sha256"),
+            targetSourceSha256,
+            derivedTargetBacking,
             entryContext
         );
     }
@@ -9120,6 +9154,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         boolean existingProject,
         long targetFileOffsetBase,
         String targetSourceSha256,
+        boolean derivedTargetBacking,
         List<String> entryContextRegisters
     ) {
         boolean readOnly() {

@@ -7,6 +7,10 @@ import { createFunctionCoordinateContext } from "../domain/native/functionCoordi
 import type { JsonValue } from "../domain/jsonValue.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
+import { hexLiteral } from "../domain/hexLiteral.js";
+import { intelHexProgramRecovery } from "../domain/providerAlternativeRecovery.js";
+import { binaryTargetSelection } from "../domain/targetIdentity.js";
+import { invariantViolation } from "../domain/internalInvariant.js";
 import type {
   BinaryTarget,
   MachODebugCompanion,
@@ -23,8 +27,14 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ghidraDisabledAnalyzerPreset } from "./GhidraDisabledAnalyzers.js";
 import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
-import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
-import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
+import {
+  ghidraProducerIdentity,
+  ghidraIntelHexProducerIdentity,
+} from "./GhidraProducerIdentity.js";
+import type {
+  AvailableGhidraInstallation,
+  GhidraInstallationInspection,
+} from "./GhidraInstallation.js";
 import {
   isLegacyMipsAdmission,
   ghidraMipsAnalysisThreads,
@@ -49,6 +59,7 @@ import {
   ghidraArmProfileParameters,
 } from "./GhidraArmProfile.js";
 import {
+  GHIDRA_PROCESSOR_LABELS_NOT_APPLIED,
   GHIDRA_RAW_ENTRY_CONTEXT,
   ghidraRawBinaryLanguage,
   ghidraVariantProcessorLabels,
@@ -72,8 +83,8 @@ import {
   NATIVE_AOT_WORK_UNITS_PER_SOURCE_BYTE,
 } from "../domain/native/nativeAotPe.js";
 
-const sharedAnalysisSemantics = () => ({
-  producer: ghidraProducerIdentity(),
+const sharedAnalysisSemantics = (producer = ghidraProducerIdentity) => ({
+  producer: producer(),
   annotation_policy: "atomic-function-entry-metadata",
 });
 const loaderRelocationSemantics = "volatile-unapplied-relocation-destinations";
@@ -82,10 +93,12 @@ const readOnlyLoaderRelocationSemantics = "read-only-relocation-limitations";
 export const ghidraPinnedLanguage = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
-  ghidraMipsLanguageOverride(target) ??
-  ghidraArmLanguageOverride(target) ??
-  ghidraRiscvLanguageOverride(target) ??
-  ghidraPowerPcLanguage(target);
+  target.format === "intel-hex-program"
+    ? ghidraRawBinaryLanguage("arm", target.intelHex.selection.variant)
+    : (ghidraMipsLanguageOverride(target) ??
+      ghidraArmLanguageOverride(target) ??
+      ghidraRiscvLanguageOverride(target) ??
+      ghidraPowerPcLanguage(target));
 
 /** Keep the verified compiler when the GNU FP lane's caller sets only its language. */
 export const ghidraEffectiveImportLanguage = (
@@ -118,7 +131,10 @@ const languageOverrideConflict = (
   });
 
 const binaryLoaderPolicy = (
-  target: Extract<BinaryTarget, { format: "raw-binary" | "gamecube-dol" }>,
+  target: Extract<
+    BinaryTarget,
+    { format: "raw-binary" | "gamecube-dol" | "intel-hex-program" }
+  >,
   installation: GhidraInstallationInspection,
 ): Readonly<Record<string, JsonValue>> => ({
   target_kind: target.kind,
@@ -126,7 +142,11 @@ const binaryLoaderPolicy = (
   architecture: target.architecture,
   available_architectures: [...target.availableArchitectures].sort(),
   import_mode: "ephemeral-source-immutable",
-  ...sharedAnalysisSemantics(),
+  ...sharedAnalysisSemantics(
+    target.format === "intel-hex-program"
+      ? ghidraIntelHexProducerIdentity
+      : ghidraProducerIdentity,
+  ),
   no_return_repair:
     installation.platform === "win32"
       ? "disabled-windows-p0"
@@ -137,6 +157,22 @@ const binaryLoaderPolicy = (
       : "inspected-jvm-launch-support",
   decompiler_jump_loads: true,
 });
+
+export const ghidraContainerRecovery = (
+  target: BinaryTarget,
+  platform: NodeJS.Platform,
+): string | undefined =>
+  target.format === "intel-hex" && platform !== "win32"
+    ? intelHexProgramRecovery()
+    : undefined;
+
+export const ghidraIntelHexUnsupportedReason = (
+  target: BinaryTarget,
+  platform: NodeJS.Platform,
+): string | null =>
+  target.format === "intel-hex-program" && platform === "win32"
+    ? "Ghidra opens Intel HEX programs on Linux and macOS. To inspect the original file, use open_binary with only its path, then inspect_artifact."
+    : null;
 
 export const resolveGhidraAnalysisProfile = async (
   target: BinaryTarget,
@@ -155,6 +191,29 @@ export const resolveGhidraAnalysisProfile = async (
     return Promise.resolve(
       err(new ProviderAdapterError(identity.id, "resolve_analysis_profile")),
     );
+  if (target.format === "intel-hex-program") {
+    const reason = ghidraIntelHexUnsupportedReason(
+      target,
+      installation.platform,
+    );
+    if (reason !== null)
+      return err(
+        unsupportedTarget(
+          "resolve_analysis_profile",
+          target.path,
+          target.format,
+          reason,
+        ),
+      );
+    const result = resolveGhidraIntelHexAnalysisProfile(
+      target,
+      identity,
+      installation,
+      languageOverride,
+      analysis,
+    );
+    return result.ok ? ok({ profile: result.value }) : result;
+  }
   const processorReason = ghidraProcessorUnsupportedReason(target);
   if (processorReason !== null)
     return Promise.resolve(
@@ -498,6 +557,69 @@ export interface GhidraAnalysisOverrides {
   readonly disabledAnalyzers?: readonly string[];
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
 }
+
+export const resolveGhidraIntelHexAnalysisProfile = (
+  target: Extract<BinaryTarget, { format: "intel-hex-program" }>,
+  identity: ProviderIdentity,
+  installation: AvailableGhidraInstallation,
+  languageOverride?: GhidraLanguageOverride,
+  analysis: GhidraAnalysisOverrides = {},
+): Result<ReturnType<typeof createAnalysisProfile>, AnalysisError> => {
+  if (languageOverride !== undefined)
+    return err(
+      languageOverrideConflict(
+        languageOverride,
+        "The selected Intel HEX program fixes its processor and compiler specification.",
+      ),
+    );
+  const selection = binaryTargetSelection(target);
+  if (selection?.kind !== "addressed-program")
+    throw invariantViolation("An Intel HEX program must commit its selection");
+
+  const { intelHex } = target;
+  const language = ghidraRawBinaryLanguage(
+    target.architecture,
+    selection.architecture_variant,
+  );
+  const interpretation = {
+    language_id: language.languageId,
+    compiler_spec_id: language.compilerSpecId,
+    default_address_space: language.defaultAddressSpace,
+    addressable_unit_size: 1,
+    image_base: "0x0",
+  };
+  const coordinates = createFunctionCoordinateContext({
+    selection_version: selection.version,
+    ...interpretation,
+    regions: intelHex.regions.map(({ ordinal, start, length, sha256 }) => ({
+      source_ordinal: ordinal,
+      byte_address: hexLiteral(start),
+      length,
+      initialized: true,
+      sha256,
+    })),
+  });
+  return ok(
+    createAnalysisProfile(
+      { ...identity, version: installation.providerVersion },
+      {
+        ...binaryLoaderPolicy(target, installation),
+        loader: "BinaryLoader",
+        ...interpretation,
+        language_selection: "provider-pinned",
+        target_selection: selection,
+        carrier_sha256: target.sha256,
+        packed_sha256: target.packedSha256,
+        entry_point: hexLiteral(intelHex.resetAddress),
+        entry_context: GHIDRA_RAW_ENTRY_CONTEXT.thumb.commitment,
+        region_permissions: "rwx",
+        processor_labels: GHIDRA_PROCESSOR_LABELS_NOT_APPLIED,
+        ...ghidraAnalyzerParameters(analysis),
+        function_coordinate_context: coordinates,
+      },
+    ),
+  );
+};
 
 const ghidraAnalyzerParameters = ({
   disabledAnalyzers,

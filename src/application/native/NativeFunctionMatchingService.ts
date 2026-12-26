@@ -2,7 +2,10 @@ import { unknownTarget } from "../../domain/targetIdentity.js";
 import { NativeMatchingAdmission } from "./NativeMatchingAdmission.js";
 import { loadNativeMatchingBundleSources } from "./NativeMatchingBundleSources.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
-import { matchFunctionInventories } from "../../domain/native/matchFunctionInventories.js";
+import {
+  functionBodyPairing,
+  matchFunctionInventories,
+} from "../../domain/native/matchFunctionInventories.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import { setImmediate } from "node:timers/promises";
 import {
@@ -94,13 +97,11 @@ const matchWithAdmission = async (
   );
   const leftTarget = evidenceFileTarget(left);
   const rightTarget = evidenceFileTarget(right);
-  const compatible =
-    leftTarget?.architecture != null &&
-    leftTarget.architecture === rightTarget?.architecture;
+  const bodyPairing = functionBodyPairing(leftTarget, rightTarget);
   const { matches, summary } = await matchFunctionInventories(
     leftFunctions,
     rightFunctions,
-    { identicalBytesComparable: compatible, checkpoint },
+    { bodyPairing, checkpoint },
   );
   const byteSources: {
     side: "left" | "right";
@@ -142,9 +143,14 @@ const matchWithAdmission = async (
       "Only unique exact symbols and bytes are paired. Compatible observed CFG/call/string fingerprints propose unresolved candidates, never identity or equivalence. Missing structural coverage stays unknown.",
       "Name or byte correspondence is not behavioral equivalence; use analyze_function for selected pairs, then compare_functions. Existing dossier pairs include directly usable retained-reference inputs.",
       ...(byteSources.length === 0 ? [] : [nativeFunctionByteSourceGuidance]),
-      ...(!compatible
+      ...(bodyPairing === "candidate"
         ? [
-            "Identical-byte matching unavailable: input architectures are missing or differ.",
+            "Identical bytes are candidates only. One ARM view selects an instruction mode, and the other inventory leaves the mode at each function unknown. Check the instruction context on both sides.",
+          ]
+        : []),
+      ...(bodyPairing === "unavailable"
+        ? [
+            "Identical-byte matching unavailable: input architectures are missing or differ, or selected instruction modes or architecture variants differ.",
           ]
         : []),
     ]),

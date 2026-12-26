@@ -67,6 +67,18 @@
       "reason": "The 1 MiB discovery reservation is a resource policy without a control, calibrated for concurrent discovery requests."
     }
   },
+  "src/application/intelHexRefusal.ts": {
+    "\"The Intel HEX reader's file size limit\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The 128 MiB file limit bounds the decoded bytes the reader keeps; it is a resource policy without a per-call control."
+    },
+    "\"The Intel HEX reader's limit on separate record runs\"": {
+      "class": "pending",
+      "issue": 14235,
+      "reason": "The limit of 65,536 separate record runs bounds the run list the reader keeps; it is a resource policy without a per-call control."
+    }
+  },
   "src/artifacts/AndroidParserFailure.ts": {
     "ceiling.name": {
       "class": "forwarding",

@@ -1,4 +1,4 @@
-export const GHIDRA_BRIDGE_SOURCES = Object.freeze({
+export const GHIDRA_COMMON_BRIDGE_SOURCES = Object.freeze({
   bridge: "ReaGhidraBridge.java",
   delphiStrings: "ReaGhidraDelphiStrings.java",
   bundleActivator: "ReaGhidraBundleActivator.java",
@@ -16,4 +16,9 @@ export const GHIDRA_BRIDGE_SOURCES = Object.freeze({
   xtensaCall0: "ReaGhidraXtensaCall0.java",
   xtensaLoops: "ReaGhidraXtensaLoops.java",
   riscvCallingConvention: "ReaGhidraRiscvCallingConvention.java",
+} as const);
+
+export const GHIDRA_BRIDGE_SOURCES = Object.freeze({
+  ...GHIDRA_COMMON_BRIDGE_SOURCES,
+  prepareIntelHex: "ReaGhidraPrepareIntelHex.java",
 } as const);

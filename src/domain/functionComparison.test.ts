@@ -107,7 +107,7 @@ const observe = (
       analysisProfile: createAnalysisProfile(
         { id: providerId, name: providerId, version: "1" },
         {
-          architecture: "arm64",
+          architecture: target.architecture ?? "arm64",
           loader: "auto-from-header",
           function_coordinate_context: createFunctionCoordinateContext({
             loader: "auto-from-header",
@@ -1218,6 +1218,62 @@ describe("function comparison raw-load coordinates", () => {
         ),
       ).function_match.method,
     ).not.toBe("same-entry");
+  });
+});
+
+describe("function comparison for addressed programs", () => {
+  const addressed = (
+    digit: string,
+    text: string,
+    table = "0x800",
+    source: "default" | "user_defined" = "default",
+  ) => {
+    const value = dossier(text, "0x1000");
+    value.procedure.name = "entry";
+    value.procedure.symbol = {
+      ...procedure("0x1000", "entry").symbol,
+      source,
+    };
+    return observe(digit, value, "ghidra", undefined, {
+      path: "/tmp/function.hex",
+      sha256: digit.repeat(64),
+      format: "intel-hex-program",
+      architecture: "arm",
+      selection: {
+        kind: "addressed-program",
+        version: 1,
+        architecture_variant: "armv7-m",
+        vector_table_address: table,
+      },
+    });
+  };
+
+  it("requires the same selected table for same-entry correspondence", () => {
+    const left = addressed("7", "return 0;");
+    expect(
+      compareFixtureEvidence(left, addressed("7", "return 1;")).function_match,
+    ).toMatchObject({ status: "matched", method: "same-entry" });
+    expect(
+      compareFixtureEvidence(left, addressed("7", "return 1;", "0x900"))
+        .function_match,
+    ).toMatchObject({ status: "ambiguous", method: "explicit" });
+  });
+
+  it("uses symbol origin for cross-artifact names", () => {
+    const first = addressed("7", "return 0;");
+    const second = addressed("8", "return 0;");
+    expect(compareFixtureEvidence(first, second).function_match).toMatchObject({
+      status: "ambiguous",
+      method: "explicit",
+      left_name: "entry",
+      right_name: "entry",
+    });
+    expect(
+      compareFixtureEvidence(
+        addressed("7", "return 0;", "0x800", "user_defined"),
+        addressed("8", "return 0;", "0x800", "user_defined"),
+      ).function_match,
+    ).toMatchObject({ status: "matched", method: "symbol" });
   });
 });
 

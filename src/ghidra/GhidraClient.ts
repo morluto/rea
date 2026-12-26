@@ -1,3 +1,10 @@
+import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
+import { prepareGhidraIntelHexSnapshot } from "./GhidraIntelHexSnapshot.js";
+import {
+  attestGhidraIntelHexLoadImage,
+  decodedMapMismatch,
+} from "./GhidraIntelHexLoadImage.js";
+import { parseGhidraInventoryResult } from "./GhidraInventoryValues.js";
 import {
   ghidraAsciiLiteralCandidate,
   ghidraAsciiLiteralSubstring,
@@ -22,6 +29,7 @@ import type {
 import {
   AnalysisCancelledError,
   OwnerCancellation,
+  AnalysisArtifactChangedError,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -84,7 +92,6 @@ import {
   GHIDRA_PROCESS_DIAGNOSTIC_BYTES,
   type GhidraDiagnosticsScope,
 } from "./GhidraDiagnostics.js";
-import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import {
   GhidraLaunchError,
   type GhidraLaunch,
@@ -1272,28 +1279,69 @@ export class GhidraClient {
       );
       return this.#startupFailure(failure, deadline);
     }
+    const intelHexTarget = this.#options.intelHexTarget;
     let snapshot: GhidraStagedTarget;
     try {
-      snapshot = await createGhidraTargetSnapshot(
-        this.#options.targetPath,
-        this.#roots.runtimeRoot.path,
-        this.#options.targetSha256,
-        {
+      if (intelHexTarget !== undefined) {
+        const { intelHex, packedSha256 } = intelHexTarget;
+        const staged = await prepareGhidraIntelHexSnapshot({
+          kind: "stage",
+          sourcePath: this.#options.targetPath,
+          selection: intelHex.selection,
+          maximumPackedBytes: intelHex.decodedBytes,
+          expected: {
+            program: intelHex,
+            packedSha256,
+            sourceSha256: this.#options.targetSha256,
+          },
           signal: deadline.signal,
-          platform: this.#options.platform,
-          resourceScope: this.#fileResources,
-          ...(this.#options.universalSlice === undefined
-            ? {}
-            : {
-                slice: this.#options.universalSlice,
-                keepContainer: this.#options.universalContainerImport === true,
-              }),
-          ...(this.#options.existingProject === true ||
-          this.#options.debugCompanion !== undefined
-            ? { skipCompanionDsym: true }
-            : {}),
-        },
-      );
+          resources: this.#fileResources,
+          runtimeRoot: this.#roots.runtimeRoot,
+        });
+        if (!staged.ok) {
+          if (
+            staged.error.kind === "source-changed" ||
+            staged.error.kind === "plan-changed"
+          )
+            throw new AnalysisArtifactChangedError(
+              "open_binary",
+              this.#options.targetPath,
+              "The Intel HEX file or its address map changed. Reopen the original file.",
+            );
+          throw new Error(
+            "Ghidra Intel HEX snapshot failed: " + staged.error.kind,
+          );
+        }
+        if (staged.value.kind !== "staged")
+          throw new Error("The Intel HEX file was not staged");
+        snapshot = {
+          path: staged.value.path,
+          sha256: staged.value.commitment.packedSha256,
+          sourceSha256: staged.value.commitment.sourceSha256,
+          companionDsymSha256: null,
+        };
+      } else
+        snapshot = await createGhidraTargetSnapshot(
+          this.#options.targetPath,
+          this.#roots.runtimeRoot.path,
+          this.#options.targetSha256,
+          {
+            signal: deadline.signal,
+            platform: this.#options.platform,
+            resourceScope: this.#fileResources,
+            ...(this.#options.universalSlice === undefined
+              ? {}
+              : {
+                  slice: this.#options.universalSlice,
+                  keepContainer:
+                    this.#options.universalContainerImport === true,
+                }),
+            ...(this.#options.existingProject === true ||
+            this.#options.debugCompanion !== undefined
+              ? { skipCompanionDsym: true }
+              : {}),
+          },
+        );
       this.#snapshotPath = snapshot.path;
       this.#importedSha256 = snapshot.sha256;
       this.#sourceSha256 = snapshot.sourceSha256;
@@ -1523,6 +1571,56 @@ export class GhidraClient {
     const completed = await this.#connectAndHandshake(endpoint, deadline);
     if (!completed.ok) return this.#startupFailure(completed.error, deadline);
     await launched.value.onReady?.(deadline.signal);
+    if (intelHexTarget !== undefined) {
+      const limits = this.#wire.sessionLimits();
+      const observed = await this.#wire.request(
+        "inspect_native_load_image",
+        {},
+        {
+          signal: deadline.signal,
+          timeoutMs: deadline.remainingMs(),
+          ...(limits === undefined ? {} : { limits }),
+        },
+      );
+      if (!observed.ok)
+        return this.#startupFailure(
+          observed.error.kind === "cancelled" ||
+            observed.error.kind === "timeout"
+            ? this.#interruptionFailure(deadline, observed.error)
+            : observed.error,
+          deadline,
+        );
+      const measured = parseGhidraInventoryResult(
+        "inspect_native_load_image",
+        observed.value,
+        null,
+      );
+      if (!measured.ok)
+        return this.#startupFailure(
+          this.#failure(
+            "protocol",
+            "Ghidra returned an invalid Intel HEX memory map",
+            measured.error,
+          ),
+          deadline,
+        );
+      const verified = attestGhidraIntelHexLoadImage(
+        intelHexTarget,
+        measured.value.value,
+      );
+      if (!verified.ok || verified.value.status !== "verified")
+        return this.#startupFailure(
+          this.#failure(
+            "admission",
+            "Ghidra's memory map does not match the selected Intel HEX program",
+            new GhidraAdmissionError(
+              "decoded_map_mismatch",
+              decodedMapMismatch(verified),
+            ),
+          ),
+          deadline,
+        );
+    }
     try {
       await this.#lineage.observe(this.#launch);
     } catch (cause: unknown) {

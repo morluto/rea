@@ -1,3 +1,7 @@
+import { createIntelHexProgramReader } from "../domain/firmware/intelHexProgramReader.js";
+import { HEX_RECORD_MAX_FILE_BYTES } from "../domain/firmware/hexRecords.js";
+import { regionFileSizeLimit } from "../domain/firmware/regionDecoder.js";
+import { intelHexReadError } from "./intelHexRefusal.js";
 import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { probeUefiFlashImage } from "../uefi/UefiFormatProbe.js";
 import { BINARY_TARGET_FORMAT_KINDS } from "../domain/targetFormats.js";
@@ -57,6 +61,7 @@ import {
 import { hashStableRegularFileDescriptor } from "../filesystem/StableFileHash.js";
 import {
   AnalysisArtifactChangedError,
+  AnalysisResourceConstraintError,
   AnalysisCancelledError,
   cancelledBy,
   carriedReason,
@@ -83,6 +88,7 @@ import {
 import { validateDosComLength } from "../domain/dosCom.js";
 import {
   admitRawBinary,
+  parseIntelHexProgramSelection,
   rawBinarySelectionError,
   type NativeLoadSelection,
   type RawBinaryAdmission,
@@ -159,15 +165,16 @@ export interface BinaryTargetResolverOptions {
   readonly resources?: ArtifactResourceScope;
 }
 
+type TargetResolutionError =
+  | BinaryTargetError
+  | AnalysisCancelledError
+  | AnalysisArtifactChangedError
+  | AnalysisResourceConstraintError;
+
 export const parseBinaryTarget = async (
   input: string,
   options: BinaryTargetResolverOptions = {},
-): Promise<
-  Result<
-    BinaryTarget,
-    BinaryTargetError | AnalysisCancelledError | AnalysisArtifactChangedError
-  >
-> => {
+): Promise<Result<BinaryTarget, TargetResolutionError>> => {
   const { signal } = options;
   const admitted = localPathStringSchema.safeParse(input);
   if (!admitted.success) {
@@ -314,10 +321,7 @@ export const parseBinaryTarget = async (
     : target;
 };
 
-type TargetResolution = Result<
-  BinaryTarget,
-  BinaryTargetError | AnalysisCancelledError | AnalysisArtifactChangedError
->;
+type TargetResolution = Result<BinaryTarget, TargetResolutionError>;
 
 const readOpenedBinaryTarget = async (
   source: StableRegularFileDescriptor,
@@ -341,7 +345,7 @@ const readOpenedBinaryTarget = async (
     bundleExecutableSelection,
   } = selected;
   const bundle = bundleInfoPlist === undefined ? {} : { bundleInfoPlist };
-  const identity = async () => ({
+  const identity = async (onChunk?: (bytes: Uint8Array) => void) => ({
     path,
     sourcePath,
     ...(callerInputPath === path ? {} : { callerInputPath }),
@@ -349,7 +353,7 @@ const readOpenedBinaryTarget = async (
     ...(bundleExecutableSelection === undefined
       ? {}
       : { bundleExecutableSelection }),
-    sha256: await sha256Handle(source, path, signal),
+    sha256: await sha256Handle(source, path, signal, onChunk),
   });
   const hostArchitecture =
     options.hostArchitecture ?? HOST_PLATFORM.architecture;
@@ -426,6 +430,47 @@ const readOpenedBinaryTarget = async (
       architecture: admitted.value.architecture,
       availableArchitectures: [admitted.value.architecture],
       rawLoad: admitted.value.load,
+    });
+  }
+  if (formatHint === "intel-hex-program") {
+    if (targetKind !== undefined && targetKind !== "executable")
+      return err(
+        new BinaryTargetError(
+          path,
+          "intel-hex-program requires an executable target kind",
+          { constraint: "load_selection_rejected" },
+        ),
+      );
+    const selection = parseIntelHexProgramSelection(loadSelection);
+    if (!selection.ok)
+      return err(
+        new BinaryTargetError(path, selection.error.message, {
+          constraint: "load_selection_rejected",
+          field: selection.error.field,
+        }),
+      );
+    const oversized = regionFileSizeLimit(
+      metadata.size,
+      HEX_RECORD_MAX_FILE_BYTES,
+    );
+    if (oversized?.ok === false)
+      return err(
+        intelHexReadError(path, { kind: "decode", cause: oversized.error }),
+      );
+    const reader = createIntelHexProgramReader(metadata.size, selection.value);
+    const file = await identity(reader.write);
+    const program = reader.finish();
+    if (!program.ok) return err(intelHexReadError(path, program.error));
+    return ok({
+      ...file,
+      kind: "executable",
+      format: formatHint,
+      architecture: "arm",
+      availableArchitectures: ["arm"],
+      bits: 32,
+      byteOrder: "little",
+      intelHex: program.value.program,
+      packedSha256: program.value.packedSha256,
     });
   }
   const pairing = rawBinarySelectionError(loadSelection);
@@ -774,12 +819,7 @@ const rejectDebugCompanion = (
     }),
   );
 
-const retainTargetCancellation = <
-  Failure extends
-    | BinaryTargetError
-    | AnalysisCancelledError
-    | AnalysisArtifactChangedError,
->(
+const retainTargetCancellation = <Failure extends TargetResolutionError>(
   failure: Failure,
   signal: AbortSignal | undefined,
 ): Failure => {
@@ -882,11 +922,7 @@ const composeTargetCleanupError = (input: {
   readonly path: string;
   readonly reason: string;
   readonly cause: RetainedRegularFileCleanupFailure | ArtifactReaderFailure;
-  readonly primary:
-    | BinaryTargetError
-    | AnalysisCancelledError
-    | AnalysisArtifactChangedError
-    | undefined;
+  readonly primary: TargetResolutionError | undefined;
   readonly ownCleanup:
     | { readonly reason: string; readonly resources: readonly string[] }
     | undefined;
@@ -996,11 +1032,7 @@ const targetFileCleanupError = (
       : undefined;
   const completedTarget =
     completed?.ok === true ? jsonValueSchema.parse(completed.value) : undefined;
-  let primary:
-    | BinaryTargetError
-    | AnalysisCancelledError
-    | AnalysisArtifactChangedError
-    | undefined;
+  let primary: TargetResolutionError | undefined;
   if (failure.outcome.kind === "failed") {
     const rawPhysical = failure.outcome.cause;
     const physical =
@@ -1048,10 +1080,7 @@ const targetFileCleanupError = (
         ? {}
         : { diagnostics: { completed_target: completedTarget } },
     );
-  if (
-    primary instanceof BinaryTargetError ||
-    primary instanceof AnalysisArtifactChangedError
-  )
+  if (primary !== undefined && !(primary instanceof AnalysisCancelledError))
     retainTargetCancellation(primary, signal);
   return composeTargetCleanupError({
     path: failure.path,
@@ -1427,10 +1456,12 @@ const sha256Handle = async (
   source: StableRegularFileDescriptor,
   path: string,
   signal?: AbortSignal,
+  onChunk?: (bytes: Uint8Array) => void,
 ): Promise<string> => {
   try {
     return (
       await hashStableRegularFileDescriptor(source, path, {
+        ...(onChunk === undefined ? {} : { onChunk }),
         symlinks: "reject",
         ...(signal === undefined ? {} : { signal }),
       })

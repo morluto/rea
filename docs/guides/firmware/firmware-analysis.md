@@ -598,11 +598,23 @@ tool or disassembler.
 
 ## Inspect Intel HEX and S-record images
 
-Use `inspect-artifact` / `inspect_artifact` on an Intel HEX or Motorola S-record
-file for its address regions, declared start address and record facts, then
-`extract-artifact` / `extract_artifact` for one raw file per region. Decoding is
-portable and requires no external tool. See
+Give your agent the local path to the file. If `update.hex` is in your working
+folder, try this request in chat.
+
+> Use REA to inspect update.hex without running it. Show me where the bytes
+> are stored. Explain what you need from me to find the startup code.
+
+On the command line, run `rea inspect-artifact ./update.hex --json`. This
+lists address regions and any declared start address. You can inspect Intel
+HEX and Motorola S-record files this way without an external tool. To save
+one raw file per region, use `extract-artifact` / `extract_artifact`. See
 [Intel HEX and S-record images](../../hex-records.md).
+
+For a Cortex-M Intel HEX update, keep the original file together so you can
+follow a call from one region into another. If you know the processor
+variant and vector table address, give both to your agent for that file.
+The table holds the address of the startup routine, called Reset. See
+[how to find Reset with Ghidra](../../providers/raw-binary.md#intel-hex-programs).
 
 ## Inspect uClinux bFLT flat executables
 

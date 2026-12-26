@@ -18,15 +18,13 @@ export async function inspectRegionInventorySummary(
   const view = await inspectInventorySummary(call);
   const branches = view.summary.inspection?.unexplored_branches;
   expect(branches?.map((branch) => branch.next_probe)).toEqual(cli.next_probes);
-  expect(cli.next_probes).toMatchObject([
-    {
-      operation: "extract_artifact",
-      authority: "artifact-bytes",
-      rationale: expect.stringMatching(
-        /inspect_firmware_architecture_candidates.*architecture_variant.*base_address/u,
-      ),
-    },
-  ]);
+  expect(cli.next_probes[0]).toMatchObject({
+    operation: "extract_artifact",
+    authority: "artifact-bytes",
+    rationale: expect.stringMatching(
+      /inspect_firmware_architecture_candidates.*architecture_variant.*base_address/u,
+    ),
+  });
   return view;
 }
 

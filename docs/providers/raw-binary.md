@@ -93,6 +93,94 @@ applications and DLLs, and explicitly selected raw 6502 images. Other raw CPU fa
 remain outside the Windows boundary. Native path admission, private DACLs, Job
 Object ownership, immutable snapshots, and the no-mutation policy still apply.
 
+## Intel HEX programs
+
+For Cortex-M code that references another initialized region, you can open a
+complete Intel HEX file as one static program with Ghidra 12.2 on Linux or macOS.
+The import supports flat addressing, using unextended data or type `04` bases.
+A file split into many thousands of regions takes Ghidra longer to start: about
+45 seconds for 20,000. If startup runs out of time, raise
+`ghidra.startup_timeout_ms` with `update_analysis_settings`.
+
+Take the Cortex-M variant from the device's chip. Ask the caller which device the
+file is for, or which provider to use, when either is unknown. If you do not know
+the exact vector table address, try the start of each region, lowest first. Call
+`open_binary`
+on the original file with `provider_id: "ghidra"`, `format: "intel-hex-program"`,
+`architecture: "arm"`, the confirmed `architecture_variant`, and an explicit
+`vector_table_address` as a 32-bit hexadecimal address aligned to 128 bytes.
+Omit `base_address` and `entry_point`. Record addresses place the regions, and
+admission validates Thumb Reset from the selected table. Any declared start
+must agree with Reset or name the selected table. Some builds declare the
+table. REA opens those from the stored Reset address and reports both values.
+Opening the file without load hints gives the
+[original archive view](../hex-records.md) for inventory and extraction.
+
+`inspect_native_load_image` traces each initialized region to its address,
+digest, and contributing source line bounds. Those bounds can span intervening
+records. Offsets in Ghidra's temporary packed import are derived positions in
+decoded bytes. The HEX text uses source lines for provenance. Read, write and
+execute permissions are import assumptions. The gaps contain no decoded
+bytes, and references to missing bytes may remain unresolved. The load reads
+the initial stack pointer as stored and leaves boot behavior, hardware state,
+and runtime permissions unverified.
+
+For example, suppose the owner of `firmware.hex` specifies ARMv7-M and a
+vector table at `0x08003000`. Those are inputs to this example. Confirm them
+separately for each update.
+
+```bash
+rea inspect-native-load-image ./firmware.hex \
+  --target-format intel-hex-program --architecture arm \
+  --architecture-variant armv7-m --vector-table-address 0x08003000 \
+  --provider ghidra --detail complete --json
+```
+
+REA opens the program only when Ghidra's memory map matches the file. A refusal
+names the first failed check with its expected and observed values. Compare `vector_table.reset_vector`, the
+word stored in the file, with `entry.address`, the first instruction of
+Reset. The low bit of the stored word identifies Thumb mode. For example,
+`0x08015001` gives the instruction address `0x8015000`.
+
+To see what Reset calls, ask your agent to run `analyze_function` with
+`procedure` set to that instruction address. On the CLI, repeat the same
+file and selection with `rea function`.
+
+```bash
+rea function ./firmware.hex 0x8015000 \
+  --target-format intel-hex-program --architecture arm \
+  --architecture-variant armv7-m --vector-table-address 0x08003000 \
+  --provider ghidra --detail complete --json
+```
+
+Look for the first call in the assembly. Its address tells you where the
+call occurs. Follow the destination to inspect the function it calls.
+
+To reuse a saved load image, reopen with its `snapshot_path` in MCP or add
+`--snapshot ./table.json` to `rea inspect-native-load-image`. Repeat the same
+file, provider, architecture variant and vector table address.
+Use a separate snapshot for each selection. Two vector tables can point to
+the same Reset handler while naming different interrupt handlers. REA checks
+the selected table on reopen even when the Reset address and file digest agree.
+
+For the first external interrupt (IRQ 0), confirm from the build that the
+table is at least 68 bytes long. A verified load checks the four bytes at
+the selected table address plus `0x40` in the decoded image.
+For example, at `0x08003040`, bytes `09 50 01 08` give the
+word `0x08015009`. The low bit selects Thumb. Use `read_bytes` at
+`0x08015008` with `length: 2` to inspect the bytes of the first possible
+instruction in this example. The report suggests two or four bytes based
+on the first Thumb halfword. Two tables can share Reset and still point
+to different handlers.
+
+If Reset code overlaps those 68 bytes, check the table extent before
+treating any of that code as a vector. An incomplete IRQ word leaves
+Reset available. An empty or erased word,
+a clear Thumb bit, an overlap with the minimum table or missing instruction
+bytes leave the handler unresolved. Check the selection and the original
+update. A mapping alone cannot establish the table length or which interrupt
+ran. Previously saved reports keep their original guidance.
+
 ## ARM M-profile images
 
 Cortex-M flash images start with a vector table and run only Thumb code. A dump

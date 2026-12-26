@@ -6,6 +6,7 @@ import {
   type AnalysisSnapshotEntry,
   analysisQueryId,
   evidenceMatchesEntry,
+  evidenceMatchesWorkflowEntry,
   parseAnalysisSnapshot,
   immutableAnalysisSnapshot,
   snapshotBinding,
@@ -24,6 +25,7 @@ import {
   createEvidence,
   evidenceSubject,
   immutableEvidence,
+  type EvidenceSubjectTarget,
 } from "./evidence.js";
 import { unknownTarget } from "./targetIdentity.js";
 import {
@@ -572,6 +574,95 @@ describe("analysis snapshot nested subject contract", () => {
 });
 
 describe("analysis snapshot contract", () => {
+  it.each(["observed", "derived"] as const)(
+    "authenticates %s HEX program entries only for the selected table",
+    (confidence) => {
+      const program = {
+        path: "/fixture/toy.hex",
+        sha256: ANALYSIS_SNAPSHOT_TARGET.sha256,
+        format: "intel-hex-program",
+        architecture: "arm",
+        selection: {
+          kind: "addressed-program",
+          version: 1,
+          architecture_variant: "armv7-m",
+          vector_table_address: "0x8000000",
+        },
+      } as const satisfies EvidenceSubjectTarget;
+      const sibling = {
+        ...program,
+        selection: {
+          ...program.selection,
+          vector_table_address: "0x8000080",
+        },
+      };
+      const archive = {
+        path: program.path,
+        sha256: program.sha256,
+        format: "intel-hex",
+      } as const satisfies EvidenceSubjectTarget;
+      const binding = snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE);
+      const target = {
+        kind: "executable",
+        identity: {
+          kind: "file",
+          sha256: program.sha256,
+          format: program.format,
+          architecture: program.architecture,
+          selection: program.selection,
+        },
+      } as const;
+      const operation = "analyze_function";
+      const makeRecord = (subject: EvidenceSubjectTarget) =>
+        createEvidence(subject, ANALYSIS_SNAPSHOT_PROVIDER, {
+          operation,
+          parameters: {},
+          result: { entry: "0x8000100" },
+          analysisProfile: ANALYSIS_SNAPSHOT_PROFILE,
+          confidence,
+        });
+      const current = makeRecord(program);
+      const stale = [makeRecord(sibling), makeRecord(archive)];
+      const snapshot = (record: typeof current) => {
+        const entry = {
+          query_id: analysisQueryId(target, binding, operation, {}),
+          operation,
+          parameters: {},
+          execution: snapshotExecution(
+            binding.provider,
+            record.subject,
+            record.normalized_result,
+          ),
+        };
+        const workflow = {
+          ...entry,
+          execution: {
+            ...entry.execution,
+            analysis_profile: ANALYSIS_SNAPSHOT_PROFILE,
+          },
+        };
+        const header = { target, binding };
+        const matches =
+          confidence === "observed"
+            ? evidenceMatchesEntry(record, entry, header)
+            : evidenceMatchesWorkflowEntry(record, workflow, header);
+        expect(matches).toBe(record === current);
+        return {
+          ...header,
+          entries: confidence === "observed" ? [entry] : [],
+          workflow_entries: confidence === "derived" ? [workflow] : [],
+          evidence_bundle: createEvidenceBundle([current, ...stale]),
+        };
+      };
+      const input = snapshot(current);
+      expect(parseAnalysisSnapshot(input)).toEqual(input);
+      for (const record of stale) {
+        const input = snapshot(record);
+        expect(() => parseAnalysisSnapshot(input)).toThrow(/Evidence record/u);
+      }
+    },
+  );
+
   it.each([
     ["dos-mz", "x86"],
     ["mach-o-universal", "arm64"],

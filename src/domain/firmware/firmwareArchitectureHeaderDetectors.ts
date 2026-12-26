@@ -17,6 +17,11 @@ import {
   UIMAGE_HEADER_SIZE,
   parseUImageHeaderFields,
 } from "../uimageFormat.js";
+import {
+  armMProfileThumbCodeAddress,
+  decodeArmMProfileVectorWords,
+} from "./armMProfileVectorWords.js";
+import { ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES } from "./firmwareArmExceptions.js";
 import type {
   CortexMLoadBaseCandidate,
   ElfMachineTally,
@@ -50,7 +55,6 @@ export const MAX_RETAINED_ELF_TALLIES = 32;
 export const MAX_RETAINED_VECTOR_TABLES = 8;
 export const MAX_SAMPLE_LOCATIONS = 16;
 export const MAX_VECTOR_SCAN_OFFSET = 65536;
-const ALIGNED_TABLE_STEP_BYTES = 128;
 const TABLES_PER_YIELD = 4096;
 
 export interface UImageArchTraits {
@@ -504,27 +508,26 @@ const externalHandlers = (
     if (offset + 4 > bytes.length) break;
     const word = readUint32At(bytes, offset, true);
     if (word === 0) continue;
-    if ((word & 1) !== 1) break;
-    if (memoryRegion(word) === region) handlers.push(word - 1);
+    const handler = armMProfileThumbCodeAddress(word);
+    if (handler === null) break;
+    if (memoryRegion(word) === region) handlers.push(handler);
     else if (!isCortexMRamAddress(word)) break;
   }
   return handlers;
 };
 
 const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
-  const sp = readUint32At(bytes, offset, true);
+  const [sp, reset] = decodeArmMProfileVectorWords(bytes, offset);
   if (!isCortexMSramPointer(sp)) return null;
-  const reset = readUint32At(bytes, offset + 4, true);
-  if ((reset & 1) !== 1 || reset === 0xffffffff) return null;
-  const resetCode = (reset & ~1) >>> 0;
-  if (resetCode >= 0x40000000) return null;
+  const resetCode = armMProfileThumbCodeAddress(reset);
+  if (resetCode === null || resetCode >= 0x40000000) return null;
 
   const resetRegion = memoryRegion(resetCode);
   for (const reservedIdx of [8, 9, 10]) {
     const word = readUint32At(bytes, offset + reservedIdx * 4, true);
     if (
       word !== 0 &&
-      ((word & 1) !== 1 ||
+      (armMProfileThumbCodeAddress(word) === null ||
         word === 0xffffffff ||
         memoryRegion(word) !== resetRegion)
     )
@@ -535,8 +538,8 @@ const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
   for (const idx of [2, 3, 11, 14, 15]) {
     const word = readUint32At(bytes, offset + idx * 4, true);
     if (word === 0) continue;
-    if ((word & 1) !== 1 || word === 0xffffffff) return null;
-    const codeAddr = (word & ~1) >>> 0;
+    const codeAddr = armMProfileThumbCodeAddress(word);
+    if (codeAddr === null || word === 0xffffffff) return null;
     if (memoryRegion(codeAddr) !== resetRegion) {
       if (isCortexMRamAddress(codeAddr)) continue;
       return null;
@@ -546,8 +549,9 @@ const readVectorTable = (bytes: Buffer, offset: number): VectorTable | null => {
   if (coreHandlers.length < 2) return null;
   const optionalHandlers = OPTIONAL_CORE_SLOTS.flatMap((slot) => {
     const word = readUint32At(bytes, offset + slot * 4, true);
-    return (word & 1) === 1 && memoryRegion(word) === resetRegion
-      ? [word - 1]
+    const handler = armMProfileThumbCodeAddress(word);
+    return handler !== null && memoryRegion(word) === resetRegion
+      ? [handler]
       : [];
   });
   return {
@@ -615,7 +619,7 @@ const guessForTable = (
 ): CortexMLoadBaseCandidate | null => {
   if (
     table.tableOffset >= MAX_VECTOR_SCAN_OFFSET ||
-    table.tableOffset % ALIGNED_TABLE_STEP_BYTES !== 0
+    table.tableOffset % ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES !== 0
   )
     return null;
   const guess = guessCortexMBase(table, totalBytes);

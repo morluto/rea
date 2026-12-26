@@ -180,6 +180,7 @@ try {
     }),
   );
   const identity = await verifyIdentityAndSnapshots();
+  const intelHex = await verifyIntelHexProgram();
   assert.deepEqual(
     (await readdir(runtime)).filter((name) => name.startsWith("rea-ghidra-")),
     [],
@@ -194,6 +195,7 @@ try {
     oracle: "llvm",
     cases,
     identity,
+    intel_hex_program: intelHex,
     transport: { cli: true, stdio_mcp: true },
     original_unchanged: true,
   };
@@ -469,6 +471,21 @@ async function verifyOddEntryAndCli(fixture, selection, image, path) {
   );
   assert.equal((await call("binary_session")).analysis_run.run_id, before);
   await call("close_binary");
+  await verifyCliImage(image, path, [
+    "--target-format",
+    "raw-binary",
+    "--architecture",
+    "arm",
+    "--architecture-variant",
+    fixture.variant,
+    "--base-address",
+    hex(fixture.base),
+    ...(prefix === 0 ? [] : ["--vector-table-address", address(0)]),
+  ]);
+  assert.deepEqual(await readFile(path), fixture.bytes);
+}
+
+async function verifyCliImage(image, path, flags) {
   const cli = parseEvidence(
     JSON.parse(
       (
@@ -479,15 +496,7 @@ async function verifyOddEntryAndCli(fixture, selection, image, path) {
             ...(await completeEvidenceCliArguments([
               "inspect-native-load-image",
               path,
-              "--target-format",
-              "raw-binary",
-              "--architecture",
-              "arm",
-              "--architecture-variant",
-              fixture.variant,
-              "--base-address",
-              hex(fixture.base),
-              ...(prefix === 0 ? [] : ["--vector-table-address", address(0)]),
+              ...flags,
               "--provider",
               "ghidra",
               "--json",
@@ -500,7 +509,220 @@ async function verifyOddEntryAndCli(fixture, selection, image, path) {
   );
   assert.equal(cli.analysis_profile.digest, image.analysis_profile.digest);
   assert.deepEqual(cli.normalized_result, image.normalized_result);
-  assert.deepEqual(await readFile(path), fixture.bytes);
+  assert.deepEqual(cli.subject.identity, image.subject.identity);
+  return cli;
+}
+
+async function verifyIntelHexProgram() {
+  const path = join(workspace, "two-tables.hex");
+  const snapshotPath = join(workspace, "two-tables.snapshot.json");
+  const bytes = Buffer.from(`:020000040800F2
+:10D000000054002001500108000000000000000052
+:10D010000000000000000000000000000000000010
+:10D020000000000000000000000000000000000000
+:10D0300000000000000000000000000000000000F0
+:04D040000D50010886
+:020000040801F1
+:1050000010B508F0FDFF10BD2520704752207047F5
+:020000040800F2
+:1030000000540020015001080000000000000000F2
+:1030100000000000000000000000000000000000B0
+:1030200000000000000000000000000000000000A0
+:103030000000000000000000000000000000000090
+:04304000095001082A
+:020000040801F1
+:08E0000000487047012B0B00E2
+:00000001FF
+`);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  await writeFile(path, bytes, { flag: "wx" });
+  const first = "0x8003000";
+  const second = "0x800d000";
+  const reset = "0x8015000";
+  const helper = "0x801e000";
+  const selection = {
+    path,
+    provider_id: "ghidra",
+    format: "intel-hex-program",
+    architecture: "arm",
+    architecture_variant: "armv7-m",
+    vector_table_address: first,
+  };
+  const observe = (operation, parameters = {}) =>
+    call(operation, parameters, digest, selection.format);
+  const opened = await call("open_binary", selection);
+  assert.equal(opened.entry_point, reset);
+  assert.equal(opened.vector_table_address, first);
+  const image = await observe("inspect_native_load_image");
+  const load = image.normalized_result;
+  assert.equal(load.status, "verified");
+  assert.equal(load.decoded_bytes, 160);
+  assert.deepEqual(load.entry, {
+    address: reset,
+    isa_mode: "thumb",
+    role: "reset",
+    basis: "vector-table",
+  });
+  const checkInterrupt = async (evidence, table, handler, instructionBytes) => {
+    const selectedLoad = evidence.normalized_result;
+    assert.equal(selectedLoad.vector_table.address, table);
+    const slotAddress = hex(Number(table) + 0x40);
+    const slot = await observe("read_bytes", {
+      address: slotAddress,
+      length: 4,
+    });
+    assert.deepEqual(slot.subject.identity, evidence.subject.identity);
+    const vectorWord = Buffer.from(
+      slot.normalized_result.bytes_hex,
+      "hex",
+    ).readUInt32LE();
+    assert.equal(vectorWord, Number(handler) + 1);
+    const code = await observe("read_bytes", { address: handler, length: 4 });
+    assert.deepEqual(code.subject.identity, evidence.subject.identity);
+    assert.equal(code.normalized_result.bytes_hex, instructionBytes);
+    const irq0 = selectedLoad.limitations.filter((line) =>
+      /\bIRQ 0\b/u.test(line),
+    );
+    assert.equal(
+      irq0.length,
+      1,
+      `${table} IRQ 0: ${JSON.stringify(selectedLoad.limitations)}`,
+    );
+    const [limitation] = irq0;
+    assert.match(limitation, /read_bytes.*\blength 2\b/u);
+    const values = limitation.match(/\b0x[0-9a-f]+\b/giu) ?? [];
+    for (const value of [slotAddress, word(vectorWord), handler])
+      assert.ok(
+        values.includes(value),
+        `${table} IRQ 0 omitted ${value}: ${limitation}`,
+      );
+    return { handler, limitation };
+  };
+  const firstInterrupt = await checkInterrupt(
+    image,
+    first,
+    "0x8015008",
+    "25207047",
+  );
+  assert.deepEqual(
+    load.regions.map(({ address, size, backing }) => [
+      address,
+      size,
+      backing.first_line,
+      backing.last_line,
+    ]),
+    [
+      [first, 68, 10, 14],
+      [second, 68, 2, 6],
+      [reset, 16, 8, 8],
+      [helper, 8, 16, 16],
+    ],
+  );
+  assert.ok(
+    load.observations.mappings.every((block) => block.file_offset === null),
+  );
+  const dossier = await observe("analyze_function", {
+    procedure: reset,
+    detail: "complete",
+  });
+  assert.ok(
+    dossier.normalized_result.callees.some(({ address }) => address === helper),
+  );
+  const bad = requireMcpToolError(
+    await client.callTool({
+      name: "open_binary",
+      arguments: { ...selection, vector_table_address: "0x8003400" },
+    }),
+  );
+  assert.equal(bad.code, "invalid_request");
+  for (const [address, expected] of [
+    [helper, "00487047012b0b00"],
+    ["0x801e004", "012b0b00"],
+    ["0x8003400", ""],
+  ]) {
+    const read = await observe("read_bytes", { address, length: 8 });
+    assert.deepEqual(read.subject.identity, image.subject.identity);
+    assert.deepEqual(read.normalized_result, {
+      address,
+      requested_bytes: 8,
+      returned_bytes: expected.length / 2,
+      bytes_hex: expected,
+      complete: expected.length === 16,
+    });
+  }
+  await call("close_binary", { snapshot_path: snapshotPath });
+  const saved = await readFile(snapshotPath);
+  const crossed = requireMcpToolError(
+    await client.callTool({
+      name: "open_binary",
+      arguments: {
+        ...selection,
+        vector_table_address: second,
+        snapshot_path: snapshotPath,
+      },
+    }),
+  );
+  assert.equal(crossed.code, "evidence_integrity_mismatch");
+  assert.equal((await call("binary_session")).open, false);
+  assert.deepEqual(await readFile(snapshotPath), saved);
+  await call("open_binary", { ...selection, snapshot_path: snapshotPath });
+  const replay = await observe("inspect_native_load_image");
+  assert.deepEqual(replay.normalized_result, load);
+  assert.ok(replay.evidence_links.includes(image.evidence_id));
+  await call("close_binary");
+  const other = await call("open_binary", {
+    ...selection,
+    vector_table_address: second,
+  });
+  assert.equal(other.entry_point, reset);
+  const alternative = await observe("inspect_native_load_image");
+  assert.deepEqual(alternative.normalized_result.entry, load.entry);
+  const secondInterrupt = await checkInterrupt(
+    alternative,
+    second,
+    "0x801500c",
+    "52207047",
+  );
+  assert.notEqual(
+    alternative.analysis_profile.digest,
+    image.analysis_profile.digest,
+  );
+  assert.notDeepEqual(
+    alternative.subject.identity.selection,
+    image.subject.identity.selection,
+  );
+  const secondSnapshot = join(workspace, "second-table.snapshot.json");
+  await call("close_binary", { snapshot_path: secondSnapshot });
+  const flags = [
+    "--target-format",
+    selection.format,
+    "--architecture",
+    selection.architecture,
+    "--architecture-variant",
+    selection.architecture_variant,
+    "--vector-table-address",
+  ];
+  await verifyCliImage(image, path, [...flags, first]);
+  const savedSecond = await readFile(secondSnapshot);
+  const cliReplay = await verifyCliImage(alternative, path, [
+    ...flags,
+    second,
+    "--snapshot",
+    secondSnapshot,
+  ]);
+  assert.equal(cliReplay.evidence_id, alternative.evidence_id);
+  assert.deepEqual(await readFile(secondSnapshot), savedSecond);
+  assert.deepEqual(await readFile(path), bytes);
+  return {
+    sha256: digest,
+    tables: [first, second],
+    irq0_handlers: [firstInterrupt.handler, secondInterrupt.handler],
+    irq0_limitations: [firstInterrupt.limitation, secondInterrupt.limitation],
+    reset,
+    helper,
+    crossed_snapshot_refused: true,
+    second_table_cli_replay: cliReplay.evidence_id,
+  };
 }
 
 async function verifyIdentityAndSnapshots() {
@@ -579,7 +801,7 @@ async function verifyIdentityAndSnapshots() {
   };
 }
 
-async function call(name, args = {}, targetSha256) {
+async function call(name, args = {}, targetSha256, format = "raw-binary") {
   const result = await client.callTool(
     { name, arguments: args },
     { timeout: 240000 },
@@ -589,6 +811,6 @@ async function call(name, args = {}, targetSha256) {
   const evidence = parseEvidence(requireMcpOutput(result, name));
   if (targetSha256 !== undefined)
     assert.equal(evidence.subject.identity.sha256, targetSha256);
-  assert.equal(evidence.subject.identity.format, "raw-binary");
+  assert.equal(evidence.subject.identity.format, format);
   return evidence;
 }

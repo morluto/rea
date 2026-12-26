@@ -295,6 +295,22 @@ const classifySnapshotFailure = (cause: unknown): unknown => {
   return cause;
 };
 
+export const ghidraSourceReadFailure = (
+  cause: unknown,
+  sourcePath: string,
+): unknown =>
+  mapArtifactFileFailure(cause, (primary) =>
+    primary instanceof ArtifactReaderFailure &&
+    (primary.reason === "integrity" || primary.reason === "path")
+      ? new AnalysisArtifactChangedError(
+          "open_binary",
+          sourcePath,
+          "The selected file changed while REA copied it for Ghidra. Reopen the original file.",
+          { cause: primary, integrityCheck: primary.integrityCheck },
+        )
+      : classifySnapshotFailure(primary),
+  );
+
 export const ghidraSnapshotFileName = (
   sourcePath: string,
   sha256: string,

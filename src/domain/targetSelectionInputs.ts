@@ -25,6 +25,15 @@ export const targetSelectionInputs = (
 });
 
 const loadSelectionInputs = (target: BinaryTarget): TargetSelectionInputs => {
+  if (target.format === "intel-hex-program") {
+    const { variant, vectorAddress } = target.intelHex.selection;
+    return {
+      format: target.format,
+      architecture: target.architecture,
+      architecture_variant: variant,
+      vector_table_address: `0x${vectorAddress.toString(16)}`,
+    };
+  }
   const inputs: Record<string, string> = {};
   if (target.format === "raw-binary") {
     const { rawLoad } = target;

@@ -114,6 +114,7 @@ export type GhidraProjectionLimits = Pick<
 >;
 
 export interface GhidraProjection {
+  readonly backing?: "decoded-regions";
   readonly limits: GhidraProjectionLimits;
   readonly programName: string | undefined;
   readonly source: GhidraSessionSource;
@@ -182,7 +183,7 @@ export const projectSessionError = (
 const projectPrimarySessionError = (
   operation: AnalysisOperation,
   failure: GhidraSessionError,
-  { limits, programName, source }: GhidraProjection,
+  { limits, programName, source, backing }: GhidraProjection,
   health?: ProviderOperationHealth,
   request?: Readonly<Record<string, JsonValue>>,
   entryHint?: GhidraMainEntryHint,
@@ -295,6 +296,26 @@ const projectPrimarySessionError = (
         "Inspect the retained Ghidra diagnostics and target identity before retrying the import.",
     });
   }
+  if (
+    failure.kind === "admission" &&
+    failure.cause instanceof GhidraAdmissionError &&
+    failure.cause.code === "decoded_map_mismatch"
+  ) {
+    const { check = "unavailable", ...comparison } = failure.cause.detail ?? {};
+    return new ProviderAdapterError("ghidra", operation, {
+      ...context,
+      diagnostics: {
+        ...failure.diagnostics,
+        reason: failure.cause.code,
+        failed_check: check,
+        ...comparison,
+      },
+      userMessage:
+        "Ghidra's memory map does not match the selected Intel HEX program. REA stopped startup before returning native results.",
+      remediationAction:
+        "Compare expected with observed in diagnostics. To list the original regions, reopen the file with open_binary and only its path, then run inspect_artifact. Resolve any cleanup problem before reopening.",
+    });
+  }
   // A well-formed address that lacks one exact source offset keeps the
   // bridge's reason and the caller's exact spelling, not schema advice.
   const fileOffset = isGhidraRemoteFailure(failure)
@@ -307,6 +328,7 @@ const projectPrimarySessionError = (
       failure.message,
       typeof request?.address === "string" ? request.address : undefined,
       context,
+      backing === "decoded-regions",
     );
   if (
     isGhidraRemoteFailure(failure) &&
@@ -368,6 +390,19 @@ const projectPrimarySessionError = (
     let relatedParameters: readonly string[] = [];
     switch (failure.remoteCode) {
       case "file_offset_unmapped":
+        if (backing === "decoded-regions") {
+          recovery = [
+            {
+              kind: "operations",
+              names: ["inspect_native_load_image"],
+              prefix: "Use ",
+              suffix:
+                " to select a decoded memory address. Intel HEX stores text records, so file-offset selectors are unavailable.",
+            },
+          ];
+          relatedOperations = ["inspect_native_load_image"];
+          break;
+        }
         recovery = [
           {
             kind: "operations",
