@@ -109,6 +109,43 @@ it("distinguishes local scope alignment and the two-slot boundary", () => {
   });
 });
 
+it.each([
+  { majorVersion: 48, nameIndex: 0, state: "present", presence: "absent" },
+  { majorVersion: 48, nameIndex: 6, state: "present", presence: "absent" },
+  { majorVersion: 49, nameIndex: 0, state: "malformed", presence: "malformed" },
+  { majorVersion: 49, nameIndex: 6, state: "present", presence: "present" },
+])(
+  "interprets the type table name index $nameIndex at class version $majorVersion",
+  ({ majorVersion, nameIndex, state, presence }) => {
+    const bytes = jvmDebugClass({
+      majorVersion,
+      locals: [{ slot: 0, descriptor: "L" }],
+      typedLocals: [{ slot: 0, descriptor: "L", nameIndex }],
+    });
+    expect(inspect(bytes).methods[0]).toMatchObject({
+      state,
+      local_variable_type_table: {
+        presence,
+        declared_count: majorVersion === 48 ? 0 : 1,
+        report_budget_exhausted: false,
+      },
+    });
+    if (majorVersion === 48) {
+      expect(inspect(bytes, { maxReportBytes: 1200 }).methods[0]).toMatchObject(
+        {
+          state: "present",
+          local_variable_type_table: {
+            presence: "absent",
+            report_budget_exhausted: false,
+            coverage: "complete",
+            rows: [],
+          },
+        },
+      );
+    }
+  },
+);
+
 it("keeps a local scope aligned when a complete empty switch ends the bytecode", () => {
   const code = [
     0xa7, 0, 4, 0xb1, 0x03, 0xab, 0, 0, 0xff, 0xff, 0xff, 0xfe, 0, 0, 0, 0,

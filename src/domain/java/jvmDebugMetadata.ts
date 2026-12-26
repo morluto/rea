@@ -277,6 +277,8 @@ const readDebugTables = (
         code.max_locals,
     localCost,
   );
+  if (major < JAVA_5_MAJOR_VERSION)
+    return { lines, locals, types: emptyTable<VariableTypeRow>("absent") };
   const types = readTable(
     code,
     "LocalVariableTypeTable",
@@ -299,7 +301,7 @@ const readDebugTables = (
       row.slot < code.max_locals,
     localCost,
   );
-  return { lines, ...matchLocalTables(locals, types, major) };
+  return { lines, ...matchLocalTables(locals, types) };
 };
 
 const localKey = (row: LocalRow): string =>
@@ -308,7 +310,6 @@ const localKey = (row: LocalRow): string =>
 const matchLocalTables = (
   locals: DebugTable<VariableRow>,
   types: DebugTable<VariableTypeRow>,
-  major: number,
 ) => {
   if (locals.coverage !== "complete" || locals.declared_count === 0)
     return { locals, types };
@@ -324,10 +325,9 @@ const matchLocalTables = (
     if (!seen.delete(localKey(row))) unmatchedType = true;
   }
   return {
-    locals:
-      duplicateLocal && major >= JAVA_5_MAJOR_VERSION
-        ? { ...locals, presence: "malformed" as const }
-        : locals,
+    locals: duplicateLocal
+      ? { ...locals, presence: "malformed" as const }
+      : locals,
     types: unmatchedType ? { ...types, presence: "malformed" as const } : types,
   };
 };
@@ -335,11 +335,9 @@ const matchLocalTables = (
 const methodState = (
   code: DebugCode,
   tables: Readonly<ReturnType<typeof readDebugTables>>,
-  major: number,
 ): MethodState => {
   const { lines, locals, types } = tables;
-  const applicable =
-    major < JAVA_5_MAJOR_VERSION ? [lines, locals] : [lines, locals, types];
+  const applicable = [lines, locals, types];
   if (
     !code.complete ||
     applicable.some(({ presence }) => presence === "malformed")
@@ -350,12 +348,7 @@ const methodState = (
   const hasLines = lines.presence === "present";
   const hasLocals = locals.presence === "present";
   if (hasLines && (hasLocals || code.max_locals === 0)) return "present";
-  if (
-    !hasLines &&
-    !hasLocals &&
-    (types.presence === "absent" || major < JAVA_5_MAJOR_VERSION)
-  )
-    return "stripped";
+  if (!hasLines && !hasLocals && types.presence === "absent") return "stripped";
   return "partial";
 };
 
@@ -462,7 +455,7 @@ export class JvmDebugMetadataCollector {
       descriptor: pool.debugUtf8(member.descriptor_index),
       state:
         code !== null
-          ? methodState(code, tables, major)
+          ? methodState(code, tables)
           : missing === "absent"
             ? "not-applicable"
             : "malformed",
