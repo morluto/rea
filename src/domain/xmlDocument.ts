@@ -9,6 +9,7 @@ import { SaxesParser, type SaxesStartTagNS, type SaxesTagNS } from "saxes";
 import { err, ok, type Result } from "./result.js";
 import {
   decodeLimit,
+  isHostLimitFailure,
   malformedInput,
   ParseFailureError,
   unsupportedInput,
@@ -350,6 +351,31 @@ export const xmlElementRanges = (
   } catch (cause: unknown) {
     return err(xmlFailure(cause));
   }
+};
+
+export const xmlPrefixHasElement = (
+  prefix: string,
+  matches: (
+    element: { readonly uri: string; readonly local: string },
+    depth: number,
+  ) => boolean,
+): boolean => {
+  let depth = 0;
+  let matched = false;
+  try {
+    checkXmlSyntax(prefix, "reject", (syntax) => {
+      syntax.on("opentag", (tag: SaxesTagNS) => {
+        depth += 1;
+        matched ||= matches({ uri: tag.uri, local: tag.local }, depth);
+      });
+      syntax.on("closetag", () => {
+        depth -= 1;
+      });
+    });
+  } catch (cause: unknown) {
+    if (isHostLimitFailure(cause)) throw cause;
+  }
+  return matched;
 };
 
 export const xmlAttributeQuoteRanges = (
