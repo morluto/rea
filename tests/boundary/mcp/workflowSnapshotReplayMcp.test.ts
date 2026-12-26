@@ -813,7 +813,8 @@ const expectSnapshotImportGuidance = async (mcp: Client, path: string) => {
   expect(error.remediation.action).toContain("open_binary");
   expect(error.remediation.action).toContain("close_binary");
   expect(error.remediation.action).toContain("snapshot_path");
-  expect(error.remediation.action).not.toContain("--snapshot");
+  expect(error.remediation.action).toContain("snapshot: true");
+  expect(error.remediation.action).toContain("rea evidence-import <path> --snapshot");
   expect((await readFile(path)).equals(before)).toBe(true);
 };
 

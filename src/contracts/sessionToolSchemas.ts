@@ -69,7 +69,10 @@ export const addressContextInputSchema = z.strictObject({
 
 export const importEvidenceBundleInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
-    "Absolute local filesystem path for the evidence bundle to import; relative paths are rejected.",
+    "Absolute local path to the Evidence bundle or selected analysis snapshot.",
+  ),
+  snapshot: z.boolean().optional().describe(
+    "Set true to validate an analysis snapshot and import its historical Evidence. Omit for a standalone bundle.",
   ),
 });
 

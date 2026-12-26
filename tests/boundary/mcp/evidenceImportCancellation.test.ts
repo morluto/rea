@@ -7,7 +7,12 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
-import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
+import { createEvidenceBundle, type EvidenceBundle } from "../../../src/domain/evidenceBundle.js";
+import { snapshotBinding, snapshotTarget } from "../../../src/domain/analysisSnapshot.js";
+import {
+  ANALYSIS_SNAPSHOT_PROFILE,
+  ANALYSIS_SNAPSHOT_TARGET,
+} from "../../../src/domain/analysisSnapshot.fixture.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
@@ -19,7 +24,22 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
-it.each([false, true])("retains abort reason (queued: %s)", async (queued) => {
+const bundleInput = (bundle: EvidenceBundle, snapshot: boolean) =>
+  snapshot
+    ? {
+        target: snapshotTarget(ANALYSIS_SNAPSHOT_TARGET),
+        binding: snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE),
+        entries: [],
+        workflow_entries: [],
+        evidence_bundle: bundle,
+      }
+    : bundle;
+
+it.each([
+  { queued: false, snapshot: false },
+  { queued: true, snapshot: false },
+  { queued: true, snapshot: true },
+])("retains abort reason (queued: $queued, snapshot: $snapshot)", async ({ queued, snapshot }) => {
   const root = await createTestTempDirectory(
     "rea-mcp-import-post-read-cancel-",
   );
@@ -28,7 +48,7 @@ it.each([false, true])("retains abort reason (queued: %s)", async (queued) => {
     throw new Error("Evidence import must not start a binary provider");
   });
   const evidence = createEvidence(
-    unknownTarget("not-observed"),
+    snapshot ? ANALYSIS_SNAPSHOT_TARGET : unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture", version: "1" },
     {
       operation: "imported_observation",
@@ -36,7 +56,7 @@ it.each([false, true])("retains abort reason (queued: %s)", async (queued) => {
       result: { retained: true },
     },
   );
-  await writeFile(path, JSON.stringify(createEvidenceBundle([evidence])));
+  await writeFile(path, JSON.stringify(bundleInput(createEvidenceBundle([evidence]), snapshot)));
   const registration = vi.spyOn(EvidenceMcpServer.prototype, "registerTool");
   const server = createServer({ kind: "session", session });
   onTestFinished(async () => {
@@ -56,9 +76,9 @@ it.each([false, true])("retains abort reason (queued: %s)", async (queued) => {
   const reason = { request: "cancel after authenticated bundle read" };
   const controller = new AbortController();
   const before = session.exportEvidenceBundle();
-  const read = evidenceBundleFiles.readImmutableEvidenceBundle;
+  const read = evidenceBundleFiles.readEvidenceImport;
   const authenticatedRead = vi
-    .spyOn(evidenceBundleFiles, "readImmutableEvidenceBundle")
+    .spyOn(evidenceBundleFiles, "readEvidenceImport")
     .mockImplementationOnce(async (...args) => {
       const loaded = await read(...args);
       if (queued) setImmediate(() => controller.abort(reason));
@@ -71,7 +91,7 @@ it.each([false, true])("retains abort reason (queued: %s)", async (queued) => {
     "toPartialErrorToolResult",
   );
 
-  const response = await handler(contract.inputSchema.parse({ path }), {
+  const response = await handler(contract.inputSchema.parse({ path, snapshot }), {
     mcpReq: { signal: controller.signal },
   } as ServerContext);
   expect(imported).not.toHaveBeenCalled();
@@ -211,7 +231,7 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
   await client.ping();
 });
 
-it("retains a failed import close in the server scope through SDK error projection", async () => {
+it.each([false, true])("retains a failed import close through SDK error projection (snapshot: %s)", async (snapshot) => {
   const root = await createTestTempDirectory("rea-mcp-import-close-");
   const path = join(root, "bundle.json");
   const session = createTestBinarySession(() => {
@@ -223,14 +243,14 @@ it("retains a failed import close in the server scope through SDK error projecti
     parameters: {},
     result: { retained: true },
   });
-  const imported = createEvidence(unknownTarget("not-observed"), provider, {
+  const imported = createEvidence(snapshot ? ANALYSIS_SNAPSHOT_TARGET : unknownTarget("not-observed"), provider, {
     operation: "imported_observation",
     parameters: {},
     result: { retained: "close failure" },
   });
   const recorded = session.recordEvidence(existing);
   if (!recorded.ok) throw recorded.error;
-  await writeFile(path, JSON.stringify(createEvidenceBundle([imported])));
+  await writeFile(path, JSON.stringify(bundleInput(createEvidenceBundle([imported]), snapshot)));
 
   let allowClose = false;
   let retainedOwner: OwnedFileHandle | undefined;
@@ -259,7 +279,7 @@ it("retains a failed import close in the server scope through SDK error projecti
 
   const result = await client.callTool({
     name: "import_evidence_bundle",
-    arguments: { path },
+    arguments: { path, snapshot },
   });
   expect(result.isError).toBe(true);
   expect(session.exportEvidenceBundle()).toEqual(before);

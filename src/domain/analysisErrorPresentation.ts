@@ -188,7 +188,7 @@ export const analysisErrorRemediationAction = (
       ? "Call close_binary without snapshot_path to close this resource-only session."
       : "Open an executable analysis target before importing a binary analysis snapshot.";
   if (error instanceof AnalysisSnapshotMismatchError)
-    return "Select an artifact, provider, and analysis profile matching the snapshot, or run analysis without it and save a fresh snapshot for the intended binding.";
+    return "Select an artifact, provider, and analysis profile matching the snapshot, or run analysis without it and save a fresh snapshot for the intended binding. To recover historical Evidence, call import_evidence_bundle with the snapshot path and snapshot: true.";
   if (error instanceof AnalysisTargetFailureError)
     return targetFailureRecovery(
       error.operation,

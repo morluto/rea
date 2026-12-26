@@ -21,6 +21,14 @@ import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import {
+  snapshotBinding,
+  snapshotTarget,
+} from "../../../src/domain/analysisSnapshot.js";
+import {
+  ANALYSIS_SNAPSHOT_PROFILE,
+  ANALYSIS_SNAPSHOT_TARGET,
+} from "../../../src/domain/analysisSnapshot.fixture.js";
+import {
   createResidualUnknown,
   updateResidualUnknown,
 } from "../../../src/domain/residualUnknown.js";
@@ -66,6 +74,46 @@ const revisionBundle = () => {
   );
   return createEvidenceBundle(records, [initial, revised]);
 };
+
+cliTest(
+  "validates a selected analysis snapshot and counts its historical records",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-snapshot-evidence-cli-");
+    const path = "historical.json";
+    const evidence = createEvidence(
+      ANALYSIS_SNAPSHOT_TARGET,
+      ANALYSIS_SNAPSHOT_PROFILE.provider,
+      { operation: "historical", parameters: {}, result: { observed: true } },
+    );
+    const snapshot = {
+      target: snapshotTarget(ANALYSIS_SNAPSHOT_TARGET),
+      binding: snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE),
+      entries: [],
+      workflow_entries: [],
+      evidence_bundle: createEvidenceBundle([evidence]),
+    };
+    const encoded = JSON.stringify(snapshot);
+    await writeFile(join(root, path), encoded);
+
+    const wrong = await cli.run({
+      arguments: ["evidence-import", path, "--json"],
+      cwd: root,
+    });
+    expect(wrong.exitCode).toBe(1);
+    expect(wrong.json).toMatchObject({
+      details: { detected_kind: "analysis-snapshot" },
+      remediation: { action: expect.stringContaining("--snapshot") },
+    });
+    const imported = await cli.run({
+      arguments: ["evidence-import", path, "--snapshot", "--json"],
+      cwd: root,
+    });
+    expect(imported.exitCode, imported.stderr).toBe(0);
+    expect(imported.json).toEqual({ imported: 1, unknowns_added: 0, total: 1 });
+    expect(await readFile(join(root, path), "utf8")).toBe(encoded);
+    expect(await readdir(root)).toEqual([path]);
+  },
+);
 
 cliTest(
   "explains whole-bundle export and rejects JSON Lines before overwriting",
