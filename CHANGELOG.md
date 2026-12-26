@@ -32,6 +32,7 @@
 - Stop encoding large MCP error replies when the client cancels the request. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop encoding MCP replies with known metadata when the client cancels. The complete Evidence remains available in the session. [#1065](https://github.com/morluto/rea/issues/1065).
 - Keep available partial Evidence when an MCP request is cancelled and skip building a summary or error report for the cancelled reply. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop sizing errors with partial Evidence when the MCP caller cancels, while keeping the recorded Evidence recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating retained bundle comparison and file strings pages when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating file-string summaries when the MCP caller cancels. The completed string inventory remains available in the session. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop scanning filtered MCP inventory pages when the request is cancelled. The source Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -1250,6 +1251,8 @@
 - Report measured `offset`, `field`, `available_bytes`, and `required_bytes` for truncated Bun standalone sections, length prefixes, and trailers across CLI and MCP failures.
 - Report the full expansion budget needed to retry a Bun standalone, Node.js SEA, Deno standalone, wxapkg or ISO 9660 listing, including repeated references to the same bytes. [#16518](https://github.com/morluto/rea/issues/16518)
 
+- Report an incomplete Image4 file read as an integrity failure when the requested bytes fit in the file. A container that declares data past its end still reports truncation. [#25214](https://github.com/morluto/rea/pull/25214). Thanks @xu91102.
+
 - Ignore Image4 magic outside the declared outer sequence. [#24361](https://github.com/morluto/rea/pull/24361). Thanks @XiaoBinGan.
 
 - Report a cut Image4 magic as truncated with the observed and required byte counts. [#21607](https://github.com/morluto/rea/pull/21607). Thanks @XiaoBinGan.
@@ -1986,6 +1989,8 @@
 
 - Restore Ghidra analysis of hard-float ARM PIE, soft-float ARMv5TE ELF executables, and EABI4 ELF executables. [#20561](https://github.com/morluto/rea/issues/20561). Thanks @dickens88.
 
+- Show the repeat of Xtensa `loop`, `loopgtz` and `loopnez` instructions in Ghidra results, for example in ESP32 programs. Ghidra leaves the repeat out and can drop code with it.
+
 - Restore Ghidra analysis of soft-float ARMv5TEJ and ARMv7-A Linux programs and soft-float ARMv5TE position-independent executables, such as those in IP camera firmware. ARMv7-A programs may also declare hardware divide, TrustZone or virtualization support. Results for soft-float programs say to check `float` and `double` argument locations against the instructions. [#20561](https://github.com/morluto/rea/issues/20561).
 
 - Report invalid nested JSON options as supplied in CLI field errors. For example, an invalid JAR class name now differs from an omitted name.
@@ -2467,6 +2472,8 @@
 - Reuse named XML siblings while drafting checks for added records, with at most one excluded-member list per tag. [#21044](https://github.com/morluto/rea/pull/21044). Thanks @XiaoBinGan.
 
 - Keep authenticated Evidence when a target snapshot includes the entire retained bundle, saving repeated validation during export.
+
+- Read tar and ZIP files whose member names contain `//` or `/./`, such as those `tar -cf x.tar src/.` writes, instead of refusing the whole archive. `source_path` keeps the recorded name. PyTorch checkpoint inspection reports when more than one scalar or storage member shares a logical path. [#24733](https://github.com/morluto/rea/pull/24733). Thanks @Plastic-time.
 
 - Keep original file digests when retrying a desktop checkpoint after a write failure. [#19844](https://github.com/morluto/rea/pull/19844). Thanks @ShuaixinHuang.
 

@@ -49,7 +49,7 @@ import {
   assertProducedEntry,
   copyArtifactEntry,
   malformedArtifact,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
@@ -212,7 +212,7 @@ const basename = (path: string): string => {
 };
 
 const cpioRelativePath = (name: string): string | null => {
-  const stripped = withoutCurrentDirectoryPrefix(name);
+  const stripped = withoutRedundantSegments(name);
   return stripped === "" || stripped === "." ? null : stripped;
 };
 

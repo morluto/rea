@@ -8,6 +8,7 @@ import {
   annotateEnglishUnicodeCaseCollisions,
   ENGLISH_UNICODE_CASE_INVENTORY_LIMITATION,
   normalizeArtifactPath,
+  withoutRedundantSegments,
 } from "./ArtifactPaths.js";
 
 const longName = "x".repeat(2_048);
@@ -54,6 +55,23 @@ it.each(["", ".", "..", "a//b", "a/./b", "a/../b", "a/..//"])(
     expect(() => normalizeArtifactPath(path)).toThrow("not normalized");
   },
 );
+
+it.each([
+  ["./", ""],
+  [".//", ""],
+  ["././a", "a"],
+  [".//a/b", "a/b"],
+  ["a/./", "a/"],
+  ["a//b/././/c", "a/b/c"],
+  ["a/.b/c./..d", "a/.b/c./..d"],
+  ["a/.", "a/."],
+  [".", "."],
+  ["a//../b", "a/../b"],
+  ["/a//b", "/a//b"],
+  ["//a/b", "//a/b"],
+])("drops redundant folder segments from %s", (name, expected) => {
+  expect(withoutRedundantSegments(name)).toBe(expected);
+});
 
 const annotate = (paths: readonly string[]) => {
   const occurrences = paths.map((logical_path) => ({
