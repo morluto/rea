@@ -2786,7 +2786,7 @@ it.each([
       web_network: true,
       ghidra_bridge: true,
       go_binary: true,
-      android_metadata: true,
+      android_metadata: false,
       agentenv: false,
       web_runtime: false,
       web_source_map: false,

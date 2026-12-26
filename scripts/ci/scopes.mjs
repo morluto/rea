@@ -1068,7 +1068,6 @@ const PATH_SCOPES = {
   ],
   android_metadata: [
     ".github/workflows/real-android-metadata.yml",
-    OWNED_MCP_STDIO,
     "bridge/android/**",
     "src/android/JadxRelease.ts",
     "scripts/fixtures/android/**",
