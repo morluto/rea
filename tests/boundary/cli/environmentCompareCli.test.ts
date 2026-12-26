@@ -161,10 +161,15 @@ const writeCompareFiles = async (root: string) => {
     manifest: join(root, "manifest.json"),
     capture: join(root, "capture.json"),
     probe: join(root, "probe.json"),
+    shorter: join(root, "shorter.json"),
   };
   await writeFile(paths.manifest, JSON.stringify(fixture.manifest));
   await writeFile(paths.capture, JSON.stringify(fixture.capture));
   await writeFile(paths.probe, JSON.stringify(probe));
+  await writeFile(
+    paths.shorter,
+    JSON.stringify(timedCaptureEvidence([["GET", "/api/books", [first]]])),
+  );
   return paths;
 };
 
@@ -184,7 +189,7 @@ describe("rea environment-compare probes", () => {
           "--probe",
           files.probe,
           "--probe",
-          files.probe,
+          files.shorter,
           "--json",
         ],
       });
@@ -192,10 +197,10 @@ describe("rea environment-compare probes", () => {
       expect(result.json).toMatchObject({
         status: "complete",
         environment: { state: "served" },
-        summary: { probes: 2, steps: 6, equal: 6, agreement: 1 },
+        summary: { probes: 2, steps: 4, equal: 3, agreement: 0.75 },
         probes: [
           { label: "probe.json", ids_mapped: 2 },
-          { label: "probe.json", ids_mapped: 2 },
+          { label: "shorter.json", ids_mapped: 1 },
         ],
       });
     },
