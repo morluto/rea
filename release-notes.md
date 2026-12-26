@@ -5803,6 +5803,7 @@
 * **javascript:** reuse expression graphs and verify repeated operand provenance ([#25201](https://github.com/morluto/rea/issues/25201)) ([c3bdad8](https://github.com/morluto/rea/commit/c3bdad8ed171a9c69b2a3d31c7a04ac9abbdf7ea))
 * **javascript:** reuse fingerprint order fixture ([#18851](https://github.com/morluto/rea/issues/18851)) ([b9596f9](https://github.com/morluto/rea/commit/b9596f9bebf20ae76e453c46aacea695f19ff952))
 * **javascript:** reuse URL fixtures and verify published HTML script bases ([#25181](https://github.com/morluto/rea/issues/25181)) ([9c5fd51](https://github.com/morluto/rea/commit/9c5fd51b52738042cfcb7535d45f3ab7eed5683a))
+* **javascript:** run analyzer rule suites without the CLI ([#25468](https://github.com/morluto/rea/issues/25468)) ([b177f1c](https://github.com/morluto/rea/commit/b177f1c6c24a311bf4a63d70c0d9b72f2391e6ae))
 * **javascript:** run cache worker cases after the build ([#19486](https://github.com/morluto/rea/issues/19486)) ([932ee53](https://github.com/morluto/rea/commit/932ee532ee8559c63de664900601c9797e97b076))
 * **javascript:** run each source scenario through one surface ([#24087](https://github.com/morluto/rea/issues/24087)) ([105cb53](https://github.com/morluto/rea/commit/105cb53506532b928d696b2388eb82b3b1634dd8))
 * **javascript:** run Supabase worker cases in the built suite ([#19450](https://github.com/morluto/rea/issues/19450)) ([3eb729b](https://github.com/morluto/rea/commit/3eb729b8db8836b60d3b94b731b9590201e1d770))
