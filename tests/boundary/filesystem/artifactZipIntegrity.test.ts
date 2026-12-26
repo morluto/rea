@@ -411,7 +411,9 @@ it("bounds a requested metadata read without rejecting the underlying valid ZIP"
   const path = join(root, "large-directory.zip");
   const name = `${"a".repeat(8192)}.class`;
   await writeOrderedZip(path, [name]);
-  const bounded = new ZipArtifactReader(path, "zip", 4096);
+  const bounded = new ZipArtifactReader(path, "zip", {
+    maximumMetadataReadBytes: 4096,
+  });
   const control = new ZipArtifactReader(path, "zip");
   const collect = async (reader: ZipArtifactReader): Promise<string[]> => {
     const names: string[] = [];

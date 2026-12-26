@@ -231,26 +231,27 @@ describe("CLI successful setup outcomes", () => {
 });
 
 describe("CLI structured failure output", () => {
-  it("sets a nonzero process status without replacing structured output", async () => {
-    const output = {
-      error: "Analysis failed",
-      ...projectAnalysisError(
-        new ArtifactOperationError("inspect_artifact", "integrity", {
-          logicalPath: "main.js",
-          declaredSha256: "a".repeat(64),
-          calculatedSha256: "b".repeat(64),
-          unpacked: false,
-        }),
-      ),
-    };
+  it("applies the command label without replacing the failure projection", async () => {
+    const projection = projectAnalysisError(
+      new ArtifactOperationError("inspect_artifact", "integrity", {
+        logicalPath: "main.js",
+        declaredSha256: "a".repeat(64),
+        calculatedSha256: "b".repeat(64),
+        unpacked: false,
+      }),
+    );
 
     const outcome = await logCliResult(
       silentLogger,
       "inspect-artifact",
-      undefined,
-      async () => err(output),
+      "Analysis failed",
+      async () => err(projection),
     );
-    expect(outcome.value).toBe(output);
+    expect(outcome.value).toStrictEqual({
+      error: "Analysis failed",
+      ...projection,
+    });
+    expect(outcome.failurePayload).toBe(projection);
     expect(process.exitCode).toBe(1);
   });
 });

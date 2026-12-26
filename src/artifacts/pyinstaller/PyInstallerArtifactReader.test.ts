@@ -2,6 +2,7 @@ import { sha256 } from "../../../tests/support/sha256.js";
 import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
+import { deflateSync } from "node:zlib";
 
 import { expect, it, vi } from "vitest";
 
@@ -27,6 +28,7 @@ import {
   cArchiveExecutable,
   cArchiveBytecodeExecutable,
   cookieRangeOutsideFile,
+  PYZ_FIXTURE_HEADER_BYTES,
   pyzArchive,
   storedPyzMember,
   type CArchiveFixtureMember,
@@ -1024,7 +1026,7 @@ it("opens selected PYZ modules lazily and permits repeat reads without retaining
       { name: "selected", typeCode: 0, body: good },
     ],
   });
-  image[12] = 0;
+  image[PYZ_FIXTURE_HEADER_BYTES] = 0;
   const path = await writeArchive(
     "lazy-pyz",
     cArchiveExecutable({
@@ -1609,6 +1611,96 @@ const machoCodeSignatureTrailer = (): Buffer => {
   trailer.writeUInt32BE(8, 24);
   return trailer;
 };
+
+const PYZ_GAP_MODULES = ["first", "second", "third"] as const;
+
+const pyzModuleBody = (name: string): Buffer => Buffer.from(`${name} module`);
+
+const pyzWithUnlisted = (compress: boolean, unlisted?: string): Buffer =>
+  cArchiveExecutable({
+    layout: "2.1",
+    pythonVersion: 309,
+    members: [
+      {
+        name: "PYZ.pyz",
+        typeCode: "z",
+        payload: pyzArchive({
+          magic: PYTHON_39_MAGIC,
+          modules: PYZ_GAP_MODULES.map((name) => ({
+            name,
+            typeCode: 0,
+            body: pyzModuleBody(name),
+            unlisted: name === unlisted,
+          })),
+        }),
+        compress,
+      },
+    ],
+  });
+
+const inspectPyz = async (bytes: Buffer) => {
+  const reader = new PyInstallerArtifactReader(
+    await writeArchive("pyz-gap", bytes),
+  );
+  try {
+    return await collectEntriesWithCoverage(reader);
+  } finally {
+    await reader.close();
+  }
+};
+
+it.each([false, true])(
+  "keeps a PYZ complete when its table covers every module (outer compression: %s)",
+  async (compress) => {
+    const { coverage, entries } = await inspectPyz(pyzWithUnlisted(compress));
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(entries.map(({ path }) => path)).toEqual([
+      "PYZ.pyz",
+      ...PYZ_GAP_MODULES.map((name) => `PYZ.pyz/${name}.pyc`),
+    ]);
+    expect(entries[0]?.limitations).toHaveLength(1);
+  },
+);
+
+it.each([
+  ["first", false],
+  ["second", false],
+  ["second", true],
+  ["third", false],
+] as const)(
+  "reports the bytes of the %s PYZ module when no table entry lists it (outer compression: %s)",
+  async (unlisted, compress) => {
+    const { coverage, entries } = await inspectPyz(
+      pyzWithUnlisted(compress, unlisted),
+    );
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "1 PYZ archive(s) hold bytes that the table of contents does not account for; modules it does not list may exist there. See the PYZ occurrences for byte counts and offsets.",
+        ],
+      },
+    ]);
+    expect(entries.map(({ path }) => path)).toEqual([
+      "PYZ.pyz",
+      ...PYZ_GAP_MODULES.filter((name) => name !== unlisted).map(
+        (name) => `PYZ.pyz/${name}.pyc`,
+      ),
+    ]);
+    const storedBytes = (name: string) =>
+      deflateSync(pyzModuleBody(name)).length;
+    const start = PYZ_GAP_MODULES.slice(
+      0,
+      PYZ_GAP_MODULES.indexOf(unlisted),
+    ).reduce(
+      (offset, name) => offset + storedBytes(name),
+      PYZ_FIXTURE_HEADER_BYTES,
+    );
+    expect(entries[0]?.limitations).toContain(
+      `The PYZ table of contents does not account for ${String(storedBytes(unlisted))} byte(s) in 1 range(s) before it, first at offset ${String(start)} in the decoded PYZ; modules it does not list may exist there.`,
+    );
+  },
+);
 
 const trailingArchive = (trailer: Buffer): Buffer =>
   cArchiveExecutable({

@@ -109,6 +109,22 @@ describe("PS-X EXE reader", () => {
     });
   });
 
+  it("inventories nonzero reserved header bytes as unknown coverage", async () => {
+    const exe = psxExe();
+    exe[0x38] = 0x12;
+    const result = await readArtifactEntries(
+      new PsxExeArtifactReader(await write(exe)),
+    );
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "PS-X EXE header reserved bytes at 0x38..0x4B contain 1 nonzero byte(s), the first at offset 0x38; they are not interpreted.",
+        ],
+      },
+    ]);
+  });
+
   it("refuses a header cut short with the offset where the file ends", async () => {
     const exe = psxExe().subarray(0, 0x100);
     await expect(

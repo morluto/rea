@@ -1,4 +1,6 @@
 import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough, type Readable } from "node:stream";
 import { setImmediate as yieldToIo } from "node:timers/promises";
@@ -18,6 +20,8 @@ import {
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { javaScriptWorkerSource } from "../../fixtures/javascriptWorkerSource.js";
 import { staticCheckpointFacts } from "../../fixtures/javascriptWorkerCheckpoint.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseArrival } from "../../support/lifecycleHarness.js";
 
 const observeWorkerFrames = (
   stdout: Readable | null | undefined,
@@ -506,6 +510,11 @@ it("bounds exit-output drain when a descendant holds the inherited pipe", async 
 });
 
 it("admits a final valid control frame written after the worker exit event", async () => {
+  const release = join(
+    await createTestTempDirectory("rea-worker-exit-"),
+    "release",
+  );
+  const observedExit = phaseArrival();
   const frameWasWrittenAfterExit: boolean[] = [];
   const response = {
     kind: "failure",
@@ -515,18 +524,45 @@ it("admits a final valid control frame written after the worker exit event", asy
     limits: null,
     message: "final response after child exit",
   };
-  const script = `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", chunk => { const response=${JSON.stringify(response)}; response.id=JSON.parse(String(chunk)).id; const frame=JSON.stringify(response)+"\\n"; const lateScript="setTimeout(()=>process.stdout.write("+JSON.stringify(frame)+"),50); setInterval(()=>{},1000)"; spawn(process.execPath,["-e",lateScript],{stdio:["ignore","inherit","ignore"]}); process.exit(7); });`;
+  const descendant = `
+    const { existsSync } = require("node:fs");
+    const gate = setInterval(() => {
+      if (!existsSync(process.argv[2])) return;
+      clearInterval(gate);
+      process.stdout.write(process.argv[1]);
+    }, 10);
+    setInterval(() => {}, 1000);
+  `;
+  const script = `${ready}
+    const { spawn } = require("node:child_process");
+    process.stdin.once("data", chunk => {
+      const response = ${JSON.stringify(response)};
+      response.id = JSON.parse(String(chunk)).id;
+      const frame = JSON.stringify(response) + "\\n";
+      spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}, frame, ${JSON.stringify(release)}], {
+        stdio: ["ignore", "inherit", "ignore"],
+      });
+      process.exit(7);
+    });
+  `;
   const started = performance.now();
-  const failure = await analysisFailure(script, ({ process }) => {
+  const operation = analysisFailure(script, ({ process }) => {
     let exited = false;
     process.once("exit", () => {
       exited = true;
+      observedExit.arrive();
     });
     process.stdout?.on("data", (chunk: Buffer | string) => {
       if (String(chunk).includes("final response after child exit"))
         frameWasWrittenAfterExit.push(exited);
     });
   });
+  const [failure] = await Promise.all([
+    operation,
+    observedExit
+      .reached(operation, "worker exited with stdout held open")
+      .then(() => writeFile(release, "")),
+  ]);
   expect(frameWasWrittenAfterExit).toEqual([true]);
   expect(performance.now() - started).toBeLessThan(2_000);
   expect(failure.error).toMatchObject({

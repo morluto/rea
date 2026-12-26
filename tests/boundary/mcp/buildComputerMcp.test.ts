@@ -381,6 +381,7 @@ it("keeps the end of a long build's output, where its failure is", async () => {
 it("keeps the computer's id when its first screenshot does not fit the response", async () => {
   const { computer, runner } = await fakes({
     frameCharacters: 11 * 1024 * 1024,
+    jpegScreenshotData: [FAKE_FRAME_PNG],
   });
   const client = await connect({
     ...runner.environment,
@@ -392,6 +393,17 @@ it("keeps the computer's id when its first screenshot does not fit the response"
       arguments: { source: { kind: "bundle", path: await bundleFolder() } },
     }),
   );
+  expect(refused.error).toMatchObject({
+    details: {
+      reported_limits: { next_operation: "act_on_build_computer" },
+    },
+  });
+  expect(refused.error.message).toContain(
+    "Do not repeat the completed call; its change was committed.",
+  );
+  expect(refused.error.message).toContain(
+    'Call act_on_build_computer with action "screenshot"',
+  );
   const { computer_id: computerId } = z
     .object({ computer_id: z.uuid() })
     .parse(
@@ -399,15 +411,24 @@ it("keeps the computer's id when its first screenshot does not fit the response"
     );
   const shot = await client.callTool({
     name: "act_on_build_computer",
-    arguments: { computer_id: computerId, action: "wait", ms: 10 },
+    arguments: {
+      computer_id: computerId,
+      action: "screenshot",
+      format: "jpeg",
+      quality: 30,
+    },
   });
   expect(shot.isError).not.toBe(true);
+  expect(images(shot)).toMatchObject([{ data: FAKE_FRAME_PNG }]);
   const closed = await client.callTool({
     name: "close_build_computer",
     arguments: { computer_id: computerId },
   });
   expect(closed.structuredContent).toMatchObject({ teardown: "agentenv" });
-  expect(computer.calls[0]?.name).toBe("computer_screenshot");
+  expect(computer.calls.map(({ name }) => name)).toEqual([
+    "computer_screenshot",
+    "computer_screenshot",
+  ]);
 });
 
 it("takes the first screenshot with the caller's options", async () => {

@@ -304,6 +304,13 @@ it("suppresses a recovered error reply cancelled before its transport write", as
     recovery.release();
     await writing.value;
     expect(
+      encoding.mock.calls.filter(
+        ([error]) =>
+          error instanceof AnalysisResourceConstraintError &&
+          error.resource === "transport",
+      ),
+    ).toHaveLength(1);
+    expect(
       wire.mock.calls.some(
         ([message]) =>
           isJSONRPCResultResponse(message) && message.id === offer.id,

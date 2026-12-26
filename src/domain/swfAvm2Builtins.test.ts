@@ -65,7 +65,6 @@ it("retains arguments of a call without a result", () => {
 });
 it.each([
   { kind: 22 },
-  { kind: 5 },
   { kind: 23 },
   { qname: 13 },
   { namespace: "", method: uri + ".toUpperCase" },
@@ -77,6 +76,14 @@ it.each([
 ])("does not invent a built-in access for %j", (options) => {
   expect(infer(upper, options)).toEqual({ status: "unsupported", offset: 1 });
 });
+it("keeps a private namespace with the built-in URI distinct from AS3", () => {
+  expect(infer(upper, { kind: 5 })).toEqual({
+    status: "inferred",
+    source:
+      'return AVM2.coerce_s(AVM2.callproperty(text, AVM2.privateName(1, 1, "toUpperCase")));',
+  });
+});
+
 it("keeps an ordinary public method unqualified", () => {
   expect(infer(upper, { kind: 22, namespace: "" })).toEqual({
     status: "inferred",
@@ -118,6 +125,19 @@ it.each([uri + "/", "https://adobe.com/AS3/2006/builtin", 'game."world"\n'])(
     expect(infer(upper, { namespace, method })).toEqual({
       status: "inferred",
       source: `return AVM2.coerce_s(AVM2.callproperty(text, AVM2.qname(1, ${JSON.stringify(namespace)}, "${method}")));`,
+    });
+  },
+);
+
+it.each([
+  [0x66, "getproperty"],
+  [0x59, "getdescendants"],
+] as const)(
+  "preserves the qualified attribute index with %i",
+  (op, operation) => {
+    expect(infer([0xd1, op, 1, 0x48], { ...custom, qname: 13 })).toEqual({
+      status: "inferred",
+      source: `return AVM2.${operation}(text, AVM2.attribute(1, "get"));`,
     });
   },
 );

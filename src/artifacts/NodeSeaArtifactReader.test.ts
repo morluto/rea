@@ -1638,3 +1638,42 @@ it.each([
     }
   },
 );
+
+it.each([
+  ["program", 4, 31, "elf_note_descriptor", 28, 3, 9],
+  ["section", 8, 32, "elf_note_descriptor", 32, 0, 9],
+  ["section", 4, 27, "elf_note", 0, 27, 37],
+] as const)(
+  "bounds the SEA descriptor to a %s note with %i-byte alignment cut at byte %i",
+  async (
+    ownership,
+    alignment,
+    cut,
+    field,
+    relative,
+    availableBytes,
+    requiredBytes,
+  ) => {
+    const prior = elfNote("vendor", 1, Buffer.of(1), true, alignment);
+    const note = elfNote("NODE_SEA_BLOB", 0, Buffer.alloc(9), true, alignment);
+    const notes = Buffer.concat([prior, note.subarray(0, cut)]);
+    const image = elfNoteFixture({ notes, ownership, alignment, type: 2 });
+    const start = image.indexOf(notes) + prior.length;
+    const bytes = Buffer.concat([image, Buffer.alloc(64)]);
+    const handle = await open(await writeCarrier("short-sea-note", bytes), "r");
+    try {
+      await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "node-sea",
+          field,
+          offset: start + relative,
+          extent: { availableBytes, requiredBytes },
+        },
+      });
+    } finally {
+      await handle.close();
+    }
+  },
+);

@@ -434,6 +434,17 @@ it("retains defined-string coverage in empty and matching search Evidence", asyn
           byte_length: 25,
         },
       },
+      {
+        address: "0x402000",
+        value: "проекция projection",
+        string: {
+          encoding: "windows-1251",
+          encoding_status: "inferred",
+          termination: "present_or_not_required",
+          byte_length: 19,
+          layout: "delphi_ansi_literal",
+        },
+      },
     ]);
     const matched = await harness.mcp.callTool({
       name: "search_strings",

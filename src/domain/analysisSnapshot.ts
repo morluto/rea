@@ -55,6 +55,10 @@ import {
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
 import {
+  machODebugCompanionCommitmentSchema,
+  type MachODebugCompanionCommitment,
+} from "./machoDebugCompanion.js";
+import {
   freezeJsonSnapshot,
   immutableJsonSnapshotMember,
 } from "./immutableJson.js";
@@ -92,15 +96,24 @@ const snapshotArchitectureAllowed = (
       : format === "esp-flash-image"
         ? architecture === null
         : architecture === null || !RAW_ONLY.has(architecture);
+const snapshotTargetShape = {
+  kind: kindSchema,
+  identity: fileTargetIdentitySchema.extend({
+    format: formatSchema,
+    architecture: architectureSchema.nullable(),
+  }),
+};
+
 const targetSchema = z
-  .strictObject({
-    kind: kindSchema,
-    identity: fileTargetIdentitySchema.extend({
-      format: formatSchema,
-      architecture: architectureSchema.nullable(),
+  .union([
+    z.strictObject(snapshotTargetShape),
+    z.strictObject({
+      ...snapshotTargetShape,
+      debug_companion: machODebugCompanionCommitmentSchema,
     }),
-  })
-  .superRefine(({ kind, identity }, context) => {
+  ])
+  .superRefine((target, context) => {
+    const { kind, identity } = target;
     if (kind !== BINARY_TARGET_FORMAT_KINDS[identity.format])
       context.addIssue({
         code: "custom",
@@ -122,6 +135,17 @@ const targetSchema = z
           expected === null
             ? `Snapshot target format ${identity.format} makes no selection`
             : `Snapshot target format ${identity.format} requires a ${expected} selection`,
+      });
+    if (
+      "debug_companion" in target &&
+      identity.format !== "mach-o" &&
+      identity.format !== "mach-o-universal"
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["debug_companion"],
+        message:
+          "Only mach-o and mach-o-universal snapshot targets may carry a debug_companion",
       });
   });
 const bindingSchema = z
@@ -457,11 +481,30 @@ const canonicalJsonValidated = canonicalJsonSerializer(
 const canonicalJson = (value: unknown): string =>
   canonicalJsonValidated(jsonValueSchema.parse(value));
 
-export const snapshotTarget = (target: BinaryTarget): AnalysisSnapshotTarget =>
-  targetSchema.parse({
+const machOCompanionIdentity = (
+  target: BinaryTarget,
+): MachODebugCompanionCommitment | undefined =>
+  (target.format === "mach-o" || target.format === "mach-o-universal") &&
+  target.debugCompanion !== undefined
+    ? {
+        source_path: target.debugCompanion.sourcePath,
+        uuid: target.debugCompanion.uuid,
+        member_sha256: target.debugCompanion.memberSha256,
+      }
+    : undefined;
+
+export const snapshotTarget = (
+  target: BinaryTarget,
+): AnalysisSnapshotTarget => {
+  const debugCompanion = machOCompanionIdentity(target);
+  return targetSchema.parse({
     kind: target.kind,
     identity: binaryTargetIdentity(target),
+    ...(debugCompanion === undefined
+      ? {}
+      : { debug_companion: debugCompanion }),
   });
+};
 
 export const snapshotBinding = (
   profile: AnalysisProfileCommitment,
@@ -471,11 +514,40 @@ export const snapshotBinding = (
     analysis_profile: profile,
   });
 
+const snapshotCompanion = (target: AnalysisSnapshotTarget) =>
+  "debug_companion" in target ? target.debug_companion : undefined;
+
+const sameDebugCompanionCommitment = (
+  left: MachODebugCompanionCommitment | undefined,
+  right: MachODebugCompanionCommitment | undefined,
+): boolean =>
+  left === undefined || right === undefined
+    ? left === right
+    : left.uuid === right.uuid &&
+      left.member_sha256 === right.member_sha256 &&
+      left.source_path === right.source_path;
+
+export const sameSnapshotTarget = (
+  left: AnalysisSnapshotTarget,
+  right: AnalysisSnapshotTarget,
+): boolean =>
+  left.kind === right.kind &&
+  sameTargetIdentity(left.identity, right.identity) &&
+  sameDebugCompanionCommitment(
+    snapshotCompanion(left),
+    snapshotCompanion(right),
+  );
+
 export const snapshotMatchesTarget = (
   snapshot: AnalysisSnapshotTarget,
   target: BinaryTarget,
 ): boolean =>
-  sameTargetIdentity(snapshot.identity, binaryTargetIdentity(target));
+  snapshot.kind === target.kind &&
+  sameTargetIdentity(snapshot.identity, binaryTargetIdentity(target)) &&
+  sameDebugCompanionCommitment(
+    snapshotCompanion(snapshot),
+    machOCompanionIdentity(target),
+  );
 
 export const snapshotMatchesProfile = (
   binding: AnalysisSnapshotBinding,
@@ -679,7 +751,14 @@ export const analysisQueryId = (
   operation: string,
   parameters: Readonly<Record<string, JsonValue>>,
 ): string =>
-  `query_${sha256Hex(canonicalJson({ target, binding, operation, parameters }))}`;
+  `query_${sha256Hex(
+    canonicalJson({
+      target,
+      binding,
+      operation,
+      parameters,
+    }),
+  )}`;
 
 export const createAnalysisSnapshotEntry = (input: {
   readonly target: AnalysisSnapshotTarget;

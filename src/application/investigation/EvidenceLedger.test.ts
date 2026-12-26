@@ -194,6 +194,53 @@ describe("evidence ledger recording", () => {
     expect(ledger.get(evidence.evidence_id)).toEqual(relocatedBundleRecord);
   });
 
+  it("does not cache an in-flight export across a same-ID metadata replacement", async () => {
+    const first = healthEvidence();
+    const records = [
+      first,
+      ...Array.from({ length: 300 }, (_, index) =>
+        createEvidence(TARGET, PROVIDER, {
+          operation: "fixture_observation",
+          parameters: {},
+          result: { index },
+        }),
+      ),
+    ];
+    const ledger = new EvidenceLedger();
+    for (const record of records) expect(ledger.record(record).ok).toBe(true);
+    const pending = ledger.snapshotBundle(
+      "export_evidence_bundle",
+      new AbortController().signal,
+    );
+    const relocated = healthEvidence({ ...TARGET, path: "/relocated/fixture" });
+    expect(relocated.evidence_id).toBe(first.evidence_id);
+    expect(ledger.import(createEvidenceBundle([relocated]))).toEqual(
+      metadataReplacementImport(first, relocated),
+    );
+
+    const captured = await pending;
+    expect(captured).toEqual({
+      ok: true,
+      value: createEvidenceBundle(records),
+    });
+    const refreshed = await ledger.snapshotBundle(
+      "export_evidence_bundle",
+      new AbortController().signal,
+    );
+    expect(refreshed.ok).toBe(true);
+    if (refreshed.ok) {
+      expect(refreshed.value.records).toContainEqual(relocated);
+      expect(refreshed.value.records).not.toContainEqual(first);
+      expect(ledger.immutableBundle()).toBe(refreshed.value);
+    }
+    await expect(
+      ledger.snapshotBundle("export_evidence_bundle", AbortSignal.abort()),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError" },
+    });
+  });
+
   it("ignores JSON object key order during imported identity checks", () => {
     const ledger = new EvidenceLedger();
     const ordered = createEvidence(TARGET, PROVIDER, {

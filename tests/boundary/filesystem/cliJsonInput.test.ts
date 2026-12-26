@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { closeCliResources, createCli } from "../../../src/cli.js";
+import { cliOutcomeFromResult } from "../../../src/cliLogging.js";
 import { parseCliJsonInput } from "../../../src/cli/cliJsonInput.js";
 import { cliJavaScriptSourcePaths } from "../../../src/cli/javascriptApplicationAnalysis.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
@@ -33,9 +34,13 @@ const runCli = async (arguments_: readonly string[]): Promise<unknown> => {
   return JSON.parse(stdout) as unknown;
 };
 
+const readInputOutcome = async (
+  ...args: Parameters<typeof parseCliJsonInput>
+) => cliOutcomeFromResult(await parseCliJsonInput(...args));
+
 const fileReadFailure = (path: string, message: unknown) => ({
-  ok: false,
-  error: {
+  failure: { kind: "analysis" },
+  value: {
     code: "invalid_request",
     input_path: path,
     input_reason: "read-failed",
@@ -71,7 +76,7 @@ describe("CLI JSON file selection", () => {
       if (selected !== fifoPath) await symlink(fifoPath, selected, "file");
 
       const outcome = await readWithoutFifoWriter(fifoPath, () =>
-        parseCliJsonInput(selected, "test-input"),
+        readInputOutcome(selected, "test-input"),
       );
       expect(outcome.state).toBe("completed");
       if (outcome.state !== "completed")
@@ -85,7 +90,7 @@ describe("CLI JSON file selection", () => {
   it.skipIf(process.platform === "win32")(
     "rejects a character device before parsing JSON bytes",
     async () => {
-      expect(await parseCliJsonInput("/dev/null", "test-input")).toMatchObject(
+      expect(await readInputOutcome("/dev/null", "test-input")).toMatchObject(
         fileReadFailure("/dev/null", expect.stringContaining("(ENOTFILE)")),
       );
     },
@@ -115,7 +120,7 @@ describe("CLI JSON streamed input", () => {
     for (const text of documents) {
       await writeFile(path, `${" ".repeat(9 * 1024 * 1024)}${text}`);
       const parsed = await parseCliJsonInput(path, "test-input");
-      if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
+      if (!parsed.ok) throw parsed.error.analysis;
       expect(parsed.value).toEqual(JSON.parse(text));
       if (text.includes("__proto__")) {
         if (typeof parsed.value !== "object" || parsed.value === null)
@@ -127,8 +132,8 @@ describe("CLI JSON streamed input", () => {
   });
 
   const invalidFile = (path: string) => ({
-    ok: false,
-    error: {
+    failure: { kind: "analysis" },
+    value: {
       code: "invalid_request",
       input_path: path,
       input_reason: "invalid-json",
@@ -150,7 +155,7 @@ describe("CLI JSON streamed input", () => {
     const root = await createTestTempDirectory("rea-json-input-invalid-");
     const path = join(root, "input.json");
     await writeFile(path, `${" ".repeat(9 * 1024 * 1024)}${text}`);
-    expect(await parseCliJsonInput(path, "test-input")).toMatchObject(
+    expect(await readInputOutcome(path, "test-input")).toMatchObject(
       invalidFile(path),
     );
   });
@@ -160,7 +165,7 @@ describe("CLI JSON streamed input", () => {
     const path = join(root, "input.json");
     for (const prefix of ["", " ".repeat(9 * 1024 * 1024)]) {
       await writeFile(path, `${prefix}{"$ref":"https://u:p@h","":NaN}`);
-      const result = await parseCliJsonInput(path, "test-input");
+      const result = await readInputOutcome(path, "test-input");
       expect(result).toMatchObject(invalidFile(path));
       expect(JSON.stringify(result)).not.toContain("u:p@h");
     }
@@ -171,9 +176,9 @@ describe("CLI JSON streamed input", () => {
     const path = join(root, "input.json");
     for (const body of ["{}", `${" ".repeat(9 * 1024 * 1024)}{}`]) {
       await writeFile(path, `\uFEFF${body}`);
-      expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
-        ok: false,
-        error: {
+      expect(await readInputOutcome(path, "test-input")).toMatchObject({
+        failure: { kind: "analysis" },
+        value: {
           input_reason: "invalid-json",
           details: {
             issues: [
@@ -206,9 +211,9 @@ describe("CLI JSON streamed input", () => {
       `${" ".repeat(9 * 1024 * 1024)}"${"x".repeat(65_534)}`,
     ]) {
       await writeFile(path, Buffer.concat([Buffer.from(prefix), invalid]));
-      expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
-        ok: false,
-        error: {
+      expect(await readInputOutcome(path, "test-input")).toMatchObject({
+        failure: { kind: "analysis" },
+        value: {
           input_reason: "invalid-json",
           details: { issues: [{ message: "JSON input is not valid UTF-8" }] },
         },
@@ -218,6 +223,21 @@ describe("CLI JSON streamed input", () => {
 });
 
 describe("CLI JSON input", () => {
+  it("distinguishes inline syntax failures from explicit JSON paths", async () => {
+    const root = await createTestTempDirectory("rea-json-input-kind-");
+    const missing = join(root, "missing.json");
+    expect(await parseCliJsonInput("{", "test-input")).toMatchObject({
+      ok: false,
+      kind: "invalid-inline",
+      error: { analysis: { _tag: "AnalysisInputError" } },
+    });
+    expect(await parseCliJsonInput(missing, "test-input")).toMatchObject({
+      ok: false,
+      kind: "input-failure",
+      error: { source: { path: missing, reason: "read-failed" } },
+    });
+  });
+
   it("accepts a falsy inline JSON document", async () => {
     expect(await parseCliJsonInput("false", "test-input")).toEqual({
       ok: true,
@@ -233,7 +253,7 @@ describe("CLI JSON input", () => {
     async (kind, code) => {
       const root = await createTestTempDirectory("rea-json-input-cause-");
       const path = kind === "a directory" ? root : join(root, "missing.json");
-      expect(await parseCliJsonInput(path, "test-input")).toMatchObject(
+      expect(await readInputOutcome(path, "test-input")).toMatchObject(
         fileReadFailure(
           path,
           `The JSON input file could not be read (${code}): ${path}`,
@@ -283,7 +303,10 @@ describe("CLI JSON file cancellation", () => {
     controller.abort();
     expect(
       await cliJavaScriptSourcePaths(["index.js"], path, controller.signal),
-    ).toMatchObject({ ok: false, error: { code: "cancelled" } });
+    ).toMatchObject({
+      ok: false,
+      error: { analysis: { _tag: "AnalysisCancelledError" } },
+    });
   });
 
   it("still reads the selection when the signal is not aborted", async () => {
@@ -301,12 +324,12 @@ describe("CLI JSON file cancellation", () => {
 describe("CLI JSON standard input", () => {
   it("rejects empty stdin with invalid-json", async () => {
     const stream = Readable.from([]);
-    const result = await parseCliJsonInput("-", "test-input", undefined, {
+    const result = await readInputOutcome("-", "test-input", undefined, {
       stdin: stream,
     });
     expect(result).toMatchObject({
-      ok: false,
-      error: {
+      failure: { kind: "analysis" },
+      value: {
         code: "invalid_request",
         input_path: "-",
         input_reason: "invalid-json",
@@ -319,12 +342,12 @@ describe("CLI JSON standard input", () => {
 
   it("reports the fixed JSON stdin ceiling and the file input option", async () => {
     const stream = Readable.from([Buffer.alloc(8 * 1024 * 1024 + 1, 0x78)]);
-    const result = await parseCliJsonInput("-", "test-input", undefined, {
+    const result = await readInputOutcome("-", "test-input", undefined, {
       stdin: stream,
     });
     expect(result).toMatchObject({
-      ok: false,
-      error: {
+      failure: { kind: "analysis" },
+      value: {
         code: "resource_constraint",
         input_path: "-",
         input_reason: "too-large",
@@ -364,15 +387,15 @@ describe("CLI JSON stdin cancellation and encoding", () => {
         stream.destroy();
       });
       if (partial) stream.push('{"partial":');
-      const pending = parseCliJsonInput("-", "test-input", controller.signal, {
+      const pending = readInputOutcome("-", "test-input", controller.signal, {
         stdin: stream,
       });
       await reading;
       await new Promise<void>((resolve) => setImmediate(resolve));
       controller.abort("stop idle stdin");
       await expect(pending).resolves.toMatchObject({
-        ok: false,
-        error: { code: "cancelled" },
+        failure: { kind: "analysis" },
+        value: { code: "cancelled" },
       });
       expect(stream.destroyed).toBe(true);
       expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
@@ -408,11 +431,14 @@ describe("CLI JSON stdin cancellation and encoding", () => {
       setImmediate(() => controller.abort("stop sealing")),
     );
     await expect(
-      parseCliJsonInput("-", "test-input", controller.signal, {
+      readInputOutcome("-", "test-input", controller.signal, {
         stdin: stream,
         snapshot: true,
       }),
-    ).resolves.toMatchObject({ ok: false, error: { code: "cancelled" } });
+    ).resolves.toMatchObject({
+      failure: { kind: "analysis" },
+      value: { code: "cancelled" },
+    });
     expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   });
 
@@ -440,12 +466,12 @@ describe("CLI JSON stdin cancellation and encoding", () => {
       },
     });
     expect(
-      await parseCliJsonInput("-", "test-input", controller.signal, {
+      await readInputOutcome("-", "test-input", controller.signal, {
         stdin: stream,
       }),
     ).toMatchObject({
-      ok: false,
-      error: { input_path: "-", input_reason: "read-failed" },
+      failure: { kind: "analysis" },
+      value: { input_path: "-", input_reason: "read-failed" },
     });
     expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   });
@@ -478,9 +504,11 @@ describe("CLI JSON file cleanup", () => {
   it("retains a file whose close fails until final CLI cleanup", async () => {
     const path = await jsonFile("rea-json-input-close-");
     const { owners, close } = refuseCloses();
-    expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
-      ok: false,
-      error: {
+    const parsed = await parseCliJsonInput(path, "test-input");
+    expect(parsed).toMatchObject({ ok: false, kind: "input-failure" });
+    expect(cliOutcomeFromResult(parsed)).toMatchObject({
+      failure: { kind: "analysis" },
+      value: {
         code: "cleanup_incomplete",
         input_path: path,
         details: { cleanup: "incomplete", resources: [path] },
@@ -498,10 +526,10 @@ describe("CLI JSON file cleanup", () => {
     const controller = new AbortController();
     refuseCloses(() => controller.abort("stop"));
     expect(
-      await parseCliJsonInput(path, "test-input", controller.signal),
+      await readInputOutcome(path, "test-input", controller.signal),
     ).toMatchObject({
-      ok: false,
-      error: {
+      failure: { kind: "analysis" },
+      value: {
         code: "cleanup_incomplete",
         input_path: path,
         details: { cleanup: "incomplete", execution_failure: "cancelled" },
@@ -529,15 +557,15 @@ describe("CLI JSON file cleanup", () => {
     "uses the first reported %s when a descriptor read fails",
     async (code) => {
       const { path, getCode } = await failRead(code);
-      const result = await parseCliJsonInput(path, "test-input");
+      const result = await readInputOutcome(path, "test-input");
       if (code === "EIO") {
         expect(result).toMatchObject(
           fileReadFailure(path, expect.stringContaining("(EIO)")),
         );
       } else {
         expect(result).toMatchObject({
-          ok: false,
-          error: {
+          failure: { kind: "analysis" },
+          value: {
             code: "access_denied",
             input_path: path,
             input_reason: "read-failed",
@@ -557,9 +585,9 @@ describe("CLI JSON file cleanup", () => {
     async (code, execution_failure) => {
       const { path, getCode } = await failRead(code);
       refuseCloses();
-      expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
-        ok: false,
-        error: {
+      expect(await readInputOutcome(path, "test-input")).toMatchObject({
+        failure: { kind: "analysis" },
+        value: {
           code: "cleanup_incomplete",
           input_path: path,
           details: {

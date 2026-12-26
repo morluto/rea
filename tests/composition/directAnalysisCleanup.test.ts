@@ -18,9 +18,11 @@ import {
   runProviderAnalysis,
 } from "../../src/application/DirectAnalysis.js";
 import type { DirectAnalysisDependencies } from "../../src/application/DirectAnalysisDependencies.js";
+import { executeArtifactPathInspection } from "../../src/application/artifacts/ArtifactPathInspection.js";
 import { parseConfig } from "../../src/config/parseConfig.js";
 import { analysisCliErrorEnvelopeSchema } from "../../src/contracts/errorSchemas.js";
 import { AnalysisError } from "../../src/domain/analysisErrorBase.js";
+import { AnalysisCleanupRelease } from "../../src/domain/analysisCleanupRelease.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
@@ -61,6 +63,7 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { BinarySession } from "../../src/application/binary/BinarySession.js";
 import { InvestigationRecords } from "../../src/application/investigation/InvestigationRecords.js";
 import { AnalysisCleanupLease } from "../../src/resources/AnalysisCleanupLease.js";
+import { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 
 const createCleanupError = () =>
   new ProviderCleanupError(
@@ -202,15 +205,38 @@ it("rejects malformed one-shot operation inputs before creating a session", asyn
   });
 });
 
+const createArtifactInspectionFixture = async () => {
+  const root = await createTestTempDirectory("rea-artifact-final-close-");
+  const source = join(root, "source");
+  const archive = join(root, "fixture.asar");
+  await mkdir(source);
+  await writeFile(join(source, "main.js"), "console.log('retained');\n");
+  await createPackageWithOptions(source, archive, {});
+  return { root, archive };
+};
+
+const inspectRetainedFile = (
+  session: BinarySession,
+  path: string,
+  scope: ArtifactResourceScope,
+) =>
+  executeArtifactPathInspection(
+    {
+      createArtifactBinarySession: () => session,
+      inspectArtifactDirectory: async () => {
+        throw new Error("Expected a file inspection");
+      },
+    },
+    path,
+    {},
+    {},
+    scope.forCloseOwners(),
+  );
+
 it.each([false, true])(
   "retains actual artifact sources and caller path after final-close cancellation (cleanup fails: %s)",
   async (closeFails) => {
-    const root = await createTestTempDirectory("rea-artifact-final-close-");
-    const source = join(root, "source");
-    const archive = join(root, "fixture.asar");
-    await mkdir(source);
-    await writeFile(join(source, "main.js"), "console.log('retained');\n");
-    await createPackageWithOptions(source, archive, {});
+    const { root, archive } = await createArtifactInspectionFixture();
     const session = await createArtifactBinarySession({});
     const cleanupError = createCleanupError();
     const nativeClose = session.close.bind(session);
@@ -283,8 +309,222 @@ it.each([false, true])(
       expect((await readdir(root)).sort()).toEqual(["fixture.asar", "source"]);
     } finally {
       close.mockRestore();
-      const closed = await nativeClose();
-      if (!closed.ok) throw closed.error;
+      await expect(nativeClose()).resolves.toMatchObject({ ok: true });
+    }
+  },
+);
+
+it.each(["returned", "rejected typed", "rejected unknown"] as const)(
+  "retains completed artifact inspection and retries %s session cleanup",
+  async (outcome) => {
+    const { archive } = await createArtifactInspectionFixture();
+    const session = await createArtifactBinarySession({});
+    const nativeClose = session.close.bind(session);
+    const release = new AnalysisCleanupRelease();
+    const typed = release.bind(createCleanupError());
+    const unknown = new Error("unexpected session close rejection");
+    const close = vi
+      .spyOn(session, "close")
+      .mockImplementation(async () => {
+        const closed = await nativeClose();
+        if (closed.ok) release.confirm();
+        return closed;
+      })
+      .mockImplementationOnce(async () => {
+        if (outcome === "rejected typed") throw typed;
+        if (outcome === "rejected unknown") throw unknown;
+        return err(typed);
+      });
+    const scope = new ArtifactResourceScope();
+    try {
+      const result = await inspectRetainedFile(session, archive, scope);
+      if (result.ok) throw new Error("Expected session cleanup failure");
+      expect(scope.cleanupResources).toEqual([
+        outcome === "rejected unknown"
+          ? "binary-session"
+          : "fixture-provider-process",
+      ]);
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "cleanup_incomplete",
+        details: {
+          diagnostics: {
+            partial_observation: {
+              result: { subject: { root_format: "asar" } },
+            },
+          },
+        },
+      });
+      if (outcome === "rejected unknown")
+        expect(result.error.cause).toMatchObject({
+          cause: unknown,
+        });
+      else expect(result.error.cause).toBe(typed);
+
+      await scope.retryCleanup();
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(scope.hasPending).toBe(false);
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(projectAnalysisError(result.error).details).not.toHaveProperty(
+        "resources",
+      );
+    } finally {
+      close.mockRestore();
+      await scope.close();
+      await expect(nativeClose()).resolves.toMatchObject({ ok: true });
+    }
+  },
+);
+
+it.each(["returns", "throws"] as const)(
+  "tracks the artifact session when close %s a failure without resource labels",
+  async (outcome) => {
+    const { archive } = await createArtifactInspectionFixture();
+    const session = await createArtifactBinarySession({});
+    const nativeClose = session.close.bind(session);
+    const failure =
+      outcome === "returns"
+        ? new AnalysisInputError("close_binary")
+        : new AnalysisTimeoutError("close_binary", 100);
+    const close = vi
+      .spyOn(session, "close")
+      .mockImplementationOnce(async () => {
+        if (outcome === "throws") throw failure;
+        return err(failure);
+      });
+    const retryError = createCleanupError();
+    close.mockResolvedValueOnce(err(retryError));
+    const scope = new ArtifactResourceScope();
+    try {
+      const result = await inspectRetainedFile(session, archive, scope);
+      if (result.ok) throw new Error("Expected session cleanup failure");
+      expect(result.error.cause).toBe(failure);
+      expect(failure.cleanupIncomplete).toBe(false);
+      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(scope.hasPending).toBe(true);
+      expect(scope.cleanupResources).toEqual([
+        `artifact inspection session for ${archive}`,
+      ]);
+      await expect(scope.retryCleanup()).rejects.toMatchObject({
+        cause: { errors: [retryError] },
+        cleanup: { resources: ["fixture-provider-process"] },
+      });
+      expect(scope.cleanupResources).toEqual(["fixture-provider-process"]);
+      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(retryError.cleanupIncomplete).toBe(true);
+      await scope.retryCleanup();
+      expect(close).toHaveBeenCalledTimes(3);
+      expect(scope.hasPending).toBe(false);
+      expect(scope.cleanupResources).toEqual([]);
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(retryError.cleanupIncomplete).toBe(false);
+    } finally {
+      close.mockRestore();
+      await scope.close();
+      await expect(nativeClose()).resolves.toMatchObject({ ok: true });
+    }
+  },
+);
+
+it("keeps the provider cleanup pending after the artifact session closes", async () => {
+  const { archive } = await createArtifactInspectionFixture();
+  const session = await createArtifactBinarySession({});
+  const provider = new AnalysisCleanupRelease();
+  const primary = provider.bind(createCleanupError());
+  const execute = vi
+    .spyOn(session, "execute")
+    .mockResolvedValueOnce(err(primary));
+  const close = vi
+    .spyOn(session, "close")
+    .mockResolvedValueOnce(err(new AnalysisInputError("close_binary")));
+  const scope = new ArtifactResourceScope();
+  try {
+    const result = await inspectRetainedFile(session, archive, scope);
+    if (result.ok)
+      throw new Error("Expected provider and session cleanup failures");
+    expect(result.error.cleanupPrimary).toBe(primary);
+    expect(scope.cleanupResources).toEqual([
+      `artifact inspection session for ${archive}`,
+    ]);
+    await scope.retryCleanup();
+    expect(scope.hasPending).toBe(false);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toEqual(["fixture-provider-process"]);
+    provider.confirm();
+    expect(result.error.cleanupIncomplete).toBe(false);
+  } finally {
+    execute.mockRestore();
+    close.mockRestore();
+    await scope.close();
+    await expect(session.close()).resolves.toMatchObject({ ok: true });
+  }
+});
+
+it.each([
+  "returns a failure",
+  "rejects with a typed failure",
+  "rejects unexpectedly",
+] as const)(
+  "retains artifact session cleanup when execution rejects and close %s",
+  async (outcome) => {
+    const [path] = await createBinarySessionTargets();
+    const { session } = factories();
+    const primary = new Error("unexpected artifact execution rejection");
+    const cleanup =
+      outcome === "rejects unexpectedly"
+        ? new Error("unexpected artifact close rejection")
+        : createCleanupError();
+    const execute = vi.spyOn(session, "execute").mockRejectedValueOnce(primary);
+    const close = vi
+      .spyOn(session, "close")
+      .mockImplementationOnce(async () => {
+        if (outcome === "returns a failure" && cleanup instanceof AnalysisError)
+          return err(cleanup);
+        throw cleanup;
+      });
+    const scope = new ArtifactResourceScope();
+    try {
+      const result = await inspectRetainedFile(session, path, scope);
+      expect(execute).toHaveBeenCalledOnce();
+      if (result.ok) throw new Error("Expected artifact inspection failure");
+      expect(scope.hasPending).toBe(true);
+      expect(result.error.cause).toMatchObject({
+        cause: primary,
+        errors: [
+          primary,
+          cleanup instanceof AnalysisError
+            ? cleanup
+            : expect.objectContaining({ cause: cleanup }),
+        ],
+      });
+      const typed = cleanup instanceof AnalysisError;
+      const resources = [typed ? "fixture-provider-process" : "binary-session"];
+      expect(scope.cleanupResources).toEqual(resources);
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "cleanup_incomplete",
+        ...(typed
+          ? {
+              remediation: {
+                action: "Close the retained fixture process before retrying.",
+              },
+            }
+          : {}),
+        details: { resources },
+      });
+      await scope.retryCleanup();
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(scope.hasPending).toBe(false);
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "artifact_operation_failed",
+      });
+      expect(projectAnalysisError(result.error).details).not.toHaveProperty(
+        "resources",
+      );
+    } finally {
+      execute.mockRestore();
+      close.mockRestore();
+      await scope.close();
+      await expect(session.close()).resolves.toMatchObject({ ok: true });
     }
   },
 );
@@ -732,6 +972,38 @@ describe("one-shot analysis cleanup outcomes", () => {
       errors: [thrownExecution, cleanupError],
     });
   });
+
+  it.each(["typed", "unknown"] as const)(
+    "keeps the primary execution failure first on session close rejection (%s)",
+    async (kind) => {
+      const [path] = await createBinarySessionTargets();
+      const primary = new Error("unexpected execution rejection");
+      const cleanup =
+        kind === "typed"
+          ? createCleanupError()
+          : new Error("unexpected session close rejection");
+      const { dependencies, session } = factories({ thrownExecution: primary });
+      const close = vi.spyOn(session, "close").mockRejectedValueOnce(cleanup);
+      try {
+        await expect(readBytes(dependencies, path)).rejects.toMatchObject({
+          cause: primary,
+          errors: [
+            primary,
+            kind === "typed"
+              ? cleanup
+              : expect.objectContaining({
+                  cause: cleanup,
+                  cleanupIncomplete: true,
+                }),
+          ],
+        });
+        expect(close).toHaveBeenCalledTimes(1);
+      } finally {
+        close.mockRestore();
+        await expect(session.close()).resolves.toMatchObject({ ok: true });
+      }
+    },
+  );
 
   it("keeps successful evidence unchanged after confirmed cleanup", async () => {
     const [path] = await createBinarySessionTargets();

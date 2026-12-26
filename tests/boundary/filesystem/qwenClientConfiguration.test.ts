@@ -10,7 +10,15 @@ import {
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { parse as parseJsonc } from "jsonc-parser";
 
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
@@ -510,9 +518,12 @@ describe("Qwen Code profile setup", () => {
       };
       await mkdir(profile);
       const setup = systemSetupHost(undefined, environment);
-      const client = (await setup.detectedClients()).find(
-        ({ name }) => name === "qwen_code",
-      );
+      onTestFinished(async () => {
+        expect(await setup.close?.()).toBeUndefined();
+      });
+      const client = (
+        await setup.detectedClients(await setup.supportedClients())
+      ).find(({ name }) => name === "qwen_code");
       if (client === undefined) throw new Error("missing Qwen Code client");
       expect(client.configPath).toBe(join(profile, "settings.json"));
       expect(await setup.configureClient(client, {}, command)).toEqual({

@@ -126,6 +126,20 @@ unfamiliar prefix. The unavailable fork reported in
 
 ## Clients with tool limits
 
+Run `rea mcp doctor --json` to see how much space the tool list takes. You
+can also ask your agent to run it and compare two tool selections. It checks
+the current terminal settings and leaves your saved registration alone.
+
+- Compare `catalog.tools_list_json_bytes` across runs. The total counts
+  UTF-8 bytes in the JSON list after the SDK combines pages. Your app can
+  format tools differently. The number does not predict a model's token count.
+- `catalog.largest_tool` names the largest entry. The largest input and
+  output schemas can belong to different tools. An omitted schema adds zero
+  bytes. The remaining bytes include names, descriptions and JSON formatting.
+- With [on-demand loading](#hotcold-catalogs), the number covers the initial
+  list. `catalog.complete` means the list had no continuation cursor. Check
+  `healthy` separately. If discovery fails, `catalog` is null.
+
 REA offers many tools by default (the
 [generated catalog](../reference/mcp-contracts.md#generated-catalog) has the
 count). Some apps limit how many tools a model can see at once:
@@ -152,8 +166,11 @@ npx rea-agents@latest setup --client cursor --tool-pack web
 ```
 
 Replace `cursor` with your app's setup ID. Choose `android`, `web`, `dotnet`
-or `firmware` for the task at hand. Use `--tool-pack choose` for a guided
-choice in a terminal. Interactive setup offers this choice automatically
+or `firmware` for the task at hand. To reopen a saved Evidence bundle and
+read selected pages of results, use `--tool-pack evidence`.
+
+Use `--tool-pack choose` for a guided choice in a terminal.
+Interactive setup offers this choice automatically
 when you select only Cline clients and have no explicit family or catalog
 setting. Press Enter to keep your settings. A new setup starts with all tools.
 

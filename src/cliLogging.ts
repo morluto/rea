@@ -1,6 +1,15 @@
-import { readCliErrorDocument } from "./contracts/errorSchemas.js";
+import {
+  cliInputFields,
+  type CliErrorEnvelope,
+  type CliInputFields,
+  type CliInputReason,
+  readCliErrorDocument,
+} from "./contracts/errorSchemas.js";
 import { analysisErrorProjectionSchema } from "./domain/analysisErrorProjectionSchema.js";
-import { AnalysisError } from "./domain/analysisErrorBase.js";
+import {
+  type AnalysisCallerLifetime,
+  AnalysisError,
+} from "./domain/analysisErrorBase.js";
 import {
   projectAnalysisError,
   type AnalysisErrorProjection,
@@ -15,7 +24,23 @@ export type CliFailureIdentity = Pick<
   "code" | "category" | "retryable"
 >;
 
-type CliCommandFailure = AnalysisError | JsonValue;
+interface CliInputSource {
+  readonly path: string;
+  readonly reason?: CliInputReason;
+}
+
+export class CliInputFailure {
+  constructor(
+    readonly analysis: AnalysisError,
+    readonly source?: CliInputSource,
+    readonly callerLifetime: AnalysisCallerLifetime = "continuing",
+  ) {}
+}
+
+export type CliCommandFailure =
+  | AnalysisError
+  | CliInputFailure
+  | AnalysisErrorProjection;
 
 type CliFailure =
   | {
@@ -61,6 +86,14 @@ const canonicalFailure = (projection: AnalysisErrorProjection): CliFailure => ({
   },
 });
 
+const withInputFields = (
+  parsed: AnalysisErrorProjection,
+  fields: CliInputFields,
+): AnalysisErrorProjection =>
+  fields.input_path === undefined && fields.input_reason === undefined
+    ? parsed
+    : { ...parsed, details: { ...parsed.details, ...fields } };
+
 export const cliOperationFailurePayload = (
   value: unknown,
 ): AnalysisErrorProjection | undefined => {
@@ -69,16 +102,8 @@ export const cliOperationFailurePayload = (
   if (split !== undefined) {
     const { envelope, projection: parsed } = split;
     if (envelope === undefined) return parsed;
-    const { input_path: inputPath, input_reason: inputReason } = envelope;
-    if (inputPath === undefined && inputReason === undefined) return parsed;
-    return {
-      ...parsed,
-      details: {
-        ...parsed.details,
-        ...(inputPath === undefined ? {} : { input_path: inputPath }),
-        ...(inputReason === undefined ? {} : { input_reason: inputReason }),
-      },
-    };
+    const { error: _label, ...fields } = envelope;
+    return withInputFields(parsed, fields);
   }
   if (isRecord(value.error)) {
     const nested = analysisErrorProjectionSchema.safeParse(value.error);
@@ -86,6 +111,25 @@ export const cliOperationFailurePayload = (
   }
   return undefined;
 };
+
+export class CliAnalysisFailure extends CliOutcome<AnalysisErrorProjection> {
+  constructor(
+    readonly projection: AnalysisErrorProjection,
+    readonly envelope?: CliErrorEnvelope,
+  ) {
+    const { error, ...fields } = envelope ?? { error: undefined };
+    super(
+      error === undefined ? projection : { error, ...projection, ...fields },
+      canonicalFailure(withInputFields(projection, fields)),
+    );
+  }
+
+  withProjection(projection: AnalysisErrorProjection): CliAnalysisFailure {
+    return projection === this.projection
+      ? this
+      : new CliAnalysisFailure(projection, this.envelope);
+  }
+}
 
 export const cliNestedAnalysisFailure = (
   projection: AnalysisErrorProjection,
@@ -95,26 +139,16 @@ export const cliNestedAnalysisFailure = (
 export const cliAnalysisFailure = (
   projection: AnalysisErrorProjection,
   errorLabel?: string,
-): CliOutcome<JsonValue> =>
-  new CliOutcome(
-    errorLabel === undefined
-      ? projection
-      : { error: errorLabel, ...projection },
-    canonicalFailure(projection),
+): CliAnalysisFailure =>
+  new CliAnalysisFailure(
+    projection,
+    errorLabel === undefined ? undefined : { error: errorLabel },
   );
 
-export const cliOutcomeFromProjection = (
-  result: Result<unknown, AnalysisErrorProjection>,
+export const cliOutcomeFromResult = <Value>(
+  result: Result<Value, CliCommandFailure>,
   errorLabel?: string,
-): CliOutcome =>
-  result.ok
-    ? new CliOutcome(result.value)
-    : cliAnalysisFailure(result.error, errorLabel);
-
-export const cliOutcomeFromResult = (
-  result: Result<unknown, CliCommandFailure>,
-  errorLabel?: string,
-): CliOutcome =>
+): CliOutcome<Value | JsonValue> =>
   result.ok
     ? new CliOutcome(result.value)
     : cliFailureOutcome(result.error, errorLabel);
@@ -125,13 +159,17 @@ export const cliFailureOutcome = (
 ): CliOutcome<JsonValue> => {
   if (failure instanceof AnalysisError)
     return cliAnalysisFailure(projectAnalysisError(failure), errorLabel);
-  const projection = cliOperationFailurePayload(failure);
-  return new CliOutcome(
-    failure,
-    projection === undefined
-      ? { kind: "command" }
-      : canonicalFailure(projection),
-  );
+  if (failure instanceof CliInputFailure) {
+    const projection = projectAnalysisError(
+      failure.analysis,
+      failure.callerLifetime,
+    );
+    return new CliAnalysisFailure(projection, {
+      error: "Application workflow failed",
+      ...cliInputFields(failure.source?.path, failure.source?.reason),
+    });
+  }
+  return cliAnalysisFailure(failure, errorLabel);
 };
 
 export const logCliCommand = <Value>(

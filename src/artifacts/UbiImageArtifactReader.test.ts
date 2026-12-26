@@ -79,6 +79,32 @@ it("classifies UBI images as containers by UBI# magic, not by suffix", async () 
   });
 });
 
+it("reports unknown inventory coverage for data after a static payload", async () => {
+  const records: UbiFixtureVolumeRecord[] = [
+    { id: 0, name: "kernel", type: "static", reservedPebs: 1 },
+  ];
+  const bytes = ubiImage([
+    ...ubiLayoutPebs(records),
+    {
+      kind: "leb",
+      volId: 0,
+      lnum: 0,
+      data: Buffer.from("static payloadHIDDEN"),
+      sqnum: 2n,
+      volType: "static",
+      usedEbs: 1,
+      dataSize: 14,
+    },
+  ]);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("hidden-tail.ubi", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContainEqual(
+    expect.stringContaining("first at offset 4238"),
+  );
+});
+
 it("reports unknown inventory coverage when valid layout copies name different volumes", async () => {
   const records: UbiFixtureVolumeRecord[] = [
     { id: 0, name: "rootfs", type: "dynamic", reservedPebs: 1 },
@@ -98,6 +124,68 @@ it("reports unknown inventory coverage when valid layout copies name different v
     UBI_IMAGE_LIMITATIONS.volumeTableDisagreement,
   );
   expect(snapshot.coverage.status).toBe("unknown");
+});
+
+it("reports free eraseblocks that hold bytes after an erased VID header", async () => {
+  const geometry = {
+    pebSize: 32_768,
+    vidHeaderOffset: 2_048,
+    dataOffset: 4_096,
+  };
+  const clean = ubiImage(
+    [
+      ...ubiLayoutPebs(
+        [{ id: 0, name: "rootfs", type: "static", reservedPebs: 1 }],
+        geometry,
+      ),
+      {
+        kind: "leb",
+        volId: 0,
+        lnum: 0,
+        data: Buffer.from("kept"),
+        sqnum: 2n,
+        volType: "static",
+        usedEbs: 1,
+      },
+      { kind: "free" },
+      { kind: "free" },
+      { kind: "free" },
+      { kind: "erased" },
+    ],
+    geometry,
+  );
+  const zeroPadEcHeaderPage = (peb: number) =>
+    clean.fill(
+      0,
+      peb * geometry.pebSize + 64,
+      peb * geometry.pebSize + geometry.vidHeaderOffset,
+    );
+  for (const peb of [3, 4, 5]) zeroPadEcHeaderPage(peb);
+  const cleanSnapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("free.ubi", clean),
+  );
+  expect(cleanSnapshot.coverage.status).toBe("complete");
+
+  const written = Buffer.from(clean);
+  written[4 * geometry.pebSize + geometry.vidHeaderOffset + 64] = 0x41;
+  written[6 * geometry.pebSize - 1] = 0x42;
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("free-with-data.ubi", written),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toEqual([
+    ...cleanSnapshot.limitations,
+    `2 free physical eraseblock(s) hold bytes after an erased VID header, the first in the eraseblock at offset ${String(4 * geometry.pebSize)}. No volume maps them, so they were not inventoried.`,
+  ]);
+  expect(
+    snapshot.occurrences.map(({ format_metadata }) => format_metadata),
+  ).toEqual(
+    cleanSnapshot.occurrences.map(({ format_metadata }) => format_metadata),
+  );
+  expect(snapshot.occurrences).toMatchObject([
+    { format_metadata: { free_peb_count: 3, corrupt_peb_count: 0 } },
+    { format_metadata: { name: "rootfs", extractable: true } },
+  ]);
 });
 
 it.each([

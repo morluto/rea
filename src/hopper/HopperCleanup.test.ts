@@ -1,4 +1,4 @@
-import { access, rm, writeFile } from "node:fs/promises";
+import { access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
@@ -17,6 +17,7 @@ import type { BridgeLaunch } from "./BridgeLauncher.js";
 import {
   cleanupHopperSession,
   confirmExternalApplicationExit,
+  type HopperCleanupInput,
   type HopperOwnedResources,
 } from "./HopperCleanup.js";
 import { ArtifactResourceScope } from "../resources/index.js";
@@ -55,28 +56,52 @@ const processCleanupLaunch = (): BridgeLaunch => ({
 const failure = (message: string) =>
   Object.assign(new TypeError(message), { code: "ECONNRESET" });
 
-const externalApplicationResources = (): HopperOwnedResources => ({
-  launch: {
-    process: Object.assign(new EventEmitter(), {
-      stdout: null,
-      stderr: null,
-      exitCode: null,
-      signalCode: null,
-      kill: () => true,
-    }),
-    ownsProcessLifetime: false,
-    providerLifetime: "external-application",
-    shutdownMode: "bridge-request",
-  },
+const hopperResources = (
+  owned: Partial<HopperOwnedResources> = {},
+): HopperOwnedResources => ({
+  launch: undefined,
   processSupervisor: undefined,
   runtimeRoot: undefined,
   shutdownConfirmed: false,
+  externalApplication: undefined,
   inspections: new ArtifactResourceScope(),
-  externalApplication: {
-    pid: 123,
-    identity: { state: "readable", identity: "captured-start" },
-  },
+  ...owned,
 });
+
+const cleanUp = (
+  input: Pick<HopperCleanupInput, "request"> & Partial<HopperCleanupInput>,
+) =>
+  cleanupHopperSession({
+    socket: new Socket(),
+    resources: hopperResources(),
+    activeRequest: null,
+    retainDocument: false,
+    progress: undefined,
+    logger: loggerHarness().logger,
+    onDiagnostic: undefined,
+    releaseTransport: () => undefined,
+    ...input,
+  });
+
+const externalApplicationResources = () =>
+  hopperResources({
+    launch: {
+      process: Object.assign(new EventEmitter(), {
+        stdout: null,
+        stderr: null,
+        exitCode: null,
+        signalCode: null,
+        kill: () => true,
+      }),
+      ownsProcessLifetime: false,
+      providerLifetime: "external-application",
+      shutdownMode: "bridge-request",
+    },
+    externalApplication: {
+      pid: 123,
+      identity: { state: "readable", identity: "captured-start" },
+    },
+  });
 
 it.each(["throw", "reject"] as const)(
   "releases owned runtime and lease when cleanup progress observers %s",
@@ -100,11 +125,8 @@ it.each(["throw", "reject"] as const)(
       ok({ shutdown: true, analysis_stopped: true, document_closed: true }),
     );
     try {
-      const result = await cleanupHopperSession({
-        socket: new Socket(),
+      const result = await cleanUp({
         resources,
-        activeRequest: null,
-        retainDocument: false,
         progress: {
           report: () => {
             const cause = new Error("observer failed");
@@ -112,10 +134,7 @@ it.each(["throw", "reject"] as const)(
             return Promise.reject(cause);
           },
         },
-        logger: loggerHarness().logger,
-        onDiagnostic: undefined,
         request,
-        releaseTransport: () => undefined,
       });
       expect(result).toEqual(ok(null));
       expect(request).toHaveBeenCalledExactlyOnceWith("shutdown_document");
@@ -171,14 +190,8 @@ describe("external Hopper process exit confirmation", () => {
         throw new Error("Expected a readable identity for the test process");
       const resources = externalApplicationResources();
       resources.externalApplication = { pid: process.pid, identity };
-      const result = await cleanupHopperSession({
-        socket: new Socket(),
+      const result = await cleanUp({
         resources,
-        activeRequest: null,
-        retainDocument: false,
-        progress: undefined,
-        logger: loggerHarness().logger,
-        onDiagnostic: undefined,
         request: async (method) =>
           err(
             new HopperProcessError(null, {
@@ -186,7 +199,6 @@ describe("external Hopper process exit confirmation", () => {
               providerState: "unreachable",
             }),
           ),
-        releaseTransport: () => undefined,
       });
       if (result.ok)
         throw new Error("Expected the live application to be kept");
@@ -218,23 +230,9 @@ describe("external Hopper process exit confirmation", () => {
 describe("Hopper shutdown rejection diagnostics", () => {
   it("retains the primary shutdown operation and rejection cause", async () => {
     const { logger, logs } = loggerHarness();
-    const result = await cleanupHopperSession({
-      socket: new Socket(),
-      resources: {
-        launch: undefined,
-        processSupervisor: undefined,
-        runtimeRoot: undefined,
-        shutdownConfirmed: false,
-        inspections: new ArtifactResourceScope(),
-        externalApplication: undefined,
-      },
-      activeRequest: null,
-      retainDocument: false,
-      progress: undefined,
+    const result = await cleanUp({
       logger,
-      onDiagnostic: undefined,
       request: () => Promise.reject(failure("fixture primary rejection")),
-      releaseTransport: () => undefined,
     });
 
     expect(result).toMatchObject({
@@ -259,21 +257,11 @@ describe("Hopper shutdown rejection diagnostics", () => {
   it("retains the fallback shutdown operation and rejection cause", async () => {
     const { logger, logs } = loggerHarness();
     const methods: string[] = [];
-    const result = await cleanupHopperSession({
-      socket: new Socket(),
-      resources: {
+    const result = await cleanUp({
+      resources: hopperResources({
         launch: processCleanupLaunch(),
-        processSupervisor: undefined,
-        runtimeRoot: undefined,
-        shutdownConfirmed: false,
-        inspections: new ArtifactResourceScope(),
-        externalApplication: undefined,
-      },
-      activeRequest: null,
-      retainDocument: false,
-      progress: undefined,
+      }),
       logger,
-      onDiagnostic: undefined,
       request: (method) => {
         methods.push(method);
         return method === "shutdown"
@@ -287,7 +275,6 @@ describe("Hopper shutdown rejection diagnostics", () => {
             )
           : Promise.reject(failure("fixture fallback rejection"));
       },
-      releaseTransport: () => undefined,
     });
 
     expect(methods).toEqual(["shutdown", "shutdown_document"]);
@@ -327,6 +314,31 @@ describe("Hopper shutdown rejection diagnostics", () => {
   });
 });
 
+it.each([
+  ["detaches from", true, undefined, "shutdown"],
+  ["closes the private image copy behind", true, "/copy", "shutdown_document"],
+  ["closes", false, undefined, "shutdown_document"],
+] as const)(
+  "%s the document when retainDocument is %s",
+  async (_label, retainDocument, preparedImagePath, method) => {
+    const request = vi.fn(async () =>
+      ok({ shutdown: true, analysis_stopped: true, document_closed: true }),
+    );
+    const { launch } = externalApplicationResources();
+    await cleanUp({
+      resources: hopperResources({
+        launch: {
+          ...launch!,
+          ...(preparedImagePath === undefined ? {} : { preparedImagePath }),
+        },
+      }),
+      retainDocument,
+      request,
+    });
+    expect(request).toHaveBeenCalledExactlyOnceWith(method);
+  },
+);
+
 const offContract = { shutdown: true, document_closed: true };
 it.each([
   {
@@ -363,26 +375,15 @@ it.each([
   async ({ launch, reply, methods, message, diagnostics }) => {
     const { logger, logs } = loggerHarness();
     const requested: string[] = [];
-    const result = await cleanupHopperSession({
-      socket: new Socket(),
-      resources: {
+    const result = await cleanUp({
+      resources: hopperResources({
         launch,
-        processSupervisor: undefined,
-        runtimeRoot: undefined,
-        shutdownConfirmed: false,
-        inspections: new ArtifactResourceScope(),
-        externalApplication: undefined,
-      },
-      activeRequest: null,
-      retainDocument: false,
-      progress: undefined,
+      }),
       logger,
-      onDiagnostic: undefined,
       request: (method) => {
         requested.push(method);
         return Promise.resolve(ok(reply(method) ?? null));
       },
-      releaseTransport: () => undefined,
     });
 
     expect(requested).toEqual(methods);
@@ -414,26 +415,13 @@ it("retains a private runtime after failed removal and retries only that cleanup
   const close = vi
     .spyOn(runtimeRoot, "close")
     .mockRejectedValueOnce(new Error("directory busy"));
-  const resources: HopperOwnedResources = {
-    runtimeRoot,
-    launch: undefined,
-    processSupervisor: undefined,
-    shutdownConfirmed: true,
-    externalApplication: undefined,
-    inspections: new ArtifactResourceScope(),
-  };
+  const resources = hopperResources({ runtimeRoot, shutdownConfirmed: true });
   const request = vi.fn(async () => ok(null));
   const cleanup = () =>
-    cleanupHopperSession({
+    cleanUp({
       socket: undefined,
       resources,
-      activeRequest: null,
-      retainDocument: false,
-      progress: undefined,
-      logger: loggerHarness().logger,
-      onDiagnostic: undefined,
       request,
-      releaseTransport: () => undefined,
     });
   try {
     expect(await cleanup()).toMatchObject({
@@ -475,23 +463,14 @@ it("keeps a prepared backing image when native document closure cannot be confir
       shutdownMode: "bridge-request" as const,
       providerLifetime: "external-application" as const,
     };
-    const result = await cleanupHopperSession({
-      socket: new Socket(),
-      resources: {
+    const result = await cleanUp({
+      resources: hopperResources({
         launch,
         runtimeRoot,
-        processSupervisor: undefined,
-        shutdownConfirmed: false,
-        inspections: new ArtifactResourceScope(),
-        externalApplication: undefined,
-      },
-      activeRequest: null,
+      }),
       retainDocument: true,
-      progress: undefined,
       logger,
-      onDiagnostic: undefined,
       request: () => Promise.reject(failure("document closure unobserved")),
-      releaseTransport: () => undefined,
     });
     expect(result).toMatchObject({
       ok: false,
@@ -505,14 +484,12 @@ it("keeps a prepared backing image when native document closure cannot be confir
     await expect(access(preparedImagePath)).resolves.toBeUndefined();
   } finally {
     await runtimeRoot.close();
-    await rm(parent, { recursive: true, force: true });
   }
 });
 
 it("tells an ended invocation that Hopper is still working, and a continuing caller how to retry", async () => {
   const request = vi.fn(async () => ok({ shutdown: true }));
-  const result = await cleanupHopperSession({
-    socket: new Socket(),
+  const result = await cleanUp({
     resources: {
       ...externalApplicationResources(),
       externalApplication: undefined,
@@ -524,12 +501,7 @@ it("tells an ended invocation that Hopper is still working, and a continuing cal
       callerState: "cancelled",
       queuedRequests: 0,
     },
-    retainDocument: false,
-    progress: undefined,
-    logger: loggerHarness().logger,
-    onDiagnostic: undefined,
     request,
-    releaseTransport: () => undefined,
   });
   if (result.ok) throw new Error("Expected retained Hopper cleanup");
 

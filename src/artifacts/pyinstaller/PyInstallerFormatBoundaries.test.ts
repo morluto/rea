@@ -14,6 +14,7 @@ import {
 import {
   cArchiveExecutable,
   cArchiveBytecodeExecutable,
+  PYZ_FIXTURE_HEADER_BYTES,
   pyzArchive,
   storedPyzMember,
   PYTHON_39_MAGIC,
@@ -863,7 +864,7 @@ it.each([
   });
   const toc = image.readUInt32BE(8);
   if (kind === "module-crossing-toc")
-    image.writeInt32LE(toc - 12 + 1, image.length - 4);
+    image.writeInt32LE(toc - PYZ_FIXTURE_HEADER_BYTES + 1, image.length - 4);
   else
     image.writeInt32LE(
       kind === "namespace-past-image" ? image.length + 1 : toc + 1,
@@ -984,7 +985,7 @@ it("retains legacy namespace payload extents without materializing them", async 
         declared_size: 0,
         compressed_size: length,
         format_metadata: {
-          relative_offset: 12,
+          relative_offset: PYZ_FIXTURE_HEADER_BYTES,
           type_code: 3,
           compression_flag: 1,
         },
@@ -1173,7 +1174,7 @@ it.each([1, 2])(
       magic: PYTHON_39_MAGIC,
       modules: [{ name: "ns", typeCode: 3, body: Buffer.alloc(0) }],
     });
-    image.writeInt32LE(12, image.length - 9);
+    image.writeInt32LE(PYZ_FIXTURE_HEADER_BYTES, image.length - 9);
     image.writeInt32LE(length, image.length - 4);
     await withPyInstallerReader(
       cArchiveExecutable({
@@ -1216,7 +1217,7 @@ it("retains the producer's nonzero namespace offset without inventing data", asy
         declared_size: 0,
         compressed_size: 0,
         format_metadata: {
-          relative_offset: 12,
+          relative_offset: PYZ_FIXTURE_HEADER_BYTES,
           type_code: 3,
           compression_flag: 0,
         },
@@ -1384,6 +1385,10 @@ it("distinguishes actual EOF after a short PYZ header read", async () => {
         error: {
           reason: "truncated",
           message: expect.stringContaining("header"),
+          site: expect.objectContaining({
+            availableBytes: 3,
+            requiredBytes: 12,
+          }),
         },
       });
       expect(calls).toBe(2);
@@ -1501,3 +1506,26 @@ it("reserves possible case-annotation expansion along deep sibling paths", async
     },
   );
 });
+
+it.each([false, true])(
+  "measures the decoded short PYZ header (compressed %s)",
+  async (compress) => {
+    const payload = Buffer.from("PYZ\0abcd", "latin1");
+    const bytes = cArchiveExecutable({
+      layout: "2.1",
+      pythonVersion: 309,
+      members: [{ name: "PYZ.pyz", typeCode: "z", payload, compress }],
+    });
+    await expect(
+      withPyInstallerReader(bytes, async (reader) => {
+        await collectEntries(reader);
+      }),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        field: "pyz_header",
+        extent: { availableBytes: 8, requiredBytes: 12 },
+      },
+    });
+  },
+);

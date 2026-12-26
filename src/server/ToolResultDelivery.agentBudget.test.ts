@@ -8,6 +8,7 @@ import { createToolResultDelivery } from "./toolResult.js";
 import { analysisViewJavaScriptEvidence } from "../../tests/fixtures/analysisView.js";
 import { summarizeRetainedAnalysis } from "../application/analysisView/AnalysisViewService.js";
 
+import { parseMcpToolError } from "../../tests/fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
@@ -66,6 +67,61 @@ const largeEntropyEvidence = async (): Promise<Evidence> => {
   if (!inspected.ok) throw inspected.error;
   return inspected.value;
 };
+
+it.each([
+  [6, "export_evidence_bundle"],
+  [7, "inspect_analysis_view"],
+] as const)(
+  "replaces oversized native result continuations at input limit %i",
+  async (inputLimit, operation) => {
+    const evidence = await largeEntropyEvidence();
+    const ledger = new EvidenceLedger();
+    const cursor = (limit: number) => ({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: evidence.evidence_id,
+        },
+        view: { kind: "evidence-json", offset: 0, limit },
+        retain_page: false,
+      },
+    });
+    const native = vi.fn(() => ({
+      continuation: cursor(512),
+      fallback_continuation: cursor(256),
+    }));
+    const delivery = new ToolResultDelivery(
+      8_192,
+      native,
+    ).withMaximumInputElements(inputLimit);
+    const reply = await delivery.toEvidenceToolResult(
+      evidence,
+      contract,
+      ledger.record(evidence),
+    );
+    const { error } = parseMcpToolError(reply);
+    expect(native).toHaveBeenCalledOnce();
+    expect(error.details).toHaveProperty(
+      "reported_limits.next_operation",
+      operation,
+    );
+    expect(error.details).not.toHaveProperty(
+      "reported_limits.fallback_continuation",
+    );
+    if (operation === "export_evidence_bundle") {
+      expect(error.details).not.toHaveProperty("reported_limits.continuation");
+    } else {
+      expect(error.details).toHaveProperty(
+        "reported_limits.continuation.arguments.view",
+        {
+          kind: "evidence-json",
+          offset: 0,
+        },
+      );
+    }
+  },
+);
 
 const deliver = (
   delivery: ToolResultDelivery,

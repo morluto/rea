@@ -9,6 +9,7 @@ import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { testWaitDeadline } from "../../tests/support/testWait.js";
 import { resolveArtifactReaderLimits } from "../domain/artifactReaderLimits.js";
+import { switchExecutableEntryMetadataSchema } from "../domain/formatMetadata/packageAndGameMetadata.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -432,6 +433,116 @@ it("reports invalid LZ4 data as a segment limitation", async () => {
   }
 });
 
+it.each([undefined, 16])(
+  "refuses ZBIC as unsupported with expansion allowance %s",
+  async (expandedBytes) => {
+    const reader = new SwitchExecutableArtifactReader(
+      await fixture(buildNso({ extraFlags: 0x80 })),
+      "nso",
+      undefined,
+      expandedBytes,
+    );
+    try {
+      const { entries, coverage } = await collect(reader);
+      expect(entries.map((entry) => entry.path)).toEqual([
+        "text.bin",
+        "rodata.bin",
+        "data.bin",
+      ]);
+      const [text, rodata, data] = entries;
+      expect(reader.formatMetadata()).toMatchObject({
+        flags: 0x80 | 0b111101,
+        unknown_flags: 0,
+        mod0_offset: null,
+      });
+      expect(coverage?.status).toBe("unknown");
+      expect(coverage?.limitations.join(" ")).not.toContain("unknown bits");
+      const zbic = [
+        { entry: text, field: "text" },
+        { entry: data, field: "data" },
+      ] as const;
+      for (const { entry, field } of zbic) {
+        expect(entry?.limitations.join(" ")).toContain("ZBIC compression");
+        expect(entry?.limitations.join(" ")).not.toMatch(/LZ4|expanded_bytes/);
+        expect(entry?.formatMetadata).toMatchObject({
+          compressed: true,
+          observed_sha256: null,
+          hash_status: "unavailable",
+        });
+        const failure = await reader
+          .open(entry!)
+          .catch((cause: unknown) => cause);
+        expect(failure).toBeInstanceOf(ArtifactEntryContentUnavailable);
+        expect((failure as Error).cause).toMatchObject({
+          reason: "unsupported",
+          parseFailure: {
+            kind: "unsupported",
+            format: "nso",
+            field,
+            offset: entry!.byteOffset,
+            undecodedContent: true,
+          },
+        });
+      }
+      expect(rodata?.limitations).toEqual([]);
+      expect(rodata?.formatMetadata).toMatchObject({
+        compressed: false,
+        hash_status: "match",
+      });
+      expect((await buffer(await reader.open(rodata!))).toString()).toBe(
+        "read-only data segment",
+      );
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("keeps uncompressed segments when NSO flag bit 7 is set", async () => {
+  const reader = new SwitchExecutableArtifactReader(
+    await fixture(
+      buildNso({ compress: [false, false, false], extraFlags: 0x80 }),
+    ),
+    "nso",
+  );
+  try {
+    const { entries, coverage } = await collect(reader);
+    expect(coverage).toEqual({ status: "complete", limitations: [] });
+    expect(reader.formatMetadata()).toMatchObject({
+      unknown_flags: 0,
+      mod0_offset: 0x10,
+    });
+    for (const entry of entries)
+      expect(entry.formatMetadata).toMatchObject({ hash_status: "match" });
+    const rodata = entries.find((entry) => entry.path === "rodata.bin");
+    expect((await buffer(await reader.open(rodata!))).toString()).toBe(
+      "read-only data segment",
+    );
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps truncated refusal for a truncated ZBIC NSO segment", async () => {
+  const reader = new SwitchExecutableArtifactReader(
+    await fixture(buildNso({ extraFlags: 0x80, truncateBy: 3 })),
+    "nso",
+  );
+  try {
+    const { entries } = await collect(reader);
+    const data = entries.find((entry) => entry.path === "data.bin");
+    expect(data?.limitations.join(" ")).toContain("truncated");
+    await expect(reader.open(data!)).rejects.toMatchObject({
+      cause: {
+        reason: "truncated",
+        parseFailure: { kind: "truncated", format: "nso", field: "data" },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it.each([
   {
     path: "assets/romfs.bin",
@@ -532,6 +643,45 @@ const occurrence = (
   path: string,
 ) => snapshot.occurrences.find((row) => row.logical_path === path);
 
+it.each([
+  { kind: "LZ4", options: {}, path: "text.bin", compression: "lz4" },
+  {
+    kind: "ZBIC",
+    options: { extraFlags: 0x80 },
+    path: "text.bin",
+    compression: "zbic",
+  },
+  {
+    kind: "truncated ZBIC",
+    options: { extraFlags: 0x80, truncateBy: 3 },
+    path: "data.bin",
+    compression: "zbic",
+  },
+])(
+  "keeps $kind compression in the canonical inventory",
+  async ({ options, path, compression }) => {
+    const inventory = await scanCanonicalArtifactInventory(
+      await fixture(buildNso(options)),
+    );
+    const segment = switchExecutableEntryMetadataSchema.parse(
+      occurrence(inventory, path)?.format_metadata,
+    );
+    expect(segment.compression).toBe(compression);
+    expect(segment.compressed).toBe(true);
+    const stored = switchExecutableEntryMetadataSchema.parse(
+      occurrence(inventory, "rodata.bin")?.format_metadata,
+    );
+    expect(stored).toMatchObject({
+      compressed: false,
+      compression: "none",
+    });
+    const { compression: _compression, ...historical } = stored;
+    expect(switchExecutableEntryMetadataSchema.parse(historical)).toEqual(
+      historical,
+    );
+  },
+);
+
 it("keeps the NSO inventory when segment content is refused", async () => {
   const truncated = await scanCanonicalArtifactInventory(
     await fixture(buildNso({ truncateBy: 3 })),
@@ -569,6 +719,22 @@ it("keeps the NSO inventory when segment content is refused", async () => {
   expect(occurrence(overBudget, "text.bin")?.limitations).toEqual([
     expect.stringContaining("artifact_limits.expanded_bytes"),
   ]);
+
+  const zbic = await scanCanonicalArtifactInventory(
+    await fixture(buildNso({ extraFlags: 0x80 })),
+  );
+  expect(zbic.coverage.status).toBe("unknown");
+  expect(occurrence(zbic, "text.bin")).toMatchObject({
+    artifact_id: null,
+    hash_status: "unavailable",
+  });
+  expect(occurrence(zbic, "text.bin")?.limitations).toEqual([
+    expect.stringContaining("ZBIC compression"),
+  ]);
+  expect(occurrence(zbic, "rodata.bin")).toMatchObject({
+    hash_status: "verified",
+  });
+  expect(occurrence(zbic, "rodata.bin")?.artifact_id).not.toBeNull();
 });
 
 it("keeps NRO segments when the ASET header is cut short", async () => {

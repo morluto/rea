@@ -978,6 +978,50 @@ it.each([
   },
 );
 
+it.each([
+  ["zero", Buffer.alloc(64), null],
+  [
+    "nonzero",
+    Buffer.concat([Buffer.alloc(8), Buffer.from("HIDDEN"), Buffer.alloc(50)]),
+    { count: 6, first: 8 },
+  ],
+  [
+    "uncleared mkimage alignment",
+    Buffer.from([0x61, 0x74, 0]),
+    { count: 2, first: 0 },
+  ],
+] as const)(
+  "accounts for %s free space inside the FIT devicetree",
+  async (_name, slack, expected) => {
+    const start = FIT_EMBEDDED.length;
+    const fit = withTotalsize(
+      Buffer.concat([FIT_EMBEDDED, slack]),
+      start + slack.length,
+    );
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeFit("slack.itb", fit),
+    );
+    expect(snapshot.coverage).toMatchObject({
+      status: expected === null ? "complete" : "unknown",
+    });
+    const reported = snapshot.limitations.filter((text) =>
+      text.includes("no FDT block"),
+    );
+    expect(reported).toEqual(
+      expected === null
+        ? []
+        : [
+            `${String(expected.count)} nonzero bytes inside the FDT totalsize belong to no FDT block and were not decoded. The first is at file offset ${String(start + expected.first)}.`,
+          ],
+    );
+    expect(
+      snapshot.occurrences.some((row) =>
+        row.logical_path.startsWith("images/"),
+      ),
+    ).toBe(true);
+  },
+);
+
 const GAP_DATA = Buffer.from("FIT-INTERIOR-GAP-PROBE", "latin1");
 
 const positionedKernel = (

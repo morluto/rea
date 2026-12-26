@@ -396,6 +396,17 @@ artifact identity, slice facts and unjoined reasons; a joined static address
 does not resolve function names or dSYM symbols. See
 [Apple IPS crash reports](https://github.com/morluto/rea/blob/main/docs/apple-ips.md).
 
+## Apple provisioning profiles
+
+Use `inspect_provisioning_profile` when the question is what an app is allowed
+to do, which devices or certificates its profile covers, when it expires, or why
+its entitlements do not match. Select the app bundle or IPA rather than the
+profile inside it, so the result also compares the signed entitlements. The CLI
+equivalent is `inspect-provisioning-profile PATH`. Do not report
+`not-in-allowlist` as proof that an app fails to launch, or the distribution
+kind as proof of how the app was delivered. See
+[Apple provisioning profiles](https://github.com/morluto/rea/blob/main/docs/guides/apple/provisioning-profiles.md).
+
 ## Linux kernel modules
 
 Use `inspect_kernel_module` for an explicit local ELF32/ELF64 relocatable
@@ -853,8 +864,9 @@ than additional context/page calls; count the completed task and discovery.
 
 ## Static memory and original file bytes
 
-For Ghidra, `read_bytes` reads initialized analysis memory, including loader
-fixups; it does not read a running process. Check `returned_bytes` and `complete`
+For Ghidra and Kuna, `read_bytes` reads initialized analysis memory, including
+loader fixups; it does not read a running process. Kuna lists each fixup's
+original file bytes in `raw_result.bytes`. Check `returned_bytes` and `complete`
 before decoding a table. An incomplete read is missing coverage, not a zero-filled
 tail. Use `list_segments` to inspect the selected block's initialization and address-space
 facts, and retain unavailable facts as unknown.
@@ -870,6 +882,15 @@ decompiling every function. It searches only disassembled instructions and does
 not combine constants split across instructions, so no match is not proof of
 absence. `truncated: true` means the instruction budget stopped the page;
 continue with `next_cursor`.
+
+To find a known function in another build with Ghidra, call
+`derive_byte_signature` on its entry in the old build, then `search_bytes` with
+the returned `pattern`, and `mask` unless null, in the new one. One match is the new address;
+no match means the instructions changed, not that the function is gone.
+
+`xrefs` covers one address. To find code that uses any byte of a table or
+string, call Ghidra `procedure_references` with its address, `direction:
+"incoming"` and `size`; each edge keeps the exact byte it targets.
 
 A pointer table can refer to writable slots populated by a constructor rather
 than directly to immutable resources. An uninitialized block or an observed zero
@@ -1078,8 +1099,8 @@ and UTF-16 strings of any file with exact byte offsets,
 and `inspect_firmware_architecture_candidates` (`rea inspect-firmware-architecture-candidates PATH`)
 when a firmware blob's CPU family, endianness, or Cortex-M `base_address` is
 unknown: it checks CRC-verified uImage headers, embedded ELF `e_machine`
-consensus (`mixed` without a strict majority), 128-byte aligned M-profile vector
-tables, and aligned prologue/return opcode margins without opening a session.
+consensus (`mixed` without a strict majority), M-profile vector tables with a load
+base checked against the program's own function pointers, and aligned prologue/return opcode margins without opening a session.
 It also finds an ELF dynamic table left by `objcopy -O binary` from a PIE and
 reports the load base, dynamic symbols and relocations it implies.
 See [firmware CPU candidates](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-architecture-candidates.md).
@@ -1214,6 +1235,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 ### Game and application packages
 
 - [UnityFS](https://github.com/morluto/rea/blob/main/docs/unityfs.md)
+- [Java runtime images](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/jimage-runtime-images.md)
 - [wxapkg](https://github.com/morluto/rea/blob/main/docs/wxapkg.md)
 - [macOS flat installer packages](https://github.com/morluto/rea/blob/main/docs/macos-pkg.md)
 - [MetaTrader compiled programs](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/mql-programs.md)
@@ -1232,12 +1254,15 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [Android sparse images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/android-sparse-image.md)
 - [UBI images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ubi-images.md)
 - [Linux romfs images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/romfs-images.md)
+- [ext4 images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ext4-images.md)
+- [EROFS images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/erofs-images.md)
 
 ### Executable formats
 
 - [uClinux bFLT flat executables](https://github.com/morluto/rea/blob/main/docs/bflt-executables.md)
 - [Amiga Hunk executables](https://github.com/morluto/rea/blob/main/docs/guides/native/amiga-hunk-executables.md)
 - [Lua precompiled chunks](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/lua-bytecode.md)
+- [Minecraft region files](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/anvil-regions.md)
 - [Classic Mac OS PEF containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/pef-containers.md)
 
 ### Console ROMs and executables

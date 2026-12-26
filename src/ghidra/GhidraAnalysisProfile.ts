@@ -7,7 +7,14 @@ import { createFunctionCoordinateContext } from "../domain/native/functionCoordi
 import type { JsonValue } from "../domain/jsonValue.js";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
-import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import type {
+  BinaryTarget,
+  MachODebugCompanion,
+} from "../domain/binaryTargetTypes.js";
+import {
+  machODebugCompanionCommitmentSchema,
+  type MachODebugCompanionCommitment,
+} from "../domain/machoDebugCompanion.js";
 import { cancelledBy, unsupportedTarget } from "../domain/analysisErrorCore.js";
 import { resolveGhidraComImport } from "./GhidraComImport.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -303,6 +310,7 @@ export const resolveGhidraAnalysisProfile = async (
         ),
       ),
     );
+  const debugCompanion = ghidraTargetDebugCompanion(target);
   const comImport = dosCom
     ? await resolveGhidraComImport(target, resources, signal)
     : undefined;
@@ -331,6 +339,15 @@ export const resolveGhidraAnalysisProfile = async (
         available_architectures: [
           ...(target.availableArchitectures ?? []),
         ].sort(),
+        ...(debugCompanion !== undefined
+          ? {
+              debug_companion: {
+                source_path: debugCompanion.sourcePath,
+                uuid: debugCompanion.uuid,
+                member_sha256: debugCompanion.memberSha256,
+              },
+            }
+          : {}),
         import_mode: "ephemeral-source-immutable",
         ...(installation.platform === "win32" &&
         target.format === "pe" &&
@@ -415,6 +432,27 @@ export const resolveGhidraAnalysisProfile = async (
     }),
   );
 };
+
+export const ghidraTargetDebugCompanion = (
+  target: BinaryTarget,
+): MachODebugCompanion | undefined =>
+  target.format === "mach-o" || target.format === "mach-o-universal"
+    ? target.debugCompanion
+    : undefined;
+
+export const ghidraDebugCompanionCommitmentSchema =
+  machODebugCompanionCommitmentSchema;
+export type GhidraDebugCompanionCommitment = MachODebugCompanionCommitment;
+
+export const sameGhidraDebugCompanion = (
+  committed: GhidraDebugCompanionCommitment | undefined,
+  companion: MachODebugCompanion | undefined,
+): boolean =>
+  committed === undefined || companion === undefined
+    ? committed === companion
+    : committed.source_path === companion.sourcePath &&
+      committed.uuid === companion.uuid &&
+      committed.member_sha256 === companion.memberSha256;
 
 export const ghidraProfileLanguageOverride = (
   parameters: Readonly<Record<string, unknown>>,

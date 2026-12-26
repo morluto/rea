@@ -100,14 +100,17 @@ export const recordedRootPage = (
   global: CliGlobalArguments,
   controls: ParsedCliOutputArguments,
   stdoutIsTerminal: boolean,
-): string | undefined => {
+): { readonly text: string; readonly exitCode: number } | undefined => {
   const commands = recordedCliRootCommands();
   if (commands === undefined) return undefined;
   const name = PRODUCT_IDENTITY.cliBinary;
   const page = global.flags.has("--llms")
     ? llmsPage(name, { recorded: commands.toSorted(byCommandName) }, controls)
     : answer(formatRootHelp(name, commands));
-  return presentDiscoveryAnswer(page, controls, stdoutIsTerminal);
+  return {
+    text: presentDiscoveryAnswer(page, controls, stdoutIsTerminal),
+    exitCode: page.exitCode,
+  };
 };
 
 const byCommandName = (

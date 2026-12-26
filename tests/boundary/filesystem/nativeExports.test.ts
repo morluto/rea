@@ -502,6 +502,31 @@ describe("native export encoding and failures", () => {
     await service.close();
   });
 
+  it("keeps the measured file size separate from the read budget", async () => {
+    const root = await createTestTempDirectory("rea-export-identity-ceiling-");
+    const path = join(root, "large.dll");
+    const bytes = 512 * 1024 * 1024 + 3;
+    await writeFile(path, "");
+    await truncate(path, bytes);
+    const service = createNativeExportsService();
+    try {
+      const result = await service.inspect({ path, max_file_bytes: 64 });
+      if (result.ok) throw new Error("Expected a whole-file refusal");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          resource: "file-size",
+          reported_limits: { max_file_bytes: 64, observed_file_bytes: bytes },
+          refusal: { kind: "fixed_ceiling", limit: 512 * 1024 * 1024 },
+        },
+      });
+      expect(result.error.limit).toBeUndefined();
+    } finally {
+      await service.close();
+    }
+  });
+
   it("returns typed input, unsupported, budget and cancellation failures", async () => {
     const root = await createTestTempDirectory("rea-native-export-failures-");
     const path = join(root, "fixture.dll");

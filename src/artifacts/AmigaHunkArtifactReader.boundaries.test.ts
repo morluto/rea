@@ -55,6 +55,19 @@ const read = async (bytes: Buffer, limits?: AmigaHunkLimits) => {
   }
 };
 
+it("reports a two-byte header with its available and required bounds", async () => {
+  await expect(read(Buffer.from([0x3f, 0x03]))).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "amiga-hunk",
+      offset: 0,
+      field: "magic",
+      extent: { availableBytes: 2, requiredBytes: 4 },
+    },
+  });
+});
+
 it("reports a truncated header as unknown coverage and no entries", async () => {
   const result = await read(Buffer.from([0x00, 0x00, 0x03, 0xf3]));
   expect(result.entries).toEqual([]);

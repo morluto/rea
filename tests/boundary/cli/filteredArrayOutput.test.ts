@@ -116,6 +116,15 @@ it.each([" \n", "  \n \n", " \t\n", " \n\t\n"])(
   },
 );
 
+it("round-trips YAML rows that share the same coverage object", async () => {
+  const coverage = Object.freeze({ complete: true });
+  const rows = Array.from({ length: 128 }, (_, id) => ({ id, coverage }));
+  const result = await runFilteredCli({ rows }, "yaml");
+  const documents = parseAllDocuments(result);
+  expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+  expect(documents.map((doc) => doc.toJSON())).toEqual([{ rows }]);
+});
+
 it("preserves line breaks around long indented YAML fields", async () => {
   const text = `  ${"line ".repeat(20)}end\n  \nnext`;
   const value = { rows: [{ text }, { text: `\n${text}\n` }] };
@@ -646,6 +655,29 @@ it("finishes JSONL after a bounded large record before a missing selection", asy
   expect(output.failed).toBe(false);
 });
 
+it("keeps single fields wrapped inside slices even when the root would unwrap them", async () => {
+  const rows = freezeRecursively([
+    { ["__proto__"]: 0, extra: true },
+    { ["__proto__"]: null },
+    {},
+    { ["__proto__"]: { id: 1 } },
+  ]);
+  const root = await runFilteredCli(rows, "json", "__proto__");
+  const sliced = await runFilteredCli(rows, "json", "[0,].__proto__");
+  expect(JSON.parse(root)).toEqual([
+    0,
+    null,
+    null,
+    { ["__proto__"]: { id: 1 } },
+  ]);
+  expect(JSON.parse(sliced)).toEqual([
+    { ["__proto__"]: 0 },
+    { ["__proto__"]: null },
+    {},
+    { ["__proto__"]: { id: 1 } },
+  ]);
+});
+
 it("does not invent selected JSON members from the object prototype", async () => {
   const value = freezeRecursively({ selected: { present: 7 } });
   const output = await runFilteredCli(value, "json", "selected.__proto__");
@@ -968,6 +1000,31 @@ it.each(["[0,1][0,1].left,right", "right,[0,1][0,1].left"])(
     expect(JSON.parse(await runFilteredCli(value, "json", filter))).toEqual([
       [{ left: 1, right: 2 }, { right: 4 }],
       [[{ right: 6 }]],
+    ]);
+  },
+);
+
+it.each(["id,[1,4].name", "[1,4].name,id"])(
+  "keeps gaps and nested runs when merging implicit fields for %s",
+  async (filter) => {
+    const rows = freezeRecursively([
+      { id: 1 },
+      { id: 2, name: "two" },
+      { name: "three" },
+      { id: 4, name: "four" },
+      { id: 5 },
+      { name: "skip" },
+      [{ id: 6 }, { id: 7 }, {}, { id: 8 }],
+      { id: 9 },
+    ]);
+    expect(JSON.parse(await runFilteredCli(rows, "json", filter))).toEqual([
+      { id: 1 },
+      { id: 2, name: "two" },
+      { name: "three" },
+      { id: 4, name: "four" },
+      { id: 5 },
+      [{ id: 6 }, { id: 7 }, { id: 8 }],
+      { id: 9 },
     ]);
   },
 );

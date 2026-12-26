@@ -116,6 +116,12 @@ export const parsePsxExe = (
   const reader = BinaryReader.fromView(header, true, PSX_EXE_FORMAT);
   const word = (at: number): number => reader.u32(at);
   const limitations: string[] = [];
+  const reserved = header.subarray(0x38, 0x4c);
+  const firstReservedNonzero = reserved.findIndex((byte) => byte !== 0);
+  if (firstReservedNonzero >= 0)
+    limitations.push(
+      `PS-X EXE header reserved bytes at 0x38..0x4B contain ${String(reserved.filter((byte) => byte !== 0).length)} nonzero byte(s), the first at offset 0x${(0x38 + firstReservedNonzero).toString(16)}; they are not interpreted.`,
+    );
 
   const text = {
     address: word(PSX_EXE_FIELD.textAddress),

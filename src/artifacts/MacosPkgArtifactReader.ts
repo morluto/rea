@@ -256,7 +256,15 @@ const refusalFromParse = (
   else if (cpioField) code = "cpio-malformed";
   else if (field === "toc") code = "toc-xml";
   else code = "cpio-malformed";
-  return { code, message: error.message, path };
+  const refusal = { code, message: error.message, path };
+  const { failure } = error;
+  if (failure.kind !== "truncated" || failure.extent === undefined)
+    return refusal;
+  return {
+    ...refusal,
+    ...(failure.offset === undefined ? {} : { offset: failure.offset }),
+    extent: failure.extent,
+  };
 };
 
 const readerFailure = (error: MacosPkgParseError): ArtifactReaderFailure =>
@@ -495,14 +503,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         { field: "magic" },
       );
     metadata.xar.magic = prefix.toString("latin1", 0, XAR_MAGIC_TEXT.length);
-    if (prefix.length < XAR_HEADER_MIN_BYTES) {
-      metadata.refusals.push({
-        code: "truncated-header",
-        message: `XAR header is truncated: ${String(prefix.length)} bytes, expected ${String(XAR_HEADER_MIN_BYTES)}`,
-        path: null,
-      });
-      return finishUnknown(metadata.refusals[0]!.message);
-    }
     const parsed = parseXarHeader(prefix);
     if (!parsed.ok) {
       metadata.refusals.push(refusalFromParse(parsed.error, null));

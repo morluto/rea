@@ -240,16 +240,14 @@ export const readCliOutputArguments = (
 export const missingCliOutputValueMessage = (flag: string): string =>
   `${flag} requires a value, as in ${flag} <value> or ${flag}=<value>.`;
 
-const discoveryRowFormatFlag = (
-  global: CliGlobalArguments,
+export const discoveryDocumentFlag = (
+  flags: ReadonlySet<string>,
 ): "--llms" | "--llms-full" | "--schema" | undefined => {
-  const { command, flags } = global;
   const help = flags.has("--help") || flags.has("-h");
   if ((flags.has("--update") && !help) || flags.has("--mcp")) return undefined;
   if (flags.has("--llms-full")) return "--llms-full";
   if (flags.has("--llms")) return "--llms";
-  if (flags.has("--version") && !help) return undefined;
-  if (command.length === 0 || help) return undefined;
+  if (flags.has("--version") || help) return undefined;
   if (flags.has("--schema")) return "--schema";
   return undefined;
 };
@@ -301,8 +299,13 @@ const validateCliOutputControls = (
       "MISSING_OUTPUT_VALUE",
       missingCliOutputValueMessage(missingValue),
     );
-  const discoveryFlag = delimited ? discoveryRowFormatFlag(global) : undefined;
-  if (delimited && discoveryFlag !== undefined)
+  const discoveryFlag = delimited
+    ? discoveryDocumentFlag(global.flags)
+    : undefined;
+  if (
+    discoveryFlag !== undefined &&
+    (discoveryFlag !== "--schema" || global.command.length > 0)
+  )
     return reject(
       "UNSUPPORTED_OUTPUT_COMBINATION",
       `${discoveryFlag} returns a complete document and does not support --format ${format}. Use --format json for the complete document. CSV/TSV output is available only for selected row collections.`,

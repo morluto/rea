@@ -1,10 +1,14 @@
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { scheduler } from "node:timers/promises";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
-import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  AnalysisResourceConstraintError,
+} from "../../../src/domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import {
@@ -13,7 +17,13 @@ import {
   CARGO_MANIFEST_MAX_FILE_BYTES,
 } from "../../../src/domain/cargoManifest/cargoManifest.js";
 import { inspectCargoManifestEvidence } from "../../../src/application/cargoManifest/CargoManifestService.js";
+import { inspectApiContractEvidence } from "../../../src/application/apiContract/ApiContractService.js";
+import { inspectEvtxArchiveEvidence } from "../../../src/application/evtxArchive/EvtxArchiveService.js";
+import { inspectNetTraceEvidence } from "../../../src/application/netTrace/NetTraceService.js";
+import { inspectNtfsJournalEvidence } from "../../../src/application/ntfs/NtfsJournalService.js";
+import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 
 const MANIFEST = `[package]
 name = "demo"
@@ -259,6 +269,130 @@ it("records only the parameters the caller selected in Evidence", async () => {
       max_fact_bytes: CARGO_MANIFEST_FACT_BYTES,
     });
   } finally {
+    await resources.close();
+  }
+});
+
+it("cancels new snapshot requests while an earlier descriptor cleanup is pending", async () => {
+  const previousPath = await manifestFile();
+  const path = await manifestFile();
+  const apiPath = join(
+    await createTestTempDirectory("rea-contract-admission-"),
+    "contract.json",
+  );
+  await writeFile(
+    apiPath,
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Fixture", version: "1" },
+      paths: {},
+    }),
+  );
+  const resources = new ArtifactResourceScope();
+  const controller = new AbortController();
+  const retry = phaseGate();
+  const cleanupFailure = Object.assign(
+    new Error("earlier descriptor close failed"),
+    { code: "EIO" },
+  );
+  const cancelReason = Object.assign(new Error("caller cancelled"), {
+    code: "EIO",
+  });
+  const close = vi
+    .spyOn(OwnedFileHandle.prototype, "close")
+    .mockRejectedValueOnce(cleanupFailure)
+    .mockImplementationOnce(() => retry.hold());
+  const requests: Promise<unknown>[] = [];
+  try {
+    const previous = await inspectCargoManifestEvidence(
+      { path: previousPath },
+      resources,
+    );
+    if (previous.ok) throw new Error("Expected the retained descriptor");
+    expect(previous.error.cleanupIncomplete).toBe(true);
+    const owner = close.mock.contexts[0];
+    if (!(owner instanceof OwnedFileHandle))
+      throw new Error("Expected a retained file descriptor");
+
+    const preCancelled = await inspectCargoManifestEvidence(
+      { path },
+      resources,
+      {
+        signal: AbortSignal.abort(cancelReason),
+      },
+    );
+    if (preCancelled.ok)
+      throw new Error("Expected cancellation before admission");
+    expect(preCancelled.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(preCancelled.error.cause).toBe(cancelReason);
+    expect(close).toHaveBeenCalledTimes(1);
+
+    const signal = controller.signal;
+    const cargo = inspectCargoManifestEvidence({ path }, resources, { signal });
+    requests.push(cargo);
+    await retry.reached(cargo, "earlier descriptor cleanup retry");
+    const cancelled = [
+      ["cargo manifest", cargo],
+      [
+        "API contract",
+        inspectApiContractEvidence({ path: apiPath }, resources, { signal }),
+      ],
+      [
+        "event log",
+        inspectEvtxArchiveEvidence({ path }, resources, { signal }),
+      ],
+      [".NET trace", inspectNetTraceEvidence({ path }, resources, { signal })],
+      [
+        "NTFS journal",
+        inspectNtfsJournalEvidence(
+          { mft_path: path, journal_path: path },
+          resources,
+          signal,
+        ),
+      ],
+    ] as const;
+    const waiting = new Set(cancelled.map(([name]) => name));
+    const outcomes = cancelled.map(async ([name, inspection]) => {
+      const result = await inspection;
+      waiting.delete(name);
+      return result;
+    });
+    const live = inspectCargoManifestEvidence({ path }, resources);
+    requests.push(...outcomes, live);
+    controller.abort(cancelReason);
+
+    await scheduler.yield();
+    expect([...waiting]).toEqual([]);
+    for (const result of await Promise.all(outcomes)) {
+      if (result.ok) throw new Error("A cancelled request was admitted");
+      expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(result.error.cause).toBe(cancelReason);
+      expect(result.error.cleanupIncomplete).toBe(false);
+    }
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(owner.handle.fd).toBeGreaterThanOrEqual(0);
+
+    retry.reject(cleanupFailure);
+    const liveResult = await live;
+    if (liveResult.ok)
+      throw new Error("Expected the live request to see cleanup failure");
+    expect(liveResult.error.cleanupIncomplete).toBe(true);
+    expect(liveResult.error.cleanupResources).toContain(previousPath);
+    expect(owner.handle.fd).toBeGreaterThanOrEqual(0);
+
+    close.mockRestore();
+    await expect(
+      inspectCargoManifestEvidence({ path }, resources),
+    ).resolves.toMatchObject({
+      ok: true,
+    });
+    expect(owner.handle.fd).toBe(-1);
+    expect(previous.error.cleanupIncomplete).toBe(false);
+    expect(liveResult.error.cleanupIncomplete).toBe(false);
+  } finally {
+    retry.release();
+    await Promise.allSettled(requests);
+    close.mockRestore();
     await resources.close();
   }
 });

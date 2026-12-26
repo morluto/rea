@@ -66,3 +66,31 @@ it("reports a complete common header with invalid package dimensions as malforme
     "does not describe a table of contents",
   );
 });
+
+it.each([
+  [8, 24],
+  [23, 24],
+  [24, 88],
+])(
+  "measures a %i-byte cookie independently of the carrier",
+  async (availableBytes, requiredBytes) => {
+    const cookie = commonHeader().subarray(0, availableBytes);
+    if (requiredBytes === 88) cookie.writeUInt32BE(88, 8);
+    const bytes = Buffer.concat([Buffer.alloc(97), cookie]);
+    const path = await createTestTempFile("rea-cookie-extent-", "app", bytes);
+    const reader = new PyInstallerArtifactReader(path);
+    try {
+      await expect(collectEntries(reader)).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          format: "pyinstaller",
+          field: "cookie",
+          offset: 97,
+          extent: { availableBytes, requiredBytes },
+        },
+      });
+    } finally {
+      await reader.close();
+    }
+  },
+);

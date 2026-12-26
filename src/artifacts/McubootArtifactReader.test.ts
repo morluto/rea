@@ -411,6 +411,58 @@ it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and boun
   }
 });
 
+it.each<readonly [string, number, (padding: Buffer) => void, number | null]>([
+  ["0xff erased fill", 64, () => undefined, null],
+  ["0x00 build fill", 64, (padding) => void padding.fill(0, 0, 32), null],
+  ["no padding", 32, () => undefined, null],
+  [
+    "a value inside erased fill",
+    64,
+    (padding) => void padding.write("KEY", 4),
+    36,
+  ],
+  [
+    "a value after a zero start",
+    64,
+    (padding) => void padding.fill(0, 0, 31),
+    63,
+  ],
+  [
+    "a value in the first padding byte",
+    64,
+    (padding) => void padding.fill(0x41, 0, 1),
+    32,
+  ],
+])(
+  "accounts for MCUboot header padding: %s",
+  async (_name, headerSize, mutate, firstOffset) => {
+    const image = buildMcubootImage({ headerSize, includeSha256: false });
+    mutate(image.subarray(32));
+    const reader = new McubootArtifactReader(
+      await writeMcuboot("padding.bin", image),
+    );
+    try {
+      const { entries, coverage } = await collectEntriesWithCoverage(reader);
+      expect(entries.map(({ path }) => path)).toEqual([
+        "payload.bin",
+        "tlv.bin",
+      ]);
+      expect(coverage).toEqual([
+        firstOffset === null
+          ? { status: "complete", limitations: [] }
+          : {
+              status: "unknown",
+              limitations: [
+                `The 32 byte(s) between the MCUboot image_header and the payload are neither all 0x00 nor all 0xff, with the first byte that breaks the fill at file offset ${String(firstOffset)}. These bytes are not exposed as entries.`,
+              ],
+            },
+      ]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("fails a file cut inside the unprotected TLV info header", async () => {
   const cut = Buffer.concat([
     buildMcubootImage({ omitUnprotectedTlv: true }),

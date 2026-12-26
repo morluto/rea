@@ -5,9 +5,17 @@ import { inspectAbc } from "./swfAbc.js";
 
 const read = (
   code: readonly number[],
-  { kind = 27, ns = 22, uri = "", set = [1], index = 1, maxStack = 5 } = {},
+  {
+    kind = 27,
+    ns = 22,
+    uri = "",
+    set = [1],
+    index = 1,
+    maxStack = 5,
+    receiver = "items",
+  } = {},
 ) => {
-  const strings = [uri, "draw", "items", "key", "value"];
+  const strings = [uri, "draw", receiver, "key", "value"];
   return inspectAbc(
     traceAbc(code, {
       constantPool: [
@@ -69,16 +77,76 @@ it.each([
 });
 
 it.each([
-  { kind: 28 },
+  { kind: 27, set: [1, 2], label: "multinameL" },
+  { kind: 28, set: [1], label: "multinameLA" },
+  { kind: 28, set: [1, 2], label: "multinameLA" },
+])(
+  "keeps a runtime key and its namespace set for $label ($set)",
+  ({ kind, set, label }) => {
+    const options = { kind, set };
+    for (const [op, operation] of [
+      [0x66, "getproperty"],
+      [0x59, "getdescendants"],
+    ] as const) {
+      expect(infer([0xd1, 0xd2, op, 1, 0x48], options)).toEqual({
+        status: "inferred",
+        source: `return AVM2.${operation}(items, AVM2.${label}(1, key));`,
+      });
+      expect(infer([0xd1, op, 1, 0x48], options)).toEqual({
+        status: "malformed",
+        offset: 1,
+      });
+      expect(
+        infer([0xd1, 0xd2, op, 1, 0x48], { ...options, receiver: "AVM2" }),
+      ).toEqual({ status: "unsupported", offset: 2 });
+      expect(infer([0x5e, 2, 0xd2, op, 1, 0x48], options)).toEqual({
+        status: "unsupported",
+        offset: 3,
+      });
+    }
+    expect(infer([0xd1, 0xd2, 0x6a, 1, 0x48], options)).toEqual({
+      status: "unsupported",
+      offset: 2,
+    });
+    expect(infer([0xd1, 0xd2, 0xd3, 0x61, 1, 0x47], options)).toEqual({
+      status: "unsupported",
+      offset: 3,
+    });
+  },
+);
+
+it("reads the receiver before the key and evaluates both calls once", () => {
+  expect(
+    infer([0xd1, 0x46, 2, 0, 0xd2, 0x46, 2, 0, 0x66, 1, 0x48], { kind: 28 }),
+  ).toEqual({
+    status: "inferred",
+    source:
+      "return AVM2.getproperty((items).draw(), AVM2.multinameLA(1, (key).draw()));",
+  });
+});
+
+it("leaves a numeric key in an explicit namespace search", () => {
+  expect(infer([0xd1, 0x24, 0, 0x66, 1, 0x48], { set: [1, 2] })).toEqual({
+    status: "inferred",
+    source: "return AVM2.getproperty(items, AVM2.multinameL(1, 0));",
+  });
+});
+
+it.each([
+  { kind: 28, set: [0] },
+  { kind: 28, set: [] },
+  { kind: 28, set: [1, 0] },
+  { kind: 28, ns: 5 },
+  { kind: 28, index: 0 },
   { ns: 5 },
   { ns: 8 },
   { ns: 23 },
   { uri: "private" },
-  { set: [1, 2] },
+  { set: [0, 2] },
   { set: [] },
   { set: [0] },
   { index: 0 },
-])("leaves ambiguous or attribute lookups unsupported for %j", (options) => {
+])("leaves unresolved namespace sets unsupported for %j", (options) => {
   expect(infer([0xd1, 0xd2, 0x6a, 1, 0x48], options)).toEqual({
     status: "unsupported",
     offset: 2,

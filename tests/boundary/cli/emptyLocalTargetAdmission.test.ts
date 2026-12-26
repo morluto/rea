@@ -84,6 +84,7 @@ const commands: readonly (readonly string[])[] = [
   ["search", "name"],
   ["search-bytes", "00"],
   ["search-instructions", "--scalar", "0x2a"],
+  ["derive-byte-signature", "0x1000"],
   ["inspect-native-load-image"],
   ["read-bytes", "0x1000"],
   ["address-to-file-offset", "0x1000"],
