@@ -366,6 +366,8 @@
 
 - Distinguish [ActionScript 3 XML operations](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) that escape element content, escape attribute values or check the input to an XML filter. [#24718](https://github.com/morluto/rea/pull/24718). Thanks @XiaoBinGan.
 
+- Follow [ActionScript 3 XML filter loops](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) from each row's attribute or child lookup to its conditional write into the result list.
+
 - Read [ActionScript 3 property enumeration](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) when a method saves the result of `hasnext2` in a local variable before reading the updated object or index. Follow keys and values stored in new locals inside the loop body.
 
 - Keep the namespace and member name visible in [ActionScript 3 interface calls](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods), including lookups on Haxe maps. Distinguish private fields by their namespace pool entries, even when the namespace strings match. Preserve the value before a scope lookup in assignments to those fields.
