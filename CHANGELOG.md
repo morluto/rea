@@ -2405,6 +2405,8 @@
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
+- Close the website language picker when keyboard focus moves outside it. [#20713](https://github.com/morluto/rea/pull/20713). Thanks @RAJ-IITROORKEE.
+
 - Reduce CLI filtering work when multiple fields in `--filter-output` select the same array slice. [#20665](https://github.com/morluto/rea/pull/20665).
 
 - Measure complete Evidence once when deciding whether it fits the agent result budget.
