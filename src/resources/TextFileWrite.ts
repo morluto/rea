@@ -57,6 +57,13 @@ export type TextFileOverwrite =
 type TextWriteResult<Failure = EvidenceFileError | AnalysisCancelledError> =
   Result<{ readonly path: string; readonly bytes: number }, Failure>;
 
+export const checkTextFilePath = (
+  path: string,
+): Result<void, EvidenceFileError> =>
+  isDirectoryPathForm(path.replaceAll(sep, "/"))
+    ? err(new EvidenceFileError("write", "not-file", { path }))
+    : ok(undefined);
+
 export const writeTextFile = async (
   encoded: string,
   path: string,
@@ -135,8 +142,8 @@ const writeTextPartsOwned = async (
   const requestedPath = absoluteCallerPath(path);
   try {
     assertWriteActive(cancellation);
-    if (isDirectoryPathForm(path.replaceAll(sep, "/")))
-      return err(new EvidenceFileError("write", "not-file", { path }));
+    const checked = checkTextFilePath(path);
+    if (!checked.ok) return checked;
     const selectedParent = dirname(requestedPath);
     if (!(await stat(selectedParent)).isDirectory())
       return err(
