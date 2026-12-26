@@ -1,6 +1,6 @@
 import { buffer } from "node:stream/consumers";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import {
@@ -15,11 +15,18 @@ import {
   type QtFixtureFile,
 } from "../../tests/fixtures/qtResources.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
-import { DEFAULT_QT_RESOURCE_READER_LIMITS } from "../domain/artifactReaderLimits.js";
+import {
+  DEFAULT_QT_RESOURCE_READER_LIMITS,
+  resolveArtifactReaderLimits,
+} from "../domain/artifactReaderLimits.js";
 import { elf } from "../domain/binaryTarget.fixture.js";
 import { bufferByteSource } from "../domain/byteSource.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
-import type { ArtifactReaderTraversal } from "../resources/index.js";
+import {
+  ArtifactResourceScope,
+  type ArtifactReaderTraversal,
+} from "../resources/index.js";
+import { inventoryArtifact } from "./inventory/ArtifactInventory.js";
 import { QtResourceArtifactReader } from "./QtResourceArtifactReader.js";
 import { locateEmbeddedQtResources } from "./QtResourceLocation.js";
 
@@ -189,6 +196,79 @@ describe("Qt resource files", () => {
         expect.stringMatching(/belong to no table and no file/u),
       ],
     });
+  });
+
+  it.each(["zlib", "zstd"] as const)(
+    "keeps the other files in the inventory when %s content is damaged",
+    async (compression) => {
+      const bytes = buildRcc([
+        { path: "bad", data: "contents".repeat(9), compression },
+        { path: "good", data: "fine" },
+      ]);
+      bytes.fill(0xff, 24 + 4 + 6, 24 + 4 + 9);
+      const inventory = await inventoryArtifact(
+        await createTestTempFile("rea-qt-", "app.rcc", bytes),
+        { integrity: "fail", resourceScope: new ArtifactResourceScope() },
+      );
+      expect(inventory.coverage.status).toBe("unknown");
+      expect(
+        inventory.occurrences.map(
+          ({ logical_path: path, hash_status: status }) => [path, status],
+        ),
+      ).toEqual([
+        [".", "verified"],
+        ["bad", "unavailable"],
+        ["good", "verified"],
+      ]);
+      expect(inventory.occurrences[1]!.limitations).toEqual([
+        expect.stringContaining("does not decompress"),
+      ]);
+    },
+  );
+
+  it("reports a failed read of compressed content as that failure", async () => {
+    const path = await createTestTempFile(
+      "rea-qt-",
+      "app.rcc",
+      buildRcc([{ path: "a", data: "contents", compression: "zlib" }]),
+    );
+    const admitted = await openRegularFile(path, { symlinks: "reject" });
+    const reader = new QtResourceArtifactReader(path, admitted);
+    try {
+      const [entry] = await collectEntries(reader);
+      const failure = Object.assign(new Error("read failed"), { code: "EIO" });
+      vi.spyOn(admitted.handle, "read").mockRejectedValue(failure);
+      await expect(
+        reader.open(entry!).then((stream) => buffer(stream)),
+      ).rejects.toBe(failure);
+    } finally {
+      vi.restoreAllMocks();
+      await reader.close();
+      await admitted.handle.close().catch(() => undefined);
+    }
+  });
+
+  it("keeps files and directories with the same normalized name apart", async () => {
+    const bytes = buildRcc([
+      { path: "\u00e9", data: "file" },
+      { path: "e\u0301/b", data: "inner" },
+    ]);
+    const inventory = await inventoryArtifact(
+      await createTestTempFile("rea-qt-", "app.rcc", bytes),
+      { integrity: "fail", resourceScope: new ArtifactResourceScope() },
+    );
+    expect(inventory.occurrences.map(({ logical_path: path }) => path)).toEqual(
+      [".", "\u00e9", "\u00e9@2/b"],
+    );
+  });
+
+  it("names many files with one path without searching again", async () => {
+    const count = 30_000;
+    const { read } = await inventory(
+      buildRcc(Array.from({ length: count }, () => ({ path: "a", data: "" }))),
+    );
+    expect(Object.keys(read)).toHaveLength(count);
+    expect(read).toHaveProperty([`a@${String(count)}`], "");
   });
 
   it("reports names that Qt cannot look up", async () => {
@@ -435,6 +515,75 @@ describe("Qt resources inside a program", () => {
         });
       },
       { embedded: true },
+    );
+  });
+
+  it("counts the entries of all collections against one limit", async () => {
+    const layout = { order: "tree-first", alignment: 1 } as const;
+    const tables = buildQtTables(files);
+    const source = bufferByteSource(
+      embedQtTables(embedQtTables(carrier, tables, layout), tables, layout),
+    );
+    await expect(
+      locateEmbeddedQtResources(source, { ...LIMITS, entry_count: 15 }),
+    ).rejects.toMatchObject({
+      readerLimit: {
+        parameter: "artifact_limits.qt_rcc.entry_count",
+        effective_value: 15,
+      },
+    });
+    expect(
+      await locateEmbeddedQtResources(source, { ...LIMITS, entry_count: 16 }),
+    ).toHaveLength(2);
+  });
+
+  it("reads packed tables at any offset", async () => {
+    for (const padding of [0, 1, 2, 3])
+      expect(
+        await inventory(
+          embedQtTables(
+            Buffer.concat([carrier, Buffer.alloc(padding, 0xcc)]),
+            buildQtTables(files),
+            { order: "data-first", alignment: 1 },
+          ),
+          true,
+        ),
+      ).toMatchObject({ read: contents });
+  });
+
+  it("finds tables with long names", async () => {
+    const name = "n".repeat(3000);
+    for (const order of ["tree-first", "data-first"] as const)
+      expect(
+        await inventory(
+          embedQtTables(carrier, buildQtTables([{ path: name, data: "x" }]), {
+            order,
+            alignment: 16,
+          }),
+          true,
+        ),
+      ).toMatchObject({ read: { [name]: "x" } });
+  });
+
+  it("inspects the program and names the setting when the search is stopped", async () => {
+    const path = await createTestTempFile(
+      "rea-qt-",
+      "app",
+      embedQtTables(carrier, buildQtTables(files), {
+        order: "tree-first",
+        alignment: 16,
+      }),
+    );
+    const inventory = await inventoryArtifact(path, {
+      integrity: "fail",
+      resourceScope: new ArtifactResourceScope(),
+      readerLimits: resolveArtifactReaderLimits({ qt_rcc: { entry_count: 1 } }),
+    });
+    expect(inventory.manifest.root_format).toBe("elf");
+    expect(inventory.limitations).toContainEqual(
+      expect.stringMatching(
+        /Qt resource recognition remains unknown.*artifact_limits\.qt_rcc\.entry_count/u,
+      ),
     );
   });
 

@@ -70,6 +70,10 @@ Set these per call with `artifact_limits.qt_rcc`.
 | `directory_bytes` | 64 MiB  | Bytes of directory and name tables           |
 | `path_bytes`      | 64 MiB  | Bytes of the paths built from the name table |
 
+When a program reaches one of the first two limits, it is inspected as a normal
+program and a limitation names the field to raise. `extract-artifact` stops with
+the same information.
+
 The decompressed size of each file counts toward
 `artifact_limits.expanded_bytes`. See
 [limits and recovery](../../reference/limits-and-recovery.md).

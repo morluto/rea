@@ -317,7 +317,7 @@ export class QtResourceArtifactReader extends PositionalArtifactReader<
     const chargePaths = this.#charge("path_bytes", "bytes");
     const read = createBoundedArtifactRead(FORMAT, handle, size, signal);
     const entries: QtResourceEntry[] = [];
-    const used = new Set<string>();
+    const resourcePaths = new ResourcePaths();
     for (const [collectionIndex, collection] of collections.entries()) {
       const { nodes, names, dataOffset } = collection;
       chargeEntries(nodes.length);
@@ -336,13 +336,15 @@ export class QtResourceArtifactReader extends PositionalArtifactReader<
           parent.path === "",
         );
         const sourcePath = `${parent.sourcePath}/${name}`;
-        const path = `${parent.path === "" ? "" : `${parent.path}/`}${segment}`;
+        const joined = `${parent.path === "" ? "" : `${parent.path}/`}${segment}`;
+        const path =
+          node.kind === "directory" ? resourcePaths.directory(joined) : joined;
         chargePaths(Buffer.byteLength(path) + Buffer.byteLength(sourcePath));
         paths[index] = { path, sourcePath };
         if (node.kind === "directory") continue;
         const content = await storedContent(node, dataOffset, size, read);
         entries.push({
-          path: uniquePath(`${path}${localeSuffix(node)}`, used),
+          path: resourcePaths.file(`${path}${localeSuffix(node)}`),
           sourcePath: `:${sourcePath}`,
           kind: "file",
           declaredSize: content.size,
@@ -447,13 +449,35 @@ const localeSuffix = ({ language, territory }: QtResourceFileNode): string =>
     ? ""
     : `@lang${String(language)}-territory${String(territory)}`;
 
-const uniquePath = (path: string, used: Set<string>): string => {
-  let unique = path;
-  for (let copy = 2; used.has(unique); copy++)
-    unique = `${path}@${String(copy)}`;
-  used.add(unique);
-  return unique;
-};
+class ResourcePaths {
+  readonly #files = new Set<string>();
+  readonly #directories = new Set<string>();
+  readonly #copies = new Map<string, number>();
+
+  file(path: string): string {
+    const free = this.#free(
+      path,
+      (candidate) =>
+        !this.#files.has(candidate) && !this.#directories.has(candidate),
+    );
+    this.#files.add(free);
+    return free;
+  }
+
+  directory(path: string): string {
+    const free = this.#free(path, (candidate) => !this.#files.has(candidate));
+    this.#directories.add(free);
+    return free;
+  }
+
+  #free(path: string, isFree: (candidate: string) => boolean): string {
+    if (isFree(path)) return path;
+    let copy = this.#copies.get(path) ?? 2;
+    while (!isFree(`${path}@${String(copy)}`)) copy += 1;
+    this.#copies.set(path, copy + 1);
+    return `${path}@${String(copy)}`;
+  }
+}
 
 const entryMetadata = (
   node: QtResourceFileNode,
@@ -499,11 +523,13 @@ async function* decodedChunks(
   { signal, cancellationFailure }: ArtifactMemberLifecycle,
   onStateChange: (state: DecodedMemberReadState) => void,
 ): AsyncGenerator<Buffer> {
-  const damaged = (cause?: unknown): ArtifactReaderFailure =>
-    malformed(
-      `${entry.path} does not decompress to its declared ${String(entry.declaredSize)} bytes`,
-      { offset: entry.storedOffset, cause },
-    );
+  const damaged = (cause?: unknown): ArtifactReaderFailure => {
+    const limitation = `The ${entry.compression} data of ${entry.path} does not decompress to its declared ${String(entry.declaredSize)} bytes.`;
+    return new ArtifactEntryContentUnavailable(limitation, limitation, {
+      cause,
+      traversal: { status: "unknown", limitations: [limitation] },
+    });
+  };
   if (entry.storedBytes === 0) throw damaged();
   const decoder =
     entry.compression === "zlib"
@@ -511,7 +537,18 @@ async function* decodedChunks(
       : createZstdDecompress({
           params: { [constants.ZSTD_d_windowLogMax]: ZSTANDARD_WINDOW_LOG_MAX },
         });
-  const stored = readFileHandleChunks(handle, {
+  let sourceFailure: { readonly cause: unknown } | undefined;
+  const observed = {
+    read: async (...range: unknown[]) => {
+      try {
+        return await Reflect.apply(handle.read, handle, range);
+      } catch (cause: unknown) {
+        sourceFailure = { cause };
+        throw cause;
+      }
+    },
+  } as Pick<FileHandle, "read">;
+  const stored = readFileHandleChunks(observed, {
     start: entry.storedOffset,
     end: entry.storedOffset + entry.storedBytes - 1,
     signal,
@@ -531,8 +568,10 @@ async function* decodedChunks(
       onStateChange("pending");
     }
     await pumping;
+    if (delivered !== entry.declaredSize) throw damaged();
   } catch (cause: unknown) {
     onStateChange("failed");
+    if (sourceFailure !== undefined) throw sourceFailure.cause;
     throw cause instanceof ArtifactReaderFailure ? cause : damaged(cause);
   } finally {
     decoder.destroy();
