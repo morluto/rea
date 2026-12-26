@@ -176,6 +176,37 @@ it.each([
   },
 );
 
+it("gives equal embedded image-data one artifact at two locations", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit(
+      "shared.itb",
+      fitFixture({
+        images: [
+          { name: "target", data: Buffer.from("AAAA") },
+          {
+            name: "linked",
+            data: Buffer.from("AAAA"),
+            properties: { "image-data": dtString("target") },
+          },
+        ],
+      }),
+    ),
+  );
+  const [target, linked] = ["target", "linked"].map((name) =>
+    snapshot.occurrences.find(
+      (row) => row.logical_path === `images/${name}.bin`,
+    ),
+  );
+  expect(linked?.format_metadata).toMatchObject({ image_data: "target" });
+  expect(target?.artifact_id).toEqual(expect.any(String));
+  expect(linked?.artifact_id).toBe(target?.artifact_id);
+  expect(linked?.source_location?.offset).toEqual(expect.any(Number));
+  expect(target?.source_location?.offset).toEqual(expect.any(Number));
+  expect(linked?.source_location?.offset).not.toBe(
+    target?.source_location?.offset,
+  );
+});
+
 it.each(["crc32", "md5", "sha1", "sha256", "sha384", "sha512"])(
   "fails a %s hash mismatch naming the image, node and algorithm",
   async (algo) => {

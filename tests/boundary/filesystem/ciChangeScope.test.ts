@@ -611,6 +611,7 @@ it.each([
   [
     "scripts/lib/canonical-output-schema.mjs",
     [
+      "android_cli_mcp",
       "apple",
       "packet_capture",
       "signal_recording",
@@ -620,7 +621,10 @@ it.each([
       "go_binary",
     ],
   ],
-  ["scripts/lib/artifact-e2e.mjs", ["apple", "browser", "go_binary"]],
+  [
+    "scripts/lib/artifact-e2e.mjs",
+    ["android_cli_mcp", "apple", "browser", "go_binary"],
+  ],
 ])(
   "selects hosted consumers of shared verifier input %s",
   async (path, lanes) => {
@@ -1846,6 +1850,39 @@ const scopeCases = (expected: Record<string, boolean>, ...paths: string[]) =>
   paths.map((path): [string, Record<string, boolean>] => [path, expected]);
 
 it.each([
+  ...scopeCases(
+    { android_metadata: true, android_cli_mcp: false },
+    "scripts/lib/fixture-download.mjs",
+    "scripts/lib/verifier-file-sha256.mjs",
+    "tests/conformance/android/ReaJadxMetadataRegression.java",
+  ),
+  ...scopeCases(
+    { android_cli_mcp: true },
+    "scripts/verify/android/analysis.mjs",
+    "scripts/verify/android/windows-lifecycle.mjs",
+    "src/android/JadxConfiguration.ts",
+    "src/cli/androidCommands.ts",
+    "src/composition/android.ts",
+    "scripts/lib/jadx-configuration-inspection.mjs",
+    "scripts/lib/mcp-verifier-results.mjs",
+    "scripts/lib/owned-mcp-stdio.mjs",
+    "bridge/android/ReaJadxBridge.java",
+  ),
+  ...scopeCases(
+    { runtime: true, android_cli_mcp: true, android_metadata: false },
+    "scripts/lib/verifier-source-loader.mjs",
+    "scripts/lib/verify-commands.mjs",
+    "scripts/lib/verifier-command-owner.mts",
+  ),
+  [
+    "scripts/verify/jvm/outputs.mjs",
+    { android_metadata: false, android_cli_mcp: false },
+  ],
+])("routes real Android checks for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
+});
+
+it.each([
   [
     "scripts/verify-solc-artifacts.mjs",
     { code: true, evm: true, package: false, browser: false },
@@ -2456,6 +2493,17 @@ it.each<[string, string, string, Record<string, boolean>]>([
     verifyEvm,
     `${verifyEvm} && npm run compile`,
     { ...noHosts, runtime: true },
+  ],
+  [
+    "verify:android",
+    "npm run build:cached && node scripts/verify/android/analysis.mjs",
+    "npm run build:cached && node scripts/verify/android/analysis.mjs --verbose",
+    {
+      code: true,
+      android_metadata: false,
+      android_cli_mcp: true,
+      runtime: false,
+    },
   ],
   [
     "verify:keyed-archive",
