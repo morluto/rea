@@ -10,22 +10,20 @@ const row = (pid: number, parentPid: number): ProcessTableEntry => ({
   command: "modeled process",
 });
 
-it.each([false, true])(
-  "retains a wide family with an intermediate parent: %s",
-  (nested) => {
-    const children = Array.from({ length: 130_000 }, (_, index) =>
-      row(1002 + index, nested ? 1001 : 1000),
-    );
-    const intermediate = row(1001, 1000);
-    const expected = nested ? [intermediate, ...children] : children;
-    const table = [row(99, 0), row(1000, 0), ...expected];
-    const found = descendantsOf([1000], table);
-    expect(found).toHaveLength(nested ? 130_001 : 130_000);
-    expect(found.every((process, index) => process === expected[index])).toBe(
-      true,
-    );
-  },
-);
+it("retains a wide family directly and through an intermediate parent", () => {
+  const table = [row(99, 0), row(1000, 0), row(1001, 1000)];
+  for (let i = 0; i < 130_000; i++) table.push(row(1002 + i, 1001));
+  for (const [root, offset] of [
+    [1000, 2],
+    [1001, 3],
+  ] as const) {
+    const found = descendantsOf([root], table);
+    expect(found).toHaveLength(table.length - offset);
+    expect(
+      found.every((process, index) => process === table[index + offset]),
+    ).toBe(true);
+  }
+});
 
 it("keeps breadth-first table order across several parents", () => {
   const table = [

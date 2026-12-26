@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
 import type {
   ProcessIdentityObservation,
@@ -71,51 +71,30 @@ it("returns the live process start identity by PID", async () => {
 });
 
 it.each([
-  {
-    native: "absence",
-    observation: absent,
-    listed: true,
-    exit: "exited",
-    signal: "gone",
-  },
-  {
-    native: "zombie",
-    observation: readable(start, "zombie"),
-    listed: true,
-    exit: "exited",
-    signal: "gone",
-  },
-  {
-    native: "dead",
-    observation: readable(start, "dead"),
-    listed: true,
-    exit: "exited",
-    signal: "gone",
-  },
-  {
-    native: "replacement",
-    observation: readable(replacement),
-    listed: true,
-    exit: "exited",
-    signal: "identity-changed",
-  },
-  {
-    native: "unavailable",
-    observation: unavailable,
-    listed: false,
-    exit: "unverified",
-    signal: "unverified",
-  },
-  {
-    native: "live",
-    observation: readable(),
-    listed: false,
-    exit: "present",
-    signal: "signaled",
-  },
+  ["absence", absent, true, { exit: "exited", signal: "gone" }],
+  [
+    "zombie",
+    readable(start, "zombie"),
+    true,
+    { exit: "exited", signal: "gone" },
+  ],
+  ["dead", readable(start, "dead"), true, { exit: "exited", signal: "gone" }],
+  [
+    "replacement",
+    readable(replacement),
+    true,
+    { exit: "exited", signal: "identity-changed" },
+  ],
+  [
+    "unavailable",
+    unavailable,
+    false,
+    { exit: "unverified", signal: "unverified" },
+  ],
+  ["live", readable(), false, { exit: "present", signal: "signaled" }],
 ] as const)(
-  "uses native $native to decide exit and signal authority",
-  async ({ observation, listed, exit, signal }) => {
+  "uses native %s to decide exit and signal authority",
+  async (_native, observation, listed, { exit, signal }) => {
     const source = host(() => observation, listed);
     await expect(
       observeProcessStartIdentityExit(pid, start, source),
@@ -157,7 +136,8 @@ it.each([
           }
         : {}),
       environment: async () => {
-        if (token === "denied") throw new Error("environment denied");
+        if (!listed && token === "denied")
+          throw new Error("environment denied");
         if (token === "reused") identity = replacement;
         return {
           REA_PROCESS_RUN_ID: token === "foreign" ? "another-run" : runId,
@@ -181,6 +161,17 @@ it.each([
   },
 );
 
+const useInspectionClock = () => {
+  vi.useFakeTimers();
+  const clock = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => Date.now());
+  onTestFinished(() => {
+    clock.mockRestore();
+    vi.useRealTimers();
+  });
+};
+
 const exiting = readable(start, "exiting");
 
 it.each([
@@ -191,51 +182,45 @@ it.each([
 ] as const)(
   "settles an observed exit in progress that becomes %s",
   async (_mode, final, expected) => {
+    useInspectionClock();
     let reads = 0;
     const source = host(() => (++reads < 3 ? exiting : final));
     const observing = observeProcessStartIdentityExit(pid, start, source);
+    await vi.advanceTimersByTimeAsync(PROCESS_CLEANUP_VERIFICATION_GRACE_MS);
     await expect(observing).resolves.toBe(expected);
     expect(reads).toBe(3);
   },
 );
 
 it("reports exiting only after the cleanup grace expires and skips the wait for a live process", async () => {
-  vi.useFakeTimers();
-  const clock = vi
-    .spyOn(performance, "now")
-    .mockImplementation(() => Date.now());
-  try {
-    const exitingOutcome = vi.fn();
-    const observing = observeProcessStartIdentityExit(
-      pid,
-      start,
-      host(() => exiting),
-    ).then(exitingOutcome);
-    let liveReads = 0;
-    const liveOutcome = vi.fn();
-    const observingLive = observeProcessStartIdentityExit(
-      pid,
-      start,
-      host(() => {
-        liveReads += 1;
-        return readable(start, "non-zombie");
-      }),
-    ).then(liveOutcome);
-    await vi.advanceTimersByTimeAsync(
-      PROCESS_CLEANUP_VERIFICATION_INTERVAL_MS - 1,
-    );
-    expect(liveOutcome).toHaveBeenCalledExactlyOnceWith("present");
-    expect(liveReads).toBe(1);
-    await vi.advanceTimersByTimeAsync(
-      PROCESS_CLEANUP_VERIFICATION_GRACE_MS -
-        PROCESS_CLEANUP_VERIFICATION_INTERVAL_MS,
-    );
-    expect(exitingOutcome).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(exitingOutcome).toHaveBeenCalledExactlyOnceWith("exiting");
-    await Promise.all([observing, observingLive]);
-  } finally {
-    clock.mockRestore();
-    vi.useRealTimers();
-  }
+  useInspectionClock();
+  const exitingOutcome = vi.fn();
+  const observing = observeProcessStartIdentityExit(
+    pid,
+    start,
+    host(() => exiting),
+  ).then(exitingOutcome);
+  let liveReads = 0;
+  const liveOutcome = vi.fn();
+  const observingLive = observeProcessStartIdentityExit(
+    pid,
+    start,
+    host(() => {
+      liveReads += 1;
+      return readable(start, "non-zombie");
+    }),
+  ).then(liveOutcome);
+  await vi.advanceTimersByTimeAsync(
+    PROCESS_CLEANUP_VERIFICATION_INTERVAL_MS - 1,
+  );
+  expect(liveOutcome).toHaveBeenCalledExactlyOnceWith("present");
+  expect(liveReads).toBe(1);
+  await vi.advanceTimersByTimeAsync(
+    PROCESS_CLEANUP_VERIFICATION_GRACE_MS -
+      PROCESS_CLEANUP_VERIFICATION_INTERVAL_MS,
+  );
+  expect(exitingOutcome).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(exitingOutcome).toHaveBeenCalledExactlyOnceWith("exiting");
+  await Promise.all([observing, observingLive]);
 });
