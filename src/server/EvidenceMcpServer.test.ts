@@ -761,7 +761,7 @@ describe("unknown MCP tool remediation", () => {
     expect(inScopeMessage).not.toContain("decompile_all");
     await expect(
       client.callTool({ name: "decompile_all", arguments: {} }),
-    ).rejects.toThrow(/disabled.*Ask.*--tool-pack/u);
+    ).rejects.toThrow(/disabled.*Ask.*--tool-families session,enhanced\./u);
   });
 });
 

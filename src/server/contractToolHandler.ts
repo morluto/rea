@@ -12,7 +12,7 @@ import type {
   ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
 import {
-  projectRetainedAnalysis,
+  projectCompletedRetainedAnalysis,
   summarizeRetainedAnalysis,
 } from "../application/analysisView/AnalysisViewService.js";
 import {
@@ -128,10 +128,11 @@ export const createRetainedSummaryToolHandler = <
         }
         const inspected = await operation.summary(input, options);
         return detail === "summary" && inspected.ok
-          ? projectRetainedAnalysis(
+          ? projectCompletedRetainedAnalysis(
               inspected.value,
               retention,
               view ?? { kind: "summary" },
+              options.signal,
             )
           : inspected;
       }
@@ -157,10 +158,11 @@ export const createRetainedSummaryToolHandler = <
         options,
       );
       return detail === "summary" && inspected.ok
-        ? projectRetainedAnalysis(
+        ? projectCompletedRetainedAnalysis(
             inspected.value,
             retention,
             view ?? { kind: "summary" },
+            options.signal,
           )
         : inspected;
     },

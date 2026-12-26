@@ -47,8 +47,9 @@ export const decodeHarCapture = (
   const emptyExpiryEntries = new Set(emptyExpiryAdaptation?.entries);
   const nullStringAdaptation = adaptations.nullStrings;
   const nullStringEntries = new Set(nullStringAdaptation?.entries);
-  const { firefoxOmissions } = adaptations;
+  const { firefoxOmissions, negativeTimings } = adaptations;
   const firefoxOmissionEntries = new Set(firefoxOmissions?.entries);
+  const negativeTimingEntries = new Set(negativeTimings?.entries);
   const ipv6Limitations =
     ipv6Adaptation === null
       ? []
@@ -116,6 +117,11 @@ export const decodeHarCapture = (
               `This capture declares ${firefoxOmissions.producer} and leaves out values that HAR requires, in one or more of cache.afterRequest, timings, request.headersSize, response.headersSize or response.content.size. The recorded values are retained; only the validation copy omits the cache entry and fills in the others. A missing value is unknown, and a time of 0 with empty timings is not a measurement. Producer declarations are not authenticated.`,
             ]
           : []),
+        ...(negativeTimings !== undefined && negativeTimingEntries.has(ordinal)
+          ? [
+              `This capture declares ${negativeTimings.producer} and reports a negative timings.wait, or a negative timings.blocked other than -1, which its HAR writer can calculate for a redirect, a cached response or a request without a response. The recorded values are retained; only the validation copy replaces them. A negative time is not a measurement. Producer declarations are not authenticated.`,
+            ]
+          : []),
         ...(timingAdaptation !== null && failedRequests.has(ordinal)
           ? [
               `This capture declares ${timingAdaptation.producer} and records a failed request with unavailable timings (-1). The original failure and timing sentinels are retained; only the validation copy substitutes nonnegative timings. Producer declarations are not authenticated.`,
@@ -168,7 +174,8 @@ const projectHar = (
           `HAR exceeds max_nesting_depth (${String(maxDepth)} levels).`,
           buildPointer(),
         );
-      if (item instanceof LosslessNumber) return validationNumber(item.value);
+      if (item instanceof LosslessNumber)
+        return validationNumber(item.value, path);
       if (
         typeof item === "string" ||
         item === null ||
@@ -345,10 +352,19 @@ const projectHar = (
   };
 };
 
-const validationNumber = (literal: string): number => {
+const validationNumber = (literal: string, path: readonly string[]): number => {
   const nearest = Number(literal);
+  if (Number.isFinite(nearest)) {
+    if (!Number.isInteger(nearest)) return nearest;
+  } else if (
+    path.length === 5 &&
+    path[0] === "log" &&
+    path[1] === "entries" &&
+    path[3] === "timings"
+  ) {
+    return nearest;
+  }
   if (integerLexeme(literal)) return nearest;
-  if (Number.isFinite(nearest) && !Number.isInteger(nearest)) return nearest;
   return literal.startsWith("-") ? -0.5 : 0.5;
 };
 

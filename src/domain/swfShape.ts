@@ -154,8 +154,8 @@ export class ShapeGradient {
 
   paint(
     attribute: "fill" | "stroke",
-    spread = "pad",
-    interpolation = "sRGB",
+    spread: string,
+    interpolation: string,
     focal = 0,
   ): Paint {
     const { id } = this;
@@ -183,6 +183,22 @@ export class ShapeGradient {
   }
 }
 
+export const readGradientHeader = (input: ShapeReader, kind: number) => {
+  const spread = ["pad", "reflect", "repeat"][input.bits(2)];
+  const interpolation = ["sRGB", "linearRGB"][input.bits(2)];
+  const count = input.bits(4);
+  const legacy = input.code === 2 || input.code === 22 || input.code === 32;
+  if (
+    !spread ||
+    !interpolation ||
+    !count ||
+    (input.code !== 83 && (count > 8 || kind === 0x13)) ||
+    (legacy && (spread !== "pad" || interpolation !== "sRGB"))
+  )
+    throw new ShapeStop("malformed");
+  return { spread, interpolation, count };
+};
+
 const paintStyle = (
   input: ShapeReader,
   work: Budget,
@@ -195,20 +211,7 @@ const paintStyle = (
   if (kind !== 0x10 && kind !== 0x12 && kind !== 0x13)
     throw new ShapeStop("unsupported");
   const gradient = new ShapeGradient(input, id, kind);
-  const spread = ["pad", "reflect", "repeat"][input.bits(2)];
-  const interpolation = ["sRGB", "linearRGB"][input.bits(2)];
-  const count = input.bits(4);
-  if (
-    !count ||
-    !spread ||
-    !interpolation ||
-    (input.code !== 83 &&
-      (kind === 0x13 ||
-        count > 8 ||
-        spread !== "pad" ||
-        interpolation !== "sRGB"))
-  )
-    throw new ShapeStop("malformed");
+  const { spread, interpolation, count } = readGradientHeader(input, kind);
   reserve(work, count);
   for (let i = 0; i < count; i++) gradient.readStop(input);
   const focal = kind === 0x13 ? input.short(true) : 0;

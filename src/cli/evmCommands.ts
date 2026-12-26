@@ -1,6 +1,7 @@
 import type { Logger } from "pino";
 
 import { evmInterfaceModule } from "../composition/evm.js";
+import { DECODE_SOLIDITY_ABI_PAYLOAD_CONTRACT } from "../contracts/evm/solidityAbiPayloadToolContracts.js";
 import {
   MAP_SOLIDITY_SOURCE_CONTRACT,
   VERIFY_SOLIDITY_METADATA_CONTRACT,
@@ -98,6 +99,41 @@ export const registerEvmCommands = (
           await import("../composition/soliditySourceMap.js")
         ).createSoliditySourceMapService(),
       "rea-solidity-source-map",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    DECODE_SOLIDITY_ABI_PAYLOAD_CONTRACT,
+    {
+      description:
+        "Decode local calldata, return data, revert data or an event log with a Solidity ABI",
+      positionals: ["abi_path", "path", "encoding", "role"],
+      callerPaths: ["abi_path", "path"],
+      fields: {
+        abi_path: { description: "Local ABI JSON, artifact or solc metadata" },
+        path: { description: "Local payload file" },
+        encoding: { description: "Selected payload representation" },
+        role: { description: "What the payload is" },
+        function: {
+          description: "Called function's signature, for return_data only",
+        },
+        topics: {
+          description: "Log topic, repeated in order, for event_log only",
+        },
+        max_abi_bytes: { description: "Maximum ABI file size in bytes" },
+        max_file_bytes: { description: "Maximum payload file size in bytes" },
+        max_decoded_words: {
+          description: "Maximum decoded size in 32-byte words",
+        },
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/solidityAbiPayload.js")
+        ).createSolidityAbiPayloadService(),
+      "rea-solidity-abi-payload",
     ),
   );
 };

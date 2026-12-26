@@ -1,5 +1,5 @@
 import type { DirectAnalysisResult } from "../application/DirectAnalysisCleanup.js";
-import { directFailureOutcome } from "./directAnalysisFailure.js";
+import { directAnalysisOutcome } from "./directAnalysisFailure.js";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   explicitValuesOccurIn,
@@ -54,11 +54,10 @@ import { isRecord } from "../kernel/isRecord.js";
 import {
   CliOutcome,
   cliAnalysisFailure,
-  cliFailureOutcome,
-  cliOutcomeFromProjection,
+  cliFailureFromDocument,
+  cliOutcomeFromResult,
 } from "../cliLogging.js";
 import { bindCliEvidenceCallerPath } from "./cliEvidenceCallerPath.js";
-import type { AnalysisResultWithSources } from "../application/investigation/recordEvidenceSources.js";
 
 interface CliEvidencePublication {
   readonly view?: AnalysisViewRequest;
@@ -104,7 +103,7 @@ export const deliverCliAnalysisEvidence = async (
       signal,
       undefined,
       { redactFailure },
-    ).then(cliOutcomeFromProjection);
+    ).then(cliOutcomeFromResult);
   const callerInputPath =
     input.callerInputPath === undefined ||
     revealsSensitiveValue(input.callerInputPath, input)
@@ -122,7 +121,7 @@ export const deliverCliAnalysisEvidence = async (
     undefined,
     { redactFailure },
   );
-  return publishCliEvidenceOutcome(cliOutcomeFromProjection(complete), {
+  return publishCliEvidenceOutcome(cliOutcomeFromResult(complete), {
     operation,
     signal,
     detail,
@@ -164,9 +163,7 @@ const withUndeliveredSourceClosure = async (
 };
 
 export const publishCliAnalysisEvidence = (
-  result:
-    | AnalysisResultWithSources<Evidence, JsonValue>
-    | DirectAnalysisResult<Evidence>,
+  result: DirectAnalysisResult<Evidence>,
   input: CliEvidencePublication,
 ): Promise<CliOutcome> => {
   const capturedSources = [
@@ -174,7 +171,7 @@ export const publishCliAnalysisEvidence = (
     ...(result.sourceEvidence ?? []),
   ];
   return publishCliEvidenceOutcome(
-    result.ok ? new CliOutcome(result.value) : directFailureOutcome(result),
+    directAnalysisOutcome(result),
     capturedSources.length === 0
       ? input
       : { ...input, sourceEvidence: capturedSources },
@@ -200,7 +197,7 @@ export const publishCliEvidenceOutcome = async (
             document,
           )
         : await publishFailurePartialEvidence(document, evidenceOutput, input);
-    return failure === document ? initial : cliFailureOutcome(failure);
+    return failure === document ? initial : cliFailureFromDocument(failure);
   }
   const complete = parseEvidence(initial.value);
   recordCliDeliveredEvidence(complete);
@@ -224,7 +221,7 @@ export const publishCliEvidenceOutcome = async (
   if (!published.ok) {
     const failure = projectFailure(published.error.error);
     if (published.error.viewRefused === true)
-      return cliFailureOutcome(
+      return cliFailureFromDocument(
         await publishRefusedViewParent(
           failure,
           complete,
@@ -232,7 +229,7 @@ export const publishCliEvidenceOutcome = async (
           input,
         ),
       );
-    return cliFailureOutcome(
+    return cliFailureFromDocument(
       published.error.committed
         ? failure
         : await withUndeliveredSourceClosure(failure, input),
@@ -692,9 +689,7 @@ const retainOverBudgetFailure = async (
   if (retained?.ok !== true || retained.value.path === undefined)
     return failure;
   const envelopeBytes =
-    envelope === undefined
-      ? 0
-      : jsonValueByteLength(envelope as unknown as JsonValue) - 1;
+    envelope === undefined ? 0 : jsonValueByteLength(envelope) - 1;
   const summary = boundedFailureSummary(
     projection,
     budget.bytes - envelopeBytes,
