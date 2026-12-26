@@ -2153,13 +2153,14 @@ current setting. For Windows PE resource analysis, the exact name is
 `WindowsResourceReference`. Disabling an analyzer skips the facts it would have
 produced.
 
-To enable a named Ghidra auto-analyzer that Ghidra leaves off by default (for
-example, the variadic signature override that recovers printf arguments on
-Apple arm64):
+To enable a named Ghidra auto-analyzer that Ghidra leaves off by default:
 
 ```bash
-export REA_GHIDRA_ENABLED_ANALYZERS="Variadic Function Signature Override"
+export REA_GHIDRA_ENABLED_ANALYZERS="Aggressive Instruction Finder"
 ```
+
+Ghidra 12.2 already enables `Variadic Function Signature Override`, which
+recovers printf arguments on Apple arm64, so it needs no setting.
 
 This mirrors `REA_GHIDRA_DISABLED_ANALYZERS`: the same comma-separated exact
 names and limits, applied by a pre-script before seeds and auto-analysis, and
