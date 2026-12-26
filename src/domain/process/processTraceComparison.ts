@@ -4,6 +4,7 @@ import {
   processTraceComparisonResultSchema,
   type ProcessTraceComparisonResult,
   type EvaluatedSide,
+  type PredicateRejection,
 } from "./processTraceEvaluation.js";
 import {
   processTraceSpecificationSchema,
@@ -17,6 +18,7 @@ export const evaluateProcessTraceComparison = (
 ): {
   readonly result: ProcessTraceComparisonResult;
   readonly diagnostics: readonly NonNullable<EvaluatedSide["diagnostic"]>[];
+  readonly rejectedPredicates: readonly PredicateRejection[];
 } => {
   const specification =
     processTraceSpecificationSchema.parse(specificationInput);
@@ -49,6 +51,10 @@ export const evaluateProcessTraceComparison = (
   });
   return {
     result,
+    rejectedPredicates: [
+      ...leftEvaluation.rejectedPredicates,
+      ...rightEvaluation.rejectedPredicates,
+    ],
     diagnostics: [leftEvaluation.diagnostic, rightEvaluation.diagnostic].filter(
       (value): value is NonNullable<EvaluatedSide["diagnostic"]> =>
         value !== null,

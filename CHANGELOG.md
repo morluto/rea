@@ -2996,6 +2996,8 @@
 
 - Reduce repeated work when attributing differences in large process traces. [#19855](https://github.com/morluto/rea/pull/19855). Thanks @ShuaixinHuang01.
 
+- Ignore terminal timestamps that the trace accepts when locating the first rejected process or terminal observation. [#9646](https://github.com/morluto/rea/pull/9646). Thanks @chessing234.
+
 - Allow provider process cleanup to retry after a stop attempt rejects. [#19818](https://github.com/morluto/rea/pull/19818). Thanks @ShuaixinHuang.
 
 - Reduce the size of the parent-artifact lookup during inventory graph finalization.
