@@ -470,6 +470,9 @@ describe("parseWmDensityOutput", () => {
     expect(parseWmDensityOutput("Physical density: 420\n")).toEqual(
       expectedDensity(420, null),
     );
+    expect(
+      parseWmDensityOutput(`Physical density: ${Number.MAX_SAFE_INTEGER}\n`),
+    ).toEqual(expectedDensity(Number.MAX_SAFE_INTEGER, null));
   });
 
   // Older builds print the physical density as a bare number
@@ -496,6 +499,7 @@ describe("parseWmDensityOutput", () => {
     const zero = " \tOverride density: 0  \t";
     const word = " \tPhysical density: many  \t";
     const bareZero = " \t0  \t";
+    const overflow = ` \tOverride density: ${"9".repeat(400)}  \t`;
     expect(
       parseWmDensityOutput(
         `${unsafe}\nPhysical density: 320\n${zero}\nOverride density: 480\n`,
@@ -512,13 +516,18 @@ describe("parseWmDensityOutput", () => {
       },
     });
     expect(
-      parseWmDensityOutput(`420\nPhysical density: 320\n${word}\n480\n`),
+      parseWmDensityOutput(
+        `420\nPhysical density: 320\n${word}\n480\n${overflow}\n`,
+      ),
     ).toEqual({
       physical: null,
       override: null,
       numericIssues: {
-        sample: [issue("physical_density", "invalid_format", word)],
-        total: 1,
+        sample: [
+          issue("physical_density", "invalid_format", word),
+          issue("override_density", "unsafe_integer", overflow),
+        ],
+        total: 2,
       },
     });
     expect(parseWmDensityOutput(`${bareZero}\n420\n`)).toEqual({
