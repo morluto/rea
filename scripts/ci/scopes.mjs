@@ -337,6 +337,8 @@ const PATH_SCOPES = {
     "docs/guides/native/windows-prefetch.md",
     "src/artifacts/MegaDriveRomArtifactReader*.ts",
     "src/domain/megaDriveRom*.ts",
+    "src/artifacts/VpkArtifactReader*.ts",
+    "src/domain/vpk*.ts",
     "src/artifacts/N64RomArtifactReader*.ts",
     "src/domain/n64Rom*.ts",
     "src/domain/java/javaCardCap*.ts",

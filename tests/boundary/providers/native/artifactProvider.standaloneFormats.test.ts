@@ -14,6 +14,7 @@ import { anvilRegionFixture } from "../../../../src/domain/anvilRegion.fixture.j
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
+import { vpk } from "../../../../src/domain/vpk.fixture.js";
 import {
   gameBoyRom,
   gbaRom,
@@ -307,6 +308,20 @@ it.each([
     });
   },
 );
+
+it("lists VPK members and marks companion-archive bytes unavailable", async () => {
+  const { format, occurrence } = await inspectBytes("pak01_dir.vpk", vpk());
+
+  expect(format).toBe("vpk");
+  expect(occurrence("models/crate.mdl")).toMatchObject({
+    hash_status: "unavailable",
+    format_metadata: {
+      kind: "vpk-entry",
+      storage: "archive",
+      archive_index: 3,
+    },
+  });
+});
 
 it("keeps bytes that only resemble a pyc frame unsupported", async () => {
   const path = await fixturePath(

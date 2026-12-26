@@ -47,6 +47,7 @@ import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
+import { VpkArtifactReader } from "./VpkArtifactReader.js";
 import { HeaderOnlyArtifactReader } from "./HeaderOnlyArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
 import {
@@ -453,6 +454,18 @@ const NON_ZIP_FORMATS = {
         path,
         admittedAs("godot-pck", options),
         options.readerLimits?.godot,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  vpk: container("vpk", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "VPK inventory reads the version 1 or 2 header and directory tree and serves members stored in this file. Members stored in numbered companion archives are listed without bytes. Declared CRC32 values and the version 2 checksum and signature sections are not checked, and maps, materials, models and scripts were not decoded.",
+    createReader: (path, options) =>
+      new VpkArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.vpk,
         options.readerLimits?.expanded_bytes,
       ),
   }),

@@ -64,6 +64,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "psx-exe",
   "zip",
   "godot-pck",
+  "vpk",
   "unityfs",
   "wxapkg",
   "jimage",

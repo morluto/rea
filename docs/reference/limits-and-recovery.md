@@ -1195,6 +1195,7 @@ member counts `bun.module_count`, `dotnet_bundle.entry_count`,
 `dotnet_resources.resource_count` and `dotnet_assembly.resource_count`. An explicit `artifact_limits`
 field wins for that call; otherwise the runtime override, then the launch
 seed, then the default applies (see [precedence](#precedence-and-lifetime)).
+`vpk.entry_count` follows the same setting and order.
 A refusal at one of those fields also reports `details.limit` as that
 setting's limit, with the field as `parameter` and the value's `source`, so the
 recovery names both routes: the field for one large artifact, then

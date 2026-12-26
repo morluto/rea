@@ -2272,6 +2272,13 @@ const readOccurrence = async (
       state,
     );
   }
+  if (
+    located !== null &&
+    !compressed &&
+    occurrence.declared_size !== null &&
+    located.length < occurrence.declared_size
+  )
+    return readAssembledMember(input, occurrence, budget, state);
   if (located !== null && !compressed && parent !== undefined) {
     if (
       parent.parent_occurrence_id === null &&
@@ -2678,6 +2685,32 @@ const readListedEntry = async (
   } catch (cause) {
     rethrowReadFailure(cause);
     pushLimitation(state, `Could not read ${entry.path} from ${filePath}.`);
+    return { kind: "unread" };
+  }
+};
+
+const readAssembledMember = async (
+  input: ConsumeInput,
+  occurrence: InventoryOccurrence,
+  budget: number,
+  state: ScanState,
+): Promise<MemberRead> => {
+  const bound = input.inventoryMembers?.entryForOccurrence(
+    occurrence.occurrence_id,
+  );
+  if (bound === undefined || bound.entry.kind !== "file")
+    return { kind: "unread" };
+  try {
+    return await readEntryBytes(
+      bound.reader,
+      bound.entry,
+      budget,
+      state,
+      input.signal,
+    );
+  } catch (cause) {
+    rethrowReadFailure(cause);
+    pushLimitation(state, `Could not read ${occurrence.logical_path}.`);
     return { kind: "unread" };
   }
 };

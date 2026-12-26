@@ -21,6 +21,10 @@ import {
   androidSuperPartitionMetadataSchema,
 } from "./formatMetadata/androidSuperImageMetadata.js";
 import {
+  vpkEntryMetadataSchema,
+  vpkMetadataSchema,
+} from "./formatMetadata/vpkMetadata.js";
+import {
   gameBoyRomEntryMetadataSchema,
   gameBoyRomMetadataSchema,
   gbaRomEntryMetadataSchema,
@@ -168,6 +172,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   }),
   godotPckMetadataSchema,
   godotPckEntryMetadataSchema,
+  vpkMetadataSchema,
+  vpkEntryMetadataSchema,
   unityFsMetadataSchema,
   unityFsEntryMetadataSchema,
   jimageMetadataSchema,
@@ -328,6 +334,8 @@ const declarationsByKind: {
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
     "index and declared_offset are layout; md5_status and the encryption flag repeat occurrence facts; the delta flag says how to read the stored bytes, which content comparison covers; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
+  vpk: "Its fields come from the package's own bytes, which content comparison covers.",
+  "vpk-entry": declaredFields("declared_crc32"),
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),

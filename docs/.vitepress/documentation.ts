@@ -525,6 +525,7 @@ export const documentationSections = [
         "/java-card-cap",
         "guides/artifacts/",
       ),
+      guideAtRoute("Valve VPK packages", "/vpk-packages", "guides/artifacts/"),
       guideAtRoute("Ren'Py archives", "/renpy-archives", "guides/artifacts/"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
