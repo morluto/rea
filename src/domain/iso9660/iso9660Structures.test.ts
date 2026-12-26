@@ -251,6 +251,21 @@ it("ignores a Joliet designation after the start of the escape field", () => {
   });
 });
 
+it("reports nonzero bytes after the Joliet escape sequence", () => {
+  const { bytes, layout } = buildIso9660Image({ joliet: true });
+  const sector = layout.primaryDescriptor + ISO9660_SECTOR_BYTES;
+  bytes[sector + 91] = 0x20;
+  const parsed = descriptors(bytes);
+  expect(parsed).toMatchObject({
+    ok: true,
+    value: { jolietLevel: 3, treeCoverage: "unknown" },
+  });
+  if (!parsed.ok) return;
+  expect(parsed.value.limitations).toContain(
+    `1 nonzero byte(s) after the Joliet escape sequence in the supplementary volume descriptor, the first at offset ${String(sector + 91)}, were not interpreted.`,
+  );
+});
+
 it("keeps the primary tree when a Joliet descriptor is not eligible", () => {
   for (const [at, value, reason] of [
     [6, 2, "descriptor version is 2"],

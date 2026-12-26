@@ -246,6 +246,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_macho_function_starts", { path: nul }],
   ["inspect_apple_ips", { path: nul }],
   ["inspect_provisioning_profile", { path: nul }],
+  ["inspect_privacy_manifests", { path: nul }],
   ["inspect_devicetree", { path: nul }],
   ["inspect_kernel_module", { path: nul }],
   ["inspect_elf_dependencies", { path: nul }],

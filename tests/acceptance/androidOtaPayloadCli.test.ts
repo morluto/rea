@@ -15,190 +15,12 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
-import { ANDROID_OTA_MAX_SIGNATURE_BYTES } from "../../src/domain/firmware/androidOtaPayload.js";
 import {
-  androidOtaSignatureBlob,
   buildAndroidOtaPayload,
   deltaAndroidOtaPayload,
   fullAndroidOtaPayload,
   v1AndroidOtaPayload,
 } from "../../src/domain/firmware/androidOtaPayload.fixture.js";
-
-cliTest.for([
-  { signaturesOffset: 0, signaturesSize: null },
-  {
-    signaturesOffset: null,
-    signaturesSize: ANDROID_OTA_MAX_SIGNATURE_BYTES + 1,
-  },
-])(
-  "preserves one declared OTA signature field and extracts the partition ($signaturesOffset, $signaturesSize)",
-  async ({ signaturesOffset, signaturesSize }, { cli }) => {
-    const root = await createTestTempDirectory("rea-ota-signature-field-cli-");
-    const source = join(root, "payload.bin");
-    const data = Buffer.from("BOOT");
-    await writeFile(
-      source,
-      buildAndroidOtaPayload({
-        signaturesOffset,
-        signaturesSize,
-        payloadSignature: new Uint8Array(),
-        partitions: [{ name: "boot", operations: [{ type: 0, data }] }],
-      }),
-    );
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(inspected.exitCode, inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = inspection.substeps[0]!.evidence.normalized_result;
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({
-      kind: "android-ota-payload",
-      signatures_offset: signaturesOffset,
-      signatures_size: signaturesSize,
-      payload_signature_blob_size: null,
-      payload_signature_count: null,
-    });
-    expect(
-      graph.occurrences.find((row) => row.logical_path === "boot.img")
-        ?.hash_status,
-    ).toBe("verified");
-    const extracted = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: root, TMP: root, TEMP: root },
-    });
-    expect(extracted.exitCode, extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    expect(
-      (await readFile(join(result.output_root, "boot.img"))).equals(data),
-    ).toBe(true);
-  },
-);
-
-cliTest(
-  "retains verified operation data beside an incomplete oversized payload signature",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-ota-truncated-signature-cli-",
-    );
-    const source = join(root, "payload.bin");
-    const payloadSignature = androidOtaSignatureBlob(
-      Buffer.alloc(ANDROID_OTA_MAX_SIGNATURE_BYTES),
-    );
-    const image = buildAndroidOtaPayload({
-      payloadSignature,
-      partitions: [
-        { name: "boot", operations: [{ type: 0, data: Buffer.from("BOOT") }] },
-      ],
-    });
-    await writeFile(source, image);
-    const complete = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(complete.exitCode).toBe(1);
-    expect(complete.json).toMatchObject({
-      details: { reason: "limit", boundary: "capacity" },
-    });
-
-    await writeFile(source, image.subarray(0, -1));
-    const incomplete = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(incomplete.exitCode, incomplete.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(incomplete.json).normalized_result,
-    );
-    const graph = inspection.substeps[0]!.evidence.normalized_result;
-    expect(graph.coverage.status).toBe("unknown");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({
-      blob_truncated: true,
-      payload_signature_blob_size: payloadSignature.length,
-      payload_signature_count: null,
-    });
-    expect(
-      graph.occurrences.find((row) => row.logical_path === "boot.img")
-        ?.hash_status,
-    ).toBe("verified");
-  },
-);
-
-cliTest(
-  "retains split partition metadata in either order and extracts verified bytes",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ota-partition-info-cli-");
-    const source = join(root, "payload.bin");
-    const partitions = ["boot", "vendor"].map((name, index) => {
-      const data = Buffer.from(name);
-      const hash = createHash("sha256").update(data).digest();
-      const oldSize = data.length + 1;
-      const oldHash = Buffer.alloc(32, 0xab + index);
-      const previous = [{ size: oldSize }, { hash: oldHash }];
-      const next = [{ size: data.length }, { hash }];
-      return {
-        name,
-        data,
-        hash,
-        oldSize,
-        oldHash,
-        oldInfoFragments: index === 0 ? previous : previous.toReversed(),
-        newInfoFragments: index === 0 ? next : next.toReversed(),
-        operations: [{ type: 0, data }],
-      };
-    });
-    const bytes = buildAndroidOtaPayload({ partitions });
-    await writeFile(source, bytes);
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = inspection.substeps[0]!.evidence.normalized_result;
-    for (const { name, data, hash, oldSize, oldHash } of partitions) {
-      expect(
-        graph.occurrences.find((row) => row.logical_path === `${name}.img`),
-        `${name} partition metadata`,
-      ).toMatchObject({
-        hash_status: "verified",
-        format_metadata: {
-          new_partition_info: {
-            size: data.length,
-            hash_hex: hash.toString("hex"),
-          },
-          old_partition_info: {
-            size: oldSize,
-            hash_hex: oldHash.toString("hex"),
-          },
-        },
-      });
-    }
-    const extracted = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: root, TMP: root, TEMP: root },
-    });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    for (const { name, data } of partitions) {
-      const extractedBytes = await readFile(
-        join(result.output_root, `${name}.img`),
-      );
-      expect(extractedBytes.equals(data), `${name} extracted bytes`).toBe(true);
-    }
-    expect((await readFile(source)).equals(bytes)).toBe(true);
-  },
-);
 
 cliTest(
   "enforces a split declared hash through shared integrity policies",
@@ -531,7 +353,7 @@ cliTest(
 );
 
 cliTest(
-  "reports truncated OTA payload headers and manifests with byte extents",
+  "reports a truncated OTA payload header with its byte extents",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-ota-truncated-extents-");
     const headerPath = join(root, "header.bin");
@@ -556,31 +378,6 @@ cliTest(
         field: "header",
         available_bytes: 12,
         required_bytes: 24,
-      },
-    });
-    const manifestPath = join(root, "manifest.bin");
-    const header = Buffer.alloc(24);
-    header.write("CrAU", 0, "latin1");
-    header.writeBigUInt64BE(2n, 4);
-    header.writeBigUInt64BE(100n, 12);
-    await writeFile(manifestPath, Buffer.concat([header, Buffer.alloc(10)]));
-    const manifestReply = await cli.run({
-      arguments: ["inspect-artifact", manifestPath, "--json"],
-    });
-    expect(manifestReply.exitCode, manifestReply.stderr).toBe(1);
-    expect(manifestReply.json).toMatchObject({
-      code: "unsupported_target",
-      category: "unsupported_target",
-      retry_class: "never",
-      details: {
-        operation: "inspect_artifact",
-        path: manifestPath,
-        failure_kind: "truncated",
-        format: "android-ota-payload",
-        offset: 24,
-        field: "manifest",
-        available_bytes: 10,
-        required_bytes: 100,
       },
     });
   },

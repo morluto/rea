@@ -59,6 +59,14 @@ const INITIALIZED_PAGE_STATES: ReadonlySet<EspNvsPageState> = new Set([
 const ENTRIES_PER_PAGE = ESP_NVS_ENTRY_COUNT;
 const PAGES_PER_YIELD = 16;
 
+const firstNonErasedHeaderReservedByte = (
+  bytes: Uint8Array,
+): number | undefined => {
+  for (let i = 9; i < Math.min(bytes.length, 28); i += 1)
+    if (bytes[i] !== 0xff) return i;
+  return undefined;
+};
+
 const espNvsPageExtent = (prefix: Uint8Array): number | undefined => {
   if (prefix.length < 9) return undefined;
   const state = PAGE_STATES.get(readUint32At(prefix, 0, true));
@@ -66,8 +74,7 @@ const espNvsPageExtent = (prefix: Uint8Array): number | undefined => {
     return undefined;
   const versionByte = prefix[8]!;
   if (versionByte !== 0xfe && versionByte !== 0xff) return undefined;
-  for (let i = 9; i < Math.min(prefix.length, 28); i += 1)
-    if (prefix[i] !== 0xff) return undefined;
+  if (firstNonErasedHeaderReservedByte(prefix) !== undefined) return undefined;
   const headerBytes = Math.min(prefix.length, ESP_NVS_ENTRY_TABLE_OFFSET);
   if (headerBytes > 28) {
     const crc = espIdfCrc32(prefix.subarray(4, 28));
@@ -138,11 +145,17 @@ const undecodedReason = (
   state: EspNvsPageState,
   headerCrcValid: boolean,
   versionByte: number,
+  reservedByte: number | undefined,
+  reservedValue: number | undefined,
 ): string => {
   if (!headerCrcValid)
     return "its header failed CRC32, which whole-flash encryption or damage produces; NVS encryption leaves page headers in plaintext";
-  if (READABLE_PAGE_STATES.has(state))
-    return `its format version byte 0x${byteToHex(versionByte)} is not ESP-IDF v1 (0xff) or v2 (0xfe)`;
+  if (READABLE_PAGE_STATES.has(state)) {
+    if (versionByte !== 0xfe && versionByte !== 0xff)
+      return `its format version byte 0x${byteToHex(versionByte)} is not ESP-IDF v1 (0xff) or v2 (0xfe)`;
+    if (reservedByte !== undefined)
+      return `its reserved header byte at offset ${String(reservedByte)} is 0x${byteToHex(reservedValue ?? 0)} instead of 0xff`;
+  }
   if (state === "corrupt") return "firmware marked it CORRUPT (0xfffffff0)";
   if (state === "invalid") return "its state is INVALID (0)";
   return "its state is not an ESP-IDF page state";
@@ -316,10 +329,12 @@ const decodeSinglePage = (
     readUint32At(pageBytes, 28, true);
   const formatVersion: EspNvsPageSummary["format_version"] =
     versionByte === 0xfe ? "v2" : versionByte === 0xff ? "v1" : "unknown";
+  const reservedByte = firstNonErasedHeaderReservedByte(pageBytes);
   const entriesDecoded =
     headerCrcValid &&
     READABLE_PAGE_STATES.has(state) &&
-    formatVersion !== "unknown";
+    formatVersion !== "unknown" &&
+    reservedByte === undefined;
 
   if (tallies.illegal > 0)
     recordAnomaly(
@@ -330,7 +345,7 @@ const decodeSinglePage = (
     acc.undecodedPageCount += 1;
     recordAnomaly(
       acc,
-      `Page ${String(pageIndex)} at offset 0x${pageFileOffset.toString(16)} (state ${hex32(rawState)}) was not decoded: ${undecodedReason(state, headerCrcValid, versionByte)}.`,
+      `Page ${String(pageIndex)} at offset 0x${pageFileOffset.toString(16)} (state ${hex32(rawState)}) was not decoded: ${undecodedReason(state, headerCrcValid, versionByte, reservedByte, reservedByte === undefined ? undefined : pageBytes[reservedByte])}.`,
     );
   }
 

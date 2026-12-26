@@ -4,12 +4,11 @@ import {
   truncatedInput,
   unsupportedInput,
   type ParseFailureError,
-} from "../domain/parseFailure.js";
-import { Budget } from "../domain/budget.js";
-import { BinaryReader } from "../domain/binaryContainer.js";
-import { decodeStrictUtf8, isStrictUtf8 } from "../domain/strictUtf8.js";
-import { byteToHex } from "../kernel/byteToHex.js";
-import { MODEL_FORMAT, ModelReportBudget } from "./ModelFormat.js";
+} from "../parseFailure.js";
+import { Budget } from "../budget.js";
+import { BinaryReader } from "../binaryContainer.js";
+import { decodeStrictUtf8, isStrictUtf8 } from "../strictUtf8.js";
+import { byteToHex } from "../../kernel/byteToHex.js";
 
 export type PickleNode =
   | { readonly kind: "none" | "buffer" }
@@ -71,12 +70,18 @@ export interface PickleStreamSite {
   readonly member: string | null;
 }
 
+export interface PickleReportBudget {
+  charge(bytes: number): void;
+}
+
 export class PickleWork {
   readonly opcodes: Budget;
   readonly memo: Budget;
   constructor(
     readonly budgets: PickleBudgets,
-    readonly reportBudget = new ModelReportBudget(),
+    readonly format: string,
+    readonly reportBudget: PickleReportBudget,
+    readonly heapBudget?: PickleReportBudget,
   ) {
     this.opcodes = new Budget(budgets.max_pickle_opcodes);
     this.memo = new Budget(budgets.max_pickle_memo_entries);
@@ -159,6 +164,36 @@ const EXACT_DECIMAL_DIGITS =
   Math.ceil(EXACT_LONG_BYTES * 8 * Math.log10(2)) + 1;
 const NONE: PickleNode = { kind: "none" };
 
+const SLOT_BYTES = 16;
+const MEMO_BYTES = 64;
+const REFERENCE_BYTES = 128;
+const CONTAINER_BYTES = 256;
+const ENTRY_BYTES = 256;
+
+const textBytes = (node: PickleNode): number =>
+  node.kind === "str"
+    ? 2 * (node.value.length + (node.identity?.length ?? 0))
+    : 0;
+
+const nodeBytes = (node: PickleNode): number => {
+  switch (node.kind) {
+    case "str":
+      return 96 + textBytes(node);
+    case "tuple":
+    case "list":
+    case "set":
+      return CONTAINER_BYTES + SLOT_BYTES * node.items.length;
+    case "dict":
+      return CONTAINER_BYTES;
+    case "call":
+      return 2 * CONTAINER_BYTES;
+    case "persistent":
+      return CONTAINER_BYTES + textBytes(node.pid);
+    default:
+      return 96;
+  }
+};
+
 const decimalFloat = (text: string): number | undefined => {
   const lower = text.toLowerCase();
   const unsigned =
@@ -215,7 +250,7 @@ export class PickleWalker {
   readonly #orderedPairs = new WeakMap<PickleNode, OrderedDictState>();
   readonly #pairOwners = new WeakMap<PickleNode, Set<OrderedDictState>>();
   #buffer: Buffer = Buffer.alloc(0);
-  #reader = new BinaryReader(this.#buffer, true, MODEL_FORMAT);
+  #reader: BinaryReader;
   #end = 0;
   #final = false;
   #opcodeStart = 0;
@@ -223,7 +258,9 @@ export class PickleWalker {
   constructor(
     readonly site: PickleStreamSite,
     readonly work: PickleWork,
-  ) {}
+  ) {
+    this.#reader = new BinaryReader(this.#buffer, true, work.format);
+  }
 
   get opcodeCount(): number {
     return this.#opcodeCount;
@@ -235,7 +272,7 @@ export class PickleWalker {
 
   feed(bytes: Buffer, final: boolean): boolean {
     this.#buffer = bytes;
-    this.#reader = new BinaryReader(bytes, true, MODEL_FORMAT);
+    this.#reader = new BinaryReader(bytes, true, this.work.format);
     this.#end = bytes.length;
     this.#final = final;
     while (this.result === undefined) {
@@ -272,7 +309,7 @@ export class PickleWalker {
   #truncated(requiredBytes?: number): ParseFailureError<"truncated"> {
     const name = OPCODES[this.#buffer[this.#opcodeStart] ?? -1];
     return truncatedInput(
-      MODEL_FORMAT,
+      this.work.format,
       this.#opcodeStart >= this.#end
         ? `Pickle stream ends before STOP ${this.#describe()}`
         : `Pickle ${name ?? "opcode"} ${this.#describe()} is truncated`,
@@ -295,7 +332,7 @@ export class PickleWalker {
     offset = this.#opcodeStart,
   ): ParseFailureError<"malformed"> {
     return malformedInput(
-      MODEL_FORMAT,
+      this.work.format,
       `${detail} ${this.#describe(offset)}`,
       this.#where(offset),
     );
@@ -453,7 +490,13 @@ export class PickleWalker {
     return key;
   }
 
+  #recall(node: PickleNode): void {
+    this.work.heapBudget?.charge(SLOT_BYTES);
+    this.#stack.push(node);
+  }
+
   #push(node: PickleNode): void {
+    this.work.heapBudget?.charge(nodeBytes(node));
     this.#stack.push(node);
   }
 
@@ -480,7 +523,7 @@ export class PickleWalker {
     if (!this.#memo.has(key)) {
       this.work.memo.charge(1, () =>
         decodeLimit(
-          MODEL_FORMAT,
+          this.work.format,
           `Pickle memo entries exceed max_pickle_memo_entries (${String(this.work.budgets.max_pickle_memo_entries)}) ${this.#describe()}`,
           {
             name: "max_pickle_memo_entries",
@@ -489,6 +532,7 @@ export class PickleWalker {
           this.#where(),
         ),
       );
+      this.work.heapBudget?.charge(MEMO_BYTES);
     }
     this.#memo.set(key, node);
   }
@@ -514,10 +558,12 @@ export class PickleWalker {
   }
 
   #reference(opcode: string, callable: PickleNode | undefined): void {
+    const name = callable === undefined ? null : calleeName(callable);
+    this.work.heapBudget?.charge(REFERENCE_BYTES + 2 * (name?.length ?? 0));
     this.references.push({
       offset: this.#at(this.#opcodeStart),
       opcode,
-      name: callable === undefined ? null : calleeName(callable),
+      name,
       extensionCode: callable?.kind === "extension" ? callable.code : null,
     });
   }
@@ -610,6 +656,7 @@ export class PickleWalker {
 
   #items(target: PickleNode, items: PickleNode[], opcode: string): void {
     if (target.kind === "list" || target.kind === "call") {
+      this.work.heapBudget?.charge(SLOT_BYTES * items.length);
       for (const item of items) target.items.push(item);
       if (items.length > 0) {
         for (const state of this.#pairOwners.get(target) ?? [])
@@ -632,6 +679,7 @@ export class PickleWalker {
       throw this.malformed(`Pickle ${opcode} target is not a dict or object`);
     let keys = this.#entryKeys.get(target);
     if (keys === undefined) {
+      this.work.heapBudget?.charge(CONTAINER_BYTES);
       keys = new Map();
       this.#entryKeys.set(target, keys);
     }
@@ -646,6 +694,7 @@ export class PickleWalker {
         target.entries[existing] = [target.entries[existing]![0], entry[1]];
       else {
         if (chargeNew) this.work.reportBudget.charge(128);
+        this.work.heapBudget?.charge(ENTRY_BYTES + textBytes(entry[0]));
         if (identity !== undefined) keys.set(identity, target.entries.length);
         target.entries.push(entry);
       }
@@ -672,7 +721,7 @@ export class PickleWalker {
         const protocol = this.#u8();
         if (protocol > 5)
           throw unsupportedInput(
-            MODEL_FORMAT,
+            this.work.format,
             `Pickle protocol ${String(protocol)} ${this.#describe()} is newer than protocol 5`,
             this.#where(),
           );
@@ -701,7 +750,7 @@ export class PickleWalker {
   #count(code: number): void {
     this.work.opcodes.charge(1, () =>
       decodeLimit(
-        MODEL_FORMAT,
+        this.work.format,
         `Pickle opcodes exceed max_pickle_opcodes (${String(this.work.budgets.max_pickle_opcodes)}) ${this.#describe()}`,
         {
           name: "max_pickle_opcodes",
@@ -725,7 +774,10 @@ export class PickleWalker {
     const push = (node: PickleNode) => () => this.#push(node);
     switch (code) {
       case 0x28:
-        return () => this.#marks.push(this.#stack.length);
+        return () => {
+          this.work.heapBudget?.charge(SLOT_BYTES);
+          this.#marks.push(this.#stack.length);
+        };
       case 0x30:
         return () => {
           if (this.#stack.length > (this.#marks.at(-1) ?? 0)) this.#pop();
@@ -734,7 +786,7 @@ export class PickleWalker {
       case 0x31:
         return () => void this.#popMark();
       case 0x32:
-        return () => this.#push(this.#top());
+        return () => this.#recall(this.#top());
       case 0x46: {
         const value = decimalFloat(this.#line().toString("latin1").trim());
         if (value === undefined)
@@ -744,7 +796,9 @@ export class PickleWalker {
       case 0x47:
         return push({
           kind: "float",
-          value: new BinaryReader(this.#bytes(8), false, MODEL_FORMAT).f64(0),
+          value: new BinaryReader(this.#bytes(8), false, this.work.format).f64(
+            0,
+          ),
         });
       case 0x49: {
         const text = this.#line().toString("latin1");
@@ -859,6 +913,7 @@ export class PickleWalker {
           const target = this.#top();
           if (target.kind !== "set" && target.kind !== "call")
             throw this.malformed("Pickle ADDITEMS target is not a set");
+          this.work.heapBudget?.charge(SLOT_BYTES * items.length);
           for (const item of items) target.items.push(item);
         };
       case 0x73:
@@ -874,15 +929,15 @@ export class PickleWalker {
         };
       case 0x67: {
         const key = this.#decimalKey("GET");
-        return () => this.#push(this.#memoGet(key));
+        return () => this.#recall(this.#memoGet(key));
       }
       case 0x68: {
         const key = this.#u8();
-        return () => this.#push(this.#memoGet(key));
+        return () => this.#recall(this.#memoGet(key));
       }
       case 0x6a: {
         const key = this.#u32();
-        return () => this.#push(this.#memoGet(key));
+        return () => this.#recall(this.#memoGet(key));
       }
       case 0x70: {
         const key = this.#putKey(this.#decimalKey("PUT"));
@@ -1008,7 +1063,10 @@ export class PickleWalker {
             name,
             target.kind === "call" ? target.callable : undefined,
           );
-          if (target.kind === "call") target.states.push(state);
+          if (target.kind === "call") {
+            this.work.heapBudget?.charge(SLOT_BYTES);
+            target.states.push(state);
+          }
         };
       default:
         throw this.malformed(`Pickle opcode ${name} is not handled`);

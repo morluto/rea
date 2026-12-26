@@ -29,6 +29,7 @@ import {
   ANDROID_APPLICATION_PROVIDER,
   APPLE_APPLICATION_PROVIDER,
   APPLE_IPS_PROVIDER,
+  PRIVACY_MANIFEST_PROVIDER,
   PROVISIONING_PROFILE_PROVIDER,
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
@@ -206,6 +207,10 @@ export const CAPABILITY_DECLARATIONS = {
   provisioningProfile: singleOperation(
     PROVISIONING_PROFILE_PROVIDER,
     "inspect_provisioning_profile",
+  ),
+  privacyManifest: singleOperation(
+    PRIVACY_MANIFEST_PROVIDER,
+    "inspect_privacy_manifests",
   ),
   applicationWorkflows: {
     providers: [

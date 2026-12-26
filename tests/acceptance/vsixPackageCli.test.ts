@@ -12,6 +12,12 @@ import {
   vsixPackageFixture,
   vsixPackageMalformedManifestFixture,
 } from "../../src/vsix/VsixPackage.fixture.js";
+import {
+  CPU,
+  fatImage,
+  machoImage,
+} from "../../src/artifacts/apple/MachoImage.fixture.js";
+import { javaClassFile } from "../fixtures/javaClassFile.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -121,6 +127,50 @@ cliTest(
       manifest: true,
     });
     expect(evidence.normalized_result.coverage.status).toBe("complete");
+  },
+);
+
+cliTest(
+  "distinguishes JVM bytecode from universal Mach-O evidence in VSIX members",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-vsix-mach-o-");
+    const path = join(root, "helpers.vsix");
+    const slices = [CPU.arm64, CPU.x86_64].map((cpu) => ({
+      cpu,
+      bytes: machoImage({ cpu }),
+    }));
+    await writeFile(
+      path,
+      await vsixPackageFixture({
+        extraBinaryMembers: {
+          "extension/Hello.class": javaClassFile(),
+          "extension/universal.node": fatImage(slices),
+          "extension/wide.node": fatImage(slices, true),
+          "extension/swapped.node": fatImage(slices, true, true),
+        },
+        binaryMemberModes: { "extension/Hello.class": 0o100755 },
+      }),
+    );
+    const result = await cli.run({
+      arguments: ["inspect-vsix-package", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = completeVsixEvidenceSchema.parse(
+      result.json,
+    ).normalized_result;
+    expect(
+      Object.fromEntries(
+        report.interesting_members.map((member) => [
+          member.path,
+          member.classification,
+        ]),
+      ),
+    ).toEqual({
+      "extension/Hello.class": "inferred",
+      "extension/universal.node": "observed",
+      "extension/wide.node": "observed",
+      "extension/swapped.node": "observed",
+    });
   },
 );
 

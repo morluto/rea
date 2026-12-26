@@ -31,3 +31,28 @@ it.each([18, 45] as const)(
     }
   },
 );
+
+it.each([18, 45] as const)(
+  "checks the stream format independently of the low four bits in tag %i",
+  (code) => {
+    const defined = new Set([0, 1, 2, 3, 4, 5, 6, 11]);
+    for (let flags = 0; flags <= 0xff; flags++) {
+      const format = flags >> 4;
+      const header = Buffer.of(
+        0x0f,
+        flags,
+        1,
+        0,
+        ...(format === 2 ? [0, 0] : []),
+      );
+      const result = SwfSoundStream.read(code, header, 0, null);
+      if (!defined.has(format)) {
+        expect(result).toEqual({ ok: false, error: "reserved-format" });
+      } else if (code === 45 && flags >= 0x20 && flags <= 0x23) {
+        expect(result).toEqual({ ok: false, error: "mp3-rate" });
+      } else {
+        expect(result.ok).toBe(true);
+      }
+    }
+  },
+);

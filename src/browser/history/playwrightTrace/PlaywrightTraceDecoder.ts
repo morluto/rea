@@ -26,7 +26,6 @@ import {
   unrecognizedTarget,
 } from "../../../domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../../../domain/analysisErrorCancellation.js";
-import { fixedAllowanceOptions } from "../../../domain/fixedAllowanceRemediation.js";
 import { err, ok } from "../../../domain/result.js";
 import {
   playwrightTraceLimitRecovery,

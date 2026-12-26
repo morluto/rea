@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
+import { evaluateTaskChecks } from "./appTaskChecks.js";
 import { draftTaskFiles, type TaskDraftFile } from "./appTaskDraft.js";
 import {
+  draftFile,
   draftOf,
   expectedValueCheck,
   passing as passingChecks,
@@ -113,6 +115,38 @@ it("omits checks for a lock left out of a selected folder but retains an explici
 });
 
 describe("draftTaskFiles", () => {
+  it.each([
+    ["text", text("milk", "bread"), text("milk")],
+    ["json", { theme: "dark", wrap: true }, { theme: "dark" }],
+    ["keyfile", { groups: { ui: { wrap: "1" } } }, { groups: { ui: {} } }],
+  ] as const)(
+    "keeps the %s document when only its contents were removed",
+    (format, before, after) => {
+      const file = "Documents/list";
+      const { suggested } = draftFile(file, format, before, after);
+      expect(passingChecks(file, before, suggested, format)).toContain(false);
+      expect(passingChecks(file, after, suggested, format)).not.toContain(
+        false,
+      );
+      const missing = evaluateTaskChecks(
+        suggested.map((check, index) => ({ ...check, id: String(index) })),
+        new Map(),
+      );
+      expect(missing.some(({ passed }) => !passed)).toBe(true);
+    },
+  );
+
+  it("retains the file check within a full page of removals", () => {
+    const file = "Documents/settings.json";
+    const before = Object.fromEntries(
+      Array.from({ length: 11 }, (_, index) => [String(index), true]),
+    );
+    const { suggested } = draftFile(file, "json", before, {});
+    expect(suggested).toHaveLength(10);
+    expect(suggested).toContainEqual({ kind: "file_present", file });
+    expect(passingChecks(file, before, suggested, "json")).toContain(false);
+  });
+
   it("suggests the lines a document gained and lost, and leaves the app's state without views", () => {
     const [state, document] = draft({
       "Documents/todo.txt": path(

@@ -66,6 +66,14 @@ const GROCERIES =
   '<ope wording="Weekly groceries" amount="-64.18" account="1" payee="1" category="44"/>';
 
 describe("draftTaskFiles values", () => {
+  it.each([
+    "<formula>if (a[b[i]]&gt;0) return 1</formula>",
+    '<row label="A&#x9;B&#xA;C&#xD;D">x&#xD;y</row>',
+  ])("preserves the XML content of a preview for %s", (element) => {
+    const { values } = xmlDraft("<doc/>", `<doc>${element}</doc>`);
+    expect(xml(String(values[0]?.after))).toEqual(xml(element));
+  });
+
   it("lists each value the change added, changed and removed at the pointer a check names it by, with what it was and became", () => {
     const before = book("");
     const after = book(GROCERIES, "Final", "");

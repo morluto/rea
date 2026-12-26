@@ -18,7 +18,7 @@ import {
   type PickleCall,
   type PickleNode,
   type PickleWalker,
-} from "./PickleWalker.js";
+} from "../domain/pickle/PickleWalker.js";
 
 type StreamRole = PickleFacts["streams"][number]["role"];
 type PytorchStorage = PytorchFacts["storages"][number];

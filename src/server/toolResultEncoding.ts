@@ -3,6 +3,7 @@ import { constants as bufferConstants } from "node:buffer";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { isImmutableJsonSnapshot } from "../domain/immutableJson.js";
+import { jsonValueByteLengthSteps } from "../domain/jsonValueByteLength.js";
 import {
   bufferedJsonParts,
   jsonByteLength,
@@ -70,20 +71,48 @@ export type ToolResultEncoding =
       readonly constraint: "receive-buffer" | "string-length";
     };
 
-export const measureMcpResultWithinBudget = (
-  value: unknown,
-  budgetBytes: number,
-):
+type McpResultBudgetMeasurement =
   | { readonly ok: true; readonly bytes: number }
   | {
       readonly ok: false;
       readonly bytesAtLeast: number;
       readonly constraint: "receive-buffer";
-    } => {
-  const bytes = jsonByteLength(value, budgetBytes);
-  return bytes > budgetBytes
+    };
+
+const resultBudgetMeasurement = (
+  bytes: number,
+  budgetBytes: number,
+): McpResultBudgetMeasurement =>
+  bytes > budgetBytes
     ? { ok: false, bytesAtLeast: bytes, constraint: "receive-buffer" }
     : { ok: true, bytes };
+
+export const measureMcpResultWithinBudget = (
+  value: unknown,
+  budgetBytes: number,
+): McpResultBudgetMeasurement =>
+  resultBudgetMeasurement(jsonByteLength(value, budgetBytes), budgetBytes);
+
+export const measureMcpResultWithinBudgetCooperatively = async (
+  value: unknown,
+  budgetBytes: number,
+  signal?: AbortSignal,
+): Promise<McpResultBudgetMeasurement> => {
+  if (signal === undefined)
+    return measureMcpResultWithinBudget(value, budgetBytes);
+  signal.throwIfAborted();
+  const steps = jsonValueByteLengthSteps(value, budgetBytes);
+  try {
+    let step = steps.next();
+    while (!step.done) {
+      await dispatchQueuedInterrupts();
+      signal.throwIfAborted();
+      step = steps.next();
+    }
+    return resultBudgetMeasurement(step.value, budgetBytes);
+  } finally {
+    steps.return(0);
+  }
 };
 
 const escapableJsonCharacters = ['"', "\\"] as const;

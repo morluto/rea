@@ -448,22 +448,3 @@ export const parseDotnetDepsJson = (
     diagnosticsBytes: flattened.diagnosticsBytes,
   });
 };
-
-/**
- * Look up a deployed DLL (or asset filename) in a parsed `.deps.json`
- * manifest, returning every matching target, library key (`Name/Version`), and
- * asset path.
- */
-export const lookupDotnetDepsDll = (
-  manifest: DotnetDepsManifest,
-  dllName: string,
-  target?: string,
-): readonly DotnetDepsAsset[] => {
-  const needle = fileNameOf(dllName).toLowerCase();
-  if (needle.length === 0) return [];
-  return manifest.assets.filter(
-    (asset) =>
-      asset.file_name.toLowerCase() === needle &&
-      (target === undefined || asset.target === target),
-  );
-};

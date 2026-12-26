@@ -128,7 +128,7 @@ const writeDeviceStub = (body: (root: string) => string) =>
       `if [ "$1" = "version" ]; then ${VERSION_BLOCK}; exit 0; fi\n${body(root)}`,
   );
 
-const writeScreenStub = async () => {
+const writeScreenStub = async (screencapOutput: Buffer = SCREEN_PNG) => {
   const stub = await writeDeviceStub(
     (root) => `if [ "$1" = "-s" ] && [ "$3" = "exec-out" ]; then
   cat "${join(root, "screen-fixture.png")}"
@@ -136,7 +136,7 @@ const writeScreenStub = async () => {
 fi
 exit 1`,
   );
-  await writeFile(join(stub.root, "screen-fixture.png"), SCREEN_PNG);
+  await writeFile(join(stub.root, "screen-fixture.png"), screencapOutput);
   return stub;
 };
 
@@ -1702,19 +1702,118 @@ it("reports a local push source that does not exist", async () => {
 it("captures the screen as a digested PNG with its dimensions", async () => {
   const { binary, root } = await writeScreenStub();
   const output = join(root, "captures");
-  const result = await evidenceResult(providerOver(binary), {
+  const provider = providerOver(binary);
+  onTestFinished(() => provider.close());
+  const executed = await provider.execute({
     operation: "capture_adb_screen",
     input: { serial: "emulator-5554", output_directory: output },
   });
-  expect(result).toMatchObject({
+  if (!executed.ok) throw executed.error;
+  expect(executed.value.result).toMatchObject({
     width: 1,
     height: 1,
     bytes: SCREEN_PNG.byteLength,
     sha256: createHash("sha256").update(SCREEN_PNG).digest("hex"),
   });
+  expect(executed.value.limitations).not.toContainEqual(
+    expect.stringContaining("screencap printed a notice"),
+  );
   expect((await readFile(join(output, "screen.png"))).equals(SCREEN_PNG)).toBe(
     true,
   );
+});
+
+it("captures the PNG that follows a screencap multiple-display warning", async () => {
+  const warning =
+    "[Warning] Multiple displays were found, but no display id was specified! Defaulting to the first display found, however this default is not guaranteed to be consistent across captures. A display id should be specified.";
+  const { binary, root } = await writeScreenStub(
+    Buffer.concat([Buffer.from(`${warning}\n`), SCREEN_PNG]),
+  );
+  const output = join(root, "captures");
+  const provider = providerOver(binary);
+  onTestFinished(() => provider.close());
+  const captured = await provider.execute({
+    operation: "capture_adb_screen",
+    input: { serial: "foldable", output_directory: output },
+  });
+  if (!captured.ok) throw captured.error;
+  expect(captured.value.result).toMatchObject({
+    width: 1,
+    height: 1,
+    bytes: SCREEN_PNG.byteLength,
+    sha256: createHash("sha256").update(SCREEN_PNG).digest("hex"),
+  });
+  expect(captured.value.limitations).toContain(
+    "screencap printed a notice before the PNG; screen.png contains only the PNG. When several displays exist, screencap chooses one itself. The full notice is in raw_result.screencap_notice",
+  );
+  expect(captured.value.rawResult).toEqual({ screencap_notice: warning });
+  expect((await readFile(join(output, "screen.png"))).equals(SCREEN_PNG)).toBe(
+    true,
+  );
+});
+
+it("captures the PNG after a screencap warning longer than 1024 bytes", async () => {
+  const warning = `[Warning] Multiple displays were found; ${"details ".repeat(200).trim()}`;
+  const { binary, root } = await writeScreenStub(
+    Buffer.concat([Buffer.from(`${warning}\n`), SCREEN_PNG]),
+  );
+  const output = join(root, "captures");
+  const provider = providerOver(binary);
+  onTestFinished(() => provider.close());
+  const captured = await provider.execute({
+    operation: "capture_adb_screen",
+    input: { serial: "foldable", output_directory: output },
+  });
+  if (!captured.ok) throw captured.error;
+  expect(captured.value.result).toMatchObject({
+    width: 1,
+    height: 1,
+    bytes: SCREEN_PNG.byteLength,
+  });
+  expect(captured.value.rawResult).toEqual({ screencap_notice: warning });
+  expect((await readFile(join(output, "screen.png"))).equals(SCREEN_PNG)).toBe(
+    true,
+  );
+});
+
+it.each([
+  {
+    name: "only a device error message without a PNG",
+    output: Buffer.from("Failed to get ID for any displays.\n"),
+  },
+  {
+    name: "a warning before a truncated PNG header",
+    output: Buffer.concat([
+      Buffer.from("[Warning] Multiple displays were found\n"),
+      SCREEN_PNG.subarray(0, 24),
+    ]),
+  },
+  {
+    name: "a binary prefix before the PNG",
+    output: Buffer.concat([Buffer.from([0, 1, 10]), SCREEN_PNG]),
+  },
+])("rejects screencap output with $name", async ({ output: screencap }) => {
+  const { binary, root } = await writeScreenStub(screencap);
+  const output = join(root, "captures");
+  const error = expectResultError(
+    await providerOver(binary).execute({
+      operation: "capture_adb_screen",
+      input: { serial: "emulator-5554", output_directory: output },
+    }),
+  );
+  expect(projectAnalysisError(error)).toMatchObject({
+    code: "unreadable_output",
+    details: {
+      captured_output: {
+        stdout: screencap.toString("utf8"),
+        stderr: "",
+        truncated: false,
+      },
+    },
+  });
+  await expect(readFile(join(output, "screen.png"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("stops a screen capture aborted after adb returns but before publication", async () => {

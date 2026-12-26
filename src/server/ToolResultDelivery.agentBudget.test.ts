@@ -1080,6 +1080,91 @@ it.each(["before sizing", "during sizing", "before publication"] as const)(
   },
 );
 
+it.each([false, true])(
+  "sizes a retained MCP failure link with cancellation %s",
+  async (cancelDuringSizing) => {
+    const ledger = new EvidenceLedger();
+    const request = new McpToolRequest(1, contract.name);
+    let retained: Evidence | undefined;
+    let cancellation: Promise<void> | undefined;
+    request.deliverySelection = {
+      detail: undefined,
+      pageable: true,
+      record: (value) => {
+        const result = ledger.record(value);
+        if (!result.ok) return result;
+        retained = value;
+        if (cancelDuringSizing) {
+          cancellation = new Promise<void>((resolve) => {
+            setImmediate(() => {
+              request.cancel(OwnerCancellation.ownerClosed);
+              resolve();
+            });
+          });
+        }
+        return result;
+      },
+    };
+    const started = vi.fn();
+    const exhausted = vi.fn();
+    const closed = vi.fn();
+    const jsonParts = jsonSerialization.jsonParts;
+    const serialize = vi
+      .spyOn(jsonSerialization, "jsonParts")
+      .mockImplementation(function* (value, pretty) {
+        if (retained === undefined || value !== retained) {
+          yield* jsonParts(value, pretty);
+          return;
+        }
+        started();
+        try {
+          yield* jsonParts(value, pretty);
+          exhausted();
+        } finally {
+          closed();
+        }
+      });
+    try {
+      const result = await runMcpToolRequest(request, () =>
+        createToolResultDelivery(8 * 1024 * 1024, {
+          [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
+            MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+          ),
+        }).toErrorToolResult(
+          new AnalysisResourceConstraintError(
+            contract.name,
+            "capacity",
+            "The fixture stopped with a large diagnostic.",
+            { diagnostic: "details ".repeat(32_768) },
+          ),
+          false,
+        ),
+      );
+      await cancellation;
+      if (retained === undefined)
+        throw new Error("The failure was not retained.");
+      expect(retained.operation).toBe("mcp_tool_error");
+      expect(ledger.forAnalysis(retained.evidence_id)).toEqual(retained);
+      expect(result.isError).toBe(true);
+      const link = result.content.find(({ type }) => type === "resource_link");
+      if (cancelDuringSizing) {
+        expect(link).toBeUndefined();
+        expect(started).toHaveBeenCalledOnce();
+        expect(exhausted).not.toHaveBeenCalled();
+        expect(closed).toHaveBeenCalledOnce();
+      } else {
+        expect(link).toMatchObject({
+          uri: retainedEvidenceUri(retained.evidence_id),
+          size: Buffer.byteLength(JSON.stringify(retained), "utf8"),
+        });
+      }
+    } finally {
+      await cancellation;
+      serialize.mockRestore();
+    }
+  },
+);
+
 it("keeps an intact short remediation action when bounding an over-budget MCP failure message", async () => {
   const ledger = new EvidenceLedger();
   const request = new McpToolRequest(1, contract.name);
