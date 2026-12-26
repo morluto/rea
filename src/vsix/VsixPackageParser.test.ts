@@ -1,4 +1,10 @@
 import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
+import {
+  CPU,
+  fatImage,
+  machoImage,
+} from "../artifacts/apple/MachoImage.fixture.js";
+import { javaClassFile } from "../../tests/fixtures/javaClassFile.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
@@ -157,6 +163,35 @@ it("hashes bundled shared libraries without execute bits", async () => {
     ]),
   );
   expect(report.member_kind_counts.executable).toBe(2);
+});
+
+it("distinguishes JVM bytecode from universal Mach-O members", async () => {
+  const slices = [CPU.arm64, CPU.x86_64].map((cpu) => ({
+    cpu,
+    bytes: machoImage({ cpu }),
+  }));
+  const report = await inspect({
+    extraBinaryMembers: {
+      "extension/Hello.class": javaClassFile(),
+      "extension/universal.node": fatImage(slices),
+      "extension/wide.node": fatImage(slices, true),
+      "extension/swapped.node": fatImage(slices, true, true),
+    },
+    binaryMemberModes: { "extension/Hello.class": 0o100755 },
+  });
+  expect(
+    Object.fromEntries(
+      report.interesting_members.map((member) => [
+        member.path,
+        member.classification,
+      ]),
+    ),
+  ).toEqual({
+    "extension/Hello.class": "inferred",
+    "extension/universal.node": "observed",
+    "extension/wide.node": "observed",
+    "extension/swapped.node": "observed",
+  });
 });
 
 it("reads identity from both manifests, activation, contributes and hashed members", async () => {
@@ -1576,6 +1611,30 @@ it.each(mainCases)(
       expect(
         report.limitations.filter((line) => line.startsWith("Entry point ")),
       ).toEqual([]);
+  },
+);
+
+it.each([
+  { browser: "web", members: ["web", "web.js"], selected: "web.js" },
+  { browser: "web", members: ["web"], selected: null },
+  { browser: "web.mjs", members: ["web.mjs.js"], selected: null },
+  { browser: "web.mjs", members: ["web.mjs"], selected: "web.mjs" },
+])(
+  "selects the exact web extension host entry point for $browser among $members",
+  async ({ browser, members, selected }) => {
+    const report = await inspect({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        browser: `./out/${browser}`,
+      }),
+      extraMembers: Object.fromEntries(
+        members.map((member) => [`extension/out/${member}`, "/* fixture */"]),
+      ),
+    });
+    expect(report.entry_points.browser).toEqual({
+      path: `extension/out/${selected ?? browser}`,
+      present: selected !== null,
+    });
   },
 );
 
