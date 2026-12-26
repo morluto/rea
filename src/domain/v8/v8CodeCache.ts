@@ -15,12 +15,21 @@ export const MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES = 67108864;
 export const V8_CODE_CACHE_HEADER_BYTES = 32;
 export const V8_CODE_CACHE_NARROW_HEADER_BYTES = 28;
 export const V8_CODE_CACHE_LEGACY_HEADER_BYTES = 24;
+export const V8_CODE_CACHE_SOURCE_HASH_HEADER_BYTES = 56;
+export const V8_CODE_CACHE_NARROW_TRUSTED_HEADER_BYTES = 60;
+export const V8_CODE_CACHE_TRUSTED_HEADER_BYTES = 64;
 export const V8_CODE_CACHE_HEADER_SIZES: readonly number[] = [
   V8_CODE_CACHE_LEGACY_HEADER_BYTES,
   V8_CODE_CACHE_NARROW_HEADER_BYTES,
   V8_CODE_CACHE_HEADER_BYTES,
+  V8_CODE_CACHE_SOURCE_HASH_HEADER_BYTES,
+  V8_CODE_CACHE_NARROW_TRUSTED_HEADER_BYTES,
+  V8_CODE_CACHE_TRUSTED_HEADER_BYTES,
 ];
 export const V8_CODE_CACHE_MIN_HEADER_BYTES = Math.min(
+  ...V8_CODE_CACHE_HEADER_SIZES,
+);
+export const V8_CODE_CACHE_MAX_HEADER_BYTES = Math.max(
   ...V8_CODE_CACHE_HEADER_SIZES,
 );
 export const V8_CODE_CACHE_MAGIC_HIGH = 0xc0de;
@@ -97,7 +106,10 @@ const headerFieldSchema = z.strictObject({
 const headerSchema = z.strictObject({
   magic: uint,
   magic_build_stable: uint,
-  fields: z.array(headerFieldSchema).min(6).max(8),
+  fields: z
+    .array(headerFieldSchema)
+    .min(V8_CODE_CACHE_MIN_HEADER_BYTES / 4)
+    .max(V8_CODE_CACHE_MAX_HEADER_BYTES / 4),
   header_bytes: uint,
   source_length: uint.nullable(),
   producer: z.enum(["script", "compile_function", "module", "unknown"]),

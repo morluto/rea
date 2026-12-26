@@ -33,7 +33,6 @@ const onefile = async (
       layout: "2.1",
       pythonVersion: 314,
       pythonLibrary: "libpython3.14.dylib",
-      trailer: Buffer.from("signature"),
       members: [
         ...(marker
           ? [
@@ -74,18 +73,21 @@ const onefile = async (
           typeCode: "z",
           payload: pyzArchive({
             magic,
-            modules: [
-              { name: "app", typeCode: 0, body: Buffer.from("app-body") },
-              {
-                name: Buffer.concat([
-                  Buffer.from("node_"),
-                  Buffer.from("edb3bf", "hex"),
-                ]),
-                typeCode: 3,
-                body: Buffer.alloc(0),
-              },
-            ],
-            ...(pyzToc === undefined ? {} : { toc: pyzToc }),
+            ...(pyzToc === undefined
+              ? {
+                  modules: [
+                    { name: "app", typeCode: 0, body: Buffer.from("app-body") },
+                    {
+                      name: Buffer.concat([
+                        Buffer.from("node_"),
+                        Buffer.from("edb3bf", "hex"),
+                      ]),
+                      typeCode: 3,
+                      body: Buffer.alloc(0),
+                    },
+                  ],
+                }
+              : { modules: [], toc: pyzToc }),
           }),
           compress: compressPyz,
         },

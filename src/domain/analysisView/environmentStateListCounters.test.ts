@@ -79,6 +79,19 @@ it("names a top-level total whose name starts with a slash by its pointer, and s
   ).toMatchObject({ served: true, reason: null });
 });
 
+it("keeps a shrinking query total in canonical decimal form", () => {
+  const view = {
+    pointer: "/list",
+    counters: [],
+    query: { totals: ["/pageInfo/totalRows"] },
+  };
+  const base = { list: SEEDED, pageInfo: { totalRows: "100" } };
+  expect(renderQueryList(view, base, SEEDED, 99)).toEqual({
+    list: SEEDED,
+    pageInfo: { totalRows: "99" },
+  });
+});
+
 it("renders a nested counter and a nested query total from the state, leaving the page flags as recorded", () => {
   const base = page(SEEDED);
   const items = [...SEEDED, vessel(4, "Laid Up")];
@@ -108,7 +121,13 @@ it("takes no nested member for a counter unless it equals the number listed", ()
   );
 });
 
-it.each([{ nextCursor: "cursor-2" }, { has_more: true }, { nextPage: 2 }])(
+it.each([
+  { nextCursor: "cursor-2" },
+  { has_more: true },
+  { nextPage: 2 },
+  { hasNextPage: true },
+  { isLastPage: false },
+])(
   "keeps membership recorded when paging metadata says more items follow: %j",
   (pageInfo) => {
     const state = environmentStateViewOf(
@@ -130,17 +149,44 @@ it.each([{ nextCursor: "cursor-2" }, { has_more: true }, { nextPage: 2 }])(
   },
 );
 
+it.each([
+  [{ has_next_page: true }, "recorded"],
+  [{ is_last_page: false }, "recorded"],
+  [{ has_next_page: "true", is_last_page: "false" }, "all"],
+  [{ has_next_page: 1, is_last_page: 0 }, "all"],
+])("uses only boolean page flags at the list root: %j", (flags, membership) => {
+  const state = environmentStateViewOf(
+    timedCaptureEvidence([["GET", "/api/records", { list: SEEDED, ...flags }]]),
+  );
+  expect(state.views.find((view) => view.tool === "get_records")).toMatchObject(
+    {
+      shape: "list",
+      membership,
+    },
+  );
+});
+
 it("keeps completed paging envelopes whole and does not read entity fields as continuation metadata", () => {
   const items = SEEDED.map((item): JsonObject => ({
     ...item,
     nextCursor: "entity-value",
+    hasNextPage: true,
+    isLastPage: false,
   }));
   const state = environmentStateViewOf(
     timedCaptureEvidence([
       [
         "GET",
         "/api/records",
-        { list: items, pageInfo: { nextCursor: null, has_more: false } },
+        {
+          list: items,
+          pageInfo: {
+            nextCursor: null,
+            has_more: false,
+            hasNextPage: false,
+            isLastPage: true,
+          },
+        },
       ],
       ...items.map((item): TimedCaptureRow => [
         "GET",

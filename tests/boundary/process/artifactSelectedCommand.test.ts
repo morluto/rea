@@ -150,7 +150,7 @@ const selectedEngineLauncher = (kind: "firmware" | "wakaru"): string => {
   ]
     .map((argument) => `'${argument.replaceAll("'", "'\\''")}'`)
     .join(" ");
-  return `#!/bin/sh\nIFS= read -r role < "$0.role" || exit 19\nif [ -f "$0.retarget" ]; then\n  IFS= read -r target < "$0.retarget"\n  /bin/ln -sf "$target" "$0"\nfi\nif [ "$role" = limiter ]; then\n  while [ "$1" != -- ]; do shift; done\n  shift\n  exec "$@"\nfi\nexec ${invocation} "$@"\n`;
+  return `#!/bin/sh\nIFS= read -r role < "$0.role" || exit 19\nif [ "$role" = limiter ]; then\n  case "$1" in --version) printf "%s from util-linux 2.39.3\\n" "\${0##*/}"; exit 0;; --help) printf " --as --fsize --cpu --core\\n"; exit 0;; esac\nfi\nif [ -f "$0.retarget" ]; then\n  IFS= read -r target < "$0.retarget"\n  /bin/ln -sf "$target" "$0"\nfi\nif [ "$role" = limiter ]; then\n  while [ "$1" != -- ]; do shift; done\n  shift\n  exec "$@"\nfi\nexec ${invocation} "$@"\n`;
 };
 
 const createSelectedEngineFixture = async (
@@ -399,24 +399,28 @@ it.skipIf(process.platform === "win32")(
         command,
         environmentMarker,
       })),
-    ).toEqual([
-      { command: limiter, environmentMarker: "initial" },
-      { command: limiter, environmentMarker: "initial" },
-    ]);
+    ).toEqual(
+      Array.from({ length: 4 }, () => ({
+        command: limiter,
+        environmentMarker: "initial",
+      })),
+    );
     const next = await execute();
     if (!next.ok) throw next.error;
     expect(next.value.raw_result).toMatchObject({
       version: { command: nextCommand, resource_limiter: nextLimiter },
     });
     expect(
-      launches.slice(2).map(({ command, environmentMarker }) => ({
+      launches.slice(4).map(({ command, environmentMarker }) => ({
         command,
         environmentMarker,
       })),
-    ).toEqual([
-      { command: nextLimiter, environmentMarker: "updated" },
-      { command: nextLimiter, environmentMarker: "updated" },
-    ]);
+    ).toEqual(
+      Array.from({ length: 4 }, () => ({
+        command: nextLimiter,
+        environmentMarker: "updated",
+      })),
+    );
   },
 );
 

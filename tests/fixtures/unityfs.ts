@@ -1,6 +1,5 @@
 import { lz4LiteralBlock } from "./lz4LiteralBlock.js";
-
-import { createRequire } from "node:module";
+import { encodeLzmaBlock, type LzmaBits } from "./lzmaBlock.js";
 
 export interface UnityFsMember {
   readonly path: string;
@@ -30,61 +29,11 @@ const cstring = (value: string): Buffer =>
 
 const align16 = (value: number): number => (value + 15) & ~15;
 
-export interface UnityLzmaBits {
-  readonly lc: number;
-  readonly lp: number;
-  readonly pb: number;
-}
-
-const unityLzmaBlock = (
-  data: Buffer,
-  options?: { readonly endMarker?: boolean; readonly bits?: UnityLzmaBits },
-): Buffer => {
-  const require = createRequire(import.meta.url);
-  const lzma = require("lzma-purejs") as {
-    compressFile(
-      input:
-        | Buffer
-        | {
-            readByte(): number;
-            read?(buffer: number[], offset: number, length: number): number;
-            eof?(): boolean;
-          },
-      output?: undefined,
-      props?: UnityLzmaBits,
-    ): Buffer | Uint8Array;
-  };
-  if (!options?.endMarker) {
-    const alone = Buffer.from(
-      lzma.compressFile(data, undefined, options?.bits),
-    );
-    return Buffer.concat([alone.subarray(0, 5), alone.subarray(13)]);
-  }
-  let position = 0;
-  const alone = Buffer.from(
-    lzma.compressFile({
-      readByte() {
-        return position < data.length ? data[position++]! : -1;
-      },
-      read(buffer: number[], offset: number, length: number) {
-        let count = 0;
-        while (count < length && position < data.length)
-          buffer[offset + count++] = data[position++]!;
-        return count;
-      },
-      eof() {
-        return position >= data.length;
-      },
-    }),
-  );
-  return Buffer.concat([alone.subarray(0, 5), alone.subarray(13)]);
-};
-
-export const encodeUnityLzma = (data: Buffer, bits?: UnityLzmaBits): Buffer =>
-  unityLzmaBlock(data, bits === undefined ? undefined : { bits });
+export const encodeUnityLzma = (data: Buffer, bits?: LzmaBits): Buffer =>
+  encodeLzmaBlock(data, bits === undefined ? undefined : { bits });
 
 export const encodeUnityLzmaWithEndMarker = (data: Buffer): Buffer =>
-  unityLzmaBlock(data, { endMarker: true });
+  encodeLzmaBlock(data, { endMarker: true });
 
 export const LIBLZMA_UNITY_BLOCK = Buffer.from(
   "5d00008000002a9b8927786125f45d29c1db00ce05ec45d1a7618bab7542fa5d08205ad3f3151c6ad851cc22bb450623f515d99384334022fef9b8a2bd3e5ccd3b92d043e47220b880870116c6c164fde1407273cbe86828b33a5798daae3c2481da8839682318ad949d020baf84fffd62e000",
@@ -96,7 +45,7 @@ export const LIBLZMA_UNITY_PLAIN = Buffer.concat([
 ]);
 
 const maybeCompress = (data: Buffer, compression: number): Buffer => {
-  if (compression === 1) return unityLzmaBlock(data);
+  if (compression === 1) return encodeLzmaBlock(data);
   if (compression === 2 || compression === 3) return lz4LiteralBlock(data);
   return data;
 };

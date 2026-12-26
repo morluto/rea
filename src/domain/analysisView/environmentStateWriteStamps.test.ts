@@ -110,6 +110,36 @@ describe("values an update stamps without being sent them", () => {
     });
   });
 
+  it.each(['Read "Blue Bay" today', "Read Blue\\Bay today"])(
+    "finds %s in a nested excerpt",
+    (text) => {
+      const excerpt = { lines: [{ text: `Excerpt: ${text}` }] };
+      const result = explainUpdate(
+        updated(
+          { id: "42", excerpt: { lines: [] } },
+          { id: "42", excerpt },
+          { html: `<p>${text}</p>` },
+        ),
+      );
+      expect(ruleFor(result.rules, "excerpt")).toMatchObject({
+        rule: "derived",
+        member: "html",
+        value: excerpt,
+      });
+    },
+  );
+
+  it("does not derive an excerpt from a property name alone", () => {
+    const result = explainUpdate(
+      updated(
+        { id: "42", excerpt: {} },
+        { id: "42", excerpt: { "Read Blue Bay today": false } },
+        { html: "<p>Read Blue Bay today</p>" },
+      ),
+    );
+    expect(result.unexplained).toContain("excerpt");
+  });
+
   it("derives nothing a member's text does not show, nor beside a second member stored nowhere", () => {
     const unrelated = explainUpdate(
       updated(
@@ -184,6 +214,76 @@ describe("values an update stamps without being sent them", () => {
 });
 
 describe("the acting user's paired fields and same-second clocks", () => {
+  it.each([
+    ["modifiedById", "lastModifiedByName"],
+    ["lastModifiedById", "modifiedByName"],
+    ["last_updated_by_id", "updated_by_name"],
+    ["editedByID", "lastEditedByName"],
+    ["changedByIds", "lastChangedByName"],
+  ])("does not stamp %s's companion %s", (member, field) => {
+    const before = { id: "42", createdByName: "Ada", [field]: null };
+    const body = { [member]: member.endsWith("Ids") ? ["7"] : "7" };
+    const after = { ...before, ...body, [field]: "Ada" };
+    const result = explainUpdate(updated(before, after, body));
+    expect(result.unexplained).toContain(field);
+    expect(ruleFor(result.rules, field)).toBeUndefined();
+  });
+
+  it.each([
+    ["modifiedById", "modifiedByName", "Ada"],
+    ["lastModifiedById", "lastModifiedByName", "Ada"],
+    ["last_updated_by_id", "updated_by_name", "Ada"],
+    ["editedByID", "lastEditedByName", "Ada"],
+    ["changedByIds", "lastChangedByName", "Ada"],
+    ["modifiedByName", "lastModifiedById", 2],
+    ["createdById", "createdByName", "Ada"],
+  ] as const)(
+    "does not keep %s's unchanged companion %s",
+    (member, field, value) => {
+      const before = { id: "42", [field]: value };
+      const body = { [member]: member.endsWith("Ids") ? ["7"] : "7" };
+      expect(
+        explainUpdate(updated(before, { ...before, ...body }, body))
+          .unexplained,
+      ).toEqual([field]);
+    },
+  );
+
+  it("keeps unrelated and empty editor fields", () => {
+    const before = {
+      id: "42",
+      createdByName: "Ada",
+      lastModifiedByName: null,
+      updatedByName: "Bea",
+    };
+    const body = { modifiedById: "7" };
+    expect(
+      explainUpdate(updated(before, { ...before, ...body }, body)).unexplained,
+    ).toEqual([]);
+  });
+
+  it("keeps the editor when the request ID is fixed and never stored", () => {
+    const before = { id: "42", title: "Sun", modifiedByName: "Ada" };
+    const body = { title: "Moon", modifiedById: "2" };
+    const result = explainUpdate(
+      updated(before, { ...before, title: "Moon" }, body),
+    );
+    expect(result.unexplained).toEqual([]);
+    expect(result.body.accepted).toEqual(["title"]);
+    expect(result.body.fixed).toEqual([{ member: "modifiedById", sent: "2" }]);
+  });
+
+  it("still stamps the last editor when the request names a shelf", () => {
+    const before = { id: "42", createdByName: "Ada", lastModifiedByName: null };
+    const body = { shelfId: "7" };
+    const after = { ...before, ...body, lastModifiedByName: "Ada" };
+    expect(explainUpdate(updated(before, after, body)).rules).toContainEqual({
+      field: "lastModifiedByName",
+      rule: "stamp",
+      value: "Ada",
+    });
+  });
+
   it("stamps the acting name and a matching ID when the recording shows both", () => {
     const actor = "Rea Admin";
     const before = {

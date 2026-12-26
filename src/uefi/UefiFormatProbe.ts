@@ -13,13 +13,22 @@ const VOLUME_ALIGNMENT_BYTES = 16;
 export function admitUefiFlashImage(
   buffer: Buffer,
   signatureEnd = buffer.length,
+  observedToFileEnd = true,
 ): boolean {
   const region: ScanRegion = imageRegion(buffer, 0, buffer.length);
   const scan = scanFirmwareVolumes(region, PROBE_CANDIDATE_BUDGET, {
     signatureEnd,
   });
-  return scan.volumes.some(
-    ({ header }) => header.absoluteBase % VOLUME_ALIGNMENT_BYTES === 0,
+  return (
+    scan.volumes.some(
+      ({ header }) => header.absoluteBase % VOLUME_ALIGNMENT_BYTES === 0,
+    ) ||
+    (observedToFileEnd &&
+      scan.rejected.some(
+        ({ absoluteBase, truncation }) =>
+          truncation !== undefined &&
+          absoluteBase % VOLUME_ALIGNMENT_BYTES === 0,
+      ))
   );
 }
 
@@ -97,5 +106,5 @@ export async function probeUefiFlashImage(
       ? prefix
       : await extendPrefix(handle, prefix, readLimit, throwIfCancelled);
   throwIfCancelled();
-  return admitUefiFlashImage(observed, prefix.length);
+  return admitUefiFlashImage(observed, prefix.length, observed.length === size);
 }

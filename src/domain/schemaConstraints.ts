@@ -42,12 +42,21 @@ export interface PresenceRule<Field extends string> {
   readonly when: Field;
   readonly equals?: Primitive;
   readonly requires: Field;
-  readonly requiresValue?: Primitive;
+  readonly requiresValue?: Primitive | readonly [Primitive, ...Primitive[]];
   readonly message: string;
   readonly path?: Field;
 }
 
 type Declaration = Record<string, unknown>;
+
+const meetsRequirement = (
+  actual: unknown,
+  expected: PresenceRule<string>["requiresValue"],
+): boolean => {
+  if (expected === undefined) return actual !== undefined;
+  if (typeof expected === "object") return expected.some((v) => v === actual);
+  return actual === expected;
+};
 
 const declarePresence = (
   rules: readonly PresenceRule<string>[],
@@ -59,6 +68,7 @@ const declarePresence = (
       (dependentRequired[rule.when] ??= []).push(rule.requires);
       continue;
     }
+    const expected = rule.requiresValue;
     conditionals.push({
       if: {
         ...(rule.equals === undefined
@@ -68,9 +78,16 @@ const declarePresence = (
       },
       then: {
         required: [rule.requires],
-        ...(rule.requiresValue === undefined
+        ...(expected === undefined
           ? {}
-          : { properties: { [rule.requires]: { const: rule.requiresValue } } }),
+          : {
+              properties: {
+                [rule.requires]:
+                  typeof expected === "object"
+                    ? { enum: [...expected] }
+                    : { const: expected },
+              },
+            }),
       },
     });
   }
@@ -101,9 +118,7 @@ export const requirePresence = <
         if (
           trigger === undefined ||
           (rule.equals !== undefined && trigger !== rule.equals) ||
-          (rule.requiresValue === undefined
-            ? value[rule.requires] !== undefined
-            : value[rule.requires] === rule.requiresValue)
+          meetsRequirement(value[rule.requires], rule.requiresValue)
         )
           continue;
         context.addIssue({

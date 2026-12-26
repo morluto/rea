@@ -53,9 +53,9 @@ const closeWithLateBridge = async (
   ]);
 };
 
-test.for(["target", "loader"] as const)(
+test.concurrent.for(["target", "loader"] as const)(
   "preserves a prepared target or refuses literal-unsafe %s before handoff",
-  async (source, { workspace, cli }) => {
+  async (source, { workspace, cli, onTestFinished: afterTest }) => {
     const target = workspace.path(
       source === "target" ? 'quoted"target' : "loader-target",
     );
@@ -89,7 +89,7 @@ test.for(["target", "loader"] as const)(
       { name: "hopper-literal-boundary", version: "1" },
       { jsonSchemaValidator: createMcpSchemaValidation() },
     );
-    onTestFinished(async () => {
+    afterTest(async () => {
       await closeVerifierResources([
         () => mcp.close(),
         () => transport.close(),
@@ -283,9 +283,9 @@ const prepareLateHandoff = async (
   return { environment, mode, receipt, startupTimeoutMs };
 };
 
-test.for(["handoff", "not-found"] as const)(
+test.concurrent.for(["handoff", "not-found"] as const)(
   "retains ownership after %s and closes only a late bridge with matching run identity",
-  async (launchMode, { workspace }) => {
+  async (launchMode, { workspace, onTestFinished: afterTest }) => {
     const target = workspace.path("target");
     await copyFile("/usr/bin/true", target);
     const { environment, mode, receipt, startupTimeoutMs } =
@@ -302,7 +302,7 @@ test.for(["handoff", "not-found"] as const)(
     );
     const children: ChildProcess[] = [];
     let runtime: string | undefined;
-    onTestFinished(async () => {
+    afterTest(async () => {
       await closeVerifierResources([
         ...children.map((child) => () => stopProviderProcessFixture(child)),
         () => mcp.close(),

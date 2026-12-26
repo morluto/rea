@@ -51,6 +51,11 @@ const HOPPER_CLASSIFICATIONS = {
   },
 } as const satisfies Record<string, AnalysisErrorClassification>;
 
+const HOPPER_SENT_TIMEOUT_CLASSIFICATION = {
+  ...HOPPER_CLASSIFICATIONS.timeout,
+  retry: "unknown_outcome",
+} as const;
+
 const hopperRemoteClassification = (
   diagnosticType: HopperDiagnosticType,
 ): AnalysisErrorClassification =>
@@ -108,6 +113,10 @@ const RESTART_OWNED_PROVIDER =
 const RESTART_UNREACHABLE_HOPPER = `${RESTART_OWNED_PROVIDER} close_binary preserves retained Evidence and Unknown history on this connection; export_evidence_bundle before ending the REA process if you need to resume later.`;
 const RERUN_HOPPER_INVOCATION =
   "Review the reported Hopper state and resolve any incomplete cleanup before rerunning the command.";
+const READ_BACK_HOPPER_REQUEST =
+  "Read the current state before repeating the operation; Hopper may already have applied it.";
+const WAIT_AND_READ_BACK_HOPPER_REQUEST =
+  "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.";
 
 const HOPPER_APPLE_EVENTS_ENTITLEMENT_ID =
   "com.apple.security.automation.apple-events" as const;
@@ -161,18 +170,21 @@ export class HopperTimeoutError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const { operation } = this;
+    const requestSent = this.providerState === "busy";
     const continuing =
       operation === undefined
         ? undefined
-        : this.providerState === "busy"
-          ? "Check binary_session.analysis_activity, wait for the active Hopper request to finish, then retry."
+        : requestSent
+          ? WAIT_AND_READ_BACK_HOPPER_REQUEST
           : "Check binary_session for Hopper health, then retry the operation.";
     return {
-      ...HOPPER_CLASSIFICATIONS.timeout,
+      ...(requestSent
+        ? HOPPER_SENT_TIMEOUT_CLASSIFICATION
+        : HOPPER_CLASSIFICATIONS.timeout),
       message:
         operation === undefined
           ? 'REA timed out waiting for Hopper bridge readiness, which includes initial analysis. Hopper may still be analyzing the target or waiting for a loader, demo, or license dialog. On macOS, Hopper also cannot start the bridge without a usable Python framework ("Cannot execute Python script"); run rea doctor --provider hopper to check it. Review the captured launcher outcome and resolve retained cleanup before retrying.'
-          : this.providerState === "busy"
+          : requestSent
             ? `Hopper timed out during ${operation} while the provider remained busy.`
             : `Hopper timed out during ${operation} before it started.`,
       ...(continuing === undefined
@@ -186,7 +198,9 @@ export class HopperTimeoutError extends HopperError {
       remediation:
         operation === undefined
           ? HOPPER_STARTUP_TIMEOUT_REMEDIATION
-          : RERUN_HOPPER_INVOCATION,
+          : requestSent
+            ? READ_BACK_HOPPER_REQUEST
+            : RERUN_HOPPER_INVOCATION,
       details: {
         stage: operation === undefined ? "startup" : this.stage,
         timeout_ms: this.timeoutMs,
@@ -194,7 +208,8 @@ export class HopperTimeoutError extends HopperError {
           ? {}
           : { launcher: this.launcherOutcome }),
         provider_state: this.providerState,
-        retry_action: this.providerState === "busy" ? "wait" : "retry",
+        retry_action: requestSent ? "wait" : "retry",
+        ...(requestSent ? { outcome: "unknown" } : {}),
         ...(operation === undefined ? {} : { operation }),
         ...(this.requestId === undefined ? {} : { request_id: this.requestId }),
       },
@@ -248,11 +263,9 @@ export class HopperCancelledError extends HopperError {
       retry: "unknown_outcome",
       message:
         "The operation was cancelled after Hopper received it. Hopper may still apply it.",
-      remediation:
-        "Read the current state before repeating the operation; Hopper may already have applied it.",
+      remediation: READ_BACK_HOPPER_REQUEST,
       continuing: {
-        remediationAction:
-          "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.",
+        remediationAction: WAIT_AND_READ_BACK_HOPPER_REQUEST,
       },
       details: { operation: "hopper", cleanup: "pending", outcome: "unknown" },
     };
@@ -760,6 +773,11 @@ export const hopperErrorCatalogue =
       providerErrorTag("HopperTimeoutError"),
       "",
       HOPPER_CLASSIFICATIONS.timeout,
+    ),
+    catalogueRow(
+      providerErrorTag("HopperTimeoutError"),
+      "request sent to Hopper",
+      HOPPER_SENT_TIMEOUT_CLASSIFICATION,
     ),
     catalogueRow(
       providerErrorTag("HopperCancelledError"),

@@ -153,6 +153,9 @@ red grabada. Consulta los
 [objetivos compatibles y requisitos](../reference/supported-targets.md) y las
 [guías](https://rea.tools/es/guides/).
 
+Tu agente también puede mirar dentro de un programa mientras se ejecuta, por
+ejemplo para leer su memoria, con Frida o, en Linux, con GDB o Rizin.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Para la descompilación nativa, elige un proveedor compatible con el formato de

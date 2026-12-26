@@ -606,7 +606,7 @@ const limitations = (
     : []),
   ...(input.fast_scan === true
     ? [
-        "fast_scan stops at the first match of each string, so string match counts are lower bounds.",
+        "Fast scanning may omit repeated string matches, so string match counts are lower bounds.",
       ]
     : []),
 ];

@@ -30,6 +30,28 @@ afterEach(() => {
 });
 
 describe("client registration status", () => {
+  it("scopes each missing registration repair to its own client", async () => {
+    const home = await createTestTempDirectory("rea-missing-registrations-");
+    await Promise.all([
+      mkdir(join(home, ".codex")),
+      mkdir(join(home, ".cursor")),
+    ]);
+
+    const statuses = await readClientRegistrationStatuses(home, undefined, {
+      platform: HOST_PLATFORM.platform,
+    });
+    for (const client of ["codex", "cursor"]) {
+      expect(statuses.find((status) => status.client === client)).toMatchObject(
+        {
+          state: "missing",
+          remediation: expect.stringContaining(
+            `rea setup --client ${client} to add the REA registration`,
+          ),
+        },
+      );
+    }
+  });
+
   it("discovers a stale legacy Claude Code registration without a marker directory", async () => {
     const home = await createTestTempDirectory("rea-claude-config-only-");
     await writeFile(
@@ -116,7 +138,9 @@ describe("client registration status", () => {
           client: "claude_code",
           state: "missing",
           command: [],
-          remediation: expect.stringMatching(/\S/u),
+          remediation: expect.stringContaining(
+            "rea setup --client claude_code to add the REA registration",
+          ),
         }),
       ]),
     );
@@ -273,6 +297,9 @@ describe("client registration launcher identity", () => {
         command_identity: "owned",
         package_reference: "rea-agents",
         state: "stale",
+        remediation: expect.stringContaining(
+          "rea setup to refresh this registration",
+        ),
       }),
       expect.objectContaining({
         client: "codex",

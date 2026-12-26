@@ -52,6 +52,9 @@ type Engine = z.infer<
   typeof androidResultSchemas.inspect_android_package
 >["engine"];
 type ClassSummary = z.infer<typeof jadxClassSchema>;
+type MethodSummary = Omit<ClassSummary["methods"][number], "access_flags"> & {
+  readonly access_flags?: ClassSummary["methods"][number]["access_flags"];
+};
 export interface JadxAnalysisContext {
   readonly loaded: z.infer<typeof jadxLoadSchema> | undefined;
   readonly engine: Engine;
@@ -59,11 +62,13 @@ export interface JadxAnalysisContext {
   readonly jni?: {
     readonly apkSha256: string;
     readonly inventory: () => Promise<AndroidNativeDeclarations>;
-    readonly libraries: () => Promise<AndroidJniLibraries>;
+    readonly libraries: (
+      inventory: AndroidNativeDeclarations,
+    ) => Promise<AndroidJniLibraries>;
   };
 }
 
-const methodsOf = (summary: Pick<ClassSummary, "methods">) => {
+const methodsOf = (summary: { readonly methods: readonly MethodSummary[] }) => {
   const seen = new Map<string, number>();
   return summary.methods.map((method) => {
     const index = seen.get(method.name) ?? 0;
@@ -73,6 +78,7 @@ const methodsOf = (summary: Pick<ClassSummary, "methods">) => {
       reported_signature: method.signature,
       overload_index: index,
       is_constructor: method.is_constructor,
+      access_flags: method.access_flags ?? [],
       dex_descriptor: method.dex_descriptor,
     };
   });
@@ -139,7 +145,8 @@ type ClassRequest = Exclude<
       | "inspect_android_jni_bindings";
   }
 >;
-type ReferenceSummary = Pick<ClassSummary, "full_name" | "methods"> & {
+type ReferenceSummary = Pick<ClassSummary, "full_name"> & {
+  readonly methods: readonly MethodSummary[];
   readonly reference_target?: "external";
 };
 
@@ -471,7 +478,7 @@ export const analyzeJadxRequest = async (
         "Native declaration and immutable APK library readers are unavailable.",
       );
     const inventory = await context.jni.inventory();
-    const libraries = await context.jni.libraries();
+    const libraries = await context.jni.libraries(inventory);
     const { path, ...selection } = request.input;
     const projected = projectAndroidJniBindings({
       apk: { path, sha256: context.jni.apkSha256 },

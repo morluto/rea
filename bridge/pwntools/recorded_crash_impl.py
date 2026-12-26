@@ -11,10 +11,6 @@ import sys
 
 PROFILE = "pwntools@4.15.0;pyelftools@0.33;unicorn@2.1.2"
 
-# Linux ET_CORE machine identifiers whose PRSTATUS layout is interpreted with
-# unchanged pwntools 4.15.0 ctypes. Both share pr_cursig@12, pr_pid@32 and
-# pr_reg@112; only the register window differs: amd64 is 27 x 8 bytes for a
-# 336-byte descriptor, AArch64 is 34 x 8 bytes for a 392-byte descriptor.
 CORE_MACHINES = (62, 183)
 
 
@@ -55,8 +51,6 @@ def inspect_core(path, cache):
         raise CoreFailure("malformed", "ELF identification version is not EV_CURRENT.")
     if int.from_bytes(content[20:24], "little") != 1:
         raise CoreFailure("malformed", "ELF header version is not EV_CURRENT.")
-    # Linux commonly emits ELFOSABI_NONE (0), also accepted as GNU/Linux (3).
-    # Other declared OSABIs must never select Linux note ctypes.
     if content[7] not in (0, 3) or content[8] != 0:
         raise CoreFailure("unsupported-target", "Initial recorded-core profile requires System V or GNU/Linux OSABI with ABI version zero; selected OSABI=" + str(content[7]) + ", ABI version=" + str(content[8]) + ".")
     machine = int.from_bytes(content[18:20], "little")

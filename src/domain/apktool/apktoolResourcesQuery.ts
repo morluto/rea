@@ -25,7 +25,15 @@ export const apktoolManifestViewRequestSchema = z.strictObject({
   limit: z.int().positive().max(65_536).default(16_384),
 });
 
+export const apktoolResourceIdsViewRequestSchema = z.strictObject({
+  kind: z.literal("android-resources"),
+  facet: z.literal("resource_ids"),
+  offset: z.int().nonnegative().default(0),
+  limit: z.int().positive().default(64),
+});
+
 export const apktoolResourcesViewRequestSchema = z.discriminatedUnion("facet", [
   apktoolStringsViewRequestSchema,
   apktoolManifestViewRequestSchema,
+  apktoolResourceIdsViewRequestSchema,
 ]);

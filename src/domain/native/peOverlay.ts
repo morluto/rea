@@ -56,6 +56,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "anvil-region",
   "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
@@ -64,6 +65,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "godot-pck",
   "unityfs",
   "wxapkg",
+  "jimage",
   "uimage",
   "mcuboot",
   "nso",
@@ -76,6 +78,8 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "android-super-image",
   "ubi-image",
   "romfs",
+  "ext4",
+  "erofs",
   "intel-hex",
   "srec",
   "uf2",
@@ -104,9 +108,13 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "bink2",
   "vulkan-pipeline-cache",
   "evtx",
+  "nettrace",
+  "windows-minidump",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
+  "delphi-map",
+  "jvm-class",
   "baml",
   "devicetree",
   "esp-nvs",
@@ -313,6 +321,10 @@ const admitSection = (
       {
         offset: section.pointerToRawData,
         field: `section[${String(section.index)}].PointerToRawData`,
+        extent: {
+          availableBytes: Math.max(0, fileSize - section.pointerToRawData),
+          requiredBytes: section.sizeOfRawData,
+        },
       },
     );
 };
@@ -379,9 +391,18 @@ export const computePeOverlay = (
 ): PeOverlayLayout => {
   if (!uint32(fileSize))
     throw malformedInput("pe", "PE file size is not a byte count.");
-  if (!uint32(headers.sizeOfHeaders) || headers.sizeOfHeaders > fileSize)
-    throw truncatedInput("pe", "PE SizeOfHeaders leaves the artifact.", {
+  if (!uint32(headers.sizeOfHeaders))
+    throw malformedInput("pe", "PE SizeOfHeaders is not a file dword.", {
       field: "SizeOfHeaders",
+    });
+  if (headers.sizeOfHeaders > fileSize)
+    throw truncatedInput("pe", "PE SizeOfHeaders leaves the artifact.", {
+      offset: 0,
+      field: "SizeOfHeaders",
+      extent: {
+        availableBytes: fileSize,
+        requiredBytes: headers.sizeOfHeaders,
+      },
     });
   const sections: PeOverlay["sections"][number][] = [];
   const alignment =

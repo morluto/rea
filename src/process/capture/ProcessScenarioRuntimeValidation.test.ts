@@ -62,26 +62,53 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("resolves a Windows executable through the canonical PATH spelling", async () => {
-  const root = await createTestTempDirectory("rea-process-path-");
-  const selected = join(root, "selected");
-  const ambient = join(root, "ambient");
-  await mkdir(selected);
-  await mkdir(ambient);
-  await writeFile(join(selected, "tool.exe"), "");
-  await chmod(join(selected, "tool.exe"), 0o755);
+it.skipIf(process.platform !== "win32")(
+  "resolves a Windows executable using the scenario PATH and PATHEXT",
+  async () => {
+    const root = await createTestTempDirectory("rea-process-path-");
+    const selected = join(root, "selected");
+    const ambient = join(root, "ambient");
+    await mkdir(selected);
+    await mkdir(ambient);
+    await writeFile(join(selected, "tool.com"), "");
+    await writeFile(join(selected, "tool.exe"), "");
+    await chmod(join(selected, "tool.exe"), 0o755);
+    const scenario = processScenarioSchema.parse({
+      executable: "tool",
+      working_directory: root,
+      environment: { Path: selected, PathExt: ".exe" },
+    });
+    const candidate = join(selected, "tool.exe");
+    const resolved = await resolveProcessScenarioRuntimePaths(
+      scenario,
+      { PATH: ambient, PATHEXT: ".com;.exe" },
+      "win32",
+    );
+    expect(resolved.executable).toBe(candidate);
+  },
+);
+
+it("reports an invalid selected PATHEXT ahead of the inherited value", async () => {
+  const root = await createTestTempDirectory("rea-process-invalid-pathext-");
   const scenario = processScenarioSchema.parse({
-    executable: "tool.exe",
+    executable: "tool",
     working_directory: root,
-    environment: { Path: selected },
+    environment: { PathExt: "EXE" },
   });
-  const candidate = join(selected, "tool.exe");
-  const resolved = await resolveProcessScenarioRuntimePaths(
-    scenario,
-    { PATH: ambient },
-    "win32",
-  );
-  expect(resolved.executable).toBe(candidate);
+  await expect(
+    resolveProcessScenarioRuntimePaths(
+      scenario,
+      { PATH: "C:\\tools", PATHEXT: ".EXE" },
+      "win32",
+    ),
+  ).rejects.toMatchObject({
+    issues: [
+      {
+        path: ["executable"],
+        message: expect.stringContaining('PATHEXT entry "EXE"'),
+      },
+    ],
+  });
 });
 
 it("reports a working-directory file as invalid input", async () => {

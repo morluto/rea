@@ -26,7 +26,7 @@ export const ISO9660_FORMAT = "iso9660";
 export const ISO9660_SECTOR_BYTES = 2048;
 const ISO9660_ZERO_SECTOR = Buffer.alloc(ISO9660_SECTOR_BYTES);
 export const ISO9660_DESCRIPTOR_OFFSET = 16 * ISO9660_SECTOR_BYTES;
-export const ISO9660_SIGNATURE_BYTES = 7;
+export const ISO9660_SIGNATURE_BYTES = 6;
 export const ISO9660_RECOGNITION_BYTES =
   ISO9660_DESCRIPTOR_OFFSET + ISO9660_SIGNATURE_BYTES;
 export const ISO9660_MINIMUM_IMAGE_BYTES =
@@ -514,13 +514,25 @@ export const admitIso9660Extent = (
       throw truncatedInput(
         ISO9660_FORMAT,
         `ISO 9660 image is truncated before the extent at block ${String(extent.location)}`,
-        { offset: extent.recordOffset + 2, field: "extent_location" },
+        {
+          offset: extent.recordOffset + 2,
+          field: "extent_location",
+          ...(Number.isSafeInteger(end)
+            ? { extent: { availableBytes: fileSize, requiredBytes: end } }
+            : {}),
+        },
       );
     if (end > fileSize)
       throw truncatedInput(
         ISO9660_FORMAT,
         `ISO 9660 image is truncated: the extent at block ${String(extent.location)} ends past the end of the image`,
-        { offset: extent.recordOffset + 10, field: "data_length" },
+        {
+          offset: extent.recordOffset + 10,
+          field: "data_length",
+          ...(Number.isSafeInteger(end)
+            ? { extent: { availableBytes: fileSize, requiredBytes: end } }
+            : {}),
+        },
       );
   });
 

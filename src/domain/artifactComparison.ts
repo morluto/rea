@@ -1,6 +1,7 @@
 import { appendToMapList, groupByNonNullKey } from "./appendToMapList.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { sameOrderedStrings, uniqueSorted } from "./canonicalOrdering.js";
+import { jarLookup } from "./java/jarClassSelection.js";
 import { isImmutableEvidence } from "./evidence.js";
 import { z } from "zod";
 
@@ -78,43 +79,56 @@ const artifactChangeSchema = z.object({
   evidence_links: z.array(evidenceIdSchema).min(2),
 });
 
-export const artifactComparisonResultSchema = z
-  .object({
-    status: comparisonStatusSchema,
-    left_manifest_id: prefixedDigestSchema("agm"),
-    right_manifest_id: prefixedDigestSchema("agm"),
-    summary: z.object({
-      unchanged: z.int().min(0),
-      added: z.int().min(0),
-      removed: z.int().min(0),
-      changed: z.int().min(0),
-      unknown: z.int().min(0),
-      contradiction: z.int().min(0).default(0),
-    }),
-    changes: z.array(artifactChangeSchema),
-    integrity_mismatch_evidence_ids: z.array(evidenceIdSchema).optional(),
-    limitations: z.array(z.string()),
-  })
-  .superRefine((result, context) => {
-    if (
-      result.status === "unchanged" &&
-      (result.changes.length > 0 ||
-        result.summary.added > 0 ||
-        result.summary.removed > 0 ||
-        result.summary.changed > 0 ||
-        result.summary.unknown > 0 ||
-        result.summary.contradiction > 0 ||
-        // optional-fact-default: an unchanged result may not retain any mismatch IDs.
-        (result.integrity_mismatch_evidence_ids?.length ?? 0) > 0)
-    )
-      context.addIssue({
-        code: "custom",
-        path: ["status"],
-        message:
-          "An unchanged artifact comparison cannot retain changes, non-zero change counts, or integrity mismatches.",
-        params: { constraint: "unchanged-has-no-changes" },
-      });
-  });
+const artifactComparisonReportShape = z.object({
+  status: comparisonStatusSchema,
+  left_manifest_id: prefixedDigestSchema("agm"),
+  right_manifest_id: prefixedDigestSchema("agm"),
+  summary: z.object({
+    unchanged: z.int().min(0),
+    added: z.int().min(0),
+    removed: z.int().min(0),
+    changed: z.int().min(0),
+    unknown: z.int().min(0),
+    contradiction: z.int().min(0).default(0),
+  }),
+  changes: z.array(artifactChangeSchema),
+  integrity_mismatch_evidence_ids: z.array(evidenceIdSchema).optional(),
+  limitations: z.array(z.string()),
+});
+
+const validateUnchangedComparison = (
+  result: Omit<z.output<typeof artifactComparisonReportShape>, "changes"> & {
+    readonly changes: readonly unknown[];
+  },
+  context: z.RefinementCtx,
+) => {
+  if (
+    result.status === "unchanged" &&
+    (result.changes.length > 0 ||
+      result.summary.added > 0 ||
+      result.summary.removed > 0 ||
+      result.summary.changed > 0 ||
+      result.summary.unknown > 0 ||
+      result.summary.contradiction > 0 ||
+      // optional-fact-default: an unchanged result may not retain any mismatch IDs.
+      (result.integrity_mismatch_evidence_ids?.length ?? 0) > 0)
+  )
+    context.addIssue({
+      code: "custom",
+      path: ["status"],
+      message:
+        "An unchanged artifact comparison cannot retain changes, non-zero change counts, or integrity mismatches.",
+      params: { constraint: "unchanged-has-no-changes" },
+    });
+};
+
+export const artifactComparisonResultSchema =
+  artifactComparisonReportShape.superRefine(validateUnchangedComparison);
+
+export const artifactComparisonReportHeaderSchema =
+  artifactComparisonReportShape
+    .extend({ changes: z.custom<readonly unknown[]>(Array.isArray) })
+    .superRefine(validateUnchangedComparison);
 
 export type ArtifactComparisonResult = z.infer<
   typeof artifactComparisonResultSchema
@@ -349,9 +363,16 @@ const compareOccurrences = (
     right.nodes.map((item) => [item.artifact_id, item]),
   );
   const comparableRootDigest = hasComparableRootDigest(left, right);
-  const compareDirectorySourceNames =
-    left.manifest.root_format === "directory" &&
-    right.manifest.root_format === "directory";
+  const names = {
+    directory:
+      left.manifest.root_format === "directory" &&
+      right.manifest.root_format === "directory",
+    jar:
+      left.manifest.root_format === "jar" &&
+      right.manifest.root_format === "jar"
+        ? { left: jarLookup(left), right: jarLookup(right) }
+        : undefined,
+  };
   const partialRootDigest =
     hasPartialRootDigest(left) || hasPartialRootDigest(right);
   const leftRelationsFor = relationsForOccurrence(left);
@@ -402,7 +423,7 @@ const compareOccurrences = (
       rightStart < rightIndex ? rightRows[rightStart] : undefined;
     const metadata = occurrenceMetadata(
       { leftOccurrence, rightOccurrence },
-      { compareDirectorySourceNames },
+      names,
     );
     if (leftOccurrence !== undefined && rightOccurrence !== undefined) {
       if (metadata.asarPacking === "unknown") hasUnknownAsarPacking = true;
@@ -700,7 +721,15 @@ const compareDirectorySourcePath = (
 
 const occurrenceMetadata = (
   input: OccurrencePair,
-  options: { readonly compareDirectorySourceNames: boolean },
+  names: {
+    readonly directory: boolean;
+    readonly jar:
+      | {
+          readonly left: ReturnType<typeof jarLookup>;
+          readonly right: ReturnType<typeof jarLookup>;
+        }
+      | undefined;
+  },
 ): OccurrenceMetadata => {
   const left = input.leftOccurrence;
   const right = input.rightOccurrence;
@@ -711,8 +740,24 @@ const occurrenceMetadata = (
     right.link_target !== undefined &&
     left.format_metadata?.kind === "tar-entry" &&
     right.format_metadata?.kind === "tar-entry";
-  const declaration = (occurrence: ArtifactOccurrence | undefined) => {
+  const leftName =
+    left === undefined ? undefined : names.jar?.left.storedName(left);
+  const rightName =
+    right === undefined ? undefined : names.jar?.right.storedName(right);
+  const compareJarNames =
+    leftName !== rightName ||
+    left?.format_metadata?.kind === "jar-entry" ||
+    right?.format_metadata?.kind === "jar-entry";
+  const declaration = (
+    occurrence: ArtifactOccurrence | undefined,
+    storedName: string | null | undefined,
+  ) => {
     const metadata = occurrence?.format_metadata;
+    if (compareJarNames && storedName !== undefined && metadata === undefined)
+      return formatMetadataDeclaration({
+        kind: "jar-entry",
+        stored_name: storedName,
+      });
     return formatMetadataDeclaration(
       bothTarLinkTargets && metadata?.kind === "tar-entry"
         ? { ...metadata, link_name: null }
@@ -725,9 +770,12 @@ const occurrenceMetadata = (
     directorySourcePath: compareDirectorySourcePath(
       left,
       right,
-      options.compareDirectorySourceNames,
+      names.directory,
     ),
-    ...compareFormatDeclarations(declaration(left), declaration(right)),
+    ...compareFormatDeclarations(
+      declaration(left, leftName),
+      declaration(right, rightName),
+    ),
   };
 };
 

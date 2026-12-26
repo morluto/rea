@@ -36,6 +36,7 @@ import {
 } from "../../fixtures/androidDtbo.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
+import { javaClassFileWithDeclarations } from "../../fixtures/javaClassFile.js";
 import {
   minimalContractInput,
   minimalContractResult,
@@ -64,6 +65,7 @@ const KNOWN_DIFFERENCES: Readonly<Record<string, readonly string[]>> = {
       "capture_native_ui_scenario",
       "sample_windows_process",
       "extract_artifact",
+      "inspect_jvm_members",
     ].map((name) => [
       name,
       ["evidence.evidence_id", "evidence.parameters.input_path"],
@@ -129,6 +131,23 @@ const authoredResults = new Map<string, JsonValue>([
       returned_bytes: 1,
       bytes_hex: "ab",
       complete: false,
+    },
+  ],
+  [
+    "derive_byte_signature",
+    {
+      address: "0x1000",
+      procedure: null,
+      status: "unique",
+      pattern: "c3",
+      mask: null,
+      length: 1,
+      limited_by: null,
+      variable_bytes: [],
+      competing: [],
+      competing_total: 0,
+      searched_bytes: 1,
+      skipped_blocks: [],
     },
   ],
   [
@@ -501,6 +520,7 @@ it("covers every recorded difference with an operation the CLI runs", () => {
 });
 
 const fixtureImages = {
+  jvm: javaClassFileWithDeclarations,
   macho: () => minimalMachoImage(64),
   pkg: buildProductArchive,
   vbmeta: sampleAndroidVbmeta,
@@ -529,6 +549,8 @@ type ParityCase = readonly [
 ];
 const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
   const name = operation.contract.name;
+  if (name === "inspect_jvm_members")
+    return [[name, operation, "jvm"]] as const;
   if (name === "inspect_artifact" || name === "extract_artifact") {
     const cases: ParityCase[] = [
       [name, operation, "zip"],
@@ -541,7 +563,10 @@ const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
       [`${name} (tar)`, operation, "tar"],
     ];
     if (name === "inspect_artifact")
-      cases.push([`${name} (dtbo-v1)`, operation, "dtbo-v1"]);
+      cases.push(
+        [`${name} (dtbo-v1)`, operation, "dtbo-v1"],
+        [`${name} (jvm)`, operation, "jvm"],
+      );
     return cases;
   }
   return [[name, operation, "macho"]] as const;
@@ -614,6 +639,20 @@ mcpTest.for(parityCases)(
     if (realArtifact || authoredResults.has(name)) {
       expect(cliResult.outcome, JSON.stringify(cliResult)).toBe("evidence");
       expect(mcpResult.outcome, JSON.stringify(mcpResult)).toBe("evidence");
+    }
+    if (name === "inspect_jvm_members") {
+      expect(cliResult).toMatchObject({
+        outcome: "evidence",
+        evidence: {
+          parameters: { input_path: target },
+          normalized_result: {
+            internal_name: "Hello",
+            table: "methods",
+            coverage: { total: 3 },
+          },
+        },
+      });
+      expect(mcpResult).not.toHaveProperty("evidence.parameters.input_path");
     }
     const found = differences(
       cliResult as unknown as JsonValue,

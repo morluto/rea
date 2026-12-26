@@ -25,6 +25,15 @@ export const hasElfMagic = (bytes: Uint8Array): boolean =>
   bytes[2] === 0x4c &&
   bytes[3] === 0x46;
 
+const ELF_MAGIC = [0x7f, 0x45, 0x4c, 0x46] as const;
+
+export const claimsElfImage = (bytes: Uint8Array, fileSize: number): boolean =>
+  hasElfMagic(bytes) ||
+  (bytes.length > 0 &&
+    bytes.length === fileSize &&
+    bytes.length < ELF_MAGIC.length &&
+    bytes.every((byte, index) => byte === ELF_MAGIC[index]));
+
 export const hasXarMagic = (bytes: Uint8Array): boolean =>
   bytes.length >= 4 &&
   bytes[0] === 0x78 &&
@@ -709,6 +718,24 @@ export const createFileMappingIndex = (
       );
     return Number(address + translation);
   };
+  const isZeroFilled = (address: bigint, size: number): boolean => {
+    if (address < 0n || !Number.isSafeInteger(size) || size <= 0) return false;
+    const end = address + BigInt(size);
+    const zeroFill = lastAtOrBelow(zeroFilled.starts, address);
+    if (zeroFill < 0 || (zeroFilled.reach[zeroFill] as bigint) < end)
+      return false;
+    const lower = Math.max(0, lastAtOrBelow(boundaries, address));
+    const upper = lastAtOrBelow(boundaries, end - 1n);
+    if (
+      (previousMapped[upper] ?? -1) >= lower ||
+      (ambiguousPrefix[upper + 1] ?? 0) - (ambiguousPrefix[lower] ?? 0) > 0
+    )
+      throw new BinaryMappingFailure(
+        "ambiguous",
+        "Virtual address has ambiguous file and zero-fill mappings",
+      );
+    return true;
+  };
   const offset = (address: bigint, size: number): number => {
     const resolved = tryOffset(address, size);
     if (resolved === undefined)
@@ -757,6 +784,7 @@ export const createFileMappingIndex = (
   return {
     offset,
     tryOffset,
+    isZeroFilled,
     prefix,
     readCString(bytes, address, maximumBytes) {
       const reads = mappedStringReads(
@@ -790,6 +818,7 @@ export const createFileMappingIndex = (
 };
 
 export interface FileMappingIndex {
+  readonly isZeroFilled: (address: bigint, size: number) => boolean;
   readonly offset: (address: bigint, size: number) => number;
   readonly tryOffset: (address: bigint, size: number) => number | undefined;
   readonly prefix: (

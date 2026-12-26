@@ -388,6 +388,12 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         context: opened.context,
         ownsContext: scenario.browser.mode === "launch",
         trackPopupDiscovery: storage !== undefined,
+        ...(storage !== undefined && scenario.browser.mode === "launch"
+          ? {
+              onPopupDiscovered: (popup) =>
+                storage?.recordDiscoveredPopup(popup),
+            }
+          : {}),
         enabled: new Set(scenario.capture.events),
         secrets,
         network: scenario.capture.network,
@@ -495,9 +501,11 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
   }
 
   storageLimitations(): readonly string[] {
-    return this.storage !== undefined && this.eventCapture.hasDiscoveredPopup()
+    if (this.storage === undefined) return [];
+    if (this.mode === "launch") return this.storage.limitations();
+    return this.eventCapture.hasDiscoveredPopup()
       ? [
-          "Declared non-cookie storage seeds were controlled for the selected page's instrumented frames; initialization before the first script is unknown for discovered popup top-level contexts.",
+          "Declared non-cookie storage seeds were controlled for the selected page's instrumented frames; initialization before the first script is unknown for discovered popup top-level contexts in connect mode. Use launch mode when popup pre-script seeding is required.",
         ]
       : [];
   }

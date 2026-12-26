@@ -168,6 +168,7 @@ const descriptorOf = (
       media_type: mediaType,
       digest,
       size,
+      ...artifactTypeOf(value),
       platform: platformOf(value.platform),
       annotations,
     },
@@ -197,6 +198,22 @@ const describeSizeValue = (size: unknown): string => {
   return "(an object)";
 };
 
+const artifactTypeOf = (
+  owner: Record<string, unknown>,
+): Pick<OciImageLayoutImage, "artifact_type"> => {
+  const artifactType = nonempty(owner.artifactType);
+  return artifactType === null ? {} : { artifact_type: artifactType };
+};
+
+const artifactTypeDefect = (
+  owner: Record<string, unknown>,
+): string | undefined =>
+  owner.artifactType === undefined ||
+  owner.artifactType === null ||
+  typeof owner.artifactType === "string"
+    ? undefined
+    : "artifactType is not a string; it is omitted";
+
 const descriptorMetadataDefects = (
   value: unknown,
   annotationDefect: string | undefined,
@@ -204,6 +221,8 @@ const descriptorMetadataDefects = (
   if (!isRecord(value)) return [];
   const defects: string[] = [];
   const { platform } = value;
+  const typeDefect = artifactTypeDefect(value);
+  if (typeDefect !== undefined) defects.push(typeDefect);
   if (platform !== undefined && platform !== null) {
     if (!isRecord(platform))
       defects.push("platform is not a JSON object; it is not modeled");
@@ -436,18 +455,13 @@ const chargeArrayItem = (
 const NULL_JSON_BYTES = 4;
 const EMPTY_STRING_JSON_BYTES = 2;
 
-const jsonStringBytes = (value: string): number =>
-  value.length <= 8192
-    ? Buffer.byteLength(JSON.stringify(value), "utf8")
-    : jsonByteLength(value);
-
 const nullableStringBytesDelta = (value: string | null): number =>
-  value === null ? 0 : jsonStringBytes(value) - NULL_JSON_BYTES;
+  value === null ? 0 : jsonByteLength(value) - NULL_JSON_BYTES;
 
 const EMPTY_STRING_RECORD_BYTES = jsonByteLength({ name: "", value: null });
 const stringRecordBytes = (name: string, value: string | null): number =>
   EMPTY_STRING_RECORD_BYTES +
-  (jsonStringBytes(name) - EMPTY_STRING_JSON_BYTES) +
+  (jsonByteLength(name) - EMPTY_STRING_JSON_BYTES) +
   nullableStringBytesDelta(value);
 
 const envBindings = (
@@ -634,7 +648,7 @@ const configKeys = (
       invalidValues += 1;
       if (firstInvalidKey === undefined) firstInvalidKey = key;
     }
-    chargeArrayItem(charge, named.length, jsonStringBytes(key));
+    chargeArrayItem(charge, named.length, jsonByteLength(key));
     named.push(key);
   }
   if (hasEmpty) defects.push(`${label} has an empty key; it is omitted`);
@@ -661,7 +675,7 @@ const diffIdsOf = (
   let first = -1;
   for (const [position, item] of value.entries()) {
     if (typeof item === "string" && item !== "") {
-      chargeArrayItem(charge, diffIds.length, jsonStringBytes(item));
+      chargeArrayItem(charge, diffIds.length, jsonByteLength(item));
       diffIds.push(item);
       continue;
     }
@@ -702,7 +716,7 @@ const stringField = (
     return null;
   }
   const result = nonempty(value);
-  charge(result === null ? NULL_JSON_BYTES : jsonStringBytes(result));
+  charge(jsonByteLength(result));
   return result;
 };
 
@@ -724,7 +738,7 @@ const stringArrayField = (
   charge(2);
   const items: string[] = [];
   for (const item of value) {
-    chargeArrayItem(charge, items.length, jsonStringBytes(item));
+    chargeArrayItem(charge, items.length, jsonByteLength(item));
     items.push(item);
   }
   return items;
@@ -828,6 +842,9 @@ type BlobLookup =
   | { readonly state: "omitted"; readonly omission: ArtifactTraversalOmission }
   | { readonly state: "unexamined"; readonly via: string }
   | { readonly state: "missing" };
+
+const isPresentFile = (lookup: BlobLookup): boolean =>
+  lookup.state === "listed" && lookup.entry.kind === "file";
 
 const blobRecord = (
   digest: string,
@@ -1177,7 +1194,8 @@ const inventoryOciImageLayout = async (
   ): void => {
     let bytes =
       Buffer.byteLength(descriptor.digest) +
-      Buffer.byteLength(descriptor.media_type);
+      Buffer.byteLength(descriptor.media_type) +
+      Buffer.byteLength(descriptor.artifact_type ?? "");
     for (const text of Object.values(descriptor.platform ?? {}))
       if (text !== null) bytes += Buffer.byteLength(text);
     spendDescriptorBytes(bytes);
@@ -1316,8 +1334,8 @@ const inventoryOciImageLayout = async (
     ownerDigest: string,
     value: unknown,
     ownerDepth: number,
-  ): Promise<void> => {
-    if (value === undefined) return;
+  ): Promise<Pick<OciImageLayoutImage, "subject">> => {
+    if (value === undefined) return {};
     chargeDescriptor();
     const parsedSubject = descriptorOf(value);
     if (parsedSubject === undefined) {
@@ -1328,7 +1346,7 @@ const inventoryOciImageLayout = async (
         `${owner} ${ownerDigest} subject ${descriptorDefect(value)}; the subject is not modeled.`,
         ownerDigest,
       );
-      return;
+      return {};
     }
     const { descriptor, annotationDefect } = parsedSubject;
     chargeAcceptedDescriptorText(descriptor);
@@ -1347,14 +1365,22 @@ const inventoryOciImageLayout = async (
         `${owner} ${ownerDigest} subject digest ${JSON.stringify(descriptor.digest)} is not a valid OCI digest; the subject is not modeled.`,
         ownerDigest,
       );
-      return;
+      return {};
     }
     const lookup = lookupBlob(path);
+    const declared = {
+      subject: {
+        media_type: descriptor.media_type,
+        digest: descriptor.digest,
+        size: descriptor.size,
+        present: lookup.state === "unexamined" ? null : isPresentFile(lookup),
+      },
+    };
     if (lookup.state === "unexamined") {
       referenceGraphTruncated = true;
-      return;
+      return declared;
     }
-    if (lookup.state === "missing") return;
+    if (lookup.state === "missing") return declared;
     remember(descriptor.digest, descriptor.media_type, descriptor.size);
     if (!isOciKnownMediaType(descriptor.media_type)) {
       referenceGraphTruncated = true;
@@ -1363,7 +1389,7 @@ const inventoryOciImageLayout = async (
         `${owner} ${ownerDigest} subject media type ${JSON.stringify(descriptor.media_type)} is unknown.`,
         descriptor.digest,
       );
-      return;
+      return declared;
     }
     if (parsed === undefined) {
       if (
@@ -1371,12 +1397,30 @@ const inventoryOciImageLayout = async (
         isOciManifestMediaType(descriptor.media_type)
       )
         referenceGraphTruncated = true;
-      return;
+      return declared;
     }
     if (isOciIndexMediaType(descriptor.media_type))
       enqueueIndex(descriptor.digest, descriptor.media_type, ownerDepth + 1);
     else if (isOciManifestMediaType(descriptor.media_type))
       await walkManifest(descriptor.digest, descriptor.media_type, ownerDepth);
+    return declared;
+  };
+
+  const readArtifactType = (
+    owner: string,
+    ownerDigest: string,
+    document: Record<string, unknown>,
+  ): Pick<OciImageLayoutImage, "artifact_type"> => {
+    const defect = artifactTypeDefect(document);
+    if (defect !== undefined)
+      recordFinding(
+        "malformed_blob_json",
+        `${owner} ${ownerDigest} ${defect}.`,
+        ownerDigest,
+      );
+    const declared = artifactTypeOf(document);
+    spendDescriptorBytes(Buffer.byteLength(declared.artifact_type ?? ""));
+    return declared;
   };
 
   const checkDeclaredMediaType = (
@@ -1510,7 +1554,13 @@ const inventoryOciImageLayout = async (
       admitted,
       document: document.value,
     });
-    await rememberSubject("Index", digest, document.value.subject, depth);
+    const artifactType = readArtifactType("Index", digest, document.value);
+    const subject = await rememberSubject(
+      "Index",
+      digest,
+      document.value.subject,
+      depth,
+    );
     const schemaVersion =
       typeof document.value.schemaVersion === "number" &&
       Number.isSafeInteger(document.value.schemaVersion)
@@ -1579,6 +1629,8 @@ const inventoryOciImageLayout = async (
       digest,
       media_type: mediaType,
       schema_version: schemaVersion,
+      ...artifactType,
+      ...subject,
       depth,
       entries: indexEntries,
     });
@@ -1627,7 +1679,13 @@ const inventoryOciImageLayout = async (
       admitted: mediaType,
       document: document.value,
     });
-    await rememberSubject("Manifest", digest, document.value.subject, depth);
+    const artifactType = readArtifactType("Manifest", digest, document.value);
+    const subject = await rememberSubject(
+      "Manifest",
+      digest,
+      document.value.subject,
+      depth,
+    );
     const manifestVersionDefect = schemaVersionDefect(
       document.value.schemaVersion,
     );
@@ -1697,7 +1755,7 @@ const inventoryOciImageLayout = async (
         media_type: descriptor.media_type,
         digest: descriptor.digest,
         size: descriptor.size,
-        present: lookup?.state === "listed" && lookup.entry.kind === "file",
+        present: lookup !== undefined && isPresentFile(lookup),
       });
     }
     let configFacts: ConfigFacts = EMPTY_CONFIG_FACTS;
@@ -1770,6 +1828,8 @@ const inventoryOciImageLayout = async (
     images.push({
       digest,
       media_type: mediaType,
+      ...artifactType,
+      ...subject,
       config_digest: configDescriptor?.digest ?? null,
       ...configFacts,
       layers,

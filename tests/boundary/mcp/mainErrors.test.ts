@@ -76,6 +76,33 @@ const dependencies = ({
 });
 
 describe("MCP runtime errors", () => {
+  it.each([
+    [undefined, "REA_GHIDRA_PROJECT_PATH", resolve("packed.gzf")],
+    ["http", "REA_GHIDRA_PROJECT_PATH", resolve("packed.gzf")],
+    [undefined, "REA_IDA_MCP_CONFIG", "relative.json"],
+    ["http", "REA_IDA_MCP_CONFIG", "relative.json"],
+  ] as const)(
+    "starts with a warning over %s transport when only %s is invalid",
+    async (transport, setting, value) => {
+      const output: string[] = [];
+      const shutdown: Array<() => void> = [];
+      const status = await run({
+        ...dependencies({
+          output,
+          shutdown,
+          exitCodes: [],
+          serve: () => ({ close: () => Promise.resolve() }),
+        }),
+        ...(transport === undefined ? {} : { transport }),
+        env: { [setting]: value },
+      });
+      shutdown[0]?.();
+      await nextTurn();
+      expect(status).toBe(0);
+      expect(output.join("")).toContain(setting);
+    },
+  );
+
   it("imports the compiled runtime when argv[1] is a missing synthetic path", () => {
     const runtimeUrl = pathToFileURL(resolve("dist/main.js")).href;
     const script = [

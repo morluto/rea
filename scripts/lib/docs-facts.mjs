@@ -53,20 +53,47 @@ const requireText = (issues, path, content, expected) => {
   if (!content.includes(expected)) issues.push(`${path}: missing ${expected}`);
 };
 
+function* skillLinkTargets(skillMarkdown, content) {
+  for (const block of skillMarkdown.parse(content, {})) {
+    for (const token of block.children ?? []) {
+      if (token.type === "link_open") yield token.attrGet("href");
+      if (token.type === "image") yield token.attrGet("src");
+    }
+  }
+}
+
+const skillReferencePath = (destination) => {
+  try {
+    const file = decodeURIComponent(destination.split(/[?#]/u)[0]);
+    return file.includes("\0") ? undefined : file;
+  } catch {
+    return undefined;
+  }
+};
+
 export const skillReferenceIssues = async (skillRoot) => {
+  const { default: MarkdownIt } = await import("markdown-it");
+  const skillMarkdown = new MarkdownIt("commonmark");
   const issues = [];
   const paths = (await readdir(skillRoot, { recursive: true }))
     .filter((path) => path.endsWith(".md"))
     .sort();
   for (const path of paths) {
     const content = await readFile(join(skillRoot, path), "utf8");
-    for (const match of content.matchAll(/\[[^\]\n]*\]\(([^)\s]+)\)/gu)) {
-      const destination = match[1];
-      if (/^(?:https?:\/\/|mailto:|#)/u.test(destination)) continue;
-      const target = resolve(
-        dirname(join(skillRoot, path)),
-        destination.split("#")[0],
-      );
+    for (const destination of skillLinkTargets(skillMarkdown, content)) {
+      if (
+        destination === "" ||
+        /^[?#]/u.test(destination) ||
+        destination.startsWith("//") ||
+        /^[a-z][a-z0-9+.-]+:/iu.test(destination)
+      )
+        continue;
+      const file = skillReferencePath(destination);
+      if (file === undefined) {
+        issues.push(`${path}: invalid skill reference: ${destination}`);
+        continue;
+      }
+      const target = resolve(dirname(join(skillRoot, path)), file);
       const withinBundle = relative(resolve(skillRoot), target);
       if (leavesRelativeRoot(withinBundle)) {
         issues.push(

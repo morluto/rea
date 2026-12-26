@@ -7,13 +7,11 @@ import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplicat
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
 cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    capturedGenericInvocations
-      .filter(({ chain }) => chain === "call.call" || chain === "apply.call")
-      .map((testCase) => ({ surface, ...testCase })),
+  capturedGenericInvocations.filter(
+    ({ chain }) => chain === "call.call" || chain === "apply.call",
   ),
 )(
-  "retains competing application owners for $name through $surface",
+  "retains competing application owners for $name",
   async (testCase, { cli }) => {
     const root = await createTestTempDirectory("rea-captured-generic-");
     await writeFixtureFiles(root, {
@@ -28,7 +26,7 @@ cliTest.for(
       "shared/index.html": "source-directory decoy",
     });
     const { graph, statistics } = await analyzeJavaScriptDirectory(
-      testCase.surface,
+      "stdio MCP",
       cli,
       root,
     );

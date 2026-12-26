@@ -94,10 +94,33 @@ it("streams bounded Code and opaque payload reads and keeps the last Code header
     [20, 20],
     [40, 8],
     [codeStart, window],
-    [codeStart + window, 123],
+    [codeStart + window, 124],
     [opaqueStart - 8, 8],
     [opaqueStart, window],
-    [opaqueStart + window, 3],
+    [opaqueStart + window, 4],
+  ]);
+});
+
+it("keeps padding out of the retained table and preserves the next chunk", async () => {
+  const bytes = erlangBeamChunksFixture([
+    ["AtU8", Buffer.from([0, 0, 0, 1, 1, 65])],
+    ["Test", Buffer.of(1, 2, 3)],
+  ]);
+  const clean = await parse(bytes);
+  bytes[27] = 0x7f;
+  bytes[39] = 0x01;
+  const report = await parse(bytes);
+  expect(report.module).toBe("A");
+  expect(report.chunks).toEqual(clean.chunks);
+  expect(report.coverage).toMatchObject({
+    status: "partial",
+    examined_chunks: 2,
+    trailing_bytes: 0,
+  });
+  expect(report.limitations).toEqual([
+    ...clean.limitations,
+    expect.stringMatching(/AtU8.*1 nonzero padding byte .*2-byte.*offset 27/u),
+    expect.stringMatching(/Test.*1 nonzero padding byte .*1-byte.*offset 39/u),
   ]);
 });
 
@@ -314,9 +337,30 @@ it("accepts extended compact atom lengths and rejects truncated or overflowing v
 });
 
 it("refuses truncated and non-BEAM FOR1 headers", async () => {
-  await expect(parse(Buffer.from("FOR1"))).rejects.toThrow(
-    beamFailure("truncated", "BEAM range 0 + 12 leaves the artifact."),
-  );
+  await expect(parse(Buffer.from("FOR1"))).rejects.toMatchObject({
+    message: "BEAM range 0 + 12 leaves the artifact.",
+    failure: {
+      kind: "truncated",
+      format: "beam",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: 4, requiredBytes: 12 },
+    },
+  });
+  const shortForm = Buffer.concat([
+    Buffer.from("FOR1", "latin1"),
+    Buffer.from([0, 0, 0, 32]),
+    Buffer.from("BEAM", "latin1"),
+  ]);
+  await expect(parse(shortForm)).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "beam",
+      offset: 8,
+      field: "form",
+      extent: { availableBytes: 4, requiredBytes: 32 },
+    },
+  });
   await expect(parse(Buffer.from("\x7fELF"))).rejects.toThrow(
     beamFailure("malformed", "Expected a FOR1 IFF container."),
   );
@@ -353,12 +397,40 @@ it("discloses bytes that trail the declared FOR1 form", async () => {
   );
 });
 
+it("reports nonzero alignment padding as unknown coverage", async () => {
+  const clean = await parse(
+    erlangBeamChunksFixture([["Test", Buffer.of(0x62)]]),
+  );
+  expect(clean.coverage.status).toBe("complete");
+
+  const bytes = erlangBeamChunksFixture([["Test", Buffer.of(0x62)]]);
+  bytes[21] = 0x7f;
+  bytes[23] = 0x01;
+  const report = await parse(bytes);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations.at(-1)).toBe(
+    "BEAM chunk at offset 12 (Test) has 2 nonzero padding bytes in its 3-byte alignment padding (first at offset 21). Those bytes were not decoded.",
+  );
+  expect(report.chunks[0]).toMatchObject({
+    payload: { location: { offset: 20, bytes: 1 }, bytes: 1 },
+  });
+});
+
 it("rejects a short remainder inside the BEAM form", async () => {
   const bytes = Buffer.alloc(16);
   bytes.write("FOR1");
   bytes.writeUInt32BE(8, 4);
   bytes.write("BEAM", 8);
-  await expect(parse(bytes)).rejects.toThrow(/BEAM chunk header is truncated/);
+  await expect(parse(bytes)).rejects.toMatchObject({
+    message: "BEAM chunk header is truncated.",
+    failure: {
+      kind: "truncated",
+      format: "beam",
+      offset: 12,
+      field: "chunk_header",
+      extent: { availableBytes: 4, requiredBytes: 8 },
+    },
+  });
 });
 
 it("rejects an AtU8 atom name that is not UTF-8", async () => {
@@ -522,5 +594,33 @@ it.each([
     );
     for (const field of ["atoms", "exports", "imports", "lambdas"] as const)
       expect(report[field]).toEqual(control[field]);
+  },
+);
+
+it.each([
+  ["AtU8", Buffer.of(0, 0, 0, 1, 3, 65), 8],
+  ["AtU8", Buffer.of(0, 0, 0, 2, 3, 65), 9],
+  ["AtU8", Buffer.of(255, 255, 255, 254, 48, 65), 9],
+  ["AtU8", Buffer.of(255, 255, 255, 254, 24, 1), 8],
+  ["Atom", Buffer.alloc(2), 4],
+  ["ExpT", Buffer.of(0, 0, 0, 2), 28],
+  ["ImpT", Buffer.alloc(1), 4],
+  ["FunT", Buffer.of(0, 0, 0, 1), 28],
+  ["Code", Buffer.alloc(5), 20],
+] as const)(
+  "measures the short %s payload independently of its padding",
+  async (name, payload, requiredBytes) => {
+    const bytes = erlangBeamChunksFixture([
+      ["Test", Buffer.of(0)],
+      [name, payload],
+    ]);
+    await expect(parse(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        field: name,
+        offset: 32,
+        extent: { availableBytes: payload.length, requiredBytes },
+      },
+    });
   },
 );

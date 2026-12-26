@@ -1,3 +1,7 @@
+import {
+  toolPackFamilies,
+  type McpToolPackId,
+} from "../contracts/mcpToolPacks.js";
 import { setupNextStep, type SetupAnalysisTools } from "./SetupNextStep.js";
 import type {
   ClientConfigurationResult,
@@ -199,6 +203,36 @@ export const runSetup = async (
   };
 };
 
+const selectToolPack = async (
+  options: SetupOptions,
+  selectedClientIds: readonly string[],
+  clientStates: readonly SetupClientState[],
+  environment: SetupProviderEnvironment,
+): Promise<McpToolPackId | "keep" | "cancel"> => {
+  const { toolPack, chooseToolPack } = options;
+  if (toolPack !== undefined && toolPack !== "choose") return toolPack;
+  if (
+    chooseToolPack === undefined ||
+    selectedClientIds.length === 0 ||
+    options.toolFamilies !== undefined
+  )
+    return "keep";
+  if (toolPack === "choose") return chooseToolPack(options.signal);
+  if (
+    environment.REA_MCP_TOOL_FAMILIES !== undefined ||
+    environment.REA_MCP_TOOL_CATALOG_PROFILE !== undefined
+  )
+    return "keep";
+  const clineOnly = selectedClientIds.every((id) =>
+    clientStates.some(
+      ({ client }) =>
+        client.name === id &&
+        client.registrationProfile.connection.kind === "cline",
+    ),
+  );
+  return clineOnly ? chooseToolPack(options.signal) : "keep";
+};
+
 const runSetupWorkflow = async (
   options: SetupOptions,
   host: SetupHost,
@@ -237,11 +271,6 @@ const runSetupWorkflow = async (
       options.proposeHopper ?? (confirm !== undefined && !options.structured),
     initialDoctor: initialState.doctor,
   });
-  if (options.toolFamilies !== undefined)
-    providerEnvironment = {
-      ...providerEnvironment,
-      REA_MCP_TOOL_FAMILIES: options.toolFamilies,
-    };
   if (options.toolCatalogProfile !== undefined)
     providerEnvironment = {
       ...providerEnvironment,
@@ -273,12 +302,10 @@ const runSetupWorkflow = async (
     options.skillClientIds ??
     options.readinessScope?.skillClients ??
     selectedClientIds;
-  let skillNeedsInstall = await host.skillNeedsInstall(selectedSkillClientIds);
   let skillSelected =
     options.installSkill === true ||
     (options.installSkill !== false &&
       (selectedClientIds.length > 0 || selectedSkillClientIds.length > 0));
-  let installSkill = skillSelected && skillNeedsInstall;
   let planDiscovery = discovery;
   if (interactiveSelection) {
     const selectionSkillClientIds: readonly string[] = [];
@@ -290,7 +317,7 @@ const runSetupWorkflow = async (
       command: host.registrationCommand,
       clientIds: [],
       skillClientIds: selectionSkillClientIds,
-      installSkill: offerSkillAction,
+      skillMode: offerSkillAction ? "offer" : "skip",
     });
     const decision = await confirm(selectionActions.plannedActions, {
       stage: "select",
@@ -321,7 +348,6 @@ const runSetupWorkflow = async (
     selectedClientIds = [...selectedActionIds]
       .filter((id) => id.startsWith("configure_client:"))
       .map((id) => id.slice("configure_client:".length));
-    skillNeedsInstall = await host.skillNeedsInstall(selectedClientIds);
     const proposedInstallAction = selectionActions.plannedActions.some(
       ({ id }) => id === "install_hopper",
     );
@@ -338,9 +364,24 @@ const runSetupWorkflow = async (
       options.installSkill === true ||
       (skillActionSelected && selectedClientIds.length === 0) ||
       (options.installSkill !== false && selectedClientIds.length > 0);
-    installSkill = skillSelected && skillNeedsInstall;
     selectedSkillClientIds = selectedClientIds;
   }
+  const pack = await selectToolPack(
+    options,
+    selectedClientIds,
+    clientStates,
+    providerEnvironment,
+  );
+  assertSetupActive(options.signal);
+  if (pack === "cancel")
+    return setupCancelled([], clients, clientStates, discovery.initialDoctor);
+  const families =
+    pack === "keep" ? options.toolFamilies : toolPackFamilies(pack);
+  if (families !== undefined)
+    providerEnvironment = {
+      ...providerEnvironment,
+      REA_MCP_TOOL_FAMILIES: families,
+    };
   const desktop = await planDesktopBuild(
     host.desktopBuild,
     options,
@@ -354,7 +395,7 @@ const runSetupWorkflow = async (
     command: host.registrationCommand,
     clientIds: selectedClientIds,
     skillClientIds: selectedSkillClientIds,
-    installSkill,
+    skillMode: skillSelected ? "check" : "skip",
     clientEnvironments: desktop.clientEnvironments,
   });
   plannedActions = [...desktop.actions, ...planned.plannedActions];
@@ -362,7 +403,6 @@ const runSetupWorkflow = async (
   if (planned.blocker !== undefined) return fail(planned.blocker);
   const planSelection = {
     installHopper: planDiscovery.installHopper,
-    installSkill,
     skillSelected,
     selectedSkillClientIds,
     selectedClients: planned.selectedClients,
@@ -510,12 +550,12 @@ const runSetupWorkflow = async (
         };
   if (clientFailure !== undefined)
     return withHopperFailure(await fail(clientFailure));
-  if (planSelection.installSkill) {
+  if (planned.skillClientsToInstall.length > 0) {
     const skill = await installSkillAction(
       host,
       options,
       appliedActions,
-      selectedSkillClientIds,
+      planned.skillClientsToInstall,
     );
     progress.skill = skill;
     if (!skill.ok && skill.error.completed) pending.skill = skill.error;

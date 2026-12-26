@@ -272,3 +272,20 @@ it("keeps every ISO start fraction digit and treats its absent zone as UTC", () 
   });
   expect(readRecordedStart(value)?.instant.fraction).toBe("000000000123");
 });
+
+it.each([
+  [1700000000123.456, 1700000000, "123456"],
+  [1000.1, 1, "0001"],
+  [-1000.1, -2, "9999"],
+  [-1e-14, -1, "99999999999999999"],
+  [-2000, -2, ""],
+  [0, 0, ""],
+] as const)(
+  "preserves the decimal epoch for %s milliseconds",
+  (input, epochSecond, fraction) => {
+    expect(offsetDateTimeInstantFromEpochMilliseconds(input)).toEqual({
+      epochSecond,
+      fraction,
+    });
+  },
+);

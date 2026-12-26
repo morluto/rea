@@ -1154,6 +1154,132 @@ it.for([
   },
 );
 
+it("keeps the capabilities that Gradle variants offer and dependencies request", () => {
+  const component = { group: "example", module: "lib" };
+  const capability = (name: string) => ({ group: "example", name });
+  const report = parse(
+    gradleModule(
+      [
+        {
+          name: "runtimeElements",
+          dependencies: [
+            component,
+            {
+              ...component,
+              requestedCapabilities: [capability("lib-test-fixtures")],
+            },
+            { ...component, requestedCapabilities: [] },
+          ],
+          dependencyConstraints: [
+            { ...component, requestedCapabilities: [capability("ignored")] },
+          ],
+        },
+        {
+          name: "testFixturesRuntimeElements",
+          capabilities: [
+            { ...capability("m-test-fixtures"), version: "1" },
+            { ...capability("unversioned"), version: null },
+          ],
+          "available-at": {
+            url: "../../m-jvm/1/m-jvm-1.module",
+            group: "example",
+            module: "m-jvm",
+            version: "1",
+          },
+        },
+      ]
+        .map((variant) => JSON.stringify(variant))
+        .join(","),
+    ),
+  );
+  expect(report.dependencies).toHaveLength(3);
+  expect(report.dependencies[0]).not.toHaveProperty("requested_capabilities");
+  expect(report.dependencies[1]).toMatchObject({
+    requested_capabilities: [
+      { group: "example", name: "lib-test-fixtures", version: null },
+    ],
+  });
+  expect(report.dependencies[2]).toMatchObject({ requested_capabilities: [] });
+  expect(report.dependency_management).toHaveLength(1);
+  expect(report.dependency_management[0]).not.toHaveProperty(
+    "requested_capabilities",
+  );
+  const [runtime, fixtures] = report.gradle?.variants ?? [];
+  expect(runtime).not.toHaveProperty("capabilities");
+  expect(fixtures?.capabilities).toEqual([
+    { group: "example", name: "m-test-fixtures", version: "1" },
+    { group: "example", name: "unversioned", version: null },
+  ]);
+});
+
+it.each([
+  ["an object", { group: "example", name: "fixtures" }],
+  ["a non-object entry", ["example:fixtures"]],
+  ["a numeric group", [{ group: 1, name: "fixtures" }]],
+  ["a null name", [{ group: "example", name: null }]],
+  ["a numeric version", [{ group: "example", name: "fixtures", version: 1 }]],
+])("refuses Gradle capabilities written as %s", (_shape, capabilities) => {
+  expectFailure(
+    gradleModule(JSON.stringify({ name: "v", capabilities })),
+    "malformed",
+  );
+  expectFailure(
+    gradleModule(
+      JSON.stringify({
+        name: "v",
+        dependencies: [
+          { group: "a", module: "b", requestedCapabilities: capabilities },
+        ],
+      }),
+    ),
+    "malformed",
+  );
+});
+
+it("counts offered and requested capabilities against one report allowance", async () => {
+  const capability = { group: "example", name: "fixtures" };
+  const path = join(
+    await createTestTempDirectory("rea-gradle-capabilities-"),
+    "demo.module",
+  );
+  await writeFile(
+    path,
+    gradleModule(
+      JSON.stringify({
+        name: "v",
+        capabilities: [capability, capability],
+        dependencies: [
+          { group: "a", module: "b", requestedCapabilities: [capability] },
+        ],
+        dependencyConstraints: [
+          { group: "a", module: "b", requestedCapabilities: [capability] },
+        ],
+      }),
+    ),
+  );
+  const provider = new MavenGradleMetadataProvider();
+  const inspect = (capabilities: number) =>
+    provider.inspect({
+      path,
+      max_file_bytes: 4096,
+      report_limits: { capabilities },
+    });
+  try {
+    const refused = await inspect(2);
+    if (refused.ok) throw new Error("Expected a capability count refusal");
+    expect(projectAnalysisError(refused.error).details?.limit).toMatchObject({
+      parameter: "report_limits.capabilities",
+      effective_value: 2,
+      default_value: 65_536,
+      required_value: 3,
+    });
+    const admitted = await inspect(3);
+    if (!admitted.ok) throw admitted.error;
+  } finally {
+    await provider.close();
+  }
+});
+
 it("reads Gradle version rejects and dependency exclusions", () => {
   const report = parse(
     gradleModule(

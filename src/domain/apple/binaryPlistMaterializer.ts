@@ -39,6 +39,7 @@ const scalarArrayInput = (
   const tableOffset = rootOffset + rootLength;
   const output = Buffer.alloc(tableOffset + (objectCount + 1) * 8 + 32);
   bytes.copy(output);
+  if (output[7] === 0x31) output[7] = 0x30;
   output[rootOffset] = 0xaf;
   output[rootOffset + 1] = 0x13;
   output.writeBigUInt64BE(BigInt(objects.length), rootOffset + 2);

@@ -20,6 +20,36 @@ main script and receive no JavaScript next probe. Neither does a main script
 whose logical path lacks a JavaScript source suffix, such as `main`, because the
 analyzer selects extracted files by suffix.
 
+## Delivery when detail is omitted
+
+`inspect_artifact` and `extract_artifact` are
+[agent-budget operations](reference/limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, the CLI returns complete Evidence inline when it fits
+the agent result budget. A larger CLI result returns the delivery facts and a
+retained summary when it fits, saving the complete record to the
+`evidence_bundle.path` it reports. Follow `delivery.next` to page that record.
+If inspection reports `delivery.retained: "not-retained"`, use
+`delivery.rerun.retained` to repeat the inspection and save it, or
+`delivery.rerun.complete` to print it inline. Extraction writes files and
+cannot recover the same result by rerunning. If automatic retention cannot
+save a completed extraction, the CLI delivers its complete Evidence inline.
+Failures while publishing a bundle are reported separately.
+
+MCP applies the same budget when the session retains Evidence and offers
+`inspect_analysis_view`. A larger result returns a retained summary and
+`delivery` facts; page the complete record with `delivery.next`, which is the
+same call at `details.reported_limits.agent_budget.next` when the summary is
+replaced by a `resource_constraint` error. Other MCP sessions return complete
+Evidence within the transport limit. An extraction's summary keeps the
+written-file list behind inspect_analysis_view kind `artifact-extraction`.
+
+`--detail complete` / `detail: "complete"` requests full inline Evidence even
+when it exceeds the agent result budget; the MCP transport limit still
+applies. For explicit CLI summary delivery, combine `--detail summary` with
+`--evidence_output` to save the complete record. Delivery does not change which
+files are inventoried or extracted: a retained summary still describes the
+same complete inventory and extraction result.
+
 ## Recognition and evidence
 
 The container format is `node-sea`. REA locates Mach-O sections named
@@ -42,19 +72,48 @@ or falls outside its containing segment's file or virtual address range.
 The load command containing the section must be aligned and within the declared
 command table. A framing failure later in that table prevents blob recovery.
 
+**Check the carrier when no main script appears.**
+
+An ELF inventory can still contain evidence of a damaged SEA blob.
+Run `rea inspect-artifact ./program --detail complete --json` and check
+the inventory's `manifest.root_format` together with `coverage` and
+`limitations`. For example, compare three ELF carriers with a
+`NODE_SEA_BLOB` note:
+
+| Note contents                                    | Root format | Coverage scope and status       |
+| ------------------------------------------------ | ----------- | ------------------------------- |
+| Complete blob with main script `sea.js`          | `node-sea`  | `container-entries`, `complete` |
+| Only the first three bytes (`20 da 43`)          | `elf`       | `root`, `unknown`               |
+| The complete blob followed by an extra `01` byte | `elf`       | `root`, `unknown`               |
+
+The last two inventories keep the ELF root without any script entries.
+Their limitations distinguish a truncated blob from trailing bytes.
+Check that diagnostic before concluding the carrier has no embedded
+application.
+
 Root `format_metadata` preserves raw flags, decoded flags, code path, blob
 location, exec arguments and fuse observations. It includes `main_code_format`
 when the blob declares `commonjs` or `module`. Main and asset children retain
-their role and exact declared name in `source_path`. Safe, noncolliding names
-become logical paths after the shared NFC path normalization. Names that are
-unsafe as relative paths, have an exact or file-prefix collision with another
-entry, or occupy the reserved `__node_sea__`
-namespace receive deterministic logical paths. Main scripts fall back to
+their role and exact declared name in `source_path`. REA assigns logical paths
+to the main script first, then to assets in blob order. It normalizes safe
+relative paths to NFC before checking for collisions. A name falls back if
+it is unsafe, uses the reserved `__node_sea__` namespace, or conflicts with
+an already assigned path. The earlier entry keeps its path.
+
+Main scripts fall back to
 `__node_sea__/main.mjs` for a declared module or `__node_sea__/main.cjs` for
 the earlier and CommonJS layouts. Assets fall back to
 `__node_sea__/assets/<ordinal>` using their zero-based order in the blob.
-The original declared name remains
-in `source_path`, including an empty asset key. Snapshots and code caches use
+
+For example, with main script `main.js` and assets `main.js`, `folder/item`,
+and `folder` in that order, the script keeps `main.js`. The first asset
+becomes `__node_sea__/assets/0`. The second keeps `folder/item`, so the
+third cannot use `folder` as a file and becomes `__node_sea__/assets/2`.
+Swapping the last two assets gives `folder` its own path and moves
+`folder/item` to `__node_sea__/assets/2`.
+
+The original declared name remains in `source_path`, including an empty
+asset key. Snapshots and code caches use
 `__node_sea__/snapshot` and `__node_sea__/code-cache`. Extraction materializes
 the logical paths through the shared path-containment and collision rules and
 never overwrites existing files.
@@ -63,6 +122,36 @@ The fuse scan independently records `set`, `unset`, `absent`, or `conflicting`.
 An unset fuse with a present blob is reported as a limitation. These are static
 sentinel observations, not proof of runtime activation: sentinel-like text in
 script or asset bytes also participates in the scan.
+
+Complete member coverage can coexist with `fuse_state: "conflicting"`.
+For example, consider an ELF carrier with a set sentinel and a 48-byte
+asset named `note.txt` containing the same sentinel ending in `:0`.
+Run `rea inspect-artifact app --detail complete --json` and check the
+root's `format_metadata`. The report has `fuse_sentinel: null` and a
+`fuse_contradiction` explaining the disagreement. Changing only the
+asset's final digit to `1` gives `fuse_state: "set"`.
+
+The report gives member ranges but does not list the byte offsets of
+matching strings. To locate them in the carrier, run:
+
+```sh
+LC_ALL=C grep -aobE 'NODE_SEA_FUSE_[0-9a-f]{32}:[01]' app
+```
+
+Compare the zero-based offset before each match with the members'
+`source_location` ranges. For example, if `note.txt` starts at 431 and
+spans 48 bytes, a match at 431 lies inside the asset. A match at 511
+lies outside it. The asset contributes to the scan even though it
+contains ordinary text.
+
+A file that ends inside a trailing fuse sentinel is not given one of those
+observations. When the file's final bytes are a proper prefix of the 48-byte
+record (`NODE_SEA_FUSE_`, 32 lowercase hexadecimal hash digits, `:`, and one
+state digit) and include the complete `NODE_SEA_FUSE_` prefix, inspection
+fails with `failure_kind: "truncated"` and a message naming the sentinel's
+starting file offset. This also applies when an earlier complete fuse recorded
+a conflicting state. A complete sentinel with an invalid state spelling, or one
+followed by more file data, keeps its existing classification.
 
 Artifact comparison uses each member's runtime role and exact source key as
 semantic metadata. Unicode-normalized graph paths do not erase differences in

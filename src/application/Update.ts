@@ -37,7 +37,9 @@ export type ReleaseLookupFailure =
   | { readonly kind: "invalid-metadata"; readonly detail: string };
 
 export interface UpdateHost {
-  installation(): Promise<UpdateInstallation | undefined>;
+  installation(): Promise<
+    UpdateInstallation | { readonly manager: "nix" } | undefined
+  >;
   latestVersion(
     installation: UpdateInstallation | undefined,
   ): Promise<Result<string, ReleaseLookupFailure>>;
@@ -82,6 +84,7 @@ export type UpdateResult = (
       readonly currentVersion: string;
       readonly latestVersion: string | null;
       readonly reason:
+        | "managed-installation"
         | "unknown-install-method"
         | "version-check"
         | "install"
@@ -90,6 +93,8 @@ export type UpdateResult = (
       readonly remediation: string;
     }
 ) & { readonly cleanupFailure?: string };
+
+export const GLOBAL_NPM_OPTIONS = ["--global", "--workspaces=false"] as const;
 
 export const updateInstallCommand = (
   installation: UpdateInstallation,
@@ -102,7 +107,7 @@ export const updateInstallCommand = (
       return [
         "npm",
         "install",
-        "--global",
+        ...GLOBAL_NPM_OPTIONS,
         "--ignore-scripts",
         "--prefix",
         installation.prefix,
@@ -185,6 +190,15 @@ const runUpdateWorkflow = async (
   output: UpdateOutput,
 ): Promise<UpdateResult> => {
   const installation = await host.installation();
+  if (installation?.manager === "nix")
+    return {
+      status: "failed",
+      currentVersion,
+      latestVersion: null,
+      reason: "managed-installation",
+      remediation:
+        "Nix manages this copy of REA. Update the Nix profile or configuration that installed it, then run rea setup to refresh your agents.",
+    };
   const release = await host.latestVersion(installation);
   const latestVersion = release.ok ? release.value : null;
   const targetVersion = release.ok ? valid(release.value) : null;

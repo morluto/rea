@@ -12,6 +12,7 @@ import { err, ok } from "../../../src/domain/result.js";
 import { closeEnhancedToolResources, connect } from "./enhancedToolsHarness.js";
 import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { noStringInteriorReferences } from "../../fixtures/noStringInteriorReferences.js";
 
 afterEach(closeEnhancedToolResources);
 
@@ -80,6 +81,16 @@ const provider = (behavior: Behavior = {}): AnalysisOperationPort => ({
       }
       case "resolve_containing_procedure":
         return ok(createAnalysisExecution(containing(address), PROVIDER));
+      case "procedure_references":
+        return ok(
+          createAnalysisExecution(
+            noStringInteriorReferences(
+              String(arguments_.procedure),
+              Number(arguments_.size),
+            ),
+            PROVIDER,
+          ),
+        );
       default:
         throw new Error(`Unexpected operation: ${name}`);
     }
@@ -428,7 +439,7 @@ describe("trace_feature reference coverage", () => {
     expect(output.normalized_result).toEqual(expectedTrace([], [], ["0x10"]));
     expect(output.limitations).toContainEqual(
       expect.stringMatching(
-        /start address.*interior bytes of strings and procedures.*truncated: false/u,
+        /start address.*rest of a matched string.*bytes of procedures are not covered.*truncated: false/u,
       ),
     );
   });

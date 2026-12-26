@@ -33,34 +33,6 @@ it.each([
   ["an array fork module", 'fork(["worker.js"])'],
   ["a function fork module", "fork(() => {})"],
   ["a fork module holding a NUL byte", 'fork("wor\\0ker.js")'],
-] as const)("emits no spawn for %s", (_name, call) => {
-  expect(spawnsFor(call)).toEqual([]);
-});
-
-it.each([
-  ["a command name", 'spawn("node")', "spawn"],
-  ["a blank command", 'spawn(" ")', "spawn"],
-  ["a template command", "spawn(`node`)", "spawn"],
-  ["a computed command", "spawn(command)", "spawn"],
-  ["a spread command", "spawn(...args)", "spawn"],
-  ["an empty fork module", 'fork("")', "fork"],
-  [
-    "a URL fork module",
-    'fork(new URL("./worker.js", import.meta.url))',
-    "fork",
-  ],
-  [
-    "a URL-like fork module",
-    'fork({ href: "file:///worker.js", protocol: "file:" })',
-    "fork",
-  ],
-  ["an exec command line", 'exec("node --version", () => {})', "exec"],
-  ["an execFile command", 'execFile("node", [], () => {})', "execFile"],
-] as const)("keeps the spawn for %s", (_name, call, method) => {
-  expect(spawnsFor(call)).toEqual([method]);
-});
-
-it.each([
   ["a negative timeout", 'spawn("node", [], { timeout: -1 })'],
   ["a fractional timeout", 'execFile("node", [], { timeout: 1.5 }, () => {})'],
   ["a string timeout", 'exec("node", { timeout: "1" }, () => {})'],
@@ -96,6 +68,24 @@ it.each([
 });
 
 it.each([
+  ["a command name", 'spawn("node")', "spawn"],
+  ["a blank command", 'spawn(" ")', "spawn"],
+  ["a template command", "spawn(`node`)", "spawn"],
+  ["a computed command", "spawn(command)", "spawn"],
+  ["a spread command", "spawn(...args)", "spawn"],
+  ["an empty fork module", 'fork("")', "fork"],
+  [
+    "a URL fork module",
+    'fork(new URL("./worker.js", import.meta.url))',
+    "fork",
+  ],
+  [
+    "a URL-like fork module",
+    'fork({ href: "file:///worker.js", protocol: "file:" })',
+    "fork",
+  ],
+  ["an exec command line", 'exec("node --version", () => {})', "exec"],
+  ["an execFile command", 'execFile("node", [], () => {})', "execFile"],
   [
     "a detached flag changed by an option getter",
     'spawn("node", [], { get a() { this.detached = true; return 0; }, detached: 1 })',

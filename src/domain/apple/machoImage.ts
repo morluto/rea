@@ -38,7 +38,12 @@ export const notMachoImage = (): BinaryFormatFailure =>
 
 const requireMachoCommandTable = (bytes: Buffer, fileBytes: number) => {
   const parsed = readMachoLoadCommandDeclarations(bytes, fileBytes);
-  if (!parsed.ok) throw new BinaryFormatFailure("malformed", parsed.error);
+  if (!parsed.ok)
+    throw new BinaryFormatFailure("truncated", parsed.error.message, {
+      format: "macho",
+      field: "header",
+      offset: 0,
+    });
   if (parsed.value === null) throw notMachoImage();
   const table = parsed.value;
   const issue = machoCommandTableIssue(table, fileBytes);
@@ -144,8 +149,9 @@ const readMachoImageCore = (
       );
       if (!parsedSegment.ok)
         throw new BinaryFormatFailure(
-          parsedSegment.error.kind,
-          parsedSegment.error.message,
+          "malformed",
+          `Mach-O segment cmdsize ${String(size)} is smaller than its ${String(parsedSegment.error.extent.requiredBytes)}-byte header`,
+          { format: "macho", field: "cmdsize", offset: offset + 4 },
         );
       const {
         headerSize: segmentHeader,

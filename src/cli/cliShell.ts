@@ -1,8 +1,8 @@
+import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 import type { FridaInstrumentationPort } from "../ports/frida/FridaInstrumentationPort.js";
 import type { CliJavaScriptAnalysisHost } from "./javascriptApplicationAnalysis.js";
-import { parseCliGlobalArguments } from "../cliBuiltinArguments.js";
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { parseLogLevel } from "../config/processStart.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
@@ -13,8 +13,7 @@ import type {
   CliRegistrationContext,
 } from "./cliCommandRegistration.js";
 import type { CliResultOutput } from "./cliResultOutput.js";
-import { cliOptionValueFlags } from "./argvParser.js";
-import { cliCommand } from "./commandRegistry.js";
+import { parseRegisteredCliArguments } from "./argvParser.js";
 import { runCliCommand } from "./runCliCommand.js";
 import { completionHelpNote, createCliCompletions } from "./completions.js";
 import { serveDiscovery } from "./discovery.js";
@@ -34,6 +33,7 @@ export interface CliShellOptions {
   readonly selectedEnvironment: Readonly<Record<string, string | undefined>>;
   readonly savedDefaults?: ReadonlySet<string> | undefined;
   readonly registrations: readonly LoadedCliCommandRegistration[];
+  readonly rootCommands?: readonly RecordedCliRootCommand[] | undefined;
   readonly createAnalysis?: (
     environment: Readonly<Record<string, string | undefined>>,
   ) => DirectAnalysis;
@@ -94,26 +94,29 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
     variables: environment,
     platform: HOST_PLATFORM.platform,
   };
-  const completions = createCliCompletions(cli, environment);
+  const completions = createCliCompletions(
+    cli,
+    environment,
+    options.rootCommands,
+  );
   function serve(
     arguments_: readonly string[] = process.argv.slice(2),
     serveOptions?: CliServeOptions,
   ): Promise<void> {
     if (completions.complete(arguments_, serveOptions ?? {}))
       return Promise.resolve();
-    const global = parseCliGlobalArguments(arguments_, (name) => {
-      const entry = cliCommand(cli, name);
-      return entry === undefined
-        ? undefined
-        : new Set(cliOptionValueFlags(entry.definition));
-    });
+    const global = parseRegisteredCliArguments(cli, arguments_);
     if (completions.writeScript(global, serveOptions ?? {}))
       return Promise.resolve();
     if (isMcpRegistrationCommand(global))
       return import("./mcpRegistration.js").then(
         ({ serveMcpRegistration }) =>
-          serveMcpRegistration(global, environment, serveOptions ?? {}) ??
-          Promise.resolve(),
+          serveMcpRegistration(
+            global,
+            environment,
+            serveOptions ?? {},
+            options.resultOutput,
+          ) ?? Promise.resolve(),
       );
     const stdoutIsTerminal =
       options.resultOutput?.isTerminal ?? process.stdout.isTTY === true;
@@ -126,11 +129,11 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
       ? Promise.resolve()
       : (serveDiscovery(
           cli,
-          global.arguments,
+          global,
           serveOptions ?? {},
           updateEnvironment,
           stdoutIsTerminal,
-          global,
+          options.rootCommands,
         ) ??
         runCliCommand(
           cli,

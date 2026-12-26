@@ -9,8 +9,14 @@ import {
 } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  connectLocalToolsMcp,
+  lazyLocalToolsMcp,
+} from "../../fixtures/localToolsMcp.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../../fixtures/mcpToolError.js";
 import {
   nativeMatchingNamedInventory as nativeMatchingInventory,
   nativeMatchingDetails,
@@ -24,6 +30,8 @@ import {
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { nativeFunctionMatchingSchema } from "../../../src/domain/native/functionMatching.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 const reference = (evidence_id: string) => ({
   kind: "retained-evidence",
@@ -426,7 +434,7 @@ cliTest(
   async () => {
     const fixture = await createMatchingFixture();
     const { left, right, leftDetails, root, importedPath } = fixture;
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const importedSources = await call("import_evidence_bundle", {
       path: importedPath,
     });
@@ -545,7 +553,7 @@ cliTest(
       bundlePath,
       JSON.stringify(createEvidenceBundle([left, right])),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     for (const field of [
       "left",
       "right",
@@ -599,6 +607,143 @@ cliTest(
     expect(
       parseEvidence(corrected.structuredContent).normalized_result,
     ).toMatchObject({ summary: { matched: 1 } });
+  },
+);
+
+cliTest(
+  "native matching identifies retained reads whose coordinates cannot be verified",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-matching-read-space-");
+    const requestPath = join(root, "match.json");
+    const bundlePath = join(root, "reads.json");
+    const left = nativeMatchingInventory("1", [
+      { address: "0x30", value: "main" },
+    ]);
+    const right = nativeMatchingInventory("2", [
+      { address: "0x30", value: "main" },
+    ]);
+    const cases = [
+      {
+        side: "left",
+        requested: "30",
+        reported: "0x30",
+        length: 1,
+        unverified: "requested_address_unverified",
+      },
+      {
+        side: "right",
+        requested: "30",
+        reported: "0x30",
+        length: 1,
+        unverified: "requested_address_unverified",
+      },
+      {
+        side: "left",
+        requested: "CODE:0X0030",
+        reported: "0x30",
+        length: 1,
+        unverified: "address_space_unverified",
+      },
+      {
+        side: "right",
+        requested: "0x30",
+        reported: "CODE:0x30",
+        length: 1,
+        unverified: "address_space_unverified",
+      },
+      {
+        side: "left",
+        requested: "CODE:0x30",
+        reported: "INTMEM:0x30",
+        length: 1,
+      },
+      { side: "left", requested: "CODE:0x30", reported: "0x31", length: 1 },
+      { side: "right", requested: "CODE:0x30", reported: "0x30", length: 2 },
+    ] as const;
+    const reads = cases.map(({ side, requested, reported, length }) =>
+      createEvidence(
+        nativeMatchingTarget(side === "left" ? "1" : "2"),
+        nativeMatchingProvider,
+        {
+          operation: "read_bytes",
+          parameters: { address: requested, length },
+          result: {
+            address: reported,
+            requested_bytes: 1,
+            returned_bytes: 1,
+            bytes_hex: "00",
+            complete: true,
+          },
+        },
+      ),
+    );
+    await writeFile(
+      bundlePath,
+      JSON.stringify(createEvidenceBundle([left, right, ...reads])),
+    );
+    const { call } = await sharedMcp();
+    const imported = await call("import_evidence_bundle", { path: bundlePath });
+    expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
+    const input = {
+      left: reference(left.evidence_id),
+      right: reference(right.evidence_id),
+      detail: "complete",
+    };
+
+    for (const [index, testCase] of cases.entries()) {
+      const { side, requested, reported } = testCase;
+      const evidenceId = reads[index]!.evidence_id;
+      const request = {
+        ...input,
+        [`${side}_observations`]: [reference(evidenceId)],
+      };
+      const { error } = parseMcpToolError(
+        await call("match_native_functions", request),
+      );
+      expect(error.code).toBe("evidence_integrity_mismatch");
+      if ("unverified" in testCase) {
+        expect(error).toMatchObject({
+          retry_class: "change_first",
+          details: {
+            reason: testCase.unverified,
+            side,
+            evidence_id: evidenceId,
+            requested_address: requested,
+            reported_address: reported,
+          },
+        });
+        expect(error.remediation.action).toContain(
+          "Verify the address-space mapping",
+        );
+      } else {
+        expect(error.retry_class).toBe("never");
+        expect(error.details?.reason).toBe(
+          "Read-byte coordinates contradict the selected request",
+        );
+      }
+
+      await writeFile(requestPath, JSON.stringify(request));
+      const result = await cli.run({
+        arguments: [
+          "match-native-functions",
+          requestPath,
+          "--source_bundle",
+          bundlePath,
+          "--json",
+        ],
+      });
+      expect(result.exitCode).toBe(1);
+      expectAdapterErrorParity(error, result.json, "match_native_functions");
+      expect(result.json).toMatchObject({ remediation: error.remediation });
+    }
+
+    const corrected = await call("match_native_functions", input);
+    expect(corrected.isError).not.toBe(true);
+    expect(
+      parseEvidence(corrected.structuredContent).normalized_result,
+    ).toMatchObject({
+      summary: { matched: 1 },
+    });
   },
 );
 
@@ -897,7 +1042,7 @@ cliTest(
       path,
       JSON.stringify(createEvidenceBundle([left, right, info, ...reads])),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const imported = await call("import_evidence_bundle", { path });
     expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
     const result = await call("match_native_functions", {
@@ -993,7 +1138,7 @@ cliTest(
         limitations: ["x".repeat(1_100_000)],
       },
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const match = await call("match_native_functions", {
       left,
       right,

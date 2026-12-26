@@ -4,6 +4,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// distinct-adapter: CLI checks process working directory, positional inputs and pair flags. MCP checks import paths, server scope and retained sources.
+
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { expect, onTestFinished } from "vitest";
@@ -467,9 +469,13 @@ cliTest(
       environment: { HOME: root, REA_LOG_LEVEL: "silent" },
     });
     expect(relativeCli.exitCode).toBe(0);
-    expect(bundleComparisonResultSchema.parse(relativeCli.json)).toMatchObject({
+    const compared = bundleComparisonResultSchema.parse(relativeCli.json);
+    expect(compared).toMatchObject({
       status: "unchanged",
       changes: [],
     });
+    expect(parseEvidence(absolute.structuredContent).normalized_result).toEqual(
+      compared,
+    );
   },
 );

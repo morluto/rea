@@ -32,14 +32,14 @@ export const jsonTextForTokenCount = (
   parts: () => Iterable<string>,
 ): Result<string, number> => {
   let characters = 0;
-  let first = "";
+  let text = "";
+  const cacheLimit = 1024 * 1024;
   for (const part of bufferedJsonParts(parts())) {
-    if (characters === 0) first = part;
     characters += part.length;
+    text = characters <= cacheLimit ? text + part : "";
   }
   if (characters > constants.MAX_STRING_LENGTH) return err(characters);
-  if (first.length === characters) return ok(first);
-  let text = "";
+  if (text.length === characters) return ok(text);
   for (const part of parts()) text += part;
   return ok(text);
 };

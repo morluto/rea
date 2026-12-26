@@ -15,6 +15,7 @@ import {
   type IL2cppMetadataSectionName,
 } from "../domain/il2cpp/il2cppMetadata.js";
 import {
+  IL2CPP_METADATA_MAGIC_BYTES,
   IL2CPP_METADATA_PREFIX_BYTES,
   observeIl2cppMetadataHeaderPrefix,
 } from "../domain/il2cpp/il2cppMetadataHeaderPrefix.js";
@@ -128,6 +129,21 @@ const isIndexWidth = (value: number): value is IndexWidth =>
 
 const readHeader = (bytes: Buffer) => {
   const prefix = observeIl2cppMetadataHeaderPrefix(bytes);
+  if (prefix.kind === "partial-magic")
+    throw new Il2cppMetadataFormatFailure(
+      "truncated-header",
+      `the file has ${bytes.length} bytes and ends inside the ${IL2CPP_METADATA_MAGIC_BYTES}-byte IL2CPP global-metadata magic 0xFAB11BAF`,
+      {
+        site: {
+          offset: 0,
+          field: "magic",
+          extent: {
+            availableBytes: bytes.length,
+            requiredBytes: IL2CPP_METADATA_MAGIC_BYTES,
+          },
+        },
+      },
+    );
   if (prefix.kind !== "il2cpp")
     throw new Il2cppMetadataFormatFailure(
       "unrecognized-magic",

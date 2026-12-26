@@ -54,6 +54,7 @@ export const bulkResponseFits = (
         (scalar) =>
           ids.has(scalarText(scalar) ?? "") ||
           integerOf(scalar) === named.length,
+        (key) => ids.has(key),
       )
     );
   if (response.pointer !== "/0" || !Array.isArray(body)) return false;

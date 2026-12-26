@@ -5,6 +5,7 @@ import {
 } from "./javascriptSemanticTraversal.js";
 import { isTypeOnlyExportDeclaration } from "./javascriptModuleDeclaration.js";
 import {
+  COMMONJS_WRAPPER_PARAMETERS,
   javaScriptRuntimeContext,
   javaScriptStrictnessAt,
   javaScriptThisOwner,
@@ -2038,9 +2039,7 @@ export const commonJsWrapperBindingDeclaration = (
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptSemanticBindingState | undefined => {
   if (
-    !["module", "exports", "require", "__dirname", "__filename"].includes(
-      name,
-    ) ||
+    !COMMONJS_WRAPPER_PARAMETERS.includes(name) ||
     !t.isIdentifier(node, { name })
   )
     return undefined;

@@ -112,6 +112,7 @@ const decodeStub = (
     readonly ymlFile?: string;
     readonly manifestFile?: string;
     readonly stringsFile?: string;
+    readonly resourceIdsFile?: string;
     readonly stringsXml?: string;
     readonly version?: string;
     readonly extraValuesDirectories?: readonly string[];
@@ -152,6 +153,7 @@ if [ "$1" = "d" ]; then
   ${manifestWrite}
   mkdir -p "$5/res/values"${withGerman ? ' "$5/res/values-de"' : ""}${extraValuesDirectories.map((name) => ` "$5/res/values-${name}"`).join("")}
   ${withStrings ? stringsWrite : ""}
+  ${options.resourceIdsFile === undefined ? "" : `cp '${options.resourceIdsFile}' "$5/res/values/public.xml"`}
   ${withGerman ? `printf '%s\\n' '${DE_STRINGS.replace(/'/gu, "'\\''")}' > "$5/res/values-de/strings.xml"` : ""}
   ${qualifierStrings}
   printf 'I: Using Apktool on stub\\n'
@@ -538,6 +540,136 @@ it("decodes resources with target identity, metadata, and strings", async () => 
   expect(result.decoded_file_count).toBeGreaterThan(2);
   expect(result.coverage).toBe("complete");
 });
+
+it("returns requested published resource IDs with the APK identity and locale", async () => {
+  const resourceIdsFile = (root: string) => join(root, "public.xml");
+  const { command, root } = await writeApktoolStub((path) =>
+    decodeStub({ resourceIdsFile: resourceIdsFile(path) })(path),
+  );
+  await writeFile(
+    resourceIdsFile(root),
+    '<resources><public type="color" name="accent" id="0x7f010000"/><public type="string" name="title" id="0X7F0200aB"/></resources>',
+  );
+  const apk = await apkFixture(root);
+  const provider = providerOver(command);
+  onTestFinished(() => provider.close());
+  const plain = await evidenceResult(provider, {
+    operation: "decode_android_resources",
+    input: { path: apk.path, include_strings: true },
+  });
+  expect(plain).not.toHaveProperty("resource_ids");
+
+  const withSmallBudget = await evidenceResult(provider, {
+    operation: "decode_android_resources",
+    input: {
+      path: apk.path,
+      include_strings: true,
+      include_resource_ids: true,
+      locale: "de",
+      max_resource_id_table_bytes: 32,
+    },
+  });
+  expect(withSmallBudget).toMatchObject({
+    target: apk,
+    locale: "de",
+    resource_ids: { status: "truncated", coverage: "unknown", entries: [] },
+  });
+  const selected = await evidenceResult(provider, {
+    operation: "decode_android_resources",
+    input: {
+      path: apk.path,
+      include_strings: true,
+      include_resource_ids: true,
+      locale: "de",
+      max_resource_id_table_bytes: 1024,
+    },
+  });
+  expect(selected).toMatchObject({
+    target: apk,
+    locale: "de",
+    coverage: "complete",
+    resource_ids: {
+      source_path: "res/values/public.xml",
+      status: "present",
+      coverage: "complete",
+      unparsed_count: 0,
+      entries: [
+        { type: "color", name: "accent", id: "0x7f010000" },
+        { type: "string", name: "title", id: "0X7F0200aB" },
+      ],
+    },
+  });
+});
+
+it.each([
+  {
+    label: "absent",
+    xml: null,
+    status: "missing",
+    coverage: "unknown",
+    unparsedCount: null,
+  },
+  {
+    label: "empty",
+    xml: "<resources/>",
+    status: "present",
+    coverage: "complete",
+    unparsedCount: 0,
+  },
+  {
+    label: "malformed document",
+    xml: "<resources>",
+    status: "malformed",
+    coverage: "unknown",
+    unparsedCount: null,
+  },
+  {
+    label: "oversized",
+    xml: "<resources>" + " ".repeat(512 * 1024) + "</resources>",
+    status: "truncated",
+    coverage: "unknown",
+    unparsedCount: null,
+  },
+  {
+    label: "non-ID declaration",
+    xml: '<resources><public type="color" name="accent"/></resources>',
+    status: "present",
+    coverage: "partial",
+    unparsedCount: 1,
+  },
+])(
+  "preserves resource ID coverage for an $label table",
+  async ({ xml, status, coverage, unparsedCount }) => {
+    const { command, root } = await writeApktoolStub((path) =>
+      decodeStub(
+        xml === null ? {} : { resourceIdsFile: join(path, "public.xml") },
+      )(path),
+    );
+    if (xml !== null) await writeFile(join(root, "public.xml"), xml);
+    const apk = await apkFixture(root);
+    const provider = providerOver(command);
+    onTestFinished(() => provider.close());
+    const result = await evidenceResult(provider, {
+      operation: "decode_android_resources",
+      input: {
+        path: apk.path,
+        include_strings: false,
+        include_resource_ids: true,
+      },
+    });
+    expect(result).toMatchObject({
+      target: apk,
+      coverage: coverage === "complete" ? "complete" : "partial",
+      resource_ids: {
+        source_path: "res/values/public.xml",
+        status,
+        coverage,
+        unparsed_count: unparsedCount,
+        entries: [],
+      },
+    });
+  },
+);
 
 it.each([
   {

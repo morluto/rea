@@ -10,7 +10,7 @@ import {
   type QualcommMbnLegacyInspection,
   type QualcommMbnRanges,
 } from "../domain/qualcommMbnImage.js";
-import { malformedArtifact } from "../resources/index.js";
+import { malformedArtifact, truncatedArtifact } from "../resources/index.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
@@ -39,6 +39,17 @@ export class QualcommMbnArtifactReader extends PositionalArtifactReader<Qualcomm
         readFileHandleRange(handle, offset, length, assertActive),
       fileSize,
     );
+    if (inspection.kind === "truncated")
+      throw truncatedArtifact(
+        "qualcomm-mbn",
+        `Qualcomm MBN header needs ${String(inspection.requiredBytes)} bytes. The file holds ${String(inspection.availableBytes)}`,
+        {
+          offset: 0,
+          field: "header",
+          availableBytes: inspection.availableBytes,
+          requiredBytes: inspection.requiredBytes,
+        },
+      );
     if (inspection.kind === "unrecognized")
       throw malformedArtifact(
         "qualcomm-mbn",

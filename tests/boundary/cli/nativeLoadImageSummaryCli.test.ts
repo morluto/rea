@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import pino from "pino";
 import { readFile } from "node:fs/promises";
@@ -34,25 +35,15 @@ it("preserves the relative request path in a load-image CLI summary and its comp
   const run = vi.fn(async () => ({ ok: true as const, value: parent }));
   const cli = createCommandCli();
   registerCoreNativeCommands(cli, pino({ enabled: false }), run);
-  let stdout = "";
-  await cli.serve(
-    [
-      "inspect-native-load-image",
-      selectedPath,
-      "--detail",
-      "summary",
-      "--evidence_output",
-      destination,
-      "--json",
-    ],
-    {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => undefined,
-    },
-  );
+  const { stdout } = await serveInProcessCli(cli, [
+    "inspect-native-load-image",
+    selectedPath,
+    "--detail",
+    "summary",
+    "--evidence_output",
+    destination,
+    "--json",
+  ]);
   const receipt = JSON.parse(stdout);
   const summary = parseEvidence(receipt.summary);
   expect(summary.caller_input_path).toBe(selectedPath);

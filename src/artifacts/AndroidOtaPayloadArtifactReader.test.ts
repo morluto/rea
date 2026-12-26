@@ -4,9 +4,12 @@ import { buffer } from "node:stream/consumers";
 import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { AndroidOtaPayloadArtifactReader } from "./AndroidOtaPayloadArtifactReader.js";
 import { ArtifactEntryContentUnavailable } from "../resources/ArtifactReader.js";
 import {
+  androidOtaSignatureBlob,
   buildAndroidOtaPayload,
   fullAndroidOtaPayload,
   v1AndroidOtaPayload,
@@ -14,9 +17,72 @@ import {
 import { zipArchive } from "../domain/desktop/zipArchive.fixture.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+  readArtifactEntries,
+} from "../../tests/fixtures/artifactEntries.js";
 
 const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-android-ota-", name, bytes);
+
+it.each([Buffer.from("HIDDEN"), Buffer.alloc(6)])(
+  "keeps partition bytes but reports unclaimed blob data",
+  async (gap) => {
+    const data = Buffer.from("DATA");
+    const bytes = buildAndroidOtaPayload({
+      blockSize: 4,
+      rawBlob: Buffer.concat([gap, data]),
+      partitions: [
+        {
+          name: "system",
+          operations: [{ type: 0, data, dataOffset: gap.length }],
+        },
+      ],
+    });
+    const path = await writeCarrier("gap.bin", bytes);
+    const result = await readArtifactEntries(
+      new AndroidOtaPayloadArtifactReader(path),
+    );
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect(result.contents.get("system.img")?.equals(data)).toBe(true);
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(
+      snapshot.limitations.some((note) =>
+        note.includes("6 byte(s) in 1 range(s)"),
+      ),
+    ).toBe(true);
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === "system.img")
+        ?.hash_status,
+    ).toBe("verified");
+  },
+);
+
+it("keeps declared signature padding and zero-length operations complete", async () => {
+  const bytes = buildAndroidOtaPayload({
+    blockSize: 4,
+    metadataSignature: androidOtaSignatureBlob(Buffer.alloc(6)),
+    payloadSignature: androidOtaSignatureBlob(Buffer.alloc(20)),
+    partitions: [
+      {
+        name: "system",
+        newSize: 4,
+        operations: [{ type: 6, dataOffset: 1000, dataLength: 0 }],
+      },
+    ],
+  });
+  const result = await scanCanonicalArtifactInventory(
+    await writeCarrier("padded-signatures.bin", bytes),
+  );
+  expect(result.coverage.status).toBe("complete");
+  expect(
+    result.limitations.some((note) =>
+      note.includes("inside the Android OTA blob span"),
+    ),
+  ).toBe(false);
+});
 
 it("distinguishes supported OTA payload bytes from opaque ZIP members", async () => {
   const archive = zipArchive([
@@ -97,8 +163,7 @@ it("keeps the manifest when a partition exceeds the extraction limit", async () 
   );
   const reader = new AndroidOtaPayloadArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     const system = entries.find((entry) => entry.path === "system.img");
     await expect(reader.open(system!)).rejects.toBeInstanceOf(
       ArtifactEntryContentUnavailable,
@@ -127,22 +192,17 @@ it("keeps partition inventory when the blob is truncated", async () => {
   const truncated = full.subarray(0, 24 + metadataBytes + 1);
   const path = await writeCarrier("truncated.bin", truncated);
   const reader = new AndroidOtaPayloadArtifactReader(path);
-  let readerCoverage:
-    | { readonly status: string; readonly limitations: readonly string[] }
-    | undefined;
   try {
-    for await (const _entry of reader.entries(undefined, {
-      onCoverage: (coverage) => {
-        readerCoverage = coverage;
-      },
-    })) {
-      // Inspect traversal coverage reported directly by entries().
-    }
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "boot.img",
+      "system.img",
+    ]);
+    expect(coverage).toMatchObject([{ status: "unknown" }]);
+    expect(coverage[0]?.limitations.join(" ")).toContain("truncated");
   } finally {
     await reader.close();
   }
-  expect(readerCoverage?.status).toBe("unknown");
-  expect(readerCoverage?.limitations.join(" ")).toContain("truncated");
   const kept = await scanCanonicalArtifactInventory(path);
   expect(kept.manifest.root_format).toBe("android-ota-payload");
   expect(kept.coverage.status).toBe("unknown");
@@ -229,24 +289,16 @@ it("reports unknown coverage when optional trailing payloadSignature is truncate
     [truncatedPath, "unknown", true, null],
   ] as const) {
     const reader = new AndroidOtaPayloadArtifactReader(path);
-    let readerCoverage:
-      | { readonly status: string; readonly limitations: readonly string[] }
-      | undefined;
     try {
-      for await (const _entry of reader.entries(undefined, {
-        onCoverage: (coverage) => {
-          readerCoverage = coverage;
-        },
-      })) {
-        // Inspect traversal coverage before opening any partition member.
-      }
+      const { entries, coverage } = await collectEntriesWithCoverage(reader);
+      expect(entries.map((entry) => entry.path)).toEqual(["boot.img"]);
+      expect(coverage).toMatchObject([{ status: expectedStatus }]);
+      expect(coverage[0]?.limitations.join(" ").includes("truncated")).toBe(
+        expectedTruncated,
+      );
     } finally {
       await reader.close();
     }
-    expect(readerCoverage?.status).toBe(expectedStatus);
-    expect(readerCoverage?.limitations.join(" ").includes("truncated")).toBe(
-      expectedTruncated,
-    );
 
     const snapshot = await scanCanonicalArtifactInventory(path);
     expect(snapshot.manifest.root_format).toBe("android-ota-payload");
@@ -285,29 +337,24 @@ it("checks the stored OTA operation bytes when a partition hash is absent", asyn
         ],
       }),
     );
-    const reader = new AndroidOtaPayloadArtifactReader(path);
-    try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      expect(entries).toHaveLength(1);
-      const [entry] = entries;
-      if (entry === undefined) throw new Error("Missing boot partition");
-      expect(entry).toMatchObject({
-        path: "boot.img",
-        declaredIntegrity: null,
+    const reader = closedAfterTest(new AndroidOtaPayloadArtifactReader(path));
+    const entries = await collectEntries(reader);
+    expect(entries).toHaveLength(1);
+    const [entry] = entries;
+    if (entry === undefined) throw new Error("Missing boot partition");
+    expect(entry).toMatchObject({
+      path: "boot.img",
+      declaredIntegrity: null,
+    });
+    const opened = reader.open(entry).then(buffer);
+    if (data === original) {
+      expect((await opened).equals(original)).toBe(true);
+    } else {
+      await expect(opened).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "declared-digest",
+        message: expect.stringContaining("operation 0"),
       });
-      const opened = reader.open(entry).then(buffer);
-      if (data === original) {
-        expect((await opened).equals(original)).toBe(true);
-      } else {
-        await expect(opened).rejects.toMatchObject({
-          reason: "integrity",
-          integrityCheck: "declared-digest",
-          message: expect.stringContaining("operation 0"),
-        });
-      }
-    } finally {
-      await reader.close();
     }
   }
 });
@@ -356,11 +403,9 @@ it("refuses trailing payloadSignature blobs that exceed the fixed signature coun
   );
   const reader = new AndroidOtaPayloadArtifactReader(path);
   try {
-    await expect(async () => {
-      for await (const _entry of reader.entries()) {
-        // Expect refusal during preparation before yielding entries.
-      }
-    }).rejects.toMatchObject({
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
       reason: "limit",
       boundary: "capacity",
       message: expect.stringContaining("signature count"),

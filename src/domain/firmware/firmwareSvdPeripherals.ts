@@ -1,3 +1,4 @@
+import type { Element } from "@xmldom/xmldom";
 import { malformedInput, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -8,6 +9,8 @@ import {
 import {
   createSvdExpansionCharge,
   readSvdPeripherals,
+  svdDimNames,
+  type SvdDimNames,
   type SvdParseOptions,
 } from "./firmwareSvdXml.js";
 import { stripSvdLeadingZeros } from "./firmwareMmio.js";
@@ -191,6 +194,40 @@ const buildSvdIntervalIndex = (
   return built;
 };
 
+interface SvdPeripheralArray {
+  readonly count: number;
+  readonly increment: bigint;
+  readonly names: SvdDimNames;
+}
+
+const readSvdPeripheralArray = (
+  pEl: Element,
+  pName: string,
+): SvdPeripheralArray | null => {
+  const dimText = xmlFirstChildTrimmedText(pEl, "dim");
+  if (dimText === null) {
+    return {
+      count: 1,
+      increment: 0n,
+      names: { lengthAt: () => pName.length, nameAt: () => pName },
+    };
+  }
+  const dim = parseBigUint(dimText, 0xffff_ffffn);
+  const incText = xmlFirstChildTrimmedText(pEl, "dimIncrement");
+  const increment = incText === null ? null : parseBigUint(incText);
+  if (dim === null || dim === 0n) return null;
+  if (dim > 1n && (increment === null || increment === 0n)) return null;
+  return {
+    count: Number(dim),
+    increment: increment ?? 0n,
+    names: svdDimNames(
+      pName,
+      Number(dim),
+      xmlFirstChildTrimmedText(pEl, "dimIndex"),
+    ),
+  };
+};
+
 export const parseSvdPeripheralMap = (
   svdXml: string,
   options?: SvdParseOptions,
@@ -222,6 +259,40 @@ export const parseSvdPeripheralMap = (
 
   const rawPeripherals: RawPeripheral[] = [];
   const byName = new Map<string, RawPeripheral>();
+  const arrayTemplates = new Map<string, RawPeripheral>();
+  const addInstances = (
+    pName: string,
+    base: bigint,
+    array: SvdPeripheralArray,
+    template: Omit<RawPeripheral, "name" | "baseAddress">,
+  ): SvdPeripheralParseError | null => {
+    for (let idx = 0; idx < array.count; idx += 1) {
+      const baseAddress = base + BigInt(idx) * array.increment;
+      if (baseAddress > MAX_UINT64) break;
+      if (idx > 0) {
+        const limitErr = chargeExpandedChars(
+          array.names.lengthAt(idx) +
+            (template.ownAddressBlocks?.length ?? 0) *
+              CHAR_COST_PER_EXPANDED_INTERVAL,
+        );
+        if (limitErr !== null) return limitErr;
+      }
+      const name = array.names.nameAt(idx);
+      if (byName.has(name)) {
+        return malformedInput(
+          "cmsis-svd",
+          `Duplicate CMSIS-SVD <peripheral> name ${name}.`,
+        );
+      }
+      const entry: RawPeripheral = { ...template, name, baseAddress };
+      rawPeripherals.push(entry);
+      byName.set(name, entry);
+      if (name !== pName && !arrayTemplates.has(pName)) {
+        arrayTemplates.set(pName, entry);
+      }
+    }
+    return null;
+  };
 
   for (const pEl of xmlChildrenNamed(peripheralsEl, "peripheral")) {
     const pName = xmlFirstChildTrimmedText(pEl, "name");
@@ -238,13 +309,14 @@ export const parseSvdPeripheralMap = (
       }
       continue;
     }
-    if (byName.has(pName)) {
-      return err(
-        malformedInput(
-          "cmsis-svd",
-          `Duplicate CMSIS-SVD <peripheral> name ${pName}.`,
-        ),
-      );
+    const array = readSvdPeripheralArray(pEl, pName);
+    if (array === null) {
+      if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
+        skipped.push(
+          `Skipped CMSIS-SVD <peripheral> array ${pName} without a valid positive <dim> and <dimIncrement>.`,
+        );
+      }
+      continue;
     }
 
     const blockEls = xmlChildrenNamed(pEl, "addressBlock");
@@ -315,19 +387,19 @@ export const parseSvdPeripheralMap = (
     }
 
     const derivedAttr = pEl.getAttribute("derivedFrom");
-    const entry: RawPeripheral = {
-      name: pName,
+    const instancesErr = addInstances(pName, base, array, {
       derivedFrom:
         derivedAttr !== null && derivedAttr.trim().length > 0
           ? derivedAttr.trim()
           : null,
-      baseAddress: base,
       ownAddressBlocks,
       ownRegisters,
       ownMaxRegEnd,
-    };
-    rawPeripherals.push(entry);
-    byName.set(pName, entry);
+    });
+    if (instancesErr !== null) return err(instancesErr);
+  }
+  for (const [templateName, firstInstance] of arrayTemplates) {
+    if (!byName.has(templateName)) byName.set(templateName, firstInstance);
   }
 
   interface ResolvedLayout {
@@ -381,7 +453,7 @@ export const parseSvdPeripheralMap = (
         });
         continue;
       }
-      const parent = resolvedByName.get(node.derivedFrom)!;
+      const parent = resolvedByName.get(byName.get(node.derivedFrom)!.name)!;
       const addressBlocks =
         node.ownAddressBlocks !== null
           ? node.ownAddressBlocks

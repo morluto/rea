@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -75,7 +76,7 @@ const uninspected = [];
 for (const file of new Set(files.filter((path) => path.endsWith(".ts")))) {
   let source;
   try {
-    source = await readFile(resolve(root, file), "utf8");
+    source = readFileSync(resolve(root, file), "utf8");
   } catch (cause) {
     if (
       selected.length === 0 &&

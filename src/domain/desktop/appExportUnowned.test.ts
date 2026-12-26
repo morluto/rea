@@ -49,7 +49,7 @@ const file = (
           added_count: 0,
           removed_count: 0,
           changed_count: 0,
-          complete: true,
+          complete: false,
         },
       ],
 });

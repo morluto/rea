@@ -10,7 +10,6 @@ import {
 import type { ElfUnwindRangesPort } from "../../ports/binaryDiagnostics/ElfUnwindRangesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   elfUnwindBudgetLimit,
@@ -79,20 +78,11 @@ const elfUnwindFailure = (
             reportedLimitContext: records
               ? { max_file_bytes: input.max_file_bytes }
               : { limit: input.limit },
-            ...(records
-              ? {
-                  retryable: false,
-                  limit: elfUnwindBudgetLimit("max_ranges", limit.maximum),
-                }
-              : fixedAllowanceOptions(
-                  "The ELF unwind symbol-name text allowance",
-                  "parser",
-                  {
-                    limit: limit.maximum,
-                    unit: "bytes",
-                    narrowing: `Request a smaller limit than ${String(input.limit)}, or page with offset; max_ranges and max_file_bytes do not raise it.`,
-                  },
-                )),
+            retryable: false,
+            limit: elfUnwindBudgetLimit(
+              records ? "max_ranges" : "max_text_bytes",
+              limit.maximum,
+            ),
           });
         }
         return nativeStructureConstraint(OPERATION, failure);

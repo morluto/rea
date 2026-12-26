@@ -6,7 +6,7 @@ export const analysisDetailSchema = z
   .enum(["complete", "summary"])
   .optional()
   .describe(
-    "Omitted: complete Evidence inline when it fits the agent result budget (32768 bytes by default) and this session can page a summary; otherwise the retained summary, whose delivery facts name the budget and recovery. complete: always inline. summary: retain the Evidence and return its inspect_analysis_view summary; page it through normalized_result.parent_evidence_id.",
+    "Omitted detail returns complete Evidence within the agent result budget when the session retains Evidence and offers inspect_analysis_view. An over-budget result returns a retained summary if it fits. If the summary exceeds the budget or cannot be retained, follow details.reported_limits.agent_budget.next to page complete Evidence. Other sessions return complete Evidence within the transport limit. complete requests full inline Evidence within that limit. summary requests a retained summary. Page its parent through normalized_result.parent_evidence_id.",
   );
 
 export const analysisDetailCompleteDefaultSchema = analysisDetailSchema.meta({

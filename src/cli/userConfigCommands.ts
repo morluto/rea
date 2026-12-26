@@ -13,6 +13,7 @@ import {
   updateUserConfig,
 } from "../application/UserConfigurationStore.js";
 import { userConfigFilePath } from "../application/UserConfigurationLocation.js";
+import { CLI_SINGLE_REPORT_FORMATS } from "./cliOutput.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 
@@ -40,6 +41,10 @@ export const registerUserConfigCommands = (
         .optional()
         .describe("Show the value and source for one provider setting"),
     }),
+    reportFormats: ({ set, unset }) =>
+      set.length > 0 || unset.length > 0
+        ? CLI_SINGLE_REPORT_FORMATS
+        : undefined,
     run: async ({ options }) =>
       logCliCommand(logger, CLI_COMMANDS.config, async () => {
         const persistable = PERSISTED_SETTINGS as readonly string[];

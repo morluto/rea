@@ -122,5 +122,6 @@ export function createGitHubApi(options?: {
   listRecentFailures(
     repository: string,
     createdAfter: string,
+    defaultBranch?: string,
   ): Promise<FailureIndex>;
 };

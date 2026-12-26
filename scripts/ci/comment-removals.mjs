@@ -34,6 +34,11 @@ function removesProse(before, after) {
     cursor = next;
     if (after.startsWith(before.slice(line, next), offset)) {
       offset += next - line;
+    } else if (
+      before.startsWith("\r\n", next) &&
+      !after.startsWith("\r\n", offset)
+    ) {
+      cursor += 2;
     } else if (before[next] === "\n" && after[offset] !== "\n") {
       cursor++;
     }

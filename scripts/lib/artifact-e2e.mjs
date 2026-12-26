@@ -189,6 +189,7 @@ export async function artifactCliFailure(
       return cause;
     }
   }, [() => closeOwnedCommands(owner)]);
+  assert.equal(exited.code, 1);
   const { stdout } = exited.snapshot;
   assert.ok(
     stdout.bytes === stdout.observedBytes && stdout.invalidUtf8 !== true,

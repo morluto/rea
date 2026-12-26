@@ -342,6 +342,7 @@ it("requires each retained view operation's declared parent Evidence predicate",
     "inspect_native_instruction",
     "trace_feature",
     "batch_decompile",
+    "capture_native_ui_scenario",
     "read_bytes",
   ]);
   const requiredPredicate = (operation: string) => {
@@ -559,9 +560,20 @@ it.each(["inspect_binary_layout", "inspect_byte_entropy"] as const)(
 it("native pseudocode pages do not split surrogate pairs", () => {
   const original = functionDossierSchema.parse(ghidraFunctionDossier());
   const parent = nativeParent({ ...original, pseudocode: "ab😀cd" });
-  expect(
-    projectAnalysisView(parent, nativePage("pseudocode", 3, 2)),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
+  for (const [offset, limit, field] of [
+    [3, 2, "offset"],
+    [2, 1, "limit"],
+  ] as const) {
+    expect(
+      projectAnalysisView(parent, nativePage("pseudocode", offset, limit)),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [{ path: ["view", field], reason: "invalid_value" }],
+      },
+    });
+  }
   const safe = projectAnalysisView(parent, nativePage("pseudocode", 2, 3));
   if (!safe.ok) throw safe.error;
   expect(safe.value).toMatchObject({
@@ -1712,6 +1724,19 @@ it("bounds repeated view messages even when fewer than 64 source strings are hug
   expect(projected).toHaveLength(1);
   expect(projected[0]).toContain("2 additional limitations omitted");
   expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThan(256 * 1024);
+});
+
+it("prioritizes required messages before sorting the retained view", () => {
+  const required = "z".repeat(3_000);
+  const oversized = "x".repeat(5_000);
+  const projected = boundedViewMessages(
+    ["a".repeat(2_000), "b", required, oversized, "b"],
+    `ev_${"a".repeat(64)}`,
+    "unknowns",
+    [oversized, required, required],
+  );
+  expect(projected.slice(0, -1)).toEqual(["b", required]);
+  expect(projected.at(-1)).toContain("2 additional unknowns omitted");
 });
 
 it("preserves selected native facet unavailability instead of an exhausted empty page", () => {

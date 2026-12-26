@@ -1,3 +1,4 @@
+import { NonzeroByteCounts } from "./nonzeroByteCounts.js";
 import { nulTerminatedBytes } from "./nulTerminatedBytes.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { Budget } from "./budget.js";
@@ -84,6 +85,7 @@ type AmigaHunkLimitationKind =
   | "relocation-target"
   | "relocation-offset"
   | "trailing-bytes"
+  | "padding"
   | "header"
   | "missing-body";
 
@@ -181,12 +183,17 @@ export type AmigaHunkPrefixDecision =
   | { readonly state: "recognized" }
   | { readonly state: "needs-prefix"; readonly bytes: number };
 
+type AmigaHunkPrefixSpan =
+  | AmigaHunkPrefixDecision
+  | { readonly state: "truncated" };
+
 const spanPastPrefix = (
   prefix: Uint8Array,
   fileSize: number,
   end: number,
-): AmigaHunkPrefixDecision | undefined => {
-  if (!Number.isSafeInteger(end) || end > fileSize) return undefined;
+): AmigaHunkPrefixSpan | undefined => {
+  if (!Number.isSafeInteger(end)) return undefined;
+  if (end > fileSize) return { state: "truncated" };
   if (end > prefix.length) return { state: "needs-prefix", bytes: end };
   return { state: "recognized" };
 };
@@ -209,9 +216,10 @@ export const amigaHunkPrefixDecision = (
   fileSize = prefix.length,
 ): AmigaHunkPrefixDecision | undefined => {
   const magic = readWord(prefix, 0);
-  if (magic === HUNK_HEADER) return loadHeaderDecision(prefix, fileSize);
-  if (magic === HUNK_UNIT) return objectUnitDecision(prefix, fileSize);
-  return undefined;
+  let decision: AmigaHunkPrefixSpan | undefined;
+  if (magic === HUNK_HEADER) decision = loadHeaderDecision(prefix, fileSize);
+  if (magic === HUNK_UNIT) decision = objectUnitDecision(prefix, fileSize);
+  return decision?.state === "truncated" ? { state: "recognized" } : decision;
 };
 
 export const hasAmigaHunkMagic = (
@@ -222,7 +230,7 @@ export const hasAmigaHunkMagic = (
 const loadHeaderDecision = (
   prefix: Uint8Array,
   fileSize: number,
-): AmigaHunkPrefixDecision | undefined => {
+): AmigaHunkPrefixSpan | undefined => {
   let at = 4;
   let used = 0;
   for (;;) {
@@ -239,14 +247,20 @@ const loadHeaderDecision = (
     if (name?.state !== "recognized") return name;
     at += nameBytes;
   }
-  const table = spanPastPrefix(prefix, fileSize, at + 12);
-  if (table?.state !== "recognized") return table;
+  const sizeSpan = spanPastPrefix(prefix, fileSize, at + 4);
+  if (sizeSpan?.state !== "recognized") return sizeSpan;
   const tableSize = readWord(prefix, at);
+  if (tableSize === undefined || tableSize === 0) return undefined;
+
+  const firstSpan = spanPastPrefix(prefix, fileSize, at + 8);
+  if (firstSpan?.state !== "recognized") return firstSpan;
   const first = readWord(prefix, at + 4);
+  if (first === undefined || first >= tableSize) return undefined;
+
+  const lastSpan = spanPastPrefix(prefix, fileSize, at + 12);
+  if (lastSpan?.state !== "recognized") return lastSpan;
   const last = readWord(prefix, at + 8);
-  if (tableSize === undefined || first === undefined || last === undefined)
-    return undefined;
-  return first <= last && last < tableSize
+  return last !== undefined && first <= last && last < tableSize
     ? { state: "recognized" }
     : undefined;
 };
@@ -254,7 +268,7 @@ const loadHeaderDecision = (
 const objectUnitDecision = (
   prefix: Uint8Array,
   fileSize: number,
-): AmigaHunkPrefixDecision | undefined => {
+): AmigaHunkPrefixSpan | undefined => {
   const count = spanPastPrefix(prefix, fileSize, 8);
   if (count?.state !== "recognized") return count;
   const nlongs = readWord(prefix, 4);
@@ -378,6 +392,7 @@ export const parseAmigaHunk = (
     throw truncatedInput(FORMAT, "Amiga Hunk header is shorter than 4 bytes.", {
       offset: 0,
       field: "magic",
+      extent: { availableBytes: bytes.length, requiredBytes: 4 },
     });
   const parser = new AmigaHunkParser(bytes, resolveLimits(limits));
   parser.parse();
@@ -449,6 +464,7 @@ class AmigaHunkParser {
   private readonly hunks: HunkDraft[] = [];
   private readonly units: UnitDraft[] = [];
   private readonly limitations: AmigaHunkLimitation[] = [];
+  private readonly namePaddingCounts = new NonzeroByteCounts();
   private readonly entries: AmigaHunkEntry[] = [];
   private symbolBytes = 0;
   private aborted = false;
@@ -505,7 +521,7 @@ class AmigaHunkParser {
         name: unit.name,
         offset: unit.offset,
       })),
-      limitations: this.limitations,
+      limitations: [...this.limitations, ...this.namePadding()],
       entries: this.entries,
     };
   }
@@ -1194,7 +1210,24 @@ class AmigaHunkParser {
     const slice = this.bytes.subarray(this.offset, this.offset + byteLength);
     this.offset += byteLength;
     this.symbolBytes += byteLength;
-    return latin1Name(slice);
+    const name = latin1Name(slice);
+    this.namePaddingCounts.observe(
+      slice.subarray(name.length),
+      this.offset - byteLength + name.length,
+    );
+    return name;
+  }
+
+  private namePadding(): readonly AmigaHunkLimitation[] {
+    const { nonzeroBytes, firstNonzero } = this.namePaddingCounts;
+    if (firstNonzero === undefined) return [];
+    return [
+      {
+        kind: "padding",
+        offset: firstNonzero,
+        detail: `${String(nonzeroBytes)} nonzero byte(s) after Amiga Hunk name terminators, the first at offset ${String(firstNonzero)}, are not part of any reported name.`,
+      },
+    ];
   }
 
   private align4(): boolean {
@@ -1204,6 +1237,14 @@ class AmigaHunkParser {
       this.failTruncated(this.offset, "relocation padding");
       return false;
     }
+    const slice = this.bytes.subarray(this.offset, this.offset + pad);
+    const nonzero = slice.findIndex((byte) => byte !== 0);
+    if (nonzero !== -1)
+      this.note(
+        "padding",
+        this.offset + nonzero,
+        `Nonzero Amiga Hunk relocation alignment padding (${String(pad)} byte(s), first nonzero byte at offset ${String(this.offset + nonzero)}) is not exposed as an entry.`,
+      );
     this.offset += pad;
     return true;
   }

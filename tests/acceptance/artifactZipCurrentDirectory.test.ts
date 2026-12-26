@@ -21,6 +21,7 @@ cliTest(
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await writer.add("./", undefined, { directory: true });
     await writer.add("././nested/", undefined, { directory: true });
+    await writer.add("plain/", undefined, { directory: true });
     await writer.add("././nested/data.txt", new TextReader("retained bytes"));
     await writeFile(archivePath, await writer.close());
 
@@ -37,9 +38,13 @@ cliTest(
     const inventory = artifactInventoryResultSchema.parse(
       inventoryEvidence.normalized_result,
     );
-    expect(
-      inventory.occurrences.map(({ logical_path }) => logical_path),
-    ).toContain("nested/data.txt");
+    expect(inventory.occurrences).toContainEqual(
+      expect.objectContaining({
+        logical_path: "plain",
+        source_path: "plain/",
+        entry_kind: "directory",
+      }),
+    );
     expect(inventory.occurrences).toContainEqual(
       expect.objectContaining({
         logical_path: "nested/data.txt",
@@ -119,6 +124,41 @@ cliTest(
     );
     try {
       expect(extraction.artifacts).toEqual([]);
+    } finally {
+      await rm(extraction.output_root, { force: true, recursive: true });
+    }
+  },
+);
+
+cliTest(
+  "extracts a ZIP that uses backslashes as folder separators into folders",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-zip-backslash-");
+    const archivePath = join(root, "windows.zip");
+    const writer = new ZipWriter(new Uint8ArrayWriter(), {
+      msDosCompatible: true,
+      versionMadeBy: 20,
+    });
+    await writer.add("sub\\dir\\data.txt", new TextReader("retained bytes"));
+    await writeFile(archivePath, await writer.close());
+
+    const extracted = await cli.run({
+      arguments: ["extract-artifact", archivePath, "--json"],
+    });
+    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
+    const extraction = artifactExtractionResultSchema.parse(
+      parseEvidence(extracted.json).normalized_result,
+    );
+    try {
+      expect(
+        extraction.artifacts.map(({ relative_path }) => relative_path),
+      ).toEqual(["sub/dir/data.txt"]);
+      expect(
+        await readFile(
+          join(extraction.output_root, "sub", "dir", "data.txt"),
+          "utf8",
+        ),
+      ).toBe("retained bytes");
     } finally {
       await rm(extraction.output_root, { force: true, recursive: true });
     }

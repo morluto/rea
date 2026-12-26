@@ -1,0 +1,7 @@
+$ rea inspect-byte-entropy --json -- --help
+exit: 1
+--- stdout
+{"code":"PARSE_ERROR","message":"Unknown flag: --","retryable":false}
+<end>
+--- stderr
+<end>

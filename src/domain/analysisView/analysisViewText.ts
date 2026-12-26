@@ -79,18 +79,23 @@ const projectAnalysisTextRange = (
   if (splitsSurrogatePair(body, start))
     return invalidAnalysisView(
       `${label} offset splits a UTF-16 surrogate pair.`,
+      "offset",
     );
   const maxEnd = Math.min(start + limit, body.length);
   const end = selectEnd(start, maxEnd);
   if (end === start && start < body.length)
     return invalidAnalysisView(
       `Increase ${label.toLowerCase()} limit to include the next complete Unicode character.`,
+      "limit",
     );
   return ok({
     item: { text: body.slice(start, end), unit: "utf16-code-units" },
     coverage: pageViewCoverage(start, end - start, body.length),
   });
 };
+
+const completeTextEnd = (body: string, start: number, maxEnd: number): number =>
+  maxEnd > start && splitsSurrogatePair(body, maxEnd) ? maxEnd - 1 : maxEnd;
 
 export const analysisTextPage = (
   body: string,
@@ -99,8 +104,10 @@ export const analysisTextPage = (
   label = "Pseudocode",
 ): AnalysisTextPageResult =>
   projectAnalysisTextRange(body, { offset, limit }, label, (start, maxEnd) =>
-    maxEnd > start && splitsSurrogatePair(body, maxEnd) ? maxEnd - 1 : maxEnd,
+    completeTextEnd(body, start, maxEnd),
   );
+
+const MAX_JSON_BYTES_PER_CODE_UNIT = 6;
 
 export const byteBoundedAnalysisTextPage = (
   body: string,
@@ -113,6 +120,8 @@ export const byteBoundedAnalysisTextPage = (
     ANALYSIS_VIEW_PAGE_BYTES - viewPageBytesWithDigest(envelope),
   );
   return projectAnalysisTextRange(body, page, label, (start, maxEnd) => {
+    if ((maxEnd - start) * MAX_JSON_BYTES_PER_CODE_UNIT <= remainingBytes)
+      return completeTextEnd(body, start, maxEnd);
     let end = start;
     let bytes = 0;
     while (end < maxEnd) {

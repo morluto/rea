@@ -125,6 +125,10 @@ export interface XarFixtureFile {
     | "application/x-bzip2";
   readonly extractedSize?: number;
   readonly archivedPadding?: number;
+  readonly extractedChecksum?: {
+    readonly style: string;
+    readonly value: string;
+  };
   readonly mode?: string;
 }
 
@@ -211,13 +215,14 @@ const renderFiles = (
     if (node.type === "file") {
       const stored = heap.find((entry) => entry.path === path);
       if (stored !== undefined) {
-        const extracted = createHash("sha1")
-          .update(stored.extracted)
-          .digest("hex");
+        const extracted = node.file?.extractedChecksum ?? {
+          style: "sha1",
+          value: createHash("sha1").update(stored.extracted).digest("hex"),
+        };
         const archived = createHash("sha1")
           .update(stored.archived)
           .digest("hex");
-        xml += `<data><offset>${String(stored.offset)}</offset><size>${String(stored.extractedSize)}</size><length>${String(stored.archived.length)}</length><encoding style="${xmlEscape(stored.encoding)}"/><extracted-checksum style="sha1">${extracted}</extracted-checksum><archived-checksum style="sha1">${archived}</archived-checksum></data>`;
+        xml += `<data><offset>${String(stored.offset)}</offset><size>${String(stored.extractedSize)}</size><length>${String(stored.archived.length)}</length><encoding style="${xmlEscape(stored.encoding)}"/><extracted-checksum style="${extracted.style}">${extracted.value}</extracted-checksum><archived-checksum style="sha1">${archived}</archived-checksum></data>`;
       }
     }
     xml += renderFiles(nodes, heap, path, nextId, preserveOrder);
@@ -293,12 +298,18 @@ export const assembleXar = (
     readonly checksumAlgorithmId?: number;
     readonly version?: number;
     readonly headerSize?: number;
+    readonly tocChecksum?: { readonly xml: string; readonly bytes: Buffer };
   } = {},
 ): Buffer => {
-  const toc = `<?xml version="1.0" encoding="UTF-8"?><xar><toc><checksum style="sha1"><offset>0</offset><size>20</size></checksum>${tocRecords}</toc></xar>`;
+  const checksumXml =
+    options.tocChecksum?.xml ??
+    '<checksum style="sha1"><offset>0</offset><size>20</size></checksum>';
+  const toc = `<?xml version="1.0" encoding="UTF-8"?><xar><toc>${checksumXml}${tocRecords}</toc></xar>`;
   const uncompressedToc = Buffer.from(toc, "utf8");
   const compressedToc = deflateSync(uncompressedToc);
-  const checksum = createHash("sha1").update(compressedToc).digest();
+  const checksum =
+    options.tocChecksum?.bytes ??
+    createHash("sha1").update(compressedToc).digest();
   const headerSize = options.headerSize ?? XAR_HEADER_MIN_BYTES;
   const header = Buffer.alloc(headerSize);
   header.writeUInt32BE(XAR_MAGIC, 0);
@@ -392,14 +403,25 @@ const packageInfoXml = (identifier: string): string =>
 const bomStub = (): Buffer => Buffer.from("BOM");
 
 export const buildProductArchive = (
-  options: { readonly signature?: XarFixtureSignature } = {},
+  options: {
+    readonly signature?: XarFixtureSignature;
+    readonly distributionRoot?: "installer-gui-script" | "installer-script";
+  } = {},
 ): Buffer =>
   buildXar({
     ...(options.signature === undefined
       ? {}
       : { signature: options.signature }),
     files: [
-      { path: "Distribution", bytes: Buffer.from(PRODUCT_DISTRIBUTION) },
+      {
+        path: "Distribution",
+        bytes: Buffer.from(
+          PRODUCT_DISTRIBUTION.replaceAll(
+            "installer-gui-script",
+            options.distributionRoot ?? "installer-gui-script",
+          ),
+        ),
+      },
       { path: "Component.pkg", type: "directory" },
       { path: "Component.pkg/PackageInfo", bytes: Buffer.from(PACKAGE_INFO) },
       { path: "Component.pkg/Bom", bytes: bomStub() },
@@ -427,6 +449,32 @@ export const buildSignedProductArchive = (): Buffer =>
   buildProductArchive({
     signature: { kind: "signature", algorithm: "RSA" },
   });
+
+export const buildStapledTicketTrailer = (
+  ticket: Buffer,
+  options: {
+    readonly declaredLength?: number;
+    readonly version?: number;
+    readonly terminatorVersion?: number;
+  } = {},
+): Buffer => {
+  const trailer = (type: number, length: number): Buffer => {
+    const bytes = Buffer.alloc(16);
+    bytes.write("t8lr", 0, "latin1");
+    bytes.writeUInt16LE(
+      type === 1 ? (options.terminatorVersion ?? 1) : (options.version ?? 1),
+      4,
+    );
+    bytes.writeUInt16LE(type, 6);
+    bytes.writeUInt32LE(length, 8);
+    return bytes;
+  };
+  return Buffer.concat([
+    trailer(1, 0),
+    ticket,
+    trailer(2, options.declaredLength ?? ticket.length),
+  ]);
+};
 
 export const truncatedPkgHeader = (): Buffer => Buffer.from("xar!fixture");
 

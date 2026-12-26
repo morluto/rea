@@ -1,13 +1,19 @@
+import { assertPackagedSkillRecoveryPinned } from "./lib/packaged-skill.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { DEFAULT_CATALOG_IDENTITY } from "../dist/contracts/catalog/catalogIdentity.js";
+import { PRODUCT_IDENTITY } from "../dist/identity.js";
 
-import { parseTarListing } from "./lib/verify-package-listing.mjs";
+import { extractPackageFiles } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
 import {
+  packageInstallEnvironment,
+  tarballEnvironment,
+} from "./verify-package-install.mjs";
+import {
+  extractPluginPlatforms,
   packPluginPlatforms,
   pluginPackageMetadata,
   pluginPlatformPackages,
@@ -18,19 +24,19 @@ const { parseSkillManifestMetadata } = await importVerifierSource(
   import.meta.url,
 );
 
-export async function verifyPackagePack({ root, workspace, commands }) {
-  const packDirectory = join(workspace, "pack");
-  const stagingDirectory = join(workspace, "plugin-package");
-  await runSettledConcurrent(
-    [packDirectory, stagingDirectory],
-    2,
-    (directory) => mkdir(directory),
-  );
+async function stagePluginPackage(root, stagingDirectory, commands) {
   const [{ files }] = JSON.parse(
-    (await commands.execNpm(["pack", "--dry-run", "--json"], { cwd: root }))
-      .stdout,
+    (
+      await commands.execNpm(["pack", "--dry-run", "--json"], {
+        cwd: root,
+        env: tarballEnvironment(process.env),
+      })
+    ).stdout,
   );
-  const copyPlan = files.map(({ path }) => {
+  const directories = new Set();
+  const runtime = [];
+  const inputs = [];
+  for (const { path } of files) {
     const source = resolve(root, path);
     const contained = relative(root, source);
     if (
@@ -39,16 +45,19 @@ export async function verifyPackagePack({ root, workspace, commands }) {
       isAbsolute(contained)
     )
       throw new Error(`npm selected a path outside the package: ${path}`);
-    return { source, destination: join(stagingDirectory, contained) };
-  });
-  await runSettledConcurrent(
-    [...new Set(copyPlan.map(({ destination }) => dirname(destination)))],
-    32,
-    (directory) => mkdir(directory, { recursive: true }),
+    const destination = join(stagingDirectory, contained);
+    directories.add(dirname(destination));
+    const batch = contained.startsWith(`dist${sep}`) ? runtime : inputs;
+    batch.push({ source, destination });
+  }
+  const copy = (batch) =>
+    runSettledConcurrent(batch, 32, ({ source, destination }) =>
+      copyFile(source, destination),
+    );
+  await runSettledConcurrent([...directories], 32, (directory) =>
+    mkdir(directory, { recursive: true }),
   );
-  await runSettledConcurrent(copyPlan, 32, ({ source, destination }) =>
-    copyFile(source, destination),
-  );
+  await copy(inputs);
   const { packageJson, shrinkwrap } = pluginPackageMetadata(
     JSON.parse(await readFile(join(root, "package.json"), "utf8")),
     JSON.parse(await readFile(join(root, "package-lock.json"), "utf8")),
@@ -61,11 +70,40 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     join(stagingDirectory, "npm-shrinkwrap.json"),
     `${JSON.stringify(shrinkwrap, null, 2)}\n`,
   );
-  await commands.installWithoutScripts(
-    "ci",
-    ["--omit=dev", "--no-audit", "--no-fund"],
-    { cwd: stagingDirectory },
+  await runSettledConcurrent(
+    [
+      () => copy(runtime),
+      () =>
+        commands.installWithoutScripts(
+          "ci",
+          ["--omit=dev", "--no-audit", "--no-fund"],
+          {
+            cwd: stagingDirectory,
+            env: packageInstallEnvironment(process.env),
+          },
+        ),
+    ],
+    2,
+    (prepare) => prepare(),
   );
+  return shrinkwrap;
+}
+
+export async function verifyPackagePack({
+  root,
+  workspace,
+  commands,
+  catalog,
+  extractPlugin = false,
+}) {
+  const packDirectory = join(workspace, "pack");
+  const stagingDirectory = join(workspace, "plugin-package");
+  await runSettledConcurrent(
+    [packDirectory, stagingDirectory],
+    2,
+    (directory) => mkdir(directory),
+  );
+  const shrinkwrap = await stagePluginPackage(root, stagingDirectory, commands);
   const missing = [];
   const platformDirectory = join(workspace, "plugin-platform-packages");
   await mkdir(platformDirectory);
@@ -88,17 +126,12 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     platformDirectory,
     commands,
   );
-  for (const { path, filename } of archives) {
-    const destination = join(stagingDirectory, path);
-    await mkdir(destination, { recursive: true });
-    await commands.exec("tar", [
-      "-xzf",
-      join(platformDirectory, filename),
-      "-C",
-      destination,
-      "--strip-components=1",
-    ]);
-  }
+  await extractPluginPlatforms(
+    archives,
+    platformDirectory,
+    stagingDirectory,
+    commands,
+  );
   const tarball = join(
     packDirectory,
     (
@@ -106,42 +139,33 @@ export async function verifyPackagePack({ root, workspace, commands }) {
         ["pack", "--silent", "--pack-destination", packDirectory],
         {
           cwd: stagingDirectory,
+          env: tarballEnvironment(process.env),
         },
       )
     ).stdout.trim(),
   );
-  const listingOutput = await commands.exec("tar", ["-tf", tarball]);
-  const packedFiles = parseTarListing(listingOutput.stdout);
+  const extractionRoot = join(
+    workspace,
+    extractPlugin ? "extracted-plugin" : "packed-metadata",
+  );
+  await mkdir(extractionRoot);
+  const packedFiles = await extractPackageFiles({
+    commands,
+    tarball,
+    extractionRoot,
+    extractPlugin,
+  });
   const packedFileSet = new Set(packedFiles);
-  const metadataDirectory = join(workspace, "packed-metadata");
-  await mkdir(metadataDirectory);
-  const metadataCandidates = [
-    "package/package.json",
-    "package/npm-shrinkwrap.json",
-    "package/skills/reverse-engineer-anything/SKILL.md",
-    "package/.claude-plugin/plugin.json",
-    "package/.codex-plugin/plugin.json",
-    "package/.codex-plugin/mcp.json",
-    "package/.cursor-plugin/plugin.json",
-    "package/mcp.json",
-  ].filter((archivePath) => packedFileSet.has(archivePath));
-  if (metadataCandidates.length > 0) {
-    await commands.exec("tar", [
-      "-xzf",
-      tarball,
-      "-C",
-      metadataDirectory,
-      ...metadataCandidates,
-    ]);
-  }
   const readPackedText = async (archivePath) => {
     if (!packedFileSet.has(archivePath))
       throw new Error(`package omitted ${archivePath}`);
-    return readFile(join(metadataDirectory, archivePath), "utf8");
+    return readFile(join(extractionRoot, archivePath), "utf8");
   };
   const readPackedJson = async (archivePath) =>
     JSON.parse(await readPackedText(archivePath));
   const packedManifest = await readPackedJson("package/package.json");
+  if (packedManifest.name !== PRODUCT_IDENTITY.packageName)
+    throw new Error("Packed package name differs from the product identity");
   if (packedManifest.mcpName !== "io.github.morluto/rea")
     throw new Error("package did not retain its MCP Registry ownership marker");
   const packedLock = await readPackedJson("package/npm-shrinkwrap.json");
@@ -197,11 +221,14 @@ export async function verifyPackagePack({ root, workspace, commands }) {
   const skill = await readPackedText(
     "package/skills/reverse-engineer-anything/SKILL.md",
   );
+  const identity =
+    catalog ??
+    (await import("../dist/contracts/catalog/catalogIdentity.js"))
+      .DEFAULT_CATALOG_IDENTITY;
   const skillMetadata = parseSkillManifestMetadata(skill);
   if (
     !skillMetadata.ok ||
-    skillMetadata.value.toolCount !==
-      DEFAULT_CATALOG_IDENTITY.counts.mcp_tools ||
+    skillMetadata.value.toolCount !== identity.counts.mcp_tools ||
     skillMetadata.value.hasCatalogDigest
   )
     throw new Error(
@@ -273,13 +300,17 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     throw new Error("Plugin metadata must not register a project MCP server");
   if (!packedFileSet.has("package/scripts/plugin-mcp-launcher.mjs"))
     throw new Error("Packaged plugin launcher is missing");
-  if (
-    skill.includes(`${packedManifest.name}@latest`) ||
-    !skill.includes(`${packedManifest.name}@${packedManifest.version}`)
-  )
-    throw new Error(
-      "Packaged plugin skill recovery is not pinned to the shipped runtime",
-    );
+  assertPackagedSkillRecoveryPinned(
+    skill,
+    `${packedManifest.name}@latest`,
+    `${packedManifest.name}@${packedManifest.version}`,
+  );
   await verifyPackedBridge({ tarball, packedFiles, commands });
-  return { tarball };
+  return {
+    tarball,
+    installSpec: `${packedManifest.name}@${tarball}`,
+    ...(extractPlugin
+      ? { extractedCli: join(extractionRoot, "package", "scripts", "rea.mjs") }
+      : {}),
+  };
 }

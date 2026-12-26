@@ -11,7 +11,9 @@ import {
 } from "../dotnet/ManagedPe.fixture.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import type { ArtifactEntry } from "../resources/index.js";
+import { ArtifactEmbeddedFormatProbes } from "./ArtifactEmbeddedFormatProbes.js";
 import { DotnetAssemblyArtifactReader } from "./DotnetAssemblyArtifactReader.js";
+import { hasEmbeddedManagedResources } from "./inventory/classify.js";
 
 const inspect = async (
   bytes: Buffer,
@@ -259,6 +261,41 @@ it("reads the directories classification located for the same file", async () =>
     });
   } finally {
     await reader.close();
+    await source.handle.close();
+  }
+});
+
+it("reports the same CLI header truncation in inspection and extraction admission", async () => {
+  const bytes = buildManagedPeFixture();
+  const cli = cliHeader(bytes);
+  const path = await createTestTempFile(
+    "rea-dotnet-assembly-",
+    "App.dll",
+    bytes.subarray(0, cli + 40),
+  );
+  const result = await readArtifactEntriesWithFailure(
+    new DotnetAssemblyArtifactReader(path),
+  );
+  const failure = {
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "dotnet-assembly",
+      offset: cli,
+      field: "cli-header",
+      extent: { availableBytes: 40, requiredBytes: 72 },
+    },
+  };
+  expect(result.entries).toEqual([]);
+  expect(result.failure).toMatchObject(failure);
+
+  const source = await openRegularFile(path, { symlinks: "reject" });
+  try {
+    const probes = new ArtifactEmbeddedFormatProbes(path, source);
+    await expect(hasEmbeddedManagedResources(probes)).rejects.toMatchObject(
+      failure,
+    );
+  } finally {
     await source.handle.close();
   }
 });

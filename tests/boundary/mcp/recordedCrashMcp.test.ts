@@ -3,7 +3,6 @@ import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished } from "vitest";
 import { RecordedCrashService } from "../../../src/application/binaryDiagnostics/RecordedCrashService.js";
@@ -18,7 +17,7 @@ import {
   RECORDED_CRASH_TEST_PROVIDER,
 } from "../../fixtures/binaryDiagnostics/recordedCrash.js";
 import { inspectionTestProvider } from "../../fixtures/binaryDiagnostics/inspectionProvider.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("records inline recorded-core evidence with compact schemas and canonical path checks", async () => {
   const value = recordedCrashFixture();
@@ -40,20 +39,16 @@ it("records inline recorded-core evidence with compact schemas and canonical pat
     { kind: "session", session },
     { recordedCrash: service },
   );
-  const client = new Client(
-    { name: "recorded-crash-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "recorded-crash-contract",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     expect(providerClosed).toBe(true);
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const advertised = (await client.listTools()).tools.find(
     (tool) => tool.name === "inspect_recorded_crash",
   );

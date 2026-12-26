@@ -327,6 +327,15 @@ it.each([0, 4000, 9000])(
   },
 );
 
+it.each([1, 3])(
+  "reports a file that ends after %i bytes of the ELF magic as a malformed container",
+  (length) => {
+    expect(
+      failure(Buffer.from([0x7f, 0x45, 0x4c]).subarray(0, length)),
+    ).toEqual({ reason: "malformed-container", kind: "malformed" });
+  },
+);
+
 it("does not infer universal Mach-O identity from a FAT-shaped non-Mach-O table", () => {
   const bytes = createUniversalFixture([
     { cpu: 0x0100000c, bytes: Buffer.alloc(0x100) },
@@ -1303,6 +1312,12 @@ it.each([0n, FIXTURE_BINARY_BASE + 0x210n])(
 
 it("ignores unrelated unaligned Mach-O binds while finding module records", () => {
   const linked = link(createIl2cppDyldBindFixture(0n, 0x704));
+  expect(linked.method_addresses).toEqual(expectedAddresses);
+});
+
+it("links past Mach-O binds overlapping a false registration candidate's count fields", () => {
+  const linked = link(createIl2cppDyldBindFixture(0n, [0x6fc, 0x710]));
+  expect(linked.types_field).toBe(FIXTURE_BINARY_BASE + 0x830n);
   expect(linked.method_addresses).toEqual(expectedAddresses);
 });
 

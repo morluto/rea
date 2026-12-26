@@ -6,7 +6,10 @@ import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
-import { providerSnapshot } from "../../tests/support/reverseEngineeringCompositionFixtures.js";
+import {
+  ownedOutput,
+  providerSnapshot,
+} from "../../tests/support/reverseEngineeringCompositionFixtures.js";
 import * as owned from "../process/OwnedCommand.js";
 import { systemDoctorHost } from "../application/Doctor.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
@@ -47,6 +50,57 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
+
+it("keeps a failed probe under supervision without publishing its version", async () => {
+  const root = await createTestTempDirectory("rea-setup-probe-");
+  const agent = join(root, "agent-env");
+  const resources = new ArtifactResourceScope();
+  const entered = createDeferred<void>();
+  const resume = createDeferred<void>();
+  const stop = vi.fn().mockResolvedValue({ status: "terminated" });
+  const command = vi
+    .spyOn(owned, "runOwnedCommand")
+    .mockResolvedValueOnce(ownedOutput("agent-env 1.2.3\n"))
+    .mockImplementationOnce(async (_spawn, _limits, options) => {
+      entered.resolve();
+      await resume.promise;
+      options?.retainCleanup?.(
+        { stop, launch: { ownership: { runId: "probe" } } } as never,
+        { status: "incomplete", reason: "still running" },
+      );
+      return ownedOutput("agent-env 4.5.6\n");
+    });
+  try {
+    const host = systemDesktopBuildSetupHost(
+      {
+        PATH: root,
+        HOME: root,
+        LOCALAPPDATA: root,
+        REA_AGENT_ENV_COMMAND: agent,
+      },
+      process.platform,
+      undefined,
+      resources,
+    );
+    expect((await host.facts([])).agentEnvVersion).toBe("1.2.3");
+    const probing = host.facts([]);
+    await awaitAcknowledgement(
+      entered.promise,
+      probing,
+      "version probe started",
+    );
+    const closing = resources.close();
+    resume.resolve();
+    expect((await probing).agentEnvVersion).toBeUndefined();
+    await closing;
+    expect(stop).toHaveBeenCalledOnce();
+    expect(resources.hasPending).toBe(false);
+  } finally {
+    resume.resolve();
+    command.mockRestore();
+    await resources.close();
+  }
+});
 
 it("retains installer cancellation, command outcome and output", async () => {
   const resources = new ArtifactResourceScope();

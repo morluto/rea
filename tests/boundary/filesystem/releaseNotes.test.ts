@@ -40,6 +40,9 @@ interface ReleaseNotesSeed {
   readonly directory: string;
   readonly base: string;
   readonly target: string;
+  readonly notes: string;
+  readonly record: string;
+  readonly bullet: string;
 }
 
 let seed: ReleaseNotesSeed | undefined;
@@ -256,7 +259,7 @@ process.stdout.write(JSON.stringify({data:{repository:result}}));
 `,
   );
   await chmod(join(bin, "gh"), 0o755);
-  seed = { directory, base, target };
+  seed = await prepareReleaseNotes(directory, base, target);
 });
 
 afterAll(async () => {
@@ -264,16 +267,7 @@ afterAll(async () => {
     await removeTestWorkspace(seedWorkspaceRoot);
 });
 
-async function fixture() {
-  const initial = seed;
-  if (initial === undefined)
-    throw new Error("Release notes seed was not initialized");
-  const directory = await createTestTempDirectory("rea-release-notes-");
-  await cp(initial.directory, directory, {
-    recursive: true,
-    dereference: true,
-  });
-  const { base, target } = initial;
+const releaseNotesCli = (directory: string) => {
   const bin = join(directory, "bin");
   const manifest = join(directory, "inventory.json");
   const invoke = (args: string[]) =>
@@ -284,6 +278,15 @@ async function fixture() {
         PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
       },
     });
+  return { manifest, invoke };
+};
+
+async function prepareReleaseNotes(
+  directory: string,
+  base: string,
+  target: string,
+): Promise<ReleaseNotesSeed> {
+  const { manifest, invoke } = releaseNotesCli(directory);
   await invoke([
     "inventory",
     "--repository",
@@ -302,19 +305,22 @@ async function fixture() {
     "- Added the capability (#101; fixes #51, #52). Thanks @alice, @bob, @reporter, @second-reporter.";
   const notes = `## [6.4.0]\n\n### Highlights\n\n${bullet}\n\n### Changes\n\n### Fixes\n\n${record}`;
   await writeFile(join(directory, "CHANGELOG.md"), notes);
+  return { directory, base, target, notes, record, bullet };
+}
+
+async function fixture() {
+  const initial = seed;
+  if (initial === undefined)
+    throw new Error("Release notes seed was not initialized");
+  const directory = await createTestTempDirectory("rea-release-notes-");
+  await cp(initial.directory, directory, {
+    recursive: true,
+    dereference: true,
+  });
+  const { manifest, invoke } = releaseNotesCli(directory);
   const check = (...args: string[]) =>
     invoke(["check", "--manifest", manifest, ...args]);
-  return {
-    directory,
-    base,
-    target,
-    manifest,
-    invoke,
-    check,
-    notes,
-    record,
-    bullet,
-  };
+  return { ...initial, directory, manifest, invoke, check };
 }
 
 it("inventories side branches and paginated credits, then checks and renders synchronized notes", async () => {
@@ -407,6 +413,72 @@ it("inventories side branches and paginated credits, then checks and renders syn
       f.manifest,
     ]),
   ).rejects.toMatchObject({ stderr: expect.stringContaining("EEXIST") });
+});
+
+it("checks direct contributor credit for mixed-case commit references", async () => {
+  if (!seed) throw new Error("Release notes seed was not initialized");
+  const { directory, base } = seed;
+  const target = await git(directory, ["rev-parse", "HEAD^1"]);
+  const root = await createTestTempDirectory("rea-direct-credit-");
+  const manifest = join(root, "inventory.json");
+  const notes = join(root, "notes.md");
+  const subject = "fix: direct improvement";
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      schemaVersion: 1,
+      repository: "fixture/rea",
+      version: "6.4.0",
+      base,
+      target,
+      pullRequests: [],
+      commits: [
+        {
+          sha: target,
+          subject,
+          body: subject + "\n",
+          parents: [base],
+          authors: [author("dana")],
+          pullRequests: [],
+        },
+      ],
+    }),
+  );
+  const { stdout: record } = await exec(
+    process.execPath,
+    [cli, "record", "--manifest", manifest, "--summary"],
+    { cwd: directory },
+  );
+  const check = async (bullet: string) => {
+    await writeFile(
+      notes,
+      `## [6.4.0]\n\n### Highlights\n\n- ${bullet}\n\n### Changes\n\n### Fixes\n\n${record}`,
+    );
+    return exec(
+      process.execPath,
+      [cli, "check", "--manifest", manifest, "--notes", notes],
+      { cwd: directory },
+    );
+  };
+  const url = "https://github.com/fixture/rea/commit/";
+  const link = url + target.toUpperCase();
+  for (const reference of [
+    `[fix](${link})`,
+    url + target.slice(0, 12).toUpperCase(),
+    url.replace("github.com", "GitHub.com") + target,
+  ]) {
+    await expect(check(reference)).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        `Missing Thanks @dana for commit ${target}`,
+      ),
+    });
+  }
+  await check(`[fix](${link}). Thanks @dana.`);
+  await check(link.replace("fixture/rea", "other/rea"));
+  await check(url + "ABCDEF9g");
+  await expect(check(url + "ABCDEF9")).rejects.toMatchObject({
+    stderr: expect.stringContaining("Unknown or ambiguous release commit"),
+  });
 });
 
 it("rejects lost grouped credits, fabricated references, bots, and stale PR bodies", async () => {

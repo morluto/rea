@@ -144,6 +144,9 @@ Android 앱, 펌웨어, 그리고 기록된 실행 중 동작과 네트워크 �
 [지원 대상 및 요구 사항](../reference/supported-targets.md)과
 [가이드](https://rea.tools/ko/guides/)를 참고하세요.
 
+에이전트는 실행 중인 프로그램의 내부도 볼 수 있습니다. 예를 들어 Frida로, Linux에서는 GDB나 Rizin으로도 프로그램의 메모리를
+읽을 수 있습니다.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 네이티브 디컴파일에는 대상 형식과 내 운영체제를 지원하는 제공자를 고르세요.

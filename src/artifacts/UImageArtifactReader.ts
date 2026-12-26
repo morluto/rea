@@ -166,13 +166,21 @@ const uImageCoverage = (
 
 const formatFailure = malformedArtifactFor("uimage", "uImage");
 
-const parseFailure = (failure: UImageParseError): ArtifactReaderFailure =>
-  failure._tag === "UImageCapacityFailure"
-    ? new ArtifactReaderFailure("limit", failure.message, {
-        boundary: "capacity",
-        cause: failure,
-      })
-    : formatFailure(failure.message, { cause: failure });
+const parseFailure = (failure: UImageParseError): ArtifactReaderFailure => {
+  if (failure._tag === "UImageCapacityFailure")
+    return new ArtifactReaderFailure("limit", failure.message, {
+      boundary: "capacity",
+      cause: failure,
+    });
+  if (failure._tag === "UImageTruncatedFailure")
+    return truncatedArtifact("uimage", failure.message, {
+      offset: 0,
+      field: "header",
+      availableBytes: failure.availableBytes,
+      requiredBytes: failure.requiredBytes,
+    });
+  return formatFailure(failure.message, { cause: failure });
+};
 
 const entryFor = (
   role: "payload" | "sub-image",

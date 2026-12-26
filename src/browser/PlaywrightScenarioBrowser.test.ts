@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { browserObservationEndpointSchema } from "../domain/browserObservation.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
@@ -18,7 +19,10 @@ import type {
   Page,
 } from "playwright-core";
 
-import { DEFAULT_CDP_COMMAND_TIMEOUT_MS } from "../domain/browserDeadline.js";
+import {
+  CDP_CLEANUP_GRACE_MS,
+  DEFAULT_CDP_COMMAND_TIMEOUT_MS,
+} from "../domain/browserDeadline.js";
 import { browserScenarioSchema } from "../domain/browserScenario.js";
 import { PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS } from "./PlaywrightExecutionBoundary.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
@@ -29,6 +33,7 @@ import {
   openPlaywrightScenarioBrowser,
   PlaywrightScenarioBrowserCleanupOwner,
 } from "./PlaywrightScenarioBrowser.js";
+import type { CoordinatedChromiumInstance } from "./PlaywrightScenarioStartupProxy.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -131,20 +136,16 @@ it.skipIf(process.platform === "win32")(
   "passes the caller-selected symlink-parent executable to the launch boundary",
   async () => {
     const root = await createTestTempDirectory("rea-browser-caller-path-");
-    try {
-      await mkdir(join(root, "real/inner"), { recursive: true });
-      await symlink(join(root, "real/inner"), join(root, "link"));
-      const selected = absoluteCallerPath("link/../browser", { cwd: root });
-      const { options } = await rejectedLaunch(
-        browserScenarioSchema.parse({
-          ...launchScenario,
-          browser: { mode: "launch", executable_path: selected },
-        }),
-      );
-      expect(options?.executablePath).toBe(`${root}/link/../browser`);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    await mkdir(join(root, "real/inner"), { recursive: true });
+    await symlink(join(root, "real/inner"), join(root, "link"));
+    const selected = absoluteCallerPath("link/../browser", { cwd: root });
+    const { options } = await rejectedLaunch(
+      browserScenarioSchema.parse({
+        ...launchScenario,
+        browser: { mode: "launch", executable_path: selected },
+      }),
+    );
+    expect(options?.executablePath).toBe(`${root}/link/../browser`);
   },
 );
 
@@ -153,31 +154,27 @@ it("keeps Termux execution support when launching Chromium on Android", async ()
   const prefixRoot = await createTestTempDirectory("rea-android-termux-");
   const prefixTmp = join(prefixRoot, "tmp");
   await mkdir(prefixTmp, { recursive: true });
-  try {
-    const { profile, options } = await rejectedLaunch(launchScenario, {
-      platform: "android",
-      environment: {
-        LANG: "selected-language",
-        PREFIX: prefixRoot,
-      },
-    });
-    expect(profile.startsWith(prefixTmp)).toBe(true);
-    expect(options?.chromiumSandbox).toBe(false);
-    expect(options?.args).toEqual([
-      "--single-process",
-      "--disable-dev-shm-usage",
-    ]);
-    expect(options?.artifactsDir).toBe(join(profile, "playwright-artifacts"));
-    expect(options?.env).toEqual({
+  const { profile, options } = await rejectedLaunch(launchScenario, {
+    platform: "android",
+    environment: {
       LANG: "selected-language",
-      TMPDIR: `${prefixRoot}/tmp`,
-      LD_PRELOAD: `${prefixRoot}/lib/libtermux-exec.so`,
-      TERMUX_EXEC__PROC_SELF_EXE: process.execPath,
-    });
-    await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await rm(prefixRoot, { recursive: true, force: true });
-  }
+      PREFIX: prefixRoot,
+    },
+  });
+  expect(profile.startsWith(prefixTmp)).toBe(true);
+  expect(options?.chromiumSandbox).toBe(false);
+  expect(options?.args).toEqual([
+    "--single-process",
+    "--disable-dev-shm-usage",
+  ]);
+  expect(options?.artifactsDir).toBe(join(profile, "playwright-artifacts"));
+  expect(options?.env).toEqual({
+    LANG: "selected-language",
+    TMPDIR: `${prefixRoot}/tmp`,
+    LD_PRELOAD: `${prefixRoot}/lib/libtermux-exec.so`,
+    TERMUX_EXEC__PROC_SELF_EXE: process.execPath,
+  });
+  await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("places Android profiles and Playwright artifacts under caller TMPDIR or Termux PREFIX/tmp", async () => {
@@ -185,77 +182,72 @@ it("places Android profiles and Playwright artifacts under caller TMPDIR or Term
   const prefixRoot = await createTestTempDirectory("rea-android-prefix-");
   const prefixTmp = join(prefixRoot, "tmp");
   await mkdir(prefixTmp, { recursive: true });
-  try {
-    const withTmpdir = await rejectedLaunch(launchScenario, {
-      platform: "android",
-      environment: {
-        TMPDIR: `  ${explicitTmp}  `,
-        PREFIX: `${prefixRoot}///`,
-      },
-    });
-    expect(withTmpdir.profile.startsWith(explicitTmp)).toBe(true);
-    expect(withTmpdir.options?.artifactsDir).toBe(
-      join(withTmpdir.profile, "playwright-artifacts"),
-    );
-    expect(withTmpdir.options?.env?.TMPDIR).toBe(explicitTmp);
-    expect(withTmpdir.options?.env?.LD_PRELOAD).toBe(
-      `${prefixRoot}/lib/libtermux-exec.so`,
-    );
-    await expect(access(withTmpdir.profile)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+  const withTmpdir = await rejectedLaunch(launchScenario, {
+    platform: "android",
+    environment: {
+      TMPDIR: `  ${explicitTmp}  `,
+      PREFIX: `${prefixRoot}///`,
+    },
+  });
+  expect(withTmpdir.profile.startsWith(explicitTmp)).toBe(true);
+  expect(withTmpdir.options?.artifactsDir).toBe(
+    join(withTmpdir.profile, "playwright-artifacts"),
+  );
+  expect(withTmpdir.options?.env?.TMPDIR).toBe(explicitTmp);
+  expect(withTmpdir.options?.env?.LD_PRELOAD).toBe(
+    `${prefixRoot}/lib/libtermux-exec.so`,
+  );
+  await expect(access(withTmpdir.profile)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 
-    const withBlankTmpdirAndPrefix = await rejectedLaunch(launchScenario, {
-      platform: "android",
-      environment: {
-        TMPDIR: "   ",
-        PREFIX: `${prefixRoot}///`,
-      },
-    });
-    expect(withBlankTmpdirAndPrefix.profile.startsWith(prefixTmp)).toBe(true);
-    expect(withBlankTmpdirAndPrefix.options?.artifactsDir).toBe(
-      join(withBlankTmpdirAndPrefix.profile, "playwright-artifacts"),
-    );
-    expect(withBlankTmpdirAndPrefix.options?.env?.TMPDIR).toBe(
-      `${prefixRoot}/tmp`,
-    );
-    expect(withBlankTmpdirAndPrefix.options?.env?.LD_PRELOAD).toBe(
-      `${prefixRoot}/lib/libtermux-exec.so`,
-    );
-    await expect(
-      access(withBlankTmpdirAndPrefix.profile),
-    ).rejects.toMatchObject({ code: "ENOENT" });
+  const withBlankTmpdirAndPrefix = await rejectedLaunch(launchScenario, {
+    platform: "android",
+    environment: {
+      TMPDIR: "   ",
+      PREFIX: `${prefixRoot}///`,
+    },
+  });
+  expect(withBlankTmpdirAndPrefix.profile.startsWith(prefixTmp)).toBe(true);
+  expect(withBlankTmpdirAndPrefix.options?.artifactsDir).toBe(
+    join(withBlankTmpdirAndPrefix.profile, "playwright-artifacts"),
+  );
+  expect(withBlankTmpdirAndPrefix.options?.env?.TMPDIR).toBe(
+    `${prefixRoot}/tmp`,
+  );
+  expect(withBlankTmpdirAndPrefix.options?.env?.LD_PRELOAD).toBe(
+    `${prefixRoot}/lib/libtermux-exec.so`,
+  );
+  await expect(access(withBlankTmpdirAndPrefix.profile)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 
-    const withBlankPrefixOnly = await rejectedLaunch(launchScenario, {
-      platform: "android",
-      environment: {
-        TMPDIR: explicitTmp,
-        PREFIX: "   ",
-      },
-    });
-    expect(withBlankPrefixOnly.profile.startsWith(explicitTmp)).toBe(true);
-    expect(withBlankPrefixOnly.options?.env?.LD_PRELOAD).toBeUndefined();
-    await expect(access(withBlankPrefixOnly.profile)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+  const withBlankPrefixOnly = await rejectedLaunch(launchScenario, {
+    platform: "android",
+    environment: {
+      TMPDIR: explicitTmp,
+      PREFIX: "   ",
+    },
+  });
+  expect(withBlankPrefixOnly.profile.startsWith(explicitTmp)).toBe(true);
+  expect(withBlankPrefixOnly.options?.env?.LD_PRELOAD).toBeUndefined();
+  await expect(access(withBlankPrefixOnly.profile)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 
-    const nonAndroid = await rejectedLaunch(launchScenario, {
-      platform: "linux",
-      environment: {
-        TMPDIR: explicitTmp,
-        PREFIX: prefixRoot,
-      },
-    });
-    expect(nonAndroid.profile.startsWith(explicitTmp)).toBe(false);
-    expect(nonAndroid.profile.startsWith(prefixTmp)).toBe(false);
-    expect(nonAndroid.options?.artifactsDir).toBe(
-      join(nonAndroid.profile, "playwright-artifacts"),
-    );
-    expect(nonAndroid.options?.args).toEqual([]);
-  } finally {
-    await rm(explicitTmp, { recursive: true, force: true });
-    await rm(prefixRoot, { recursive: true, force: true });
-  }
+  const nonAndroid = await rejectedLaunch(launchScenario, {
+    platform: "linux",
+    environment: {
+      TMPDIR: explicitTmp,
+      PREFIX: prefixRoot,
+    },
+  });
+  expect(nonAndroid.profile.startsWith(explicitTmp)).toBe(false);
+  expect(nonAndroid.profile.startsWith(prefixTmp)).toBe(false);
+  expect(nonAndroid.options?.artifactsDir).toBe(
+    join(nonAndroid.profile, "playwright-artifacts"),
+  );
+  expect(nonAndroid.options?.args).toEqual([]);
 });
 
 it("supplies and cleans up an Android artifactsDir for connectOverCDP", async () => {
@@ -296,7 +288,7 @@ it("supplies and cleans up an Android artifactsDir for connectOverCDP", async ()
           {
             pages: () => [page],
             newCDPSession: async () =>
-              ({
+              Object.assign(new EventEmitter(), {
                 send: async () => ({
                   targetInfo: { targetId: "page-android" },
                 }),
@@ -310,48 +302,44 @@ it("supplies and cleans up an Android artifactsDir for connectOverCDP", async ()
       } as unknown as Browser;
     },
   );
-  try {
-    await expect(
-      openPlaywrightScenarioBrowser(
-        connectScenario,
-        { TMPDIR: explicitTmp },
-        {
-          platform: "android",
-          launcher: {
-            launchPersistentContext: vi.fn(),
-            connectOverCDP: connectOverCDPFail,
-          },
-        },
-      ),
-    ).rejects.toThrow("cdp handshake failed");
-    expect(observedFailureArtifactsDir).toBeDefined();
-    expect(observedFailureArtifactsDir!.startsWith(explicitTmp)).toBe(true);
-    await expect(access(observedFailureArtifactsDir!)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-
-    const opened = await openPlaywrightScenarioBrowser(
+  await expect(
+    openPlaywrightScenarioBrowser(
       connectScenario,
       { TMPDIR: explicitTmp },
       {
         platform: "android",
         launcher: {
           launchPersistentContext: vi.fn(),
-          connectOverCDP: connectOverCDPSuccess,
+          connectOverCDP: connectOverCDPFail,
         },
       },
-    );
-    expect(observedSuccessArtifactsDir).toBeDefined();
-    expect(observedSuccessArtifactsDir!.startsWith(explicitTmp)).toBe(true);
-    await expect(access(observedSuccessArtifactsDir!)).resolves.toBeUndefined();
-    await opened.cleanup.close();
-    expect(closeBrowser).toHaveBeenCalledTimes(1);
-    await expect(access(observedSuccessArtifactsDir!)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  } finally {
-    await rm(explicitTmp, { recursive: true, force: true });
-  }
+    ),
+  ).rejects.toThrow("cdp handshake failed");
+  expect(observedFailureArtifactsDir).toBeDefined();
+  expect(observedFailureArtifactsDir!.startsWith(explicitTmp)).toBe(true);
+  await expect(access(observedFailureArtifactsDir!)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+
+  const opened = await openPlaywrightScenarioBrowser(
+    connectScenario,
+    { TMPDIR: explicitTmp },
+    {
+      platform: "android",
+      launcher: {
+        launchPersistentContext: vi.fn(),
+        connectOverCDP: connectOverCDPSuccess,
+      },
+    },
+  );
+  expect(observedSuccessArtifactsDir).toBeDefined();
+  expect(observedSuccessArtifactsDir!.startsWith(explicitTmp)).toBe(true);
+  await expect(access(observedSuccessArtifactsDir!)).resolves.toBeUndefined();
+  await opened.cleanup.close();
+  expect(closeBrowser).toHaveBeenCalledTimes(1);
+  await expect(access(observedSuccessArtifactsDir!)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("does not launch a browser for an already-cancelled opening", async () => {
@@ -627,17 +615,17 @@ const attachedBrowserFixture = (
   } = {},
   commandTimeoutMs?: number,
 ) => {
-  const discoverySession = {
+  const discoverySession = Object.assign(new EventEmitter(), {
     send: vi.fn(async () => ({ targetInfo: { targetId: "page-1" } })),
     detach: vi.fn(async () => undefined),
-  } as unknown as CDPSession;
-  const environmentSession = {
+  }) as unknown as CDPSession;
+  const environmentSession = Object.assign(new EventEmitter(), {
     send: vi.fn(
       async (method: string, parameters?: unknown) =>
         (await callbacks.send?.(method, parameters)) ?? {},
     ),
     detach: vi.fn(callbacks.detach ?? (async () => undefined)),
-  } as unknown as CDPSession;
+  }) as unknown as CDPSession;
   const page = {
     emulateMedia: vi.fn(callbacks.emulateMedia ?? (async () => undefined)),
     isClosed: vi.fn(callbacks.isTargetClosed ?? (() => false)),
@@ -1390,7 +1378,7 @@ it("applies command_timeout_ms to primary target lookup when service workers are
       {
         pages: () => [{} as Page],
         newCDPSession: async () =>
-          ({
+          Object.assign(new EventEmitter(), {
             send: async () => {
               await lookup.hold();
               return { targetInfo: { targetId } };
@@ -1760,7 +1748,7 @@ it("retries Android artifactsDir removal after a late handshake without re-closi
                 {
                   pages: () => [secondPage],
                   newCDPSession: async () =>
-                    ({
+                    Object.assign(new EventEmitter(), {
                       send: async () => ({
                         targetInfo: { targetId: "late-connect-android-target" },
                       }),
@@ -1800,7 +1788,6 @@ it("retries Android artifactsDir removal after a late handshake without re-closi
       );
     } finally {
       vi.useRealTimers();
-      await rm(explicitTmp, { recursive: true, force: true });
     }
   }
 });
@@ -1893,4 +1880,618 @@ it("keeps discovered transport credentials out of projected handshake timeouts",
   const projected = JSON.stringify(projectAnalysisError(failure));
   expect(projected).not.toContain("fixture-user");
   expect(projected).not.toContain("fixture-password");
+});
+
+const seededScenario = browserScenarioSchema.parse({
+  ...launchScenario,
+  storage: {
+    local_storage: [
+      {
+        origin: "https://example.test",
+        entries: [{ name: "probe", value: { source: "literal", value: "v" } }],
+      },
+    ],
+  },
+});
+
+it("forwards cancellation during coordinated startup despite a stopped abort event", async () => {
+  const caller = new AbortController();
+  const reason = new Error("stop startup");
+  caller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  const cleanup = vi.fn(async () => {});
+  let observed: unknown;
+  let profile: string | undefined;
+
+  await expect(
+    openPlaywrightScenarioBrowser(
+      seededScenario,
+      {},
+      {
+        signal: caller.signal,
+        launchCoordinatedBrowser: async ({
+          signal,
+          profilePath,
+          onStartupCleanup,
+        }) => {
+          profile = profilePath;
+          onStartupCleanup?.(cleanup);
+          caller.abort(reason);
+          observed = signal?.reason;
+          throw new AnalysisCancelledError("capture_browser_scenario", {
+            cause: observed,
+          });
+        },
+      },
+    ),
+  ).rejects.toMatchObject({ cause: reason });
+  expect(observed).toBe(reason);
+  expect(cleanup).toHaveBeenCalledOnce();
+  await expect(access(profile!)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("uses coordinated Chromium launch only when non-cookie storage seeds exist", async () => {
+  const createCoordinatedStub = (
+    failConnect = false,
+    failNewContext = false,
+  ) => {
+    const contextClose = vi.fn(async () => undefined);
+    const browserClose = vi.fn(async () => undefined);
+    const proxyClose = vi.fn(async () => undefined);
+    const processClose = vi.fn(async () => undefined);
+    const coordinator = {
+      enable: vi.fn(),
+      releaseTarget: vi.fn(),
+      releaseAll: vi.fn(),
+    };
+    const page = {} as Page;
+    const context = {
+      pages: () => [page],
+      newPage: async () => page,
+      close: contextClose,
+    } as unknown as BrowserContext;
+    const newContext = vi.fn(async () => {
+      if (failNewContext) throw new Error("newContext rejected");
+      return context;
+    });
+    const browser = {
+      contexts: () => [context],
+      newContext,
+      isConnected: () => true,
+      close: browserClose,
+      version: () => "158.0.0.0",
+    } as unknown as Browser;
+    const connectOverCDP = vi.fn(async () => {
+      if (failConnect) throw new Error("connectOverCDP rejected");
+      return browser;
+    });
+    const launchCoordinatedBrowser = vi.fn(
+      async (_input: { readonly profilePath: string }) => ({
+        chromeWsEndpoint: "ws://127.0.0.1:42424/devtools/browser/abc-123",
+        proxy: {
+          endpoint: "ws://127.0.0.1:51515/devtools/browser/proxy-1",
+          coordinator,
+          close: proxyClose,
+        },
+        closeProcess: processClose,
+        close: async () => {
+          await proxyClose();
+          await processClose();
+        },
+      }),
+    );
+    const launchPersistentContext = vi.fn(async () => {
+      throw new Error("Unexpected launchPersistentContext");
+    });
+    return {
+      contextClose,
+      browserClose,
+      proxyClose,
+      processClose,
+      coordinator,
+      newContext,
+      connectOverCDP,
+      launchCoordinatedBrowser,
+      launchPersistentContext,
+    };
+  };
+
+  const seededStub = createCoordinatedStub();
+  const openedSeeded = await openPlaywrightScenarioBrowser(
+    seededScenario,
+    {},
+    {
+      launcher: {
+        launchPersistentContext: seededStub.launchPersistentContext as never,
+        connectOverCDP: seededStub.connectOverCDP as never,
+      },
+      launchCoordinatedBrowser: seededStub.launchCoordinatedBrowser,
+    },
+  );
+  expect(seededStub.launchCoordinatedBrowser).toHaveBeenCalledOnce();
+  expect(seededStub.connectOverCDP).toHaveBeenCalledWith(
+    "ws://127.0.0.1:51515/devtools/browser/proxy-1",
+    expect.objectContaining({
+      timeout: 20_000,
+    }),
+  );
+  expect(seededStub.newContext).toHaveBeenCalledWith(
+    expect.objectContaining({
+      acceptDownloads: false,
+      locale: seededScenario.environment.locale,
+      timezoneId: seededScenario.environment.timezone,
+      serviceWorkers: seededScenario.environment.service_workers,
+    }),
+  );
+  expect(openedSeeded.storageCdpEndpoint).toBe(
+    "ws://127.0.0.1:42424/devtools/browser/abc-123",
+  );
+  expect(openedSeeded.storageStartupCoordinator).toBe(seededStub.coordinator);
+  await openedSeeded.cleanup.close();
+  expect(seededStub.coordinator.releaseAll).toHaveBeenCalledOnce();
+  expect(seededStub.contextClose).toHaveBeenCalledOnce();
+  expect(seededStub.browserClose).toHaveBeenCalledOnce();
+  expect(seededStub.proxyClose).toHaveBeenCalledOnce();
+  expect(seededStub.processClose).toHaveBeenCalledOnce();
+  await expect(access(openedSeeded.profilePath!)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+
+  const cookiesOnlyScenario = browserScenarioSchema.parse({
+    ...launchScenario,
+    storage: {
+      cookies: [
+        {
+          name: "c",
+          value: { source: "literal", value: "v" },
+          destination: { url: "https://example.test/" },
+          http_only: false,
+          secure: false,
+          same_site: "Lax",
+        },
+      ],
+    },
+  });
+  const cookieClose = vi.fn(async () => undefined);
+  const cookiePage = {} as Page;
+  const cookieBrowser = {
+    contexts: () => [],
+    close: async () => undefined,
+    version: () => "158.0.0.0",
+  } as unknown as Browser;
+  const cookieContext = {
+    browser: () => cookieBrowser,
+    pages: () => [cookiePage],
+    newPage: async () => cookiePage,
+    close: cookieClose,
+  } as unknown as BrowserContext;
+  const cookieLaunch = vi.fn(
+    async (_dir: string, _options?: { readonly args?: readonly string[] }) =>
+      cookieContext,
+  );
+  const openedCookies = await openPlaywrightScenarioBrowser(
+    cookiesOnlyScenario,
+    {},
+    {
+      launcher: {
+        launchPersistentContext: cookieLaunch as never,
+        connectOverCDP: async () => {
+          throw new Error("Unexpected connection");
+        },
+      },
+    },
+  );
+  expect(cookieLaunch.mock.calls[0]?.[1]?.args).toEqual([]);
+  expect(openedCookies.storageCdpEndpoint).toBeUndefined();
+  expect(openedCookies.storageStartupCoordinator).toBeUndefined();
+  await openedCookies.cleanup.close();
+
+  for (const [failConnect, failNewContext] of [
+    [true, false],
+    [false, true],
+  ] as const) {
+    const failedStub = createCoordinatedStub(failConnect, failNewContext);
+    await expect(
+      openPlaywrightScenarioBrowser(
+        seededScenario,
+        {},
+        {
+          launcher: {
+            launchPersistentContext:
+              failedStub.launchPersistentContext as never,
+            connectOverCDP: failedStub.connectOverCDP as never,
+          },
+          launchCoordinatedBrowser: failedStub.launchCoordinatedBrowser,
+        },
+      ),
+    ).rejects.toThrow(/(?:connectOverCDP|newContext) rejected/);
+    expect(failedStub.proxyClose).toHaveBeenCalledOnce();
+    expect(failedStub.processClose).toHaveBeenCalledOnce();
+    const launchedProfile =
+      failedStub.launchCoordinatedBrowser.mock.calls[0]?.[0]?.profilePath;
+    if (launchedProfile === undefined)
+      throw new Error("Expected coordinated launch call");
+    await expect(access(launchedProfile)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  }
+});
+
+it.each(["context", "browser"] as const)(
+  "terminates the coordinated Chromium process when the %s close never settles",
+  async (stuckStep) => {
+    const attempts = { context: 0, browser: 0 };
+    const hangFirst = (step: "context" | "browser") => async () => {
+      attempts[step] += 1;
+      if (step === stuckStep && attempts[step] === 1)
+        await new Promise<void>(() => undefined);
+    };
+    const contextClose = vi.fn(hangFirst("context"));
+    const browserClose = vi.fn(hangFirst("browser"));
+    const proxyClose = vi.fn(async () => undefined);
+    const processClose = vi.fn(async () => undefined);
+    const page = {} as Page;
+    const context = {
+      pages: () => [page],
+      newPage: async () => page,
+      close: contextClose,
+    } as unknown as BrowserContext;
+    const browser = {
+      contexts: () => [context],
+      newContext: async () => context,
+      isConnected: () => true,
+      close: browserClose,
+      version: () => "158.0.0.0",
+    } as unknown as Browser;
+    const opened = await openPlaywrightScenarioBrowser(
+      seededScenario,
+      {},
+      {
+        launcher: {
+          launchPersistentContext: async () => {
+            throw new Error("Unexpected launchPersistentContext");
+          },
+          connectOverCDP: async () => browser,
+        },
+        launchCoordinatedBrowser: async () => ({
+          chromeWsEndpoint: "ws://127.0.0.1:42424/devtools/browser/abc-123",
+          proxy: {
+            endpoint: "ws://127.0.0.1:51515/devtools/browser/proxy-1",
+            coordinator: {
+              enable: vi.fn(),
+              releaseTarget: vi.fn(),
+              releaseAll: vi.fn(),
+            },
+            close: proxyClose,
+          },
+          closeProcess: processClose,
+          close: async () => {
+            await proxyClose();
+            await processClose();
+          },
+        }),
+      },
+    );
+    vi.useFakeTimers();
+    try {
+      const firstAttempt = opened.cleanup
+        .close()
+        .then(() => undefined)
+        .catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(CDP_CLEANUP_GRACE_MS);
+      expect(processClose).toHaveBeenCalled();
+      expect(await firstAttempt).toMatchObject({ reason: "cleanup_failed" });
+      expect(opened.cleanup.cleanupResources).toContain("browser_transport");
+      await expect(access(opened.profilePath!)).resolves.toBeUndefined();
+
+      await opened.cleanup.close();
+      expect(opened.cleanup.cleanupResources).toEqual([]);
+      expect(attempts[stuckStep]).toBe(2);
+      await expect(access(opened.profilePath!)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("closes late-settling coordinated Chromium instances before removing their profile", async () => {
+  const order: string[] = [];
+  const lateGate = phaseGate<string, CoordinatedChromiumInstance>();
+  const closeGate = phaseGate();
+  const lateStub: CoordinatedChromiumInstance = {
+    chromeWsEndpoint: "ws://127.0.0.1:42424/devtools/browser/late-1",
+    proxy: {
+      endpoint: "ws://127.0.0.1:51515/devtools/browser/late-proxy",
+      coordinator: {
+        enable: vi.fn(),
+        releaseTarget: vi.fn(),
+        releaseAll: vi.fn(),
+      },
+      close: vi.fn(async () => {
+        order.push("proxy.close");
+      }),
+    },
+    closeProcess: vi.fn(async () => {
+      order.push("process.close");
+    }),
+    close: vi.fn(async () => {
+      await lateStub.proxy.close();
+      await lateStub.closeProcess();
+      await closeGate.hold();
+    }),
+  };
+  const timedOutScenario = browserScenarioSchema.parse({
+    ...launchScenario,
+    command_timeout_ms: 40,
+    storage: {
+      local_storage: [
+        {
+          origin: "https://example.test",
+          entries: [
+            { name: "probe", value: { source: "literal", value: "v" } },
+          ],
+        },
+      ],
+    },
+  });
+  vi.useFakeTimers();
+  const opening = openPlaywrightScenarioBrowser(
+    timedOutScenario,
+    {},
+    {
+      launcher: {
+        launchPersistentContext: async () => {
+          throw new Error("Unexpected launchPersistentContext");
+        },
+        connectOverCDP: async () => {
+          throw new Error("Unexpected connectOverCDP");
+        },
+      },
+      launchCoordinatedBrowser: ({ profilePath }) => lateGate.hold(profilePath),
+      removeDirectory: async (path) => {
+        order.push(`removeDirectory:${path}`);
+        await rm(path, { recursive: true, force: true });
+      },
+    },
+  );
+  try {
+    const profilePath = await lateGate.reached(opening, "coordinated launch");
+    await vi.advanceTimersByTimeAsync(40);
+    expect(order).toEqual([]);
+    lateGate.release(lateStub);
+    await closeGate.reached(opening, "late coordinated cleanup");
+    await expect(access(profilePath)).resolves.toBeUndefined();
+    expect(order).toEqual(["proxy.close", "process.close"]);
+    closeGate.release();
+
+    const failure = await opening.catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
+      reason: "timeout",
+      diagnostics: {
+        phase: "launch",
+        command_timeout_ms: 40,
+        profile_preparation_elapsed_ms: expect.any(Number),
+        elapsed_ms: expect.any(Number),
+      },
+    });
+    await expect(access(profilePath)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(order).toEqual([
+      "proxy.close",
+      "process.close",
+      `removeDirectory:${profilePath}`,
+    ]);
+  } finally {
+    lateGate.release(lateStub);
+    closeGate.release();
+    try {
+      const opened = await opening.catch(() => undefined);
+      await opened?.cleanup.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+});
+
+it("retains retryable coordinated process cleanup ownership when startup fails", async () => {
+  const leases: AnalysisCleanupLease[] = [];
+  let failProcessCleanup = true;
+  let capturedProfilePath: string | undefined;
+  const startupCleanup = vi.fn(async () => {
+    if (failProcessCleanup) throw new Error("process sweep unavailable");
+  });
+
+  const failure = await openPlaywrightScenarioBrowser(
+    seededScenario,
+    {},
+    {
+      retainCleanup: (lease) => leases.push(lease),
+      launcher: {
+        launchPersistentContext: async () => {
+          throw new Error("Unexpected launchPersistentContext");
+        },
+        connectOverCDP: async () => {
+          throw new Error("Unexpected connectOverCDP");
+        },
+      },
+      launchCoordinatedBrowser: async ({ profilePath, onStartupCleanup }) => {
+        capturedProfilePath = profilePath;
+        onStartupCleanup?.(startupCleanup);
+        throw new Error("DevToolsActivePort timed out");
+      },
+    },
+  ).then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+
+  expect(failure).toMatchObject({
+    cleanupIncomplete: true,
+    cleanup: {
+      reason: "process sweep unavailable",
+      resources: ["browser_process", "browser_profile"],
+    },
+    diagnostics: {
+      cleanup_error: {
+        code: "cleanup_incomplete",
+        details: {
+          reason: "cleanup_failed",
+          resources: ["browser_process", "browser_profile"],
+        },
+      },
+    },
+  });
+  expect(startupCleanup).toHaveBeenCalledOnce();
+  expect(leases).toHaveLength(1);
+  expect(leases[0]).toMatchObject({
+    released: false,
+    cleanupResources: ["browser_process", "browser_profile"],
+  });
+  await expect(access(capturedProfilePath!)).resolves.toBeUndefined();
+
+  failProcessCleanup = false;
+  await leases[0]!.release();
+  expect(startupCleanup).toHaveBeenCalledTimes(2);
+  expect(leases[0]?.released).toBe(true);
+  await expect(access(capturedProfilePath!)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("bounds coordinated newContext and newPage calls by command_timeout_ms and closes late results", async () => {
+  for (const stalledStep of ["newContext", "newPage"] as const) {
+    vi.useFakeTimers();
+    const leases: AnalysisCleanupLease[] = [];
+    const contextGate = phaseGate<void, BrowserContext>();
+    const pageGate = phaseGate<void, Page>();
+    const latePageClose = vi.fn(async () => undefined);
+    const lateContextClose = vi.fn(async () => undefined);
+    const createdContextClose = vi.fn(async () => undefined);
+    const latePage = { close: latePageClose } as unknown as Page;
+    const activeContext = {
+      pages: () => [],
+      newPage: vi.fn(() => pageGate.hold()),
+      close: createdContextClose,
+    } as unknown as BrowserContext;
+    const lateContext = {
+      pages: () => [],
+      newPage: vi.fn(async () => latePage),
+      close: lateContextClose,
+    } as unknown as BrowserContext;
+    const browserClose = vi.fn(async () => undefined);
+    const proxyClose = vi.fn(async () => undefined);
+    const processClose = vi.fn(async () => undefined);
+    const coordinator = {
+      enable: vi.fn(),
+      releaseTarget: vi.fn(),
+      releaseAll: vi.fn(),
+    };
+    let capturedProfilePath: string | undefined;
+    const browser = {
+      contexts: () => (stalledStep === "newPage" ? [activeContext] : []),
+      newContext: vi.fn(() =>
+        stalledStep === "newContext"
+          ? contextGate.hold()
+          : Promise.resolve(activeContext),
+      ),
+      isConnected: () => true,
+      close: browserClose,
+      version: () => "158.0.0.0",
+    } as unknown as Browser;
+    const scenario = browserScenarioSchema.parse({
+      ...launchScenario,
+      command_timeout_ms: 40,
+      storage: {
+        local_storage: [
+          {
+            origin: "https://example.test",
+            entries: [
+              { name: "probe", value: { source: "literal", value: "v" } },
+            ],
+          },
+        ],
+      },
+    });
+    const opening = openPlaywrightScenarioBrowser(
+      scenario,
+      {},
+      {
+        retainCleanup: (lease) => leases.push(lease),
+        launcher: {
+          launchPersistentContext: async () => {
+            throw new Error("Unexpected launchPersistentContext");
+          },
+          connectOverCDP: vi.fn(async () => browser) as never,
+        },
+        launchCoordinatedBrowser: async ({ profilePath }) => {
+          capturedProfilePath = profilePath;
+          return {
+            chromeWsEndpoint: "ws://127.0.0.1:42424/devtools/browser/abc",
+            proxy: {
+              endpoint: "ws://127.0.0.1:51515/devtools/browser/proxy",
+              coordinator,
+              close: proxyClose,
+            },
+            closeProcess: processClose,
+            close: async () => {
+              await proxyClose();
+              await processClose();
+            },
+          };
+        },
+      },
+    ).catch((cause: unknown) => cause);
+
+    try {
+      if (stalledStep === "newContext")
+        await contextGate.reached(opening, "coordinated newContext");
+      else await pageGate.reached(opening, "coordinated newPage");
+
+      await vi.advanceTimersByTimeAsync(40);
+      const failure = await opening;
+      expect(failure).toMatchObject({
+        reason: "timeout",
+        diagnostics: {
+          phase: "command",
+          command_timeout_ms: 40,
+          method:
+            stalledStep === "newContext"
+              ? "Browser.newContext"
+              : "BrowserContext.newPage",
+        },
+      });
+      expect(proxyClose).toHaveBeenCalledOnce();
+      expect(processClose).toHaveBeenCalledOnce();
+      await expect(access(capturedProfilePath!)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(leases).toHaveLength(1);
+      expect(leases[0]).toMatchObject({
+        cleanupResources: [
+          stalledStep === "newContext" ? "browser_context" : "browser_page",
+        ],
+      });
+
+      if (stalledStep === "newContext") {
+        contextGate.release(lateContext);
+        await leases[0]!.release();
+        expect(lateContextClose).toHaveBeenCalledOnce();
+      } else {
+        pageGate.release(latePage);
+        await leases[0]!.release();
+        expect(latePageClose).toHaveBeenCalledOnce();
+      }
+    } finally {
+      contextGate.release(lateContext);
+      pageGate.release(latePage);
+      try {
+        await opening;
+        await Promise.all(leases.map((lease) => lease.release()));
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  }
 });

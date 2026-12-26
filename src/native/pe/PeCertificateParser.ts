@@ -40,10 +40,6 @@ const fail = (message: string, options?: ErrorOptions): never => {
   throw malformedInput(FORMAT, message, options);
 };
 
-const failTruncated = (message: string): never => {
-  throw truncatedInput(FORMAT, message);
-};
-
 const readCertificateImageAt = async (
   handle: StableArtifactHandle,
 ): Promise<PeImage> => {
@@ -69,12 +65,20 @@ export interface WinCertificateEntryRange {
 
 export function* readWinCertificateEntryRanges(
   table: Buffer,
+  baseOffset = 0,
 ): Generator<WinCertificateEntryRange> {
   const reader = new BinaryReader(table, true, FORMAT);
   let at = 0;
   while (at < table.length) {
     if (table.length - at < WIN_CERTIFICATE_HEADER_BYTES)
-      failTruncated("WIN_CERTIFICATE header is truncated.");
+      throw truncatedInput(FORMAT, "WIN_CERTIFICATE header is truncated.", {
+        offset: baseOffset + at,
+        field: "WIN_CERTIFICATE header",
+        extent: {
+          availableBytes: table.length - at,
+          requiredBytes: WIN_CERTIFICATE_HEADER_BYTES,
+        },
+      });
     const length = reader.u32(at);
     if (length < WIN_CERTIFICATE_HEADER_BYTES)
       fail("WIN_CERTIFICATE dwLength is shorter than its header.");
@@ -83,7 +87,18 @@ export function* readWinCertificateEntryRanges(
       fail("WIN_CERTIFICATE dwLength exceeds the certificate table.");
     const next = align8(entryEnd);
     if (next > table.length)
-      failTruncated("WIN_CERTIFICATE alignment padding is truncated.");
+      throw truncatedInput(
+        FORMAT,
+        "WIN_CERTIFICATE alignment padding is truncated.",
+        {
+          offset: baseOffset + entryEnd,
+          field: "WIN_CERTIFICATE alignment padding",
+          extent: {
+            availableBytes: table.length - entryEnd,
+            requiredBytes: next - entryEnd,
+          },
+        },
+      );
     yield { at, length, entryEnd, next };
     at = next;
   }
@@ -122,7 +137,15 @@ export const certificateTableRange = (
   if (admitted.status === "absent" || security === undefined) return null;
   if (admitted.status === "malformed" && admitted.defect !== "invalid-size") {
     const message = `${PE_SECURITY_DIRECTORY_DEFECTS[admitted.defect]} Declared range: offset ${String(admitted.offset)}, size ${String(admitted.size)}.`;
-    if (admitted.defect === "outside-artifact") failTruncated(message);
+    if (admitted.defect === "outside-artifact")
+      throw truncatedInput(FORMAT, message, {
+        offset: admitted.offset,
+        field: "certificate table",
+        extent: {
+          availableBytes: Math.max(0, fileSize - admitted.offset),
+          requiredBytes: admitted.size,
+        },
+      });
     fail(message);
   }
   return {
@@ -168,7 +191,10 @@ const parsePeCertificateTable = (
   let examined = 0;
   let teletexStringCompatibilityUsed = false;
   let unsignedAttributesPresent = false;
-  for (const { at, length, entryEnd } of readWinCertificateEntryRanges(table)) {
+  for (const { at, length, entryEnd } of readWinCertificateEntryRanges(
+    table,
+    tableOffset,
+  )) {
     if (examined >= input.max_entries)
       throw new ArtifactReaderFailure(
         "limit",

@@ -17,6 +17,7 @@ import {
   type PythonPycConst,
 } from "../domain/python/pythonPyc.js";
 import { Budget } from "../domain/budget.js";
+import { truncatedInput } from "../domain/parseFailure.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { PYTHON_PYC_FORMAT, pythonPycLimit } from "./PythonPyc.errors.js";
 import { pythonPycBytecodeIdentity } from "./PythonPycBytecodeEquality.js";
@@ -136,7 +137,18 @@ export const parsePythonPyc = (
     malformed("Selected artifact length disagrees with the retained bytes.");
   const prefix = observePythonBytecodePrefix(bytes);
   if (prefix.state === "incomplete")
-    return malformed("Selected file is shorter than a pyc magic.");
+    throw truncatedInput(
+      PYTHON_PYC_FORMAT,
+      "Selected file is shorter than a pyc magic.",
+      {
+        offset: 0,
+        field: "magic",
+        extent: {
+          availableBytes: prefix.prefix.byteLength,
+          requiredBytes: prefix.requiredBytes,
+        },
+      },
+    );
   if (prefix.state === "invalid-crlf")
     return malformed(
       "Pyc magic is not a little-endian integer followed by CR LF.",
@@ -148,8 +160,17 @@ export const parsePythonPyc = (
       `Pyc magic ${magic} uses an unsupported ${identity.headerBytes}-byte CPython header.`,
     );
   if (bytes.length < PYTHON_PYC_HEADER_BYTES)
-    malformed(
+    throw truncatedInput(
+      PYTHON_PYC_FORMAT,
       "Selected file is shorter than a 16-byte CPython 3.7+ pyc header.",
+      {
+        offset: 0,
+        field: "header",
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: PYTHON_PYC_HEADER_BYTES,
+        },
+      },
     );
   const header = new BinaryReader(bytes, true, PYTHON_PYC_FORMAT);
   const flags = header.u32(4);
@@ -187,8 +208,7 @@ export const parsePythonPyc = (
     work,
   );
   const root = reader.readObject(0);
-  if (reader.offset !== marshal.length)
-    malformed("Marshal stream has trailing bytes after the top-level object.");
+  const trailingBytes = marshal.length - reader.offset;
   if (root.kind !== "code")
     return malformed("Top-level marshal object is not a code object.");
   reader.finishCodes();
@@ -202,13 +222,19 @@ export const parsePythonPyc = (
     header: headerFields,
     code_objects: codeObjects,
     coverage: {
-      status: "complete",
+      status: trailingBytes === 0 ? "complete" : "partial",
       objects: reader.objects,
       code_objects: codeObjects.length,
       marshal_bytes: marshal.length,
+      trailing_bytes: trailingBytes,
       marshal_depth: reader.depthReached,
     },
     limitations: [
+      ...(trailingBytes === 0
+        ? []
+        : [
+            `${String(trailingBytes)} bytes from file offset ${String(PYTHON_PYC_HEADER_BYTES + reader.offset)} follow the top-level code object and were not decoded. CPython's import loader ignores them.`,
+          ]),
       "Bytecode is retained as length and SHA-256 only; this workflow does not decompile, disassemble, or recover source.",
       "The selected file is not executed and CPython is not invoked.",
       hashBased

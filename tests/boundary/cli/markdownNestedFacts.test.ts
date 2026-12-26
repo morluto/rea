@@ -109,6 +109,32 @@ workspaceCliTest(
   },
 );
 
+it("distinguishes literal dotted keys from nested Markdown heading paths", async () => {
+  const value = {
+    "build.id": { value: "literal" },
+    build: { id: { value: "nested" }, "id.name": { value: "dotted leaf" } },
+    '"build.id"': { value: "quoted" },
+    "": { value: "empty" },
+    '""': { value: "two quotes" },
+  };
+  const markdown = renderCliDocument(value, "md", false);
+  const renderer = await createMarkdownRenderer(process.cwd(), {
+    linkify: false,
+  });
+  const headings = parseFragment(renderer.render(markdown))
+    .childNodes.filter((node) => "tagName" in node && node.tagName === "h2")
+    .map((node) => renderedText(node).replace(/ \u200b$/u, ""));
+  expect(headings).toEqual([
+    '"build.id"',
+    "build.id",
+    'build."id.name"',
+    String.raw`"\"build.id\""`,
+    '""',
+    String.raw`"\"\""`,
+  ]);
+  expect(JSON.parse(renderCliDocument(value, "json", false))).toEqual(value);
+});
+
 it("restores Markdown heading paths when leaving nested sections", () => {
   const markdown = renderCliDocument(
     {

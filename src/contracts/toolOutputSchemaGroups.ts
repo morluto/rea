@@ -50,7 +50,12 @@ import {
 } from "../domain/investigationLifecycle.js";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import { byteSearchResultSchema } from "../domain/native/bytePattern.js";
+import { byteSignatureResultSchema } from "../domain/native/byteSignature.js";
 import { instructionSearchResultSchema } from "../domain/native/nativeInstructionSearch.js";
+import {
+  compactEvidenceBundleSummarySchema,
+  compactEvidenceLinkInspectionSchema,
+} from "../domain/compactEvidencePage.js";
 import {
   evidenceBundleSummarySchema,
   evidenceLinkInspectionSchema,
@@ -91,6 +96,7 @@ import { artifactExtractionSummaryViewResultSchema } from "../domain/analysisVie
 import { artifactInspectionResultSchema } from "../domain/artifactInspection.js";
 import { interfaceBuilderAnalysisSchema } from "../domain/apple/interfaceBuilderGraph.js";
 import { dylibResolutionResultSchema } from "../domain/apple/dylibResolution.js";
+import { jvmMemberResultSchema } from "../domain/java/jvmMembers.js";
 import { keyedArchiveResultSchema } from "../domain/apple/keyedArchive.js";
 import { appleAssetCatalogResultSchema } from "../domain/apple/appleAssetCatalog.js";
 import {
@@ -170,6 +176,7 @@ const inventoryOutput = <
 export const officialOutputSchemas = {
   search_bytes: evidenceResultOf(byteSearchResultSchema),
   search_instructions: evidenceResultOf(instructionSearchResultSchema),
+  derive_byte_signature: evidenceResultOf(byteSignatureResultSchema),
   annotate_native_function: evidenceResultOf(nativeFunctionAnnotationsSchema),
   inspect_native_load_image: analysisDetailOutputSchemaOf(
     nativeLoadImageSchema,
@@ -455,6 +462,7 @@ export const artifactOutputSchemas = {
     interfaceBuilderAnalysisSchema,
     interfaceBuilderSummaryViewResultSchema,
   ),
+  inspect_jvm_members: evidenceResultOf(jvmMemberResultSchema),
   inspect_keyed_archive: evidenceResultOf(keyedArchiveResultSchema),
   inspect_asset_catalog: evidenceResultOf(appleAssetCatalogResultSchema),
   trace_dylib_resolution: evidenceResultOf(dylibResolutionResultSchema),
@@ -545,6 +553,8 @@ export const sessionOutputSchemas = {
       evidenceBundleSummarySchema,
       evidenceRecordSelectionSchema,
       evidenceLinkInspectionSchema,
+      compactEvidenceBundleSummarySchema,
+      compactEvidenceLinkInspectionSchema,
     ]),
   ),
   get_navigation_context: lifecycleResultOf(

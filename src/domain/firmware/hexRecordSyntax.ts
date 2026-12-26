@@ -11,6 +11,20 @@ export interface HexRecord {
   readonly data: Uint8Array;
 }
 
+interface HexRecordSyntaxFailure {
+  readonly kind: "malformed" | "truncated";
+  readonly detail: string;
+}
+
+const malformed = (detail: string): Result<never, HexRecordSyntaxFailure> =>
+  err({ kind: "malformed", detail });
+
+const shortRecord = (
+  atEndOfFile: boolean,
+  detail: string,
+): Result<never, HexRecordSyntaxFailure> =>
+  err({ kind: atEndOfFile ? "truncated" : "malformed", detail });
+
 export const LF = 0x0a;
 export const CR = 0x0d;
 export const COLON = 0x3a;
@@ -73,7 +87,7 @@ export const trimTrailingBlanks = (
 };
 
 const invalidHexDigit = (line: Uint8Array, column: number) =>
-  err(
+  malformed(
     `invalid character 0x${hex(line[column]!, 2)} at column ${String(column + 1)}`,
   );
 
@@ -81,7 +95,14 @@ const decodeHexDigits = (
   line: Uint8Array,
   from: number,
   scratch?: Uint8Array,
-): Result<{ readonly bytes: Uint8Array; readonly sum: number }, string> => {
+): Result<
+  {
+    readonly bytes: Uint8Array;
+    readonly sum: number;
+    readonly trailingDigit: boolean;
+  },
+  HexRecordSyntaxFailure
+> => {
   const digits = line.length - from;
   const byteLength = Math.floor(digits / 2);
   const bytes =
@@ -100,13 +121,21 @@ const decodeHexDigits = (
     sum += byte;
   }
   const trailing = from + byteLength * 2;
-  if (trailing < line.length) {
-    if (HEX_VALUES[line[trailing]!] === -1)
-      return invalidHexDigit(line, trailing);
-    return err(`odd number of hex digits (${String(digits)})`);
-  }
-  return ok({ bytes, sum });
+  const trailingDigit = trailing < line.length;
+  if (trailingDigit && HEX_VALUES[line[trailing]!] === -1)
+    return invalidHexDigit(line, trailing);
+  return ok({ bytes, sum, trailingDigit });
 };
+
+const oddDigitFailure = (
+  atEndOfFile: boolean,
+  byteLength: number,
+  requiredBytes: number,
+) =>
+  shortRecord(
+    atEndOfFile && byteLength < requiredBytes,
+    `odd number of hex digits (${String(byteLength * 2 + 1)})`,
+  );
 
 const startCharacterFailure = (line: Uint8Array, expected: string): string =>
   `invalid character 0x${hex(line[0] ?? 0, 2)} at column 1; a record starts with '${expected}'`;
@@ -119,38 +148,44 @@ const INTEL_RECORD_TYPES = [undefined, 0, 2, 4, 2, 4].map((fixed, code) => ({
 const parseIntelRecord = (
   line: Uint8Array,
   scratch?: Uint8Array,
-): Result<HexRecord, string> => {
-  if (line[0] !== COLON) return err(startCharacterFailure(line, ":"));
+  atEndOfFile = false,
+): Result<HexRecord, HexRecordSyntaxFailure> => {
+  if (line[0] !== COLON) return malformed(startCharacterFailure(line, ":"));
   const decoded = decodeHexDigits(line, 1, scratch);
   if (!decoded.ok) return decoded;
-  const { bytes, sum } = decoded.value;
+  const { bytes, sum, trailingDigit } = decoded.value;
+  const count = bytes[0] ?? 0;
+  const requiredBytes = count + 5;
+  if (trailingDigit)
+    return oddDigitFailure(atEndOfFile, bytes.length, requiredBytes);
   if (bytes.length < 5)
-    return err(
+    return shortRecord(
+      atEndOfFile,
       `record holds ${String(bytes.length)} bytes; count, address, type and checksum need 5`,
     );
-  const count = bytes[0] ?? 0;
   const typeCode = bytes[3] ?? 0;
   const recordType = INTEL_RECORD_TYPES[typeCode];
   const type = recordType?.name ?? hex(typeCode, 2);
-  if (bytes.length !== count + 5)
-    return err(
+  if (bytes.length !== requiredBytes)
+    return shortRecord(
+      atEndOfFile && bytes.length < requiredBytes,
       `record type ${type} byte count 0x${hex(count, 2)} declares ${String(count)} data bytes, but the line holds ${String(bytes.length - 5)}`,
     );
   const declared = bytes[bytes.length - 1] ?? 0;
   const computed = -(sum - declared) & 0xff;
   if (declared !== computed)
-    return err(
+    return malformed(
       `record type ${type} checksum 0x${hex(declared, 2)} does not match computed 0x${hex(computed, 2)}`,
     );
-  if (recordType === undefined) return err(`unknown record type ${type}`);
+  if (recordType === undefined) return malformed(`unknown record type ${type}`);
   const fixed = recordType.fixed;
   if (fixed !== undefined && count !== fixed)
-    return err(
+    return malformed(
       `record type ${type} requires ${String(fixed)} data bytes, found ${String(count)}`,
     );
   const address = readBigEndian(bytes.subarray(1, 3));
   if (typeCode >= 2 && address !== 0)
-    return err(
+    return malformed(
       `record type ${type} requires address 0x0000, found 0x${hex(address, 4)}`,
     );
   return ok({
@@ -163,33 +198,40 @@ const parseIntelRecord = (
 const parseSrecRecord = (
   line: Uint8Array,
   scratch?: Uint8Array,
-): Result<HexRecord, string> => {
-  if (line[0] !== LETTER_S) return err(startCharacterFailure(line, "S"));
-  if (line.length < 2) return err("record has no type character");
+  atEndOfFile = false,
+): Result<HexRecord, HexRecordSyntaxFailure> => {
+  if (line[0] !== LETTER_S) return malformed(startCharacterFailure(line, "S"));
+  if (line.length < 2)
+    return shortRecord(atEndOfFile, "record has no type character");
   const digit = (line[1] ?? 0) - 0x30;
   if (digit < 0 || digit > 9)
-    return err(
+    return malformed(
       `invalid record type character 0x${hex(line[1] ?? 0, 2)} at column 2`,
     );
   const type = `S${String(digit)}`;
   const decoded = decodeHexDigits(line, 2, scratch);
   if (!decoded.ok) return decoded;
-  const { bytes, sum } = decoded.value;
+  const { bytes, sum, trailingDigit } = decoded.value;
   const count = bytes[0] ?? 0;
-  if (bytes.length === 0 || bytes.length !== count + 1)
-    return err(
+  const requiredBytes = count + 1;
+  if (trailingDigit)
+    return oddDigitFailure(atEndOfFile, bytes.length, requiredBytes);
+  if (bytes.length !== requiredBytes)
+    return shortRecord(
+      atEndOfFile && bytes.length < requiredBytes,
       `record type ${type} byte count 0x${hex(count, 2)} declares ${String(count)} bytes after the count, but the line holds ${String(Math.max(bytes.length - 1, 0))}`,
     );
   const declared = bytes[bytes.length - 1] ?? 0;
   const computed = ~(sum - declared) & 0xff;
   if (declared !== computed)
-    return err(
+    return malformed(
       `record type ${type} checksum 0x${hex(declared, 2)} does not match computed 0x${hex(computed, 2)}`,
     );
   const addressBytes = SREC_ADDRESS_BYTES[digit];
-  if (addressBytes === undefined) return err(`reserved record type ${type}`);
+  if (addressBytes === undefined)
+    return malformed(`reserved record type ${type}`);
   if (count < addressBytes + 1 || (digit >= 5 && count !== addressBytes + 1))
-    return err(
+    return malformed(
       `record type ${type} byte count 0x${hex(count, 2)} does not fit its ${String(addressBytes)}-byte address and checksum`,
     );
   return ok({
@@ -203,7 +245,8 @@ export const parseRecord = (
   encoding: HexRecordEncoding,
   line: Uint8Array,
   scratch?: Uint8Array,
-): Result<HexRecord, string> =>
+  atEndOfFile = false,
+): Result<HexRecord, HexRecordSyntaxFailure> =>
   encoding === "intel-hex"
-    ? parseIntelRecord(line, scratch)
-    : parseSrecRecord(line, scratch);
+    ? parseIntelRecord(line, scratch, atEndOfFile)
+    : parseSrecRecord(line, scratch, atEndOfFile);

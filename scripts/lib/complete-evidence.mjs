@@ -47,6 +47,10 @@ const loadCliMetadata = async () => {
   return cliMetadata;
 };
 
+export const completeDetailCommands = async () => [
+  ...(await loadCliMetadata()).detailCommands,
+];
+
 const selectsAnalyzeJavaScriptRoute = async (metadata, commandArgs, cwd) => {
   if (metadata.analyzeEntry === undefined) return false;
   const parsed = metadata.parseCliArgv(

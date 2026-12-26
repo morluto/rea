@@ -116,11 +116,44 @@ fileInspectionTest(
           effective_value: 1,
           unit: "count",
           minimum: 1,
-          maximum: 65536,
+          maximum: 1_048_576,
           default_value: 1024,
           applies_at: "next_call",
         },
       },
+    });
+    const refusedImports = parseMcpToolError(
+      await client.callTool({
+        name: "inspect_elf_dependencies",
+        arguments: { path, max_imports: 1 },
+      }),
+    ).error;
+    expect(refusedImports.details?.limit).toMatchObject({
+      control_kind: "parameter",
+      parameter: "max_imports",
+      effective_value: 1,
+      unit: "count",
+      minimum: 1,
+      maximum: 4_194_304,
+      default_value: 65536,
+      applies_at: "next_call",
+    });
+    const refusedSymbols = parseMcpToolError(
+      await client.callTool({
+        name: "inspect_elf_dependencies",
+        arguments: { path, max_dynamic_symbols: 1 },
+      }),
+    ).error;
+    expect(refusedSymbols.details?.limit).toMatchObject({
+      control_kind: "parameter",
+      parameter: "max_dynamic_symbols",
+      effective_value: 1,
+      unit: "count",
+      minimum: 1,
+      maximum: 4_194_304,
+      default_value: 262144,
+      required_value: 6,
+      applies_at: "next_call",
     });
     const refusedFile = parseMcpToolError(
       await client.callTool({

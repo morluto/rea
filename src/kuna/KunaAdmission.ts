@@ -3,6 +3,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
+  isConfiguredKunaCommand,
   readKunaConfiguration,
   type KunaConfiguration,
   type KunaConfigurationFailure,
@@ -31,7 +32,7 @@ export const admitKunaCommand = (
       remediation,
       setting,
       diagnostics: {
-        configured: code !== "not_configured",
+        configured: isConfiguredKunaCommand(environment.REA_KUNA_COMMAND),
         ...(setting === null ? {} : { setting }),
       },
     });

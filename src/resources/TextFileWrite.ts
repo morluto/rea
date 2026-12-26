@@ -91,17 +91,25 @@ export function writeTextParts(
   recovery?: EvidencePublicationRecovery,
 ): Promise<TextWriteResult> {
   return resources
-    .run(() =>
-      writeTextPartsOwned(
-        parts,
-        path,
-        overwrite,
-        resources,
-        cancellation,
-        recovery,
-      ),
+    .run(
+      () =>
+        writeTextPartsOwned(
+          parts,
+          path,
+          overwrite,
+          resources,
+          cancellation,
+          recovery,
+        ),
+      cancellation?.signal,
     )
     .catch((cause: unknown) => {
+      if (
+        isAborted(cancellation?.signal) &&
+        cause instanceof ArtifactReaderFailure &&
+        cause.reason === "cancelled"
+      )
+        return err(cancelledBy(cancellation.operation, cancellation.signal));
       const cleanup =
         cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined
           ? cause.cleanup

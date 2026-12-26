@@ -2,6 +2,7 @@ import { Budget } from "./budget.js";
 import {
   jsonControlEscapeLength,
   jsonEscapeOrSurrogateIndex,
+  jsonStringByteLength,
   jsonStringChunkEnd,
   JSON_STRING_CHUNK_CODE_UNITS,
 } from "./jsonStringByteLength.js";
@@ -10,8 +11,16 @@ import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
 
 export const jsonStringCodeUnits = (value: string): number => {
   let length = value.length + 2;
-  const start = value.length >= 32 ? jsonEscapeOrSurrogateIndex(value) : 0;
-  for (let index = start; index < value.length; index += 1) {
+  let index = value.length >= 32 ? jsonEscapeOrSurrogateIndex(value) : 0;
+  while (value.length - index >= JSON_STRING_CHUNK_CODE_UNITS) {
+    const end = jsonStringChunkEnd(value, index);
+    const part = value.slice(index, end);
+    const extra = JSON.stringify(part).length - 2 - part.length;
+    length += extra;
+    index = end;
+    if (extra >= part.length) break;
+  }
+  for (; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
     if (code === 34 || code === 92) length += 1;
     else if (code < 32) length += jsonControlEscapeLength(code) - 1;
@@ -36,18 +45,80 @@ export const jsonByteLength = (
   value: unknown,
   maximum = Number.POSITIVE_INFINITY,
 ): number => {
-  let bytes = 0;
-  for (const part of jsonParts(value)) {
-    bytes += Buffer.byteLength(part, "utf8");
-    if (bytes > maximum) break;
-  }
-  return bytes;
+  const text = scalarText(value);
+  if (text !== undefined) return Buffer.byteLength(text, "utf8");
+  if (typeof value === "string") return measureString(value, "bytes", maximum);
+  return measureJson(value, "bytes", maximum);
 };
 
 export const jsonTextCodeUnits = (value: unknown): number => {
-  let length = 0;
-  for (const part of jsonParts(value)) length += part.length;
-  return length;
+  const text = scalarText(value);
+  if (text !== undefined) return text.length;
+  return measureJson(value, "units", Number.POSITIVE_INFINITY);
+};
+
+const measureString = (
+  value: string,
+  unit: "bytes" | "units",
+  maximum: number,
+): number => {
+  if (value.length <= JSON_STRING_CHUNK_CODE_UNITS)
+    return unit === "bytes"
+      ? jsonStringByteLength(value, maximum)
+      : jsonStringCodeUnits(value);
+  let size = 0;
+  for (const part of encodeLongString(value)) {
+    size += unit === "bytes" ? Buffer.byteLength(part, "utf8") : part.length;
+    if (size > maximum) break;
+  }
+  return size;
+};
+
+const measureMemberString = (
+  value: string,
+  unit: "bytes" | "units",
+  remaining: number,
+): number => {
+  if (unit !== "bytes" || remaining === Number.POSITIVE_INFINITY)
+    return measureString(value, unit, remaining);
+  return value.length + 2 > remaining
+    ? value.length + 2
+    : jsonStringByteLength(value, remaining);
+};
+
+const measureJson = (
+  root: unknown,
+  unit: "bytes" | "units",
+  maximum: number,
+): number => {
+  const ancestors = new Set<object>();
+  const frames: ContainerFrame[] = [];
+  let size = 0;
+  let pending = root;
+  while (true) {
+    if (typeof pending === "string")
+      size += measureMemberString(pending, unit, maximum - size);
+    else if (isValidJsonScalar(pending)) size += String(pending).length;
+    else {
+      frames.push(openContainer(pending, frames.length, ancestors, false));
+      size += 2;
+    }
+    while (true) {
+      const frame = frames.at(-1);
+      if (frame === undefined || size > maximum) return size;
+      if (advanceMember(frame)) {
+        if (frame.written++ > 0) size++;
+        if (frame.memberKey !== undefined)
+          size +=
+            measureMemberString(frame.memberKey, unit, maximum - size) + 1;
+        if (size > maximum) return size;
+        pending = frame.memberItem;
+        break;
+      }
+      ancestors.delete(frame.value);
+      frames.pop();
+    }
+  }
 };
 
 export function* canonicalJsonParts(value: unknown): Generator<string> {
@@ -271,6 +342,7 @@ const openContainer = (
   depth: number,
   ancestors: Set<object>,
   canonical: boolean,
+  rowKeys?: JsonKeyEncoder,
 ): ContainerFrame => {
   if (typeof value !== "object" || value === null)
     throw new TypeError("JSON output requires ordinary JSON values");
@@ -281,12 +353,15 @@ const openContainer = (
     throw new TypeError("JSON output requires ordinary JSON objects");
   ancestors.add(value);
   const keys = array ? undefined : Object.keys(value);
-  if (canonical) keys?.sort();
+  const ordered =
+    canonical && keys !== undefined && keys.length > 1
+      ? (rowKeys?.order(keys) ?? keys.sort())
+      : keys;
   const count = array ? value.length : (keys?.length ?? 0);
   return {
     value,
     array,
-    keys,
+    keys: ordered,
     count,
     depth,
     index: 0,
@@ -348,6 +423,7 @@ function* encodeValue(
           stack.length,
           ancestors,
           canonical,
+          keys,
         );
         if (keys === undefined && !frame.array && stack.at(-1)?.array)
           keys = new JsonKeyEncoder();
