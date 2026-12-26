@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as valueCounts from "../valueCounts.js";
 import type { z } from "zod";
 import { MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE } from "../../contracts/managed/managedWorkflowExamples.js";
 import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
@@ -198,6 +199,38 @@ it("pages exact recorded namespaces by frequency, keeping first-seen ties and th
   expect(countPage(report, "namespace_counts")).toEqual(first);
 });
 
+const stringFacts = (values: readonly string[]) => ({
+  state: "partial" as const,
+  issues: [],
+  literals: values.map((value, index) => ({
+    token: `0x7000000${index + 1}`,
+    offset: index * 10,
+    value,
+  })),
+});
+
+it.each(["namespace_counts", "user_string_lengths"] as const)(
+  "builds %s once across pages of an immutable report",
+  (collection) => {
+    const report = typeFacts(["A", "B"]);
+    report.user_strings = stringFacts(["a", "bb"]);
+    const sealed = freezeOwnedJsonTreeSnapshot(report);
+    const increments = vi.spyOn(valueCounts, "incrementCount");
+    try {
+      const first = countPage(sealed, collection, 0, 1);
+      expect(first.coverage.next_offset).toBe(1);
+      expect(increments).toHaveBeenCalledTimes(2);
+      increments.mockClear();
+      const second = countPage(sealed, collection, 1, 1);
+      expect(second.coverage.next_offset).toBeNull();
+      expect(second.page.rows).not.toEqual(first.page.rows);
+      expect(increments).not.toHaveBeenCalled();
+    } finally {
+      increments.mockRestore();
+    }
+  },
+);
+
 it("recounts mutable reports and keeps an empty inventory distinct from the empty namespace", () => {
   const report = typeFacts([""]);
   expect(countPage(report, "namespace_counts").page.rows).toEqual([
@@ -279,15 +312,7 @@ it("does not assign the same member to multiple retained types with a repeated t
 
 it("counts UTF-16 code units without copying literal text or claiming member coverage for strings", () => {
   const report = typeFacts([]);
-  report.user_strings = {
-    state: "partial",
-    issues: [],
-    literals: ["aa", "😀", "", "\ud800", "aa"].map((value, index) => ({
-      token: `0x7000000${index + 1}`,
-      offset: index * 10,
-      value,
-    })),
-  };
+  report.user_strings = stringFacts(["aa", "😀", "", "\ud800", "aa"]);
   const sealed = freezeOwnedJsonTreeSnapshot(report);
   const first = countPage(sealed, "user_string_lengths");
   expect(first).toMatchObject({

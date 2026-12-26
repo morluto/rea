@@ -7,28 +7,32 @@ import type { ManagedMemberInspection } from "../managed/managedArtifact.js";
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { incrementCount } from "../valueCounts.js";
 
-const indexFor = <T extends object, U>(build: (source: T) => U) => {
+const indexFor = <Index>(build: (report: ManagedMemberInspection) => Index) => {
   const cached = cachedImmutableJsonIndex(build);
-  return (source: T) => cached(source) ?? build(source);
+  return (report: ManagedMemberInspection) => {
+    const index = cached(report);
+    return index === undefined ? build(report) : index;
+  };
 };
 
-const namespaceCounts = indexFor((types: ManagedMemberInspection["types"]) => {
+const namespaceCounts = indexFor(({ types }) => {
   const counts = new Map<string, number>();
   for (const { namespace } of types) incrementCount(counts, namespace);
   return [...counts].sort(([, left], [, right]) => right - left);
 });
 
-type Literals = NonNullable<
-  ManagedMemberInspection["user_strings"]
->["literals"];
-
-const userStringLengths = indexFor((literals: Literals) => {
+const userStringLengths = indexFor(({ user_strings }) => {
+  if (user_strings === null) return null;
+  const { literals } = user_strings;
   const counts = new Map<number, number>();
   for (const { value } of literals) incrementCount(counts, value.length);
-  return [...counts].sort(([left], [right]) => left - right);
+  return {
+    source_count: literals.length,
+    rows: [...counts].sort(([left], [right]) => left - right),
+  };
 });
 
-const typeMemberCounts = indexFor((report: ManagedMemberInspection) => {
+const typeMemberCounts = indexFor((report) => {
   const rows = report.types.map(({ token, row_offset, full_name }) => ({
     token,
     row_offset,
@@ -74,7 +78,7 @@ export const managedMemberCountPage = (
   switch (collection) {
     case "namespace_counts": {
       const { rows, total } = selectViewRows(
-        namespaceCounts(report.types),
+        namespaceCounts(report),
         view,
         undefined,
         ([namespace, type_count]) => ({ namespace, type_count }),
@@ -104,10 +108,10 @@ export const managedMemberCountPage = (
       };
     }
     case "user_string_lengths": {
-      if (report.user_strings === null) return null;
-      const { literals } = report.user_strings;
+      const counts = userStringLengths(report);
+      if (counts === null) return null;
       const { rows, total } = selectViewRows(
-        userStringLengths(literals),
+        counts.rows,
         view,
         undefined,
         ([utf16_code_units, literal_count]) => ({
@@ -116,7 +120,7 @@ export const managedMemberCountPage = (
         }),
       );
       return {
-        page: { collection, source_count: literals.length, rows },
+        page: { collection, source_count: counts.source_count, rows },
         total,
       };
     }
