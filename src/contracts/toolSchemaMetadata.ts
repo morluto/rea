@@ -127,7 +127,7 @@ export const toolInputSchemaWithMetadata = <Contract extends ToolContract>(
         );
         const sourceGuidance = getEvidenceInputContract(contract.inputSchema)
           .hasEvidence
-          ? 'Declared Evidence fields accept complete records or {"kind":"retained-evidence","evidence_id":"ev_..."}. For a complete source, use the summary\'s parent_evidence_id.'
+          ? 'Declared Evidence fields accept complete records or {"kind":"retained-evidence","evidence_id":"ev_..."}. Use parent_evidence_id from a summary.'
           : undefined;
         return {
           ...presented,
