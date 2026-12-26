@@ -14,6 +14,7 @@ import {
   hasDestinationPath,
   asarHeaderAdmissionFailure,
 } from "../../resources/index.js";
+import { mayHaveSourceMapPrefix } from "../../domain/sourceMapPrefix.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 import { isJavaScriptSourcePath } from "../../domain/javascript/javascriptArtifactFiles.js";
 import { JVM_CLASS_IDENTITY_LIMIT_REASON } from "../../domain/java/jvmClassFile.js";
@@ -596,6 +597,12 @@ export const classifyArtifactContent = (
     isTruncatedInesSelection(path, prefix, fileSize)
   )
     role = { kind: "container", format: "ines" };
+  else if (
+    contentFormat === "file" &&
+    byPath.kind === "source-map" &&
+    mayHaveSourceMapPrefix(prefix)
+  )
+    role = byPath;
   else role = artifactRoleForFormat(path, contentFormat, byPath);
   return { ...role, contentFormat, contentArchitecture, ...observations };
 };
@@ -605,6 +612,8 @@ const artifactRoleForFormat = (
   format: ArtifactOccurrence["artifact_format"],
   byPath = classifyArtifactPath(path),
 ): ReturnType<typeof classifyArtifactPath> => {
+  if (format === "file" && byPath.kind === "source-map")
+    return { kind: "resource", format };
   if (format === "file" || format === byPath.format) return byPath;
   if (format === "unknown") return { kind: "unknown", format };
   if (format === "zip")
