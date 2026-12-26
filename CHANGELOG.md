@@ -1435,6 +1435,8 @@
 
 - Place translation fallback notices in the visible main region and report pages where no such region exists. [#21546](https://github.com/morluto/rea/pull/21546). Thanks @ShuaixinHuang.
 
+- Place the guide section-copy button beside the visible heading and use that heading for its accessible name. [#24328](https://github.com/morluto/rea/pull/24328). Thanks @MalikAhed.
+
 - Keep headings in hidden sections out of the website contents list and skip their copy-link buttons. [#21714](https://github.com/morluto/rea/pull/21714). Thanks @XiaoBinGan.
 
 - Translate website list items when their optional closing tags are omitted. [#21356](https://github.com/morluto/rea/pull/21356). Thanks @XiaoBinGan.
