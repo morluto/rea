@@ -5,6 +5,8 @@ import {
 import { readInitializerWord } from "./initializerWord.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { deflateSync } from "node:zlib";
+import { aps2InitializerImage } from "../../../tests/fixtures/nativeAps2Initializers.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { riscvInitializers } from "./RiscvInitializers.fixture.js";
 import { readNativeInitializers } from "./NativeInitializersProvider.js";
 
@@ -86,6 +88,7 @@ import {
   machoArm64FatInitializers,
   machoArm64Initializers,
   machoArm64LegacyRebaseInitializers,
+  machoIndirectInitializerGolden,
   machoSparseBindInitializers,
   machoX8664ObjectInitializers,
 } from "./NativeInitializers.fixture.js";
@@ -266,6 +269,18 @@ describe("ELF", () => {
       ]);
     },
   );
+
+  it("reads packed Android APS2 and RELR tables as their plain forms", async () => {
+    const plain = await read(elf64PieInitializers());
+    for (const bytes of [
+      aps2InitializerImage(),
+      elf64PieInitializers(0, "android"),
+    ]) {
+      const report = await read(bytes);
+      expect(report.coverage).toEqual(plain.coverage);
+      expect(row(report)).toEqual(row(plain));
+    }
+  });
 
   it("lists PIE slots in declaration order through RELA, RELR and imports", async () => {
     const report = await read(elf64PieInitializers());
@@ -2083,6 +2098,21 @@ describe("Mach-O fixup sources", () => {
     expect(report.limitations).toContain(
       "LC_DYLD_INFO bind opcodes are not decoded for this image, so a pointer slot's stored word may be replaced by a bound symbol at load time.",
     );
+  });
+
+  it("does not name an initializer from an LLVM indirect-symbol string index", async () => {
+    const bytes = machoIndirectInitializerGolden();
+    expect(sha256Hex(bytes)).toBe(
+      "dc67f456f3b98a7e2279971a5049b089668fadbbd75f0c4e630383d413f713bf",
+    );
+    expect((await read(bytes)).entries).toMatchObject([
+      {
+        value_va: "0x8",
+        value_file_offset: 376,
+        symbol: null,
+        resolution: "raw",
+      },
+    ]);
   });
 
   it("applies object-file section relocations instead of reading the stored addend as a target", async () => {
