@@ -19,31 +19,6 @@ for Node.js versions on older Macs, Windows on ARM, WSL2 and provider requiremen
 | Update or remove REA                  | [Maintenance](#diagnose-update-and-remove)                                                                          |
 | Resolve a client-specific problem     | [Client configuration](client-configuration.md)                                                                     |
 
-## One-off CLI use
-
-For a one-off inspection, run the CLI from a trusted working directory
-outside the target project and any REA source checkout. Package runners may
-select a project-local executable before REA starts; see
-[Package runners and global installation](#package-runners-and-global-installation).
-This does not change agent registrations:
-
-```bash
-npx rea-agents@latest inspect-artifact /absolute/path/to/archive.zip --json
-```
-
-This reads the selected artifact without configuring an MCP client. npm may
-prompt to install the REA package for the command; package installation is
-separate from MCP registration. See [CLI and Evidence](cli.md) for other
-single-command inspections.
-
-Use MCP when the task needs retained Evidence pages, a live provider session,
-or several related tool calls. A setup-created MCP registration persists after
-the client session ends; stopping the session does not remove the registration.
-For opt-in Claude Code use, follow the [project/profile instructions](#limit-rea-to-one-project-or-agent-profile)
-and remove the scoped entry explicitly afterward. Other clients have their
-own registration and removal steps; REA does not promise automatic temporary
-attachment and configuration restoration across clients.
-
 ## Start setup
 
 ```bash
@@ -53,12 +28,8 @@ npx rea-agents setup
 REA can inspect files on its own. For deeper analysis of compiled programs,
 it uses a separate tool such as [Ghidra](#ghidra).
 
-Choose the agents to configure, review the proposed paths and changes, and
-approve the plan. npm's package-download approval and REA's setup approval are
-separate. Setup asks before changing agent configuration or installing Hopper.
-Restart the agents named in the completion message. Quit Claude Desktop fully
-before approving, because a running app can overwrite the registration; on
-Windows, see [where Claude Desktop reads its configuration](client-configuration.md#claude-desktop).
+npm may ask to download REA before setup starts. REA then asks you to
+[review and approve its setup plan](#review-setup-changes).
 
 During package resolution, npm may print a deprecation warning for `prebuild-install`
 from transitive native dependencies (such as Frida). This warning originates from
@@ -68,207 +39,8 @@ For the latest published release, use `npx rea-agents@latest setup`.
 [Package-runner and global-installation options](#package-runners-and-global-installation)
 cover explicit versions, Bun, runtime requirements, and the curl wrapper.
 
-## NixOS
-
-With flakes enabled on x86_64 or aarch64 Linux, you can install REA
-and its Node.js runtime straight from this repository. The flake follows
-the default branch, which can include changes since the last npm release.
-To try it without installing it in your profile, run
-`nix run github:morluto/rea -- --version`.
-
-For a personal installation, run these commands as your usual user.
-If you have another copy of REA, check `command -v rea` before setup.
-Use the launcher from the profile you want your agents to follow.
-To switch profiles, run the new profile's `bin/rea setup` by its full path.
-Running `doctor` from that profile shows the same full path in its repair
-command even if your shell still finds the old profile first.
-The two profiles may contain the same package today and upgrade separately
-later. The `rea` and `rea-agents` names in one profile are interchangeable.
-
-```sh
-nix profile add github:morluto/rea
-rea setup
-```
-
-Review the proposed changes, then restart the clients you selected.
-
-To update that profile entry, run `nix profile upgrade rea` and then
-`rea setup`. If you gave the package a different name, use the name
-shown by `nix profile list`.
-
-When you run setup from a Nix profile or the NixOS system path, REA
-registers that executable directly if it can verify the packaged launcher.
-If you start setup through a symlink to the profile's `bin` directory,
-REA saves the command in the selected profile. Removing the directory
-link later leaves the saved command usable.
-Running setup from the same package in the Nix store keeps the verified
-profile command. A different package can still trigger a refresh.
-The client follows the active generation's CLI and Node.js together after
-an upgrade or rollback, including a switch to or from a prerelease.
-Restart the client to pick up a changed generation.
-
-To undo a profile upgrade, check `nix profile history` first. The command
-`nix profile rollback` restores the previous generation of the entire
-profile, including other packages. Check `rea --version` and rerun
-`rea setup` from that profile to refresh the bundled skill.
-
-Setup refreshes the bundled skill and any older registrations.
-If Nix already removed the previous package,
-`rea setup` recognizes a saved pair of REA Node.js and CLI store paths.
-Review the proposed refresh before applying it. A custom launcher may
-need a manual update in the client.
-
-Both `rea` and `rea-agents` use the packaged Node.js
-runtime and procps, including when an agent starts with a minimal search path.
-Bring your own analysis tools. The package omits the optional Frida binding.
-Hopper installation and individual providers need separate host checks.
-
-For a mise installation with an Aube shim, setup can use `dirname` and
-`readlink` from `/run/current-system/sw/bin` when the usual system paths
-lack those tools. Rerun setup to replace an older shim registration that
-depends on missing helpers.
-
-### Declarative NixOS installation
-
-Add `inputs.rea.url = "github:morluto/rea";` to your system flake. Include
-`rea` in its output arguments and add the following entries to the
-`modules` list of your `nixosSystem`.
-
-```nix
-rea.nixosModules.default
-{ programs.rea.enable = true; }
-```
-
-Rebuild the system using your usual NixOS workflow. This puts both commands
-on the system path. It leaves home directories and client configuration
-alone. Each user can run `rea setup` to select their agents. Set
-`programs.rea.package` to use a different REA derivation. To update the
-default package, run `nix flake update rea` in the system flake, rebuild
-and rerun setup.
-
-To install for one user, add the package to that user's NixOS configuration.
-This example assumes your module has `pkgs` and the `rea` flake input in
-scope. Replace `alice` with the account name.
-
-```nix
-users.users.alice.packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-```
-
-After rebuilding, run `rea setup` as that user. The saved command follows
-the user's profile under `/etc/profiles/per-user` when that is the launcher
-on the search path.
-
-To test the module from a REA checkout without changing your system, run
-`nix build .#nixos-test --no-link -L`. This optional check boots a NixOS
-guest with 3 GiB of RAM. It runs setup twice as an ordinary user, starts
-the saved MCP command with an empty tool search path, inspects an ELF file
-and checks that updates stay with Nix. A second user checks the per-user
-launcher. A third user runs setup through a temporary symlink, removes
-it and runs `nix profile upgrade rea` against a local test flake. The
-saved commands must still work after the upgrade and rollback. The
-guest uses `--impure` to select prebuilt packages from its offline store.
-A normal installation does not need that flag.
-The guest also activates a NixOS specialisation with a different REA
-package and returns to the booted system. The first user's saved MCP
-command must launch the selected package after each switch.
-A fourth user removes an XDG profile entry before uninstalling REA.
-The guest checks that rolling back the profile lets `rea uninstall` remove
-the three client registrations while preserving an unrelated server.
-The first run can download the NixOS system and QEMU. Software
-emulation works when KVM is unavailable.
-
-### Home Manager
-
-Add the same `rea` input to your flake. In the `modules` list of your
-`homeManagerConfiguration`, enable REA for that user.
-
-```nix
-rea.homeModules.default
-{ programs.rea.enable = true; }
-```
-
-The module adds REA to `home.packages` and leaves your client files alone.
-Set `programs.rea.package` to use a different derivation. With Home Manager
-inside NixOS, import `rea.homeModules.default` in the user's home module.
-With `home-manager.useUserPackages = true`, check that `command -v rea`
-selects `/etc/profiles/per-user/$USER/bin/rea` before running setup.
-The saved command follows that user's packages when you rebuild NixOS.
-
-You can also add the package directly. Pass the input to your home
-module with `extraSpecialArgs = { inherit rea; };`.
-
-```nix
-{ pkgs, rea, ... }:
-
-{
-  home.packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-}
-```
-
-Apply the configuration, check `command -v rea` and run `rea setup` as
-your user. When you use the Home Manager profile launcher, the saved MCP
-command follows the profile across generations. Rerun setup after an
-update to refresh the bundled skill.
-
-### Build from a checkout
-
-From the repository root, build the package and check the installed commands.
-
-```sh
-nix build . -L
-nix run . -- --version
-./result/bin/rea mcp doctor --json
-```
-
-To keep this checkout's version, run `nix profile add .` and then run
-`rea setup` from the profile. When you run `./result/bin/rea setup`
-directly, REA records the verified package and runtime in the Nix store.
-Removing the build link no longer breaks that command while both store
-paths exist. To follow profile upgrades, run setup from the profile
-instead. If a saved command still mentions `result`, rerun setup before
-removing the link.
-
-### Remove a Nix installation
-
-To switch profiles, run setup from the new profile. To remove REA from
-your agents, run `rea uninstall` while the saved launcher still works.
-This removes [REA-owned user registrations and skills](#diagnose-update-and-remove)
-across clients. It leaves the Nix package installed.
-
-If you enabled Nix's `use-xdg-base-directories` setting, the profile
-launcher is under `$XDG_STATE_HOME/nix/profile/bin`. With no custom state
-directory, use `~/.local/state/nix/profile/bin`. Run uninstall from the
-same profile you used for setup.
-
-For a personal installation, check the entry name with `nix profile list`
-and run `nix profile remove rea` if the name is `rea`. For a declarative
-installation, remove the module setting or per-user package and rebuild.
-
-If you removed the package first, restore REA at the same profile path
-before running `rea uninstall`. Without that launcher, another copy of REA
-can leave client registrations behind. If you used `rea uninstall --json`,
-check each client for `retained` even when the overall status is `complete`.
-Rerun uninstall after restoring the launcher, then remove the package.
-
-### Updating the Nix package
-
-Nix uses the URLs and integrity hashes in `package-lock.json`. Commit the
-lockfile with dependency changes. A REA version bump alone needs no Nix
-hash update. Nix skips downloads for optional packages that exclude the
-target operating system, CPU or C library. The complete lockfile stays
-available to npm during the offline install. The installed check compares
-the selection with the platform rules in REA's pinned npm.
-
-Edits to `src` tests and fixtures excluded by
-`tsconfig.build.json` or to CI helpers under `scripts/ci` leave the package
-source unchanged. The toolchain still reads the npm integrity pin from
-`scripts/ci/npm-toolchain-integrity.json`.
-
-Run `nix flake check -L` on each supported Linux architecture
-to build the package and test the installed commands. The build checks the
-Cursor skill against its source, then runs REA's package checks on the
-unpacked files. If an asset is missing, check both the source file list in
-`nix/package.nix` and the `files` list in `package.json`.
+If you use npx, replace `rea` at the start of the commands below with the
+same npx launcher, such as `npx rea-agents` or `npx rea-agents@latest`.
 
 ## Review setup changes
 
@@ -292,8 +64,14 @@ reported outcomes before retrying. Setup keeps the first `.rea.backup` and names
 the recovery copy when it needs to save newer bytes. Quit clients before
 editing their configuration.
 
+Quit Claude Desktop fully before approving its setup plan. If it stays open,
+it can overwrite the registration. On Windows, see
+[where Claude Desktop reads its configuration](client-configuration.md#claude-desktop).
+
 After approval, follow the completion message. It tells you which agents to
-restart, which already work, and whether an analysis tool is missing.
+restart, which already work, and whether an analysis tool is missing. See
+[available providers](cli.md#choose-a-provider) if your task needs another
+analysis tool. Then [check readiness for your task](#check-readiness-for-your-task).
 
 To preview specific changes, repeat `--client` for each agent:
 
@@ -341,152 +119,11 @@ selected skill. Use a regular skill directory or rerun with `--skill=false`
 to register the client alone. If installation reports a conflict or failed
 recovery, check the named files and backups before retrying.
 
-## Limit REA to one project or agent profile
-
-Setup registers REA for the whole client. For Claude Code it writes
-`mcpServers.rea` in `~/.claude.json` and installs the bundled skill under
-`~/.claude/skills`, so every project that Claude Code opens can call REA. To
-offer REA's tools only where they're wanted, use one of the routes below.
-
-Both routes control which sessions discover REA's MCP server and skill. They
-leave shell commands, filesystem access and network access available. An agent
-under the same OS account can run `rea` from `PATH` or `npx` and read other
-profiles and REA output. For clean-room separation, use an implementation
-environment with filesystem and network restrictions that prevent reading or
-fetching REA, the target and analysis output, including through shared
-installations and package registries. A separate account or container must
-enforce those restrictions.
-
-For Claude Code, check existing default-profile state before choosing either
-route. Setup is additive: a previous user-level REA registration and personal
-skill remain active in other projects. Back up the default configuration and
-REA skill first, then, with `CLAUDE_CONFIG_DIR` unset, remove the REA user
-registration with `claude mcp remove --scope user rea` and remove the known
-REA-installed `~/.claude/skills/reverse-engineer-anything` directory. Preserve
-unrelated registrations and skills. `rea uninstall` applies to other clients
-as well, so it is broader than this Claude-only migration.
-
-**A separate Claude Code profile.** Claude Code keeps settings, skills and session
-history under `CLAUDE_CONFIG_DIR`. Setup follows the same
-variable: it writes the registration to `$CLAUDE_CONFIG_DIR/.claude.json` and
-the skill to `$CLAUDE_CONFIG_DIR/skills`.
-For REA setup, an empty `CLAUDE_CONFIG_DIR` is treated as unset: registration
-goes to `~/.claude.json` and the skill goes to `~/.claude/skills`.
-
-```bash
-CLAUDE_CONFIG_DIR=~/.claude-rea npx rea-agents setup --client claude_code
-CLAUDE_CONFIG_DIR=~/.claude-rea claude
-```
-
-A new profile may need authentication. Console sign-ins without an API key are
-stored outside `CLAUDE_CONFIG_DIR`; see
-[Claude Code authentication](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
-Sessions started without the variable use the default profile's registration,
-skill and history.
-
-Inline assignments apply only to that command. Keep the same prefix for every
-profile check, setup rerun, update, or removal; bare commands use the current
-environment and can otherwise inspect or recreate default-profile state:
-
-```bash
-CLAUDE_CONFIG_DIR=~/.claude-rea claude mcp list
-CLAUDE_CONFIG_DIR=~/.claude-rea npx rea-agents doctor --client claude_code --skill --json
-CLAUDE_CONFIG_DIR=~/.claude-rea npx -y rea-agents@latest setup --client claude_code --dry-run
-```
-
-After reviewing an update plan, rerun that same prefixed setup command without
-`--dry-run` and approve its exact changes. Profile removal likewise needs the
-prefix on `claude mcp remove --scope user rea` and any `rea uninstall` command;
-keep the broader client scope of uninstall in mind. Restart the selected
-profile after changing its registration.
-
-`claude mcp remove` removes only the registration. To remove REA from this
-profile without running the broader uninstall flow, first back up the profile's
-REA-managed skill directory, then remove
-`$CLAUDE_CONFIG_DIR/skills/reverse-engineer-anything` as well. Keep other skills
-in the profile intact.
-
-The commands above use POSIX shell assignment syntax. In native Windows
-PowerShell, select the profile for the whole setup/launch/check session and
-restore the previous selection afterward:
-
-```powershell
-$previousClaudeConfigDir = $env:CLAUDE_CONFIG_DIR
-try {
-  $env:CLAUDE_CONFIG_DIR = Join-Path $HOME ".claude-rea"
-  npx rea-agents setup --client claude_code
-  claude mcp list
-  npx rea-agents doctor --client claude_code --skill --json
-  npx -y rea-agents@latest setup --client claude_code --dry-run
-  # After reviewing the plan, repeat setup without --dry-run and approve it.
-  claude
-  # Profile removal, when intended, also belongs inside this selected scope:
-  # claude mcp remove --scope user rea
-} finally {
-  if ($null -eq $previousClaudeConfigDir) {
-    Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue
-  } else {
-    $env:CLAUDE_CONFIG_DIR = $previousClaudeConfigDir
-  }
-}
-```
-
-Use PowerShell for these Windows examples rather than pasting POSIX assignments
-into cmd.exe. Keep profile updates, readiness checks and removal inside the
-same selected environment; the `finally` block restores the previous profile
-or unsets the variable when it was absent.
-
-**One project.** Install without configuring Claude Code: use the curl
-installer's `--no-setup`, or run setup only for other clients. Then register
-REA from the project directory at Claude Code's local scope.
-
-This route uses the default Claude profile. Keep `CLAUDE_CONFIG_DIR` unset for
-the entire local lifecycle: registration, backup, listing, version replacement
-and removal. In POSIX shells run `unset CLAUDE_CONFIG_DIR`; in PowerShell run
-`Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue` before these
-commands. Record an existing selection first if you intend to restore it after
-finishing. The configuration path below is the default profile's
-`~/.claude.json`; a different active profile uses its own config root instead.
-
-Register with the variable unset, substituting the absolute runtime and entry
-script from your existing installation or setup dry-run:
-
-```bash
-claude mcp add --scope local rea -- "/absolute/path/to/node" "/absolute/path/to/rea/scripts/rea.mjs" mcp
-```
-
-On native Windows, use the same project directory and absolute paths:
-
-```powershell
-claude mcp add --scope local rea -- "C:\Program Files\nodejs\node.exe" "C:\tools\rea\scripts\rea.mjs" mcp
-```
-
-Local scope stores the entry under that directory's path in `~/.claude.json`,
-so other projects don't load it. This route doesn't install the bundled skill.
-Avoid `--scope project`, which writes `.mcp.json` into the repository where it
-can be committed or copied. `rea doctor` and `rea uninstall` read only the
-user-level entry, so they don't report or remove a local-scope registration;
-remove it with `claude mcp remove --scope local rea` from the same directory.
-`rea update` doesn't refresh it either, so it continues using the selected installation.
-To move it to a newer release, first back up the project entry in
-`~/.claude.json` and record its environment and other metadata. In particular,
-preserve caller-selected overrides such as `REA_MCP_OUTPUT_SCHEMA_PROFILE` and
-`REA_MCP_MAX_RESPONSE_BYTES`, and `REA_MCP_TOOL_FAMILIES`. Run `claude mcp remove --scope local rea` from the
-same directory, then recreate it with the platform-appropriate command above
-and the new version. Reapply every recorded environment value with Claude
-Code's `mcp add --env NAME=value` options and restore any other retained entry
-metadata before restarting the project session. Removal and re-addition do not
-preserve these values automatically. Running setup for Claude Code instead
-would add a user-level entry for every project.
-
-Check the separate profile with the prefixed `claude mcp list` above and compare
-with the default profile with `CLAUDE_CONFIG_DIR` unset. For local scope, run
-`claude mcp list` from the selected project and again from another project.
-
 ## Check readiness for your task
 
-Run `rea doctor` to check your installation without changing it. Pick the
-checks you need, or ask your agent to run them.
+Run `npx rea-agents doctor` after `npx rea-agents setup`. If you installed
+the `rea` command, run `rea doctor`. Doctor checks your installation
+without changing it. You can also ask your agent to run the check.
 
 | What to check                      | Command                                                  |
 | ---------------------------------- | -------------------------------------------------------- |
@@ -551,8 +188,12 @@ their own status. `open_binary` keeps the refusal described above.
 
 ## Diagnose, update, and remove
 
-Use `rea doctor --json` to diagnose an installation. Use `rea update` for an
-npm or Bun global installation. For other installations, follow
+Add `--json` to [your Doctor command](#check-readiness-for-your-task) for
+structured results.
+
+To refresh a registration you created with npx, run `npx rea-agents@latest setup`.
+Review the setup plan before approving it. Use `rea update` for an npm or Bun
+global installation. For other installations, follow
 [the update instructions for your installation](#update-the-owning-installation).
 
 - Run `rea uninstall` to remove REA-owned user registrations and managed skills.
@@ -686,6 +327,405 @@ cannot be resolved is left unmaintained and named with its own recovery; the
 other clients are still maintained. Run the returned scoped setup command to review and approve
 those changes, then restart affected agents. The plan is returned in terminal,
 non-TTY, and JSON modes without applying configuration changes.
+
+## One-off CLI use
+
+For a one-off inspection, run the CLI from a trusted working directory
+outside the target project and any REA source checkout. Package runners may
+select a project-local executable before REA starts; see
+[Package runners and global installation](#package-runners-and-global-installation).
+This does not change agent registrations:
+
+```bash
+npx rea-agents@latest inspect-artifact /absolute/path/to/archive.zip --json
+```
+
+This reads the selected artifact without configuring an MCP client. npm may
+prompt to install the REA package for the command; package installation is
+separate from MCP registration. See [CLI and Evidence](cli.md) for other
+single-command inspections.
+
+Use MCP when the task needs retained Evidence pages, a live provider session,
+or several related tool calls. A setup-created MCP registration persists after
+the client session ends; stopping the session does not remove the registration.
+For opt-in Claude Code use, follow the [project/profile instructions](#limit-rea-to-one-project-or-agent-profile)
+and remove the scoped entry explicitly afterward. Other clients have their
+own registration and removal steps; REA does not promise automatic temporary
+attachment and configuration restoration across clients.
+
+## NixOS
+
+With flakes enabled on x86_64 or aarch64 Linux, you can install REA
+and its Node.js runtime straight from this repository. The flake follows
+the default branch, which can include changes since the last npm release.
+To try it without installing it in your profile, run
+`nix run github:morluto/rea -- --version`.
+
+For a personal installation, run these commands as your usual user.
+If you have another copy of REA, check `command -v rea` before setup.
+Use the launcher from the profile you want your agents to follow.
+To switch profiles, run the new profile's `bin/rea setup` by its full path.
+Running `doctor` from that profile shows the same full path in its repair
+command even if your shell still finds the old profile first.
+The two profiles may contain the same package today and upgrade separately
+later. The `rea` and `rea-agents` names in one profile are interchangeable.
+
+```sh
+nix profile add github:morluto/rea
+rea setup
+```
+
+Review the proposed changes, then restart the clients you selected.
+
+To update that profile entry, run `nix profile upgrade rea` and then
+`rea setup`. If you gave the package a different name, use the name
+shown by `nix profile list`.
+
+When you run setup from a Nix profile or the NixOS system path, REA
+registers that executable directly if it can verify the packaged launcher.
+If you start setup through a symlink to the profile's `bin` directory,
+REA saves the command in the selected profile. Removing the directory
+link later leaves the saved command usable.
+Running setup from the same package in the Nix store keeps the verified
+profile command. A different package can still trigger a refresh.
+The client follows the active generation's CLI and Node.js together after
+an upgrade or rollback, including a switch to or from a prerelease.
+Restart the client to pick up a changed generation.
+
+To undo a profile upgrade, check `nix profile history` first. The command
+`nix profile rollback` restores the previous generation of the entire
+profile, including other packages. Check `rea --version` and rerun
+`rea setup` from that profile to refresh the bundled skill.
+
+Setup refreshes the bundled skill and any older registrations.
+If Nix already removed the previous package,
+`rea setup` recognizes a saved pair of REA Node.js and CLI store paths.
+Preview the refresh with `rea setup --dry-run` before applying it.
+
+An older registration can also name a symlink you have since removed,
+such as `~/.local/bin/rea`. Setup leaves it alone if it cannot verify
+the launcher. If you recognize the link, restore it to the selected
+profile and run that profile's setup command, for example
+`~/.nix-profile/bin/rea setup`. Check that the client now names the
+profile command before removing the link again.
+
+Both `rea` and `rea-agents` use the packaged Node.js
+runtime and procps, including when an agent starts with a minimal search path.
+Bring your own analysis tools. The package omits the optional Frida binding.
+Hopper installation and individual providers need separate host checks.
+
+For a mise installation with an Aube shim, setup can use `dirname` and
+`readlink` from `/run/current-system/sw/bin` when the usual system paths
+lack those tools. Rerun setup to replace an older shim registration that
+depends on missing helpers.
+
+### Declarative NixOS installation
+
+Add `inputs.rea.url = "github:morluto/rea";` to your system flake. Include
+`rea` in its output arguments and add the following entries to the
+`modules` list of your `nixosSystem`.
+
+```nix
+rea.nixosModules.default
+{ programs.rea.enable = true; }
+```
+
+Rebuild the system using your usual NixOS workflow. This puts both commands
+on the system path. It leaves home directories and client configuration
+alone. Each user can run `rea setup` to select their agents. Set
+`programs.rea.package` to use a different REA derivation. To update the
+default package, run `nix flake update rea` in the system flake, rebuild
+and rerun setup.
+
+To install for one user, add the package to that user's NixOS configuration.
+This example assumes your module has `pkgs` and the `rea` flake input in
+scope. Replace `alice` with the account name.
+
+```nix
+users.users.alice.packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+```
+
+After rebuilding, run `rea setup` as that user. The saved command follows
+the user's profile under `/etc/profiles/per-user` when that is the launcher
+on the search path.
+
+To test the module from a REA checkout without changing your system, run
+`nix build .#nixos-test --no-link -L`. This optional check boots a NixOS
+guest with 3 GiB of RAM. It runs setup twice as an ordinary user, starts
+the saved MCP command with an empty tool search path, inspects an ELF file
+and checks that updates stay with Nix. A second user checks the per-user
+launcher. A third user runs setup through a temporary symlink, removes
+it and runs `nix profile upgrade rea` against a local test flake. The
+saved commands must still work after the upgrade and rollback. The
+guest uses `--impure` to select prebuilt packages from its offline store.
+A normal installation does not need that flag.
+The guest also activates a NixOS specialisation with a different REA
+package and returns to the booted system. The first user's saved MCP
+command must launch the selected package after each switch.
+A fourth user removes an XDG profile entry before uninstalling REA.
+The guest checks that rolling back the profile lets `rea uninstall` remove
+the three client registrations while preserving an unrelated server.
+The first run can download the NixOS system and QEMU. Software
+emulation works when KVM is unavailable.
+
+### Home Manager
+
+Add the same `rea` input to your flake. In the `modules` list of your
+`homeManagerConfiguration`, enable REA for that user.
+
+```nix
+rea.homeModules.default
+{ programs.rea.enable = true; }
+```
+
+The module adds REA to `home.packages` and leaves your client files alone.
+Set `programs.rea.package` to use a different derivation. With Home Manager
+inside NixOS, import `rea.homeModules.default` in the user's home module.
+
+Before running setup, compare `command -v rea` with the launcher you
+want your clients to follow.
+
+| Home Manager installation                                  | Launcher                                                    |
+| ---------------------------------------------------------- | ----------------------------------------------------------- |
+| NixOS with `home-manager.useUserPackages = true`           | `/etc/profiles/per-user/$USER/bin/rea`                      |
+| User profile with Nix's `use-xdg-base-directories` enabled | `${XDG_STATE_HOME:-$HOME/.local/state}/nix/profile/bin/rea` |
+| Default user profile                                       | `$HOME/.nix-profile/bin/rea`                                |
+
+If your shell finds `/run/current-system/sw/bin/rea` first, run the user
+profile's launcher by its full path. For example, run
+`"$HOME/.nix-profile/bin/rea" setup` for the default profile. A saved
+user command stays on that path even if you later remove the user
+package and the shell finds the system copy.
+
+You can also add the package directly. Pass the input to your home
+module with `extraSpecialArgs = { inherit rea; };`.
+
+```nix
+{ pkgs, rea, ... }:
+
+{
+  home.packages = [ rea.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+}
+```
+
+Apply the configuration, check `command -v rea` and run `rea setup` as
+your user. When you use the Home Manager profile launcher, the saved MCP
+command follows the profile across generations. After switching packages
+or returning to an earlier generation, restart the client to pick up the
+selected REA and Node runtime. Rerun setup to refresh the bundled skill.
+
+From a REA checkout, run
+`nix build --no-link -L --file nix/test-home-manager.nix vm` to test
+both Home Manager setups in a NixOS guest. The guest switches the
+managed user to a different REA package while a system copy is on the
+search path. It then removes the user's copy. The shell finds the system
+copy, but the saved MCP command still points to the missing user launcher.
+Restoring the original configuration makes the saved command work again
+without editing the client file.
+
+### Build from a checkout
+
+From the repository root, build the package and check the installed commands.
+
+```sh
+nix build . -L
+nix run . -- --version
+./result/bin/rea mcp doctor --json
+```
+
+To keep this checkout's version, run `nix profile add .` and then run
+`rea setup` from the profile. When you run `./result/bin/rea setup`
+directly, REA records the verified package and runtime in the Nix store.
+Removing the build link no longer breaks that command while both store
+paths exist. To follow profile upgrades, run setup from the profile
+instead. If a saved command still mentions `result`, rerun setup before
+removing the link.
+
+### Remove a Nix installation
+
+To switch profiles, run setup from the new profile. To remove REA from
+your agents, run `rea uninstall` while the saved launcher still works.
+This removes [REA-owned user registrations and skills](#diagnose-update-and-remove)
+across clients. It leaves the Nix package installed.
+
+If you enabled Nix's `use-xdg-base-directories` setting, the profile
+launcher is under `$XDG_STATE_HOME/nix/profile/bin`. With no custom state
+directory, use `~/.local/state/nix/profile/bin`. Run uninstall from the
+same profile you used for setup.
+
+For a personal installation, check the entry name with `nix profile list`
+and run `nix profile remove rea` if the name is `rea`. For a declarative
+installation, remove the module setting or per-user package and rebuild.
+
+If you removed the package first, restore REA at the same profile path
+before running `rea uninstall`. Without that launcher, another copy of REA
+can leave client registrations behind. If you used `rea uninstall --json`,
+check each client for `retained` even when the overall status is `complete`.
+Rerun uninstall after restoring the launcher, then remove the package.
+
+### Updating the Nix package
+
+Nix uses the URLs and integrity hashes in `package-lock.json`. Commit the
+lockfile with dependency changes. A REA version bump alone needs no Nix
+hash update. Nix skips downloads for optional packages that exclude the
+target operating system, CPU or C library. The complete lockfile stays
+available to npm during the offline install. The installed check compares
+the selection with the platform rules in REA's pinned npm.
+
+Edits to `src` tests and fixtures excluded by
+`tsconfig.build.json` or to CI helpers under `scripts/ci` leave the package
+source unchanged. The toolchain still reads the npm integrity pin from
+`scripts/ci/npm-toolchain-integrity.json`.
+
+Run `nix flake check -L` on each supported Linux architecture
+to build the package and test the installed commands. The build checks the
+Cursor skill against its source, then runs REA's package checks on the
+unpacked files. If an asset is missing, check both the source file list in
+`nix/package.nix` and the `files` list in `package.json`.
+
+## Limit REA to one project or agent profile
+
+Setup registers REA for the whole client. For Claude Code it writes
+`mcpServers.rea` in `~/.claude.json` and installs the bundled skill under
+`~/.claude/skills`, so every project that Claude Code opens can call REA. To
+offer REA's tools only where they're wanted, use one of the routes below.
+
+Both routes control which sessions discover REA's MCP server and skill. They
+leave shell commands, filesystem access and network access available. An agent
+under the same OS account can run `rea` from `PATH` or `npx` and read other
+profiles and REA output. For clean-room separation, use an implementation
+environment with filesystem and network restrictions that prevent reading or
+fetching REA, the target and analysis output, including through shared
+installations and package registries. A separate account or container must
+enforce those restrictions.
+
+For Claude Code, check existing default-profile state before choosing either
+route. Setup is additive: a previous user-level REA registration and personal
+skill remain active in other projects. Back up the default configuration and
+REA skill first, then, with `CLAUDE_CONFIG_DIR` unset, remove the REA user
+registration with `claude mcp remove --scope user rea` and remove the known
+REA-installed `~/.claude/skills/reverse-engineer-anything` directory. Preserve
+unrelated registrations and skills. `rea uninstall` applies to other clients
+as well, so it is broader than this Claude-only migration.
+
+**A separate Claude Code profile.** Claude Code keeps settings, skills and session
+history under `CLAUDE_CONFIG_DIR`. Setup follows the same
+variable: it writes the registration to `$CLAUDE_CONFIG_DIR/.claude.json` and
+the skill to `$CLAUDE_CONFIG_DIR/skills`.
+For REA setup, an empty `CLAUDE_CONFIG_DIR` is treated as unset: registration
+goes to `~/.claude.json` and the skill goes to `~/.claude/skills`.
+
+```bash
+CLAUDE_CONFIG_DIR=~/.claude-rea npx rea-agents setup --client claude_code
+CLAUDE_CONFIG_DIR=~/.claude-rea claude
+```
+
+A new profile may need authentication. Console sign-ins without an API key are
+stored outside `CLAUDE_CONFIG_DIR`; see
+[Claude Code authentication](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
+Sessions started without the variable use the default profile's registration,
+skill and history.
+
+Inline assignments apply only to that command. Keep the same prefix for every
+profile check, setup rerun, update, or removal; bare commands use the current
+environment and can otherwise inspect or recreate default-profile state:
+
+```bash
+CLAUDE_CONFIG_DIR=~/.claude-rea claude mcp list
+CLAUDE_CONFIG_DIR=~/.claude-rea npx rea-agents doctor --client claude_code --skill --json
+CLAUDE_CONFIG_DIR=~/.claude-rea npx -y rea-agents@latest setup --client claude_code --dry-run
+```
+
+After reviewing an update plan, rerun that same prefixed setup command without
+`--dry-run` and approve its exact changes. Profile removal likewise needs the
+prefix on `claude mcp remove --scope user rea` and any `rea uninstall` command;
+keep the broader client scope of uninstall in mind. Restart the selected
+profile after changing its registration.
+
+`claude mcp remove` removes only the registration. To remove REA from this
+profile without running the broader uninstall flow, first back up the profile's
+REA-managed skill directory, then remove
+`$CLAUDE_CONFIG_DIR/skills/reverse-engineer-anything` as well. Keep other skills
+in the profile intact.
+
+The commands above use POSIX shell assignment syntax. In native Windows
+PowerShell, select the profile for the whole setup/launch/check session and
+restore the previous selection afterward:
+
+```powershell
+$previousClaudeConfigDir = $env:CLAUDE_CONFIG_DIR
+try {
+  $env:CLAUDE_CONFIG_DIR = Join-Path $HOME ".claude-rea"
+  npx.cmd -y rea-agents@latest setup --client claude_code --dry-run
+  if ($LASTEXITCODE -ne 0) { throw "Setup preview failed." }
+  if ((Read-Host "Continue with setup for this profile? [y/N]") -ne "y") { return }
+  npx.cmd -y rea-agents@latest setup --client claude_code
+  if ($LASTEXITCODE -ne 0) { throw "Setup failed." }
+  claude mcp list
+  npx.cmd -y rea-agents@latest doctor --client claude_code --skill --json
+  claude
+  # Profile removal, when intended, also belongs inside this selected scope:
+  # claude mcp remove --scope user rea
+} finally {
+  if ($null -eq $previousClaudeConfigDir) {
+    Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue
+  } else {
+    $env:CLAUDE_CONFIG_DIR = $previousClaudeConfigDir
+  }
+}
+```
+
+Use PowerShell for these Windows examples rather than pasting POSIX assignments
+into cmd.exe. Keep profile updates, readiness checks and removal inside the
+same selected environment; the `finally` block restores the previous profile
+or unsets the variable when it was absent.
+
+**One project.** Install without configuring Claude Code: use the curl
+installer's `--no-setup`, or run setup only for other clients. Then register
+REA from the project directory at Claude Code's local scope.
+
+This route uses the default Claude profile. Keep `CLAUDE_CONFIG_DIR` unset for
+the entire local lifecycle: registration, backup, listing, version replacement
+and removal. In POSIX shells run `unset CLAUDE_CONFIG_DIR`; in PowerShell run
+`Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue` before these
+commands. Record an existing selection first if you intend to restore it after
+finishing. The configuration path below is the default profile's
+`~/.claude.json`; a different active profile uses its own config root instead.
+
+Register with the variable unset, substituting the absolute runtime and entry
+script from your existing installation or setup dry-run:
+
+```bash
+claude mcp add --scope local rea -- "/absolute/path/to/node" "/absolute/path/to/rea/scripts/rea.mjs" mcp
+```
+
+On native Windows, use the same project directory and absolute paths:
+
+```powershell
+claude mcp add --scope local rea -- "C:\Program Files\nodejs\node.exe" "C:\tools\rea\scripts\rea.mjs" mcp
+```
+
+Local scope stores the entry under that directory's path in `~/.claude.json`,
+so other projects don't load it. This route doesn't install the bundled skill.
+Avoid `--scope project`, which writes `.mcp.json` into the repository where it
+can be committed or copied. `rea doctor` and `rea uninstall` read only the
+user-level entry, so they don't report or remove a local-scope registration;
+remove it with `claude mcp remove --scope local rea` from the same directory.
+`rea update` doesn't refresh it either, so it continues using the selected installation.
+To move it to a newer release, first back up the project entry in
+`~/.claude.json` and record its environment and other metadata. In particular,
+preserve caller-selected overrides such as `REA_MCP_OUTPUT_SCHEMA_PROFILE` and
+`REA_MCP_MAX_RESPONSE_BYTES`, and `REA_MCP_TOOL_FAMILIES`. Run `claude mcp remove --scope local rea` from the
+same directory, then recreate it with the platform-appropriate command above
+and the new version. Reapply every recorded environment value with Claude
+Code's `mcp add --env NAME=value` options and restore any other retained entry
+metadata before restarting the project session. Removal and re-addition do not
+preserve these values automatically. Running setup for Claude Code instead
+would add a user-level entry for every project.
+
+Check the separate profile with the prefixed `claude mcp list` above and compare
+with the default profile with `CLAUDE_CONFIG_DIR` unset. For local scope, run
+`claude mcp list` from the selected project and again from another project.
 
 ## Released package and main
 
@@ -2529,9 +2569,10 @@ through a package runner. Removing either path can stop the server from
 starting. A different package version, cache folder, or runtime can change
 which installation setup selects.
 
-If npm removed the cache entry from an earlier `npx rea-agents setup`, doctor
-reports the registration as owned by REA but stale. Run the repair command
-from a trusted folder outside the project you plan to analyze and any REA checkout.
+If the REA cache entry from an earlier `npx rea-agents setup` or
+`bunx rea-agents setup` is gone, doctor can identify the stale registration.
+Run the repair command from a trusted folder outside the project you plan to
+analyze and any REA checkout.
 
 ```bash
 npx rea-agents@latest setup

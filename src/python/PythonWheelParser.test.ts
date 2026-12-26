@@ -565,6 +565,22 @@ it("stops ZIP enumeration at the entry budget and reports the declared total", a
   );
 });
 
+it("verifies a member whose local header omits its CRC32", async () => {
+  const path = "demo_pkg/cli.py";
+  const text = "x = 1\n";
+  const bytes = Buffer.from(
+    await pythonWheelFixture({ members: { [path]: text } }),
+  );
+  const local = bytes.indexOf(path) - 30;
+  const central = bytes.lastIndexOf(path) - 46;
+  bytes.writeUInt16LE(0, local + 6);
+  bytes.writeUInt16LE(0, central + 8);
+  bytes.writeUInt32LE(0, local + 14);
+  bytes.writeUInt32LE(text.length, local + 18);
+  bytes.writeUInt32LE(text.length, local + 22);
+  expect(stateOf(await parse(bytes), path)).toBe("verified");
+});
+
 it("fails without partial success when a member's data does not match its checksum", async () => {
   const bytes = Buffer.from(
     await pythonWheelFixture({

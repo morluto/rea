@@ -1,8 +1,12 @@
 import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { PassThrough, type Readable } from "node:stream";
 import { setImmediate as yieldToIo } from "node:timers/promises";
 import { expect, it, onTestFinished } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import {
   AnalysisCancelledError,
   AnalysisOutputError,
@@ -18,6 +22,8 @@ import {
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { javaScriptWorkerSource } from "../../fixtures/javascriptWorkerSource.js";
 import { staticCheckpointFacts } from "../../fixtures/javascriptWorkerCheckpoint.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseArrival } from "../../support/lifecycleHarness.js";
 
 const observeWorkerFrames = (
   stdout: Readable | null | undefined,
@@ -170,88 +176,86 @@ it.each([
 it("clears a consumed resource frame before the next reusable worker job", async () => {
   const controller = new AbortController();
   let launchCount = 0;
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      launchCount += 1;
-      const launched = await spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} let count=0; require("node:readline").createInterface({input:process.stdin}).on("line", line => { const {id}=JSON.parse(line); const first=++count===1; const response={kind:"failure",id,reason:first?"resource":"output",resource:first?"memory":null,limits:null,message:first?"first resource response":"second job output response"}; process.stdout.write(JSON.stringify(response)+"\\n"); if(!first)setInterval(()=>{},1000); });`,
-        ],
-      });
-      observeWorkerFrames(launched.process.stdout, (frame) => {
-        if (
-          frame.kind === "failure" &&
-          frame.message === "second job output response"
-        )
-          queueMicrotask(() => controller.abort("abort after second response"));
-      });
-      return launched;
-    },
+  const worker = closedAfterTest(
+    new JavaScriptAnalysisWorker(
+      { heapMb: 128, timeoutMs: 30_000 },
+      async (request) => {
+        launchCount += 1;
+        const launched = await spawnOwnedProviderProcess({
+          ...request,
+          arguments: [
+            "-e",
+            `${ready} let count=0; require("node:readline").createInterface({input:process.stdin}).on("line", line => { const {id}=JSON.parse(line); const first=++count===1; const response={kind:"failure",id,reason:first?"resource":"output",resource:first?"memory":null,limits:null,message:first?"first resource response":"second job output response"}; process.stdout.write(JSON.stringify(response)+"\\n"); if(!first)setInterval(()=>{},1000); });`,
+          ],
+        });
+        observeWorkerFrames(launched.process.stdout, (frame) => {
+          if (
+            frame.kind === "failure" &&
+            frame.message === "second job output response"
+          )
+            queueMicrotask(() =>
+              controller.abort("abort after second response"),
+            );
+        });
+        return launched;
+      },
+    ),
   );
-  try {
-    const first = await worker.analyze(file, { nodes: 100, unknowns: 100 });
-    expect(first.ok).toBe(false);
-    if (!first.ok)
-      expect(first.error.error).toMatchObject({
-        _tag: "AnalysisResourceConstraintError",
-        reason: "first resource response",
-      });
-    const second = await worker.analyze(
-      { ...file, path: "next.mjs" },
-      { nodes: 100, unknowns: 100 },
-      controller.signal,
-    );
-    expect(controller.signal.aborted).toBe(true);
-    expect(second.ok).toBe(false);
-    if (!second.ok)
-      expect(second.error.error).toMatchObject({
-        _tag: "AnalysisOutputError",
-        reason: "next.mjs during source-transfer: second job output response",
-      });
-    expect(launchCount).toBe(1);
-  } finally {
-    await worker.close();
-  }
+  const first = await worker.analyze(file, { nodes: 100, unknowns: 100 });
+  expect(first.ok).toBe(false);
+  if (!first.ok)
+    expect(first.error.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      reason: "first resource response",
+    });
+  const second = await worker.analyze(
+    { ...file, path: "next.mjs" },
+    { nodes: 100, unknowns: 100 },
+    controller.signal,
+  );
+  expect(controller.signal.aborted).toBe(true);
+  expect(second.ok).toBe(false);
+  if (!second.ok)
+    expect(second.error.error).toMatchObject({
+      _tag: "AnalysisOutputError",
+      reason: "next.mjs during source-transfer: second job output response",
+    });
+  expect(launchCount).toBe(1);
 });
 
 it("keeps coalesced static and resource frames in FIFO order and reuses the worker", async () => {
   const encodedStatic = JSON.stringify(staticCheckpointFacts);
   let launchCount = 0;
-  const worker = new JavaScriptAnalysisWorker(
-    { heapMb: 128, timeoutMs: 30_000 },
-    async (request) => {
-      launchCount += 1;
-      return spawnOwnedProviderProcess({
-        ...request,
-        arguments: [
-          "-e",
-          `${ready} const fs=require("node:fs"); const {createHash}=require("node:crypto"); const staticFacts=JSON.parse(${JSON.stringify(encodedStatic)}); require("node:readline").createInterface({input:process.stdin}).on("line", line => { const request=JSON.parse(line); if(!request.file)return; const text=JSON.stringify(staticFacts); fs.writeFileSync(request.id+".static.json",text); const frames=[{kind:"static",id:request.id,bytes:Buffer.byteLength(text),sha256:createHash("sha256").update(text).digest("hex")},{kind:"failure",id:request.id,reason:"resource",resource:"memory",limits:null,message:"fixture resource after static"}]; process.stdout.write(frames.map(frame=>JSON.stringify(frame)).join("\\n")+"\\n"); });`,
-        ],
-      });
-    },
-  );
-  try {
-    for (const path of ["first.mjs", "second.mjs"]) {
-      const result = await worker.analyze(
-        { ...file, path },
-        { nodes: 100, unknowns: 100 },
-      );
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error.error).toMatchObject({
-          _tag: "AnalysisResourceConstraintError",
-          reason: "fixture resource after static",
+  const worker = closedAfterTest(
+    new JavaScriptAnalysisWorker(
+      { heapMb: 128, timeoutMs: 30_000 },
+      async (request) => {
+        launchCount += 1;
+        return spawnOwnedProviderProcess({
+          ...request,
+          arguments: [
+            "-e",
+            `${ready} const fs=require("node:fs"); const {createHash}=require("node:crypto"); const staticFacts=JSON.parse(${JSON.stringify(encodedStatic)}); require("node:readline").createInterface({input:process.stdin}).on("line", line => { const request=JSON.parse(line); if(!request.file)return; const text=JSON.stringify(staticFacts); fs.writeFileSync(request.id+".static.json",text); const frames=[{kind:"static",id:request.id,bytes:Buffer.byteLength(text),sha256:createHash("sha256").update(text).digest("hex")},{kind:"failure",id:request.id,reason:"resource",resource:"memory",limits:null,message:"fixture resource after static"}]; process.stdout.write(frames.map(frame=>JSON.stringify(frame)).join("\\n")+"\\n"); });`,
+          ],
         });
-        expect(result.error.javascript?.parse_status).toBe("complete");
-      }
+      },
+    ),
+  );
+  for (const path of ["first.mjs", "second.mjs"]) {
+    const result = await worker.analyze(
+      { ...file, path },
+      { nodes: 100, unknowns: 100 },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        reason: "fixture resource after static",
+      });
+      expect(result.error.javascript?.parse_status).toBe("complete");
     }
-    expect(launchCount).toBe(1);
-  } finally {
-    await worker.close();
   }
+  expect(launchCount).toBe(1);
 });
 
 it("retains coalesced static evidence when abort follows a resource frame", async () => {
@@ -506,6 +510,11 @@ it("bounds exit-output drain when a descendant holds the inherited pipe", async 
 });
 
 it("admits a final valid control frame written after the worker exit event", async () => {
+  const release = join(
+    await createTestTempDirectory("rea-worker-exit-"),
+    "release",
+  );
+  const observedExit = phaseArrival();
   const frameWasWrittenAfterExit: boolean[] = [];
   const response = {
     kind: "failure",
@@ -515,18 +524,45 @@ it("admits a final valid control frame written after the worker exit event", asy
     limits: null,
     message: "final response after child exit",
   };
-  const script = `${ready} const {spawn}=require("node:child_process"); process.stdin.once("data", chunk => { const response=${JSON.stringify(response)}; response.id=JSON.parse(String(chunk)).id; const frame=JSON.stringify(response)+"\\n"; const lateScript="setTimeout(()=>process.stdout.write("+JSON.stringify(frame)+"),50); setInterval(()=>{},1000)"; spawn(process.execPath,["-e",lateScript],{stdio:["ignore","inherit","ignore"]}); process.exit(7); });`;
+  const descendant = `
+    const { existsSync } = require("node:fs");
+    const gate = setInterval(() => {
+      if (!existsSync(process.argv[2])) return;
+      clearInterval(gate);
+      process.stdout.write(process.argv[1]);
+    }, 10);
+    setInterval(() => {}, 1000);
+  `;
+  const script = `${ready}
+    const { spawn } = require("node:child_process");
+    process.stdin.once("data", chunk => {
+      const response = ${JSON.stringify(response)};
+      response.id = JSON.parse(String(chunk)).id;
+      const frame = JSON.stringify(response) + "\\n";
+      spawn(process.execPath, ["-e", ${JSON.stringify(descendant)}, frame, ${JSON.stringify(release)}], {
+        stdio: ["ignore", "inherit", "ignore"],
+      });
+      process.exit(7);
+    });
+  `;
   const started = performance.now();
-  const failure = await analysisFailure(script, ({ process }) => {
+  const operation = analysisFailure(script, ({ process }) => {
     let exited = false;
     process.once("exit", () => {
       exited = true;
+      observedExit.arrive();
     });
     process.stdout?.on("data", (chunk: Buffer | string) => {
       if (String(chunk).includes("final response after child exit"))
         frameWasWrittenAfterExit.push(exited);
     });
   });
+  const [failure] = await Promise.all([
+    operation,
+    observedExit
+      .reached(operation, "worker exited with stdout held open")
+      .then(() => writeFile(release, "")),
+  ]);
   expect(frameWasWrittenAfterExit).toEqual([true]);
   expect(performance.now() - started).toBeLessThan(2_000);
   expect(failure.error).toMatchObject({

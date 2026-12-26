@@ -9,8 +9,11 @@ portable: Linux and Windows hosts inventory the same bytes as macOS.
 A flat package is an XAR archive. The 28-byte header names the zlib-compressed
 table of contents (TOC). The TOC XML lists each stored file's name, type, heap
 offset, archived and extracted sizes, encoding, and the checksum values the
-archive recorded. REA reports those recorded checksums; it does not treat them
-as verified identities. Heap ranges that extend past the file are refused and
+archive recorded. REA compares each file's extracted contents with its
+`extracted-checksum` when that is SHA-1, SHA-256 or MD5. A mismatch is an
+integrity error, or a recorded contradiction under
+`--integrity-policy record-and-continue`. Archived checksums and other
+algorithms are reported and not compared. Heap ranges that extend past the file are refused and
 omitted; other TOC files stay visible.
 
 A product archive carries a `Distribution` document plus nested
@@ -123,8 +126,9 @@ Check whether inspection reached inventory. For example, if `installer.pkg`
 contains only `xar`, `rea inspect-artifact installer.pkg --json` returns
 `target_unavailable` before opening the package. With all four bytes of
 `xar!`, the same command returns an inventory whose root
-`format_metadata.refusals` includes `truncated-header`. The XAR header
-requires at least 28 bytes.
+`format_metadata.refusals` includes `truncated-header`. For this four-byte
+file, the refusal reports `offset` 0, `extent.availableBytes` 4 and
+`extent.requiredBytes` 28. Coverage stays unknown.
 
 The inventory reader itself also recognizes a `.pkg` file containing only
 `x`, `xa`, or `xar`. It preserves those bytes in `format_metadata.xar.magic`

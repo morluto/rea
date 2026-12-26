@@ -6,23 +6,6 @@ Use a native provider to discover functions, inspect instructions and pseudocode
 follow references, and examine database types. Static resources and runtime
 observation complement that analysis when they answer a specific question.
 
-`inspect_macho` reports build platforms from the selected slice. Legacy
-`LC_VERSION_MIN_IPHONEOS`, `LC_VERSION_MIN_TVOS` and
-`LC_VERSION_MIN_WATCHOS` commands are interpreted with the Mach-O CPU type, so
-Intel slices report simulator platforms while device CPU slices keep the
-device platform. A chained-import row ending in `+0x...` is ambiguous in
-dyld's text output: it may be an addend or part of a literal symbol name. REA
-settles it with the name the slice's chained-fixup import table holds at the
-row's ordinal: a row that is that name plus the suffix reports the name and
-the suffix as `addend`, and a row equal to that name keeps the suffix in
-`name`. When the table is unusable or names something else, REA keeps the full
-expression in `raw_name`, sets `name` and `addend` to null, and marks
-`name_status: "ambiguous"`; it does not synthesize a symbol identity.
-Each import and export `name` is the exact symbol-table spelling, such as
-`_main`; `runtime_name` is the derived name LLDB and `dlsym` use, such as `main`,
-and is null when `name` is null. See [native call observation](#native-call-observation) for
-breakpoint names.
-
 ## Start with a function
 
 Set up [Ghidra](../../getting-started/installation.md#ghidra) for these examples.
@@ -167,6 +150,17 @@ body are excluded. `procedure_references` returns internal and external edges;
 `analyze_function` omits incoming edges whose sources belong to the same function.
 The reference collector's semantics participate in the analysis profile, so
 older snapshots cannot replay the former incomplete results under this profile.
+
+To find the code that uses any part of a table, structure or string, pass its
+address with `direction: "incoming"` and `size` in bytes (Ghidra only). A plain
+address lookup covers only that one address, so it misses code that reads the
+middle of a table or points past the start of a string. With `size`, `range`
+gives the first and last byte covered, and each edge's `target_address` is the
+exact byte referenced. Include the terminator in `size` if a reference to it
+matters to you. The CLI equivalent is
+`rea procedure-references ./program 0x402000 --direction incoming --size 256 --provider ghidra`.
+An index computed at run time is usually recorded only at the start of the table,
+or not at all, so an empty range is not proof that nothing uses it.
 
 For a bounded handoff, request `procedure_references` with `detail: "summary"`.
 The summary retains the complete observation and reports the selected procedure,
@@ -983,6 +977,24 @@ cannot be represented as safe JSON integers retain an exact hexadecimal field;
 the corresponding numeric field is null. A section alignment too large to
 represent in bytes retains `alignment_exponent` instead.
 
+Read build platforms for the selected slice. For legacy
+`LC_VERSION_MIN_IPHONEOS`, `LC_VERSION_MIN_TVOS`, and
+`LC_VERSION_MIN_WATCHOS` commands, REA uses the slice's CPU type. Intel
+slices report simulator platforms. Device slices report device platforms.
+
+Use `name` for the exact import or export spelling. A chained-import row from
+`dyld_info` that ends in `+0x...` can describe an addend or a literal symbol
+name. REA looks up the row's ordinal in the slice's chained-fixup import
+table. If the row matches the table name plus the suffix, the suffix becomes
+`addend`. If the row matches the full table name, `name` keeps the suffix.
+When the table is unusable or neither name matches, REA preserves the full
+expression in `raw_name`, leaves `name` and `addend` null, and reports
+`name_status: "ambiguous"`.
+
+Use the derived `runtime_name` for LLDB or `dlsym` when it is available.
+It is null when `name` is null. See
+[native call observation](#native-call-observation) for breakpoint names.
+
 With `detail` omitted, `inspect_macho` returns complete Evidence inline when it
 fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
@@ -1619,6 +1631,32 @@ without abandoning host resources. REA does not
 launch or own the selected application. UI actions may change application data
 or trigger network activity.
 
+Read a saved `capture_native_ui_scenario` Evidence record without interacting
+with the application. Pass either request to `inspect_analysis_view` over MCP
+or save it as `request.json` and run `rea inspect-analysis-view request.json --json`.
+
+```json
+{
+  "source": { "kind": "evidence-file", "path": "/absolute/scenario.json" },
+  "view": { "kind": "summary" }
+}
+```
+
+For step pages, replace `view` with
+`{"kind":"native-ui-scenario","offset":0,"limit":10}`. Follow
+`coverage.next_offset` through recorded order. Each item keeps the original
+index, recognized action (otherwise null), outcome and before/after counts.
+A null `after` means no snapshot was recorded. A zero node count describes
+only retained nodes. Check the capture flags, which are null if unrecorded.
+
+The summary separates the first failed or cancelled step from the first
+step with a missing after snapshot, truncation, a reported gap or a missing
+requested screenshot. It reports the initial snapshot separately and counts
+after snapshots once, since each can recur as the next step's before snapshot.
+Both views keep the original file identity and its display path when available.
+Use the parent Evidence for window details, input text, images and gap reasons.
+A standalone `partial_observation` needs an Evidence envelope to be a source.
+
 ## Windows read-only process sampling
 
 `sample_windows_process` / `rea sample-windows-process <pe-executable> --pid <pid>`
@@ -2213,6 +2251,34 @@ Inspect `searched` for page coverage and skipped uninitialized blocks. A
 missing match does not establish absence from uninitialized or excluded memory.
 See [Ghidra byte search](../../providers/ghidra-provider.md#masked-byte-search) for mask and coverage
 semantics. This query never executes or modifies target bytes.
+
+## Find a function in another build
+
+After an update, a function you already know usually has a new address. To find
+it with Ghidra:
+
+1. Open the old build and call `derive_byte_signature` with the function's entry
+   address. Bytes that encode addresses are left open, so the signature still
+   matches after code moves.
+2. If `status` is `ambiguous`, the function looks like the places in
+   `competing`. Raise `max_length` if `limited_by` is `max_length`, or use a more
+   distinctive address inside the function.
+3. Open the new build and pass `pattern` to `search_bytes`, with `mask` if it is
+   not null.
+
+One match is the function's new address. Several matches are candidates to check
+by hand. No match means that these instructions changed, or are outside searched
+memory; it does not show that the function was removed. The search result lists
+skipped blocks.
+
+A match shows that the first instructions are the same, not the whole function.
+Compare both versions with `analyze_function` and `compare_functions` before you
+carry a finding over. REA does not copy names to the new build; use
+`set_addresses_names` for that.
+
+In the CLI, run `rea derive-byte-signature ./old 0x401000 --provider ghidra`,
+then `rea search-bytes ./new PATTERN --provider ghidra`. Add `--mask MASK` if
+the signature has a mask.
 
 ## Find code that uses a constant
 

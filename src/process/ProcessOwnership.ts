@@ -500,7 +500,7 @@ export const verifyNoTokenOwnedProcesses = async (
         : { inspection: processTable.inspection }),
     };
   const scan = await scanTokenOwnedProcesses(
-    processTable.processes,
+    indexProcessListing(processTable.processes),
     runId,
     host,
     captureBaseline,
@@ -564,6 +564,31 @@ interface SettledProcessTable {
   readonly escapedProcessGroupIds: readonly number[];
 }
 
+interface ProcessListing {
+  readonly processes: readonly ProcessTableEntry[];
+  readonly listedPids: ReadonlySet<number>;
+}
+
+const indexProcessListing = (
+  processes: readonly ProcessTableEntry[],
+): ProcessListing => ({
+  processes,
+  listedPids: new Set(processes.map(({ pid }) => pid)),
+});
+
+const retainedProcessOmission = (
+  { listedPids }: ProcessListing,
+  pid: number,
+): ProcessOwnershipValidationFailure | undefined =>
+  listedPids.size > 0 && !listedPids.has(pid)
+    ? {
+        pid,
+        reason: "process-identity-unavailable",
+        diagnostic:
+          "retained process was omitted from the current process table",
+      }
+    : undefined;
+
 interface ProcessRelationSnapshot {
   readonly currentRelations: readonly ProcessTableEntry[];
   readonly identities: ReadonlyMap<number, ProcessIdentityObservation>;
@@ -572,9 +597,10 @@ interface ProcessRelationSnapshot {
 
 const readProcessRelationSnapshot = async (
   ownership: OwnedProcessGroup,
-  processes: readonly ProcessTableEntry[],
+  listing: ProcessListing,
   host: ProcessOwnershipHost,
 ): Promise<ProcessRelationSnapshot | ProcessCleanupFailure> => {
+  const { processes } = listing;
   if (host.processIdentities === undefined)
     return {
       currentRelations: processes,
@@ -587,26 +613,15 @@ const readProcessRelationSnapshot = async (
   const observationRows =
     ownership.evidenceOwner?.rowsForObservation(processes) ?? processes;
   const identities = await readNativeProcessIdentityMap(observationRows, host);
-  const possibleDescendants = new Set(
-    descendantsOf([ownership.leaderPid], processes).map(({ pid }) => pid),
-  );
-  const relevantPids = new Set([
-    ownership.leaderPid,
-    ...retainedPids,
-    ...possibleDescendants,
-    ...processes
-      .filter(
-        ({ processGroupId }) =>
-          processGroupId === ownership.processGroupId ||
-          ownership.sampledProcessGroupIds?.includes(processGroupId),
-      )
-      .map(({ pid }) => pid),
-  ]);
+  const relevantPids = new Set([ownership.leaderPid, ...retainedPids]);
+  for (const { pid } of descendantsOf([ownership.leaderPid], processes))
+    relevantPids.add(pid);
+  const relatedGroups = new Set(ownership.sampledProcessGroupIds);
+  relatedGroups.add(ownership.processGroupId);
+  for (const { pid, processGroupId } of processes)
+    if (relatedGroups.has(processGroupId)) relevantPids.add(pid);
   const currentRelations: ProcessTableEntry[] = [];
   const failures: ProcessOwnershipValidationFailure[] = [];
-  const listedPids = new Set(processes.map(({ pid }) => pid));
-  const omittedFromListedTable = (pid: number): boolean =>
-    processes.length > 0 && !listedPids.has(pid);
   for (const process of observationRows) {
     const identity = identities.get(process.pid);
     if (processIdentityHasExited(identity)) continue;
@@ -614,13 +629,9 @@ const readProcessRelationSnapshot = async (
       identity?.state === "readable" &&
       identity.relation?.state === "observed"
     ) {
-      if (omittedFromListedTable(process.pid)) {
-        failures.push({
-          pid: process.pid,
-          reason: "process-identity-unavailable",
-          diagnostic:
-            "retained process was omitted from the current process table",
-        });
+      const omission = retainedProcessOmission(listing, process.pid);
+      if (omission !== undefined) {
+        failures.push(omission);
         continue;
       }
       currentRelations.push({
@@ -927,6 +938,68 @@ const settleLauncherExit = async (
   };
 };
 
+interface CleanupGroup {
+  readonly unverifiedLeader: boolean;
+  readonly members: ProcessTableEntry[];
+}
+
+const cleanupGroups = (
+  { leaderPid, processGroupId: root }: OwnedProcessGroup,
+  relations: readonly ProcessTableEntry[],
+  {
+    tokenOwnedGroupIds,
+    sampledProcessGroupIds,
+    escapedProcessGroupIds,
+  }: {
+    readonly tokenOwnedGroupIds: ReadonlySet<number>;
+    readonly sampledProcessGroupIds: ReadonlySet<number>;
+    readonly escapedProcessGroupIds: ReadonlySet<number>;
+  },
+): ReadonlyMap<number, CleanupGroup> | ProcessCleanupFailure => {
+  const groups = new Map<number, CleanupGroup>();
+  const launcherListed = relations.some(({ pid }) => pid === leaderPid);
+  if (
+    !launcherListed &&
+    tokenOwnedGroupIds.size === 0 &&
+    escapedProcessGroupIds.size === 0 &&
+    !relations.some(
+      ({ processGroupId }) =>
+        processGroupId === root || sampledProcessGroupIds.has(processGroupId),
+    )
+  )
+    return groups;
+  const descendants = launcherListed
+    ? descendantsOf([leaderPid], relations)
+    : [];
+  const descendantPids = new Set(descendants.map(({ pid }) => pid));
+  const groupIds = new Set<number>([root]);
+  for (const { processGroupId } of descendants) groupIds.add(processGroupId);
+  for (const ids of [
+    tokenOwnedGroupIds,
+    sampledProcessGroupIds,
+    escapedProcessGroupIds,
+  ])
+    for (const id of ids) groupIds.add(id);
+  const byPid = new Map(relations.map((row) => [row.pid, row]));
+  for (const id of groupIds) {
+    const unverifiedLeader =
+      id !== root &&
+      !tokenOwnedGroupIds.has(id) &&
+      !escapedProcessGroupIds.has(id) &&
+      !(byPid.get(id)?.processGroupId === id && descendantPids.has(id));
+    if (unverifiedLeader && !sampledProcessGroupIds.has(id))
+      return {
+        cleaned: false,
+        reason:
+          "descendant process-group leader identity could not be verified",
+      };
+    groups.set(id, { unverifiedLeader, members: [] });
+  }
+  for (const row of relations)
+    groups.get(row.processGroupId)?.members.push(row);
+  return groups;
+};
+
 const createOwnedCleanupPlan = async (
   ownership: OwnedProcessGroup,
   initialProcesses: readonly ProcessTableEntry[],
@@ -942,9 +1015,10 @@ const createOwnedCleanupPlan = async (
   if ("cleaned" in settled) return settled;
   const processes = settled.processes;
   const escapedProcessGroupIds = new Set(settled.escapedProcessGroupIds);
+  const listing = indexProcessListing(processes);
   const relationSnapshot = await readProcessRelationSnapshot(
     ownership,
-    processes,
+    listing,
     host,
   );
   if ("cleaned" in relationSnapshot) return relationSnapshot;
@@ -961,8 +1035,10 @@ const createOwnedCleanupPlan = async (
     ownership.sweepTokenOwnedProcesses === true || retainedPids.size > 0
       ? await scanTokenOwnedProcesses(
           ownership.sweepTokenOwnedProcesses === true
-            ? processes
-            : processes.filter(({ pid }) => retainedPids.has(pid)),
+            ? listing
+            : indexProcessListing(
+                processes.filter(({ pid }) => retainedPids.has(pid)),
+              ),
           ownership.runId,
           host,
           ownership.captureBaseline,
@@ -981,44 +1057,26 @@ const createOwnedCleanupPlan = async (
           relationSnapshot.identities,
         )
       : { owned: [], failures: [], unverified: [], identities: new Map() };
-  const listedPids = new Set(processes.map(({ pid }) => pid));
-  const omittedFromListedTable = (pid: number): boolean =>
-    processes.length > 0 && !listedPids.has(pid);
-  const signalableOwned = tokenOwned.owned.filter(
-    ({ pid }) => !omittedFromListedTable(pid),
-  );
-  const tokenOwnedGroupIds = new Set(
-    signalableOwned.map(({ processGroupId }) => processGroupId),
-  );
-  const launcher = relationSnapshot.currentRelations.find(
-    ({ pid }) => pid === ownership.leaderPid,
-  );
-  const rootMembers = relationSnapshot.currentRelations.filter(
-    ({ processGroupId }) => processGroupId === ownership.processGroupId,
-  );
   const unresolved = new Map<number, ProcessOwnershipValidationFailure>();
   for (const failure of tokenOwned.failures)
     mergeProcessOwnershipFailure(unresolved, failure);
   for (const failure of relationSnapshot.failures) {
     if (!unresolved.has(failure.pid)) unresolved.set(failure.pid, failure);
   }
-  for (const process of tokenOwned.owned)
-    if (omittedFromListedTable(process.pid))
-      mergeProcessOwnershipFailure(unresolved, {
-        pid: process.pid,
-        reason: "process-identity-unavailable",
-        diagnostic:
-          "retained process was omitted from the current process table",
-      });
-  if (
-    launcher === undefined &&
-    rootMembers.length === 0 &&
-    signalableOwned.length === 0 &&
-    escapedProcessGroupIds.size === 0 &&
-    !relationSnapshot.currentRelations.some(({ processGroupId }) =>
-      sampledProcessGroupIds.has(processGroupId),
-    )
-  )
+  const tokenOwnedGroupIds = new Set<number>();
+  for (const process of tokenOwned.owned) {
+    const omission = retainedProcessOmission(listing, process.pid);
+    if (omission !== undefined)
+      mergeProcessOwnershipFailure(unresolved, omission);
+    else tokenOwnedGroupIds.add(process.processGroupId);
+  }
+  const groups = cleanupGroups(ownership, relationSnapshot.currentRelations, {
+    tokenOwnedGroupIds,
+    sampledProcessGroupIds,
+    escapedProcessGroupIds,
+  });
+  if ("cleaned" in groups) return groups;
+  if (groups.size === 0)
     return unresolved.size > 0
       ? {
           signalOrder: [],
@@ -1033,72 +1091,10 @@ const createOwnedCleanupPlan = async (
             ? {}
             : { unverified: tokenOwned.unverified }),
         };
-  let descendants: readonly ProcessTableEntry[] = [];
-  if (launcher !== undefined) {
-    descendants = descendantsOf(
-      [launcher.pid],
-      relationSnapshot.currentRelations,
-    );
-  }
-  const descendantPids = new Set(descendants.map(({ pid }) => pid));
-  const processGroupIds = new Set<number>([ownership.processGroupId]);
-  for (const descendant of descendants)
-    processGroupIds.add(descendant.processGroupId);
-  for (const process of signalableOwned)
-    processGroupIds.add(process.processGroupId);
-  for (const processGroupId of sampledProcessGroupIds)
-    processGroupIds.add(processGroupId);
-  for (const processGroupId of escapedProcessGroupIds)
-    processGroupIds.add(processGroupId);
-  const relationsByPid = new Map(
-    relationSnapshot.currentRelations.map((process) => [process.pid, process]),
-  );
-  const signalableGroups = new Set<number>();
-  const unverifiableSampledGroups = new Set<number>();
-  for (const processGroupId of processGroupIds) {
-    if (processGroupId === ownership.processGroupId) continue;
-    const candidateLeader = relationsByPid.get(processGroupId);
-    const groupLeader =
-      candidateLeader !== undefined &&
-      candidateLeader.processGroupId === processGroupId
-        ? candidateLeader
-        : undefined;
-    const provenGroup =
-      tokenOwnedGroupIds.has(processGroupId) ||
-      escapedProcessGroupIds.has(processGroupId);
-    if (
-      (groupLeader === undefined || !descendantPids.has(groupLeader.pid)) &&
-      !provenGroup &&
-      !sampledProcessGroupIds.has(processGroupId)
-    )
-      return {
-        cleaned: false,
-        reason:
-          "descendant process-group leader identity could not be verified",
-      };
-    if (
-      (groupLeader === undefined || !descendantPids.has(groupLeader.pid)) &&
-      !provenGroup
-    )
-      unverifiableSampledGroups.add(processGroupId);
-  }
-  const liveMembersByGroup = new Map<
-    number,
-    (typeof relationSnapshot.currentRelations)[number][]
-  >();
-  for (const relation of relationSnapshot.currentRelations) {
-    if (!processGroupIds.has(relation.processGroupId)) continue;
-    let bucket = liveMembersByGroup.get(relation.processGroupId);
-    if (bucket === undefined) {
-      bucket = [];
-      liveMembersByGroup.set(relation.processGroupId, bucket);
-    }
-    bucket.push(relation);
-  }
+  const signalableGroups: number[] = [];
   const tokenFailurePids = new Set(tokenOwned.failures.map(({ pid }) => pid));
-  for (const processGroupId of processGroupIds) {
-    const members = liveMembersByGroup.get(processGroupId);
-    if (members === undefined || members.length === 0) continue;
+  for (const [processGroupId, { members, unverifiedLeader }] of groups) {
+    if (members.length === 0) continue;
     const { failures, validatedMembers } = await processOwnershipFailures(
       members,
       ownership,
@@ -1106,10 +1102,7 @@ const createOwnedCleanupPlan = async (
       tokenOwned.identities,
       exitSettlement,
     );
-    if (
-      failures.length === 0 &&
-      unverifiableSampledGroups.has(processGroupId)
-    ) {
+    if (failures.length === 0 && unverifiedLeader) {
       for (const { pid } of validatedMembers) {
         if (!unresolved.has(pid))
           unresolved.set(pid, {
@@ -1120,21 +1113,14 @@ const createOwnedCleanupPlan = async (
           });
       }
     }
-    let hasScanFailure = false;
-    for (const member of members) {
-      if (tokenFailurePids.has(member.pid)) {
-        hasScanFailure = true;
-        break;
-      }
-    }
     for (const failure of failures)
       mergeProcessOwnershipFailure(unresolved, failure);
     if (
       failures.length === 0 &&
-      !hasScanFailure &&
-      !unverifiableSampledGroups.has(processGroupId)
+      !members.some(({ pid }) => tokenFailurePids.has(pid)) &&
+      !unverifiedLeader
     )
-      signalableGroups.add(processGroupId);
+      signalableGroups.push(processGroupId);
   }
   const unresolvedFailures = [...unresolved.values()];
   if (
@@ -1143,15 +1129,13 @@ const createOwnedCleanupPlan = async (
   )
     return cleanupValidationFailure(unresolvedFailures, tokenOwned.unverified);
   return {
-    signalOrder: [...signalableGroups]
-      .filter((groupId) => processGroupIds.has(groupId))
-      .sort((left, right) =>
-        left === ownership.processGroupId
-          ? -1
-          : right === ownership.processGroupId
-            ? 1
-            : left - right,
-      ),
+    signalOrder: signalableGroups.sort((left, right) =>
+      left === ownership.processGroupId
+        ? -1
+        : right === ownership.processGroupId
+          ? 1
+          : left - right,
+    ),
     tokenOwnedIdentities: tokenOwned.identities,
     unresolved: unresolvedFailures,
     unverified: tokenOwned.unverified,
@@ -1210,7 +1194,7 @@ const revalidateOwnedProcessGroup = async (
         escapedProcessGroupIds.add(groupId);
       const relationSnapshot = await readProcessRelationSnapshot(
         ownership,
-        settled.processes,
+        indexProcessListing(settled.processes),
         host,
       );
       if ("cleaned" in relationSnapshot) return relationSnapshot;
@@ -1659,7 +1643,7 @@ const environmentWithheldFromInspection = (
 };
 
 const scanTokenOwnedProcesses = async (
-  processes: readonly ProcessTableEntry[],
+  listing: ProcessListing,
   runId: string,
   host: ProcessOwnershipHost,
   captureBaseline: ProcessOwnershipBaseline | undefined,
@@ -1669,7 +1653,7 @@ const scanTokenOwnedProcesses = async (
 ): Promise<TokenOwnedProcessScan> => {
   if (host.processIdentities !== undefined)
     return scanWithOwnershipEvidence(
-      processes,
+      listing,
       runId,
       host,
       captureBaseline,
@@ -1678,7 +1662,7 @@ const scanTokenOwnedProcesses = async (
       initialIdentities,
     );
 
-  const candidates = processes;
+  const candidates = listing.processes;
   const failures: ProcessOwnershipValidationFailure[] = [];
   const owned: ProcessTableEntry[] = [];
   const ownedIdentities = new Map<number, string | null>();
@@ -1705,7 +1689,7 @@ const scanTokenOwnedProcesses = async (
   const relatedGroupIds = new Set<number>();
   if (relation !== undefined) {
     relatedPids.add(relation.leaderPid);
-    for (const descendant of descendantsOf([relation.leaderPid], processes))
+    for (const descendant of descendantsOf([relation.leaderPid], candidates))
       relatedPids.add(descendant.pid);
     relatedGroupIds.add(relation.processGroupId);
     for (const processGroupId of relation.sampledProcessGroupIds ?? [])
@@ -1763,7 +1747,7 @@ const scanTokenOwnedProcesses = async (
 };
 
 const scanWithOwnershipEvidence = async (
-  listedProcesses: readonly ProcessTableEntry[],
+  { processes: listedProcesses, listedPids }: ProcessListing,
   runId: string,
   host: ProcessOwnershipHost,
   captureBaseline: ProcessOwnershipBaseline | undefined,
@@ -1790,7 +1774,6 @@ const scanWithOwnershipEvidence = async (
       identities: new Map(),
     };
   const observationRows = evidenceOwner.rowsForObservation(listedProcesses);
-  const listedPids = new Set(listedProcesses.map(({ pid }) => pid));
   const baseline = new Map(
     (captureBaseline ?? []).map(({ pid, identity }) => [pid, identity]),
   );

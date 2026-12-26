@@ -208,7 +208,7 @@ const withUnreadUnits = (
   if (coverage.reason !== null) unread.push(coverage.reason);
   if (debugInfo.state === "read" && debugInfo.unreadCopies > 0)
     unread.push(
-      `${String(debugInfo.unreadCopies)} further .debug_info section(s) were not read, so total_units covers the first only.`,
+      `${String(debugInfo.unreadCopies)} further .debug_info section(s) were not read, so total_units covers only the copy that was read.`,
     );
   return unread.length === 0
     ? coverage

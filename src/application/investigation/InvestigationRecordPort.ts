@@ -1,6 +1,7 @@
 import type { Evidence } from "../../domain/evidence.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import type { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import type { UnknownRegistryError } from "../../domain/unknownRegistryError.js";
 import type {
   RecordUnknownInput,
@@ -57,7 +58,14 @@ export interface UnknownRegistryPort {
     filters?: Pick<UnknownQuery, "status" | "severity" | "domain">,
   ): ResidualUnknown[];
   listUnknownsPage(query?: UnknownQuery): UnknownPage;
-  listUnresolvedUnknownIds(prefix: string): string[];
+  listUnknownsPageForRequest(
+    query: UnknownQuery,
+    signal: AbortSignal,
+  ): Promise<Result<UnknownPage, AnalysisError>>;
+  listUnresolvedUnknownIds(
+    prefix: string,
+    signal?: AbortSignal,
+  ): Promise<string[]>;
   verifyUnknownResolution(unknownId: string): Result<
     {
       readonly valid: boolean;
@@ -88,6 +96,10 @@ export interface InvestigationRecordPort
     EvidenceWriter,
     EvidenceUnknownWriter,
     UnknownRegistryPort {
+  snapshotEvidenceBundle(
+    operation: string,
+    signal?: AbortSignal,
+  ): Promise<Result<EvidenceBundle, AnalysisCancelledError>>;
   importEvidenceBundle(
     bundle: unknown,
   ): Result<EvidenceImportReceipt, AnalysisError>;

@@ -1,5 +1,5 @@
 import {
-  AnalysisError,
+  type AnalysisError,
   sourcePublicationRecoveryOf,
 } from "../domain/analysisErrorBase.js";
 import {
@@ -8,14 +8,10 @@ import {
   type AnalysisErrorProjection,
 } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import type {
-  DirectAnalysisContext,
-  DirectAnalysisResult,
-} from "../application/DirectAnalysisCleanup.js";
+import type { DirectAnalysisResult } from "../application/DirectAnalysisCleanup.js";
 import {
   CliOutcome,
   cliAnalysisFailure,
-  cliFailureOutcome,
   cliNestedAnalysisFailure,
 } from "../cliLogging.js";
 import { withEvidenceCallerInputPath } from "../domain/evidence.js";
@@ -80,10 +76,14 @@ const cleanupIncompleteRetry = (failure: AnalysisError) => {
   return retry === "same_call" ? "change_first" : retry;
 };
 
-const directFailureProjection = (
-  { callerInputPath, cleanup: failed }: DirectAnalysisContext,
-  error: AnalysisError,
-): AnalysisErrorProjection => {
+const directFailureProjection = ({
+  callerInputPath,
+  cleanup: failed,
+  error,
+}: Extract<
+  DirectAnalysisResult<unknown>,
+  { ok: false }
+>): AnalysisErrorProjection => {
   const project = (failure: AnalysisError) =>
     projectInvocationFailure(failure, callerInputPath);
   if (failed === undefined) return project(error);
@@ -149,20 +149,12 @@ const directFailureProjection = (
   };
 };
 
-export const directFailureOutcome = (
-  result: DirectAnalysisContext & { readonly error: AnalysisError | JsonValue },
-): CliOutcome<JsonValue> =>
-  result.error instanceof AnalysisError
-    ? cliAnalysisFailure(
-        directFailureProjection(result, result.error),
-        "Analysis failed",
-      )
-    : cliFailureOutcome(result.error);
-
-export const directAnalysisOutcome = (
-  result: DirectAnalysisResult<unknown>,
-): CliOutcome =>
-  result.ok ? new CliOutcome(result.value) : directFailureOutcome(result);
+export const directAnalysisOutcome = <Value>(
+  result: DirectAnalysisResult<Value>,
+): CliOutcome<Value | JsonValue> =>
+  result.ok
+    ? new CliOutcome(result.value)
+    : cliAnalysisFailure(directFailureProjection(result), "Analysis failed");
 
 export const sessionStatusOutcome = (
   result: DirectAnalysisResult<JsonValue>,

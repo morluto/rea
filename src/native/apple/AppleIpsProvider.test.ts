@@ -1,3 +1,10 @@
+import * as ranges from "../../filesystem/readFileHandleRange.js";
+import {
+  CPU,
+  fatImage,
+  fatSliceRange,
+  machoImage,
+} from "../../artifacts/apple/MachoImage.fixture.js";
 import { appendFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -94,6 +101,49 @@ it("retains the IPS and verified identity without publishing a changed Mach-O jo
           path: joinPath,
           sha256: createHash("sha256").update(image).digest("hex"),
           bytes: image.length,
+        },
+      },
+    });
+  } finally {
+    spy.mockRestore();
+    await provider.close();
+  }
+});
+
+it("retains the IPS without publishing a join when a FAT slice read ends early", async () => {
+  const root = await createTestTempDirectory("rea-ips-short-");
+  const path = join(root, "report.ips");
+  const joinPath = join(root, "image.bin");
+  await writeFile(path, appleIpsBytes());
+  const image = fatImage([
+    { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64 }) },
+  ]);
+  await writeFile(joinPath, image);
+  const input = inspectAppleIpsInputSchema.parse({ path, join_path: joinPath });
+  const provider = new AppleIpsProvider();
+  const { offset } = fatSliceRange(image, 0);
+  const read = ranges.readFileHandleRange;
+  const spy = vi.spyOn(ranges, "readFileHandleRange");
+  try {
+    expect(await provider.inspect(input)).toMatchObject({
+      ok: true,
+      value: { join: { status: "selected" } },
+    });
+    spy.mockImplementation(async (...args) => {
+      const bytes = await read(...args);
+      return args[1] === offset ? bytes.subarray(0, 7) : bytes;
+    });
+    const result = await provider.inspect(input);
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisArtifactChangedError",
+        integrityCheck: "read-coverage",
+        path: joinPath,
+        partialObservation: {
+          artifact: { path },
+          join: null,
+          join_artifact: { path: joinPath, bytes: image.length },
         },
       },
     });

@@ -51,6 +51,10 @@ cliTest(
       await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
     );
     expect(graph.manifest.root_format).toBe("iso9660");
+    expect(graph.coverage.status).toBe("unknown");
+    expect(graph.limitations).toContain(
+      "5 nonzero byte(s) in the ISO 9660 system area, the first at offset 0, were not interpreted.",
+    );
   },
 );
 
@@ -82,6 +86,7 @@ cliTest(
         },
       ],
     });
+    bytes.write("NSO0", 0, "ascii");
     await writeFile(source, bytes);
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],

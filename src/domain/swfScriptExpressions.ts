@@ -37,6 +37,7 @@ export type Avm1Operand =
   | "constant"
   | "undefined"
   | "reference"
+  | { readonly timeline: boolean; readonly discardable: boolean }
   | "call"
   | "delete"
   | number;
@@ -150,13 +151,16 @@ export const isScriptKeyword = (name: string) =>
     name,
   );
 
+export const isScriptIdentifierName = (name: string) =>
+  /^[A-Za-z_$][\w$]*$/u.test(name);
+
 export const scriptIdentifier = (
   name: string | undefined,
   offset: number,
 ): string => {
   if (
     name === undefined ||
-    !/^[A-Za-z_$][\w$]*$/u.test(name) ||
+    !isScriptIdentifierName(name) ||
     isScriptKeyword(name)
   )
     throw new ScriptStop("unsupported", offset);

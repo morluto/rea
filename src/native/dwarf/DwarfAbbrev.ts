@@ -14,7 +14,11 @@ interface AbbrevWorkBudget {
   remaining: number;
 }
 
-const workExhausted = (): DwarfAbbrevTable => ({
+type AbbrevFailure =
+  | { readonly kind: "malformed"; readonly message: string }
+  | { readonly kind: "budget"; readonly message: string };
+
+const workExhausted = (): AbbrevFailure => ({
   kind: "budget",
   message: `Abbreviation decoding exceeds the ${String(MAX_ABBREV_PARSE_STEPS)}-step aggregate parsing work allowance`,
 });
@@ -39,8 +43,7 @@ export type DwarfAbbrevTable =
       readonly entries: ReadonlyMap<number, DwarfAbbrevEntry>;
       readonly end: number;
     }
-  | { readonly kind: "malformed"; readonly message: string }
-  | { readonly kind: "budget"; readonly message: string };
+  | AbbrevFailure;
 
 export class DwarfAbbrevCache {
   readonly #cache = new Map<number, DwarfAbbrevTable>();
@@ -52,7 +55,9 @@ export class DwarfAbbrevCache {
     readonly little: boolean,
   ) {}
 
-  get(offset: number): DwarfAbbrevTable {
+  get(offset: number): DwarfAbbrevTable | { readonly kind: "out-of-range" } {
+    if (offset < 0 || offset >= this.bytes.length)
+      return { kind: "out-of-range" };
     const cached = this.#cache.get(offset);
     if (cached !== undefined) {
       this.#cache.delete(offset);
@@ -92,11 +97,6 @@ const parseAbbrevTable = (
   offset: number,
   work: AbbrevWorkBudget,
 ): DwarfAbbrevTable => {
-  if (offset < 0 || offset > bytes.length)
-    return {
-      kind: "malformed",
-      message: "Abbreviation offset is outside .debug_abbrev",
-    };
   const cursor = new DwarfCursor(bytes, little);
   cursor.offset = offset;
   const entries = new Map<number, DwarfAbbrevEntry>();
@@ -132,63 +132,71 @@ const parseAbbrevTable = (
         kind: "malformed",
         message: "Abbreviation tag is out of range",
       };
+    if (tag === 0)
+      return {
+        kind: "malformed",
+        message: "Abbreviation tag must be nonzero",
+      };
     if (entries.has(code))
       return {
         kind: "malformed",
         message: `Duplicate abbreviation code ${String(code)}`,
       };
-    const attributes: DwarfAbbrevAttribute[] = [];
-    let hasLowPc = false;
-    for (;;) {
-      if (work.remaining <= 0) return workExhausted();
-      work.remaining -= 1;
-      const name = cursor.ulebSafe();
-      const form = cursor.ulebSafe();
-      if (name === -1 || form === -1)
-        return {
-          kind: "malformed",
-          message: "Abbreviation attribute list is truncated",
-        };
-      if (name === 0 && form === 0) break;
-      if (name === 0 || form === 0)
-        return {
-          kind: "malformed",
-          message: "Abbreviation attribute name and form must both be nonzero",
-        };
-      if (attributes.length >= MAX_DWARF_ABBREV_ATTRIBUTES)
-        return {
-          kind: "budget",
-          message: `Abbreviation exceeds ${String(MAX_DWARF_ABBREV_ATTRIBUTES)} attributes`,
-        };
-      if (
-        name === -2 ||
-        form === -2 ||
-        name > 0xffff_ffff ||
-        form > 0xffff_ffff
-      )
-        return {
-          kind: "malformed",
-          message: "Abbreviation attribute or form is out of range",
-        };
-      if (name === DW_AT_LOW_PC) hasLowPc = true;
-      let implicit: bigint | null = null;
-      if (form === DW_FORM_IMPLICIT_CONST) {
-        const constant = cursor.sleb();
-        if (!constant.ok)
-          return {
-            kind: "malformed",
-            message: "DW_FORM_implicit_const is missing its abbreviation value",
-          };
-        implicit = constant.value;
-      }
-      attributes.push({ name, form, implicit });
-    }
+    const spec = readAbbrevAttributes(cursor, work);
+    if ("kind" in spec) return spec;
     entries.set(code, {
       code,
       tag,
       children: children === 1,
-      hasLowPc,
-      attributes,
+      hasLowPc: spec.hasLowPc,
+      attributes: spec.attributes,
     });
+  }
+};
+
+const readAbbrevAttributes = (
+  cursor: DwarfCursor,
+  work: AbbrevWorkBudget,
+): Pick<DwarfAbbrevEntry, "attributes" | "hasLowPc"> | AbbrevFailure => {
+  const attributes: DwarfAbbrevAttribute[] = [];
+  let hasLowPc = false;
+  for (;;) {
+    if (work.remaining <= 0) return workExhausted();
+    work.remaining -= 1;
+    const name = cursor.ulebSafe();
+    const form = cursor.ulebSafe();
+    if (name === -1 || form === -1)
+      return {
+        kind: "malformed",
+        message: "Abbreviation attribute list is truncated",
+      };
+    if (name === 0 && form === 0) return { attributes, hasLowPc };
+    if (name === 0 || form === 0)
+      return {
+        kind: "malformed",
+        message: "Abbreviation attribute name and form must both be nonzero",
+      };
+    if (attributes.length >= MAX_DWARF_ABBREV_ATTRIBUTES)
+      return {
+        kind: "budget",
+        message: `Abbreviation exceeds ${String(MAX_DWARF_ABBREV_ATTRIBUTES)} attributes`,
+      };
+    if (name === -2 || form === -2 || name > 0xffff_ffff || form > 0xffff_ffff)
+      return {
+        kind: "malformed",
+        message: "Abbreviation attribute or form is out of range",
+      };
+    if (name === DW_AT_LOW_PC) hasLowPc = true;
+    let implicit: bigint | null = null;
+    if (form === DW_FORM_IMPLICIT_CONST) {
+      const constant = cursor.sleb();
+      if (!constant.ok)
+        return {
+          kind: "malformed",
+          message: "DW_FORM_implicit_const is missing its abbreviation value",
+        };
+      implicit = constant.value;
+    }
+    attributes.push({ name, form, implicit });
   }
 };

@@ -46,28 +46,98 @@ it("does not emit progress without a negotiated token", async () => {
   expect(notify).not.toHaveBeenCalled();
 });
 
-it("stops awaiting progress on cancellation and observes a late write failure", async () => {
-  const write = phaseGate();
+it.each([undefined, "workflow"] as const)(
+  "stops awaiting a blocked %s write on cancellation without starting another",
+  async (completion) => {
+    const write = phaseGate();
+    const controller = new AbortController();
+    const notify = vi.fn(() => write.hold());
+    const reporter = mcpProgressReporter(
+      {
+        mcpReq: {
+          _meta: { progressToken: "token" },
+          notify,
+          signal: controller.signal,
+        },
+      },
+      completion,
+    );
+    const update = {
+      phase: "native",
+      completed: 0,
+      total: null,
+      message: "working",
+    };
+    const reporting = reporter.report(update);
+    expect(notify).toHaveBeenCalledOnce();
+    controller.abort();
+    await reporter.report({ ...update, phase: "cleanup", terminal: true });
+    await reporting;
+    write.reject(new Error("late transport failure"));
+    await reporter.report({ ...update, terminal: true });
+    expect(notify).toHaveBeenCalledOnce();
+  },
+);
+
+it("offers one terminal workflow update after cancellation without waiting for delivery", async () => {
   const controller = new AbortController();
-  const notify = vi.fn(() => write.hold());
-  const reporter = mcpProgressReporter({
-    mcpReq: {
-      _meta: { progressToken: "token" },
-      notify,
-      signal: controller.signal,
+  const write = phaseGate();
+  const notify = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockImplementation(() => write.hold());
+  const reporter = mcpProgressReporter(
+    {
+      mcpReq: {
+        _meta: { progressToken: "capture" },
+        notify,
+        signal: controller.signal,
+      },
     },
-  });
+    "workflow",
+  );
   const update = {
-    phase: "native",
+    phase: "running",
     completed: 0,
     total: null,
-    message: "working",
+    message: "active",
   };
-  const reporting = reporter.report(update);
-  expect(notify).toHaveBeenCalledOnce();
+  await reporter.report(update);
   controller.abort();
-  await reporting;
-  write.reject(new Error("late transport failure"));
-  await reporter.report({ ...update, terminal: true });
-  expect(notify).toHaveBeenCalledOnce();
+  await reporter.report({ ...update, phase: "settling" });
+  const terminal = {
+    ...update,
+    phase: "cleanup",
+    message: "disposition=cancelled",
+    terminal: true,
+  };
+  await reporter.report(terminal);
+  await reporter.report({ ...terminal, phase: "delivery" });
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(notify).toHaveBeenLastCalledWith({
+    method: "notifications/progress",
+    params: {
+      progressToken: "capture",
+      progress: 2,
+      message: "cleanup: disposition=cancelled",
+    },
+  });
+  write.reject(new Error("late cleanup delivery failure"));
+});
+
+it("keeps ordinary completion silent after cancellation", async () => {
+  const controller = new AbortController();
+  const notify = vi.fn().mockResolvedValue(undefined);
+  const reporter = mcpProgressReporter({
+    mcpReq: { _meta: { progressToken: 0 }, notify, signal: controller.signal },
+  });
+  controller.abort();
+  await reporter.report({
+    phase: "analysis",
+    completed: 1,
+    total: 1,
+    message: "failed",
+    terminal: true,
+  });
+  expect(notify).not.toHaveBeenCalled();
 });

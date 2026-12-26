@@ -264,20 +264,21 @@ export abstract class PositionalArtifactReader<
       this.assertOpen(signal);
       const refusal = this.contentRefusal(stored);
       if (refusal !== undefined) throw refusal;
-      if (stored.byteOffset === null || stored.declaredSize === null)
-        throw this.noPhysicalRange(stored);
+      const { byteOffset, declaredSize } = stored;
+      if (declaredSize === null) throw this.noPhysicalRange(stored);
       const lifecycle = this.#lifecycle.member(signal);
       const { signal: streamSignal, cancellationFailure } = lifecycle;
-      const source =
-        this.entrySource(stored, carrier, lifecycle) ??
-        (stored.declaredSize === 0
-          ? undefined
-          : readFileHandleChunks(carrier.handle, {
-              start: stored.byteOffset,
-              end: stored.byteOffset + stored.declaredSize - 1,
-              signal: streamSignal,
-              cancellationFailure,
-            }));
+      let source = this.entrySource(stored, carrier, lifecycle);
+      if (source === undefined) {
+        if (byteOffset === null) throw this.noPhysicalRange(stored);
+        if (declaredSize > 0)
+          source = readFileHandleChunks(carrier.handle, {
+            start: byteOffset,
+            end: byteOffset + declaredSize - 1,
+            signal: streamSignal,
+            cancellationFailure,
+          });
+      }
       const output = this.#entryStream(stored, lifecycle);
       ownArtifactStream(source, output, {
         scope: this.#scope,

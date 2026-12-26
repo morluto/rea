@@ -41,6 +41,7 @@ export const scriptClass = (
 interface ExportLimits {
   maxStack: number;
   scopeLimit: number;
+  initialScope?: number;
   parameterNames?: readonly (string | null)[];
   methodCount?: number;
 }
@@ -127,7 +128,10 @@ export const classDeclaration = (
   const cursor = new AbcCursor(input.reader);
   cursor.offset = 2;
   cursor.skipDebug(strings);
-  if (cursor.byte() !== 0x64) return false;
+  const receiver = cursor.byte();
+  if (receiver === 0x65) {
+    if (cursor.byte() !== 0 || limits.initialScope !== 0) return false;
+  } else if (receiver !== 0x64) return false;
   const setup = cursor.offset;
   const { name, base, interfaces, is_sealed, is_final } = definition;
   const isInterface = definition.kind === "interface";
@@ -141,11 +145,15 @@ export const classDeclaration = (
       typeof id !== "number" ||
       base === name ||
       cursor.byte() !== 0x60 ||
-      cursor.uint() !== id ||
-      cursor.byte() !== 0x30 ||
-      cursor.byte() !== 0x60 ||
       cursor.uint() !== id
     )
+      return false;
+    const offset = cursor.offset;
+    const op = cursor.byte();
+    if (op === 0x2a) {
+      if (limits.maxStack < 3) throw new ScriptStop("malformed", offset);
+      if (cursor.byte() !== 0x30) return false;
+    } else if (op !== 0x30 || cursor.byte() !== 0x60 || cursor.uint() !== id)
       return false;
   }
   if (cursor.byte() !== 0x58 || cursor.uint() !== index) return false;

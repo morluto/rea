@@ -15,6 +15,56 @@ import {
 } from "./ProcessOwnershipObservation.js";
 import { readRunTokenCarriers } from "./ProcessRunTokenObservations.js";
 
+const observer = 42010;
+const sibling = 42011;
+it.each([
+  {
+    case: "completed observer",
+    completedPid: observer,
+    parent: process.pid,
+    group: observer,
+    expected: [sibling],
+  },
+  {
+    case: "unreported PID",
+    completedPid: undefined,
+    parent: process.pid,
+    group: observer,
+    expected: [observer, sibling],
+  },
+  {
+    case: "different parent",
+    completedPid: observer,
+    parent: process.pid + 1,
+    group: observer,
+    expected: [observer, sibling],
+  },
+  {
+    case: "different group",
+    completedPid: observer,
+    parent: process.pid,
+    group: sibling,
+    expected: [observer, sibling],
+  },
+])(
+  "checks the inventory process against its own listing ($case)",
+  async ({ completedPid, parent, group, expected }) => {
+    const host = createSystemProcessOwnershipHost("linux", {});
+    const stdout = [
+      `${observer} ${parent} ${group} 501 R ps -axo`,
+      `${sibling} ${process.pid} ${sibling} 501 R ps -axo`,
+    ].join("\n");
+    processList.mockReset().mockResolvedValue({ stdout, completedPid });
+    const processes = await host.listProcesses();
+    expect(processList).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      expect.any(Array),
+      expect.objectContaining({ includeCompletedPid: true }),
+    );
+    expect(processes.map(({ pid }) => pid)).toEqual(expected);
+  },
+);
+
 const routes = ["list", "carriers"] as const;
 const reasons = [
   null,

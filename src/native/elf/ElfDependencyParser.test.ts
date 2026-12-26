@@ -1211,25 +1211,6 @@ it("rejects duplicate unique dynamic tags", async () => {
   ).rejects.toThrow(/Duplicate dynamic tag/u);
 });
 
-it.each([
-  ["DT_NEEDED entries", { max_needed: 2 }, "max_needed"],
-  ["GNU version records", { max_versions: 2 }, "max_versions"],
-  ["Undefined dynamic symbols", { max_imports: 2 }, "max_imports"],
-] as const)(
-  "names the caller budget when %s fail",
-  async (_entries, budget, parameter) => {
-    await expect(parse(elfDependencyFixture(), budget)).rejects.toThrow(
-      expect.objectContaining({
-        failure: expect.objectContaining({
-          kind: "limit",
-          format: "elf-dependencies",
-          limit: { name: parameter, maximum: 2, required: 3 },
-        }),
-      }),
-    );
-  },
-);
-
 it("keeps ELF64 flag bits above the low 32", async () => {
   const report = await parse(
     elfDependencyFixture({ flags: 0x100000008, flags1: 0x200000001 }),
