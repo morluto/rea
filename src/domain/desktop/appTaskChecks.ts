@@ -6,6 +6,8 @@ import {
   countComparison,
   type CountCheck,
   type DesktopTaskCheck,
+  type DesktopTaskCheckInput,
+  isPointerCheck,
   type PointerCheck,
 } from "./appTask.js";
 import type { DesktopStatePath } from "./desktopState.js";
@@ -118,6 +120,10 @@ const viewOf = (
     return fail(`${check.file} is binary and has no view`);
   if (format !== undefined && entry.format !== format)
     return fail(`${check.file} is read as ${entry.format}, not ${format}`);
+  if (entry.format === "text" && isPointerCheck(check))
+    return fail(
+      `${check.file} is read as text, which does not support pointer checks`,
+    );
   return {
     view: entry.view,
     truncated: truncatedView(entry.format, entry.view),
@@ -532,6 +538,10 @@ const verdict = (
       return memberVerdict(check, entry, shown);
   }
 };
+
+export const passesWithoutFile = (check: DesktopTaskCheckInput): boolean =>
+  check.kind !== "screen_judge" &&
+  verdict({ ...check, id: "draft" }, undefined, () => "").passed;
 
 export const evaluateTaskChecks = (
   checks: readonly DesktopTaskCheck[],

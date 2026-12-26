@@ -45,6 +45,7 @@ import { classifyAnalysisError } from "./analysisErrorClassification.js";
 import {
   analysisRefusalMessage,
   analysisRefusalRemediation,
+  artifactReaderLimitRemediation,
 } from "./analysisRefusal.js";
 import {
   primaryAnalysisError,
@@ -213,18 +214,11 @@ export const analysisErrorRemediationAction = (
     if (refusal !== undefined)
       return analysisRefusalRemediation(refusal, callerLifetime);
     if (error.remediationAction !== undefined) return error.remediationAction;
+    if (error.readerLimit !== undefined)
+      return artifactReaderLimitRemediation(error.operation, error.readerLimit);
+    if (error.reason === "limit" && error.boundary === "capacity")
+      return "Use an artifact within the capacity reported in details.detail. Changing output detail or retrying the unchanged input does not remove this boundary.";
   }
-  if (
-    error instanceof ArtifactOperationError &&
-    error.readerLimit !== undefined
-  )
-    return error.userMessage ?? error.detail ?? error.message;
-  if (
-    error instanceof ArtifactOperationError &&
-    error.reason === "limit" &&
-    error.boundary === "capacity"
-  )
-    return "Use an artifact within the capacity reported in details.detail. Changing output detail or retrying the unchanged input does not remove this boundary.";
   if (error instanceof EvidenceReferenceError)
     return error.reason === "missing" &&
       error.referenceScope === "retained-closure"

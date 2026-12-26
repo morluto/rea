@@ -1,6 +1,6 @@
 import type { RegisteredTool } from "@modelcontextprotocol/server";
 import type { z } from "zod";
-import type { ToolFamilyId } from "../contracts/toolFamilyIds.js";
+import type { ToolSelectionId } from "../contracts/toolFamilyIds.js";
 import { err, ok } from "../domain/result.js";
 import {
   excludedFamilyRecovery,
@@ -117,13 +117,19 @@ export class ProgressiveToolCatalog {
     return this.tools.get(name)?.registered.enabled === false;
   }
 
-  private inputSchemaFor(registered: RegisteredTool): Record<string, unknown> {
+  private async inputSchemaFor(
+    registered: RegisteredTool,
+    signal: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    signal.throwIfAborted();
     let schema = this.inputSchemas.get(registered);
     if (schema === undefined) {
       schema = (registered.inputSchema?.["~standard"].jsonSchema.input({
         target: "draft-2020-12",
       }) as Record<string, unknown> | undefined) ?? { type: "object" };
       this.inputSchemas.set(registered, schema);
+      await dispatchQueuedInterrupts();
+      signal.throwIfAborted();
     }
     return schema;
   }
@@ -152,7 +158,7 @@ export class ProgressiveToolCatalog {
 
   private exactNames(requested: readonly string[]) {
     const names = new Set<string>();
-    const excluded = new Map<ToolFamilyId, ExcludedToolFamily>();
+    const excluded = new Map<ToolSelectionId, ExcludedToolFamily>();
     const issues: AnalysisInputIssue[] = [];
     let unknown = false;
     for (const [index, name] of requested.entries()) {
@@ -161,14 +167,16 @@ export class ProgressiveToolCatalog {
       if (this.inventory.has(name)) continue;
 
       const reason = this.host.lookupFailure(name);
-      if (reason?.kind === "excluded") excluded.set(reason.family, reason);
+      if (reason?.kind === "excluded") excluded.set(reason.selector, reason);
       else unknown = true;
       issues.push({
         path: ["names", index],
         reason: "invalid_value",
         message:
           reason?.kind === "excluded"
-            ? `${name} needs the ${reason.family} family.`
+            ? reason.selector === reason.family
+              ? `${name} needs the ${reason.family} family.`
+              : `${name} needs the ${reason.selector} selector or the ${reason.family} family.`
             : name,
       });
     }
@@ -218,17 +226,24 @@ export class ProgressiveToolCatalog {
       name,
       ...this.inventory.get(name)!,
     }));
-    const tools = selected.map(
-      ({ name, description, fullDescription, registered }) => ({
+    const tools = [];
+    for (const { name, description, fullDescription, registered } of selected) {
+      const entry = {
         name,
         description: names !== undefined ? fullDescription : description,
-        ...(input.load
-          ? { input_schema: this.inputSchemaFor(registered) }
-          : {}),
-      }),
-    );
-    const loading = input.load ? new Set(page) : undefined;
-    if (loading !== undefined) {
+      };
+      tools.push(
+        input.load
+          ? {
+              ...entry,
+              input_schema: await this.inputSchemaFor(registered, signal),
+            }
+          : entry,
+      );
+    }
+    let loading: ReadonlySet<string> | undefined;
+    if (input.load) {
+      loading = new Set(page);
       await dispatchQueuedInterrupts();
       signal.throwIfAborted();
     }

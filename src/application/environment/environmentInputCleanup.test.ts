@@ -13,23 +13,17 @@ it.each([false, true])(
     const files = await writeEnvironmentServeFiles(root);
     const original = OwnedFileHandle.prototype.close;
     let owner: OwnedFileHandle | undefined;
+    const first = (handle: OwnedFileHandle) => (owner ??= handle);
     let attempts = 0;
-    let released = false;
-    const firstOwner = (value: OwnedFileHandle): OwnedFileHandle => {
-      owner ??= value;
-      return owner;
-    };
+    const failure = Object.assign(new Error("controlled input close failure"), {
+      code: "EIO",
+    });
     const close = vi
       .spyOn(OwnedFileHandle.prototype, "close")
       .mockImplementation(function (this: OwnedFileHandle) {
-        if (this === firstOwner(this)) {
+        if (this === first(this)) {
           attempts += 1;
-          if (!released && (persistent || attempts === 1))
-            return Promise.reject(
-              Object.assign(new Error("controlled input close failure"), {
-                code: "EIO",
-              }),
-            );
+          if (persistent || attempts === 1) return Promise.reject(failure);
         }
         return original.call(this);
       });
@@ -40,24 +34,28 @@ it.each([false, true])(
       );
       if (!persistent) {
         expect(result.ok).toBe(true);
-        expect(attempts).toBe(2);
       } else {
         if (result.ok) throw new Error("Expected cleanup refusal");
         expect(result.error).toMatchObject({
           _tag: "AnalysisOutputError",
           operation: "environment-export",
           cleanupIncomplete: true,
+          diagnostics: {
+            input_path: files.manifestPath,
+            input_role: "manifest",
+          },
         });
-        const failure = result.error.cause;
-        expect(failure).toBeInstanceOf(ArtifactFileCleanupFailure);
-        if (!(failure instanceof ArtifactFileCleanupFailure))
+        const cause = result.error.cause;
+        if (!(cause instanceof ArtifactFileCleanupFailure))
           throw new Error("Missing exact cleanup owner");
-        released = true;
-        await failure.cleanupLease.release();
+        expect(owner?.handle.fd).toBeGreaterThanOrEqual(0);
+        close.mockRestore();
+        await cause.cleanupLease.release();
         expect(result.error.cleanupIncomplete).toBe(false);
       }
+      expect(attempts).toBe(2);
+      expect(owner?.handle.fd).toBe(-1);
     } finally {
-      released = true;
       close.mockRestore();
       if (owner !== undefined) await original.call(owner);
     }

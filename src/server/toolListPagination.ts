@@ -7,6 +7,7 @@ import {
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 import { jsonByteLength } from "../domain/jsonSerialization.js";
+import { jsonValueByteLengthSteps } from "../domain/jsonValueByteLength.js";
 import { toolsListPageBudgetConstraint } from "../domain/parseFailureAnalysisError.js";
 import { isRecord } from "../kernel/isRecord.js";
 import {
@@ -106,6 +107,35 @@ const pageToolsListMessage = (
     },
   }) as JSONRPCMessage;
 
+const toolsListDigest = async (
+  tools: readonly unknown[],
+  signal: AbortSignal | undefined,
+): Promise<string | undefined> => {
+  const digest = digestCanonicalValue(tools, "tools/list");
+  if (signal === undefined) return digest;
+  await dispatchQueuedInterrupts();
+  return signal.aborted ? undefined : digest;
+};
+
+const measureToolBytes = async (
+  tool: unknown,
+  maximum: number,
+  signal: AbortSignal,
+): Promise<number | undefined> => {
+  const steps = jsonValueByteLengthSteps(tool, maximum);
+  try {
+    let step = steps.next();
+    while (!step.done) {
+      await dispatchQueuedInterrupts();
+      if (signal.aborted) return undefined;
+      step = steps.next();
+    }
+    return step.value;
+  } finally {
+    steps.return(0);
+  }
+};
+
 const pageFromOffset = async (
   message: JSONRPCResultResponse,
   tools: readonly unknown[],
@@ -115,24 +145,29 @@ const pageFromOffset = async (
     signal,
   }: {
     readonly offset: number;
-    readonly digest: () => string;
+    readonly digest: string | undefined;
     readonly signal: AbortSignal | undefined;
   },
   budget: McpToolsListPageBudget,
 ): Promise<JSONRPCMessage | undefined> => {
   const available =
     budget.bytes - jsonByteLength(pageToolsListMessage(message, [], undefined));
-  let end = offset;
+  const pageEndBytes: number[] = [];
   let bytes = 0;
   let nextCheckpoint = PAGE_SIZING_CHECKPOINT_BYTES;
-  while (end < tools.length) {
-    const separator = Number(end > offset);
+  for (let index = offset; index < tools.length; index++) {
+    const separator = Number(index > offset);
     const remaining = available - bytes - separator;
     if (remaining < 0) break;
-    const size = jsonByteLength(tools[end] ?? null, remaining);
+    const tool = tools[index] ?? null;
+    const size =
+      signal === undefined
+        ? jsonByteLength(tool, remaining)
+        : await measureToolBytes(tool, remaining, signal);
+    if (size === undefined) return undefined;
     if (size > remaining) break;
     bytes += size + separator;
-    end++;
+    pageEndBytes.push(bytes);
     if (signal !== undefined && bytes >= nextCheckpoint) {
       await dispatchQueuedInterrupts();
       if (signal.aborted) return undefined;
@@ -143,25 +178,23 @@ const pageFromOffset = async (
     await dispatchQueuedInterrupts();
     if (signal.aborted) return undefined;
   }
-  if (end === tools.length && available >= 0)
+  if (offset + pageEndBytes.length === tools.length && available >= 0)
     return offset === 0
       ? message
       : pageToolsListMessage(message, tools.slice(offset), undefined);
-  while (end > offset) {
-    const nextCursor = encodeToolListCursor({
-      v: 1,
-      offset: end,
-      digest: digest(),
-    });
+  while (pageEndBytes.length > 0) {
+    digest ??= await toolsListDigest(tools, signal);
+    if (digest === undefined) return undefined;
+    const end = offset + pageEndBytes.length;
+    const fittedBytes = pageEndBytes.pop()!;
+    const nextCursor = encodeToolListCursor({ v: 1, offset: end, digest });
     const cursorBytes = jsonByteLength({ nextCursor }) - 1;
-    if (bytes + cursorBytes <= available)
+    if (fittedBytes + cursorBytes <= available)
       return pageToolsListMessage(
         message,
         tools.slice(offset, end),
         nextCursor,
       );
-    end--;
-    if (end > offset) bytes -= jsonByteLength(tools[end] ?? null) + 1;
   }
   return toolsListPageBudgetError(
     message,
@@ -184,18 +217,17 @@ export const paginateToolsList = async (
   )
     return message;
   const tools = message.result.tools as readonly unknown[];
-  let catalogDigest: string | undefined;
-  const digest = () =>
-    (catalogDigest ??= digestCanonicalValue(tools, "tools/list"));
-  let offset = 0;
+  let parsed: ToolListCursor | undefined;
   if (cursor !== undefined) {
-    const parsed = decodeToolListCursor(cursor);
+    parsed = decodeToolListCursor(cursor);
     if (parsed === undefined)
       return toolsListCursorError(
         message,
         "Invalid tools/list cursor. Restart tools/list without a cursor.",
       );
-    if (parsed.digest !== digest())
+    const digest = await toolsListDigest(tools, signal);
+    if (digest === undefined) return undefined;
+    if (parsed.digest !== digest)
       return toolsListCursorError(
         message,
         "The tool catalog changed while listing tools. Restart tools/list without a cursor.",
@@ -205,7 +237,11 @@ export const paginateToolsList = async (
         message,
         "The tools/list cursor is past the end of the catalog. Restart tools/list without a cursor.",
       );
-    offset = parsed.offset;
   }
-  return pageFromOffset(message, tools, { offset, digest, signal }, budget);
+  return pageFromOffset(
+    message,
+    tools,
+    { offset: parsed?.offset ?? 0, digest: parsed?.digest, signal },
+    budget,
+  );
 };

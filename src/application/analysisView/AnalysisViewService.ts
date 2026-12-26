@@ -42,6 +42,7 @@ import {
 import { prepareArtifactComparisonProjector } from "../../domain/analysisView/artifactComparisonView.js";
 import { prepareEvidenceJsonProjector } from "../../domain/analysisView/evidenceJsonView.js";
 import { prepareFileStringsSummaryProjector } from "../../domain/analysisView/fileStringsView.js";
+import { EXTRACT_ARTIFACT_OPERATION } from "../../domain/analysisView/artifactExtractionView.js";
 import {
   formatRecordPageSource,
   prepareArtifactOccurrencesProjector,
@@ -59,6 +60,7 @@ import {
 } from "./AnalysisViewRetention.js";
 import {
   analysisViewParentOf,
+  evidenceSummaryContext,
   projectEvidenceSummary,
   projectPreparedView,
   projectResolvedAnalysisView,
@@ -372,8 +374,10 @@ const projectInterruptibleResolvedView = async (
     view.kind === "summary" && parent.operation === "compare_artifacts";
   const fileStringsSummary =
     view.kind === "summary" && parent.operation === "inspect_file_strings";
-  const sourceToBundleSummary =
-    view.kind === "summary" && parent.operation === "compare_source_to_bundle";
+  const reportArraySummary =
+    view.kind === "summary" &&
+    (parent.operation === "compare_source_to_bundle" ||
+      parent.operation === EXTRACT_ARTIFACT_OPERATION);
   const scannedInventoryOccurrences =
     view.kind === "inventory" &&
     view.collection === "occurrences" &&
@@ -389,7 +393,7 @@ const projectInterruptibleResolvedView = async (
   if (
     signal === undefined ||
     (!fileStringsSummary &&
-      !sourceToBundleSummary &&
+      !reportArraySummary &&
       view.kind !== "evidence-json" &&
       view.kind !== "javascript-facts" &&
       view.kind !== "javascript-fact-groups" &&
@@ -460,6 +464,19 @@ export const summarizeOverBudgetEvidence = (
     evidence,
     prepareAnalysisViewProjection({ kind: "summary" }),
   );
+
+export const summarizeOverBudgetEvidenceCooperatively = (
+  evidence: Evidence,
+  signal?: AbortSignal,
+): Promise<Result<Evidence, AnalysisError>> => {
+  const { input, options } = evidenceSummaryContext(evidence);
+  return projectInterruptibleResolvedView(
+    input,
+    prepareAnalysisViewProjection(input.view),
+    evidence,
+    { ...options, signal, preserveParent: true, operation: evidence.operation },
+  );
+};
 
 export const summarizeRetainedAnalysis = (
   evidence: Evidence,

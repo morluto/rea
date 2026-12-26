@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlsplit
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup, Comment
@@ -273,6 +273,14 @@ def index_guide(site, edition, path, main, indexes):
         if owners.setdefault(identifier, heading.parent) is not heading.parent:
             raise ValueError(f"Duplicate guide section ID {identifier!r} on {route}")
         sections.setdefault(identifier, [label, quote(identifier, safe="")])
+    if parts in {("get-started",), ("faq",)}:
+        for summary in main.select("details[id] > summary:not([hidden], [hidden] *)"):
+            identifier = summary.parent["id"]
+            if not identifier or not (label := label_text(summary, visible_only=True)):
+                continue
+            if owners.setdefault(identifier, summary.parent) is not summary.parent:
+                raise ValueError(f"Duplicate guide section ID {identifier!r} on {route}")
+            sections.setdefault(identifier, [label, quote(identifier, safe="")])
     indexes.setdefault(edition, []).append({
         "title": title_text, "path": route, "sections": list(sections.values()),
     })
@@ -377,6 +385,9 @@ def prepare_markdown(site):
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
                     reference = node[attribute].strip(URL_EDGE_SPACE)
+                    resource_url = urlsplit(reference)
+                    if "//" in resource_url.path and not reference.startswith("/") and not resource_url.scheme:
+                        reference = urlsplit(canonical).path.rpartition("/")[0] + "/" + reference
                     destination = urljoin(canonical, reference).replace(" ", "%20")
                     destination = preserve_empty_delimiters(reference, destination)
                     destination = escape_entity_prefixes(destination.replace('\\', "%5C"))

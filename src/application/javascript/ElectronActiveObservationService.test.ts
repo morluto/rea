@@ -2,10 +2,9 @@ import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { electronActiveObservationInputSchema } from "../../domain/javascript/electronActiveObservation.js";
-import { err, ok } from "../../domain/result.js";
+import { ok } from "../../domain/result.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
 import { createElectronActiveObservationFixtureResult } from "../../domain/javascript/electronActiveObservation.fixture.js";
 import { withoutSearchPermission } from "../../../tests/fixtures/permissionDenial.js";
@@ -16,36 +15,36 @@ import { captureElectronScenario } from "./ElectronActiveObservationService.js";
 const SKIP_PERMISSIONS =
   process.platform === "win32" || process.getuid?.() === 0;
 
-const recordingProvider = () => {
-  const capture = vi.fn<ElectronActiveObservationPort["capture"]>(() =>
-    Promise.resolve(
-      err(
-        new AnalysisCapabilityUnavailableError(
-          "test",
-          "capture_electron_scenario",
-          "recording provider",
-        ),
-      ),
-    ),
-  );
-  const provider: ElectronActiveObservationPort = {
-    identity: () => ({ id: "test", name: "test", version: "1" }),
-    capture,
-  };
-  return { provider, capture };
-};
+const identity = () => ({ id: "test", name: "test", version: "1" });
+const recordingProvider = () => ({
+  identity,
+  capture: vi.fn<ElectronActiveObservationPort["capture"]>(),
+});
+
+const scenario = (application_path: string, application_root?: string) =>
+  electronActiveObservationInputSchema.parse({
+    executable_path: process.execPath,
+    application_path,
+    ...(application_root ? { application_root } : {}),
+  });
 
 const fixture = async () => {
   const root = await createTestTempDirectory("rea-electron-admission-");
-  const denied = join(root, "denied");
   const readable = join(root, "readable");
-  await mkdir(join(denied, "root"), { recursive: true });
   await mkdir(readable);
+  const application = join(readable, "main.js");
+  await writeFile(application, "module.exports = {};\n");
+  return { root, readable, application };
+};
+
+const denialFixture = async () => {
+  const paths = await fixture();
+  const denied = join(paths.root, "denied");
+  await mkdir(join(denied, "root"), { recursive: true });
   const executable = join(denied, "electron");
   await writeFile(executable, "#!/bin/sh\n", { mode: 0o755 });
   await writeFile(join(denied, "main.js"), "module.exports = {};\n");
-  await writeFile(join(readable, "main.js"), "module.exports = {};\n");
-  return { root, denied, readable, executable };
+  return { ...paths, denied, executable };
 };
 
 it
@@ -53,13 +52,13 @@ it
   .each(["application_path", "application_root", "executable_path"] as const)(
   "reports a search-denied %s as host access denial before any provider work",
   async (field) => {
-    const { denied, readable, executable } = await fixture();
+    const { denied, readable, executable } = await denialFixture();
     const selected = {
       application_path: join(denied, "main.js"),
       application_root: join(denied, "root"),
       executable_path: executable,
     }[field];
-    const { provider, capture } = recordingProvider();
+    const provider = recordingProvider();
     const result = await withoutSearchPermission(denied, () =>
       captureElectronScenario(
         provider,
@@ -83,16 +82,16 @@ it
         boundary: "filesystem-read",
       },
     });
-    expect(capture).not.toHaveBeenCalled();
+    expect(provider.capture).not.toHaveBeenCalled();
   },
 );
 
 it.skipIf(SKIP_PERMISSIONS)(
   "reports invalid selections before a host denial on another path",
   async () => {
-    const { root, denied } = await fixture();
+    const { root, denied } = await denialFixture();
     const missing = join(root, "missing.js");
-    const { provider, capture } = recordingProvider();
+    const provider = recordingProvider();
     const result = await withoutSearchPermission(denied, () =>
       captureElectronScenario(
         provider,
@@ -118,7 +117,7 @@ it.skipIf(SKIP_PERMISSIONS)(
         ],
       },
     });
-    expect(capture).not.toHaveBeenCalled();
+    expect(provider.capture).not.toHaveBeenCalled();
   },
 );
 
@@ -132,7 +131,7 @@ it.skipIf(SKIP_PERMISSIONS).each([
     const executable = join(root, "not-executable");
     await writeFile(executable, "not executable");
     await chmod(executable, mode);
-    const { provider, capture } = recordingProvider();
+    const provider = recordingProvider();
     const result = await captureElectronScenario(
       provider,
       electronActiveObservationInputSchema.parse({
@@ -155,21 +154,16 @@ it.skipIf(SKIP_PERMISSIONS).each([
         ],
       },
     });
-    expect(capture).not.toHaveBeenCalled();
+    expect(provider.capture).not.toHaveBeenCalled();
   },
 );
 
 it("rejects a regular-file application root before provider capture", async () => {
-  const { readable } = await fixture();
-  const { provider, capture } = recordingProvider();
+  const { application } = await fixture();
+  const provider = recordingProvider();
   const result = await captureElectronScenario(
     provider,
-    electronActiveObservationInputSchema.parse({
-      executable_path: process.execPath,
-      application_path: join(readable, "main.js"),
-      application_root: join(readable, "main.js"),
-      actions: [],
-    }),
+    scenario(application, application),
   );
   expect(result.ok).toBe(false);
   if (result.ok) return;
@@ -185,28 +179,30 @@ it("rejects a regular-file application root before provider capture", async () =
       ],
     },
   });
-  expect(capture).not.toHaveBeenCalled();
+  expect(provider.capture).not.toHaveBeenCalled();
 });
 
 it.each([false, true])(
   "admits readable selections with explicit root %s and hands canonical paths to the provider",
   async (explicitRoot) => {
-    const { readable } = await fixture();
-    const { provider, capture } = recordingProvider();
-    const application = join(readable, "main.js");
-    await captureElectronScenario(
-      provider,
-      electronActiveObservationInputSchema.parse({
-        executable_path: process.execPath,
-        application_path: application,
-        ...(explicitRoot ? { application_root: readable } : {}),
-        actions: [],
-      }),
+    const { root, readable, application } = await fixture();
+    const provider = recordingProvider();
+    provider.capture.mockResolvedValue(
+      ok(createElectronActiveObservationFixtureResult(application)),
     );
-    expect(capture).toHaveBeenCalledOnce();
-    expect(capture.mock.calls[0]?.[0]).toMatchObject({
+    const input = scenario(application, explicitRoot ? root : undefined);
+    const result = await captureElectronScenario(provider, input);
+    if (!result.ok) throw result.error;
+    const paths = {
+      executable_path: await realpath(process.execPath),
       application_path: application,
-      application_root: readable,
+      application_root: explicitRoot ? root : readable,
+    };
+    expect(provider.capture).toHaveBeenCalledOnce();
+    expect(provider.capture.mock.calls[0]?.[0]).toMatchObject(paths);
+    expect(result.value.parameters).toMatchObject({
+      ...input,
+      resolved_paths: paths,
     });
   },
 );
@@ -217,34 +213,24 @@ it.skipIf(process.platform === "win32")(
     const { root, readable } = await fixture();
     const alias = join(root, "selected-application");
     await symlink(readable, alias);
-    const input = electronActiveObservationInputSchema.parse({
-      executable_path: process.execPath,
-      application_path: join(alias, "main.js"),
-    });
+    const input = scenario(join(alias, "main.js"));
     const canonicalApplication = await realpath(input.application_path);
-    const capture = vi.fn<ElectronActiveObservationPort["capture"]>(() =>
-      Promise.resolve(
-        ok(createElectronActiveObservationFixtureResult(canonicalApplication)),
-      ),
+    const provider = recordingProvider();
+    provider.capture.mockResolvedValue(
+      ok(createElectronActiveObservationFixtureResult(canonicalApplication)),
     );
-    const result = await captureElectronScenario(
-      { identity: () => ({ id: "test", name: "test", version: "1" }), capture },
-      input,
-    );
-    expect(capture.mock.calls[0]?.[0]).toMatchObject({
+    const result = await captureElectronScenario(provider, input);
+    const paths = {
       executable_path: await realpath(process.execPath),
       application_path: canonicalApplication,
       application_root: await realpath(readable),
-    });
+    };
+    expect(provider.capture.mock.calls[0]?.[0]).toMatchObject(paths);
     if (!result.ok) throw result.error;
     expect(result.value.parameters).toEqual({
       ...input,
       scenario_sha256: digestCanonicalValue(input, "Electron scenario"),
-      resolved_paths: {
-        executable_path: await realpath(process.execPath),
-        application_path: canonicalApplication,
-        application_root: await realpath(readable),
-      },
+      resolved_paths: paths,
     });
     expect(result.value.parameters).not.toHaveProperty("application_root");
     expect(result.value.normalized_result).toMatchObject({
@@ -254,37 +240,33 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("does not enter the active provider after caller cancellation", async () => {
-  const { readable } = await fixture();
-  const { provider, capture } = recordingProvider();
+  const { application } = await fixture();
+  const provider = recordingProvider();
   const controller = new AbortController();
   const reason = { requested: "stop before capture" };
   controller.abort(reason);
   const result = await captureElectronScenario(
     provider,
-    electronActiveObservationInputSchema.parse({
-      executable_path: process.execPath,
-      application_path: join(readable, "main.js"),
-    }),
+    scenario(application),
     { signal: controller.signal },
   );
   expect(result).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisCancelledError", cause: reason },
   });
-  expect(capture).not.toHaveBeenCalled();
+  expect(provider.capture).not.toHaveBeenCalled();
 });
 
 it.each([false, true])(
   "validates completed active output before late cancellation (malformed: %s)",
   async (malformed) => {
-    const { readable } = await fixture();
+    const { application } = await fixture();
     const controller = new AbortController();
     const reason = { requested: "stop during capture finalization" };
-    const application = join(readable, "main.js");
     const report = createElectronActiveObservationFixtureResult(application);
     const result = await captureElectronScenario(
       {
-        identity: () => ({ id: "test", name: "test", version: "1" }),
+        identity,
         capture: async () => {
           controller.abort(reason);
           return ok(
@@ -294,10 +276,7 @@ it.each([false, true])(
           );
         },
       },
-      electronActiveObservationInputSchema.parse({
-        executable_path: process.execPath,
-        application_path: application,
-      }),
+      scenario(application),
       { signal: controller.signal },
     );
     expect(result).toMatchObject({
@@ -319,22 +298,18 @@ it.each([false, true])(
 it.each(["executable_path", "application_path"] as const)(
   "does not attest active output for another %s",
   async (field) => {
-    const { readable } = await fixture();
-    const application = join(readable, "main.js");
+    const { application } = await fixture();
     const report = createElectronActiveObservationFixtureResult(application);
     const changed = {
       ...report,
-      application: { ...report.application, [field]: join(readable, "other") },
+      application: { ...report.application, [field]: `${application}.other` },
     };
     const result = await captureElectronScenario(
       {
-        identity: () => ({ id: "test", name: "test", version: "1" }),
+        identity,
         capture: async () => ok(changed),
       },
-      electronActiveObservationInputSchema.parse({
-        executable_path: process.execPath,
-        application_path: application,
-      }),
+      scenario(application),
     );
     expect(result).toMatchObject({
       ok: false,
@@ -344,8 +319,7 @@ it.each(["executable_path", "application_path"] as const)(
 );
 
 it("does not invoke hidden provider getters while validating an active capture", async () => {
-  const { readable } = await fixture();
-  const application = join(readable, "main.js");
+  const { application } = await fixture();
   const report = createElectronActiveObservationFixtureResult(application);
   let getterCalls = 0;
   Object.defineProperty(report, "windows", {
@@ -358,13 +332,10 @@ it("does not invoke hidden provider getters while validating an active capture",
   await expect(
     captureElectronScenario(
       {
-        identity: () => ({ id: "test", name: "test", version: "1" }),
+        identity,
         capture: async () => ok(report),
       },
-      electronActiveObservationInputSchema.parse({
-        executable_path: process.execPath,
-        application_path: application,
-      }),
+      scenario(application),
     ),
   ).resolves.toMatchObject({
     ok: false,
@@ -374,19 +345,15 @@ it("does not invoke hidden provider getters while validating an active capture",
 });
 
 it("refuses active result extensions under its strict completed contract", async () => {
-  const { readable } = await fixture();
-  const application = join(readable, "main.js");
+  const { application } = await fixture();
   const report = createElectronActiveObservationFixtureResult(application);
   const result = await captureElectronScenario(
     {
-      identity: () => ({ id: "test", name: "test", version: "1" }),
+      identity,
       capture: async () =>
         ok({ ...report, provider_metadata: { source_id: "unsupported" } }),
     },
-    electronActiveObservationInputSchema.parse({
-      executable_path: process.execPath,
-      application_path: application,
-    }),
+    scenario(application),
   );
   expect(result).toMatchObject({
     ok: false,

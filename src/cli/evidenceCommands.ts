@@ -33,7 +33,7 @@ export const registerEvidenceCommands = (
 ): void => {
   registerCliCommand(cli, CLI_COMMANDS.evidenceImport, {
     description:
-      "Validate an Evidence bundle or analysis snapshot and count records and Unknown revisions in this process",
+      "Validate an Evidence bundle or analysis snapshot and count records and Unknown revisions. This CLI command does not retain them in an MCP session.",
     args: z.object({
       path: localPathStringSchema.describe(
         "Evidence bundle or snapshot JSON path",

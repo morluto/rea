@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import {
   adbHostFileName,
   type AdbHostFileNameReason,
@@ -11,6 +12,7 @@ import {
   type AdbDeviceObservation,
 } from "../domain/adb/adbDeviceAnalysis.js";
 
+import { pngSignatureOffset } from "../domain/pngHeader.js";
 import { parseAdbTransportIdentity } from "../domain/adb/adbTransportIdentity.js";
 
 const NO_SERIAL_PLACEHOLDER = "(no serial number)";
@@ -98,6 +100,24 @@ export const hasOnlySuccessfulAdbStartupNotices = (output: string): boolean => {
     offset = newline === -1 ? output.length : newline + 1;
   }
   return started;
+};
+
+const SCREENCAP_NOTICE_LINE = /^[\t\r\n\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]+\n$/u;
+
+export const splitScreencapOutput = (
+  output: Buffer,
+): { readonly png: Buffer; readonly notice: string | null } => {
+  const unsplit = { png: output, notice: null };
+  const offset = pngSignatureOffset(output);
+  if (offset <= 0) return unsplit;
+  const prefix = output.subarray(0, offset);
+  const text = prefix.toString("utf8");
+  if (!isUtf8(prefix) || !SCREENCAP_NOTICE_LINE.test(text)) return unsplit;
+  const notice = text.trim();
+  return {
+    png: output.subarray(offset),
+    notice: notice === "" ? null : notice,
+  };
 };
 
 export const parseAdbDevicesOutput = (

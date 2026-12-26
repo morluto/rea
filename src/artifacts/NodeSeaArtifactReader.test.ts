@@ -1598,3 +1598,37 @@ it.each([
     });
   },
 );
+
+it.each(["32-bit", "big-endian", "universal"] as const)(
+  "bounds a %s SEA section table to its segment command",
+  async (variant) => {
+    const wide = variant !== "32-bit";
+    const bytes =
+      variant === "universal"
+        ? nodeSeaUniversal(populated)
+        : nodeSeaMachO({
+            ...populated,
+            bits: wide ? 64 : 32,
+            littleEndian: variant !== "big-endian",
+          });
+    const base = variant === "universal" ? bytes.readUInt32BE(16) : 0;
+    const segment = base + (wide ? 32 : 28);
+    const countAt = segment + (wide ? 64 : 48);
+    if (variant === "big-endian") bytes.writeUInt32BE(2, countAt);
+    else bytes.writeUInt32LE(2, countAt);
+    const width = wide ? 80 : 68;
+    const handle = closedAfterTest(
+      await open(await writeCarrier("short-section-table", bytes), "r"),
+    );
+    await expect(locateNodeSea(handle, bytes.length)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "node-sea",
+        field: "section_table",
+        offset: segment + (wide ? 72 : 56),
+        extent: { availableBytes: width, requiredBytes: 2 * width },
+      },
+    });
+  },
+);

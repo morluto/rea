@@ -18,6 +18,7 @@ const COORDINATE = /^[0-9a-f]+:[0-9a-f]+$/iu;
 const SEGMENT_COLUMNS =
   /^([0-9a-f]+:[0-9a-f]+)[ \t]+([0-9a-f]+)[ \t]+C=(\S+)[ \t]+S=(\S+)[ \t]+G=(\S+)[ \t]+M=/iu;
 const SEGMENT_ATTRIBUTE = /[ \t](ACBP|ALIGN)=([^ \t]*)$/u;
+const MAP_SCAN_YIELD_INTERVAL = 2048;
 
 type Row = DelphiMapReport["rows"][number];
 type SymbolRow = Extract<Row, { kind: "public" }>;
@@ -102,6 +103,7 @@ export const parseDelphiMap = async (
   let recognized = false;
   let observedMatches = 0;
   let mapLine = 0;
+  let scanSteps = 0;
 
   const begin = (kind: keyof typeof tables) => {
     tables[kind].first_header_line ??= mapLine;
@@ -119,7 +121,8 @@ export const parseDelphiMap = async (
   assertArtifactReadActive(signal);
   for (const [raw] of delphiMapLines(text)) {
     mapLine++;
-    if (mapLine % 2048 === 0) await yieldArtifactRead(signal);
+    if (++scanSteps % MAP_SCAN_YIELD_INTERVAL === 0)
+      await yieldArtifactRead(signal);
     const line = raw.trim();
     if (line.length === 0) continue;
     const header = parseDelphiMapHeader(line);
@@ -191,6 +194,8 @@ export const parseDelphiMap = async (
     } else if (active === "lines" && sourceTable !== undefined) {
       const fields = line.matchAll(/[^ \t]+/gu);
       for (const [sourceLine] of fields) {
+        if (++scanSteps % MAP_SCAN_YIELD_INTERVAL === 0)
+          await yieldArtifactRead(signal);
         const address = fields.next().value?.[0];
         if (
           address === undefined ||

@@ -5,6 +5,7 @@ import {
   collectArtifactTraversal,
   collectEntries,
   collectEntriesWithCoverage,
+  readArtifactEntries,
 } from "../../tests/fixtures/artifactEntries.js";
 import { embeddedImages } from "../../tests/fixtures/swfImage.js";
 import {
@@ -51,6 +52,42 @@ it.each(["FWS", "CWS"])(
         },
       ],
     });
+  },
+);
+
+it.each([
+  [18, 0x7f],
+  [45, 0xff],
+])(
+  "skips a reserved compression format in tag %i without losing adjacent streams",
+  async (code, flags) => {
+    const frame = (tag: number, encoding: number, value: number) => [
+      swfTag(tag, Buffer.of(0x0e, encoding, 1, 0)),
+      swfTag(19, Buffer.of(value)),
+      swfTag(1),
+    ];
+    const movie = swfMovie([
+      ...frame(45, 0x6a, 1),
+      ...frame(code, flags, 2),
+      ...frame(45, 0xb6, 3),
+    ]);
+    const path = await createTestTempFile("rea-swf-", "movie.swf", movie);
+    const { contents, coverage } = await readArtifactEntries(
+      new SwfArtifactReader(path),
+    );
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "An SWF sound stream header uses a reserved compression format and was skipped.",
+          "An SWF sound block without a readable header on its timeline was skipped.",
+        ],
+      },
+    ]);
+    expect([...contents]).toEqual([
+      ["audio/streams/1/1.bin", Buffer.of(1)],
+      ["audio/streams/2/3.bin", Buffer.of(3)],
+    ]);
   },
 );
 

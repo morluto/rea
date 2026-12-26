@@ -24,6 +24,50 @@ const targetDigest = "a".repeat(64);
 const foreignDigest = "b".repeat(64);
 
 describe("artifact manifest projection", () => {
+  it("keeps both providers when records share a file declaration", () => {
+    const providers = [provider, { ...provider, id: "second" }];
+    const records = providers.map((source) =>
+      createEvidence(ANALYSIS_SNAPSHOT_TARGET, source, {
+        operation: "inspect_artifact",
+        parameters: {},
+        result: { observed: true },
+      }),
+    );
+    const bundle = createImmutableEvidenceBundle(records);
+    expect(bundle.artifacts).toHaveLength(1);
+    expect(bundle.providers).toEqual(providers);
+  });
+
+  it("retains distinct declarations for one file digest", () => {
+    const declarations = [
+      { format: "raw-binary" },
+      { format: "gamecube-dol", architecture: "powerpc" },
+      { format: "raw-binary", architecture: "arm64" },
+      { format: "raw-binary" },
+    ] as const;
+    const records = declarations.map((declaration, index) =>
+      createEvidence(
+        { path: "/fixtures/artifact", sha256: targetDigest, ...declaration },
+        provider,
+        {
+          operation: "inspect_artifact",
+          parameters: { index },
+          result: { observed: true },
+        },
+      ),
+    );
+    const bundle = createImmutableEvidenceBundle(records);
+    const digest = { sha256: targetDigest };
+    expect(bundle.artifacts).toEqual([
+      { digest, format: "gamecube-dol", architecture: "powerpc" },
+      { digest, format: "raw-binary", architecture: "arm64" },
+      { digest, format: "raw-binary", architecture: null },
+    ]);
+    expect(parseEvidenceBundle(JSON.parse(JSON.stringify(bundle)))).toEqual(
+      bundle,
+    );
+  });
+
   it("round-trips GameCube DOL Evidence through retained bundles and target selection", () => {
     const record = createEvidence(
       {
