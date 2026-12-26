@@ -2,6 +2,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { inspectNativeAnalysisConfiguration } from "../config/parseConfig.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
@@ -127,6 +128,55 @@ const suggestedScope = {
 };
 
 describe("doctor configured scope", () => {
+  it.each([
+    [{ REA_IDA_MCP_CONFIG: "relative.json" }, ["ghidra"]],
+    [{ REA_GHIDRA_PROGRAM_NAME: "unpaired" }, ["ida"]],
+    [{ REA_GHIDRA_STARTUP_TIMEOUT_MS: "invalid" }, ["ida"]],
+    [{ REA_HOPPER_STARTUP_TIMEOUT_MS: "invalid" }, ["ghidra", "ida"]],
+    [{ REA_REGEX_MATCHING_DEADLINE_MS: "bad" }, ["ghidra", "ida"]],
+    [
+      {
+        REA_IDA_MCP_CONFIG: "relative.json",
+        REA_GHIDRA_PROGRAM_NAME: "unpaired",
+      },
+      [],
+    ],
+  ] as const)(
+    "keeps unaffected providers visible after a configuration refusal in %o",
+    async (environment, expected) => {
+      const system = host({
+        executable: async () => false,
+        nativeConfiguration: inspectNativeAnalysisConfiguration(environment),
+        providerInspections: async () => [
+          ghidra(true),
+          {
+            ...unconfigured("ida"),
+            configured: true,
+            available: true,
+            checks: [],
+          },
+          unconfigured("kuna"),
+        ],
+      });
+      const result = await runDoctor(undefined, system, {
+        providers: ["ghidra"],
+      });
+      expect(result.native_analysis).toMatchObject({
+        status: expected.length ? "available" : "unavailable",
+        available_providers: expected,
+        blocking_checks: [],
+      });
+      expect(
+        result.checks.some(
+          (check) =>
+            !check.ok &&
+            (check.name.startsWith("runtime-configuration:") ||
+              check.name === "hopper-startup-timeout"),
+        ),
+      ).toBe(true);
+    },
+  );
+
   it("distinguishes a healthy Windows Android setup from native analysis", async () => {
     const android = {
       ...unconfigured("jadx"),

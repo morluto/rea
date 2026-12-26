@@ -141,9 +141,9 @@ describe("doctor Hopper startup timeout", () => {
     });
     expect(blocked).toMatchObject({
       native_analysis: {
-        status: "blocked",
-        available_providers: [],
-        blocking_checks: ["hopper-startup-timeout"],
+        status: "available",
+        available_providers: ["ghidra"],
+        blocking_checks: [],
       },
     });
     expect(blocked.healthy).toBe(false);

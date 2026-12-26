@@ -147,7 +147,9 @@ the rest of the report.
 Before opening a compiled program, run `npx rea-agents doctor --json` or ask
 your agent to run it. A healthy Android setup with JADX alone cannot analyze
 a Windows `.exe`. Check `native_analysis.available_providers` for tools
-that passed the provider and startup checks.
+that passed the provider and startup checks. A problem with one provider
+can leave others available. For one client, use `--client cursor` or the
+name of your client to check its saved settings.
 
 If `native_analysis.status` is `blocked`, look up each name in
 `blocking_checks` in the report's `checks` list and follow its guidance.

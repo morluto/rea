@@ -77,7 +77,10 @@ import {
   copyableProviderRegistrationSettings,
   registrationSpelledSettings,
 } from "./SetupRegistrationEnvironment.js";
-import { collectDoctorDiagnostics } from "./DoctorDiagnostics.js";
+import {
+  collectDoctorDiagnostics,
+  type DoctorDiagnostics,
+} from "./DoctorDiagnostics.js";
 import {
   clientRegistrationCheck,
   configuredDoctorScope,
@@ -354,18 +357,19 @@ const collectDoctorFacts = async (
   host: DoctorHost,
   scope: DoctorScopeReport,
 ): Promise<DoctorFacts> => {
+  const diagnostics = await collectDoctorDiagnostics(
+    target,
+    host,
+    scope.clients,
+  );
   const {
     checks: diagnosticChecks,
     hopperPath,
     configuredHopperPath,
     staticProviderSettings,
     providerInspections,
-  } = await collectDoctorDiagnostics(target, host, scope.clients);
-  const providers = doctorProviderState(diagnosticChecks, {
-    hopperPath,
-    configuredHopperPath,
-    providerInspections,
-  });
+  } = diagnostics;
+  const providers = doctorProviderState(diagnostics);
   const { hopperAvailable } = providers;
   const selections = providerSettingSelections(
     providerInspections,
@@ -401,20 +405,9 @@ const collectDoctorFacts = async (
 };
 
 const doctorProviderState = (
-  checks: readonly DoctorCheck[],
-  diagnostics: {
-    readonly hopperPath?: string | undefined;
-    readonly configuredHopperPath?: string | undefined;
-    readonly providerInspections?:
-      | readonly DoctorProviderInspection[]
-      | undefined;
-  },
+  diagnostics: DoctorDiagnostics,
 ): DoctorProviderState => {
-  const summary = doctorProviderSummary(
-    checks,
-    diagnostics.hopperPath,
-    diagnostics.providerInspections,
-  );
+  const summary = doctorProviderSummary(diagnostics);
   return {
     summary,
     hopperAvailable: summary.availableProviders.includes("hopper"),
@@ -473,7 +466,7 @@ const collectClientFacts = async (
         ? []
         : [skillIdentityCheck(skillIdentity, toolCount)]),
     ],
-    providers: doctorProviderState(diagnostics.checks, diagnostics),
+    providers: doctorProviderState(diagnostics),
     skillIdentity,
   };
 };

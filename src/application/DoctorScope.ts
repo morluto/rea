@@ -1,5 +1,6 @@
 import { NATIVE_ANALYSIS_PROVIDER_IDS } from "../domain/providerSelection.js";
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
+import type { DoctorDiagnostics } from "./DoctorDiagnostics.js";
 import { blocksProcessStart } from "../config/processStart.js";
 import { doctorShellArgument } from "./DoctorShellArgument.js";
 import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
@@ -35,7 +36,7 @@ export interface DoctorProviderSummary {
   };
 }
 
-const blocksMcpStartup = (check: DoctorCheck): boolean =>
+const isRuntimeConfigurationCheck = (check: DoctorCheck): boolean =>
   check.name.startsWith("runtime-configuration:") ||
   check.name === "hopper-startup-timeout";
 
@@ -51,11 +52,12 @@ const checkedAvailability = (
   return available && checks.every((check) => check.ok);
 };
 
-export const doctorProviderSummary = (
-  checks: readonly DoctorCheck[],
-  hopperPath: string | undefined,
-  inspections: readonly DoctorProviderInspection[] | undefined,
-): DoctorProviderSummary => {
+export const doctorProviderSummary = ({
+  checks,
+  hopperPath,
+  providerInspections: inspections,
+  nativeConfiguration,
+}: DoctorDiagnostics): DoctorProviderSummary => {
   const availability = new Map<string, boolean | null>();
   availability.set(
     "hopper",
@@ -69,6 +71,8 @@ export const doctorProviderSummary = (
       inspection.id,
       checkedAvailability(inspection.available, inspection.checks),
     );
+  for (const id of nativeConfiguration?.unavailableProviders ?? [])
+    availability.set(id, false);
   const availableProviders = Array.from(availability).flatMap(([id, ready]) =>
     ready === true ? [id] : [],
   );
@@ -76,10 +80,15 @@ export const doctorProviderSummary = (
     NATIVE_ANALYSIS_PROVIDER_IDS.has(id),
   );
   const startupFailures = checks
-    .filter(
-      (check) =>
-        !check.ok && (check.name === "node" || blocksMcpStartup(check)),
-    )
+    .filter((check) => {
+      if (check.ok) return false;
+      if (check.name === "node") return true;
+      const setting = check.details?.setting;
+      return (
+        typeof setting === "string" &&
+        nativeConfiguration?.rejectedSettings?.has(setting)
+      );
+    })
     .map((check) => check.name);
   const hostFailed = checks.some((check) => check.name === "host" && !check.ok);
   const eligible = hostFailed ? native.filter((id) => id !== "hopper") : native;
@@ -284,7 +293,7 @@ export const scopeDoctorChecks = (
     input.scope.clients.length > 0 || input.scope.providers.length > 0;
   const startupChecks = (
     exercisesMcpStartup
-      ? input.checks.filter(blocksMcpStartup)
+      ? input.checks.filter(isRuntimeConfigurationCheck)
       : input.checks.filter(blocksProcess)
   ).filter(
     (check) =>
