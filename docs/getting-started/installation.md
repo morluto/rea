@@ -144,6 +144,22 @@ checks. In an explicit scope, `scope_checks` determine `healthy` and the exit
 status. `--target` adds a target check. Use a scope option as well to limit
 the rest of the report.
 
+Before opening a compiled program, run `npx rea-agents doctor --json` or ask
+your agent to run it. A healthy Android setup with JADX alone cannot analyze
+a Windows `.exe`. Check `native_analysis.available_providers` for tools
+that passed the provider and startup checks. A problem with one provider
+can leave others available. For one client, use `--client cursor` or the
+name of your client to check its saved settings.
+
+If `native_analysis.status` is `blocked`, look up each name in
+`blocking_checks` in the report's `checks` list and follow its guidance.
+`unknown_providers` lists the tools Doctor could not verify. If no tool is
+available, ask your agent to help you [choose one](cli.md#choose-a-provider)
+before installing anything.
+
+Even with `--target`, Doctor does not open your file with a provider.
+`native_analysis.target_support` therefore says `not_checked`.
+
 When you select one client, provider checks use settings from its saved
 registration. If the registration points to a missing Ghidra installation,
 check the `ghidra-installation` row for the path and remediation. An
@@ -221,112 +237,45 @@ client or file and the reported recovery backups before retrying. See the
 
 ### Missing dependencies in an npx installation
 
-If REA exits with `ERR_MODULE_NOT_FOUND` before `doctor` can produce a report,
-inspect the missing path in the error. A path under npm's `_npx/<key>/node_modules`
-identifies a package-runner installation. In [#5259](https://github.com/morluto/rea/issues/5259),
-the missing file was `@modelcontextprotocol/client/dist/index.mjs`. That file is
-present in a clean Windows installation of REA 6.7.0; its absence alone does not
-establish an incompatible dependency release or explain how the file went missing.
+If an `ERR_MODULE_NOT_FOUND` path includes `_npx/<key>/node_modules`, repair
+that npm package-runner entry. `npm cache verify` checks downloads and cannot
+restore an extracted installation.
 
-`npm cache verify` checks npm's downloaded content cache; it does not restore
-missing files in an already extracted npx installation. Repeating the same npx
-command can reuse that incomplete installation. To reinstall only the affected
-entry:
+1. Stop REA and the clients using the affected entry. In the failing shell,
+   run `npm cache npx ls` and `npm cache npx info REA_CACHE_KEY`. Replace
+   `REA_CACHE_KEY` with the key from the error and confirm the path and
+   package version. These subcommands require npm with `cache npx` support.
+2. Run `npm cache npx rm REA_CACHE_KEY`, then rerun the affected version with
+   registry access using `npx --yes rea-agents@VERSION doctor --json`. In
+   Windows PowerShell use `npm.cmd` and `npx.cmd` if script execution is
+   blocked.
+3. Once doctor can start, restart the affected client. If the cached launcher
+   is stale, follow the [registration repair](#repair-a-stale-package-runner-registration).
 
-1. Stop the REA processes and agent clients using that entry. In the same shell
-   environment as the failing command, identify the cache and its entries:
-
-   ```powershell
-   npm.cmd config get cache
-   npm.cmd cache npx ls
-   npm.cmd cache npx info REA_CACHE_KEY
-   ```
-
-   Replace `REA_CACHE_KEY` with the key from the failing `_npx` path. Check that
-   `info` reports that location and the expected `rea-agents` version. Its
-   `valid` label describes the cache entry metadata, not the presence of every
-   installed file. These subcommands require npm with `cache npx` support.
-
-2. Remove that specific entry and rerun the affected version with registry
-   access. For the version reported in #5259:
-
-   ```powershell
-   npm.cmd cache npx rm REA_CACHE_KEY
-   npx.cmd --yes rea-agents@6.7.0 doctor --json
-   ```
-
-   Keep the key argument: this recovery does not require clearing all npm caches
-   or deleting REA configuration, skills, or Evidence. On Linux/macOS, use `npm`
-   and `npx` without `.cmd`. A JSON doctor report confirms startup recovered;
-   it can still exit nonzero for missing analysis engines or registrations.
-   Restart the affected agent after repairing its cache entry.
-
-If a fresh installation still loses the file, retain the error, REA/Node/npm
-versions and installation details in the issue. Check installation logs and,
-on Windows, security software's protection history before attributing the cause.
-Do not rename `index.cjs` to `index.mjs` or disable protection to make startup pass.
+This clears only the named entry. If a fresh installation still fails, report
+the error and REA, Node.js, and npm versions. On Windows, also check security
+software's protection history for a quarantined file.
 
 ### Update the owning installation
 
-For npm, the configured global package directory must match the running copy.
-If you used the Linux curl installer and npm uses a different global directory,
-run `npm_config_prefix="$HOME/.local" rea update`. This sets the prefix for
-that command. Use the prefix you installed REA into when it differs from
-`$HOME/.local`.
+Run `rea update` from the npm or Bun global installation you want to update.
+If npm uses a different prefix from the Linux curl installer, run
+`npm_config_prefix="$HOME/.local" rea update` or substitute your install
+prefix. Bun needs version 1.2.17 or later. Update a Nix installation
+[through Nix](#nixos), then run `rea setup` again.
 
-Read-only metadata and version checks time out after 10 seconds. This does not
-interrupt a package installation already in progress. If a probe cannot be
-stopped, the updater reports a cleanup failure.
+The updater uses the manager's configured registry and verifies the new CLI
+version after installation. If progress output fails, run `rea --version`
+before retrying. The package manager may have finished.
 
-If the terminal's progress stream closes unexpectedly, the updater continues
-draining output so the package manager can finish. If you see a progress error,
-check `rea --version` before retrying. The installation may have completed.
+Updates leave dependency lifecycle scripts disabled. Check the
+`optionalProviderReadiness` result if you use Frida. It reports whether the
+binding loads under Node.js. Follow the diagnostic if it fails, or reinstall
+with optional dependencies if the package is absent.
 
-For a Linux installation in the Nix store, update the Nix profile or
-configuration that owns REA, then run `rea setup` again. In that case
-`rea update` stops before contacting a registry and reports
-`managed-installation`. Opening a Nix development shell leaves an existing
-npm or Bun installation under its original package manager.
-
-`rea update` installs the exact resolved
-release into the npm prefix or Bun global directory that owns the running
-package, then checks the new executable's version before reporting success.
-That verification covers the CLI version. Separately, `optionalProviderReadiness`
-reports whether the installed Frida module loads in a fresh Node process, in
-both human and structured output. Loading the module does not establish device
-access or instrumentation readiness. An unavailable optional provider keeps a
-verified update successful (`updated`, exit 0). An already-current owned
-installation is checked again without reinstalling; an unidentified installation
-has no readiness result.
-
-Updates keep dependency lifecycle scripts disabled. If Frida cannot load,
-inspect the returned diagnostic, recovery arguments and working directory.
-The manual recovery command runs only the resolved Frida package's install
-script, including when the dependency is hoisted; it may download or build the
-native binding. The updater never runs that command. Rerun `rea update` after
-repair to check readiness. An absent optional dependency requires reinstalling
-REA with optional dependencies included. A failed or unparseable probe remains
-`unknown` and does not imply that a binding is missing.
-
-The updater does not reopen onboarding. For npm installations, release lookup and
-installation both use npm's configured registry. Bun global updates require
-Bun 1.2.17 or later, which introduced `bun info`. The updater checks `bun --version`
-first and stops with an instruction to upgrade Bun manually if the version is
-older or cannot be parsed; it does not upgrade Bun itself.
-For supported Bun global installations, `bun info` and
-`bun add --global --ignore-scripts` use Bun's configured registry
-and run inside the owning Bun global directory (`BUN_INSTALL_GLOBAL_DIR`, else
-`$BUN_INSTALL/install/global`, else `$XDG_CACHE_HOME/.bun/install/global`,
-else `~/.bun/install/global`), never in the caller's current project. A Bun
-global directory without its `package.json` is not treated as an owned
-installation, because Bun would install into the nearest ancestor project
-instead.
-Its maintenance plan selects only existing REA registrations and an already
-installed REA skill. A client whose configuration location or registration
-cannot be resolved is left unmaintained and named with its own recovery; the
-other clients are still maintained. Run the returned scoped setup command to review and approve
-those changes, then restart affected agents. The plan is returned in terminal,
-non-TTY, and JSON modes without applying configuration changes.
+Update may return a maintenance plan for existing registrations and skills.
+Run the scoped setup command it reports, review the plan, and restart the
+affected agents after approving it.
 
 ## One-off CLI use
 
@@ -585,175 +534,74 @@ unpacked files. If an asset is missing, check both the source file list in
 
 ## Limit REA to one project or agent profile
 
-Setup registers REA for the whole client. For Claude Code it writes
-`mcpServers.rea` in `~/.claude.json` and installs the bundled skill under
-`~/.claude/skills`, so every project that Claude Code opens can call REA. To
-offer REA's tools only where they're wanted, use one of the routes below.
+Claude Code setup normally adds REA to every project in the active profile.
+The options below limit which sessions discover REA. Filesystem and network
+access still follow the account's permissions.
 
-Both routes control which sessions discover REA's MCP server and skill. They
-leave shell commands, filesystem access and network access available. An agent
-under the same OS account can run `rea` from `PATH` or `npx` and read other
-profiles and REA output. For clean-room separation, use an implementation
-environment with filesystem and network restrictions that prevent reading or
-fetching REA, the target and analysis output, including through shared
-installations and package registries. A separate account or container must
-enforce those restrictions.
+If you already ran setup for the default profile and want to remove that
+copy, back up `~/.claude.json` and the REA skill. With `CLAUDE_CONFIG_DIR`
+unset, run `claude mcp remove --scope user rea` and remove the REA-managed
+`~/.claude/skills/reverse-engineer-anything` directory. Keep unrelated
+registrations and skills.
 
-For Claude Code, check existing default-profile state before choosing either
-route. Setup is additive: a previous user-level REA registration and personal
-skill remain active in other projects. Back up the default configuration and
-REA skill first, then, with `CLAUDE_CONFIG_DIR` unset, remove the REA user
-registration with `claude mcp remove --scope user rea` and remove the known
-REA-installed `~/.claude/skills/reverse-engineer-anything` directory. Preserve
-unrelated registrations and skills. `rea uninstall` applies to other clients
-as well, so it is broader than this Claude-only migration.
-
-**A separate Claude Code profile.** Claude Code keeps settings, skills and session
-history under `CLAUDE_CONFIG_DIR`. Setup follows the same
-variable: it writes the registration to `$CLAUDE_CONFIG_DIR/.claude.json` and
-the skill to `$CLAUDE_CONFIG_DIR/skills`.
-For REA setup, an empty `CLAUDE_CONFIG_DIR` is treated as unset: registration
-goes to `~/.claude.json` and the skill goes to `~/.claude/skills`.
+**A separate Claude Code profile.** Open a fresh terminal for this profile.
+On Linux or macOS, run:
 
 ```bash
-CLAUDE_CONFIG_DIR=~/.claude-rea npx rea-agents setup --client claude_code
-CLAUDE_CONFIG_DIR=~/.claude-rea claude
+export CLAUDE_CONFIG_DIR="$HOME/.claude-rea"
+npx rea-agents setup --client claude_code
+claude
 ```
 
-A new profile may need authentication. Console sign-ins without an API key are
-stored outside `CLAUDE_CONFIG_DIR`; see
+In PowerShell, use `$env:CLAUDE_CONFIG_DIR = Join-Path $HOME ".claude-rea"`
+in place of the `export` line. Keep that variable set for profile checks,
+updates, and removal. Close the terminal to return to your normal environment.
+Setup writes the registration to `$CLAUDE_CONFIG_DIR/.claude.json` and the
+skill to its `skills` directory. A new profile may need
 [Claude Code authentication](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
-Sessions started without the variable use the default profile's registration,
-skill and history.
 
-Inline assignments apply only to that command. Keep the same prefix for every
-profile check, setup rerun, update, or removal; bare commands use the current
-environment and can otherwise inspect or recreate default-profile state:
+Run `claude mcp list` in that terminal to verify the registration, or run
+`npx rea-agents doctor --client claude_code --skill --json` to check the skill
+too. To update the profile, run `npx rea-agents@latest setup --client claude_code` there, review the
+plan, and restart Claude Code. To remove it, back up the profile's REA skill,
+run `claude mcp remove --scope user rea`, and remove
+`$CLAUDE_CONFIG_DIR/skills/reverse-engineer-anything`.
 
-```bash
-CLAUDE_CONFIG_DIR=~/.claude-rea claude mcp list
-CLAUDE_CONFIG_DIR=~/.claude-rea npx rea-agents doctor --client claude_code --skill --json
-CLAUDE_CONFIG_DIR=~/.claude-rea npx -y rea-agents@latest setup --client claude_code --dry-run
-```
-
-After reviewing an update plan, rerun that same prefixed setup command without
-`--dry-run` and approve its exact changes. Profile removal likewise needs the
-prefix on `claude mcp remove --scope user rea` and any `rea uninstall` command;
-keep the broader client scope of uninstall in mind. Restart the selected
-profile after changing its registration.
-
-`claude mcp remove` removes only the registration. To remove REA from this
-profile without running the broader uninstall flow, first back up the profile's
-REA-managed skill directory, then remove
-`$CLAUDE_CONFIG_DIR/skills/reverse-engineer-anything` as well. Keep other skills
-in the profile intact.
-
-The commands above use POSIX shell assignment syntax. In native Windows
-PowerShell, select the profile for the whole setup/launch/check session and
-restore the previous selection afterward:
-
-```powershell
-$previousClaudeConfigDir = $env:CLAUDE_CONFIG_DIR
-try {
-  $env:CLAUDE_CONFIG_DIR = Join-Path $HOME ".claude-rea"
-  npx.cmd -y rea-agents@latest setup --client claude_code --dry-run
-  if ($LASTEXITCODE -ne 0) { throw "Setup preview failed." }
-  if ((Read-Host "Continue with setup for this profile? [y/N]") -ne "y") { return }
-  npx.cmd -y rea-agents@latest setup --client claude_code
-  if ($LASTEXITCODE -ne 0) { throw "Setup failed." }
-  claude mcp list
-  npx.cmd -y rea-agents@latest doctor --client claude_code --skill --json
-  claude
-  # Profile removal, when intended, also belongs inside this selected scope:
-  # claude mcp remove --scope user rea
-} finally {
-  if ($null -eq $previousClaudeConfigDir) {
-    Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue
-  } else {
-    $env:CLAUDE_CONFIG_DIR = $previousClaudeConfigDir
-  }
-}
-```
-
-Use PowerShell for these Windows examples rather than pasting POSIX assignments
-into cmd.exe. Keep profile updates, readiness checks and removal inside the
-same selected environment; the `finally` block restores the previous profile
-or unsets the variable when it was absent.
-
-**One project.** Install without configuring Claude Code: use the curl
-installer's `--no-setup`, or run setup only for other clients. Then register
-REA from the project directory at Claude Code's local scope.
-
-This route uses the default Claude profile. Keep `CLAUDE_CONFIG_DIR` unset for
-the entire local lifecycle: registration, backup, listing, version replacement
-and removal. In POSIX shells run `unset CLAUDE_CONFIG_DIR`; in PowerShell run
-`Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue` before these
-commands. Record an existing selection first if you intend to restore it after
-finishing. The configuration path below is the default profile's
-`~/.claude.json`; a different active profile uses its own config root instead.
-
-Register with the variable unset, substituting the absolute runtime and entry
-script from your existing installation or setup dry-run:
+**One project.** Install REA without selecting Claude Code in setup. With
+`CLAUDE_CONFIG_DIR` unset, run this from the project directory. Substitute the
+absolute runtime and script paths from your installation or a setup dry run.
 
 ```bash
 claude mcp add --scope local rea -- "/absolute/path/to/node" "/absolute/path/to/rea/scripts/rea.mjs" mcp
 ```
 
-On native Windows, use the same project directory and absolute paths:
+On Windows use absolute Windows paths and quote paths with spaces. Claude Code
+stores `local` entries for that directory in `~/.claude.json`. Its `project`
+scope writes a shareable `.mcp.json` into the repository. The local
+registration does not install the bundled skill.
 
-```powershell
-claude mcp add --scope local rea -- "C:\Program Files\nodejs\node.exe" "C:\tools\rea\scripts\rea.mjs" mcp
-```
-
-Local scope stores the entry under that directory's path in `~/.claude.json`,
-so other projects don't load it. This route doesn't install the bundled skill.
-Avoid `--scope project`, which writes `.mcp.json` into the repository where it
-can be committed or copied. `rea doctor` and `rea uninstall` read only the
-user-level entry, so they don't report or remove a local-scope registration;
-remove it with `claude mcp remove --scope local rea` from the same directory.
-`rea update` doesn't refresh it either, so it continues using the selected installation.
-To move it to a newer release, first back up the project entry in
-`~/.claude.json` and record its environment and other metadata. In particular,
-preserve caller-selected overrides such as `REA_MCP_OUTPUT_SCHEMA_PROFILE` and
-`REA_MCP_MAX_RESPONSE_BYTES`, and `REA_MCP_TOOL_FAMILIES`. Run `claude mcp remove --scope local rea` from the
-same directory, then recreate it with the platform-appropriate command above
-and the new version. Reapply every recorded environment value with Claude
-Code's `mcp add --env NAME=value` options and restore any other retained entry
-metadata before restarting the project session. Removal and re-addition do not
-preserve these values automatically. Running setup for Claude Code instead
-would add a user-level entry for every project.
-
-Check the separate profile with the prefixed `claude mcp list` above and compare
-with the default profile with `CLAUDE_CONFIG_DIR` unset. For local scope, run
-`claude mcp list` from the selected project and again from another project.
+Run `claude mcp list` from the project to check the registration. REA's
+`doctor`, `update`, and `uninstall` manage user-level Claude Code entries.
+To remove a local entry, run `claude mcp remove --scope local rea` from that
+project with the profile variable unset. To update it, back up the entry and
+its overrides, remove it, then add it with the new absolute paths. Restore
+its environment using `mcp add --env NAME=value` and retain other metadata
+before restarting the project session.
 
 ## Released package and main
 
-For a Windows x64 directory with its own Node runtime and production
-dependencies, see [Windows portable preparation](portable-windows.md). The
-preparation machine needs the development toolchain; the resulting directory
-starts without npm on the destination machine. External analysis engines remain
-separate prerequisites.
+`@latest` selects the published npm release. The repository documents current
+main, so new features may need a [source build](#run-rea-from-a-checkout).
+Registrations continue to launch the installation that ran setup. Use the
+connected server's tool list and schemas to see what it supports.
 
-Repository main documents its current code and generated catalog. `@latest`
-selects the npm release, and managed MCP registrations bind the installation
-that performed setup. Installing newer instructions does not update a
-running server or its registration.
-
-A source build or a later release is required for functionality added to main
-after the installed release. Package startup alone does not verify a provider's real
-platform workflow.
-
-To check the published version, run `npm view rea-agents@latest dist-tags.latest`.
-Use the connected server's actual tool list and advertised input schemas for
-feature selection. The same package version string in a development checkout
-does not establish that its bytes match the npm tarball. Update a registration
-through a reviewed, scoped setup plan, then restart/reconnect the agent.
+For a Windows x64 package with its own Node.js runtime, see
+[Windows portable preparation](portable-windows.md). The destination needs
+any analysis engines your task uses.
 
 ### Run REA from a checkout
 
-To run code that is not released yet, build a checkout with the Node.js
-version in `.nvmrc`:
+Build the checkout with the Node.js version in `.nvmrc`.
 
 ```bash
 git clone https://github.com/morluto/rea.git
@@ -762,39 +610,19 @@ npm ci --include=dev
 npm run build:cached
 ```
 
-These commands do not build the Windows x64 native addon or its manifest.
-Windows workflows that need native controls require the extra step in
-[Windows source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#windows-source-checkouts).
+Use `npm run build:direct` on hosts such as FreeBSD without a Turborepo binary.
+[Windows source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#windows-source-checkouts)
+need an extra step for the native addon.
 
-On hosts where Turborepo does not ship a binary (such as FreeBSD), run
-`npm run build:direct` instead of `npm run build:cached` (and after `git pull`).
-See [FreeBSD and other non-Turborepo source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#freebsd-and-other-non-turborepo-source-checkouts)
-for the produced artifacts and available checks.
+Run `npm link` to put the checkout's `rea` on `PATH`, or run
+`node /absolute/path/to/rea/scripts/rea.mjs` with your command. Run setup
+through that same entrypoint to register the checkout. Run package-runner
+commands outside it to avoid npm selecting the local package.
 
-Then run `npm link` once in the checkout to put its `rea` on your `PATH`, or,
-wherever these docs say `rea …`, run
-`node /absolute/path/to/rea/scripts/rea.mjs …`. Setup run this way registers
-the checkout's `scripts/rea.mjs` with your agents.
-
-Avoid `npx rea-agents` from inside this checkout. Its package name is
-`rea-agents`, so npm can select the checkout, including when the requested
-version matches it. If the checkout's `rea` command is unavailable, the launch
-fails. Use the linked `rea` or
-`node /absolute/path/to/rea/scripts/rea.mjs` forms above. Run setup through
-that entrypoint to register the checkout for your agent.
-
-After `git pull`, run `npm ci --include=dev` and repeat the build command for
-your host. If the checkout's skill changed, refresh each installed copy before restarting its
-agent. For example, preview and review the Claude Code skill changes:
-
-```bash
-rea setup --skill-client claude_code --dry-run --json
-```
-
-Then apply the reviewed changes with `rea setup --skill-client claude_code --yes --json`.
-Substitute the relevant skill client; use the checkout's
-`node /absolute/path/to/rea/scripts/rea.mjs` form if `rea` is not linked. For desktop builds, also pack the [build computer's runtime
-archive](../desktop-build-computer.md#requirements) again.
+After pulling changes, repeat dependency installation and the build. If the
+skill changed, rerun setup for the affected skill copies before restarting
+the agents. For desktop builds, also repack the
+[build computer's runtime archive](../desktop-build-computer.md#requirements).
 
 ## Skill-only installation
 
@@ -802,41 +630,13 @@ archive](../desktop-build-computer.md#requirements) again.
 npx skills add morluto/rea --skill reverse-engineer-anything
 ```
 
-This installs agent instructions and bundled references, not REA MCP
-registration or analysis engines. Follow the skill's
-[conditional connection guide](https://github.com/morluto/rea/blob/main/.agents/skills/reverse-engineer-anything/SKILL.md#connect-only-when-needed).
-If tools are missing, check the registration for your [client ID](#supported-agents)
-from a [trusted directory](#package-runners-and-global-installation). For Codex:
+This installs the agent instructions and references. Follow the skill's
+[connection guide](https://github.com/morluto/rea/blob/main/.agents/skills/reverse-engineer-anything/SKILL.md#connect-only-when-needed)
+when a task needs MCP. If you run REA setup, use `--skill=false` to keep the
+separately installed copy under its own manager.
 
-```bash
-npx rea-agents doctor --client codex --json
-```
-
-If the registration is aligned, restart or reconnect the client. Doctor checks
-files and prerequisites, not the live connection. If you need to add or repair
-the registration, preview it with `--skill=false` to keep the skills.sh copy
-under separate management. Otherwise setup also selects the bundled skill.
-
-```bash
-npx rea-agents setup --client codex --skill=false --dry-run --json
-```
-
-Review the exact changes before approving the same scope. The skills.sh
-route can select newer repository instructions, so follow actual server schemas
-and the release boundary above. You or your agent can inspect a JavaScript
-application while MCP is unavailable. The command works without a native
-analysis engine.
-
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
-
-If the result fits, the command prints the complete Evidence. For a larger
-result, follow the returned instructions to read the saved copy or rerun
-with `--detail complete` if no copy was saved. The [CLI guide](cli.md#run-a-command)
-shows how to save the complete record and read just the part you need.
-To check the tools needed for a particular task, use
-[scoped readiness checks](#check-readiness-for-your-task).
+Check [task readiness](#check-readiness-for-your-task) if a tool is missing,
+or run a [one-off CLI command](#one-off-cli-use) while MCP is unavailable.
 
 ## Supported agents
 

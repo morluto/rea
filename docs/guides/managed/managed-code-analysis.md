@@ -173,6 +173,11 @@ rejects selected summary before analysis; complete delivery remains available.
 
 ### Member summary and retained member rows
 
+In MCP, check that both `inspect_managed_members` and `inspect_analysis_view`
+are available. If you start REA with the `dotnet` pack, add the application
+family for retained views by using
+`rea mcp --tool-families managed,session,application` instead.
+
 `type_names` narrows the member inventory. It keeps MemberRef rows used by
 selected method bodies and exported types with a selected full name.
 Unresolved TypeDef coordinates still cover the assembly-wide name scan. Complete delivery of a whole assembly can still be megabytes, so an
@@ -208,6 +213,45 @@ and carries the source selection and coverage; `user_strings` pages carry the
 literal pool's own coverage. Evidence whose member decoding exceeded capacity
 never examined exported types or user strings; it reports a null count and
 refuses those pages rather than returning an empty one.
+
+For counts, choose a derived collection. To count types by namespace, use the same
+retained source with this `view`:
+
+```json
+{
+  "kind": "managed-members",
+  "collection": "namespace_counts",
+  "offset": 0,
+  "limit": 20
+}
+```
+
+Each row gives the recorded `namespace` and its `type_count`, largest first.
+Ties keep the order in which namespaces first appear. Names are case-sensitive.
+An empty namespace stays `""`, including on nested types with no namespace
+of their own. The view does not infer a namespace from an enclosing type.
+
+`page.source_count` counts the returned TypeDef rows. `coverage.total` counts
+distinct namespaces among those rows. Check `selection` and `source_coverage`
+before interpreting the counts. Exported types and unresolved definitions
+are separate collections. To change the type selection, repeat
+`inspect_managed_members` with the desired `type_names`.
+
+With the same source, change `collection` to answer two more questions.
+Use `offset` and `limit` to page all three count views.
+
+- **Which types have the most returned members?** Use `type_member_counts`.
+  Each type keeps its token, row offset and full name. `member_count` adds
+  `field_count` and `method_count`. Only returned fields and methods with
+  a declaring token that identifies one returned type contribute. Check
+  `unassigned_fields` and `unassigned_methods` for excluded rows. Ties
+  keep type row order. A zero count can reflect a partial inspection.
+- **How long are the loaded strings?** Use `user_string_lengths`. Each row
+  gives `utf16_code_units` and `literal_count`, shortest first. The view counts
+  recorded `#US` literals, so two instructions loading one token count once.
+  `page.source_count` and `source_coverage` refer to the literal pool.
+  `coverage.total` counts distinct lengths. If the parent did not examine
+  strings, the view is unavailable.
 
 To find specific retained members without returning their IL anchors, select
 exact names and defining types, then project columns:
@@ -1018,97 +1062,27 @@ acceptance does not automatically make the bytes valid.
 
 ## Operator-local osu! benchmark
 
-The optional osu! benchmark accepts only paths and expectations supplied by the
-operator. Run it with:
+Run the optional benchmark with your own application and manifest.
 
 ```sh
 REA_MANAGED_APP_MANIFEST_PATH=/absolute/managed-app-manifest.json npm run verify:managed
 ```
 
-`verify:managed` always runs a source-owned manifest-verifier self-test first.
-If `REA_ILSPY_CMD_PATH` is set to an absolute `ilspycmd` path, it also runs a
-source-owned ILSpy oracle: version discovery, class listing, bounded C# output
-for a pinned fixture type, and import through `import_managed_reconstruction`.
-The verifier prints only command/version, executable and output digests,
-Evidence IDs, method locks, and compact fixture identity; it does not print
-decompiled C# text. A failing ILSpy oracle fails the verifier because it is an
-explicit real-tool claim, but leaving `REA_ILSPY_CMD_PATH` unset keeps the
-oracle disabled.
+Give `target` a path and SHA-256. Relative paths resolve from the manifest.
+Include at least one `methods` entry with the MethodDef `token`,
+`signature_sha256`, `il_size`, and `normalized_il_sha256`. Use `il_sha256`
+to check the exact CIL bytes as well. The
+[manifest parser](https://github.com/morluto/rea/blob/main/scripts/verify/managed/manifest-parser.mjs)
+defines the optional target identity and graph or feature-trace expectations.
 
-When `REA_MANAGED_APP_MANIFEST_PATH` is set, the manifest's target path may be
-absolute or relative to the manifest file. A compact manifest contains:
+The verifier checks supplied target identity before paging directly to the
+selected methods. It reports assertions and compact identities for that build.
+It keeps the manifest and application local and checks only selected static facts.
 
-```json
-{
-  "label": "operator-local osu!stable semantic slice",
-  "target": {
-    "path": "./osu!.exe",
-    "sha256": "<exact target digest>",
-    "mvid": "<exact module MVID>",
-    "assembly_name": "<expected simple name>",
-    "runtime_family": "dotnet-framework",
-    "managed_architecture": "x86"
-  },
-  "methods": [
-    {
-      "label": "operator-local semantic label",
-      "token": "0x06000000",
-      "signature_sha256": "<raw signature blob digest>",
-      "il_size": 0,
-      "il_sha256": "<raw CIL byte digest>",
-      "normalized_il_sha256": "<digest>"
-    }
-  ],
-  "application_graph": {
-    "expected_node_kinds": [
-      "artifact",
-      "managed-assembly",
-      "managed-module",
-      "managed-type",
-      "managed-method"
-    ],
-    "feature_traces": [
-      {
-        "label": "operator-local feature label",
-        "method_token": "0x06000000",
-        "seed": "<method name, API name, string, or digest to trace>",
-        "match": "exact",
-        "case_sensitive": true,
-        "min_matched_seeds": 1
-      }
-    ]
-  }
-}
-```
-
-Before evaluating methods, the verifier fails closed on target SHA-256, MVID,
-assembly name, runtime-family, and managed-architecture mismatches whenever the
-manifest supplies those fields. It then pages each declared MethodDef token
-directly by row, so selected methods do not need to appear in the first member
-page of a large application. Optional `il_sha256` locks the exact raw CIL bytes
-in addition to REA's decoded-instruction-tuple digest. That normalized field
-has the byte boundaries documented above and is not a complete semantic CIL
-identity.
-
-The optional `application_graph` block reuses those exact-build method
-commitments. For each referenced MethodDef token, the verifier builds a bounded
-managed application-graph projection from the authenticated artifact and the
-single selected member page, then checks requested node kinds and feature-trace
-seed matches. This proves only that the selected static facts enter REA's graph
-and tracing vocabulary for that exact local build; it does not execute the
-application, inspect arbitrary unlisted methods, or infer runtime behavior.
-
-Output contains assertion status and compact identities only: file name,
-target SHA-256, MVID, assembly name, runtime-family, managed architecture,
-method tokens, method names, signature digests, IL sizes, normalized IL
-digests, graph Evidence IDs, node-kind summaries, and trace seed hit counts. It
-does not print method bodies, reconstructed C#, application data, runtime
-telemetry, account/service details, full filesystem inventories, or the
-target's absolute path. The manifest and target remain outside git.
-
-The benchmark may prove that REA reproduces selected facts for that exact local
-build. It cannot establish general support on its own; source-built conformance
-remains the admission requirement.
+Set `REA_ILSPY_CMD_PATH` to an absolute `ilspycmd` path to also require the
+ILSpy fixture oracle. It checks class listing and an imported C# result, and
+reports digests and Evidence IDs. This optional benchmark supplements the
+[source-owned conformance lane](#conformance-verification).
 
 ## Runtime behavior boundary
 

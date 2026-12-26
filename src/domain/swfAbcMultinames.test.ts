@@ -15,11 +15,13 @@ const read = (
     nameIndex = 2,
     parameter = "",
     second = false,
+    firstName = "",
     locals = 2,
     budget = new Budget(4096),
   } = {},
 ) => {
   const strings = parameter ? [uri, name, parameter] : [uri, name];
+  const firstNameIndex = firstName ? strings.push(firstName) : 2;
   const pool = [
     1,
     1,
@@ -35,7 +37,7 @@ const read = (
     members.length,
     ...members,
     second ? 3 : 2,
-    ...(second ? [7, 2, 2] : []),
+    ...(second ? [7, 2, firstNameIndex] : []),
     kind,
     nameIndex,
     index,
@@ -125,6 +127,67 @@ it("keeps the multiname index without resolving the declaration or choosing a na
       status: "inferred",
       source: 'return AVM2.getproperty(arg1, 1, "draw");',
     },
+  });
+});
+
+it.each([{}, lookup])(
+  "keeps a descendant search distinct from a child read for %j",
+  (options) => {
+    expect(method([0xd1, 0x59, 1, 0x48], options).reconstruction).toEqual({
+      status: "inferred",
+      source: 'return AVM2.getdescendants(arg1, 1, "draw");',
+    });
+    expect(
+      method([0xd1, 0x59, 1, 0x59, 2, 0x48], {
+        ...options,
+        second: true,
+        parameter: "data",
+        firstName: "section",
+        name: "item",
+      }).reconstruction,
+    ).toEqual({
+      status: "inferred",
+      source:
+        'return AVM2.getdescendants(AVM2.getdescendants(data, 1, "section"), 2, "item");',
+    });
+    expect(method([0x59, 1, 0x48], options).reconstruction).toEqual({
+      status: "malformed",
+      offset: 0,
+    });
+  },
+);
+
+it("keeps a descendant lookup on the stack for the filter test", () => {
+  expect(
+    method([0xd1, 0x59, 2, 0x78, 0x48], {
+      ...lookup,
+      second: true,
+      name: 'a."b',
+    }).reconstruction,
+  ).toEqual({
+    status: "inferred",
+    source: 'return AVM2.checkfilter(AVM2.getdescendants(arg1, 2, "a.\\"b"));',
+  });
+});
+
+it.each([
+  { nameIndex: 0 },
+  { members: [0, 1] },
+  { members: [] },
+  { uri: "game.ui" },
+  { name: "game.item" },
+  { parameter: "AVM2" },
+])("declines an ambiguous descendant name or notation for %j", (options) => {
+  expect(method([0xd1, 0x59, 1, 0x48], options).reconstruction).toEqual({
+    status: "unsupported",
+    offset: 1,
+  });
+});
+
+it("does not turn a scope search into a descendant receiver", () => {
+  expect(method([0x5d, 1, 0x59, 1, 0x48], lookup).reconstruction).toEqual({
+    status: "unsupported",
+    offset: 2,
   });
 });
 

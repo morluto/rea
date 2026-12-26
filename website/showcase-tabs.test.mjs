@@ -134,6 +134,14 @@ await test("the language offer leaves the last link of each open menu reachable 
   }
 });
 
+const waitForRotation = (page, state) =>
+  page.waitForFunction(
+    (expected) =>
+      document.querySelector(".showcase-progress").getAnimations()[0]
+        ?.playState === expected,
+    state,
+  );
+
 await test("showcase arrow keys move visually left and right in each edition", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
@@ -228,8 +236,9 @@ await test("showcase follows reduced motion changes after loading", async (t) =>
   const page = await openShowcase(browser);
   t.after(() => page.close());
   assert.deepEqual(await progressAnimations(page), []);
+  await page.locator(".showcase-progress").scrollIntoViewIfNeeded();
   await setMotion(page, "no-preference");
-  assert.deepEqual(await progressAnimations(page), ["running"]);
+  await waitForRotation(page, "running");
   await t.test(
     "canceled tab interactions keep the same rotation running",
     async () => {
@@ -291,9 +300,9 @@ await test("showcase follows reduced motion changes after loading", async (t) =>
     t.after(() => hovered.close());
     await hovered.locator('[role="tablist"]').hover();
     await setMotion(hovered, "no-preference");
-    assert.deepEqual(await progressAnimations(hovered), ["paused"]);
+    await waitForRotation(hovered, "paused");
     await hovered.mouse.move(0, 0);
-    assert.deepEqual(await progressAnimations(hovered), ["running"]);
+    await waitForRotation(hovered, "running");
   });
 });
 
@@ -304,8 +313,9 @@ await test("showcase rotation pauses while the page is hidden", async (t) => {
   t.after(() => browser.close());
   const page = await openShowcase(browser);
   t.after(() => page.close());
+  await page.locator(".showcase-progress").scrollIntoViewIfNeeded();
   await setMotion(page, "no-preference");
-  assert.deepEqual(await progressAnimations(page), ["running"]);
+  await waitForRotation(page, "running");
   await page.evaluate(() => {
     window.setHidden = (hidden) => {
       Object.defineProperty(document, "hidden", {
@@ -346,6 +356,77 @@ await test("showcase rotation pauses while the page is hidden", async (t) => {
   assert.equal(observed.sameAnimation, true);
   assert.ok(observed.resumedAt >= observed.pausedAt);
   assert.equal(observed.stateWhenShown, "running");
+});
+
+await test("showcase keeps the same rotation paused outside the viewport", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  t.after(() => page.close());
+  const showcase = page.locator("[data-showcase-tabs]");
+  const progress = page.locator(".showcase-progress");
+  const scrollAway = async () => {
+    await page.evaluate(() =>
+      window.scrollTo({
+        top: document.documentElement.scrollHeight,
+        behavior: "instant",
+      }),
+    );
+    const { y, height } = await showcase.boundingBox();
+    assert.ok(y + height < 0);
+  };
+
+  await scrollAway();
+  await setMotion(page, "no-preference");
+  assert.deepEqual(
+    await progressAnimations(page),
+    [],
+    "no timer starts offscreen",
+  );
+
+  await progress.scrollIntoViewIfNeeded();
+  await waitForRotation(page, "running");
+  await progress.evaluate(async (element) => {
+    const [animation] = element.getAnimations();
+    await animation.ready;
+    animation.currentTime = 2000;
+    window.originalShowcaseAnimation = animation;
+  });
+  const selected = await page
+    .locator('[role="tab"][aria-selected="true"]')
+    .getAttribute("id");
+
+  await scrollAway();
+  await waitForRotation(page, "paused");
+  const paused = await progress.evaluate(async () => {
+    const animation = window.originalShowcaseAnimation;
+    await animation.ready;
+    const time = animation.currentTime;
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    return { time, afterFrames: animation.currentTime };
+  });
+  assert.ok(paused.time >= 2000);
+  assert.equal(paused.afterFrames, paused.time);
+
+  await progress.scrollIntoViewIfNeeded();
+  await waitForRotation(page, "running");
+  const resumed = await progress.evaluate((element) => {
+    const [animation] = element.getAnimations();
+    return {
+      same: animation === window.originalShowcaseAnimation,
+      time: animation.currentTime,
+    };
+  });
+  assert.equal(resumed.same, true);
+  assert.ok(resumed.time >= paused.time);
+  assert.equal(
+    await page.locator('[role="tab"][aria-selected="true"]').getAttribute("id"),
+    selected,
+  );
 });
 
 await test("hero video follows reduced motion changes after loading", async (t) => {
@@ -843,7 +924,9 @@ await test("a queued showcase rotation cannot override the user's selected tab",
   });
   t.after(() => browser.close());
   const page = await openShowcase(browser);
+  await page.locator(".showcase-progress").scrollIntoViewIfNeeded();
   await setMotion(page, "no-preference");
+  await waitForRotation(page, "running");
   const selected = page.locator("#showcase-tab-dino");
   await selected.evaluate(async (tab) => {
     document.querySelector(".showcase-progress").getAnimations()[0].finish();
@@ -878,6 +961,7 @@ await test("home controls work with legacy media query listeners", async (t) => 
   page.on("pageerror", (error) => errors.push(error.message));
   await page.reload();
   assert.deepEqual(errors, []);
+  await page.locator(".showcase-progress").scrollIntoViewIfNeeded();
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.waitForFunction(
     () =>

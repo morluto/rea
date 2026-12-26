@@ -246,6 +246,18 @@ separate functions. Leaf functions have no entry, so a missing entry is not
 absence. Compare provider addresses minus `image_base` with the RVAs. See
 [PE x64 exception-directory function ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-unwind-ranges.md).
 
+## MFC classes and saved-file formats
+
+Use `inspect_mfc_classes` for an explicit local PE image when the question is
+which C++ classes an MFC program has, or which code reads and writes its document
+files. The CLI equivalent is `inspect-mfc-classes PATH`. Start with
+`kind: "serializable"`, then analyze each `serialize` address with the selected
+deep-analysis provider after adding `image_base` to the RVA. A document class can
+also save data in `Serialize` without a schema number, so check classes whose
+`serialize_shared_by` is `0` too. Treat an `ambiguous` or `other-types` vftable
+link as candidates, not as the class's own functions. See
+[MFC classes](https://github.com/morluto/rea/blob/main/docs/guides/native/mfc-classes.md).
+
 ## Mach-O function starts and data in code
 
 Use `inspect_macho_function_starts` for an explicit local thin Mach-O, or one
@@ -395,6 +407,17 @@ report images to slices by UUID and architecture. Preserve the selected
 artifact identity, slice facts and unjoined reasons; a joined static address
 does not resolve function names or dSYM symbols. See
 [Apple IPS crash reports](https://github.com/morluto/rea/blob/main/docs/apple-ips.md).
+
+## Apple privacy manifests
+
+Use `inspect_privacy_manifests` when the question is why App Store Connect
+rejects an app for its privacy manifest or a required-reason API, or what data
+and tracking an app declares. Select the whole app or IPA so that every
+framework and extension is compared with its own manifest. The CLI equivalent is
+`inspect-privacy-manifests PATH`. A declaration in an SDK's resource bundle does
+not cover the executable it is linked into. Do not report `not_established` as a
+missing declaration, or `declared_without_import` as an error. See
+[Apple privacy manifests](https://github.com/morluto/rea/blob/main/docs/guides/apple/privacy-manifests.md).
 
 ## Apple provisioning profiles
 
@@ -1270,6 +1293,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [Game Boy ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/game-boy-roms.md)
 - [Game Boy Advance ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/gba-roms.md)
 - [Java serialization streams](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/java-serialization.md)
+- [Ren'Py archives](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/renpy-archives.md)
 - [Nintendo DS ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/nds-roms.md)
 - [Sega Mega Drive ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mega-drive-roms.md)
 - [Nintendo 64 ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/n64-roms.md)

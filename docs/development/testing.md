@@ -698,14 +698,17 @@ These exclusions do not change which behavioral tests CI executes. CodeQL's
 JavaScript/TypeScript, Python, and Actions lanes do not add shell, Java, or Swift
 analysis; their existing checks remain responsible for those languages.
 
-[The production workflow](https://github.com/morluto/rea/blob/main/.github/workflows/codeql.yml) is inactive until a
-repository administrator disables CodeQL **default setup** and sets the Actions
-repository variable `REA_CODEQL_ADVANCED` to `true`. Disable default setup first:
-it rejects advanced CodeQL uploads. Then enable the variable and manually run
-**CodeQL production** on `main`; verify all three analyses complete before
-relying on the new scope. While the variable is unset, the existing default
-setup continues scanning. Adding the configuration file alone does not change
-default setup in this user-owned repository.
+To activate [the production workflow](https://github.com/morluto/rea/blob/main/.github/workflows/codeql.yml)
+in another repository, first disable CodeQL **default setup**, which rejects
+advanced CodeQL uploads. Set the Actions repository variable
+`REA_CODEQL_ADVANCED` to `true`, run **CodeQL production** manually on `main`
+and verify that all three analyses complete.
+
+GitHub withholds repository variables from fork pull requests. For those
+requests into `morluto/rea`, the workflow selects languages even when the
+variable is unavailable. Analysis requires a successful selection. To pause
+all scans before switching back to default setup, disable **CodeQL production**
+in Actions. Changing the variable alone cannot pause fork scans.
 
 Pull-request scans are cancelled when superseded. They select the CodeQL
 languages (`javascript-typescript`, `python`, `actions`) whose production inputs
@@ -1409,11 +1412,14 @@ only. Failed, cancelled, or missing selected shards still fail the required gate
 and aggregate coverage thresholds remain enforced in full qualification.
 A complete shard merge on a default-branch push, schedule, or manual run can
 publish timing history. Fast runs publish `test-timings-fast` and full runs
-publish `test-timings-full`. The build job accepts only verified artifacts from
-successful default-branch CI runs that match its tier. It lists one page of
-matching artifacts and checks up to five producer runs individually. When
-eligible artifacts remain, it can check them against up to three pages of
-successful CI runs within the shared 20-second lookup budget. Complete fast
+publish `test-timings-full`. The build job verifies the artifact's tier, repository,
+default branch, workflow, commit and age. For complete suites, it looks up the
+12 most recent scheduled runs while listing artifacts. Selected fast runs skip
+the schedule lookup. It checks up to five candidates using matching scheduled
+runs or individual run lookups. A failed, cancelled or timed-out run also needs
+proof that its portable job passed the shard gate and published the artifact
+during that attempt. The job can search additional artifact pages and up to
+three pages of successful runs within the shared 20-second budget. Complete fast
 and full suites use each file's median duration from up to three verified
 reports for their tier. Selected fast runs use one report. A tier with no
 qualifying artifact leaves history unset. Timing weights come from Vitest module

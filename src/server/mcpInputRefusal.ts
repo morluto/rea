@@ -1,4 +1,8 @@
-import type { StandardSchemaWithJSON } from "@modelcontextprotocol/server";
+import {
+  inputIssueText,
+  standardInputIssue,
+  type InputIssues,
+} from "./toolRegistrationSchema.js";
 import type { z } from "zod";
 import {
   AnalysisInputError,
@@ -12,18 +16,6 @@ import { projectInputIssueGroupsWithinBudget } from "../domain/inputIssueProject
 import { mcpInputElementLimit } from "../config/mcpInputBudget.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import type { ToolAdmission } from "./analysisAdmission.js";
-
-type InputIssues = NonNullable<
-  Awaited<ReturnType<StandardSchemaWithJSON["~standard"]["validate"]>>["issues"]
->;
-
-const inputIssueText = ({ path, message }: InputIssues[number]): string =>
-  path === undefined || path.length === 0
-    ? message
-    : `${path.map((part) => String(typeof part === "object" ? part.key : part)).join(".")}: ${message}`;
-
-export const inputIssueDiagnostic = (issues: InputIssues): string =>
-  issues.map(inputIssueText).join(", ");
 
 export interface InputValidation {
   readonly input: unknown;
@@ -100,12 +92,9 @@ export const mcpInputRefusal = ({
   const limited = validation.schema !== undefined && fields === undefined;
   let issues: readonly AnalysisInputIssue[];
   if (fields === undefined) {
-    const diagnostic = inputIssueDiagnostic(validation.issues);
     issues = [
       {
-        path: [],
-        reason: "invalid_value",
-        message: diagnostic,
+        ...standardInputIssue(validation.issues),
         ...(limited ? { observed: { field_details: "omitted" } } : {}),
       },
     ];

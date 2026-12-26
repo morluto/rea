@@ -49,6 +49,7 @@ type FixtureMode =
   | "late_identity_failure"
   | "shutdown_error"
   | "invalid_shutdown_ack"
+  | "missing_shutdown_ack"
   | "hang_after_start"
   | "hang_tools"
   | "interruptible_tools"

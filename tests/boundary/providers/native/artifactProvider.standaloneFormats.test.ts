@@ -10,6 +10,7 @@ import type { JsonValue } from "../../../../src/domain/jsonValue.js";
 
 import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
 import { JDK_LINKED_HASH_MAP_STREAM } from "../../../../src/domain/java/javaSerialization.fixture.js";
+import { PYTHON_RENPY_ARCHIVES } from "../../../../src/domain/renpyArchive.fixture.js";
 import { anvilRegionFixture } from "../../../../src/domain/anvilRegion.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
@@ -149,6 +150,44 @@ const inspectBytes = async (file: string, bytes: Uint8Array) =>
 
 it.each([
   {
+    format: "maven-pom",
+    operation: "inspect_maven_gradle_metadata",
+    bytes: Buffer.from(
+      `<?xml version="1.0"?><project xmlns="http://maven.apache.org/POM/4.0.0"><description>${"a".repeat(9_000)}</description><artifactId>demo</artifactId></project>`,
+    ),
+  },
+  {
+    format: "openapi-json",
+    operation: "inspect_api_contract",
+    bytes: Buffer.from(
+      `{"info":{"title":"${"A".repeat(9_000)}","version":"1"},"paths":{},"openapi":"3.1.0"}`,
+    ),
+  },
+])(
+  "identifies $format by content and offers its reader",
+  async ({ bytes, format, operation }) => {
+    const inspected = await inspectBytes("renamed.dat", bytes);
+    expect(inspected).toMatchObject({ format, subject: format });
+    expect(inspected.inspection.subject.root_sha256).toBe(sha256(bytes));
+    const root = inspected.occurrence(".");
+    expect(
+      inspected.inventory.nodes.find(
+        (node) => node.artifact_id === root?.artifact_id,
+      ),
+    ).toMatchObject({ format });
+    expect(root).toMatchObject({
+      artifact_format: format,
+      declared_size: bytes.length,
+      format_metadata: { leading_bytes: bytes.subarray(0, 16).toString("hex") },
+    });
+    expect(inspected.probes).toEqual([
+      expect.objectContaining({ operation, authority: "artifact-bytes" }),
+    ]);
+  },
+);
+
+it.each([
+  {
     name: "an EVTX log under a misleading extension",
     create: writeBytes("capture.data", () => evtxLog(1)),
     format: "evtx",
@@ -259,6 +298,7 @@ it.each([
   ],
   ["java-serialization", "session.ser", () => JDK_LINKED_HASH_MAP_STREAM],
   ["mega-drive-rom", "game.bin", () => megaDriveRom()],
+  ["renpy-archive", "archive.rpa", () => PYTHON_RENPY_ARCHIVES[0]!.bytes],
 ] as const)(
   "inventories %s without a follow-up probe",
   async (format, file, bytes) => {

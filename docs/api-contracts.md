@@ -4,6 +4,10 @@
 (`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`)
 and GraphQL SDL (`format: "graphql-sdl"`). No profile contacts endpoints.
 
+`inspect-artifact` recognizes OpenAPI JSON by its top-level `openapi` version
+and suggests `inspect_api_contract` even if the file has been renamed. Use the
+dedicated reader to check the operations and see diagnostics.
+
 For YAML input, pass `--contract-format openapi-yaml` on the CLI or
 `format: "openapi-yaml"` in MCP. The filename extension does not select
 the parser. The CLI's `--format` option controls output, so you can read a

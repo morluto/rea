@@ -1677,6 +1677,34 @@ it("keeps the completed inventory when reader cleanup fails, then retries cleanu
 });
 
 it.each([
+  ["2.0.0", '"2.0.0"'],
+  [" 1.0.0 ", '" 1.0.0 "'],
+  ["x".repeat(33), "(a 33-character string)"],
+])(
+  "refuses unsupported OCI layout version %s before reading the index",
+  async (layoutVersion, display) => {
+    const { root } = await layoutFixture({ layoutVersion });
+    const content = await readFile(join(root, "oci-layout"));
+    await writeIndex(root, "{invalid");
+    const primary = primaryAnalysisError(await providerFailure(root));
+    expect(primary).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind: "unsupported",
+        format: OCI_IMAGE_LAYOUT_FORMAT,
+        field: "imageLayoutVersion",
+        detail: expect.stringContaining(`imageLayoutVersion ${display}`),
+      },
+      partialObservation: {
+        ...OCI_LAYOUT_SNAPSHOT,
+        sha256: createHash("sha256").update(content).digest("hex"),
+        bytes: content.length,
+      },
+    });
+  },
+);
+
+it.each([
   ["invalid UTF-8", Buffer.from([0x7b, 0xff, 0x7d]), "is not valid UTF-8"],
   ["invalid JSON", "{not json", "is not valid JSON"],
   [
@@ -2369,6 +2397,35 @@ it.each<[string, (document: JsonObject) => void, string[], JsonObject]>([
         expect.objectContaining({ empty_layer: false }),
       ]),
     },
+  ],
+  [
+    "a rootfs type other than layers",
+    (document) => {
+      document.rootfs = { type: "overlayfs", diff_ids: ["sha256:kept"] };
+    },
+    ['rootfs.type "overlayfs" is not "layers"; its diff IDs are not modeled.'],
+    { user: "nobody", rootfs_diff_ids: [] },
+  ],
+  [
+    "a rootfs type with a long custom name",
+    (document) => {
+      document.rootfs = { type: "x".repeat(40), diff_ids: ["sha256:kept"] };
+    },
+    [
+      'rootfs.type (a 40-character string) is not "layers"; its diff IDs are not modeled.',
+    ],
+    { user: "nobody", rootfs_diff_ids: [] },
+  ],
+  [
+    "a rootfs type expressed as an object",
+    (document) => {
+      document.rootfs = {
+        type: { filesystem: "layers" },
+        diff_ids: ["sha256:kept"],
+      };
+    },
+    ['rootfs.type (an object) is not "layers"; its diff IDs are not modeled.'],
+    { user: "nobody", rootfs_diff_ids: [] },
   ],
   [
     "malformed leaf fields",

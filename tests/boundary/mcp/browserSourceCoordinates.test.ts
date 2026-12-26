@@ -77,9 +77,7 @@ it("keeps valid and malformed producer source coordinates distinct through MCP",
     serverOptions: { browserObservation: new CdpBrowserProvider() },
   });
   const args = {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   };
   const definitions = (await client.listTools()).tools;
