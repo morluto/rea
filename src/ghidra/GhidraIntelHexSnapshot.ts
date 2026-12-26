@@ -21,6 +21,7 @@ import {
   withArtifactFileHandle,
   type ArtifactResourceScope,
 } from "../resources/index.js";
+import { ghidraSourceReadFailure } from "./GhidraTargetSnapshot.js";
 
 const STAGE_WRITE_CHUNK_BYTES = 256 * 1024;
 
@@ -116,7 +117,9 @@ export const prepareGhidraIntelHexSnapshot = (
           decoder?.write(chunk);
         },
       },
-    );
+    ).catch((cause: unknown) => {
+      throw ghidraSourceReadFailure(cause, sourcePath);
+    });
     assertArtifactReadActive(signal);
     if (source.sha256 !== expectedSourceSha256)
       return err({

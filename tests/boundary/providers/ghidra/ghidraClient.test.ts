@@ -23,6 +23,7 @@ import {
   access,
   chmod,
   mkdir,
+  rm,
   writeFile,
   readFile,
   open,
@@ -3101,6 +3102,28 @@ it("exports request-discoverable diagnostics after the runtime is removed", asyn
   expect(manifest.files.script).toEqual({ status: "unavailable" });
   expect(manifest.log_source_completeness).toBe("unknown");
 });
+
+it.skipIf(process.platform === "win32")(
+  "says that an Intel HEX file changed when it is gone before Ghidra starts",
+  async () => {
+    const target = await writeIntelHexTarget();
+    const launcher = new FixtureLauncher();
+    const client = clientFor(launcher, {
+      targetPath: target.path,
+      targetSha256: target.sha256,
+      intelHexTarget: target,
+    });
+    await rm(target.path);
+    await expect(client.callTool("list_strings", {})).resolves.toMatchObject({
+      ok: false,
+      error: {
+        kind: "start",
+        cause: { _tag: "AnalysisArtifactChangedError", path: target.path },
+      },
+    });
+    expect(launcher.processes).toEqual([]);
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "exports the diagnostics of an Intel HEX program whose memory map is refused",

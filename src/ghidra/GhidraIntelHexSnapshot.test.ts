@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
 import {
+  chmod,
   readFile,
   readdir,
   rename,
+  rm,
+  symlink,
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
@@ -205,11 +208,51 @@ describe.skipIf(process.platform === "win32")(
       await expect(
         prepareGhidraIntelHexSnapshot(request),
       ).rejects.toMatchObject({
-        reason: "integrity",
-        integrityCheck: "container-identity",
+        _tag: "AnalysisArtifactChangedError",
+        path: request.sourcePath,
+        cause: { reason: "integrity", integrityCheck: "container-identity" },
       });
       expect(await readdir(files.runtimeRoot.path)).toEqual([]);
     });
+
+    it.each([
+      ["was removed", rm, "AnalysisArtifactChangedError"],
+      [
+        "became a link",
+        async (path: string) => {
+          await rename(path, `${path}.moved`);
+          await symlink(`${path}.moved`, path);
+        },
+        "AnalysisArtifactChangedError",
+      ],
+    ] as const)(
+      "reports that the file %s before staging",
+      async (_what, change, _tag) => {
+        const files = await fixture();
+        const request = await admittedStage(files);
+        await change(request.sourcePath);
+        await expect(
+          prepareGhidraIntelHexSnapshot(request),
+        ).rejects.toMatchObject({ _tag, path: request.sourcePath });
+        expect(await readdir(files.runtimeRoot.path)).toEqual([]);
+      },
+    );
+
+    it.skipIf(process.getuid?.() === 0)(
+      "reports a file that REA may no longer read",
+      async () => {
+        const files = await fixture();
+        const request = await admittedStage(files);
+        await chmod(request.sourcePath, 0);
+        await expect(
+          prepareGhidraIntelHexSnapshot(request),
+        ).rejects.toMatchObject({
+          _tag: "AnalysisAccessDeniedError",
+          path: request.sourcePath,
+        });
+        expect(await readdir(files.runtimeRoot.path)).toEqual([]);
+      },
+    );
 
     it("checks the selected profile, ordered regions, and digests before output", async () => {
       const files = await fixture();
