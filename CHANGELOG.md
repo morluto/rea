@@ -47,6 +47,7 @@
 - Skip building JavaScript comparison examples when a CLI or MCP session does not request them. [#15080](https://github.com/morluto/rea/issues/15080).
 
 - Reuse completed size checks when linking and reading the same immutable MCP Evidence. Each read still checks the session and its current response limits. [#1065](https://github.com/morluto/rea/issues/1065).
+- Honor MCP cancellation that arrives while sizing the final part of a retained Evidence read. The retained record stays available for another request. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Report the file offset and command-local byte counts for incomplete Mach-O segment headers and section tables during Apple metadata selection.
 
