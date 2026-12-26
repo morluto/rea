@@ -2,17 +2,15 @@ import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import {
   artifactPreparationRecoveryCases,
   artifactSourcePreparationBoundaryCases,
+  pendingMemberReadCase,
   boundedArchiveStreamCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
-import { once } from "node:events";
 import { buffer, text } from "node:stream/consumers";
-import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { buildWxapkg } from "../../tests/fixtures/wxapkg.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
@@ -135,8 +133,7 @@ describe("wxapkg pending read cancellation", () => {
       await fixture(buildWxapkg([{ path: "x", data: "bytes" }])),
     );
     const [entry] = await collectEntries(reader);
-    const reached = createDeferred<void>();
-    const release = createDeferred<void>();
+    const gate = phaseGate();
     const failure = new Error("final source verification failed");
     const controller = new AbortController();
     const read = ArtifactFileSource.prototype.read;
@@ -145,8 +142,7 @@ describe("wxapkg pending read cancellation", () => {
       .spyOn(ArtifactFileSource.prototype, "read")
       .mockImplementation(async function (this: ArtifactFileSource, signal) {
         if (++count === 2) {
-          reached.resolve();
-          await release.promise;
+          await gate.hold();
           throw failure;
         }
         return read.call(this, signal);
@@ -154,16 +150,12 @@ describe("wxapkg pending read cancellation", () => {
     let consumed: Promise<Buffer> | undefined;
     try {
       consumed = buffer(await reader.open(entry!, controller.signal));
-      await awaitAcknowledgement(
-        reached.promise,
-        consumed,
-        "final verification",
-      );
+      await gate.reached(consumed, "final verification");
       controller.abort(new Error("caller cancelled"));
-      release.resolve();
+      gate.release();
       await expect(consumed).rejects.toBe(failure);
     } finally {
-      release.resolve();
+      gate.release();
       await consumed?.catch(() => undefined);
       observer.mockRestore();
       await reader.close();
@@ -174,8 +166,7 @@ describe("wxapkg pending read cancellation", () => {
     const path = await fixture(buildWxapkg([{ path: "x", data: "bytes" }]));
     const admitted = await openRegularFile(path, { symlinks: "reject" });
     const reader = new WxapkgArtifactReader(path, admitted);
-    const reached = createDeferred<void>();
-    const release = createDeferred<void>();
+    const gate = phaseGate();
     const controller = new AbortController();
     const reason = new Error("caller cancelled");
     const nativeRead = admitted.handle.read.bind(admitted.handle);
@@ -183,23 +174,22 @@ describe("wxapkg pending read cancellation", () => {
     const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
       ...args: unknown[]
     ) => {
-      reached.resolve();
-      await release.promise;
+      await gate.hold();
       return Reflect.apply(nativeRead, admitted.handle, args);
     }) as typeof admitted.handle.read);
     let consumed: Promise<Buffer> | undefined;
     try {
       consumed = buffer(await reader.open(entry!, controller.signal));
-      await awaitAcknowledgement(reached.promise, consumed, "member read");
+      await gate.reached(consumed, "member read");
       controller.abort(reason);
-      release.resolve();
+      gate.release();
       await expect(consumed).rejects.toMatchObject({
         reason: "cancelled",
         message: "wxapkg member read cancelled",
         cause: reason,
       });
     } finally {
-      release.resolve();
+      gate.release();
       await consumed?.catch(() => undefined);
       reads.mockRestore();
       await reader.close();
@@ -209,45 +199,14 @@ describe("wxapkg pending read cancellation", () => {
 });
 
 describe("wxapkg stream ownership", () => {
-  it("joins an outstanding positional read before close completes", async () => {
-    const path = await fixture(buildWxapkg([{ path: "x", data: "bytes" }]));
-    const admitted = await openRegularFile(path, { symlinks: "reject" });
-    const reader = new WxapkgArtifactReader(path, admitted);
-    const reached = createDeferred<void>(),
-      release = createDeferred<void>();
-    const nativeRead = admitted.handle.read.bind(admitted.handle);
-    const [entry] = await collectEntries(reader);
-    const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
-      ...args: unknown[]
-    ) => {
-      reached.resolve();
-      await release.promise;
-      return Reflect.apply(nativeRead, admitted.handle, args);
-    }) as typeof admitted.handle.read);
-    try {
-      const stream = await reader.open(entry!);
-      stream.read(0);
-      await awaitAcknowledgement(
-        reached.promise,
-        once(stream, "close"),
-        "positional member read",
-      );
-      let closed = false;
-      const closing = reader.close().then(() => {
-        closed = true;
-      });
-      await setImmediate();
-      expect(closed).toBe(false);
-      release.resolve();
-      await closing;
-      expect(stream.closed).toBe(true);
-    } finally {
-      release.resolve();
-      await reader.close();
-      reads.mockRestore();
-      await admitted.handle.close();
-    }
-  });
+  pendingMemberReadCase(
+    {
+      image: () => buildWxapkg([{ path: "x", data: "bytes" }]),
+      createReader: (path, admitted) =>
+        new WxapkgArtifactReader(path, admitted),
+    },
+    "paused",
+  );
 
   it("preserves cancellation inside a member read", async () => {
     const data = Buffer.alloc(256 * 1024, 0x61);

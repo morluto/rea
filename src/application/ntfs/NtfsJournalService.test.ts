@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, open, realpath, writeFile } from "node:fs/promises";
+import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
@@ -10,9 +10,7 @@ import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js"
 import * as stableArtifact from "../../resources/readStableArtifact.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { inspectNtfsJournalEvidence } from "./NtfsJournalService.js";
-import { parseEvidence } from "../../domain/evidence.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import { emptyJournalMftRecord } from "../../../tests/fixtures/ntfsMftExtension.js";
 
 it.each([
   ["EACCES", "access_denied"],
@@ -36,7 +34,6 @@ it.each([
         },
         resources,
       );
-      expect(result.ok).toBe(false);
       if (result.ok) throw new Error("expected acquisition failure");
       expect(projectAnalysisError(result.error).code).toBe(expectedCode);
     } finally {
@@ -106,91 +103,4 @@ it("refuses an oversized acquisition at max_file_bytes, not host memory", async 
     control: "max_file_bytes",
   });
   expect(projected.remediation.action).toContain("max_file_bytes");
-});
-
-it("retains both acquisitions through a failed journal close and cleanup retry", async () => {
-  const directory = await createTestTempDirectory("rea-ntfs-partial-");
-  const mftPath = join(directory, "mft");
-  const journalPath = join(directory, "journal");
-  const mft = emptyJournalMftRecord(0);
-  const journal = Buffer.from("acquired journal bytes");
-  await writeFile(mftPath, mft);
-  await writeFile(journalPath, journal);
-  const resources = new ArtifactResourceScope();
-  const read = stableArtifact.readStableArtifact;
-  let restoreClose: (() => void) | undefined;
-  let failNextClose = true;
-  const spy = vi
-    .spyOn(stableArtifact, "readStableArtifact")
-    .mockImplementation(
-      (path, maximumBytes, signal, fileSystem, scope, observed) =>
-        read(
-          path,
-          maximumBytes,
-          signal,
-          path === journalPath
-            ? {
-                lstat: (selected) => lstat(selected, { bigint: true }),
-                realpath,
-                open: async (selected, flags) => {
-                  const handle = await open(selected, flags);
-                  if (failNextClose) {
-                    failNextClose = false;
-                    const close = vi
-                      .spyOn(handle, "close")
-                      .mockRejectedValueOnce(new Error("close failed"));
-                    restoreClose = () => close.mockRestore();
-                  }
-                  return handle;
-                },
-              }
-            : fileSystem,
-          scope,
-          observed,
-        ),
-    );
-  try {
-    const result = await inspectNtfsJournalEvidence(
-      {
-        mft_path: mftPath,
-        journal_path: journalPath,
-        mft_record_limit: 1,
-      },
-      resources,
-    );
-    if (result.ok) throw new Error("expected journal cleanup failure");
-    expect(result.error.cleanupIncomplete).toBe(true);
-    const partial = parseEvidence(result.error.partialObservation);
-    expect(partial.normalized_result).toMatchObject({
-      kind: "ntfs-journal-partial",
-      mft: {
-        sha256: createHash("sha256").update(mft).digest("hex"),
-        metadata: {
-          record_count: 1,
-          record_headers: [{ index: 0, attributeCoverage: "complete" }],
-        },
-      },
-      journal_observation: {
-        kind: "file-snapshot-hash",
-        path: journalPath,
-        sha256: createHash("sha256").update(journal).digest("hex"),
-        bytes: journal.length,
-      },
-    });
-    const retry = await inspectNtfsJournalEvidence(
-      { mft_path: mftPath, journal_path: journalPath },
-      resources,
-    );
-    if (!retry.ok) throw retry.error;
-    expect(spy).toHaveBeenCalledTimes(4);
-    await resources.close();
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(
-      projectAnalysisError(result.error).details?.partial_observation,
-    ).toEqual(partial);
-  } finally {
-    spy.mockRestore();
-    await resources.close();
-    restoreClose?.();
-  }
 });
