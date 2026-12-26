@@ -6,6 +6,7 @@ import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { inspectPeResourcesInputSchema } from "../../../src/domain/native/peResources.js";
 import { inspectPeCertificatesInputSchema } from "../../../src/domain/native/peCertificates.js";
+import { inspectAutoitAutohotkeyInputSchema } from "../../../src/domain/native/autoitAutohotkey.js";
 import { inspectPeImportsInputSchema } from "../../../src/domain/native/peImports.js";
 import { inspectElfNotesInputSchema } from "../../../src/domain/native/elfNotes.js";
 import { inspectKernelBuildConfigInputSchema } from "../../../src/domain/native/kernelBuildConfig.js";
@@ -19,6 +20,7 @@ import { inspectWindowsShortcutInputSchema } from "../../../src/domain/native/wi
 import { inspectApkSignatureInputSchema } from "../../../src/domain/apkSignature/apkSignatureQuery.js";
 import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.js";
 import { PeCertificatesProvider } from "../../../src/native/pe/PeCertificatesProvider.js";
+import { AutoitAutohotkeyProvider } from "../../../src/native/compiledScript/AutoitAutohotkeyProvider.js";
 import { PeImportsProvider } from "../../../src/native/pe/PeImportsProvider.js";
 import { elfNoteFixture } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { ElfNotesProvider } from "../../../src/native/elf/ElfNotesProvider.js";
@@ -60,6 +62,30 @@ const cases = [
     make: inspectionFactory(
       PeCertificatesProvider,
       inspectPeCertificatesInputSchema,
+    ),
+  },
+  {
+    name: "AutoIt and AutoHotkey",
+    fixture: () =>
+      peResourceFixture(false, [
+        {
+          type: 10,
+          name: ">AUTOHOTKEY SCRIPT<",
+          language: 1033,
+          payload: Buffer.from("; <COMPILER: v2.0.18>\nMsgBox 'Hi'\n"),
+        },
+      ]).bytes,
+    report: {
+      verdict: { compiler: "autohotkey" },
+      autohotkey_scripts: [
+        expect.objectContaining({
+          text: "; <COMPILER: v2.0.18>\nMsgBox 'Hi'\n",
+        }),
+      ],
+    },
+    make: inspectionFactory(
+      AutoitAutohotkeyProvider,
+      inspectAutoitAutohotkeyInputSchema,
     ),
   },
   {

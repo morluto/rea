@@ -28,6 +28,7 @@ const fileCommands = [
   "inspect-byte-entropy",
   "inspect-pe-resources",
   "inspect-pe-certificates",
+  "inspect-autoit-autohotkey",
   "inspect-native-exports",
   "inspect-binary-layout",
   "inspect-recorded-crash",

@@ -196,6 +196,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
 `inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`),
 `compare_wasm_interfaces` (`max_interface_bytes`),
+`inspect_autoit_autohotkey` (`max_entries`),
 `trace_web_source_location` (`source_map_limits.*`),
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and
 `inspect_erlang_beam` and `inspect_model_artifact` (`max_pickle_opcodes`,
@@ -268,6 +269,7 @@ whose declared count exceeds `max_entries` reports that count as
 
 `inspect_pe_imports`, `inspect_pe_resources`, `inspect_pe_load_config`,
 `inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_macho_function_starts`,
+`inspect_autoit_autohotkey`,
 `inspect_binary_hardening` and
 `inspect_native_exports` bound the bytes they read, not the file size.
 `max_file_bytes` (CLI `--max-file-bytes`) counts each positional read of

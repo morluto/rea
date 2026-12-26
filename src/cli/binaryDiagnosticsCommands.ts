@@ -424,6 +424,22 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_autoit_autohotkey"),
+    evidencePath(
+      "Identify a compiled AutoIt or AutoHotkey executable and read its AutoHotkey script",
+      "Local PE executable or AutoIt .a3x file",
+    ),
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/autoitAutohotkey.js")
+        ).createAutoitAutohotkeyService(),
+      "rea-autoit-autohotkey",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_pe_imports"),
     evidencePath(
       "Inspect PE import and delay-load table identities without executing the image",

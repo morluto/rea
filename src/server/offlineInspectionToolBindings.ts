@@ -24,6 +24,7 @@ import type { LabviewArtifactService } from "../application/labview/LabviewArtif
 import type { NativeExportsService } from "../application/binaryDiagnostics/NativeExportsService.js";
 import type { NativeInitializersService } from "../application/binaryDiagnostics/NativeInitializersService.js";
 import type { PeCertificatesService } from "../application/binaryDiagnostics/PeCertificatesService.js";
+import type { AutoitAutohotkeyService } from "../application/binaryDiagnostics/AutoitAutohotkeyService.js";
 import type { PeImportsService } from "../application/binaryDiagnostics/PeImportsService.js";
 import type { PeLoadConfigService } from "../application/binaryDiagnostics/PeLoadConfigService.js";
 import type { MachoFunctionStartsService } from "../application/binaryDiagnostics/MachoFunctionStartsService.js";
@@ -200,6 +201,9 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeCertificatesService>,
+  autoitAutohotkey: ((service) => ({
+    inspect_autoit_autohotkey: applicationSummary(service),
+  })) satisfies Bind<AutoitAutohotkeyService>,
   peImports: ((service) => ({
     inspect_pe_imports: {
       admission: "sdk",

@@ -75,6 +75,7 @@ import { objdumpSummaryViewResultSchema } from "./summarySchemas/objdumpSummaryS
 import { ociImageLayoutSummaryViewResultSchema } from "./summarySchemas/ociImageLayoutSummarySchema.js";
 import { pcapCaptureSummaryViewResultSchema } from "./summarySchemas/pcapCaptureSummarySchema.js";
 import { peImportsSummaryViewResultSchema } from "./summarySchemas/peImportsSummarySchema.js";
+import { autoitAutohotkeySummaryViewResultSchema } from "./summarySchemas/autoitAutohotkeySummarySchema.js";
 import { peResourcesSummaryViewResultSchema } from "./summarySchemas/peResourcesSummarySchema.js";
 import { playwrightTraceSummaryViewResultSchema } from "./summarySchemas/playwrightTraceSummarySchemas.js";
 import { procedurePseudocodeSummaryViewResultSchema } from "./summarySchemas/procedurePseudocodeSummarySchema.js";
@@ -129,6 +130,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_sqlite_database: sqliteDatabaseSummaryViewResultSchema,
   inspect_native_exports: nativeExportsSummaryViewResultSchema,
   inspect_pe_imports: peImportsSummaryViewResultSchema,
+  inspect_autoit_autohotkey: autoitAutohotkeySummaryViewResultSchema,
   inspect_pe_resources: peResourcesSummaryViewResultSchema,
   inspect_elf_dependencies: elfDependenciesSummaryViewResultSchema,
   inspect_byte_entropy: byteEntropySummaryViewResultSchema,

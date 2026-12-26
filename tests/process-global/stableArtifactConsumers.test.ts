@@ -145,6 +145,7 @@ import { ElfDebugLinkProvider } from "../../src/native/elf/ElfDebugLinkProvider.
 import { ElfDependenciesProvider } from "../../src/native/elf/ElfDependenciesProvider.js";
 import { KernelBuildConfigProvider } from "../../src/native/elf/KernelBuildConfigProvider.js";
 import { PeCertificatesProvider } from "../../src/native/pe/PeCertificatesProvider.js";
+import { AutoitAutohotkeyProvider } from "../../src/native/compiledScript/AutoitAutohotkeyProvider.js";
 import { PeImportsProvider } from "../../src/native/pe/PeImportsProvider.js";
 import { WindowsShortcutProvider } from "../../src/native/windows/WindowsShortcutProvider.js";
 import { NativeExportsProvider } from "../../src/native/exports/NativeExportsProvider.js";
@@ -162,6 +163,7 @@ import { inspectElfDebugLinkInputSchema } from "../../src/domain/native/elfDebug
 import { inspectElfDependenciesInputSchema } from "../../src/domain/native/elfDependencies.js";
 import { inspectKernelBuildConfigInputSchema } from "../../src/domain/native/kernelBuildConfig.js";
 import { inspectPeCertificatesInputSchema } from "../../src/domain/native/peCertificates.js";
+import { inspectAutoitAutohotkeyInputSchema } from "../../src/domain/native/autoitAutohotkey.js";
 import { inspectPeImportsInputSchema } from "../../src/domain/native/peImports.js";
 import { inspectWindowsShortcutInputSchema } from "../../src/domain/native/windowsShortcut.js";
 import { inspectNativeExportsInputSchema } from "../../src/domain/native/nativeExports.js";
@@ -1441,6 +1443,7 @@ const stableArtifactProviders = [
   ["ELF dependencies", () => new ElfDependenciesProvider()],
   ["kernel build config", () => new KernelBuildConfigProvider()],
   ["PE certificates", () => new PeCertificatesProvider()],
+  ["AutoIt and AutoHotkey", () => new AutoitAutohotkeyProvider()],
   ["PE load configuration", () => new PeLoadConfigProvider()],
   ["PE overlay", () => new PeOverlayProvider()],
   ["release exposure", () => new ReleaseExposureReader()],
@@ -1546,6 +1549,11 @@ const inspectFileFailure = (
       inspectPeCertificatesInputSchema.parse({ path }),
       options,
     );
+  if (provider instanceof AutoitAutohotkeyProvider)
+    return provider.inspect(
+      inspectAutoitAutohotkeyInputSchema.parse({ path }),
+      options,
+    );
   if (provider instanceof PeLoadConfigProvider)
     return provider.inspect(
       inspectPeLoadConfigInputSchema.parse({ path }),
@@ -1627,6 +1635,7 @@ it.each(
           provider instanceof ElfDependenciesProvider ||
           provider instanceof KernelBuildConfigProvider ||
           provider instanceof PeCertificatesProvider ||
+          provider instanceof AutoitAutohotkeyProvider ||
           provider instanceof PeResourcesProvider ||
           provider instanceof NugetNupkgProvider ||
           provider instanceof PythonWheelProvider ||

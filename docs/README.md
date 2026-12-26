@@ -53,6 +53,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [ELF dependency tables](elf-dependencies.md)
 - [Linux kernel modules](kernel-modules.md)
 - [PE Authenticode certificate tables](pe-certificates.md)
+- [AutoIt and AutoHotkey executables](guides/native/autoit-autohotkey.md)
 - [PE import and delay-load tables](pe-imports.md)
 - [PE TLS callbacks and load configuration](pe-load-config.md)
 - [PE x64 exception-directory function ranges](guides/native/pe-unwind-ranges.md)

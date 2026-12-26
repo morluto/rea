@@ -65,6 +65,7 @@ import { projectManagedFeatureInventoryView } from "./managedFeatureInventoryVie
 import { projectOciImageLayoutView } from "./ociImageLayoutView.js";
 import { projectNativeExportsView } from "./nativeExportsView.js";
 import { projectPeImportsView } from "./peImportsView.js";
+import { projectAutoitAutohotkeyView } from "./autoitAutohotkeyView.js";
 import { projectPeResourcesView } from "./peResourcesView.js";
 import { projectElfDependenciesView } from "./elfDependenciesView.js";
 import { projectByteEntropyView } from "./byteEntropyView.js";
@@ -313,6 +314,7 @@ const retainedViewProjectors: {
   extract_uefi_firmware: projectUefiExtractionView,
   inspect_native_exports: projectNativeExportsView,
   inspect_pe_imports: projectPeImportsView,
+  inspect_autoit_autohotkey: projectAutoitAutohotkeyView,
   inspect_pe_resources: projectPeResourcesView,
   inspect_elf_dependencies: projectElfDependenciesView,
   inspect_native_load_image: projectNativeLoadImageView,

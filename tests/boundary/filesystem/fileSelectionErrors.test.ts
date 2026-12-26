@@ -12,6 +12,7 @@ import { createKernelModuleService } from "../../../src/composition/binaryDiagno
 import { createNativeInitializersService } from "../../../src/composition/binaryDiagnostics/nativeInitializers.js";
 import { createNativeToolchainService } from "../../../src/composition/binaryDiagnostics/nativeToolchain.js";
 import { createPeCertificatesService } from "../../../src/composition/binaryDiagnostics/peCertificates.js";
+import { createAutoitAutohotkeyService } from "../../../src/composition/binaryDiagnostics/autoitAutohotkey.js";
 import { createPeImportsService } from "../../../src/composition/binaryDiagnostics/peImports.js";
 import { createPeLoadConfigService } from "../../../src/composition/binaryDiagnostics/peLoadConfig.js";
 import { createPeOverlayService } from "../../../src/composition/binaryDiagnostics/peOverlay.js";
@@ -41,6 +42,7 @@ it.each([
   ["inspect_native_initializers", createNativeInitializersService],
   ["identify_native_toolchain", createNativeToolchainService],
   ["inspect_pe_certificates", createPeCertificatesService],
+  ["inspect_autoit_autohotkey", createAutoitAutohotkeyService],
   ["inspect_pe_imports", createPeImportsService],
   ["inspect_pe_load_config", createPeLoadConfigService],
   ["inspect_pe_overlay", createPeOverlayService],

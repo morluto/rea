@@ -55,6 +55,7 @@ import {
   NATIVE_EXPORTS_PROVIDER,
   NATIVE_INITIALIZERS_PROVIDER,
   PE_CERTIFICATES_PROVIDER,
+  AUTOIT_AUTOHOTKEY_PROVIDER,
   PE_IMPORTS_PROVIDER,
   PE_LOAD_CONFIG_PROVIDER,
   PE_UNWIND_RANGES_PROVIDER,
@@ -528,6 +529,10 @@ export const CAPABILITY_DECLARATIONS = {
   peCertificates: singleOperation(
     PE_CERTIFICATES_PROVIDER,
     "inspect_pe_certificates",
+  ),
+  autoitAutohotkey: singleOperation(
+    AUTOIT_AUTOHOTKEY_PROVIDER,
+    "inspect_autoit_autohotkey",
   ),
   peImports: singleOperation(PE_IMPORTS_PROVIDER, "inspect_pe_imports"),
   peLoadConfig: singleOperation(

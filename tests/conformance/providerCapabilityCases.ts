@@ -168,6 +168,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   packetCapture: { cases: ["tests/boundary/mcp/packetCaptureMcp.test.ts"] },
   pcap: { cases: ["tests/acceptance/pcapCredentialErrorsCliMcp.test.ts"] },
   peCertificates: { cases: ["tests/acceptance/peCertificatesCli.test.ts"] },
+  autoitAutohotkey: {
+    cases: [
+      "tests/acceptance/autoitAutohotkeyCli.test.ts",
+      "tests/boundary/mcp/autoitAutohotkeyMcp.test.ts",
+    ],
+  },
   peImports: { cases: ["tests/acceptance/peImportsCli.test.ts"] },
   peLoadConfig: { cases: ["tests/acceptance/peLoadConfigCli.test.ts"] },
   peUnwindRanges: { cases: ["tests/acceptance/peUnwindRangesCli.test.ts"] },

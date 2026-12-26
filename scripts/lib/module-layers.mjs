@@ -366,6 +366,7 @@ export const ENTRY_FILES = Object.freeze(
         "initializers/NativeInitializersProvider.ts",
         "minidump/WindowsMinidumpProvider.ts",
         "pe/PeCertificatesProvider.ts",
+        "compiledScript/AutoitAutohotkeyProvider.ts",
         "pe/PeImportsProvider.ts",
         "pe/PeLoadConfigProvider.ts",
         "pe/PeUnwindRangesProvider.ts",
