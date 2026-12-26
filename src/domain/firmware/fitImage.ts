@@ -6,7 +6,7 @@ import {
 
 export const hasFitImagesNode = (prefix: Buffer): boolean => {
   if (!hasDevicetreeMagic(prefix)) return false;
-  const bytes = prefix.subarray(0, 4096);
+  const bytes = prefix;
   let extent: ReturnType<typeof readDevicetreeHeader>;
   try {
     extent = readDevicetreeHeader(bytes);
