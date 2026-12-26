@@ -29,7 +29,10 @@ import {
 } from "../../../src/application/EvidenceBundleFiles.js";
 import { publishEvidenceDelivery } from "../../../src/application/EvidenceBundleCommands.js";
 import { EvidenceLedger } from "../../../src/application/investigation/EvidenceLedger.js";
-import { snapshotBinding, snapshotTarget } from "../../../src/domain/analysisSnapshot.js";
+import {
+  snapshotBinding,
+  snapshotTarget,
+} from "../../../src/domain/analysisSnapshot.js";
 import {
   ANALYSIS_SNAPSHOT_PROFILE,
   ANALYSIS_SNAPSHOT_TARGET,
@@ -106,9 +109,11 @@ it("reports the import operation when snapshot input exceeds available headroom"
   const heapStats = vi.mocked(getHeapStatistics);
   heapStats.mockReturnValue({ ...heap, total_available_size: 0 });
   try {
-    expect(await withArtifactResourceScope((resources) =>
-      readEvidenceImport(path, { snapshot: true }, undefined, resources),
-    )).toMatchObject({
+    expect(
+      await withArtifactResourceScope((resources) =>
+        readEvidenceImport(path, { snapshot: true }, undefined, resources),
+      ),
+    ).toMatchObject({
       ok: false,
       error: {
         _tag: "AnalysisResourceConstraintError",
@@ -120,9 +125,11 @@ it("reports the import operation when snapshot input exceeds available headroom"
   } finally {
     heapStats.mockRestore();
   }
-  expect(await withArtifactResourceScope((resources) =>
-    readEvidenceImport(path, { snapshot: true }, undefined, resources),
-  )).toEqual({ ok: true, value: bundle });
+  expect(
+    await withArtifactResourceScope((resources) =>
+      readEvidenceImport(path, { snapshot: true }, undefined, resources),
+    ),
+  ).toEqual({ ok: true, value: bundle });
   expect(await readFile(path, "utf8")).toBe(encoded);
 });
 

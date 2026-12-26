@@ -7,8 +7,14 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
-import { createEvidenceBundle, type EvidenceBundle } from "../../../src/domain/evidenceBundle.js";
-import { snapshotBinding, snapshotTarget } from "../../../src/domain/analysisSnapshot.js";
+import {
+  createEvidenceBundle,
+  type EvidenceBundle,
+} from "../../../src/domain/evidenceBundle.js";
+import {
+  snapshotBinding,
+  snapshotTarget,
+} from "../../../src/domain/analysisSnapshot.js";
 import {
   ANALYSIS_SNAPSHOT_PROFILE,
   ANALYSIS_SNAPSHOT_TARGET,
@@ -39,71 +45,80 @@ it.each([
   { queued: false, snapshot: false },
   { queued: true, snapshot: false },
   { queued: true, snapshot: true },
-])("retains abort reason (queued: $queued, snapshot: $snapshot)", async ({ queued, snapshot }) => {
-  const root = await createTestTempDirectory(
-    "rea-mcp-import-post-read-cancel-",
-  );
-  const path = join(root, "bundle.json");
-  const session = createTestBinarySession(() => {
-    throw new Error("Evidence import must not start a binary provider");
-  });
-  const evidence = createEvidence(
-    snapshot ? ANALYSIS_SNAPSHOT_TARGET : unknownTarget("not-observed"),
-    { id: "fixture", name: "Fixture", version: "1" },
-    {
-      operation: "imported_observation",
-      parameters: {},
-      result: { retained: true },
-    },
-  );
-  await writeFile(path, JSON.stringify(bundleInput(createEvidenceBundle([evidence]), snapshot)));
-  const registration = vi.spyOn(EvidenceMcpServer.prototype, "registerTool");
-  const server = createServer({ kind: "session", session });
-  onTestFinished(async () => {
-    vi.restoreAllMocks();
-    await server.close();
-    await session.close();
-  });
-  const contract = toolContract("import_evidence_bundle");
-  const registered = registration.mock.calls.find(
-    ([name]) => name === contract.name,
-  );
-  if (registered === undefined)
-    throw new Error("Missing bundle import handler");
-  const handler = registered[2] as unknown as ToolCallback<
-    typeof contract.inputSchema
-  >;
-  const reason = { request: "cancel after authenticated bundle read" };
-  const controller = new AbortController();
-  const before = session.exportEvidenceBundle();
-  const read = evidenceBundleFiles.readEvidenceImport;
-  const authenticatedRead = vi
-    .spyOn(evidenceBundleFiles, "readEvidenceImport")
-    .mockImplementationOnce(async (...args) => {
-      const loaded = await read(...args);
-      if (queued) setImmediate(() => controller.abort(reason));
-      else controller.abort(reason);
-      return loaded;
+])(
+  "retains abort reason (queued: $queued, snapshot: $snapshot)",
+  async ({ queued, snapshot }) => {
+    const root = await createTestTempDirectory(
+      "rea-mcp-import-post-read-cancel-",
+    );
+    const path = join(root, "bundle.json");
+    const session = createTestBinarySession(() => {
+      throw new Error("Evidence import must not start a binary provider");
     });
-  const imported = vi.spyOn(session, "importEvidenceBundle");
-  const delivery = vi.spyOn(
-    ToolResultDelivery.prototype,
-    "toPartialErrorToolResult",
-  );
+    const evidence = createEvidence(
+      snapshot ? ANALYSIS_SNAPSHOT_TARGET : unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "imported_observation",
+        parameters: {},
+        result: { retained: true },
+      },
+    );
+    await writeFile(
+      path,
+      JSON.stringify(bundleInput(createEvidenceBundle([evidence]), snapshot)),
+    );
+    const registration = vi.spyOn(EvidenceMcpServer.prototype, "registerTool");
+    const server = createServer({ kind: "session", session });
+    onTestFinished(async () => {
+      vi.restoreAllMocks();
+      await server.close();
+      await session.close();
+    });
+    const contract = toolContract("import_evidence_bundle");
+    const registered = registration.mock.calls.find(
+      ([name]) => name === contract.name,
+    );
+    if (registered === undefined)
+      throw new Error("Missing bundle import handler");
+    const handler = registered[2] as unknown as ToolCallback<
+      typeof contract.inputSchema
+    >;
+    const reason = { request: "cancel after authenticated bundle read" };
+    const controller = new AbortController();
+    const before = session.exportEvidenceBundle();
+    const read = evidenceBundleFiles.readEvidenceImport;
+    const authenticatedRead = vi
+      .spyOn(evidenceBundleFiles, "readEvidenceImport")
+      .mockImplementationOnce(async (...args) => {
+        const loaded = await read(...args);
+        if (queued) setImmediate(() => controller.abort(reason));
+        else controller.abort(reason);
+        return loaded;
+      });
+    const imported = vi.spyOn(session, "importEvidenceBundle");
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
 
-  const response = await handler(contract.inputSchema.parse({ path, snapshot }), {
-    mcpReq: { signal: controller.signal },
-  } as ServerContext);
-  expect(imported).not.toHaveBeenCalled();
-  expect(session.exportEvidenceBundle()).toEqual(before);
-  const delivered = delivery.mock.calls[0]?.[0];
-  if (delivered === undefined)
-    throw new Error("Expected import cancellation at delivery");
-  expect(response.isError).toBe(true);
-  expect(delivered._tag).toBe("AnalysisCancelledError");
-  expect(delivered.cause).toBe(reason);
-  expect(authenticatedRead).toHaveBeenCalledOnce();
-});
+    const response = await handler(
+      contract.inputSchema.parse({ path, snapshot }),
+      {
+        mcpReq: { signal: controller.signal },
+      } as ServerContext,
+    );
+    expect(imported).not.toHaveBeenCalled();
+    expect(session.exportEvidenceBundle()).toEqual(before);
+    const delivered = delivery.mock.calls[0]?.[0];
+    if (delivered === undefined)
+      throw new Error("Expected import cancellation at delivery");
+    expect(response.isError).toBe(true);
+    expect(delivered._tag).toBe("AnalysisCancelledError");
+    expect(delivered.cause).toBe(reason);
+    expect(authenticatedRead).toHaveBeenCalledOnce();
+  },
+);
 
 it("keeps the complete session unchanged after SDK import cancellation and permits a retry", async () => {
   const root = await createTestTempDirectory("rea-mcp-import-cancel-");
@@ -231,70 +246,80 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
   await client.ping();
 });
 
-it.each([false, true])("retains a failed import close through SDK error projection (snapshot: %s)", async (snapshot) => {
-  const root = await createTestTempDirectory("rea-mcp-import-close-");
-  const path = join(root, "bundle.json");
-  const session = createTestBinarySession(() => {
-    throw new Error("Evidence import must not start a binary provider");
-  });
-  const provider = { id: "fixture", name: "Fixture", version: "1" };
-  const existing = createEvidence(unknownTarget("not-observed"), provider, {
-    operation: "existing_observation",
-    parameters: {},
-    result: { retained: true },
-  });
-  const imported = createEvidence(snapshot ? ANALYSIS_SNAPSHOT_TARGET : unknownTarget("not-observed"), provider, {
-    operation: "imported_observation",
-    parameters: {},
-    result: { retained: "close failure" },
-  });
-  const recorded = session.recordEvidence(existing);
-  if (!recorded.ok) throw recorded.error;
-  await writeFile(path, JSON.stringify(bundleInput(createEvidenceBundle([imported]), snapshot)));
-
-  let allowClose = false;
-  let retainedOwner: OwnedFileHandle | undefined;
-  const originalClose = OwnedFileHandle.prototype.close;
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementation(async function (this: OwnedFileHandle) {
-      retainedOwner ??= this;
-      if (!allowClose) throw new Error("persistent file close failure");
-      return originalClose.call(this);
+it.each([false, true])(
+  "retains a failed import close through SDK error projection (snapshot: %s)",
+  async (snapshot) => {
+    const root = await createTestTempDirectory("rea-mcp-import-close-");
+    const path = join(root, "bundle.json");
+    const session = createTestBinarySession(() => {
+      throw new Error("Evidence import must not start a binary provider");
     });
+    const provider = { id: "fixture", name: "Fixture", version: "1" };
+    const existing = createEvidence(unknownTarget("not-observed"), provider, {
+      operation: "existing_observation",
+      parameters: {},
+      result: { retained: true },
+    });
+    const imported = createEvidence(
+      snapshot ? ANALYSIS_SNAPSHOT_TARGET : unknownTarget("not-observed"),
+      provider,
+      {
+        operation: "imported_observation",
+        parameters: {},
+        result: { retained: "close failure" },
+      },
+    );
+    const recorded = session.recordEvidence(existing);
+    if (!recorded.ok) throw recorded.error;
+    await writeFile(
+      path,
+      JSON.stringify(bundleInput(createEvidenceBundle([imported]), snapshot)),
+    );
 
-  const server = createServer({ kind: "session", session });
-  const client = await linkFixtureClient(server, {
-    name: "evidence-import-close-failure",
-    version: "1",
-  });
-  onTestFinished(async () => {
+    let allowClose = false;
+    let retainedOwner: OwnedFileHandle | undefined;
+    const originalClose = OwnedFileHandle.prototype.close;
+    const close = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockImplementation(async function (this: OwnedFileHandle) {
+        retainedOwner ??= this;
+        if (!allowClose) throw new Error("persistent file close failure");
+        return originalClose.call(this);
+      });
+
+    const server = createServer({ kind: "session", session });
+    const client = await linkFixtureClient(server, {
+      name: "evidence-import-close-failure",
+      version: "1",
+    });
+    onTestFinished(async () => {
+      allowClose = true;
+      close.mockRestore();
+      await client.close();
+      await server.close();
+      await session.close();
+    });
+    const before = session.exportEvidenceBundle();
+
+    const result = await client.callTool({
+      name: "import_evidence_bundle",
+      arguments: { path, snapshot },
+    });
+    expect(result.isError).toBe(true);
+    expect(session.exportEvidenceBundle()).toEqual(before);
+    expect(retainedOwner).toBeDefined();
+    expect(retainedOwner?.handle.fd).toBeGreaterThanOrEqual(0);
+
+    await client.close();
+    await expect(server.close()).rejects.toThrow("REA session cleanup failed");
+    expect(retainedOwner?.handle.fd).toBeGreaterThanOrEqual(0);
     allowClose = true;
     close.mockRestore();
-    await client.close();
     await server.close();
+    expect(retainedOwner?.handle.fd).toBe(-1);
     await session.close();
-  });
-  const before = session.exportEvidenceBundle();
-
-  const result = await client.callTool({
-    name: "import_evidence_bundle",
-    arguments: { path, snapshot },
-  });
-  expect(result.isError).toBe(true);
-  expect(session.exportEvidenceBundle()).toEqual(before);
-  expect(retainedOwner).toBeDefined();
-  expect(retainedOwner?.handle.fd).toBeGreaterThanOrEqual(0);
-
-  await client.close();
-  await expect(server.close()).rejects.toThrow("REA session cleanup failed");
-  expect(retainedOwner?.handle.fd).toBeGreaterThanOrEqual(0);
-  allowClose = true;
-  close.mockRestore();
-  await server.close();
-  expect(retainedOwner?.handle.fd).toBe(-1);
-  await session.close();
-});
+  },
+);
 
 it("retries a transient import close failure before admitting the bundle", async () => {
   const root = await createTestTempDirectory("rea-mcp-import-close-retry-");

@@ -35,10 +35,17 @@ export const registerEvidenceCommands = (
     description:
       "Validate an Evidence bundle or analysis snapshot and count records and Unknown revisions in this process",
     args: z.object({
-      path: localPathStringSchema.describe("Evidence bundle or snapshot JSON path"),
+      path: localPathStringSchema.describe(
+        "Evidence bundle or snapshot JSON path",
+      ),
     }),
     options: z.object({
-      snapshot: z.boolean().default(false).describe("Read historical Evidence from a validated analysis snapshot"),
+      snapshot: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Read historical Evidence from a validated analysis snapshot",
+        ),
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>

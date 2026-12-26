@@ -71,9 +71,12 @@ export const importEvidenceBundleInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute local path to the Evidence bundle or selected analysis snapshot.",
   ),
-  snapshot: z.boolean().optional().describe(
-    "Set true to validate an analysis snapshot and import its historical Evidence. Omit for a standalone bundle.",
-  ),
+  snapshot: z
+    .boolean()
+    .optional()
+    .describe(
+      "Set true to validate an analysis snapshot and import its historical Evidence. Omit for a standalone bundle.",
+    ),
 });
 
 export const bundleComparisonMcpInputSchema =

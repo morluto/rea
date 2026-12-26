@@ -39,7 +39,12 @@ export const importEvidenceBundleCommand = async (
 ): Promise<Result<JsonValue, AnalysisError>> => {
   return withBundleReadResources(
     async (resources) => {
-      const loaded = await readEvidenceImport(path, { snapshot }, signal, resources);
+      const loaded = await readEvidenceImport(
+        path,
+        { snapshot },
+        signal,
+        resources,
+      );
       if (!loaded.ok) return loaded;
       return ok({
         imported: loaded.value.records.length,

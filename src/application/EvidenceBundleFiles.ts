@@ -90,10 +90,21 @@ export const readEvidenceImport = async (
 ): Promise<Result<EvidenceBundle, EvidenceBundleFileFailure>> => {
   const operation = "import_evidence_bundle";
   if (!options.snapshot)
-    return readBundle(path, options.immutable === true, signal, resources, operation);
+    return readBundle(
+      path,
+      options.immutable === true,
+      signal,
+      resources,
+      operation,
+    );
   const loaded = await readAnalysisSnapshot(path, signal, resources, operation);
   if (!loaded.ok) return loaded;
-  return validateBundlePayloads(loaded.value.evidence_bundle, path, operation, signal);
+  return validateBundlePayloads(
+    loaded.value.evidence_bundle,
+    path,
+    operation,
+    signal,
+  );
 };
 
 export const readComparisonEvidenceBundles = async (

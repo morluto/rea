@@ -89,8 +89,7 @@ export const readAnalysisSnapshot = async (
     signal?.throwIfAborted();
     return ok(snapshot);
   } catch (cause: unknown) {
-    if (signal?.aborted === true)
-      return err(cancelledBy(operation, signal));
+    if (signal?.aborted === true) return err(cancelledBy(operation, signal));
     return err(snapshotValidationError(cause));
   }
 };
