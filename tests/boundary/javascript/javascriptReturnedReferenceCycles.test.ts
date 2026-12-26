@@ -132,5 +132,10 @@ const settings = {};
 settings.debug = true;
 fetch("/health");`,
   );
-  verify(await analyzeJavaScriptFixtureResult(root));
+  verify(
+    await analyzeJavaScriptFixtureResult(root, {
+      max_heap_mb: 256,
+      analysis_timeout_ms: 30_000,
+    }),
+  );
 });

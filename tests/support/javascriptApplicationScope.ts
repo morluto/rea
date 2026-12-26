@@ -160,17 +160,30 @@ export const analyzeJavaScriptApplication = (
         }),
       );
 
-export const analyzeJavaScriptFixture = async (root: string) => {
+export const analyzeJavaScriptFixture = async (
+  root: string,
+  limits: {
+    readonly max_heap_mb?: number;
+    readonly analysis_timeout_ms?: number;
+  } = {},
+) => {
   const result = await analyzeJavaScriptApplication({
     input_path: root,
+    ...limits,
   });
   if (!result.ok) throw result.error;
   return result.value;
 };
 
-export const analyzeJavaScriptFixtureResult = async (root: string) =>
+export const analyzeJavaScriptFixtureResult = async (
+  root: string,
+  limits: {
+    readonly max_heap_mb?: number;
+    readonly analysis_timeout_ms?: number;
+  } = {},
+) =>
   javascriptApplicationAnalysisResultSchema.parse(
-    (await analyzeJavaScriptFixture(root)).normalized_result,
+    (await analyzeJavaScriptFixture(root, limits)).normalized_result,
   );
 
 export const reconstructJavaScriptArtifact = (
