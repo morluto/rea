@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
@@ -18,7 +18,14 @@ import {
 } from "../fixtures/servedToolCatalog.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { evidenceSchema } from "../../src/domain/evidence.js";
+import { agentBudgetSummaryResultOf } from "../../src/domain/agentResultBudget.js";
+import { managedMemberSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
+import { buildManagedPeFixture } from "../../src/dotnet/ManagedPe.fixture.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../fixtures/temporaryDirectory.js";
 import { analysisViewNativeEvidence } from "../fixtures/analysisView.js";
 
 it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
@@ -141,11 +148,18 @@ it.each([
   },
 );
 
-it("adds only saved views to the chosen families and leaves ordinary application tools excluded", async () => {
+it("adds only the view reader and pages a budgeted managed summary without the application family", async () => {
   const families = "managed,session";
-  const { client, call } = await connectLocalToolsMcp({
-    REA_MCP_TOOL_FAMILIES: families + ",views",
-  });
+  const { client, call } = await connectLocalToolsMcp(
+    {
+      REA_MCP_TOOL_FAMILIES: families + ",views",
+      REA_AGENT_RESULT_BUDGET_BYTES: "16384",
+    },
+    undefined,
+    {},
+    undefined,
+    "budgeted",
+  );
   const before = contractsForToolFamilies(new Set(families.split(","))).map(
     ({ name }) => name,
   );
@@ -160,20 +174,47 @@ it("adds only saved views to the chosen families and leaves ordinary application
   const isView = ({ name }: { name: string }) =>
     name === "inspect_analysis_view";
   expect(listed.find(isView)).toEqual(application.find(isView));
-  const parent = analysisViewNativeEvidence();
-  const path = join(
-    await createTestTempDirectory("rea-focused-view-"),
-    "evidence.json",
+  const path = await createTestTempFile(
+    "rea-focused-view-",
+    "fixture.dll",
+    buildManagedPeFixture({ additionalEmptyTypes: 1, methodRowCount: 8 }),
   );
-  await writeFile(path, JSON.stringify(parent));
-  const result = await call("inspect_analysis_view", {
-    source: { kind: "evidence-file", path },
-    view: { kind: "evidence-json", limit: 1 },
-  });
+  const result = await call("inspect_managed_members", { path });
   expect(result.isError).not.toBe(true);
-  expect(result.structuredContent).toMatchObject({
-    normalized_result: { parent_evidence_id: parent.evidence_id },
+  const { summary, delivery } = agentBudgetSummaryResultOf(
+    evidenceSchema,
+  ).parse(result.structuredContent);
+  const { parent_evidence_id: parent } =
+    managedMemberSummaryViewResultSchema.parse(summary.normalized_result);
+  expect(summary.evidence_links).toEqual([parent]);
+  expect(delivery).toMatchObject({
+    kind: "agent-budget-summary",
+    evidence_id: parent,
+    retained: "session",
+    next: { operation: "inspect_analysis_view" },
   });
+  await unlink(path);
+  for (const [offset, name] of ["Empty0", "Program"].entries()) {
+    const page = await call("inspect_analysis_view", {
+      source: { kind: "retained-evidence", evidence_id: parent },
+      view: {
+        kind: "managed-members",
+        collection: "types",
+        fields: ["name"],
+        offset,
+        limit: 1,
+      },
+    });
+    expect(page.isError).not.toBe(true);
+    expect(page.structuredContent).toMatchObject({
+      evidence_links: [parent],
+      normalized_result: {
+        parent_evidence_id: parent,
+        coverage: { total: 2, next_offset: offset === 0 ? 1 : null },
+        page: { collection: "types", rows: [{ source_index: offset, name }] },
+      },
+    });
+  }
   await expect(call("inspect_analysis_settings", {})).rejects.toThrow(
     "--tool-families managed,session,application",
   );
