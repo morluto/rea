@@ -38,6 +38,7 @@ export interface Ext4FixtureNode {
 
 export interface Ext4FixtureOptions {
   readonly blockSize?: 1024 | 4096;
+  readonly firstDataBlock?: 0 | 1;
   readonly blocks?: number;
   readonly mapping?: "extents" | "nested-extents" | "blocks";
   readonly incompatible?: number;
@@ -63,6 +64,7 @@ export const buildExt4Image = (
   nodes: readonly Ext4FixtureNode[],
   {
     blockSize = 1024,
+    firstDataBlock = blockSize === 1024 ? 1 : 0,
     blocks = 512,
     mapping = "extents",
     incompatible = 0,
@@ -71,9 +73,9 @@ export const buildExt4Image = (
   }: Ext4FixtureOptions = {},
 ): Ext4Fixture => {
   const bytes = Buffer.alloc(blocks * blockSize);
-  const firstDataBlock = blockSize === 1024 ? 1 : 0;
-  const descriptor = (firstDataBlock + 1) * blockSize;
-  const inodeTable = firstDataBlock + 2;
+  const superblockBlock = blockSize === 1024 ? 1 : 0;
+  const descriptor = (superblockBlock + 1) * blockSize;
+  const inodeTable = superblockBlock + 2;
   let nextBlock = inodeTable + Math.ceil((INODES * INODE_BYTES) / blockSize);
   let nextInode = FIRST_FREE_INODE;
   const allocate = (count = 1): number => {

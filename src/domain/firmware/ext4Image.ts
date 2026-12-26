@@ -277,7 +277,10 @@ export const ext4DescriptorOffset = (
   const index = Math.floor(group / perBlock);
   const within = (group % perBlock) * descriptorBytes;
   if (!superblock.features.has("meta_bg") || index < superblock.firstMetaGroup)
-    return (firstDataBlock + 1 + index) * blockSize + within;
+    return (
+      (Math.floor(SUPERBLOCK_OFFSET / blockSize) + 1 + index) * blockSize +
+      within
+    );
   const first = index * perBlock;
   const reserved =
     (groupHasSuperblock(superblock, first) ? 1 : 0) +
