@@ -31,7 +31,6 @@ import {
 import type { AvailableBinaryNinjaHeadlessInstallation } from "./BinaryNinjaHeadlessInstallation.js";
 import {
   BinaryNinjaHeadlessOperationRunner,
-  parseBinaryNinjaHeadlessInput,
   type BinaryNinjaOperationOutcome,
   type BinaryNinjaRegexOptions,
 } from "./BinaryNinjaHeadlessOperationRunner.js";
@@ -130,19 +129,27 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
     return call;
   }
 
+  #executionRefusal(
+    operation: AnalysisOperation,
+    signal: AbortSignal | undefined,
+  ) {
+    if (this.#closing)
+      return new ProviderAdapterError(PROVIDER_ID, operation, {
+        diagnostics: { reason: "client_closed" },
+      });
+    return signal?.aborted === true
+      ? cancelledBy(operation, signal)
+      : undefined;
+  }
+
   async #execute(
     operation: AnalysisOperation,
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    if (this.#closing)
-      return err(
-        new ProviderAdapterError(PROVIDER_ID, operation, {
-          diagnostics: { reason: "client_closed" },
-        }),
-      );
-    if (options?.signal?.aborted === true)
-      return err(cancelledBy(operation, options.signal));
+    const signal = options?.signal;
+    const refusal = this.#executionRefusal(operation, signal);
+    if (refusal !== undefined) return err(refusal);
     if (operation !== "health" && !isBinaryNinjaHeadlessOperation(operation))
       return err(
         new AnalysisCapabilityUnavailableError(
@@ -153,6 +160,10 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
       );
     let admitted = parameters;
     if (operation !== "health") {
+      const { parseBinaryNinjaHeadlessInput } =
+        await import("./BinaryNinjaHeadlessInput.js");
+      const interrupted = this.#executionRefusal(operation, signal);
+      if (interrupted !== undefined) return err(interrupted);
       const parsed = parseBinaryNinjaHeadlessInput(
         operation,
         parameters,
