@@ -1,4 +1,5 @@
 import {
+  admittedByteSource,
   assertArtifactReadActive,
   ArtifactReaderFailure,
 } from "../../resources/index.js";
@@ -62,11 +63,12 @@ export const readPeHardeningFromHandle = async (
   signal?: AbortSignal,
 ): Promise<BinaryHardeningImage> => {
   assertArtifactReadActive(signal);
-  const readBytes = readByteSourceSlice.bind(undefined, source);
+  const checkedSource = admittedByteSource("PE hardening", source);
+  const readBytes = readByteSourceSlice.bind(undefined, checkedSource);
   const image = await readPeImageFromReader({
-    size: source.size,
-    prefix: source.prefix ?? Buffer.alloc(0),
-    readRange: source.readRange,
+    size: checkedSource.size,
+    prefix: checkedSource.prefix ?? Buffer.alloc(0),
+    readRange: checkedSource.readRange,
   });
   return readPeHardeningCore(readBytes, image, artifact, signal);
 };
