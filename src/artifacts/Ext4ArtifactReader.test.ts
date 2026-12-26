@@ -206,6 +206,48 @@ it("keeps the stored bytes of a name that is not text", async () => {
   expectImageContent(contents.get(path), text);
 });
 
+it.each([
+  { name: "one attribute block", options: {}, attributeSectors: 8 },
+  {
+    name: "a bigalloc cluster",
+    options: { readOnlyCompatible: 0x200 },
+    attributeSectors: 128,
+  },
+  {
+    name: "attribute inodes",
+    options: { incompatible: 0x400 },
+    attributeSectors: 24,
+  },
+])(
+  "reads link targets when the block count covers $name",
+  async ({ options, attributeSectors }) => {
+    const longTarget = "d/".repeat(40);
+    const { bytes } = buildExt4Image(
+      [
+        { path: "plain", target: "tool" },
+        { path: "tagged", target: "tool", attributeSectors },
+        { path: "tagged-long", target: longTarget, attributeSectors },
+      ],
+      { blockSize: 4096, blocks: 64, ...options },
+    );
+    const image = await listing(bytes);
+    expect(
+      [...image.entries.values()].map(({ linkTarget }) => linkTarget?.text),
+    ).toEqual(["tool", "tool", longTarget]);
+    expect(image.coverage?.status).toBe("complete");
+  },
+);
+
+it("reads a short link target that ext2 stored in a block", async () => {
+  const { bytes, inodes, inodeOffset } = buildExt4Image(
+    [{ path: "link", target: "d/".repeat(40) }],
+    { mapping: "blocks" },
+  );
+  bytes.writeUInt32LE(6, inodeOffset(inodes.get("link")!) + 4);
+  const image = await listing(bytes);
+  expect(image.entries.get("link")?.linkTarget?.text).toBe("d/d/d/");
+});
+
 describe("damaged and incomplete images", () => {
   const damaged = async (
     damage: (image: Ext4Fixture) => Buffer | void,
