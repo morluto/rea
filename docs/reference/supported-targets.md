@@ -21,6 +21,8 @@ an ARM64 program without running ARM64 Node.js.
 | Windows x64                   | [Experimental, read-only Ghidra](../providers/windows-ghidra-p0.md) on local NTFS/ReFS drives and [IDA](../providers/ida-provider.md). No Hopper, native Kuna or live terminal capture.                       | Windows Server tests cover packaged process controls. See the provider guides for tests on specific installations.                            |
 | Windows arm64                 | The bundled Windows helper needs x64 Node.js. Native arm64 Node.js cannot use it for Ghidra, JADX or the JavaScript analysis worker.                                                                          | Java metadata and [APK signatures through CLI and MCP](https://github.com/morluto/rea/actions/runs/49425710458/job/152137414192).             |
 
+[Binary Ninja](../providers/binary-ninja.md#verification) also works with a file you already have open in its GUI. Earlier versions of this integration were tested on macOS arm64 and Windows x64. See the guide for the versions and files tested.
+
 These version numbers describe what the programs need to run.
 [Node.js supports an OS release only while its vendor does](https://github.com/nodejs/node/blob/v24.22.1/BUILDING.md#platform-list).
 
@@ -98,7 +100,7 @@ damaged or trying a smaller method page.
 | Target                  | What REA returns                                                                                                                     | Requirements and guide                                                                                                                                           |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Desktop installations   | Runtime candidates, supporting files, component markers and next probes                                                              | Built-in bounded directory/header inspection; [desktop applications](../desktop-applications.md)                                                                 |
-| Native binaries         | Pseudocode, assembly, strings, symbols, calls and references                                                                         | Hopper, Ghidra, IDA or Kuna; [native analysis](../guides/native/native-investigation.md)                                                                         |
+| Native binaries         | Pseudocode, assembly, strings, symbols, calls and references                                                                         | Hopper, Ghidra, IDA, Binary Ninja or Kuna. See [native analysis](../guides/native/native-investigation.md)                                                       |
 | Offline ELF layout      | Sections, segments, original symbols/relocations and static mitigation candidates                                                    | Caller-supplied pwntools on Linux x64; [binary diagnostics](../guides/native/binary-diagnostics.md)                                                              |
 | Go binaries             | Embedded compiler version, modules, replacements and build settings                                                                  | Built-in static ELF/PE/thin or universal Mach-O inspection; no Go installation required                                                                          |
 | GPU code objects        | CUDA/HIP/AMDGPU targets and ABI, kernel and AMD PAL pipeline declarations, retained PTX text                                         | Built-in static ELF/PE/fatbin/CUBIN/PTX inspection; [GPU code objects](../gpu-code-objects.md)                                                                   |
@@ -201,6 +203,7 @@ or update either provider.
 Native formats and host support vary by provider. See
 [Hopper and Ghidra setup](../getting-started/installation.md#hopper), the
 [IDA guide](../providers/ida-provider.md) (including an optional native MCP bridge), the
+[Binary Ninja guide](../providers/binary-ninja.md), the
 [Kuna decompiler guide](../kuna-provider.md), and
 [experimental Windows Ghidra support](../providers/windows-ghidra-p0.md).
 Ghidra also supports [16-bit DOS analysis](../providers/ghidra-dos.md).

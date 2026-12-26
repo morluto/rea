@@ -12,6 +12,7 @@ import {
   decodeMcpJsonText,
 } from "../providers/McpToolResult.js";
 import { StructuredContentMcpClient } from "../providers/StructuredContentMcpClient.js";
+import { mcpRequestHeaderEntries } from "../providers/McpRequestHeaders.js";
 import {
   createIdaDiagnosticRedactor,
   IDA_DIAGNOSTIC_SOURCE_BYTES,
@@ -678,7 +679,10 @@ export const createIdaMcpConnection = (
           ),
         )
       : new StreamableHTTPClientTransport(new URL(config.url), {
-          requestInit: { headers: config.headers, redirect: "error" },
+          requestInit: {
+            headers: mcpRequestHeaderEntries(config.headers),
+            redirect: "error",
+          },
           fetch: diagnosticFetch(
             redactor,
             responses,

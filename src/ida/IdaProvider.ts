@@ -16,7 +16,6 @@ import type {
 } from "../domain/binaryTargetTypes.js";
 import { err, ok } from "../domain/result.js";
 import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type {
   AnalysisClient,
   AnalysisProviderBoundClientFactory,
@@ -32,7 +31,6 @@ import type { AppConfig } from "../config/types.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { idaRegistrationDigest } from "./IdaRegistrationIdentity.js";
 import { isDeepStrictEqual } from "node:util";
-import type { Result } from "../domain/result.js";
 import {
   readIdaConfiguration,
   idaCompatibilityProfile,
@@ -55,7 +53,12 @@ import {
 } from "./IdaAdmission.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { refusedLaunchSettings } from "../providers/refusedLaunchSettings.js";
-import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
+import {
+  ProviderRegistrationCache,
+  registrationDiagnostics,
+  registrationFailure,
+  unavailableRegistration,
+} from "../providers/ReadProviderRegistration.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const IDA_ARCHITECTURES = {
@@ -80,10 +83,7 @@ const IDA_ARCHITECTURES = {
 export class IdaProvider implements AnalysisProviderCandidate {
   readonly #ownedResources = new ArtifactResourceScope();
   readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
-  readonly #registrationByScope = new WeakMap<
-    ProviderInspectionScope,
-    Promise<Result<IdaConfiguration, ConfigurationError>>
-  >();
+  readonly #registrations = new ProviderRegistrationCache<IdaConfiguration>();
   private readonly environment: NodeJS.ProcessEnv;
   constructor(
     private readonly config: AppConfig,
@@ -200,62 +200,30 @@ export class IdaProvider implements AnalysisProviderCandidate {
           this.#regexLimitation(),
         )
       : this.capabilities();
+    const path = this.config.idaMcpConfigPath;
     const refused = this.config.idaConfigurationFailure;
-    const registrationDiagnostics = {
-      configured:
-        this.config.idaMcpConfigPath !== undefined || refused !== undefined,
-      registration_path: this.config.idaMcpConfigPath ?? null,
-      live_connection_probed: false,
-    };
-    const unavailable = (
-      availability: Extract<ProviderAvailability, { status: "unavailable" }>,
-    ): AnalysisProviderReadinessSnapshot => ({
-      availability,
-      capabilities: capabilities.map((capability) =>
-        capability.available
-          ? {
-              ...capability,
-              available: false as const,
-              reason: availability.reason,
-              availabilityCode: availability.code,
-              remediation: availability.remediation,
-            }
-          : capability,
-      ),
-    });
     if (refused !== undefined) {
       const availability = refusedLaunchSettings(
         refused,
         "Unsetting leaves IDA unconfigured.",
       );
-      return unavailable({
+      return unavailableRegistration(capabilities, {
         ...availability,
         diagnostics: {
-          ...registrationDiagnostics,
+          ...registrationDiagnostics(path),
+          configured: true,
           ...availability.diagnostics,
         },
       });
     }
-    if (!config.ok) {
-      const failure = projectAnalysisError(config.error);
-      return unavailable({
-        status: "unavailable",
-        code:
-          this.config.idaMcpConfigPath === undefined
-            ? "not_configured"
-            : "open_options_invalid",
-        reason: failure.message,
-        remediation: failure.remediation.action,
-        diagnostics: {
-          ...registrationDiagnostics,
-          configuration_details: failure.details ?? null,
-        },
-      });
-    }
+    if (!config.ok)
+      return registrationFailure(capabilities, path, config.error);
+    const diagnostics = registrationDiagnostics(path);
     const admission = await admitIdaConfiguration(config.value);
     if (!admission.admitted)
-      return unavailable(
-        idaRefusalAvailability(admission, registrationDiagnostics),
+      return unavailableRegistration(
+        capabilities,
+        idaRefusalAvailability(admission, diagnostics),
       );
     return {
       availability: {
@@ -263,7 +231,7 @@ export class IdaProvider implements AnalysisProviderCandidate {
         code: null,
         reason: null,
         diagnostics: {
-          ...registrationDiagnostics,
+          ...diagnostics,
           mode: config.value.mode,
           transport: "command" in config.value ? "stdio" : "http",
         },
@@ -407,8 +375,7 @@ export class IdaProvider implements AnalysisProviderCandidate {
       cache_policy: "live",
       registration_digest: idaRegistrationDigest(config.value),
     });
-    if (options?.scope !== undefined)
-      this.#registrationByScope.delete(options.scope);
+    this.#registrations.release(options?.scope);
     const registration = config.value;
     const createClient: AnalysisProviderBoundClientFactory = (
       requestedTarget,
@@ -433,33 +400,18 @@ export class IdaProvider implements AnalysisProviderCandidate {
       "IDA client creation requires the provider-owned selected profile binding.",
     );
   }
-  async #configuration(options?: AnalysisProviderInspectionOptions) {
+  #configuration(options?: AnalysisProviderInspectionOptions) {
     const refused = this.config.idaConfigurationFailure;
-    if (refused !== undefined) return err(refused);
-    const scope = options?.scope;
-    if (scope?.active === true) {
-      const existing = this.#registrationByScope.get(scope);
-      if (existing !== undefined) return existing;
-    }
-    const signal = options?.signal;
-    const pending =
-      this.config.idaMcpConfigPath === undefined
+    if (refused !== undefined) return Promise.resolve(err(refused));
+    return this.#registrations.read(options?.scope, () => {
+      const signal = options?.signal;
+      return this.config.idaMcpConfigPath === undefined
         ? Promise.resolve(readIdaConfigurationNotConfigured())
         : readIdaConfiguration(this.config.idaMcpConfigPath, {
             ...(signal === undefined ? {} : { signal }),
             resourceScope: options?.resourceScope ?? this.#inspectionOwner,
           });
-    if (scope?.active === true) {
-      this.#registrationByScope.set(scope, pending);
-      // The read observes the first caller's signal; a cancelled or failed
-      // read must not answer every later caller in this scope.
-      pending.catch(() => {
-        if (this.#registrationByScope.get(scope) === pending)
-          this.#registrationByScope.delete(scope);
-      });
-    }
-    const registration = await pending;
-    return registration;
+    });
   }
   #regexLimitation(): string {
     return launchRegexMatchingLimitation(
@@ -504,7 +456,7 @@ const readIdaConfigurationNotConfigured = () =>
 
 const idaRefusalAvailability = (
   admission: Extract<IdaAdmission, { readonly admitted: false }>,
-  registrationDiagnostics: Readonly<Record<string, unknown>>,
+  diagnostics: Readonly<Record<string, unknown>>,
 ): Extract<ProviderAvailability, { status: "unavailable" }> => {
   const { refusal } = admission;
   switch (refusal.kind) {
@@ -515,7 +467,7 @@ const idaRefusalAvailability = (
         reason: refusal.privacy.reason,
         remediation: refusal.privacy.remediation,
         diagnostics: {
-          ...registrationDiagnostics,
+          ...diagnostics,
           mode: "headless",
           private_workspace_available: false,
           windows_native_failure: { stage: refusal.privacy.failureStage },
@@ -528,7 +480,7 @@ const idaRefusalAvailability = (
         reason: refusal.reason,
         remediation: IDA_WORKSPACE_ROOT_REMEDIATION,
         diagnostics: {
-          ...registrationDiagnostics,
+          ...diagnostics,
           mode: "headless",
           workspace_root: admission.workspaceRoot ?? null,
           private_workspace_available: false,

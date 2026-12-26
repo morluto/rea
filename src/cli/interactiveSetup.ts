@@ -370,6 +370,7 @@ const readyProviders = (result: SetupResult): readonly string[] =>
   result.doctor.availableProviders.map(displayProviderId);
 
 const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  "binary-ninja": "Binary Ninja",
   ida: "IDA",
   jadx: "JADX",
 };

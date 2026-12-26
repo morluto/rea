@@ -152,7 +152,7 @@ const fixture = async (
 const sessionPath = () =>
   createTestTempFile("rea-native-selection-", "first.hop", "one");
 
-it.each(["hopper", "ghidra", "ida", "kuna"])(
+it.each(["hopper", "ghidra", "ida", "kuna", "binary-ninja"])(
   "attributes fresh %s materializations and preserves historical replay",
   async (id) => {
     const { open, session, calls } = await fixture(id);
