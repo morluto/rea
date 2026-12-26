@@ -10,6 +10,7 @@ import {
 } from "../apkSignature/apkSigningBlock.js";
 
 export interface ZipLocalRecord {
+  readonly rawFilename: Uint8Array;
   readonly offset: number;
   readonly compressedSize: number;
   readonly uncompressedSize: number;
@@ -24,6 +25,7 @@ export interface ZipMemberRegionAccount {
   readonly firstUnaccountedOffset: number | undefined;
   readonly unlocatedHeaders: number;
   readonly unverifiedExtents: number;
+  readonly conflictingNames: number;
 }
 
 const DATA_DESCRIPTOR_SIGNATURE = 0x08074b50;
@@ -49,6 +51,14 @@ const windowReader = (
     true,
     "zip",
   );
+
+// Compare the stored bytes before decoding or applying Unicode path extras.
+const matchesLocalName = (
+  header: BinaryReader,
+  rawFilename: Uint8Array,
+): boolean =>
+  header.u16(26) === rawFilename.length &&
+  header.bytes.subarray(ZIP_LOCAL_HEADER_BYTES).equals(rawFilename);
 
 export const accountZipMemberRegion = async (
   records: readonly ZipLocalRecord[],
@@ -78,6 +88,7 @@ export const accountZipMemberRegion = async (
   let firstUnaccountedOffset: number | undefined;
   let unlocatedHeaders = 0;
   let unverifiedExtents = 0;
+  let conflictingNames = 0;
   let localSizeOffset: number | undefined;
   let localSize: bigint | undefined;
   let localExtraBytesRemaining = directoryOffset;
@@ -120,7 +131,13 @@ export const accountZipMemberRegion = async (
       unlocatedHeaders += 1;
       continue;
     }
-    const observedHeader = view(record.offset, ZIP_LOCAL_HEADER_BYTES);
+    const observedHeader = view(
+      record.offset,
+      Math.min(
+        ZIP_LOCAL_HEADER_BYTES + record.rawFilename.length,
+        directoryOffset - record.offset,
+      ),
+    );
     const header =
       observedHeader instanceof BinaryReader
         ? observedHeader
@@ -136,6 +153,8 @@ export const accountZipMemberRegion = async (
       unverifiedExtents += 1;
       continue;
     }
+    // A name conflict does not invalidate the member's physical extent.
+    if (!matchesLocalName(header, record.rawFilename)) conflictingNames += 1;
     if (!deferred) {
       // Records are sorted by offset; repeated references share one immutable
       // local header and must not repeatedly walk or charge its extra field.
@@ -181,6 +200,7 @@ export const accountZipMemberRegion = async (
     firstUnaccountedOffset,
     unlocatedHeaders,
     unverifiedExtents,
+    conflictingNames,
   };
 };
 

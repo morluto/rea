@@ -197,6 +197,7 @@ const descriptorRecord = (
   uncompressedSize: data.length,
   crc32: Object.hasOwn(options, "crc32") ? options.crc32 : crc32(data),
   zip64: options.zip64 === true,
+  rawFilename: Buffer.from("a.txt"),
   dataDescriptor: true,
 });
 
@@ -219,6 +220,7 @@ describe("ZIP listing coverage against the member region", () => {
         uncompressedSize: 0,
         crc32: 0,
         zip64: false,
+        rawFilename: Buffer.alloc(0),
         dataDescriptor: false,
       },
       {
@@ -227,6 +229,7 @@ describe("ZIP listing coverage against the member region", () => {
         uncompressedSize: member("a.txt").data.length,
         crc32: crc32(member("a.txt").data),
         zip64: false,
+        rawFilename: Buffer.from("a.txt"),
         dataDescriptor: false,
       },
     ];
@@ -338,6 +341,7 @@ describe("ZIP local member extents", () => {
         uncompressedSize: data.length,
         crc32: 0,
         zip64: false,
+        rawFilename: Buffer.alloc(0),
         dataDescriptor: false,
       };
       const account = async () => {
@@ -374,6 +378,7 @@ describe("ZIP local member extents", () => {
         uncompressedSize: first.data.length,
         crc32: crc32(first.data),
         zip64: false,
+        rawFilename: Buffer.from("a.txt"),
         dataDescriptor: false,
       };
       const result = await accountZipMemberRegion(
@@ -430,6 +435,7 @@ describe("ZIP deferred member extents", () => {
           uncompressedSize: bytes.length - 30,
           crc32: 0,
           zip64: false,
+          rawFilename: Buffer.alloc(0),
           dataDescriptor: false,
         },
         ...Array.from({ length: 64 }, () => ({
@@ -438,6 +444,7 @@ describe("ZIP deferred member extents", () => {
           uncompressedSize: size,
           crc32: 0,
           zip64: false,
+          rawFilename: Buffer.alloc(0),
           dataDescriptor: true,
         })),
       ];
@@ -483,6 +490,7 @@ describe("ZIP deferred member extents", () => {
           uncompressedSize: 0,
           crc32: 0,
           zip64: false,
+          rawFilename: Buffer.alloc(0),
           dataDescriptor: true,
         },
         {
@@ -491,6 +499,7 @@ describe("ZIP deferred member extents", () => {
           uncompressedSize: 1,
           crc32: 0,
           zip64: false,
+          rawFilename: Buffer.alloc(0),
           dataDescriptor: false,
         },
       ],
@@ -517,6 +526,7 @@ describe("ZIP64 local metadata work", () => {
       uncompressedSize: 0,
       crc32: 0,
       zip64: true,
+      rawFilename: Buffer.alloc(0),
       dataDescriptor: false,
     }));
     const fields = vi.spyOn(BinaryReader.prototype, "u16");
@@ -553,6 +563,7 @@ describe("ZIP64 local metadata work", () => {
         uncompressedSize: 0,
         crc32: 0,
         zip64: true,
+        rawFilename: Buffer.alloc(0),
         dataDescriptor: false,
       };
     });
@@ -562,6 +573,27 @@ describe("ZIP64 local metadata work", () => {
     expect(zipMemberCoverage(account).status).toBe("unknown");
   });
 });
+
+it.each(["else.txt", "safe"])(
+  "keeps the central listing but reports a conflicting local name (%s)",
+  async (localName) => {
+    const bytes = zip([member("safe.txt"), member("other.txt")]);
+    bytes.write(localName, 30);
+    // Keep the payload in place when the local name is shorter.
+    bytes.writeUInt16LE(localName.length, 26);
+    bytes.writeUInt16LE("safe.txt".length - localName.length, 28);
+    const { paths, coverage } = await list(bytes);
+    expect(paths).toEqual(["safe.txt", "other.txt"]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringContaining("conflicting local and central file names"),
+        ],
+      },
+    ]);
+  },
+);
 
 describe("ZIP listing coverage from the central directory", () => {
   it("declares complete coverage when directory records cover every byte", async () => {
