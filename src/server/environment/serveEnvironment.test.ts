@@ -12,11 +12,17 @@ import {
 } from "@modelcontextprotocol/server";
 import { once } from "node:events";
 import { connect } from "node:net";
+import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { environmentToolAnswer } from "../../application/environment/environmentToolAnswer.js";
 import { analysisErrorProjectionSchema } from "../../domain/analysisErrorProjectionSchema.js";
-import { environmentServeSource } from "../../../tests/fixtures/environmentServe.js";
+import { timedCaptureEvidence } from "../../../tests/fixtures/analysisView.js";
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
+import {
+  environmentServeSource,
+  environmentStateServeFixture,
+} from "../../../tests/fixtures/environmentServe.js";
 import {
   environmentCard,
   environmentToolDefinitions as prepareDefinitions,
@@ -468,6 +474,78 @@ it("marks overlapping results at their source and never runs rejected calls", as
       ),
     );
     expect(await server.drainRequests(1000)).toBe(true);
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+  }
+});
+
+it("stops replay reply encoding when the MCP caller cancels", async () => {
+  const body = { label: "x".repeat(160 * 1024) };
+  const capture = timedCaptureEvidence([["GET", "/api/items", body]]);
+  const replaySource = environmentServeSource(
+    environmentStateServeFixture(capture),
+  );
+  expect(replaySource.exchanges.get(0)?.bodyText).toBe(JSON.stringify(body));
+  const answer = environmentToolAnswer(replaySource, undefined);
+  const [client, peer] = InMemoryTransport.createLinkedPair();
+  const cancelled = createDeferred<void>();
+  let calls = 0;
+  const server = createEnvironmentMcpServer(
+    replaySource.manifest.name,
+    environmentToolDefinitions(replaySource, replaySource.manifest.name),
+    (tool, args) => {
+      const result = answer(tool, args);
+      if (++calls === 1)
+        void setImmediate()
+          .then(() =>
+            client.send({
+              jsonrpc: "2.0",
+              method: "notifications/cancelled",
+              params: { requestId: 1 },
+            }),
+          )
+          .then(cancelled.resolve, cancelled.reject);
+      return result;
+    },
+  );
+  const messages: JSONRPCMessage[] = [];
+  client.onmessage = (message) => {
+    messages.push(message);
+  };
+  server.enableRequestTracking();
+  await Promise.all([client.start(), server.connect(peer)]);
+  const call = (id: number) =>
+    client.send({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "get_items", arguments: {} },
+    });
+  const resultFor = (id: number) =>
+    messages.filter(isJSONRPCResultResponse).find((reply) => reply.id === id)
+      ?.result;
+  try {
+    await call(1);
+    await cancelled.promise;
+    expect(await server.drainRequests(1000)).toBe(true);
+    expect(calls).toBe(1);
+    expect(
+      messages.flatMap((message) => ("id" in message ? [message.id] : [])),
+    ).not.toContain(1);
+
+    await client.send({ jsonrpc: "2.0", id: 2, method: "ping" });
+    await expect.poll(() => resultFor(2)).toEqual({});
+    await call(3);
+    await expect.poll(() => resultFor(3) !== undefined).toBe(true);
+    const result = resultFor(3);
+    if (!isCallToolResult(result)) throw new Error("Expected a replay reply");
+    expect(calls).toBe(2);
+    expect(result.structuredContent).toMatchObject({
+      body,
+      replay: { exact_match: true, truncated: false },
+    });
+    expect(JSON.parse(resultText(result))).toEqual(result.structuredContent);
+    expect(result._meta).toEqual(TARGET_CONTENT_RESULT_META);
   } finally {
     await Promise.all([client.close(), server.close()]);
   }
