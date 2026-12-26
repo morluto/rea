@@ -319,7 +319,9 @@ export const parseDevicetree = (
     "Phandle references cover only single-cell interrupt-parent, remote-endpoint and msi-parent; binding-specific arrays and overlays are not resolved.",
   ];
   let coverageComplete =
-    unassignedLimitations.length === 0 && trailingBytes === 0;
+    structureLimitations.length === 0 &&
+    unassignedLimitations.length === 0 &&
+    trailingBytes === 0;
   const recordUndecoded = (limitation: string) => {
     limitations.push(limitation);
     coverageComplete = false;
@@ -355,7 +357,7 @@ export const parseDevicetree = (
           existing !== node.path
         ) {
           admit((existing.length + node.path.length) * 2 + 256);
-          limitations.push(
+          recordUndecoded(
             `phandle 0x${handle.toString(16)} is declared by both ${existing} and ${node.path}; references to it are unresolved.`,
           );
         }
