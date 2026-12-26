@@ -131,6 +131,7 @@
 - Report MCP startup and module profile cleanup failures during package verification. Attempt both closes even when the first fails, and keep the original probe error.
 
 - Run the verifier jobs that use the shared complete-Evidence MCP or CLI helper when it changes. [#2190](https://github.com/morluto/rea/issues/2190).
+- Run ZIP64 inventory, extraction, package and desktop tests when the shared ZIP64 tail reader changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
 - Report a Mach-O slice with nonzero `LC_ENCRYPTION_INFO_64` padding as malformed. Keep the command fields and leave its encryption range unknown. [#24925](https://github.com/morluto/rea/pull/24925) Thanks @XiaoBinGan.
 
