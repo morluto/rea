@@ -98,6 +98,7 @@ import { hasDotnetResourcesHeader } from "./managed/dotnetResources.js";
 import { recognizeArPrefix } from "./arFormat.js";
 import { hasHermesBytecodeHeader } from "./javascript/hermesBytecode.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
+import { hasPerfDataMagic } from "./perfData/perfDataFormat.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasWindowsMinidumpSignature } from "./native/windowsMinidumpFormat.js";
 import { hasNetTraceHeader } from "./netTrace/netTraceFormat.js";
@@ -133,6 +134,7 @@ export const STANDALONE_ARTIFACT_FORMATS = [
   "windows-minidump",
   "sqlite",
   "windows-shortcut",
+  "perf-data",
   "python-pyc",
   "delphi-map",
   "baml",
@@ -494,6 +496,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasWindowsShortcutHeader(prefix, fileSize)
       ? { state: "recognized", format: "windows-shortcut" }
       : undefined,
+  when("perf-data", hasPerfDataMagic),
   ({ prefix }) => {
     const ar = recognizeArPrefix(prefix);
     if (ar === undefined) return undefined;

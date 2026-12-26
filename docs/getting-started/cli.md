@@ -184,6 +184,16 @@ table. This command does not require a native analysis provider. See
 [SQLite database snapshots](../guides/data/sqlite-databases.md) for database/WAL identity,
 source-file handling and row-value semantics.
 
+Inventory a Linux `perf.data` recording without a Linux host or `perf`:
+
+```sh
+rea inspect-perf-data ./perf.data --max-events 500 --json > ./perf-inventory.json
+```
+
+This reads only the selected file: the recorded process is never replayed. See
+[Linux perf recordings](../guides/data/perf-recordings.md) for the header,
+event attributes, sample counts, time bounds, loss reports and identifier allowance.
+
 ## Inspect JVM members
 
 Use a standalone class file, including one extracted from a JAR. These commands
