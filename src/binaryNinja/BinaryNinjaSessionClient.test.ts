@@ -84,6 +84,26 @@ const value = async (
   return result.value;
 };
 
+it("rejects array selectors before connecting to the GUI", async () => {
+  const { client, producer } = await fixture();
+  try {
+    for (const [operation, key, selector] of [
+      ["procedure_address", "procedure", "main"],
+      ["xrefs", "address", "0x401000"],
+    ] as const) {
+      const result = await client.execute(operation, { [key]: [selector] });
+      expect(result).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisInputError", issues: [{ path: [key] }] },
+      });
+    }
+    expect(producer.connected).toBe(false);
+    expect(producer.calls).toEqual([]);
+  } finally {
+    expect((await client.close()).ok).toBe(true);
+  }
+});
+
 it.each([
   "list_procedures",
   "procedure_pseudo_code",

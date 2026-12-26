@@ -879,7 +879,7 @@ export class BinaryNinjaOperationRunner {
       this.locations.push({ kind: "address", address });
       return this.xrefs(address);
     }
-    const query = String(parameters.procedure);
+    const query = z.string().min(1).parse(parameters.procedure);
     const requestedBy =
       this.options.selectorOrigin === "provider" ? undefined : operation;
     const fn = await this.findFunction(query, requestedBy);
