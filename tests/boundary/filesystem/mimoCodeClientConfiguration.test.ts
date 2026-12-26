@@ -614,12 +614,7 @@ it("does not consult a project import a native project row suppresses", async ()
         },
       }),
     );
-    await writeFile(
-      join(project, ".claude.json"),
-      JSON.stringify({
-        mcpServers: { rea: { command: "other-server", args: ["serve"] } },
-      }),
-    );
+    await writeFile(join(project, ".claude.json"), "{ malformed");
     return project;
   };
 
@@ -668,6 +663,80 @@ it("does not consult a project import a native project row suppresses", async ()
     addCwd.mockRestore();
   }
   if (!prepared.ok) throw prepared.error;
+});
+
+it("does not treat a malformed native project file as absent", async () => {
+  const writeProject = async (home: string) => {
+    const project = join(home, "project");
+    await mkdir(join(project, ".mimocode"), { recursive: true });
+    await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+    const native = join(project, ".mimocode", "mimocode.jsonc");
+    await writeFile(native, "{ malformed");
+    await writeFile(
+      join(project, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: command[0],
+            args: command.slice(1),
+            env: { GHIDRA_INSTALL_DIR: "/opt/ghidra" },
+          },
+        },
+      }),
+    );
+    return { project, native };
+  };
+
+  const home = await createTestTempDirectory("rea-mimo-malformed-native-");
+  const { project, native } = await writeProject(home);
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    const result = await configureClientConfiguration(row, {}, command);
+    expect(result).toMatchObject({ status: "failed" });
+    if (result.status === "failed" && "detail" in result)
+      expect(result.detail).toContain(native);
+    await expect(readFile(row.configPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    cwd.mockRestore();
+  }
+
+  const addHome = await createTestTempDirectory(
+    "rea-mimo-malformed-native-add-",
+  );
+  const add = await writeProject(addHome);
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: add.project,
+      home: addHome,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  const addCwd = vi.spyOn(process, "cwd").mockReturnValue(add.project);
+  let prepared;
+  try {
+    prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      platform,
+      {},
+    );
+  } finally {
+    addCwd.mockRestore();
+  }
+  expect(prepared.ok).toBe(false);
+  if (!prepared.ok) expect(prepared.error.message).toContain(add.native);
 });
 
 it("recommends setup for a repairable owned project import", async () => {

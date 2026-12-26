@@ -36,7 +36,9 @@ import { isEnoentError } from "./ClientConfigPath.js";
 import { gitWorktreeRootOrCwd } from "./McpRegistrationGit.js";
 import {
   mimoCodeClaudeImportDocument,
+  mimoCodeClaudeImportPaths,
   readMimoCodeClaudeImport,
+  type MimoCodeClaudeImport,
 } from "./MimoCodeClaudeImport.js";
 
 export type ClientRegistrationScope = "user" | "project";
@@ -1618,17 +1620,14 @@ const presentProjectSources = async (
   );
 };
 
-export const nativeProjectRegistrationPresent = async (
+const nativeProjectRegistrationPresent = async (
   client: SetupClient,
   projectDirectory: string,
   platform: NodeJS.Platform,
   resources?: ArtifactResourceScope,
-): Promise<boolean> => {
+): Promise<Result<boolean, ClientConfigurationFileError>> => {
   const paths = await presentProjectSources(client, projectDirectory, platform);
-  if (!paths.ok) {
-    throwCleanupFailure(paths.error, resources);
-    return false;
-  }
+  if (!paths.ok) return paths;
   for (const { path, userPath } of paths.value) {
     if (userPath !== undefined) continue;
     const configuration = await readConfigurationFile(
@@ -1636,10 +1635,8 @@ export const nativeProjectRegistrationPresent = async (
       projectDocumentFormat(client),
       resources,
     );
-    if (!configuration.ok) {
-      throwCleanupFailure(configuration.error, resources);
-      continue;
-    }
+    if (!configuration.ok)
+      return err({ scope: "project", ...configuration.error });
     if (
       configuration.value !== undefined &&
       effectiveClientServer(
@@ -1647,9 +1644,52 @@ export const nativeProjectRegistrationPresent = async (
         PRODUCT_IDENTITY.mcpServerKey,
       ) !== undefined
     )
-      return true;
+      return ok(true);
   }
-  return false;
+  return ok(false);
+};
+
+export const readApplicableMimoCodeClaudeImport = async (
+  client: SetupClient,
+  projectDirectory: string,
+  platform: NodeJS.Platform,
+  resources?: ArtifactResourceScope,
+): Promise<
+  Result<MimoCodeClaudeImport | undefined, ClientConfigurationFileError>
+> => {
+  if (
+    client.format !== "mimo_code" ||
+    (client.claudeImportPaths?.length ?? 0) === 0
+  )
+    return ok(undefined);
+  const native = await nativeProjectRegistrationPresent(
+    client,
+    projectDirectory,
+    platform,
+    resources,
+  );
+  if (!native.ok) return native;
+  if (native.value) return ok(undefined);
+  const imported = await readMimoCodeClaudeImport(
+    mimoCodeClaudeImportPaths(
+      client.claudeImportPaths ?? [],
+      projectDirectory,
+      platform,
+    ),
+    resources,
+  );
+  if (imported.ok) return imported;
+  return err({
+    kind: "unreadable",
+    path: imported.error.path,
+    detail: imported.error.detail,
+    ...(imported.error.cleanupFailure === undefined
+      ? {}
+      : { cleanupFailure: imported.error.cleanupFailure }),
+    scope: (client.claudeImportPaths ?? []).includes(imported.error.path)
+      ? "user"
+      : "project",
+  });
 };
 
 const readPiTrustDocument = async (

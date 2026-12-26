@@ -23,7 +23,7 @@ import {
   admitClientConfigurationCandidate,
   clientConfigurationForWrite,
   mergeClientConfigurationDocuments,
-  nativeProjectRegistrationPresent,
+  readApplicableMimoCodeClaudeImport,
   readClientConfigurationFiles,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationFileError,
@@ -34,10 +34,6 @@ import {
   clientRegistrationOwnership,
   replaceClientRegistrationLauncher,
 } from "./ClientRegistration.js";
-import {
-  mimoCodeClaudeImportPaths,
-  readMimoCodeClaudeImport,
-} from "./MimoCodeClaudeImport.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import { readOpenCodePolicyBlock } from "./OpenCodePolicy.js";
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
@@ -151,39 +147,22 @@ export const prepareRegistration = async (
         undefined,
     )
   ) {
-    const imported = await readMimoCodeClaudeImport(
-      mimoCodeClaudeImportPaths(
-        client.setupClient.claudeImportPaths ?? [],
-        client.scope === "project"
-          ? (client.projectConfiguration?.directory ?? client.projectRoot)
-          : process.cwd(),
-        platform,
-      ),
+    const imported = await readApplicableMimoCodeClaudeImport(
+      client.setupClient,
+      client.scope === "project"
+        ? (client.projectConfiguration?.directory ?? client.projectRoot)
+        : process.cwd(),
+      platform,
     );
     if (!imported.ok) {
-      if (imported.error.cleanupFailure !== undefined)
-        throw imported.error.cleanupFailure;
+      throwCleanupFailure(imported.error);
       return err(
         new ConfigurationError(
           `${imported.error.detail} No settings were written.`,
         ),
       );
     }
-    const projectDirectory =
-      client.scope === "project"
-        ? (client.projectConfiguration?.directory ?? client.projectRoot)
-        : process.cwd();
-    const suppressedProjectImport =
-      imported.value !== undefined &&
-      !(client.setupClient.claudeImportPaths ?? []).includes(
-        imported.value.path,
-      ) &&
-      (await nativeProjectRegistrationPresent(
-        client.setupClient,
-        projectDirectory,
-        platform,
-      ));
-    if (imported.value !== undefined && !suppressedProjectImport) {
+    if (imported.value !== undefined) {
       if (
         clientRegistrationOwnership(
           imported.value.entry,

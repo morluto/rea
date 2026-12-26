@@ -12,7 +12,7 @@ import {
   clientConfigurationForWrite,
   clientWriteDialect,
   effectiveClientConfiguration,
-  nativeProjectRegistrationPresent,
+  readApplicableMimoCodeClaudeImport,
   readConfigurationText,
   type ClientConfigurationSource,
   type ClientConfigurationFileError,
@@ -96,8 +96,6 @@ import {
 import { planClientDeadlines } from "./ClientDeadlines.js";
 import {
   mimoCodeClaudeImportDocument,
-  mimoCodeClaudeImportPaths,
-  readMimoCodeClaudeImport,
   type MimoCodeClaudeImport,
 } from "./MimoCodeClaudeImport.js";
 import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
@@ -212,30 +210,16 @@ const mimoCodeImportForSetup = async (
     )
   )
     return ok(undefined);
-  const imported = await readMimoCodeClaudeImport(
-    mimoCodeClaudeImportPaths(
-      client.claudeImportPaths ?? [],
-      process.cwd(),
-      platform,
-    ),
+  const imported = await readApplicableMimoCodeClaudeImport(
+    client,
+    process.cwd(),
+    platform,
     resources,
   );
   if (!imported.ok) {
-    if (imported.error.cleanupFailure !== undefined)
-      throw imported.error.cleanupFailure;
+    throwCleanupFailure(imported.error, resources);
     return err(imported.error.detail);
   }
-  if (
-    imported.value !== undefined &&
-    !(client.claudeImportPaths ?? []).includes(imported.value.path) &&
-    (await nativeProjectRegistrationPresent(
-      client,
-      process.cwd(),
-      platform,
-      resources,
-    ))
-  )
-    return ok(undefined);
   if (
     imported.value !== undefined &&
     clientRegistrationOwnership(imported.value.entry, client) !== "owned"
