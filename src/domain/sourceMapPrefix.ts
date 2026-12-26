@@ -1,4 +1,7 @@
-import { sourceMapJsonText } from "./sourceMapEnvelope.js";
+import {
+  SOURCE_MAP_FRAMING_PREFIX,
+  sourceMapJsonText,
+} from "./sourceMapEnvelope.js";
 import { byteOrderMarkEncoding } from "./textByteOrderMark.js";
 
 export const mayHaveSourceMapPrefix = (prefix: Buffer): boolean => {
@@ -19,12 +22,17 @@ export const mayHaveSourceMapPrefix = (prefix: Buffer): boolean => {
 };
 
 export const mayHaveSourceMapText = (decoded: string): boolean => {
-  const text = sourceMapJsonText(decoded).trimStart();
-  return text.length === 0 || text.startsWith("{");
+  const source = sourceMapJsonText(decoded);
+  const text = source.trimStart();
+  return (
+    SOURCE_MAP_FRAMING_PREFIX.startsWith(source) ||
+    text.length === 0 ||
+    text.startsWith("{")
+  );
 };
 
 export const hasVisibleNonMapPrefix = (text: string): boolean => {
-  const envelope = text.startsWith(")]}'");
+  const envelope = text.startsWith(SOURCE_MAP_FRAMING_PREFIX);
   if (envelope && !/[\r\n]/u.test(text)) return false;
   const first = sourceMapJsonText(text).trimStart().charCodeAt(0);
   return (

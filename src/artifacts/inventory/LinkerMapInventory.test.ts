@@ -55,6 +55,11 @@ it.each([
   ["a framed source map", `)]}'\n${SOURCE_MAP}`],
   ["a source map with a byte order mark", `\ufeff${SOURCE_MAP}`],
   ["a cut source map", SOURCE_MAP.slice(0, 20)],
+  ["a framing line cut after the first byte", ")"],
+  ["a framing line cut after the second byte", ")]"],
+  ["a framing line cut after the third byte", ")]}"],
+  ["a framing line cut before its newline", ")]}'"],
+  ["a cut framing line after a byte order mark", "\ufeff)]"],
   ["an empty map", ""],
 ])("keeps the link for %s", async (_, map) => {
   expect(await inventoryMap(map)).toEqual({

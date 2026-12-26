@@ -13,12 +13,15 @@ const openMap = async (content: string) => {
   return parseBinaryTarget(path);
 };
 
-it("refuses a linker map as an unsupported format", async () => {
-  expect(await openMap("Archive member included\n")).toMatchObject({
-    ok: false,
-    error: { constraint: "file_format_rejected" },
-  });
-});
+it.each(["Archive member included\n", ")]x"])(
+  "refuses non-source-map text as an unsupported format (%j)",
+  async (content) => {
+    expect(await openMap(content)).toMatchObject({
+      ok: false,
+      error: { constraint: "file_format_rejected" },
+    });
+  },
+);
 
 it("opens a source map by its name", async () => {
   expect(await openMap('{"version":3}')).toMatchObject({
@@ -26,3 +29,13 @@ it("opens a source map by its name", async () => {
     value: { kind: "artifact", format: "source-map" },
   });
 });
+
+it.each([")", ")]", ")]}", ")]}'"])(
+  "opens a source map cut inside its framing line (%j)",
+  async (content) => {
+    expect(await openMap(content)).toMatchObject({
+      ok: true,
+      value: { kind: "artifact", format: "source-map" },
+    });
+  },
+);
