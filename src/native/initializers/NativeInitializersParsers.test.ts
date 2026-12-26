@@ -877,6 +877,12 @@ describe("ELF section relocation extents", () => {
     { name: "R_RISCV_RVC_JUMP", type: 45, offset: 14n },
     { name: "R_RISCV_SET6", type: 53, offset: 15n },
     { name: "R_RISCV_RELAX", type: 51, offset: 12n },
+    { name: "R_RISCV_TPREL_ADD", type: 32, offset: 12n },
+    { name: "R_RISCV_ALIGN", type: 43, offset: 12n },
+    { name: "R_RISCV_TLSDESC_HI20", type: 62, offset: 12n },
+    { name: "R_RISCV_TLSDESC_LOAD_LO12", type: 63, offset: 12n },
+    { name: "R_RISCV_TLSDESC_ADD_LO12", type: 64, offset: 12n },
+    { name: "R_RISCV_TLSDESC_CALL", type: 65, offset: 12n },
   ])(
     "keeps a RISC-V object complete when $name ends .text",
     async ({ type, offset }) => {
