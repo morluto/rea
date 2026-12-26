@@ -1704,6 +1704,7 @@
 * **mcp:** stop cancelled retained source-to-bundle views ([#24754](https://github.com/morluto/rea/issues/24754)) ([a00bcd9](https://github.com/morluto/rea/commit/a00bcd994e68fae243fb59d2241b322e8e30c1e8))
 * **mcp:** stop cancelled tool discovery during reply encoding ([#24748](https://github.com/morluto/rea/issues/24748)) ([efbe016](https://github.com/morluto/rea/commit/efbe0163fafc0292c20e8c389cae88a0e2ed9e08))
 * **mcp:** stop cancelled Unknown roster scans ([#24413](https://github.com/morluto/rea/issues/24413)) ([8881c69](https://github.com/morluto/rea/commit/8881c69c48ebce4a457b19e3437fdcf0b71dc9d5))
+* **mcp:** stop discovery schema conversion on cancellation ([#25425](https://github.com/morluto/rea/issues/25425)) ([3b49727](https://github.com/morluto/rea/commit/3b497271ac86fe2460939b75b085c927e6de9236))
 * **mcp:** stop encoding cancelled retained Evidence reads ([#22504](https://github.com/morluto/rea/issues/22504)) ([2809166](https://github.com/morluto/rea/commit/2809166c4c1ad5eac82c69aefaaf27a790cc18b6))
 * **mcp:** stop encoding cancelled Unknown pages ([#24761](https://github.com/morluto/rea/issues/24761)) ([a1a8493](https://github.com/morluto/rea/commit/a1a8493ca504bd597b980ca5e02a0d43c21a1288))
 * **mcp:** stop encoding error replies after cancellation ([#24601](https://github.com/morluto/rea/issues/24601)) ([e3bd5eb](https://github.com/morluto/rea/commit/e3bd5ebf4a71a7ae547e489585e3d7c23f987f3b))
