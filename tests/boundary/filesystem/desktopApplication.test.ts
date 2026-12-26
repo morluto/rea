@@ -64,6 +64,21 @@ const inspect = async (path: string, extra: Record<string, number> = {}) => {
   }
 };
 
+it("probes unmarked administrator programs under sbin directories", async () => {
+  const root = await createTestTempDirectory("rea-desktop-sbin-");
+  const elf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]);
+  await put(root, "sbin/helper", elf);
+  await put(root, "usr/sbin/helper", elf);
+  await put(root, "usr/share/example/bin/helper", elf);
+  const { report } = await inspect(root);
+  const status = (path: string) =>
+    report.files.find((row) => row.path === path)?.read_status;
+  expect(status("sbin/helper")).not.toBe("not-selected");
+  expect(status("usr/sbin/helper")).not.toBe("not-selected");
+  expect(status("usr/share/example/bin/helper")).toBe("not-selected");
+  expect(report.coverage.files_probed).toBe(2);
+});
+
 it.each(["NE", "LE", "LX", "PE\0\0"])(
   "admits the MZ signature before interpreting a trailing %j header as PE",
   async (signature) => {
