@@ -231,6 +231,8 @@
 
 - Reject a nonzero reserved field in a selected FAT64 architecture consistently across Mach-O readers. Other slices can still be inspected independently.
 
+- Report a Mach-O fileset entry with a nonzero reserved field as malformed and identify the field offset. [#25333](https://github.com/morluto/rea/pull/25333). Thanks @XiaoBinGan.
+
 - Keep measured byte counts in Mach-O debug companion UUID failures when reporting a slice-relative error at its file offset.
 
 - Show the size of the tool list and its largest schemas in `rea mcp doctor` so you can compare tool packs. Thanks @rancy777.
