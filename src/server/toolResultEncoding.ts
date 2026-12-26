@@ -266,6 +266,10 @@ export const encodeSuccessToolResult = async (
     signal,
   });
   if (encoded === undefined) throw signal.reason;
+  if (encoded.ok) {
+    await dispatchQueuedInterrupts();
+    signal.throwIfAborted();
+  }
   return encoded;
 };
 

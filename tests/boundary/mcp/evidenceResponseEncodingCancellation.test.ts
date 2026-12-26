@@ -30,7 +30,7 @@ const cancelDuringEncoding = async (
   request: Parameters<Client["callTool"]>[0],
   matches: (
     payload: Record<string, unknown>,
-  ) => boolean | "queued" | "queued-after-measurement",
+  ) => boolean | "queued" | "queued-after-measurement" | "queued-at-end",
 ) => {
   const controller = new AbortController();
 
@@ -44,20 +44,21 @@ const cancelDuringEncoding = async (
     .spyOn(jsonSerialization, "jsonParts")
     .mockImplementation(function* (value, pretty) {
       const requested = isRecord(value) && matches(value);
-      if (requested && ++attempts === 1) {
+      const first = requested && ++attempts === 1;
+      const abort = () =>
+        controller.abort(new Error("Cancelled during response encoding"));
+      if (first) {
         started.arrive();
-        const abort = () =>
-          controller.abort(new Error("Cancelled during response encoding"));
+        finishesBeforeCancellation = Number(
+          requested === "queued-after-measurement" ||
+            requested === "queued-at-end",
+        );
         if (requested === true) abort();
-        else {
-          finishesBeforeCancellation = Number(
-            requested === "queued-after-measurement",
-          );
-          setImmediate(abort);
-        }
+        else if (requested !== "queued-at-end") setImmediate(abort);
       }
       yield* jsonParts(value, pretty);
       if (requested) finished();
+      if (first && requested === "queued-at-end") setImmediate(abort);
     });
   try {
     const running = client.callTool(request, { signal: controller.signal });
@@ -89,7 +90,10 @@ const errorDetails = (payload: Record<string, unknown>) =>
     ? payload.error.details
     : undefined;
 
-it("stops encoding a cancelled Evidence response and returns the complete bundle on retry", async () => {
+const checkBundleCancellation = async (
+  phase: "during encoding" | "at the final chunk",
+) => {
+  const atEnd = phase === "at the final chunk";
   const session = createTestBinarySession(() => {
     throw new Error("A bundle read must not start an analysis provider");
   });
@@ -116,7 +120,7 @@ it("stops encoding a cancelled Evidence response and returns the complete bundle
     {
       operation: "fixture_observation",
       parameters: {},
-      result: { text: '雪😀"\\\n'.repeat(80 * 1_024) },
+      result: { text: '雪😀"\\\n'.repeat(atEnd ? 32 : 80 * 1_024) },
     },
   );
   expect(session.recordEvidence(evidence).ok).toBe(true);
@@ -134,7 +138,8 @@ it("stops encoding a cancelled Evidence response and returns the complete bundle
     server,
     client,
     request,
-    (payload) => payload.result === snapshot,
+    (payload) =>
+      payload.result === snapshot && (atEnd ? "queued-at-end" : true),
   );
   expect(refusal.mock.calls.map(([error]) => error)).toContainEqual(
     expect.objectContaining({
@@ -160,7 +165,12 @@ it("stops encoding a cancelled Evidence response and returns the complete bundle
   const text = reply.content[0];
   if (text?.type !== "text") throw new Error("Missing Evidence response text");
   expect(JSON.parse(text.text)).toEqual(reply.structuredContent);
-});
+};
+
+it.each(["during encoding", "at the final chunk"] as const)(
+  "cancels an Evidence response %s and returns the complete bundle on retry",
+  checkBundleCancellation,
+);
 
 const errorClient = async () => {
   const session = createTestBinarySession(() => {
