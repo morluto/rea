@@ -222,6 +222,8 @@ def _zip_extras(extra: bytes):
             kept += extra[copied:at]
             copied = end
         at = end
+    if at != len(extra):
+        raise zipfile.BadZipFile("Corrupt extra field")
     if selected is None:
         return None, extra
     kept += extra[copied:]
