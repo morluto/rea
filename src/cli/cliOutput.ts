@@ -100,12 +100,30 @@ export const CLI_REPORT_WITH_TABLES_FORMATS = CLI_OUTPUT_FORMATS.filter(
 export const validateReportOutput = (
   output: ParsedCliOutputArguments,
   formats: readonly CliOutputFormat[] | undefined,
+  recordStream = false,
 ): CliOutputArgumentValidation => {
-  if (
-    !output.validation.ok ||
-    formats === undefined ||
-    formats.includes(output.format)
-  )
+  if (!output.validation.ok) return output.validation;
+  if (recordStream) {
+    if (
+      (!output.formatExplicit || output.format === "jsonl") &&
+      !output.fullOutput &&
+      !output.tokenCount &&
+      !output.tokenWindow &&
+      output.filterOutput === undefined &&
+      output.columns === undefined
+    )
+      return output.validation;
+    return {
+      ok: false,
+      format: output.format === "jsonl" ? "jsonl" : "json",
+      code: "UNSUPPORTED_OUTPUT_COMBINATION",
+      message: "Batch writes one complete JSONL record per call.",
+      remediation: {
+        action: "Remove global output controls or use only --format jsonl.",
+      },
+    };
+  }
+  if (formats === undefined || formats.includes(output.format))
     return output.validation;
   const action = "Use --format json for the complete report.";
   return {

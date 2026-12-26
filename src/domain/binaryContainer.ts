@@ -404,7 +404,15 @@ export class BinaryReader {
       throw new BinaryFormatFailure(
         "truncated",
         `${label} range is truncated or outside the file`,
-        { format: this.format, offset, field: label },
+        {
+          format: this.format,
+          offset,
+          field: label,
+          extent: {
+            availableBytes: this.bytes.length - offset,
+            requiredBytes: size,
+          },
+        },
       );
   }
 
@@ -495,12 +503,26 @@ export class BinaryReader {
             : {}),
         },
       );
-    if (size > length - offset)
+    if (size > length - offset) {
+      const requiredBytes = safeUnsignedBinaryNumber(size);
       throw new BinaryFormatFailure(
         "truncated",
         `${label} range is outside the file`,
-        { format: this.format, offset: Number(offset), field: label },
+        {
+          format: this.format,
+          offset: Number(offset),
+          field: label,
+          ...(requiredBytes === null
+            ? {}
+            : {
+                extent: {
+                  availableBytes: Number(length - offset),
+                  requiredBytes,
+                },
+              }),
+        },
       );
+    }
     const result = { address: 0n, offset: Number(offset), size: Number(size) };
     this.range(result.offset, result.size, label);
     return result;

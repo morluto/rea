@@ -32,6 +32,7 @@ import {
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -290,7 +291,7 @@ it("stops encoding a retained resource when its MCP read is cancelled", async ()
   expect(await client.readResource({ uri }, opts)).toEqual(complete);
 });
 
-it("stops sizing a retained resource link when its tool call is cancelled", async () => {
+it("stops sizing retained Evidence when its tool call is cancelled", async () => {
   const request = {
     name: "inspect_byte_entropy",
     arguments: await entropyTarget(1024 * 1024),
@@ -303,6 +304,7 @@ it("stops sizing a retained resource link when its tool call is cancelled", asyn
   );
   const controller = new AbortController();
   const scanFinished = createDeferred<boolean>();
+  const observed = observeToolCall(request.name, { kind: "none" });
   let scannedEvidenceId: unknown;
   const jsonParts = jsonSerialization.jsonParts;
   const serialize = vi.spyOn(jsonSerialization, "jsonParts");
@@ -337,9 +339,13 @@ it("stops sizing a retained resource link when its tool call is cancelled", asyn
     expect(scannedEvidenceId).toBe(control.evidence_id);
     expect(await scanFinished.promise).toBe(false);
     expect(outcome).toBe("rejected");
+    await observed.settled(new Promise<never>(() => undefined), request.name);
+    expect(observed.replies).toEqual([]);
   } finally {
     serialize.mockRestore();
+    observed.restore();
   }
+  await expect(client.ping()).resolves.toEqual({});
   const resource = { uri: control.link.uri };
   const options = { cacheMode: "bypass" } as const;
   expect(await client.readResource(resource, options)).toEqual(
@@ -691,12 +697,9 @@ it.each([
           ? {}
           : { REA_MCP_MAX_INPUT_ELEMENTS: inputLimit }),
       },
-      new ToolResultDelivery(
-        12_288,
-        undefined,
-        undefined,
-        String(MINIMUM_AGENT_RESULT_BUDGET_BYTES),
-      ),
+      new ToolResultDelivery(12_288, {
+        agentBudgetSeed: String(MINIMUM_AGENT_RESULT_BUDGET_BYTES),
+      }),
       evidence,
     );
     const { tools } = await client.listTools();

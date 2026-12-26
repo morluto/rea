@@ -661,12 +661,61 @@ it.each([
   },
 );
 
+it.each([
+  [
+    "header",
+    Buffer.from("debian"),
+    8,
+    { availableBytes: 6, requiredBytes: 60 },
+  ],
+  [
+    "inline_name",
+    Buffer.concat([arMemberHeader("#1/6", 10, true), Buffer.from("abc")]),
+    68,
+    { availableBytes: 3, requiredBytes: 6 },
+  ],
+  [
+    "member_data",
+    Buffer.concat([arMemberHeader("#1/6", 10, true), Buffer.from("memberxy")]),
+    74,
+    { availableBytes: 2, requiredBytes: 4 },
+  ],
+  [
+    "name_table",
+    Buffer.concat([arMemberHeader("//", 10, true), Buffer.from("abc")]),
+    68,
+    { availableBytes: 3, requiredBytes: 10 },
+  ],
+] as const)(
+  "measures the available and required bytes of the ar %s",
+  async (field, trailer, offset, extent) => {
+    const bytes = Buffer.concat([Buffer.from("!<arch>\n"), trailer]);
+    const error = await expectFailure(
+      () => parse(bytes),
+      DebPackageFormatFailure,
+    );
+    expect(error.failure).toMatchObject({
+      kind: "truncated",
+      format: "deb",
+      field,
+      offset,
+      extent,
+    });
+    expect(error.partial?.ar.members).toEqual([]);
+  },
+);
+
 it("refuses a truncated first member without inventing ar facts", async () => {
   const error = await expectFailure(
     () => parse(truncatedArMemberBytes()),
     DebPackageFormatFailure,
   );
-  expect(error.kind).toBe("truncated");
+  expect(error.failure).toMatchObject({
+    kind: "truncated",
+    field: "member_data",
+    offset: 68,
+    extent: { availableBytes: 4, requiredBytes: 64 },
+  });
   expect(error.partial?.ar.members).toEqual([]);
 });
 
@@ -695,7 +744,12 @@ it.for([false, true])(
       () => parse(bytes.subarray(0, bytes.length - 1)),
       DebPackageFormatFailure,
     );
-    expect(error.kind).toBe("truncated");
+    expect(error.failure).toMatchObject({
+      kind: "truncated",
+      offset: bytes.length - 1,
+      field: "padding",
+      extent: { availableBytes: 0, requiredBytes: 1 },
+    });
     expect(error.message).toMatch(/padding byte/u);
   },
 );

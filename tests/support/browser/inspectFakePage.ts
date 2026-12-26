@@ -5,9 +5,7 @@ import type { FakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 export const inspectFakePage = async (browser: FakeCdpBrowser) => {
   const result = await new CdpBrowserProvider().inspectPage(
     inspectWebPageInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     }),
   );

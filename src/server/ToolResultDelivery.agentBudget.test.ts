@@ -1,9 +1,11 @@
-import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
+import * as agentBudgetFailure from "../domain/agentBudgetFailure.js";
 import * as jsonSerialization from "../domain/jsonSerialization.js";
+import * as jsonValueSizing from "../domain/jsonValueByteLength.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { createToolResultDelivery } from "./toolResult.js";
 import { analysisViewJavaScriptEvidence } from "../../tests/fixtures/analysisView.js";
 import { summarizeRetainedAnalysis } from "../application/analysisView/AnalysisViewService.js";
@@ -18,6 +20,7 @@ import {
   PARTIAL_OBSERVATION_DELIVERY,
 } from "../domain/agentResultBudget.js";
 import {
+  AnalysisInputError,
   AnalysisResourceConstraintError,
   cancelledBy,
   OwnerCancellation,
@@ -59,7 +62,7 @@ it("keeps the caller's delivery when the server supplies a default summarizer", 
 const largeEntropyEvidence = async (): Promise<Evidence> => {
   const root = await createTestTempDirectory("rea-delivery-budget-");
   const path = join(root, "bytes");
-  await writeFile(path, randomBytes(1024 * 1024));
+  await writeFile(path, Buffer.alloc(512 * 1024, "evidence"));
   const inspected = await createByteEntropyService().inspect({
     path,
     block_size: 256,
@@ -91,10 +94,9 @@ it.each([
       continuation: cursor(512),
       fallback_continuation: cursor(256),
     }));
-    const delivery = new ToolResultDelivery(
-      8_192,
-      native,
-    ).withMaximumInputElements(inputLimit);
+    const delivery = new ToolResultDelivery(8_192, {
+      nativeContinuation: native,
+    }).withMaximumInputElements(inputLimit);
     const reply = await delivery.toEvidenceToolResult(
       evidence,
       contract,
@@ -143,6 +145,178 @@ const deliver = (
 
 const deliveryOf = (result: { readonly structuredContent?: unknown }) =>
   (result.structuredContent as { readonly delivery?: unknown }).delivery;
+
+it.each(["successful", "partial"] as const)(
+  "stops sizing %s Evidence before building its summary when cancellation is queued",
+  async (kind) => {
+    const evidence = await largeEntropyEvidence();
+    const ledger = new EvidenceLedger();
+    const summarize = vi.fn(() => ({ ok: true as const, value: evidence }));
+    const delivery = new ToolResultDelivery(64 * 1024 * 1024, {
+      agentBudgetSeed: String(VALID_SEED_BYTES),
+      summarizeEvidence: summarize,
+    });
+    const request = new McpToolRequest(1, contract.name);
+    request.deliverySelection = { detail: undefined, pageable: true };
+    const failure = new AnalysisInputError(
+      contract.name,
+    ).retainPartialObservation(evidence);
+    const record = ledger.record.bind(ledger);
+    const jsonParts = jsonSerialization.jsonParts;
+    const started = vi.fn();
+    const exhausted = vi.fn();
+    const closed = vi.fn();
+    const serialize = vi
+      .spyOn(jsonSerialization, "jsonParts")
+      .mockImplementation(function* (value, pretty) {
+        if (
+          summarize.mock.calls.length > 0 ||
+          value === null ||
+          typeof value !== "object" ||
+          !("evidence_id" in value) ||
+          value.evidence_id !== evidence.evidence_id
+        ) {
+          yield* jsonParts(value, pretty);
+          return;
+        }
+        started();
+        try {
+          yield* jsonParts(value, pretty);
+          exhausted();
+        } finally {
+          closed();
+        }
+      });
+    const dispatched = new Promise<void>((resolve) => {
+      setImmediate(() => {
+        request.cancel(OwnerCancellation.ownerClosed);
+        resolve();
+      });
+    });
+    try {
+      const result = await runMcpToolRequest(request, () =>
+        kind === "successful"
+          ? delivery.toSummarizableEvidenceToolResult(
+              evidence,
+              contract,
+              record(evidence),
+              undefined,
+              record,
+            )
+          : delivery.toPartialErrorToolResult(failure, false, record),
+      );
+      await dispatched;
+
+      expect(summarize).not.toHaveBeenCalled();
+      expect(started).toHaveBeenCalledOnce();
+      expect(exhausted).not.toHaveBeenCalled();
+      expect(closed).toHaveBeenCalledOnce();
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          details: {
+            partial_observation: {
+              kind: "retained-evidence",
+              evidence_id: evidence.evidence_id,
+            },
+          },
+        },
+      });
+      expect(ledger.get(evidence.evidence_id)).toEqual(evidence);
+      expect(ledger.statistics().evidenceRecords).toBe(1);
+    } finally {
+      await dispatched;
+      serialize.mockRestore();
+    }
+  },
+);
+
+it("stops sizing a partial failure envelope and keeps the recorded Evidence on cancellation", async () => {
+  const evidence = await largeEntropyEvidence();
+  const ledger = new EvidenceLedger();
+  const request = new McpToolRequest(1, contract.name);
+  request.deliverySelection = { detail: undefined, pageable: true };
+  const failure = new AnalysisResourceConstraintError(
+    contract.name,
+    "capacity",
+    "The fixture stopped with diagnostics and partial Evidence.",
+    {
+      rows: Array.from({ length: 4000 }, (_, offset) => ({
+        offset,
+        name: `fixture-row-${String(offset)}`,
+      })),
+    },
+    { partialObservation: evidence },
+  );
+  const delivery = createToolResultDelivery(64 * 1024 * 1024, {
+    [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(VALID_SEED_BYTES),
+  });
+  const isEnvelope = (value: unknown): boolean =>
+    isRecord(value) &&
+    isRecord(value.details) &&
+    value.details.partial_observation === null;
+  const measure = vi.spyOn(jsonValueSizing, "jsonValueByteLength");
+  const jsonParts = jsonSerialization.jsonParts;
+  const started = vi.fn();
+  const exhausted = vi.fn();
+  const closed = vi.fn();
+  const evidenceWalk = vi.fn();
+  const serialize = vi
+    .spyOn(jsonSerialization, "jsonParts")
+    .mockImplementation(function* (value, pretty) {
+      if (value !== null && typeof value === "object" && "evidence_id" in value)
+        evidenceWalk();
+      if (!isEnvelope(value)) {
+        yield* jsonParts(value, pretty);
+        return;
+      }
+      started();
+      try {
+        yield* jsonParts(value, pretty);
+        exhausted();
+      } finally {
+        closed();
+      }
+    });
+  const dispatched = new Promise<void>((resolve) => {
+    setImmediate(() => {
+      request.cancel(OwnerCancellation.ownerClosed);
+      resolve();
+    });
+  });
+  try {
+    const result = await runMcpToolRequest(request, () =>
+      delivery.toPartialErrorToolResult(failure, false, (value) =>
+        ledger.record(value),
+      ),
+    );
+    await dispatched;
+
+    expect(measure.mock.calls.some(([value]) => isEnvelope(value))).toBe(false);
+    expect(started).toHaveBeenCalledOnce();
+    expect(exhausted).not.toHaveBeenCalled();
+    expect(closed).toHaveBeenCalledOnce();
+    expect(evidenceWalk).not.toHaveBeenCalled();
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([]);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        details: {
+          partial_observation: {
+            kind: "retained-evidence",
+            evidence_id: evidence.evidence_id,
+          },
+        },
+      },
+    });
+    expect(ledger.get(evidence.evidence_id)).toEqual(evidence);
+    expect(ledger.statistics().evidenceRecords).toBe(1);
+  } finally {
+    await dispatched;
+    serialize.mockRestore();
+    measure.mockRestore();
+  }
+});
 
 const frameBytes = (result: unknown): number => {
   const measured = measureMcpResultWithinBudget(
@@ -639,35 +813,6 @@ it("bounds delivery when the complete record fits the ledger but its summary doe
 
 it("keeps complete delivery when the contract rejects the summary", async () => {
   const evidence = await largeEntropyEvidence();
-  const deliverWith = (
-    budgeted: typeof contract,
-    recordSummary: EvidenceLedger["record"],
-  ) => {
-    const request = new McpToolRequest(1, budgeted.name);
-    request.deliverySelection = { detail: undefined, pageable: true };
-    const ledger = new EvidenceLedger();
-    return runMcpToolRequest(request, () =>
-      createToolResultDelivery(
-        64 * 1024 * 1024,
-      ).toSummarizableEvidenceToolResult(
-        evidence,
-        budgeted,
-        ledger.record(evidence),
-        undefined,
-        recordSummary,
-      ),
-    );
-  };
-  const expectComplete = (result: {
-    readonly isError?: boolean | undefined;
-    readonly structuredContent?: unknown;
-  }) => {
-    expect(result.isError).not.toBe(true);
-    expect(deliveryOf(result)).toBeUndefined();
-    expect(result.structuredContent).toMatchObject({
-      evidence_id: evidence.evidence_id,
-    });
-  };
   const completeOnly = {
     ...contract,
     outputSchema: z.custom<Evidence>(
@@ -678,11 +823,24 @@ it("keeps complete delivery when the contract rejects the summary", async () => 
           evidence.evidence_id,
     ),
   } as unknown as typeof contract;
-  expectComplete(
-    await deliverWith(completeOnly, (summary) =>
-      new EvidenceLedger().record(summary),
+  const request = new McpToolRequest(1, contract.name);
+  request.deliverySelection = { detail: undefined, pageable: true };
+  const ledger = new EvidenceLedger();
+  const result = await runMcpToolRequest(request, () =>
+    createToolResultDelivery(64 * 1024 * 1024).toSummarizableEvidenceToolResult(
+      evidence,
+      completeOnly,
+      ledger.record(evidence),
+      undefined,
+      (summary) => ledger.record(summary),
     ),
   );
+  expect(result.isError).not.toBe(true);
+  expect(deliveryOf(result)).toBeUndefined();
+  expect(result.structuredContent).toMatchObject({
+    evidence_id: evidence.evidence_id,
+  });
+  expect(ledger.statistics().evidenceRecords).toBe(1);
 });
 
 it("tells the caller not to repeat a retained call that had effects", async () => {
@@ -711,117 +869,77 @@ it("tells the caller not to repeat a retained call that had effects", async () =
   );
 });
 
-it("does not try to retain a refused-evidence capacity failure that is over the budget", async () => {
-  const evidence = createEvidence(
-    unknownTarget("not-observed"),
-    { id: "fixture", name: "Fixture", version: "1" },
-    {
-      operation: contract.name,
-      parameters: {},
-      result: { filler: "x".repeat(256 * 1024) },
-    },
-  );
-  const ledger = new EvidenceLedger({ maximumRepresentationBytes: 64 * 1024 });
-  const refused = ledger.record(evidence);
-  expect(refused.ok).toBe(false);
-  const attempts: Evidence[] = [];
-  const request = new McpToolRequest(1, contract.name);
-  request.deliverySelection = {
-    detail: undefined,
-    pageable: true,
-    record: (value) => {
-      attempts.push(value);
-      return ledger.record(value);
-    },
-  };
-  const result = await runMcpToolRequest(request, () =>
-    createToolResultDelivery(64 * 1024 * 1024).toSummarizableEvidenceToolResult(
-      evidence,
-      contract,
-      refused,
-      undefined,
-      (summary) => ledger.record(summary),
-    ),
-  );
-  expect(attempts).toEqual([]);
-  expect(result.isError).toBe(true);
-  expect(result.content.map(({ type }) => type)).toEqual(["text"]);
-  const { error } = JSON.parse(
-    (result.content[0] as { text: string }).text,
-  ) as {
-    readonly error: {
-      readonly code: string;
-      readonly details: Record<string, unknown>;
+it.each(["resource_constraint", "cancelled"] as const)(
+  "does not retain a second failure when the ledger refuses over-budget evidence (%s)",
+  async (code) => {
+    const evidence = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: contract.name,
+        parameters: {},
+        result: { filler: "x".repeat(256 * 1024) },
+      },
+    );
+    const ledger = new EvidenceLedger({
+      maximumRepresentationBytes: 64 * 1024,
+    });
+    const attempts: Evidence[] = [];
+    const request = new McpToolRequest(1, contract.name);
+    request.deliverySelection = {
+      detail: undefined,
+      pageable: true,
+      record: (value) => {
+        attempts.push(value);
+        return ledger.record(value);
+      },
     };
-  };
-  expect(error.code).toBe("resource_constraint");
-  expect(error.details).toMatchObject({
-    operation: "record_evidence",
-    resource: "capacity",
-    reason:
-      "The investigation's retained representation allowance is exhausted.",
-    reported_limits: { maximum_representation_bytes: 64 * 1024 },
-  });
-  expect(error.details.partial_observation).toMatchObject({
-    kind: "unretained-evidence",
-    evidence: { evidence_id: evidence.evidence_id },
-  });
-  expect(ledger.statistics().evidenceRecords).toBe(0);
-});
-
-it("does not try to retain a cancelled call's failure whose over-budget partial the ledger refused", async () => {
-  const partial = createEvidence(
-    unknownTarget("not-observed"),
-    { id: "fixture", name: "Fixture", version: "1" },
-    {
-      operation: contract.name,
-      parameters: {},
-      result: { filler: "x".repeat(256 * 1024) },
-    },
-  );
-  const ledger = new EvidenceLedger({ maximumRepresentationBytes: 64 * 1024 });
-  const attempts: Evidence[] = [];
-  const request = new McpToolRequest(1, contract.name);
-  request.deliverySelection = {
-    detail: undefined,
-    pageable: true,
-    record: (value) => {
-      attempts.push(value);
-      return ledger.record(value);
-    },
-  };
-  const result = await runMcpToolRequest(request, () =>
-    createToolResultDelivery(64 * 1024 * 1024).toPartialErrorToolResult(
-      cancelledBy(
-        contract.name,
-        OwnerCancellation.ownerClosed,
-      ).retainPartialObservation(partial),
-      false,
-      (value) => ledger.record(value),
-    ),
-  );
-  expect(attempts).toEqual([]);
-  expect(result.isError).toBe(true);
-  expect(result.content.map(({ type }) => type)).toEqual(["text"]);
-  const { error } = JSON.parse(
-    (result.content[0] as { text: string }).text,
-  ) as {
-    readonly error: {
-      readonly code: string;
-      readonly details: Record<string, unknown>;
-    };
-  };
-  expect(error.code).toBe("cancelled");
-  expect(error.details.partial_observation).toMatchObject({
-    kind: "unretained-evidence",
-    evidence: { evidence_id: partial.evidence_id },
-  });
-  expect(error.details.retention_error).toMatchObject({
-    code: "resource_constraint",
-    details: { operation: "record_evidence", resource: "capacity" },
-  });
-  expect(ledger.statistics().evidenceRecords).toBe(0);
-});
+    const delivery = createToolResultDelivery(64 * 1024 * 1024);
+    const result = await runMcpToolRequest(request, () => {
+      if (code === "cancelled")
+        return delivery.toPartialErrorToolResult(
+          cancelledBy(
+            contract.name,
+            OwnerCancellation.ownerClosed,
+          ).retainPartialObservation(evidence),
+          false,
+          (value) => ledger.record(value),
+        );
+      const refused = ledger.record(evidence);
+      expect(refused.ok).toBe(false);
+      return delivery.toSummarizableEvidenceToolResult(
+        evidence,
+        contract,
+        refused,
+        undefined,
+        (summary) => ledger.record(summary),
+      );
+    });
+    expect(attempts).toEqual([]);
+    expect(result.content.map(({ type }) => type)).toEqual(["text"]);
+    const { error } = parseMcpToolError(result);
+    expect(error.code).toBe(code);
+    expect(error.details).toMatchObject({
+      partial_observation: {
+        kind: "unretained-evidence",
+        evidence: { evidence_id: evidence.evidence_id },
+      },
+    });
+    const capacity = { operation: "record_evidence", resource: "capacity" };
+    if (code === "cancelled")
+      expect(error.details).toMatchObject({
+        retention_error: { code: "resource_constraint", details: capacity },
+      });
+    else
+      expect(error.details).toMatchObject({
+        ...capacity,
+        reason:
+          "The investigation's retained representation allowance is exhausted.",
+        reported_limits: { maximum_representation_bytes: 64 * 1024 },
+      });
+    expect(ledger.statistics().evidenceRecords).toBe(0);
+  },
+);
 
 it("reuses a completed link measurement only for the same immutable record", async () => {
   const evidence = await largeEntropyEvidence();
@@ -870,6 +988,97 @@ it("reuses a completed link measurement only for the same immutable record", asy
     serialize.mockRestore();
   }
 });
+
+it.each(["before sizing", "during sizing", "before publication"] as const)(
+  "leaves an over-budget MCP failure unretained when cancelled %s",
+  async (when) => {
+    const ledger = new EvidenceLedger();
+    const request = new McpToolRequest(1, contract.name);
+    request.deliverySelection = {
+      detail: undefined,
+      pageable: true,
+      record: (value) => ledger.record(value),
+    };
+    const failure = new AnalysisResourceConstraintError(
+      contract.name,
+      "capacity",
+      "The fixture stopped with a large diagnostic.",
+      {
+        rows: Array.from({ length: 4000 }, (_, offset) => ({
+          offset,
+          name: `row-${String(offset)}`,
+        })),
+      },
+    );
+    const started = vi.fn();
+    const exhausted = vi.fn();
+    const closed = vi.fn();
+    const jsonParts = jsonSerialization.jsonParts;
+    const serialize = vi
+      .spyOn(jsonSerialization, "jsonParts")
+      .mockImplementation(function* (value, pretty) {
+        if (
+          value === null ||
+          typeof value !== "object" ||
+          !("error" in value)
+        ) {
+          yield* jsonParts(value, pretty);
+          return;
+        }
+        started();
+        try {
+          yield* jsonParts(value, pretty);
+          exhausted();
+        } finally {
+          closed();
+        }
+      });
+    const cancel = () => request.cancel(OwnerCancellation.ownerClosed);
+    const boundedFailureSummary = agentBudgetFailure.boundedFailureSummary;
+    const summarize = vi
+      .spyOn(agentBudgetFailure, "boundedFailureSummary")
+      .mockImplementation((...args) => {
+        if (when === "before publication") setImmediate(cancel);
+        return boundedFailureSummary(...args);
+      });
+    if (when === "before sizing") cancel();
+    const dispatched =
+      when === "during sizing"
+        ? new Promise<void>((resolve) => {
+            setImmediate(() => {
+              cancel();
+              resolve();
+            });
+          })
+        : Promise.resolve();
+    try {
+      const result = await runMcpToolRequest(request, () =>
+        createToolResultDelivery(64 * 1024 * 1024, {
+          [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
+            MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+          ),
+        }).toErrorToolResult(failure, false),
+      );
+      await dispatched;
+
+      expect(ledger.statistics().evidenceRecords).toBe(0);
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([]);
+      expect(started).toHaveBeenCalledTimes(when === "before sizing" ? 0 : 1);
+      expect(exhausted).toHaveBeenCalledTimes(
+        when === "before publication" ? 1 : 0,
+      );
+      expect(summarize).toHaveBeenCalledTimes(
+        when === "before publication" ? 1 : 0,
+      );
+      expect(closed).toHaveBeenCalledTimes(when === "before sizing" ? 0 : 1);
+    } finally {
+      await dispatched;
+      serialize.mockRestore();
+      summarize.mockRestore();
+    }
+  },
+);
 
 it("keeps an intact short remediation action when bounding an over-budget MCP failure message", async () => {
   const ledger = new EvidenceLedger();

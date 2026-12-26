@@ -245,7 +245,7 @@ interface DescriptorState {
     readonly volumeSequenceNumber: number;
     readonly root: Iso9660DirectoryRecord;
   } | null;
-  bootCatalogSector: number | null;
+  bootCatalog: { readonly sector: number; readonly offset: number } | null;
   readonly skippedJoliet: string[];
   readonly unwalkedTrees: string[];
   readonly reservedLimitations: string[];
@@ -277,15 +277,15 @@ const recordDescriptor = (
         71,
       );
       if (
-        state.bootCatalogSector !== null &&
-        state.bootCatalogSector !== catalogSector
+        state.bootCatalog !== null &&
+        state.bootCatalog.sector !== catalogSector
       )
         throw iso9660Malformed(
-          `El Torito catalog sector ${String(catalogSector)} conflicts with the first declaration of sector ${String(state.bootCatalogSector)}`,
+          `El Torito catalog sector ${String(catalogSector)} conflicts with the first declaration of sector ${String(state.bootCatalog.sector)}`,
           base + 71,
           "boot_catalog_sector",
         );
-      state.bootCatalogSector = catalogSector;
+      state.bootCatalog ??= { sector: catalogSector, offset: base + 71 };
     }
     return;
   }
@@ -364,7 +364,13 @@ const completedSet = (
       volume.offset + 80,
       "volume_space_size",
     );
-  const { joliet } = state;
+  const { joliet, bootCatalog } = state;
+  if (bootCatalog !== null && bootCatalog.sector >= volume.volumeSpaceSize)
+    throw iso9660Malformed(
+      `El Torito boot catalog sector ${String(bootCatalog.sector)} is outside the volume space of ${String(volume.volumeSpaceSize)} blocks`,
+      bootCatalog.offset,
+      "boot_catalog_sector",
+    );
   if (joliet !== null)
     for (const [key, at, field] of SHARED_VOLUME_FIELDS)
       if (joliet[key] !== volume[key])
@@ -406,8 +412,8 @@ const completedSet = (
     jolietRoot: joliet?.root ?? null,
     treeRoot: joliet?.root ?? volume.primaryRoot,
     nameSource: joliet === null ? "primary" : "joliet",
-    elTorito: state.bootCatalogSector !== null,
-    bootCatalogSector: state.bootCatalogSector,
+    elTorito: bootCatalog !== null,
+    bootCatalogSector: bootCatalog?.sector ?? null,
     descriptorCount,
     treeCoverage: limitations.length === 0 ? "complete" : "unknown",
     limitations,
@@ -440,7 +446,7 @@ export const parseIso9660VolumeDescriptors = (
     const state: DescriptorState = {
       primary: undefined,
       joliet: null,
-      bootCatalogSector: null,
+      bootCatalog: null,
       skippedJoliet: [],
       unwalkedTrees: [],
       reservedLimitations: [],

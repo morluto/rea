@@ -19,13 +19,16 @@ import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 export const createToolResultDelivery = (
   maximumResponseBytes: number | undefined,
   environment: Readonly<Record<string, string | undefined>> = {},
+  channel: "mcp" | "local" = "mcp",
 ): ToolResultDelivery =>
   new ToolResultDelivery(
     maximumResponseBytes ?? STDIO_DEFAULT_MAX_BUFFER_SIZE,
-    retainedEvidenceContinuation,
-    undefined,
-    environment[AGENT_RESULT_BUDGET_ENVIRONMENT],
-    summarizeOverBudgetEvidence,
+    {
+      nativeContinuation: retainedEvidenceContinuation,
+      channel,
+      agentBudgetSeed: environment[AGENT_RESULT_BUDGET_ENVIRONMENT],
+      summarizeEvidence: summarizeOverBudgetEvidence,
+    },
   );
 
 const smallerPage = (

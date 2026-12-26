@@ -65,9 +65,10 @@ export const GODOT_PCK_HEADER_PREFIX_BYTES = godotPckHeaderEnd(0, 4);
 
 export const observeGodotPckHeader = (
   bytes: Uint8Array,
+  fileSize = bytes.length,
 ): GodotPckHeaderObservation | undefined => {
   if (!hasGodotPckHeader(bytes))
-    return endsInsideGodotPckMagic(bytes, bytes.length)
+    return endsInsideGodotPckMagic(bytes, fileSize)
       ? {
           state: "truncated",
           availableBytes: bytes.length,

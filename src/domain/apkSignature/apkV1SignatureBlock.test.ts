@@ -620,3 +620,52 @@ it("names no certificate whose extensions repeat subjectKeyIdentifier", () => {
   expect(block.signerInfos[0]?.certificateIndex).toBeNull();
   expect(block.certificates.map(sha256)).toEqual([sha256(repeated)]);
 });
+
+describe("CMS encapsulated content type", () => {
+  const block = (encapsulatedContentType: Uint8Array) =>
+    signedDataBlock({
+      encapsulatedContentType,
+      certificates: [LEAF_CERTIFICATE],
+      signerInfos: [signerInfo({ names: LEAF_CERTIFICATE })],
+    });
+
+  it.each([
+    ["missing", new Uint8Array(), "eContentType is missing"],
+    [
+      "mistagged",
+      tlv(0x04, Uint8Array.of(0x2a)),
+      "eContentType has tag 0x4, expected 0x6",
+    ],
+    ["empty", tlv(0x06), "eContentType is empty"],
+    [
+      "truncated",
+      tlv(0x06, Uint8Array.of(0x2a, 0x81)),
+      "eContentType is truncated",
+    ],
+    [
+      "non-minimal",
+      tlv(0x06, Uint8Array.of(0x2a, 0x80, 0)),
+      "eContentType is non-minimal",
+    ],
+  ] as const)(
+    "refuses a %s identifier on detached content",
+    (_kind, encoded, detail) => {
+      expect(errorOf(block(encoded))).toEqual({
+        kind: "malformed-pkcs7",
+        detail,
+      });
+    },
+  );
+
+  it("uses the CMS identifier allowance without restricting the content type to a known value", () => {
+    const encoded = (size: number) => tlv(0x06, new Uint8Array(size).fill(1));
+    expect(decoded(block(encoded(64))).signerInfos).toMatchObject([
+      { identifiedBy: "issuer-and-serial", certificateIndex: 0 },
+    ]);
+    expect(errorOf(block(encoded(65)))).toEqual({
+      kind: "budget-exceeded",
+      resource: "oid-bytes",
+      limit: 64,
+    });
+  });
+});

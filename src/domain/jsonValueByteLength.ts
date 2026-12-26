@@ -1,4 +1,6 @@
 import type { JsonValue } from "./jsonValue.js";
+import { isImmutableJsonSnapshot } from "./immutableJson.js";
+import { jsonParts } from "./jsonSerialization.js";
 import { jsonStringByteLength } from "./jsonStringByteLength.js";
 
 const rememberedByteLengths = new WeakMap<object, number>();
@@ -66,6 +68,30 @@ export const jsonValueByteLength = (
   value: JsonValue,
   budget = Number.POSITIVE_INFINITY,
 ): number => measuredOrRemembered(value, budget);
+
+const SIZE_STEP_BYTES = 64 * 1024;
+
+export function* jsonValueByteLengthSteps(
+  value: JsonValue,
+): Generator<void, number> {
+  const root = typeof value === "object" && value !== null ? value : undefined;
+  const remembered =
+    root === undefined ? undefined : rememberedByteLengths.get(root);
+  if (remembered !== undefined) return remembered;
+
+  let bytes = 0;
+  let checkpoint = SIZE_STEP_BYTES;
+  for (const part of jsonParts(value)) {
+    bytes += Buffer.byteLength(part);
+    if (bytes >= checkpoint) {
+      checkpoint = bytes + SIZE_STEP_BYTES;
+      yield;
+    }
+  }
+  if (root !== undefined && isImmutableJsonSnapshot(root))
+    rememberJsonValueByteLength(root, bytes);
+  return bytes;
+}
 
 export const createJsonValueByteSizer = () => {
   const keyLengths = new Map<string, number>();

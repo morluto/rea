@@ -314,7 +314,7 @@ export class GhidraClient {
     this.#failAll(this.#failure("process", "Ghidra bridge socket failed"));
   };
   readonly #onSocketClose = (): void => {
-    if (!this.#closing)
+    if (this.#pending.size > 0)
       this.#failAll(this.#failure("process", "Ghidra bridge socket closed"));
   };
   constructor(options: GhidraClientOptions) {

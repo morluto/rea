@@ -1,12 +1,21 @@
 import {
   Client,
+  InMemoryTransport,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
-import { DEFAULT_MAX_REQUEST_BODY_SIZE } from "@modelcontextprotocol/server";
+import {
+  DEFAULT_MAX_REQUEST_BODY_SIZE,
+  isCallToolResult,
+  isJSONRPCResultResponse,
+  type JSONRPCMessage,
+  ProtocolErrorCode,
+} from "@modelcontextprotocol/server";
 import { once } from "node:events";
 import { connect } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { environmentToolAnswer } from "../../application/environment/environmentToolAnswer.js";
+import { analysisErrorProjectionSchema } from "../../domain/analysisErrorProjectionSchema.js";
 import { environmentServeSource } from "../../../tests/fixtures/environmentServe.js";
 import {
   environmentCard,
@@ -14,6 +23,7 @@ import {
   REPLAY_CATALOG_INSTRUCTIONS,
 } from "../../application/environment/environmentTools.js";
 import { TARGET_CONTENT_RESULT_META } from "../toolResultEncoding.js";
+import { createEnvironmentMcpServer } from "./environmentMcpServer.js";
 import {
   ENVIRONMENT_CARD_PATH,
   ENVIRONMENT_RPC_PATH,
@@ -39,13 +49,21 @@ const serveEnvironment = async (
 };
 const definitions = environmentToolDefinitions(source, source.manifest.name);
 
-const route = (method: string, path: string) => {
-  const found = environmentRoutes(
-    environmentCard("grafana-example", definitions),
-  ).find((entry) => entry.method === method && entry.path === path);
-  if (found === undefined) throw new Error(`No route ${method} ${path}`);
-  return found;
-};
+const rpc = environmentRoutes(
+  environmentCard("grafana-example", definitions),
+).find(
+  (entry) => entry.method === "POST" && entry.path === ENVIRONMENT_RPC_PATH,
+);
+if (!rpc) throw new Error("Missing environment RPC route");
+
+const post = (body: unknown, json = false) =>
+  rpc.handle(
+    new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
+      method: "POST",
+      ...(json ? { headers: { "content-type": "application/json" } } : {}),
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }),
+  );
 
 const served: ServedEnvironment[] = [];
 afterEach(async () => {
@@ -120,13 +138,9 @@ describe("replay value fidelity over MCP", () => {
 
 describe("environment routes", () => {
   it("answers every data-plane method with JSON-RPC method not found", async () => {
-    const rpc = route("POST", ENVIRONMENT_RPC_PATH);
-    const reset = await rpc.handle(
-      new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "data/reset" }),
-      }),
+    const reset = await post(
+      { jsonrpc: "2.0", id: 1, method: "data/reset" },
+      true,
     );
     expect(reset.status).toBe(200);
     await expect(reset.json()).resolves.toEqual({
@@ -134,24 +148,12 @@ describe("environment routes", () => {
       id: 1,
       error: { code: -32601, message: "method not found: data/reset" },
     });
-    const noMethod = await rpc.handle(
-      new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-        method: "POST",
-        body: JSON.stringify({ jsonrpc: "2.0", id: "a" }),
-      }),
-    );
+    const noMethod = await post({ jsonrpc: "2.0", id: "a" });
     expect(noMethod.status).toBe(400);
     await expect(noMethod.json()).resolves.toMatchObject({
       id: "a",
       error: { code: -32600, message: "invalid request" },
     });
-    const post = (body: unknown) =>
-      rpc.handle(
-        new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-          method: "POST",
-          body: JSON.stringify(body),
-        }),
-      );
     expect((await post({ jsonrpc: "2.0", method: "data/reset" })).status).toBe(
       202,
     );
@@ -173,12 +175,7 @@ describe("environment routes", () => {
       },
     ]);
     expect((await post([])).status).toBe(400);
-    const malformed = await rpc.handle(
-      new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-        method: "POST",
-        body: "{",
-      }),
-    );
+    const malformed = await post("{");
     expect(malformed.status).toBe(400);
     await expect(malformed.json()).resolves.toMatchObject({
       id: null,
@@ -187,12 +184,9 @@ describe("environment routes", () => {
   });
 
   it("refuses a data-plane body over the SDK bound with 413 before parsing it", async () => {
-    const response = await route("POST", ENVIRONMENT_RPC_PATH).handle(
-      new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: `{"jsonrpc":"2.0","id":1,"method":"${"x".repeat(DEFAULT_MAX_REQUEST_BODY_SIZE)}"}`,
-      }),
+    const response = await post(
+      `{"jsonrpc":"2.0","id":1,"method":"${"x".repeat(DEFAULT_MAX_REQUEST_BODY_SIZE)}"}`,
+      true,
     );
     expect(response.status).toBe(413);
     await expect(response.json()).resolves.toEqual({
@@ -214,11 +208,8 @@ it.each([
 ])(
   "refuses a numeric RPC id outside the exact conversion policy: %s",
   async (id) => {
-    const refused = await route("POST", ENVIRONMENT_RPC_PATH).handle(
-      new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-        method: "POST",
-        body: `{"jsonrpc":"2.0","id":${id},"method":"data/reset"}`,
-      }),
+    const refused = await post(
+      `{"jsonrpc":"2.0","id":${id},"method":"data/reset"}`,
     );
     expect(refused.status).toBe(400);
     await expect(refused.json()).resolves.toMatchObject({
@@ -230,14 +221,6 @@ it.each([
 
 describe("environment data plane validation", () => {
   it("refuses malformed JSON-RPC members and oversized batches as invalid requests", async () => {
-    const rpc = route("POST", ENVIRONMENT_RPC_PATH);
-    const post = (body: unknown) =>
-      rpc.handle(
-        new Request(`http://127.0.0.1${ENVIRONMENT_RPC_PATH}`, {
-          method: "POST",
-          body: JSON.stringify(body),
-        }),
-      );
     for (const invalid of [
       { jsonrpc: "2.0", id: {}, method: "data/reset" },
       { jsonrpc: "2.0", id: true, method: "data/reset" },
@@ -401,8 +384,97 @@ describe("environment tool annotations", () => {
   });
 });
 
+const resultText = (result: unknown): string => {
+  if (
+    !isCallToolResult(result) ||
+    result.content.length !== 1 ||
+    result.content[0]?.type !== "text"
+  )
+    throw new Error("Expected one replay text block");
+  return result.content[0].text;
+};
+
+it("marks overlapping results at their source and never runs rejected calls", async () => {
+  const [client, peer] = InMemoryTransport.createLinkedPair();
+  const answer = environmentToolAnswer(source, undefined);
+  const missing = environmentToolAnswer(
+    { ...source, exchanges: new Map() },
+    undefined,
+  );
+  const calls: unknown[] = [];
+  const server = createEnvironmentMcpServer(
+    source.manifest.name,
+    definitions,
+    (tool, args) => {
+      calls.push(args);
+      if (args["id"] === "fail") throw new Error("fixture failure");
+      return args["id"] === "missing"
+        ? missing(tool, args)
+        : answer(tool, args);
+    },
+  );
+  const messages: JSONRPCMessage[] = [];
+  client.onmessage = (message) => {
+    messages.push(message);
+  };
+  server.enableRequestTracking();
+  await Promise.all([client.start(), server.connect(peer)]);
+  try {
+    const send = (args: Record<string, unknown>) =>
+      client.send({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "get_users_by_id", arguments: args },
+      });
+    await Promise.all([
+      send({ id: "2" }),
+      send({}),
+      send({ id: "fail" }),
+      send({ id: "missing" }),
+    ]);
+    await expect.poll(() => messages.length).toBe(4);
+    expect(calls).toHaveLength(3);
+    expect(calls).toEqual(
+      expect.arrayContaining([{ id: "2" }, { id: "fail" }, { id: "missing" }]),
+    );
+    const replies = messages
+      .filter(isJSONRPCResultResponse)
+      .map(({ result }) => result);
+    expect(replies).toHaveLength(4);
+    for (const result of replies)
+      expect(result._meta).toEqual(TARGET_CONTENT_RESULT_META);
+    expect(replies).toContainEqual(
+      expect.objectContaining({
+        structuredContent: expect.objectContaining({ status: 200 }),
+      }),
+    );
+    const errors = replies
+      .filter((reply) => reply["isError"] === true)
+      .map(resultText);
+    expect(errors).toHaveLength(3);
+    expect(errors).toContain("fixture failure");
+    const projected = errors
+      .filter((text) => text !== "fixture failure")
+      .map((text) => analysisErrorProjectionSchema.parse(JSON.parse(text)));
+    expect(projected).toEqual(
+      expect.arrayContaining(
+        ["get_users_by_id", "environment-serve"].map((operation) =>
+          expect.objectContaining({
+            code: "invalid_request",
+            details: expect.objectContaining({ operation }),
+          }),
+        ),
+      ),
+    );
+    expect(await server.drainRequests(1000)).toBe(true);
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+  }
+});
+
 describe("serveEnvironment", () => {
-  it("marks successful replay and SDK argument failures as target content", async () => {
+  it("marks replay results and reports argument failures before invoking a tool", async () => {
     const entry = await start();
     const url = new URL(entry.url);
     expect(entry.card.name).toBe("grafana-example");
@@ -430,22 +502,39 @@ describe("serveEnvironment", () => {
         body: { login: "probe" },
         replay: { exact_match: true, evidence_id: source.evidenceId },
       });
-      expect(
-        JSON.parse(String((exact.content as { text: string }[])[0]?.text)),
-      ).toEqual(exact.structuredContent);
-      const missing = await client.callTool({
-        name: "get_users_by_id",
-        arguments: {},
-      });
-      expect(missing.isError).toBe(true);
-      expect(missing._meta).toEqual(TARGET_CONTENT_RESULT_META);
-      const unknown = await client.callTool({
-        name: "get_users_by_id",
-        arguments: { id: "2", unrecognized_option: "x" },
-      });
-      expect(unknown.isError).toBe(true);
-      expect(unknown._meta).toEqual(TARGET_CONTENT_RESULT_META);
-      expect(unknown.structuredContent).toBeUndefined();
+      expect(JSON.parse(resultText(exact))).toEqual(exact.structuredContent);
+      for (const args of [{}, { id: "2", unrecognized_option: "x" }]) {
+        const result = await client.callTool({
+          name: "get_users_by_id",
+          arguments: args,
+        });
+        expect(result.isError).toBe(true);
+        expect(result._meta).toEqual(TARGET_CONTENT_RESULT_META);
+        expect(result.structuredContent).toBeUndefined();
+        const failure = analysisErrorProjectionSchema.parse(
+          JSON.parse(resultText(result)),
+        );
+        expect(failure).toMatchObject({
+          code: "invalid_request",
+          category: "invalid_input",
+          remediation: { action: expect.stringContaining("tools/list") },
+          details: {
+            operation: "get_users_by_id",
+            issues: [
+              {
+                reason: "invalid_value",
+                path: [],
+                message: expect.stringContaining(
+                  "id" in args ? "additional" : "id",
+                ),
+              },
+            ],
+          },
+        });
+      }
+      await expect(
+        client.callTool({ name: "no_such_environment_tool", arguments: {} }),
+      ).rejects.toMatchObject({ code: ProtocolErrorCode.InvalidParams });
     } finally {
       await client.close();
     }

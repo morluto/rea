@@ -65,9 +65,7 @@ it("preserves the caller reason when a navigation observation is cancelled at ar
   const result = await observeWebSession(
     provider,
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 30_000,
     }),
     {

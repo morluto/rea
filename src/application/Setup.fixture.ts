@@ -12,6 +12,7 @@ import type {
   SetupHopperInstallResult,
 } from "./SetupInstallFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { doctorProviderSummary } from "./DoctorScope.js";
 import type { DoctorReport, DoctorScope } from "./Doctor.js";
 import type {
   DoctorCheck,
@@ -209,9 +210,17 @@ export class FakeSetupHost implements SetupHost {
             scope.skill !== true
           ? true
           : (this.scopedDoctorHealthy ?? environmentHealthy);
+    const diagnostics = {
+      ...(this.hopper === undefined ? {} : { hopperPath: this.hopper }),
+      ...(this.providerInspections === undefined
+        ? {}
+        : { providerInspections: this.providerInspections }),
+      checks,
+    };
     return Promise.resolve({
       healthy,
       environment_healthy: environmentHealthy,
+      ...doctorProviderSummary(diagnostics),
       scope: {
         mode: scope === undefined ? "audit-wide" : "explicit",
         clients: scope?.clients ?? [],
@@ -224,11 +233,7 @@ export class FakeSetupHost implements SetupHost {
       },
       ...(scope === undefined ? {} : { scope_checks: checks }),
       informational_checks: [],
-      ...(this.hopper === undefined ? {} : { hopperPath: this.hopper }),
-      ...(this.providerInspections === undefined
-        ? {}
-        : { providerInspections: this.providerInspections }),
-      checks,
+      ...diagnostics,
       identity: {
         cli_package_version: PRODUCT_IDENTITY.packageVersion,
         expected_skill_version: PRODUCT_IDENTITY.skillVersion,

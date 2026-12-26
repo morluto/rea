@@ -41,11 +41,6 @@ interface Arm {
 export const block = (text: string) =>
   text ? `{\n  ${text.replaceAll("\n", "\n  ")}\n}` : "{}";
 
-const branchTarget = (input: AbcCursor) => {
-  const delta = input.signed24();
-  return input.offset + delta;
-};
-
 const skipsSibling = (input: AbcCursor, arm: Arm, join: number | undefined) => {
   if (
     arm.first ||
@@ -56,7 +51,7 @@ const skipsSibling = (input: AbcCursor, arm: Arm, join: number | undefined) => {
     return false;
   const check = new AbcCursor(input.reader);
   check.offset = input.offset;
-  return check.byte() === 0x10 && branchTarget(check) === join;
+  return check.byte() === 0x10 && check.branchTarget() === join;
 };
 
 const skipsAlternateJump = (
@@ -92,7 +87,7 @@ const exitsBottomTest = (
     op >= 0x0c &&
     op <= 0x1a &&
     op !== 0x10 &&
-    branchTarget(check) === loop.label
+    check.branchTarget() === loop.label
   );
 };
 
@@ -369,7 +364,7 @@ export class Avm2Branches {
     if (input.offset > arm.end) throw new ScriptStop("malformed", arm.end);
     if (input.offset + 4 !== arm.end || input.byte() !== 0x10)
       throw new ScriptStop("unsupported", this.source.offset);
-    const target = branchTarget(input);
+    const target = input.branchTarget();
     const end = input.reader.bytes.length;
     if (target < 0 || target > end)
       throw new ScriptStop("malformed", input.offset - 4);
@@ -465,7 +460,7 @@ export class Avm2Branches {
 
   branch(op: number, input: AbcCursor, locals: Avm2Locals, maxStack: number) {
     const source = this.source;
-    const target = branchTarget(input);
+    const target = input.branchTarget();
     const parent = this.#arm();
     const end = input.reader.bytes.length;
     if (target < 0 || target > end || (target === end && !this.allowEnd))

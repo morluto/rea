@@ -1130,6 +1130,42 @@ it("reports generic method instances only when generic_instances is set", async 
   );
 });
 
+it.each([
+  ["unreadable", { methodSpecs: 0xffffffffffffffffn }, [null, null, null]],
+  ["recorded-negative", { firstSpecMethod: -1 }, [-1, 2, 4]],
+] as const)(
+  "reports %s generic method identities in the public result",
+  async (_name, genericMethods, methods) => {
+    const { path, binary_path } = await linkedPair(
+      createIl2cppMetadataFixture({ version: 31, genericOwners: true }).bytes,
+      createElfFixture(createIl2cppBinaryFixture({ genericMethods })),
+    );
+    const result = await metadataProvider().inspect({
+      path,
+      binary_path,
+      generic_instances: true,
+    });
+    if (!result.ok) throw result.error;
+    expect(
+      il2cppMetadataSchema
+        .parse(result.value)
+        .generic_method_instances?.map(({ method }) => method),
+    ).toEqual(methods);
+  },
+);
+
+it("states that ELF symbol bindings do not establish runtime interposition", async () => {
+  const pair = await linkedPair(
+    createLinkedIl2cppMetadataFixture().bytes,
+    createElfFixture(createIl2cppBinaryFixture()),
+  );
+  const result = await metadataProvider().inspect(pair);
+  if (!result.ok) throw result.error;
+  expect(result.value.limitations).toContainEqual(
+    expect.stringContaining("runtime symbol interposition"),
+  );
+});
+
 it("names the metadata, not the binary, when linking reads a malformed metadata name", async () => {
   const fixture = createLinkedIl2cppMetadataFixture({ version: 39 });
   const parameterAt = fixture.bytes.length;

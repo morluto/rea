@@ -698,14 +698,17 @@ These exclusions do not change which behavioral tests CI executes. CodeQL's
 JavaScript/TypeScript, Python, and Actions lanes do not add shell, Java, or Swift
 analysis; their existing checks remain responsible for those languages.
 
-[The production workflow](https://github.com/morluto/rea/blob/main/.github/workflows/codeql.yml) is inactive until a
-repository administrator disables CodeQL **default setup** and sets the Actions
-repository variable `REA_CODEQL_ADVANCED` to `true`. Disable default setup first:
-it rejects advanced CodeQL uploads. Then enable the variable and manually run
-**CodeQL production** on `main`; verify all three analyses complete before
-relying on the new scope. While the variable is unset, the existing default
-setup continues scanning. Adding the configuration file alone does not change
-default setup in this user-owned repository.
+To activate [the production workflow](https://github.com/morluto/rea/blob/main/.github/workflows/codeql.yml)
+in another repository, first disable CodeQL **default setup**, which rejects
+advanced CodeQL uploads. Set the Actions repository variable
+`REA_CODEQL_ADVANCED` to `true`, run **CodeQL production** manually on `main`
+and verify that all three analyses complete.
+
+GitHub withholds repository variables from fork pull requests. For those
+requests into `morluto/rea`, the workflow selects languages even when the
+variable is unavailable. Analysis requires a successful selection. To pause
+all scans before switching back to default setup, disable **CodeQL production**
+in Actions. Changing the variable alone cannot pause fork scans.
 
 Pull-request scans are cancelled when superseded. They select the CodeQL
 languages (`javascript-typescript`, `python`, `actions`) whose production inputs

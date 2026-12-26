@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseConfig } from "../config/parseConfig.js";
@@ -323,33 +325,30 @@ describe("Ghidra ARM client import wiring", () => {
       ).resolveAnalysisProfile(target());
       if (!resolved.ok || resolved.value.profile === null)
         throw new Error("Expected ARM profile");
-      const client = ghidra.createClient(target(), resolved.value.profile);
-      try {
-        const health = await client.execute("health", {});
-        if (mode === "conflicting override") {
-          expect(health.ok).toBe(false);
-          expect(observed).toHaveLength(0);
-          return;
-        }
-        if (!health.ok) throw health.error;
-        const language =
-          mode === "pinned" ? "ARM:LE:32:v7" : "ARM:LE:32:Cortex";
-        const [options] = observed;
-        if (options === undefined) throw new Error("Expected client options");
-        expect(options.expectedLanguageId).toBe(language);
-        expect(options.expectedCompilerSpecId).toBe("default");
-        expect(
-          (options.launcher as GhidraHeadlessLauncher).options.languageOverride,
-        ).toEqual({ languageId: language, compilerSpecId: "default" });
-        expect(
-          health.value.limitations.some((value) => value.includes("lane pins")),
-        ).toBe(mode === "pinned");
-        expect(health.value.limitations).toEqual(
-          expect.arrayContaining([expect.stringContaining("float ABI")]),
-        );
-      } finally {
-        await client.close();
+      const client = closedAfterTest(
+        ghidra.createClient(target(), resolved.value.profile),
+      );
+      const health = await client.execute("health", {});
+      if (mode === "conflicting override") {
+        expect(health.ok).toBe(false);
+        expect(observed).toHaveLength(0);
+        return;
       }
+      if (!health.ok) throw health.error;
+      const language = mode === "pinned" ? "ARM:LE:32:v7" : "ARM:LE:32:Cortex";
+      const [options] = observed;
+      if (options === undefined) throw new Error("Expected client options");
+      expect(options.expectedLanguageId).toBe(language);
+      expect(options.expectedCompilerSpecId).toBe("default");
+      expect(
+        (options.launcher as GhidraHeadlessLauncher).options.languageOverride,
+      ).toEqual({ languageId: language, compilerSpecId: "default" });
+      expect(
+        health.value.limitations.some((value) => value.includes("lane pins")),
+      ).toBe(mode === "pinned");
+      expect(health.value.limitations).toEqual(
+        expect.arrayContaining([expect.stringContaining("float ABI")]),
+      );
     },
   );
 });

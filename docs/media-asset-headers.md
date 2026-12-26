@@ -102,7 +102,9 @@ header before identifying the codec.
   `0x4` or `0x10000`, after which vgmstream reads further header words that
   FFmpeg does not, the tables are not located: their offset is null and
   coverage is unknown. More than 256 audio tracks refuses as malformed, as in
-  both demuxers.
+  both demuxers. A zero frame-rate numerator or denominator, or a largest
+  frame exceeding the declared file size, makes coverage unknown. The reader
+  retains the header values and any frame regions it can locate.
 - **Vulkan pipeline cache**: VersionOne `headerSize`, `headerVersion`,
   `vendorID`, `deviceID` and `pipelineCacheUUID`. A cache that ends at the
   32-byte header lists only `header.bin`. In that case `opaque_bytes` is 0,

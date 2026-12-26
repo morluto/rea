@@ -28,9 +28,7 @@ const observeWithFake = async (options: FakeOptions) => {
   const progress: number[] = [];
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 20,
     }),
     {
@@ -356,9 +354,7 @@ it("ends an armed observation at a fatal protocol failure without waiting out it
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 600_000,
     }),
   );

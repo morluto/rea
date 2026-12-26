@@ -14,6 +14,7 @@ import { appendToMapList } from "../appendToMapList.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { managedMemberCountPage } from "./managedMemberCounts.js";
 import {
   managedMemberInspectionSchema,
   type ManagedMemberInspection,
@@ -25,6 +26,7 @@ import { z } from "zod";
 import { managedMembersViewRequestSchema } from "./managedMemberViewSchemas.js";
 import { managedViewIdentityUnknowns } from "./managedArtifactView.js";
 import {
+  type AnalysisViewParent,
   createReportProjector,
   validateAnalysisViewSubject,
 } from "./analysisViewParent.js";
@@ -151,6 +153,10 @@ const collectionPage = (
         name: "field_name",
         declaringType: "field_declaring_type",
       });
+    case "namespace_counts":
+    case "type_member_counts":
+    case "user_string_lengths":
+      return managedMemberCountPage(report, view);
     case "user_strings":
       return select({
         collection,
@@ -181,6 +187,16 @@ const sliceMemberRows = <C extends MemberCollection, T extends Row>(
         total: rows.length,
       };
 
+const memberSelectors = (view: ManagedMembersViewRequest) => {
+  const names = filterSet("names" in view ? view.names : undefined);
+  const declaringTypes = filterSet(
+    "declaring_types" in view ? view.declaring_types : undefined,
+  );
+  const fields = filterSet<string>("fields" in view ? view.fields : undefined);
+  const filtering = names !== undefined || declaringTypes !== undefined;
+  return { names, declaringTypes, fields, filtering };
+};
+
 const selectRows = <
   C extends MemberCollection,
   T extends Row,
@@ -192,12 +208,7 @@ const selectRows = <
 ) => {
   const rows = source.rows;
   if (rows == null) return null;
-  const names = filterSet("names" in view ? view.names : undefined);
-  const declaringTypes = filterSet(
-    "declaring_types" in view ? view.declaring_types : undefined,
-  );
-  const fields = filterSet<string>("fields" in view ? view.fields : undefined);
-  const filtering = names !== undefined || declaringTypes !== undefined;
+  const { names, declaringTypes, fields, filtering } = memberSelectors(view);
   if (!filtering && fields === undefined)
     return sliceMemberRows(source.collection, rows, view);
   if (fields !== undefined)
@@ -316,6 +327,44 @@ const summarizeMembers = (
   };
 };
 
+const memberPageContext = (
+  report: ManagedMemberInspection,
+  collection: MemberCollection,
+) => {
+  const coordinates = report.unresolved_definitions;
+  return {
+    module: report.module,
+    signature_resolution: report.signature_resolution,
+    nesting_read: report.nesting_read,
+    identity_scope: report.identity_scope,
+    selection: report.selection,
+    method_rows: report.method_rows,
+    ...(collection === "unresolved_definitions" && coordinates !== undefined
+      ? {
+          unresolved_method_names_examined: coordinates.method_names_examined,
+        }
+      : {}),
+    source_metadata_status: report.metadata.status,
+    ...(report.metadata.unresolved_module_name === undefined
+      ? {}
+      : {
+          unresolved_module_name: report.metadata.unresolved_module_name,
+        }),
+  };
+};
+
+const validateMemberParent = (
+  parent: AnalysisViewParent,
+  report: ManagedMemberInspection,
+) => {
+  const identity = validateAnalysisViewSubject(
+    parent.subject,
+    report.artifact.sha256,
+  );
+  if (!identity.ok) return identity;
+  return validateManagedTokenScope(report, parent.operation, parent.evidenceId);
+};
+
 export const projectManagedMemberView = createReportProjector(
   managedMemberInspectionSchema,
   ["summary", "managed-members"],
@@ -327,17 +376,8 @@ export const projectManagedMemberView = createReportProjector(
       | z.output<typeof managedMembersViewRequestSchema>,
     report,
   ) => {
-    const identity = validateAnalysisViewSubject(
-      parent.subject,
-      report.artifact.sha256,
-    );
+    const identity = validateMemberParent(parent, report);
     if (!identity.ok) return identity;
-    const scope = validateManagedTokenScope(
-      report,
-      parent.operation,
-      parent.evidenceId,
-    );
-    if (!scope.ok) return scope;
     const coordinates = report.unresolved_definitions;
     const shared = {
       ...viewParentIdentity(parent, "inspect_managed_members"),
@@ -391,26 +431,11 @@ export const projectManagedMemberView = createReportProjector(
       kind: "managed-members" as const,
       view,
       ...shared,
-      module: report.module,
-      signature_resolution: report.signature_resolution,
-      nesting_read: report.nesting_read,
-      identity_scope: report.identity_scope,
-      selection: report.selection,
-      method_rows: report.method_rows,
-      ...(view.collection === "unresolved_definitions" &&
-      coordinates !== undefined
-        ? {
-            unresolved_method_names_examined: coordinates.method_names_examined,
-          }
-        : {}),
-      source_metadata_status: report.metadata.status,
-      ...(report.metadata.unresolved_module_name === undefined
-        ? {}
-        : {
-            unresolved_module_name: report.metadata.unresolved_module_name,
-          }),
+      ...memberPageContext(report, view.collection),
       source_coverage:
-        view.collection === "user_strings" && report.user_strings !== null
+        (view.collection === "user_strings" ||
+          view.collection === "user_string_lengths") &&
+        report.user_strings !== null
           ? {
               state: report.user_strings.state,
               issues: report.user_strings.issues,
