@@ -104,8 +104,8 @@ export const runBatchCommand = async (input: {
   });
   if (!result.ok) return cliFailureOutcome(result.error);
   return new CliOutcome(
-    { failed: result.value },
-    result.value ? { kind: "command" } : undefined,
+    { failed: result.value.failed },
+    result.value.failed ? { kind: "command" } : undefined,
   );
 };
 

@@ -637,6 +637,46 @@ it.each([
   },
 );
 
+const fixtureLifecycleLanes = {
+  apple: true,
+  binary_layout: true,
+  evm: true,
+  apk_signature: true,
+  javascript_recovery: true,
+  recorded_crash: true,
+  ghidra_bridge: true,
+  packet_capture: true,
+  signal_recording: true,
+  web_network: true,
+  agentenv: true,
+  go_binary: true,
+  android_cli_mcp: true,
+};
+
+it.each([
+  ["scripts/fixtures/apple/macos-bundle.mjs", { apple: true }],
+  ["scripts/lib/verifier-artifact-scope.mjs", { apple: true }],
+  [
+    "scripts/lib/verifier-cleanup.mjs",
+    {
+      ...fixtureLifecycleLanes,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+    },
+  ],
+  ["scripts/lib/verifier-file-sha256.mjs", { apple: true }],
+  ["scripts/lib/verifier-fixture.mjs", fixtureLifecycleLanes],
+  ["scripts/lib/fixture-download.mjs", { apple: false }],
+])(
+  "routes hosted artifact and fixture verifiers for %s",
+  async (path, expected) => {
+    const plan = await classifyPaths([path]);
+    expect(plan).toMatchObject(expected);
+    if (expected.apple) expect(plan.appleSuites).toContain("formats");
+  },
+);
+
 it.each([
   ["src/resources/AnalysisCleanupLease.ts", true],
   ["scripts/lib/verifier-cleanup.mjs", true],
@@ -2108,7 +2148,7 @@ it.each([
       go_binary: true,
       android_metadata: false,
       web_network: false,
-      web_runtime: false,
+      web_runtime: true,
       web_source_map: sourceMap,
       apk_signature: false,
       website: false,
@@ -3025,7 +3065,7 @@ it.each([
       go_binary: true,
       android_metadata: false,
       agentenv: false,
-      web_runtime: false,
+      web_runtime: true,
       web_source_map: false,
     },
   ],
@@ -3371,6 +3411,31 @@ it.each(["typescript", "tsrs"])(
     });
   },
 );
+
+it("lists every path when a Git tree exceeds one MiB of names", async () => {
+  const { directory, base } = await fixture();
+  const blob = await git(directory, ["rev-parse", base + ":README.md"]);
+  const paths = Array.from(
+    { length: 6000 },
+    (_, index) =>
+      String(index).padStart(4, "0") + "-" + "a".repeat(170) + ".ts",
+  );
+  const entries = paths.map((name) =>
+    Buffer.concat([
+      Buffer.from("100644 " + name + "\0"),
+      Buffer.from(blob, "hex"),
+    ]),
+  );
+  await writeFile(join(directory, "large-tree"), Buffer.concat(entries));
+  const tree = await git(directory, [
+    "hash-object",
+    "-w",
+    "-t",
+    "tree",
+    "large-tree",
+  ]);
+  expect(gitRepository(directory).listFiles(tree, [])).toEqual(paths);
+});
 
 it("reads blobs at the requested revision with tabs and newlines in their paths", async ({
   skip,

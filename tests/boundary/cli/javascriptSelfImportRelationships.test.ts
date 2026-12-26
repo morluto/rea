@@ -332,9 +332,9 @@ cliTest(
     expect(result.limitations).toEqual(
       expect.arrayContaining(graph.limitations),
     );
-    for (const [path, specifier] of [
-      ["c.cjs", "./c.cjs"],
-      ["util.ts", "./util.ts"],
+    for (const [path, specifier, column] of [
+      ["c.cjs", "./c.cjs", 13],
+      ["util.ts", "./util.ts", 0],
     ] as const) {
       const source = findSourceModule(graph, path);
       expect(source).toBeDefined();
@@ -344,10 +344,17 @@ cliTest(
             edge.source_node_id === source?.node_id &&
             edge.properties.specifier === specifier &&
             edge.properties.resolved_path === path,
-        )?.evidence.location,
+        )?.evidence,
       ).toMatchObject({
-        available: true,
-        value: { kind: "source-range", source: path, start: { line: 1 } },
+        authority: "static-relationship-inference",
+        location: {
+          available: true,
+          value: {
+            kind: "source-range",
+            source: path,
+            start: { line: 1, column },
+          },
+        },
       });
       expect(
         graph.nodes.some((node) =>
