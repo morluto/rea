@@ -124,6 +124,7 @@ export {
 } from "./StableArtifactObservation.js";
 export type { TextFileOverwrite } from "./TextFileWrite.js";
 export {
+  checkTextFilePath,
   fileAccessFailureReason,
   writeTextFile,
   writeTextParts,
@@ -145,10 +146,8 @@ export {
 export type {
   StableArtifactFileSystem,
   StableArtifactHandle,
-  StableArtifactHandleOptions,
   StableArtifactSnapshot,
   StableArtifactStream,
-  StableArtifactStreamOptions,
 } from "./readStableArtifact.js";
 export {
   ArtifactPathRegistry,

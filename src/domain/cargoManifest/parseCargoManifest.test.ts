@@ -295,6 +295,21 @@ serde = { version = "1", optional = "yes", features = 7 }
     ]);
   });
 
+  it("identifies invalid source fields even when no source can be retained", () => {
+    const value = readDemo(`[dependencies]
+helper = { version = 2, path = false }
+`);
+    expect(value.dependencies).toEqual([]);
+    expect(value.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/dependencies/helper",
+        message: expect.stringContaining("version is not a string"),
+      },
+    ]);
+    expect(value.diagnostics[0]?.message).toContain("path is not a string");
+  });
+
   it("records inherited package settings instead of dropping them", () => {
     const value = readDemo(`version.workspace = true
 edition.workspace = true
@@ -569,13 +584,19 @@ version = "4"
     expect(value.diagnostics).toEqual([]);
     expect(value.source_coverage.status).toBe("complete-within-scope");
   });
+});
 
+describe("Cargo dependency source validation", () => {
   it.each([
     [
       'registry = "internal", registry-index = "https://example.test/index"',
       "internal",
       "registry and registry-index are both declared",
     ],
+    ["path = true", null, "path is not a string"],
+    ["git = 17", null, "git is not a string"],
+    ["workspace = false", null, "workspace must be true"],
+    ['workspace = "true"', null, "workspace must be true"],
     ["registry-index = 7", null, "registry-index is not a string"],
     ["registry = 7", null, "registry is not a string"],
     [
@@ -584,7 +605,7 @@ version = "4"
       "registry is not a string",
     ],
   ])(
-    "diagnoses a registry source Cargo refuses: %s",
+    "diagnoses invalid fields alongside a registry requirement: %s",
     (fields, registry, message) => {
       const value = readDemo(`
 [dependencies]
