@@ -762,6 +762,8 @@
 
 - Keep the files in desktop ZIP views and exported Python checks when a comment resembles an empty or invalid ZIP directory footer.
 
+- Reject partial ZIP extra-field headers in desktop state views, exported Python checks and trailing ZIP64 offset lookups. [#24737](https://github.com/morluto/rea/pull/24737). Thanks @XiaoBinGan.
+
 - Mark created, deleted, unreadable, format-change and binary desktop state
   changes incomplete instead of reporting them complete with zero counts.
 
