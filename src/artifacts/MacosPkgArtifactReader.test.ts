@@ -551,6 +551,36 @@ it("retains known files and reports ambiguous reused-inode aliases as unavailabl
   }
 });
 
+it("drops empty and dot folders inside cpio member names and their sidecars", async () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const { reader, entries } = await entriesOf(
+    buildXar({
+      files: [
+        {
+          path: "Payload",
+          bytes: gzipCpio([
+            { ...linked, name: "./usr//bin/./tool", data: Buffer.from("T") },
+            { ...linked, name: "./usr/bin/alias" },
+            {
+              ...linked,
+              name: "./usr/bin/._tool",
+              data: appleDoubleResourceFork(),
+            },
+          ]),
+        },
+      ],
+    }),
+  );
+  try {
+    for (const path of ["usr/bin/tool", "usr/bin/alias"]) {
+      const entry = entries.find((item) => item.path === `Payload/${path}`)!;
+      expect((await buffer(await reader.open(entry))).toString()).toBe("T");
+    }
+  } finally {
+    await reader.close();
+  }
+});
+
 it("withholds ambiguous contents for duplicate and orphan AppleDouble records", () => {
   const link = { mode: 0o100644, inode: 12, links: 2 };
   const meta = Buffer.from("0005160700020000" + "00".repeat(18), "hex");
