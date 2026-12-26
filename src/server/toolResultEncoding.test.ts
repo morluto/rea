@@ -80,17 +80,20 @@ describe("MCP result encoding budget", () => {
     { error: { message: "😀\ud800" } },
   ])(
     "counts escaped text and the error flag for error delivery",
-    (candidate) => {
+    async (candidate) => {
       const errorBytes = Buffer.byteLength(
         JSON.stringify({
           content: [{ type: "text", text: JSON.stringify(candidate) }],
           isError: true,
         }),
       );
-      expect(errorTextWireBytes(candidate, errorBytes)).toBe(errorBytes);
-      expect(errorTextWireBytes(candidate, errorBytes - 1)).toBeGreaterThan(
-        errorBytes - 1,
-      );
+      const { signal } = new AbortController();
+      await expect(
+        errorTextWireBytes(candidate, errorBytes, signal),
+      ).resolves.toBe(errorBytes);
+      await expect(
+        errorTextWireBytes(candidate, errorBytes - 1, signal),
+      ).resolves.toBeGreaterThan(errorBytes - 1);
       const encoded = encodeToolResult(candidate, errorBytes, "error-text");
       if (!encoded.ok) throw new Error("Expected complete encoding");
       expect(encoded.text).toBe(JSON.stringify(candidate));
