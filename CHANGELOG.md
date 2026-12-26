@@ -2114,6 +2114,8 @@
 
 - Report incomplete Python bytecode magic and headers as truncated with their available and required byte counts. [#20967](https://github.com/morluto/rea/pull/20967). Thanks @2SinceJuly.
 
+- Report truncated CPython bytecode headers in artifact inventories using the length required by the file’s format version. [#22284](https://github.com/morluto/rea/pull/22284). Thanks @chessing234.
+
 - Report Go build-info headers cut before 32 bytes as truncated with the available and required byte counts. [#21143](https://github.com/morluto/rea/pull/21143). Thanks @XiaoBinGan.
 
 - Show how to install a compatible process-table utility when MCP doctor cannot start on Linux.

@@ -812,7 +812,11 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "windows-shortcut", sourceOf(options)),
   }),
-  "python-pyc": described("python-pyc", plain),
+  "python-pyc": described("python-pyc", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "python-pyc", sourceOf(options)),
+  }),
   "delphi-map": described("delphi-map", plain),
   "maven-pom": described("maven-pom", plain),
   "openapi-json": described("openapi-json", plain),
