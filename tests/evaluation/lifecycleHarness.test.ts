@@ -65,16 +65,12 @@ it("counts an arrival announced in the same turn the operation settles", async (
 });
 
 it("keeps the acknowledgement watchdog live while the scenario clock is frozen", async () => {
-  const outerDeadline = AbortSignal.timeout(100);
-  const operation = new Promise<void>((resolve) => {
-    outerDeadline.addEventListener("abort", () => resolve(), { once: true });
-  });
-  const arrival = new Promise<void>(() => {});
+  const never = new Promise<never>(() => {});
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    await expect(
-      awaitAcknowledgement(arrival, operation, "test boundary", 1),
-    ).rejects.toThrow(
+    const watchdog = awaitAcknowledgement(never, never, "test boundary", 1);
+    expect(vi.getTimerCount()).toBe(0);
+    await expect(watchdog).rejects.toThrow(
       "test boundary was not acknowledged before the gate deadline",
     );
   } finally {
