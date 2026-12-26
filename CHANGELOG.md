@@ -778,6 +778,8 @@
 
 - Recommend only available recovery tools when a retained Evidence resource exceeds the MCP response budget. Sessions with bundle export can save the Evidence even when paging is outside the selected tool families. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Reject output paths ending in a separator, `/.` or `/..` before writing an Evidence bundle or snapshot. On Windows, this keeps directory spellings from creating or replacing a file.
+
 - Stop encoding a complete MCP Evidence bundle when the caller cancels. The retained bundle remains available for another request. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Reuse file declarations when several Evidence records describe the same artifact.

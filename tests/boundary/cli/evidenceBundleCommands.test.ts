@@ -10,7 +10,7 @@ import {
   readdir,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { createHash } from "node:crypto";
 
 import { expect } from "vitest";
@@ -265,6 +265,25 @@ cliTest(
       expect(await readFile(sentinel, "utf8")).toBe("keep\n");
       expect((await readdir(root)).sort()).toEqual(["bundle.json", "output"]);
     }
+
+    const directoryForm = sentinel + sep;
+    const refused = await cli.run({
+      arguments: [
+        "evidence-export",
+        source,
+        directoryForm,
+        "--overwrite",
+        "--json",
+      ],
+      environment: { REA_LOG_LEVEL: "silent" },
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "invalid_request",
+      details: { operation: "write", reason: "not-file", path: directoryForm },
+    });
+    expect(await readFile(sentinel, "utf8")).toBe("keep\n");
+    expect(await readdir(output)).toEqual(["keep.txt"]);
 
     const file = join(root, "fresh.json");
     const fresh = await cli.run({
