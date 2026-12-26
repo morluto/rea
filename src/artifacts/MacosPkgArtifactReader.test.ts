@@ -1257,6 +1257,22 @@ it("keeps a size-mismatched member unavailable through shared inspection", async
   ).toMatchObject({ hash_status: "unavailable" });
 });
 
+it("keeps a decoder error separate from a measured XAR expansion refusal", async () => {
+  const inflate = createBoundedXarInflate(16, "hello.txt", 8);
+  const cause = Object.assign(new Error("window too small"), {
+    code: "Z_DATA_ERROR",
+  });
+  const failed = once(inflate, "error");
+  inflate.destroy(cause);
+  const [failure] = await failed;
+  expect(failure).toMatchObject({
+    reason: "malformed",
+    parseFailure: { kind: "malformed", format: "macos-pkg", field: "gzip" },
+    cause,
+  });
+  expect(failure).not.toHaveProperty("readerLimit.parameter");
+});
+
 it("stops a streamed XAR inflate before it emits past its allowance", async () => {
   const compressed = deflateSync(Buffer.alloc(1024 * 1024));
   const inflate = createBoundedXarInflate(16, "PackageInfo", compressed.length);
@@ -1275,7 +1291,9 @@ it("stops a streamed XAR inflate before it emits past its allowance", async () =
     readerLimit: {
       parameter: "artifact_limits.expanded_bytes",
       effective_value: 16,
-      lower_bound: expect.any(Number),
+      lower_bound: expect.toSatisfy(
+        (bound: unknown) => typeof bound === "number" && bound > 16,
+      ),
     },
   });
   await expect(done).rejects.not.toHaveProperty("readerLimit.required_value");
