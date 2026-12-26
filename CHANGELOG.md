@@ -301,6 +301,8 @@
 
 - Report an incomplete EDK2 variable store header when its full GUID appears at the end of the image, without mistaking data in a known variable for another store.
 
+- Treat a DWARF reference to the end of an abbreviation or string section as outside the section. A final NUL byte still names an empty string. [#24900](https://github.com/morluto/rea/pull/24900). Thanks @XiaoBinGan.
+
 - Report an incomplete DWARF unit when its abbreviation declares a null tag. A zero abbreviation code still ends the table. [#24848](https://github.com/morluto/rea/pull/24848). Thanks @XiaoBinGan.
 
 - Prefer the compile unit when ELF object files store DWARF 5 type units in section groups. Coverage remains partial for unread type units. [#24244](https://github.com/morluto/rea/issues/24244).

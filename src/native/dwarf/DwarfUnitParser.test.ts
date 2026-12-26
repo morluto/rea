@@ -21,6 +21,7 @@ const walk = (
   abbrev: Buffer | null,
   extra: {
     readonly str?: Buffer;
+    readonly lineStr?: Buffer;
     readonly strOffsets?: Buffer;
     readonly little?: boolean;
     readonly pageOffset?: number;
@@ -33,7 +34,7 @@ const walk = (
     info,
     abbrev,
     str: extra.str ?? null,
-    lineStr: null,
+    lineStr: extra.lineStr ?? null,
     strOffsets: extra.strOffsets ?? null,
     little: extra.little ?? true,
     infoFileOffset:
@@ -121,20 +122,61 @@ it("reads a unit DIE and stops when a later length does not frame the next unit"
   });
 });
 
-it("records an abbreviation offset past the section and still returns the next framed unit", () => {
-  const first = compileUnit({ abbrevOffset: 0x00ffffff, attributes: [] });
-  const second = namedUnit({ name: "next.c" });
-  const parsed = walk(Buffer.concat([first, second.info]), second.abbrev);
-  expect(parsed.coverage).toEqual({ status: "complete", reason: null });
-  expect(parsed.total_units).toBe(2);
-  expect(parsed.units[0]?.issues.map((issue) => issue.code)).toContain(
-    "abbrev_offset_out_of_range",
-  );
-  expect(parsed.units[1]?.name).toEqual({
-    state: "present",
-    value: "next.c",
-  });
-});
+it.each(["at", "past"] as const)(
+  "reports an abbreviation offset %s the section end and reads the next framed unit",
+  (where) => {
+    const second = namedUnit({ name: "next.c" });
+    const offset = where === "at" ? second.abbrev.length : 0x00ffffff;
+    const first = compileUnit({ abbrevOffset: offset, attributes: [] });
+    const parsed = walk(Buffer.concat([first, second.info]), second.abbrev);
+    expect(parsed.coverage).toEqual({ status: "complete", reason: null });
+    expect(parsed.total_units).toBe(2);
+    expect(parsed.units[0]).toMatchObject({
+      abbrev_offset: offset,
+      die_complete: false,
+      issues: [
+        {
+          code: "abbrev_offset_out_of_range",
+          detail: `Abbreviation offset ${String(offset)} is outside .debug_abbrev`,
+        },
+      ],
+    });
+    expect(parsed.units[1]?.name).toEqual({
+      state: "present",
+      value: "next.c",
+    });
+  },
+);
+
+it.each([0x0e, 0x1f])(
+  "distinguishes an empty string from a missing byte for form %i",
+  (form) => {
+    const abbrev = compileUnitAbbrev([{ name: 0x03, form }]);
+    const read = (section: Buffer, offset: number) =>
+      walk(
+        compileUnit({
+          version: 5,
+          attributes: [Buffer.from([offset, 0, 0, 0])],
+        }),
+        abbrev,
+        form === 0x0e ? { str: section } : { lineStr: section },
+      ).units[0];
+    expect(read(Buffer.from("abc\0"), 3)?.name).toEqual({
+      state: "present",
+      value: "",
+    });
+    expect(read(Buffer.from("abc"), 2)?.issues).toEqual([
+      { code: "string_unresolved", detail: "String is not NUL-terminated" },
+    ]);
+    for (const section of [Buffer.alloc(0), Buffer.from("abc\0")])
+      expect(read(section, section.length)?.issues).toEqual([
+        {
+          code: "string_unresolved",
+          detail: "String offset is outside its section",
+        },
+      ]);
+  },
+);
 
 it("names an unknown form and continues to the next unit", () => {
   const abbrev = abbrevTable([
@@ -821,35 +863,5 @@ describe("DwarfCursor ulebSafe and duplicate attribute truncation", () => {
       value: "clang",
     });
     expect(parsed.units[0]?.name).toEqual({ state: "unknown", value: null });
-  });
-
-  it("reports an abbreviation offset at the section end as outside the section", () => {
-    const abbrev = compileUnitAbbrev([]);
-    const parsed = walk(
-      compileUnit({ abbrevOffset: abbrev.length, attributes: [] }),
-      abbrev,
-    );
-    expect(parsed.units[0]).toMatchObject({
-      abbrev_offset: abbrev.length,
-      die_complete: false,
-      issues: [
-        {
-          code: "abbrev_offset_out_of_range",
-          detail: `Abbreviation offset ${String(abbrev.length)} is outside .debug_abbrev`,
-        },
-      ],
-    });
-  });
-
-  it("reports a string offset at the section end as outside its section", () => {
-    const abbrev = compileUnitAbbrev([{ name: 0x03, form: 0x0e }]);
-    const info = compileUnit({ attributes: [Buffer.from([4, 0, 0, 0])] });
-    const parsed = walk(info, abbrev, { str: Buffer.from("abc\0", "latin1") });
-    expect(parsed.units[0]?.issues).toEqual([
-      {
-        code: "string_unresolved",
-        detail: "String offset is outside its section",
-      },
-    ]);
   });
 });
