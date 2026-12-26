@@ -214,7 +214,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_overlay", evidenceEffects),
     kind: "native-provider",
     description:
-      "Find PE32/PE32+ bytes after the larger of SizeOfHeaders and the last declared raw section end. Ignore loader rounding, empty and uninitialized sections and section slack. If present, separate a bounded certificate_table from other ranges. Report offsets, sizes, SHA-256, 4096-byte entropy samples, first 16 bytes and recognized leading formats. No execution, packer detection or signature verification.",
+      "Find PE32/PE32+ bytes after the larger of SizeOfHeaders and the last declared raw section end (PointerToRawData + SizeOfRawData). Ignore loader rounding, empty and uninitialized sections and section slack. If present, separate a bounded certificate_table from other ranges. Report offsets, sizes, SHA-256, 4096-byte entropy samples, first 16 bytes and recognized leading formats. No execution, packer detection or signature verification.",
     inputSchema: inspectPeOverlayInputSchema,
     outputSchema: evidenceResultOf(peOverlaySchema),
     examples: [
@@ -267,7 +267,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_elf_notes", evidenceEffects),
     kind: "native-provider",
     description:
-      "Read local ELF32/64 PT_NOTE and SHT_NOTE ranges, owners, types, descriptor hashes and hex previews offline. Decodes GNU build ID, ABI and gold versions, Linux CORE, Android API/NDK and unverified FDO package and dlopen declarations. Absence applies only here. Bad ELF or table limits fail. Invalid or oversized FDO keeps raw Evidence with a decoding issue.",
+      "Read local ELF32/ELF64 PT_NOTE and SHT_NOTE ranges, owners, types, descriptor SHA-256 and hex previews offline. Decodes GNU build-id, ABI-tag and gold versions, Linux CORE including auxv, Android .note.android.ident API-level and NDK and unverified FDO package and dlopen declarations. Absence applies only here. Bad ELF or table limits fail. Invalid or oversized FDO keeps raw Evidence with a decoding issue.",
     inputSchema: inspectElfNotesInputSchema,
     outputSchema: evidenceResultOf(elfNotesSchema),
     examples: [
@@ -284,7 +284,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_dwarf_units", evidenceEffects),
     kind: "native-provider",
     description:
-      "Page DWARF 2–5 compile units in ELF (including compressed sections), Mach-O or PE by offset/limit. Read the unit header and root DIE for name, comp_dir, producer, language, dwo_name and file offsets. Unreadable units give partial coverage. Missing .debug_info says nothing about separate files. No child DIEs, types, lines or expressions. Pass the file inside a .dSYM and select architecture for universal Mach-O.",
+      "Page DWARF 2–5 compile units in ELF (including compressed sections), Mach-O or PE by offset/limit. Uses .debug_info, .debug_abbrev, .debug_str, .debug_line_str and .debug_str_offsets. Read the unit header and root DIE for name, comp_dir, producer, language, dwo_name and file offsets. Unreadable units give partial coverage. Missing .debug_info says nothing about separate files. No child DIEs, types, lines or expressions. Pass the file inside a .dSYM and select architecture for universal Mach-O.",
     inputSchema: inspectDwarfUnitsInputSchema,
     outputSchema: evidenceResultOf(dwarfUnitsSchema),
     examples: [
@@ -318,7 +318,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("identify_native_toolchain", evidenceEffects),
     kind: "native-provider",
     description:
-      "Check ELF, PE or Mach-O offline for Nim, Zig, Haskell (GHC), OCaml, D or Fortran markers, even when stripped. Returns matching symbols, messages, paths and producers with offsets, sections and explicit versions. Attribution needs one language and two distinct markers, one strong. Otherwise unknown. Data precedes code. Check examined_bytes and stopped_by for partial coverage. Universal Mach-O needs architecture. For Go, Rust or DWARF use inspect_go_binary, inspect_rust_binary or inspect_dwarf_units.",
+      "Check ELF, PE or Mach-O offline for Nim, Zig, Haskell (GHC), OCaml, D or Fortran (gfortran, Intel or LLVM Flang) markers, even when stripped. Returns matching symbols, messages, paths and producers with offsets, sections and explicit versions. Attribution needs one language and two distinct markers, one strong. Otherwise unknown. Scan data before code within max_scan_bytes and bound version text with max_version_bytes. Check examined_bytes and stopped_by for partial coverage. Universal Mach-O needs architecture. For Go, Rust or DWARF use inspect_go_binary, inspect_rust_binary or inspect_dwarf_units.",
     inputSchema: identifyNativeToolchainInputSchema,
     outputSchema: evidenceResultOf(nativeToolchainSchema),
     examples: [
@@ -335,7 +335,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_elf_debug_link", evidenceEffects),
     kind: "native-provider",
     description:
-      "Read local ELF32/64 .gnu_debuglink, .gnu_debugaltlink, build IDs, lookup paths and .gnu_debugdata ranges offline. Verify only candidate_path by CRC32 and build ID (matches, does_not_match or cannot_verify). Never opens suggested paths or decodes MiniDebugInfo. Absence requires complete section names and applies only here. Bad headers or note limits fail.",
+      "Read local ELF32/ELF64 .gnu_debuglink, .gnu_debugaltlink, build IDs, lookup paths and .gnu_debugdata ranges offline. Verify only candidate_path by CRC32 and build ID (matches, does_not_match or cannot_verify). Never opens suggested paths or decodes MiniDebugInfo. Absence requires complete section names and applies only here. Bad headers or note limits fail.",
     inputSchema: inspectElfDebugLinkInputSchema,
     outputSchema: evidenceResultOf(elfDebugLinkSchema),
     examples: [
@@ -393,7 +393,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_macho_function_starts", evidenceEffects),
     kind: "native-provider",
     description:
-      "Page LC_FUNCTION_STARTS addresses and LC_DATA_IN_CODE entries in Mach-O offline. Select architecture for a universal file. Counts cover all entries. Reports missing or duplicate commands, bad ranges and malformed addresses. Tables over max_entries fail.",
+      "Page LC_FUNCTION_STARTS VM addresses and LC_DATA_IN_CODE entries in Mach-O offline. Select architecture for a universal file. Counts cover all entries. Reports missing or duplicate commands, bad __LINKEDIT ranges, truncated ULEB128 and malformed addresses. Tables over max_entries fail.",
     inputSchema: inspectMachoFunctionStartsInputSchema,
     outputSchema: evidenceResultOf(machoFunctionStartsSchema),
     examples: [
@@ -462,7 +462,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_kernel_module", evidenceEffects),
     kind: "native-provider",
     description:
-      "Read uncompressed ELF32/64 ET_REL Linux modules offline. Inspect ordered .modinfo, classic and extended version CRCs, __ksymtab_strings, raw CRC table ranges and hashes, lifecycle sections and signature ranges and hashes. No structure decoding, relocation resolution or certificate validation. Absence applies only here. Decompress gzip/xz/zstd externally first. Malformed headers or entry limits fail.",
+      "Read uncompressed ELF32/64 ET_REL Linux modules offline. Inspect ordered .modinfo, classic __versions and CONFIG_EXTENDED_MODVERSIONS CRCs (__version_ext_names, __version_ext_crcs), __ksymtab_strings, raw __kcrctab and __kcrctab_gpl ranges and hashes, lifecycle sections and signature ranges and hashes. No kernel_symbol structure decoding, PREL32 or pointer relocation resolution or certificate validation. Absence applies only here. Decompress gzip/xz/zstd externally first. Malformed headers or entry limits fail.",
     inputSchema: inspectKernelModuleInputSchema,
     outputSchema: evidenceResultOf(kernelModuleSchema),
     examples: [
@@ -480,7 +480,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_elf_dependencies", evidenceEffects),
     kind: "native-provider",
     description:
-      "Read ELF32/64 ET_EXEC or ET_DYN dependencies without loading code. Inspect ordered DT_NEEDED (including duplicates), SONAME, RPATH, RUNPATH with literal tokens, DT_FLAGS/FLAGS_1, PT_INTERP, GNU versions, namespace maxima and .dynsym imports with known library@version. No PT_DYNAMIC means an empty inventory. Missing tables or unreadable strings give partial coverage. Cycles or exhausted budgets fail. Use inspect_kernel_module for relocatables and inspect_recorded_crash for cores. Page inspect_analysis_view kind elf-dependencies over needed, versions, definitions, maxima or imports by names, name_prefixes, indices or fields. coverage.total counts matches. issues supports only indices and paging.",
+      "Read ELF32/ELF64 ET_EXEC or ET_DYN dependencies without loading code. Inspect ordered DT_NEEDED (including duplicates), DT_SONAME, DT_RPATH, DT_RUNPATH with literal $ORIGIN, $LIB and $PLATFORM tokens, DT_FLAGS and DT_FLAGS_1, PT_INTERP, GNU versions, namespace maxima and .dynsym imports with known library@version. No PT_DYNAMIC means an empty inventory. Missing tables or unreadable strings give partial coverage. Cycles or exhausted budgets fail. Use inspect_kernel_module for relocatables and inspect_recorded_crash for cores. Page inspect_analysis_view kind elf-dependencies over needed, versions, definitions, maxima or imports by names, name_prefixes, indices or fields. coverage.total counts matches. issues supports only indices and paging.",
     inputSchema: inspectElfDependenciesRequestSchema,
     outputSchema: analysisDetailOutputSchemaOf(
       elfDependenciesSchema,
@@ -678,7 +678,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_windows_minidump", evidenceEffects),
     kind: "native-provider",
     description:
-      "Read one Windows minidump offline without attaching or downloading symbols. Inspect streams, SystemInfo, threads, AMD64 integer registers, exceptions, modules and recorded memory ranges with SHA-256. IDs and paths describe the dump only. Unrecorded memory and uninterpreted streams stay unknown. Truncated, overlapping, duplicate or incomplete streams and exhausted budgets fail.",
+      "Read one Windows minidump (MDMP) offline without attaching or downloading symbols. Inspect stream RVA ranges, SystemInfo, threads, AMD64 integer registers, exceptions, modules and recorded MemoryList and Memory64List ranges with SHA-256. IDs and paths describe the dump only. Unrecorded memory and uninterpreted streams stay unknown. Truncated, overlapping, duplicate or incomplete streams and exhausted budgets fail.",
     inputSchema: inspectWindowsMinidumpInputSchema,
     outputSchema: evidenceResultOf(windowsMinidumpSchema),
     examples: [
@@ -777,7 +777,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_esp_nvs", evidenceEffects),
     kind: "native-provider",
     description:
-      "Read ESP-IDF v1/v2 NVS partitions or 4096-byte aligned flash slices offline. Verify IEEE CRC32 (seed 0xFFFFFFFF) on headers and variable payloads. Read namespaces, integers, UTF-8 strings and single-page or chunked blobs. Skip damaged slots and flag corrupt or encrypted pages without decryption. max_entries bounds decoded entries. Page inspect_analysis_view kind esp-nvs over entries, pages, namespaces or anomalies, or use evidence-json.",
+      "Read ESP-IDF v1/v2 NVS partitions or 4096-byte aligned flash slices offline. Verify IEEE CRC32 (seed 0xFFFFFFFF) on headers and variable payloads. Read namespaces, integers (u8..u64, i8..i64), UTF-8 strings and single-page or chunked blobs (BLOB_IDX, BLOB_DATA). Skip damaged slots and flag corrupt or XTS-AES encrypted pages without decryption. max_entries limits inline rows only. Decoding still covers the partition. Use retained Evidence for all decoded entries. Page inspect_analysis_view kind esp-nvs over entries, pages, namespaces or anomalies, or use evidence-json.",
     inputSchema: inspectEspNvsInputSchema.extend({
       detail: analysisDetailSchema,
     }),

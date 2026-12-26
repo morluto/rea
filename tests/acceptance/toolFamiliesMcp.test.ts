@@ -141,6 +141,32 @@ it.each([
   },
 );
 
+it("finds native tools by compiler, section and stream names without loading them", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "native,session",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  const before = await client.listTools();
+  for (const [query, name] of [
+    ["gfortran", "identify_native_toolchain"],
+    ["Flang", "identify_native_toolchain"],
+    [".debug_str_offsets", "inspect_dwarf_units"],
+    ["__kcrctab", "inspect_kernel_module"],
+    ["DT_RUNPATH", "inspect_elf_dependencies"],
+    ["Memory64List", "inspect_windows_minidump"],
+  ] as const) {
+    const reply = await call("discover_tools", { query, load: false });
+    const page = DISCOVER_TOOLS.outputSchema.parse(reply.structuredContent);
+    expect
+      .soft(
+        page.tools.map((tool) => tool.name),
+        query,
+      )
+      .toContain(name);
+  }
+  expect(await client.listTools()).toEqual(before);
+});
+
 it("keeps the selected family when recommending a pack for a session tool", async () => {
   const { client, call } = await connectLocalToolsMcp({
     REA_MCP_TOOL_FAMILIES: "javascript-runtime",
