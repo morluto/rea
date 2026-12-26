@@ -3110,6 +3110,7 @@ The catalog profile is independent of this selection.
 | `firmware` | `firmware,uefi,direct,session`                |
 | `evidence` | `application,session`                         |
 | `files`    | `artifact,session`                            |
+| `native`   | `native,session`                              |
 | `all`      | Every family in the installed version         |
 
 The `web` pack focuses on browser and Electron work. For JavaScript semantics
@@ -3120,6 +3121,9 @@ The `files` pack includes `inspect_artifact`, `extract_artifact` and
 package readers such as `inspect_python_wheel`. To also page through
 results with `inspect_analysis_view`, use
 `--tool-families artifact,session,application`.
+The `native` pack covers program file details such as Windows resources,
+Mach-O headers and ELF dependencies. For archives and program files in
+one session, use `--tool-families native,artifact,session`.
 The `all` preset records the current IDs. Rerun it after an update to add new
 families, or remove `REA_MCP_TOOL_FAMILIES` to follow the default automatically.
 The pack names are setup shortcuts only. See the

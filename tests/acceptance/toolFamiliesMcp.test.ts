@@ -44,17 +44,25 @@ it.each([
     scope: "session",
     runtimeTools: [],
     managedOption: "--tool-pack dotnet",
+    nativeOption: "--tool-pack native",
   },
   {
     outputProfile: "compact",
     scope: "session,javascript-runtime",
     managedOption: "--tool-families session,javascript-runtime,managed",
+    nativeOption: "--tool-families session,javascript-runtime,native",
     runtimeTools:
       TOOL_CONTRACT_GROUPS.JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS,
   },
 ] as const)(
   "keeps stdio discovery, status and calls in the same $scope scope with $outputProfile schemas",
-  async ({ outputProfile, scope, runtimeTools, managedOption }) => {
+  async ({
+    outputProfile,
+    scope,
+    runtimeTools,
+    managedOption,
+    nativeOption,
+  }) => {
     const { client, call } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: scope,
       ...(outputProfile === "compact"
@@ -86,7 +94,7 @@ it.each([
       call("inspect_native_exports", {
         path: join(process.cwd(), "disabled-target-is-never-read.elf"),
       }),
-    ).rejects.toThrow(`--tool-families ${scope},native`);
+    ).rejects.toThrow(nativeOption);
     await expect(call("inspect_managed_artifact", {})).rejects.toThrow(
       managedOption,
     );
@@ -98,6 +106,13 @@ it.each([
   ["application", "import_evidence_bundle", "--tool-pack evidence"],
   ["session", "inspect_artifact", "--tool-pack files"],
   ["artifact", "binary_session", "--tool-pack files"],
+  ["session", "inspect_pe_resources", "--tool-pack native"],
+  ["native", "binary_session", "--tool-pack native"],
+  [
+    "native,session",
+    "inspect_artifact",
+    "--tool-families native,session,artifact",
+  ],
   [
     "artifact,session",
     "inspect_analysis_view",
