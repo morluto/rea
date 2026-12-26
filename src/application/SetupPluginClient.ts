@@ -46,6 +46,11 @@ export class SetupPluginClient extends SetupPluginCommands {
     super(environment, resources, platform, launch);
   }
 
+  async isAbsent(): Promise<boolean> {
+    const result = await this.run(this.command, ["--version"], 30_000);
+    return /ENOENT/u.test(result.spawnError ?? "");
+  }
+
   async inspect(): Promise<PluginInspection> {
     const result = await this.run(
       this.command,

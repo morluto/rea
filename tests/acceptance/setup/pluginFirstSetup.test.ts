@@ -10,6 +10,7 @@ import { dirname } from 'node:path';
 import { setupPluginOperation } from ${JSON.stringify(new URL("../../fixtures/setupPluginProtocol.mjs", import.meta.url).href)};
 const args = process.argv.slice(2);
 const operation = setupPluginOperation(process.env.PLUGIN_TEST_CLIENT, args);
+if (operation === 'version') process.exit(0);
 const path = process.env.PLUGIN_TEST_STATE;
 const state = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : { installed: false, mutations: [] };
 if (operation === 'list') {

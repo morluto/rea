@@ -146,6 +146,12 @@ class PluginSetupHost {
             this.host.platform,
             this.launch,
           );
+    if (
+      command === "claude" &&
+      manager instanceof SetupPluginClient &&
+      (await manager.isAbsent())
+    )
+      return { mode: "direct" };
     const state = command !== "claude" ? await manager.inspect() : undefined;
     if (state?.status === "unsupported") return { mode: "direct" };
     if (state?.status === "invalid")

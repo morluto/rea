@@ -24,6 +24,7 @@ it.each([
 });
 
 type PluginFixtureState = {
+  clientMissing: boolean;
   nodeVersion: string | undefined;
   dropNodeOnInstall: boolean;
   installed: boolean;
@@ -54,8 +55,19 @@ const pluginLaunch =
           ? { spawnError: "ENOENT: node missing" }
           : {}),
       };
-    calls.push({ command, args });
     const operation = setupPluginOperation(command, args);
+    if (operation === "version")
+      return {
+        exitCode: state.clientMissing ? null : 0,
+        signal: null,
+        stdout: "",
+        stderr: "",
+        timedOut: false,
+        ...(state.clientMissing
+          ? { spawnError: `spawn ${command} ENOENT` }
+          : {}),
+      };
+    calls.push({ command, args });
     if (calls.length === state.interruptAt) {
       state.doctorsAtInterrupt = base.doctorCalls;
       return {
@@ -137,6 +149,7 @@ const fixture = (clientId = "codex", platform: NodeJS.Platform = "win32") => {
   base.doctorHealthy = true;
   const calls: Array<{ command: string; args: readonly string[] }> = [];
   const state: PluginFixtureState = {
+    clientMissing: false,
     nodeVersion: "v24.22.1",
     dropNodeOnInstall: false,
     installed: false,
@@ -166,6 +179,9 @@ const fixture = (clientId = "codex", platform: NodeJS.Platform = "win32") => {
         },
         launch,
       ),
+    missingClient: () => {
+      state.clientMissing = true;
+    },
     nodeDisappearsOnInstall: () => {
       state.dropNodeOnInstall = true;
     },
@@ -371,6 +387,16 @@ it("does not launch Claude Code's migrating inventory before approval", async ()
   );
   expect(result.status).toBe("planned");
   expect(f.calls).toEqual([]);
+});
+
+it("uses direct setup when the Claude Code CLI is not installed", async () => {
+  const f = fixture("claude_code");
+  f.missingClient();
+  f.node(undefined);
+  expect((await runSetup(f.setupOptions, f.host())).status).toBe("ready");
+  expect(f.calls).toEqual([]);
+  expect(f.base.configurations).toBe(1);
+  expect(f.base.skillInstalls).toBe(1);
 });
 
 it("preserves an existing direct registration", async () => {

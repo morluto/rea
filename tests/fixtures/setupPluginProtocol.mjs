@@ -5,6 +5,7 @@ export const setupPluginOperation = (
   if (client !== "codex" && client !== "claude")
     throw new Error(`Unmodeled plugin client: ${client}`);
   const commands = {
+    version: ["--version"],
     list: ["plugin", "list", "--json"],
     marketplace: ["plugin", "marketplace", "add", "morluto/rea"],
     install:
