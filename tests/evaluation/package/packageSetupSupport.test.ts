@@ -1,5 +1,7 @@
+import { setImmediate } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 
+import { runSettledConcurrent } from "../../../scripts/lib/verify-package-core.mjs";
 import {
   packageSetupSupport,
   verifyPackageDiscovery,
@@ -13,6 +15,19 @@ const checks = ({ node = true, host = true } = {}) => [
   { name: "node", ok: node },
   { name: "host", ok: host },
 ];
+
+it("waits for the other active verifier and skips queued work after a failure", async () => {
+  const failure = new Error("first worker failed");
+  const events: string[] = [];
+  const result = runSettledConcurrent([1, 2, 3, 4], 2, async (item) => {
+    events.push(`start:${String(item)}`);
+    if (item === 1) throw failure;
+    await setImmediate();
+    events.push(`done:${String(item)}`);
+  });
+  await expect(result).rejects.toBe(failure);
+  expect(events).toEqual(["start:1", "start:2", "done:2"]);
+});
 
 it("settles both failed discovery commands before returning their errors", async () => {
   const help = new Error("help failed");
