@@ -51,6 +51,11 @@ const TYPE_STREAM = 2;
 const ID_STREAM = 4;
 const EMPTY = Buffer.alloc(0);
 
+const storedNameBytes = (bytes: Buffer): number =>
+  decodeUtf8PreservingBomOrNull(bytes) === null
+    ? bytes.length * 2
+    : bytes.length;
+
 const storedName = (bytes: Buffer): PdbStoredName => {
   const text = decodeUtf8PreservingBomOrNull(bytes);
   return text === null ? { text, bytes_hex: bytes.toString("hex") } : { text };
@@ -108,7 +113,8 @@ const pageModules = async (
   for (const record of dbiModuleRecords(bytes)) {
     if (total >= offset && selected.length < limit) {
       selected.push(record);
-      textBytes += record.name.length + record.objectFile.length;
+      textBytes +=
+        storedNameBytes(record.name) + storedNameBytes(record.objectFile);
     }
     total++;
     if (total % YIELD_EVERY === 0) {
@@ -188,7 +194,7 @@ const dbiFacts = (dbi: DbiHeader): PdbDbi => ({
   machine: dbi.machine,
   incrementally_linked: dbi.incrementallyLinked,
   stripped: dbi.stripped,
-  conflicting_types: dbi.conflictingTypes,
+  has_c_types: dbi.hasCTypes,
   global_symbol_stream: dbi.globalStream,
   public_symbol_stream: dbi.publicStream,
   symbol_record_stream: dbi.symbolRecordStream,

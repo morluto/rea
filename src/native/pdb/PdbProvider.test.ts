@@ -158,7 +158,7 @@ describe("PDB modules and unread content", () => {
       machine: 0x8664,
       incrementally_linked: true,
       stripped: false,
-      conflicting_types: true,
+      has_c_types: true,
       global_symbol_stream: null,
       symbol_record_stream: 5,
     });
@@ -194,6 +194,22 @@ describe("PDB modules and unread content", () => {
         object_file: { text: "é.lib" },
       },
     ]);
+  });
+
+  it("counts the hex a name that is not UTF-8 is returned as against max_text_bytes", async () => {
+    const stored = withDbi({
+      modules: [{ name: Buffer.from([0x63, 0xe9]), objectFile: "é.lib" }],
+    });
+    const page = { offset: 0, limit: 1 };
+    const required = 2 * 2 + Buffer.byteLength("é.lib");
+    expect(
+      await refusal(stored, { ...page, max_text_bytes: required - 1 }),
+    ).toMatchObject({
+      limit: { parameter: "max_text_bytes", required_value: required },
+    });
+    expect(
+      (await report(stored, { ...page, max_text_bytes: required })).modules,
+    ).toHaveLength(1);
   });
 
   it.each([

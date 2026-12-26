@@ -22,7 +22,7 @@ be absolute. Both files are only read.
   `null` when no image was selected.
 - `dbi` holds the debug information stream's header: its own age, the
   toolchain version that wrote it, the machine, the incremental-link, stripped
-  and conflicting-type flags, and the symbol stream indexes. It is `null` when
+  and C-types flags, and the symbol stream indexes. It is `null` when
   the file has no DBI stream content.
 - `modules` lists one row per linked module. `name` is usually an object file,
   `Import:NAME.dll` or `* Linker *`. `object_file` is the library that supplied

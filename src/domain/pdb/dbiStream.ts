@@ -18,7 +18,7 @@ export interface DbiHeader {
   readonly machine: number;
   readonly incrementallyLinked: boolean;
   readonly stripped: boolean;
-  readonly conflictingTypes: boolean;
+  readonly hasCTypes: boolean;
   readonly globalStream: number | null;
   readonly publicStream: number | null;
   readonly symbolRecordStream: number | null;
@@ -104,7 +104,7 @@ export const parseDbiHeader = (
     machine: reader.u16(58),
     incrementallyLinked: (flags & 0x1) !== 0,
     stripped: (flags & 0x2) !== 0,
-    conflictingTypes: (flags & 0x4) !== 0,
+    hasCTypes: (flags & 0x4) !== 0,
     globalStream: streamIndex(reader.u16(12)),
     publicStream: streamIndex(reader.u16(16)),
     symbolRecordStream: streamIndex(reader.u16(20)),

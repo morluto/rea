@@ -158,7 +158,7 @@ const dbiSchema = z.strictObject({
   machine: z.number().int().min(0).max(0xffff),
   incrementally_linked: z.boolean(),
   stripped: z.boolean(),
-  conflicting_types: z.boolean(),
+  has_c_types: z.boolean(),
   global_symbol_stream: streamIndex,
   public_symbol_stream: streamIndex,
   symbol_record_stream: streamIndex,
