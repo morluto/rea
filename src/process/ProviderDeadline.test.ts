@@ -77,23 +77,11 @@ it("preserves caller cancellation after a forward wall-clock correction", async 
     await vi.advanceTimersByTimeAsync(100);
     vi.setSystemTime(Date.now() + 3_600_000);
     controller.abort(reason);
+    expect(deadline.signal.aborted).toBe(true);
+    expect(deadline.remainingMs()).toBe(900);
     await expect(waiting).resolves.toBe("aborted");
     expect(deadline.interruption).toBe("cancelled");
     expect(deadline.signal.reason).toBe(reason);
-    expect(vi.getTimerCount()).toBe(0);
-  } finally {
-    deadline.dispose();
-  }
-});
-
-it("does not revive an expired budget after the wall clock moves backward", async () => {
-  const deadline = new ProviderStartupDeadline(1000);
-  try {
-    await vi.advanceTimersByTimeAsync(1000);
-    vi.setSystemTime(Date.now() - 3_600_000);
-    expect(deadline.remainingMs()).toBe(0);
-    expect(deadline.interruption).toBe("timeout");
-    await expect(deadline.wait(1000)).resolves.toBe("aborted");
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     deadline.dispose();
@@ -104,16 +92,17 @@ it("classifies elapsed time before a delayed timer callback and a later abort", 
   const controller = new AbortController();
   const deadline = new ProviderStartupDeadline(1000, controller.signal);
   try {
-    vi.spyOn(performance, "now").mockReturnValue(1001);
+    const now = vi.spyOn(performance, "now").mockReturnValue(1001);
     vi.setSystemTime(Date.now() - 3_600_000);
     expect(deadline.interruption).toBe("timeout");
     expect(deadline.remainingMs()).toBe(0);
+    now.mockReturnValue(1300);
     expect(deadline.timeoutElapsedMs).toBe(1001);
     controller.abort();
     expect(deadline.interruption).toBe("timeout");
     expect(deadline.signal.reason).toMatchObject({ name: "TimeoutError" });
     expect(vi.getTimerCount()).toBe(0);
-    vi.spyOn(performance, "now").mockReturnValue(1600);
+    now.mockReturnValue(1600);
     deadline.finalize();
     expect(deadline.timeoutElapsedMs).toBe(1001);
   } finally {
@@ -169,6 +158,8 @@ it("rejects a NaN poll without consuming the startup budget", async () => {
     const next = deadline.wait(10);
     await vi.advanceTimersByTimeAsync(10);
     await expect(next).resolves.toBe("elapsed");
+    expect(deadline.signal.aborted).toBe(false);
+    expect(deadline.remainingMs()).toBe(990);
   } finally {
     deadline.dispose();
   }
@@ -190,44 +181,7 @@ it("rejects overflowing delays before scheduling a timer", async () => {
   );
 });
 
-it("resolves a polling interval shorter than the budget as elapsed", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  let monotonic = 0;
-  vi.spyOn(performance, "now").mockImplementation(() => monotonic);
-  const deadline = new ProviderStartupDeadline(40);
-  try {
-    const pending = deadline.wait(10);
-    monotonic = 10;
-    await vi.advanceTimersByTimeAsync(10);
-    await expect(pending).resolves.toBe("elapsed");
-    expect(deadline.signal.aborted).toBe(false);
-    expect(deadline.remainingMs()).toBe(30);
-  } finally {
-    deadline.dispose();
-    vi.useRealTimers();
-  }
-});
-
-it("keeps caller cancellation classified without reporting an exhausted budget", () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  let monotonic = 0;
-  vi.spyOn(performance, "now").mockImplementation(() => monotonic);
-  const caller = new AbortController();
-  const deadline = new ProviderStartupDeadline(40, caller.signal);
-  try {
-    monotonic = 20;
-    caller.abort(new Error("caller stopped startup"));
-    expect(deadline.signal.aborted).toBe(true);
-    expect(deadline.interruption).toBe("cancelled");
-    expect(deadline.remainingMs()).toBe(20);
-  } finally {
-    deadline.dispose();
-    vi.useRealTimers();
-  }
-});
-
 it("keeps a full-budget wait pending until the absolute deadline when clocks are sampled at different times", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const now = vi.spyOn(performance, "now").mockReturnValue(0);
   const caller = new AbortController();
   const deadline = new ProviderStartupDeadline(40, caller.signal);
@@ -255,7 +209,6 @@ it("keeps a full-budget wait pending until the absolute deadline when clocks are
 });
 
 it("releases the timer and listener on dispose with a pending wait", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let monotonic = 0;
   vi.spyOn(performance, "now").mockImplementation(() => monotonic);
   const caller = new AbortController();
@@ -272,12 +225,10 @@ it("releases the timer and listener on dispose with a pending wait", async () =>
     await expect(pending).resolves.toBe("aborted");
   } finally {
     deadline.dispose();
-    vi.useRealTimers();
   }
 });
 
 it("reports no remaining time after terminal expiry near the monotonic boundary", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const now = vi.spyOn(performance, "now").mockReturnValue(1_000);
   const deadline = new ProviderStartupDeadline(40);
   try {
@@ -294,7 +245,6 @@ it("reports no remaining time after terminal expiry near the monotonic boundary"
     expect(deadline.remainingMs()).toBe(0);
   } finally {
     deadline.dispose();
-    vi.useRealTimers();
   }
 });
 
@@ -308,22 +258,16 @@ it("finalizes an expired startup under its own budget and the caller's signal", 
     expect(deadline.signal.aborted).toBe(true);
     expect(deadline.interruption).toBe("timeout");
 
+    vi.setSystemTime(Date.now() - 3_600_000);
+    expect(deadline.remainingMs()).toBe(0);
+    expect(deadline.interruption).toBe("timeout");
+    await expect(deadline.wait(1000)).resolves.toBe("aborted");
+    expect(vi.getTimerCount()).toBe(0);
+
     const finalization = deadline.finalize();
     expect(finalization.signal).toBe(caller.signal);
     expect(finalization.signal?.aborted).toBe(false);
     expect(finalization.deadline.remainingMs()).toBe(1_000);
-  } finally {
-    deadline.dispose();
-  }
-});
-
-it("does not charge time after an observed timeout to startup diagnostics", () => {
-  const deadline = new ProviderStartupDeadline(1000);
-  try {
-    const now = vi.spyOn(performance, "now").mockReturnValue(1002);
-    expect(deadline.interruption).toBe("timeout");
-    now.mockReturnValue(1300);
-    expect(deadline.timeoutElapsedMs).toBe(1002);
   } finally {
     deadline.dispose();
   }
