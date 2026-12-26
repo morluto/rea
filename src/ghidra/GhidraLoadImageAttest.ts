@@ -15,6 +15,8 @@ import {
   attestGhidraRawBinaryLoadImage,
 } from "./GhidraLoadImageValues.js";
 import { attestGhidraDolLoadImage } from "./GhidraDolLoadImage.js";
+import { attestGhidraEspAppLoadImage } from "./GhidraEspAppLoadImage.js";
+import { ghidraEspAppTargetDiagnostics } from "./GhidraEspAppProfile.js";
 import {
   ghidraUnverifiedLoadImageReason,
   isGhidraVerifiedLoadImageFormat,
@@ -69,7 +71,12 @@ const comparisonFailure = (
   cause?: unknown,
 ): ProviderAdapterError =>
   new ProviderAdapterError("ghidra", input.operation, {
-    diagnostics: { reason },
+    diagnostics: {
+      reason,
+      ...(input.target.format === "esp-app-program"
+        ? ghidraEspAppTargetDiagnostics(input.target)
+        : {}),
+    },
     ...(cause === undefined ? {} : { cause }),
     partialObservation: {
       kind: "native-load-image",
@@ -133,6 +140,9 @@ const compareLoadImage = async (
   if (signal?.aborted)
     return err(
       cancelledBy(operation, signal, {
+        ...(target.format === "esp-app-program"
+          ? { diagnostics: ghidraEspAppTargetDiagnostics(target) }
+          : {}),
         partialObservation: {
           kind: "native-load-image",
           stage: "measured",
@@ -140,6 +150,12 @@ const compareLoadImage = async (
         },
       }),
     );
+  if (target.format === "esp-app-program") {
+    const attested = attestGhidraEspAppLoadImage(target, observations);
+    return attested.ok
+      ? attested
+      : err(comparisonFailure(input, attested.error));
+  }
   const sourceFailure = (failure: GhidraSessionError): AnalysisError =>
     mapSessionError(
       failure.withDiagnostics({

@@ -56,6 +56,7 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader<EspFla
   readonly #located: EspFlashLocation | undefined;
   readonly #selection: EspFlashSelection;
   #metadata: EspFlashImageMetadata | undefined;
+  #rootLimitations: readonly string[] = [];
 
   constructor(
     path: string,
@@ -70,6 +71,10 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader<EspFla
 
   override formatMetadata(): EspFlashImageMetadata | undefined {
     return structuredClone(this.#metadata);
+  }
+
+  rootLimitations(): readonly string[] {
+    return this.#rootLimitations;
   }
 
   protected override async prepareEntries(
@@ -93,13 +98,20 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader<EspFla
     const written = await this.#readWritten(context, plan);
     await this.verifyCarrier(signal);
     this.#metadata = layoutMetadata(location, plan, facts, images);
-    const limitations = [
+    const locationLimitations = [
       ...location.limitations,
       ...(location.tableMethod === "scan"
         ? [
             `The partition table at ${offsetText(location.tableAddress)} was found by scanning 0x1000-aligned flash sectors for a table whose MD5 verifies; the dump does not record the bootloader's configured table offset.`,
           ]
         : []),
+    ];
+    this.#rootLimitations = [
+      ...locationLimitations,
+      ...plan.placementLimitations,
+    ];
+    const limitations = [
+      ...locationLimitations,
       ...facts.limitations,
       ...slotLimitations(images, written),
     ];

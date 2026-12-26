@@ -323,7 +323,10 @@ const registerRiscvPieAdmissionCases = () => {
     if (!resolved.ok) throw resolved.error;
     expect(resolved.value.kind).toBe("executable");
     expect(resolved.value.architecture).toBe("riscv");
-    if (resolved.value.architecture === "riscv") {
+    if (
+      resolved.value.format === "elf" &&
+      resolved.value.architecture === "riscv"
+    ) {
       expect(resolved.value.riscv.hasInterpreter).toBe(true);
     }
     const support = ghidra().inspectTargetSupport(resolved.value);
@@ -742,7 +745,7 @@ const sessionInfo = (
   capabilities: [...GHIDRA_SESSION_CAPABILITIES],
   target: {
     name: "fixture.elf",
-    language_id: `RISCV:LE:${value.architecture === "riscv" ? value.riscv.elfClass : 32}:default`,
+    language_id: `RISCV:LE:${value.format === "elf" && value.architecture === "riscv" ? value.riscv.elfClass : 32}:default`,
     compiler_spec_id: "gcc",
     image_base: "0x0",
     default_address_space: "ram",
@@ -945,8 +948,7 @@ const espOverlap = {
   },
 } as const;
 const uninspected = (value: BinaryTarget): BinaryTarget => {
-  if (value.kind !== "executable" || value.architecture !== "riscv")
-    return value;
+  if (value.format !== "elf" || value.architecture !== "riscv") return value;
   const { sectionOverlap: _uninspected, ...riscv } = value.riscv;
   return { ...value, riscv };
 };

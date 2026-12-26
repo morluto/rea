@@ -458,3 +458,64 @@ it.each([
     expect(reads).toEqual(expectedReads);
   },
 );
+
+it("retains the chosen ESP slot in a summary and its dump offsets in paged regions", async () => {
+  const report: NativeLoadImage = {
+    status: "verified",
+    format: "esp-app-program",
+    architecture: "riscv",
+    language_id: "RISCV:LE:32:default",
+    compiler_spec_id: "gcc",
+    target_sha256: "a".repeat(64),
+    app: {
+      manifest_id: `agm_${"b".repeat(64)}`,
+      root_sha256: "a".repeat(64),
+      occurrence_id: `occ_${"c".repeat(64)}`,
+      logical_path: "partitions/factory.bin",
+      slot_sha256: "d".repeat(64),
+      flash_offset: 0x1000,
+      table_address: 0x8000,
+      slot_offset: 0xf000,
+      slot_length: 0x20000,
+      partition_size: 0x20000,
+      image_end: 0x50,
+      layout_limitations: [],
+      image_limitations: [],
+      chip: { target: "esp32c3", isa: "riscv", source: "ESP-IDF v6.1" },
+    },
+    entry: { address: "0x40380000", file_offset: 0xf020 },
+    regions: [
+      {
+        address: "0x40380000",
+        size: 8,
+        sha256: "e".repeat(64),
+        backing: {
+          kind: "esp-app-segment",
+          index: 0,
+          classification: "loaded",
+          app_offset: 32,
+          dump_offset: 0xf020,
+          flash_address: 0x10020,
+        },
+      },
+    ],
+    observations: nativeLoadImageObservationFixture(),
+    checks: [],
+    limitations: [],
+  };
+  expect(await view(report, { kind: "summary" })).toMatchObject({
+    summary: {
+      verification: { app: report.app, entry: report.entry },
+      counts: { regions: 1 },
+    },
+  });
+  const page = await view(report, {
+    kind: "native-load-image",
+    collection: "regions",
+    fields: ["backing"],
+  });
+  if (page.kind !== "native-load-image") throw new Error("Expected page");
+  expect(page.items.rows).toEqual([
+    { source_index: 0, record: { backing: report.regions[0]!.backing } },
+  ]);
+});

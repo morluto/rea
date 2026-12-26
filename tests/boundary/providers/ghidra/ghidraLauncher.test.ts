@@ -28,6 +28,7 @@ import type {
   SpawnedOwnedProviderProcess,
 } from "../../../../src/process/ProviderProcess.js";
 
+import { GhidraAdmissionError } from "../../../../src/ghidra/GhidraAdmissionError.js";
 import {
   ghidraHeadlessArguments,
   ghidraHeadlessCommand,
@@ -251,6 +252,101 @@ describe("Ghidra COM loader", () => {
     expect(arguments_).toContain(
       join("/package/bridge", "ReaGhidraPrepareCom.java"),
     );
+  });
+});
+
+describe("Ghidra ESP app loader", () => {
+  const importLanguage = {
+    languageId: "RISCV:LE:32:default",
+    compilerSpecId: "gcc",
+  };
+
+  it.skipIf(process.platform === "win32")(
+    "hands off the selected dump offsets in a private file before auto-analysis",
+    async () => {
+      const parent = await createTestTempDirectory("rea-esp-plan-");
+      const runtime = await createGhidraTestRuntime(parent);
+      runtimes.push(runtime);
+      const targetPath = join(runtime.path, "flash.bin");
+      const bridgeScriptPath = join(parent, "ReaGhidraBridge.java");
+      const planPath = join(runtime.path, "esp-app-regions.txt");
+      const plan = "1077411840\n1107296288,4,48,rx\n1077411840,4,60,rwx\n";
+      const javaLaunch = vi.fn<
+        NonNullable<GhidraHeadlessLauncher["options"]["javaLaunch"]>
+      >(async ({ arguments: args }) => {
+        expectOptions(args, [
+          ["-import", targetPath],
+          ["-loader", "BinaryLoader"],
+          ["-loader-baseAddr", "0"],
+          ["-loader-applyLabels", "false"],
+          ["-processor", importLanguage.languageId],
+          ["-cspec", importLanguage.compilerSpecId],
+        ]);
+        const prepare = args.indexOf("-preScript");
+        expect(prepare).toBeGreaterThan(-1);
+        expect(args.slice(prepare + 1, prepare + 5)).toEqual([
+          join(parent, "ReaGhidraPrepareEspApp.java"),
+          importLanguage.languageId,
+          importLanguage.compilerSpecId,
+          planPath,
+        ]);
+        expect(prepare).toBeLessThan(args.indexOf("-postScript"));
+        expect(await readFile(planPath, "utf8")).toBe(plan);
+        expect((await stat(planPath)).mode & 0o777).toBe(0o600);
+        throw new Error("fixture stops before process creation");
+      });
+      const launcher = new GhidraHeadlessLauncher({
+        environment: process.env,
+        platform: "linux",
+        configurationDirectoryName: "ghidra_12.2_PUBLIC",
+        analyzeHeadlessPath: fixturePath,
+        javaHome: "/opt/fixture-jdk",
+        bridgeScriptPath,
+        javaLaunch,
+        espApp: { ...importLanguage, plan },
+      });
+      const result = await launcher.launch(
+        {
+          runtimeRoot: runtime.path,
+          transport: "unix-socket",
+          endpointPath: join(runtime.path, "bridge.sock"),
+          token: "fixture-token",
+          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+          targetPath,
+          targetSha256: "b".repeat(64),
+          providerVersion: "12.2",
+          profileDigest: "a".repeat(64),
+        },
+        { resourceScope: createTestArtifactResourceScope() },
+      );
+      expect(javaLaunch).toHaveBeenCalledOnce();
+      expect(result).toMatchObject({
+        ok: false,
+        error: { cause: { message: "fixture stops before process creation" } },
+      });
+    },
+  );
+
+  it.each([
+    { packedProgramPath: "/tmp/checkpoint.gzf" },
+    { existingProject: { programName: "old.bin", projectName: "prior" } },
+    { languageOverride: importLanguage },
+    { seedPath: "/tmp/seeds.json" },
+    { platform: "win32" as const },
+  ])("rejects an incompatible import plan %o", (override) => {
+    expect(() =>
+      ghidraHeadlessArguments({
+        projectRoot: "/tmp/project",
+        targetPath: "/tmp/flash.bin",
+        bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+        descriptorPath: "/tmp/session.json",
+        ghidraLogPath: "/tmp/ghidra.log",
+        scriptLogPath: "/tmp/script.log",
+        platform: "linux",
+        espApp: { ...importLanguage, planPath: "/tmp/esp-app-regions.txt" },
+        ...override,
+      }),
+    ).toThrow(GhidraAdmissionError);
   });
 });
 

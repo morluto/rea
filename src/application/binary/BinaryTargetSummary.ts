@@ -3,11 +3,16 @@ import type {
   RawBinaryLoad,
 } from "../../domain/binaryTargetTypes.js";
 
+import { hexLiteral } from "../../domain/hexLiteral.js";
 import { liveBinaryTargetSummarySchema } from "../../domain/liveBinaryTargetSummary.js";
 import {
   isLegacyRawLoad,
   rawLoadAddressFields,
 } from "../../domain/rawBinary.js";
+import {
+  espAppSelectionFields,
+  espFlashSelectionFields,
+} from "../../domain/targetIdentity.js";
 
 const rawLoadSummary = (load: RawBinaryLoad) => ({
   entry_point: load.entryPoint,
@@ -40,10 +45,12 @@ export const binaryTargetSummary = (target: BinaryTarget) =>
               member_sha256: target.debugCompanion.memberSha256,
             },
           }),
-    ...(target.format === "esp-flash-image"
+    ...(target.format === "esp-app-program"
       ? {
-          flash_offset: target.espFlash.flashOffset,
-          partition_table_offset: target.espFlash.partitionTableOffset,
+          ...espAppSelectionFields(target),
+          entry_point: hexLiteral(target.espApp.entry),
         }
-      : {}),
+      : target.format === "esp-flash-image"
+        ? espFlashSelectionFields(target.espFlash)
+        : {}),
   });

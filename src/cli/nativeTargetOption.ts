@@ -3,7 +3,7 @@ import type { CliSessionTarget } from "./contractCliDescriptionTypes.js";
 
 const NATIVE_OPEN_HELP = {
   format:
-    "Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection",
+    "Explicit interpretation: dos-com or raw-binary (headerless), gamecube-dol (GameCube/Wii DOL, never auto-detected), or esp-app-program (one ESP RISC-V app in a flash dump); omission preserves header-based detection",
   architecture:
     "Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol",
   entryPoint:
@@ -14,6 +14,13 @@ const NATIVE_OPEN_HELP = {
     "ARM M-profile variant of a raw image, decoded in Thumb state; requires --architecture arm and --base-address",
   vectorTableAddress:
     "Address of the M-profile vector table (0xhex) when --entry-point is omitted and the table is not at --base-address",
+  occurrenceId:
+    "App partition occurrence ID from inspect-artifact on the same ESP flash dump; required with esp-app-program",
+  chip: "Chip declared by the selected app header; required with esp-app-program",
+  flashOffset:
+    "Flash address of the first dump byte (0xhex); only with esp-app-program",
+  partitionTableOffset:
+    "Flash address of the ESP partition table (0xhex); only with esp-app-program",
   functionBounds:
     "File of function ranges to trust over discovery, one START-END or START+SIZE per line with an optional =NAME (Kuna only)",
   functionBoundsOnly:
@@ -43,7 +50,7 @@ export const nativeTarget = (
           }),
       format: {
         name: "target-format",
-        values: ["dos-com", "raw-binary", "gamecube-dol"],
+        values: ["dos-com", "raw-binary", "gamecube-dol", "esp-app-program"],
         description: NATIVE_OPEN_HELP.format,
       },
       architecture: { description: NATIVE_OPEN_HELP.architecture },
@@ -62,6 +69,19 @@ export const nativeTarget = (
       vector_table_address: {
         name: "vector-table-address",
         description: NATIVE_OPEN_HELP.vectorTableAddress,
+      },
+      occurrence_id: {
+        name: "occurrence-id",
+        description: NATIVE_OPEN_HELP.occurrenceId,
+      },
+      chip: { description: NATIVE_OPEN_HELP.chip },
+      flash_offset: {
+        name: "flash-offset",
+        description: NATIVE_OPEN_HELP.flashOffset,
+      },
+      partition_table_offset: {
+        name: "partition-table-offset",
+        description: NATIVE_OPEN_HELP.partitionTableOffset,
       },
       dsym_path: {
         name: "dsym-path",

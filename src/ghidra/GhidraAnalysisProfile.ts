@@ -24,7 +24,22 @@ import { err, ok, type Result } from "../domain/result.js";
 import { ghidraDisabledAnalyzerPreset } from "./GhidraDisabledAnalyzers.js";
 import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
 import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
-import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
+import {
+  GHIDRA_ESP_APP_LANGUAGE,
+  GHIDRA_ESP_APP_PERMISSIONS,
+  ghidraEspAppConfigurationError,
+  ghidraEspAppTargetDiagnostics,
+  ghidraEspAppUnsupportedReason,
+  isEspAppTarget,
+  type EspAppTarget,
+} from "./GhidraEspAppProfile.js";
+import type {
+  AvailableGhidraInstallation,
+  GhidraInstallationInspection,
+} from "./GhidraInstallation.js";
+import { hexLiteral } from "../domain/hexLiteral.js";
+import { invariantViolation } from "../domain/internalInvariant.js";
+import { binaryTargetSelection } from "../domain/targetIdentity.js";
 import {
   isLegacyMipsAdmission,
   ghidraMipsAnalysisThreads,
@@ -49,6 +64,7 @@ import {
   ghidraArmProfileParameters,
 } from "./GhidraArmProfile.js";
 import {
+  GHIDRA_PROCESSOR_LABELS_NOT_APPLIED,
   GHIDRA_RAW_ENTRY_CONTEXT,
   ghidraRawBinaryLanguage,
   ghidraVariantProcessorLabels,
@@ -82,10 +98,12 @@ const readOnlyLoaderRelocationSemantics = "read-only-relocation-limitations";
 export const ghidraPinnedLanguage = (
   target: BinaryTarget,
 ): GhidraLanguageOverride | undefined =>
-  ghidraMipsLanguageOverride(target) ??
-  ghidraArmLanguageOverride(target) ??
-  ghidraRiscvLanguageOverride(target) ??
-  ghidraPowerPcLanguage(target);
+  isEspAppTarget(target)
+    ? GHIDRA_ESP_APP_LANGUAGE
+    : (ghidraMipsLanguageOverride(target) ??
+      ghidraArmLanguageOverride(target) ??
+      ghidraRiscvLanguageOverride(target) ??
+      ghidraPowerPcLanguage(target));
 
 /** Keep the verified compiler when the GNU FP lane's caller sets only its language. */
 export const ghidraEffectiveImportLanguage = (
@@ -118,7 +136,10 @@ const languageOverrideConflict = (
   });
 
 const binaryLoaderPolicy = (
-  target: Extract<BinaryTarget, { format: "raw-binary" | "gamecube-dol" }>,
+  target: Extract<
+    BinaryTarget,
+    { format: "raw-binary" | "gamecube-dol" | "esp-app-program" }
+  >,
   installation: GhidraInstallationInspection,
 ): Readonly<Record<string, JsonValue>> => ({
   target_kind: target.kind,
@@ -153,8 +174,49 @@ export const resolveGhidraAnalysisProfile = async (
     return Promise.resolve(ok({ profile: null }));
   if (installation.status === "unavailable")
     return Promise.resolve(
-      err(new ProviderAdapterError(identity.id, "resolve_analysis_profile")),
+      err(
+        new ProviderAdapterError(
+          identity.id,
+          "resolve_analysis_profile",
+          isEspAppTarget(target)
+            ? { diagnostics: ghidraEspAppTargetDiagnostics(target) }
+            : undefined,
+        ),
+      ),
     );
+  if (isEspAppTarget(target)) {
+    const reason = ghidraEspAppUnsupportedReason(target, installation.platform);
+    if (reason !== null)
+      return err(
+        unsupportedTarget(
+          "resolve_analysis_profile",
+          target.path,
+          target.format,
+          reason,
+          { diagnostics: ghidraEspAppTargetDiagnostics(target) },
+        ),
+      );
+    const refusal = ghidraEspAppConfigurationError(target, {
+      ...(languageOverride === undefined
+        ? {}
+        : { ghidraLanguageOverride: languageOverride }),
+      ...(analysis.disabledAnalyzers === undefined
+        ? {}
+        : { ghidraDisabledAnalyzers: analysis.disabledAnalyzers }),
+      ...(analysis.analyzerOptions === undefined
+        ? {}
+        : { ghidraAnalyzerOptions: analysis.analyzerOptions }),
+    });
+    return refusal === undefined
+      ? ok({
+          profile: resolveGhidraEspAppAnalysisProfile(
+            target,
+            identity,
+            installation,
+          ),
+        })
+      : err(refusal);
+  }
   const processorReason = ghidraProcessorUnsupportedReason(target);
   if (processorReason !== null)
     return Promise.resolve(
@@ -498,6 +560,58 @@ export interface GhidraAnalysisOverrides {
   readonly disabledAnalyzers?: readonly string[];
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
 }
+
+const resolveGhidraEspAppAnalysisProfile = (
+  target: EspAppTarget,
+  identity: ProviderIdentity,
+  installation: AvailableGhidraInstallation,
+) => {
+  const selection = binaryTargetSelection(target);
+  if (selection?.kind !== "esp-app")
+    throw invariantViolation("An ESP app program must commit its selection");
+
+  const { espApp } = target;
+  const interpretation = {
+    language_id: GHIDRA_ESP_APP_LANGUAGE.languageId,
+    compiler_spec_id: GHIDRA_ESP_APP_LANGUAGE.compilerSpecId,
+    default_address_space: GHIDRA_ESP_APP_LANGUAGE.defaultAddressSpace,
+    addressable_unit_size: 1,
+    image_base: "0x0",
+  };
+  return createAnalysisProfile(
+    { ...identity, version: installation.providerVersion },
+    {
+      ...binaryLoaderPolicy(target, installation),
+      loader: "BinaryLoader",
+      ...interpretation,
+      language_selection: "provider-pinned",
+      target_selection: selection,
+      carrier_sha256: target.sha256,
+      entry_point: hexLiteral(espApp.entry),
+      region_permissions: GHIDRA_ESP_APP_PERMISSIONS,
+      esp_app_backing: {
+        slot_offset: espApp.slot_offset,
+        slot_length: espApp.slot_length,
+        region_file_offsets: espApp.ranges.map(
+          ({ dump_offset }) => dump_offset,
+        ),
+      },
+      processor_labels: GHIDRA_PROCESSOR_LABELS_NOT_APPLIED,
+      ...ghidraAnalyzerParameters({}),
+      function_coordinate_context: createFunctionCoordinateContext({
+        selection_version: selection.version,
+        ...interpretation,
+        regions: espApp.ranges.map((range) => ({
+          source_ordinal: range.index,
+          byte_address: hexLiteral(range.load_addr),
+          length: range.data_len,
+          initialized: true,
+          sha256: range.sha256,
+        })),
+      }),
+    },
+  );
+};
 
 const ghidraAnalyzerParameters = ({
   disabledAnalyzers,

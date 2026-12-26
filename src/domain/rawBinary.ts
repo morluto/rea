@@ -1,3 +1,5 @@
+import { espAppChipSchema, type EspAppChip } from "./firmware/espAppChip.js";
+import { prefixedDigestSchema } from "./digests.js";
 import { hexLiteral as hexAddress } from "./hexLiteral.js";
 import { hexWord } from "../kernel/hexWord.js";
 import { z } from "zod";
@@ -90,6 +92,8 @@ export interface NativeLoadSelection {
   readonly baseAddress?: string;
   readonly architectureVariant?: ArchitectureVariant;
   readonly vectorTableAddress?: string;
+  readonly occurrenceId?: string;
+  readonly chip?: string;
 }
 
 export interface RawBinaryAdmission {
@@ -431,9 +435,22 @@ export interface LoadSelectionIssue {
     | "entry_point"
     | "base_address"
     | "architecture_variant"
-    | "vector_table_address";
+    | "vector_table_address"
+    | "occurrence_id"
+    | "chip";
   readonly message: string;
 }
+
+type LoadSelectionInputs = {
+  readonly format?: TargetFormatHint;
+  readonly architecture?: unknown;
+  readonly entryPoint?: unknown;
+  readonly baseAddress?: unknown;
+  readonly architectureVariant?: unknown;
+  readonly vectorTableAddress?: unknown;
+  readonly occurrenceId?: unknown;
+  readonly chip?: unknown;
+};
 
 const RAW_ONLY_INPUTS =
   "base_address, architecture_variant and vector_table_address apply only with format=raw-binary";
@@ -492,14 +509,63 @@ export const rawBinaryVariantSelectionIssue = (input: {
       };
 };
 
-export const rawBinarySelectionError = (input: {
-  readonly format?: TargetFormatHint;
-  readonly architecture?: unknown;
-  readonly entryPoint?: unknown;
-  readonly baseAddress?: unknown;
-  readonly architectureVariant?: unknown;
-  readonly vectorTableAddress?: unknown;
-}): LoadSelectionIssue | undefined => {
+const occurrenceIdSchema = prefixedDigestSchema("occ");
+
+export const parseEspAppSelection = (
+  input: LoadSelectionInputs,
+): Result<
+  { readonly occurrenceId: string; readonly chip: EspAppChip },
+  LoadSelectionIssue
+> => {
+  const occurrence = occurrenceIdSchema.safeParse(input.occurrenceId);
+  if (!occurrence.success)
+    return err({
+      field: "occurrence_id",
+      message:
+        "format=esp-app-program requires the occurrence_id of an app partition. Run inspect_artifact on the ESP flash dump and choose a partition.",
+    });
+  const chip = espAppChipSchema.safeParse(input.chip);
+  if (!chip.success)
+    return err({
+      field: "chip",
+      message: `format=esp-app-program requires the chip declared by the selected app header. Supported chips are ${espAppChipSchema.options.join(", ")}.`,
+    });
+  for (const [field, value] of [
+    ["architecture", input.architecture],
+    ["entry_point", input.entryPoint],
+    ["base_address", input.baseAddress],
+    ["architecture_variant", input.architectureVariant],
+    ["vector_table_address", input.vectorTableAddress],
+  ] as const)
+    if (value !== undefined)
+      return err({
+        field,
+        message: `Omit ${field} with format=esp-app-program. The app header and selected chip determine placement and entry.`,
+      });
+  return ok({ occurrenceId: occurrence.data, chip: chip.data });
+};
+
+export const espAppSelectionConflict = (
+  input: LoadSelectionInputs,
+): LoadSelectionIssue | undefined =>
+  input.format !== "esp-app-program" &&
+  (input.occurrenceId !== undefined || input.chip !== undefined)
+    ? {
+        field: input.occurrenceId === undefined ? "chip" : "occurrence_id",
+        message:
+          "occurrence_id and chip apply only with format=esp-app-program.",
+      }
+    : undefined;
+
+export const rawBinarySelectionError = (
+  input: LoadSelectionInputs,
+): LoadSelectionIssue | undefined => {
+  if (input.format === "esp-app-program") {
+    const selection = parseEspAppSelection(input);
+    return selection.ok ? undefined : selection.error;
+  }
+  const conflict = espAppSelectionConflict(input);
+  if (conflict !== undefined) return conflict;
   const hasArchitecture = input.architecture !== undefined;
   const hasEntry = input.entryPoint !== undefined;
   const hasBase = input.baseAddress !== undefined;

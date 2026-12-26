@@ -9,6 +9,7 @@ import {
   architectureVariantSchema,
 } from "../architectureVariant.js";
 import { nativeAddressObservationSchema } from "./nativeAddress.js";
+import { espAppMappingSchema } from "../firmware/espAppMapping.js";
 
 const integer = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -256,6 +257,43 @@ export const nativeDolLoadImageSchema = z.strictObject({
   limitations: z.array(z.string().min(1)),
 });
 
+const espAppMappingRangeSchema = espAppMappingSchema.shape.ranges.element;
+
+export const nativeEspAppLoadImageSchema = z.strictObject({
+  status: z.enum(["verified", "mismatch"]),
+  format: z.literal("esp-app-program"),
+  target_sha256: digest,
+  architecture: z.literal("riscv"),
+  language_id: z.string().min(1),
+  compiler_spec_id: z.string().min(1),
+  app: espAppMappingSchema.omit({ ranges: true, entry: true }),
+  regions: z
+    .array(
+      z.strictObject({
+        address: nativeAddressObservationSchema,
+        size: integer.min(1),
+        sha256: digest,
+        backing: espAppMappingRangeSchema
+          .pick({
+            index: true,
+            classification: true,
+            app_offset: true,
+            dump_offset: true,
+            flash_address: true,
+          })
+          .extend({ kind: z.literal("esp-app-segment") }),
+      }),
+    )
+    .min(1),
+  entry: z.strictObject({
+    address: nativeAddressObservationSchema,
+    file_offset: integer,
+  }),
+  observations: nativeLoadImageObservationSchema,
+  checks: z.array(nativeLoadImageCheckSchema),
+  limitations: z.array(z.string().min(1)),
+});
+
 /** Read-only native image verification; verified applies only to declared coverage. */
 export const nativeLoadImageSchema = z.union([
   nativeUnsupportedLoadImageSchema,
@@ -263,6 +301,7 @@ export const nativeLoadImageSchema = z.union([
   nativeRawLoadImageSchema,
   nativeSegmentsLoadImageSchema,
   nativeDolLoadImageSchema,
+  nativeEspAppLoadImageSchema,
 ]);
 
 export type NativeLoadImage = z.infer<typeof nativeLoadImageSchema>;

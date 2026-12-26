@@ -2111,6 +2111,10 @@
 
 - Report the available and required bytes when a recognizable ESP-IDF NVS page ends early. [#21211](https://github.com/morluto/rea/pull/21211). Thanks @XiaoBinGan.
 
+- Open a selected ESP32-C3, ESP32-C6 or ESP32-H2 app from a flash dump in Ghidra on Linux or macOS. REA checks the imported segments, bytes and entry against the dump before answering.
+
+- Place ESP32-C6 and ESP32-H2 segments past `0x42200000` when the app descriptor declares an MMU page size that covers them.
+
 - Report ELF inputs cut after the magic or identification bytes as truncated, with the exact identification or class-specific header extent. [#21159](https://github.com/morluto/rea/pull/21159). Thanks @XiaoBinGan.
 
 - Report nonzero data after a DfuSe target name terminator with its file offset and unknown coverage. [#23798](https://github.com/morluto/rea/issues/23798).

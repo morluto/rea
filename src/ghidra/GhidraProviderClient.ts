@@ -149,6 +149,11 @@ import { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import type { GhidraBridgeBundleCache } from "./GhidraBridgeBundleCache.js";
 import type { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import { attestGhidraNativeLoadImage } from "./GhidraLoadImageAttest.js";
+import {
+  ghidraEspAppImport,
+  ghidraEspAppLimitations,
+  isEspAppTarget,
+} from "./GhidraEspAppProfile.js";
 import type { NativeAotPeResult } from "../domain/native/nativeAotPe.js";
 import { parseContainingProcedureResolution } from "../domain/native/nativeObservation.js";
 import { GhidraNativeAotSnapshotOwner } from "./GhidraNativeAotSnapshotOwner.js";
@@ -375,6 +380,7 @@ export const createGhidraProviderClient = (input: {
 }): Result<AnalysisClient, AnalysisError> => {
   const { config, logger, clientFactory, context, installation } = input;
   const { target, profile } = input.admission;
+  const espAppTarget = isEspAppTarget(target) ? target : undefined;
   const prerequisites = ghidraClientPrerequisites(profile, installation);
   if (!prerequisites.ok) return prerequisites;
   const committedProfile = prerequisites.value.profile;
@@ -749,6 +755,9 @@ export const createGhidraProviderClient = (input: {
           "BSS is mapped uninitialized only outside the data sections it overlaps. The DOL header is not an identification of the producing SDK, and no runtime initialization, OS, or hardware state is modeled.",
         ]
       : []),
+    ...(espAppTarget === undefined
+      ? []
+      : ghidraEspAppLimitations(espAppTarget.espApp)),
     ...(target.format === "raw-binary" && rawLanguage !== undefined
       ? ghidraRawBinaryLimitations(target.rawLoad, rawLanguage)
       : []),
@@ -929,9 +938,11 @@ export const createGhidraProviderClient = (input: {
               sectionFile: ghidraDolSectionFile(target.dol),
             },
           }
-        : importLanguage === undefined
-          ? {}
-          : { languageOverride: importLanguage }),
+        : espAppTarget !== undefined
+          ? { espApp: ghidraEspAppImport(espAppTarget.espApp) }
+          : importLanguage === undefined
+            ? {}
+            : { languageOverride: importLanguage }),
       ...(config.ghidraDisabledAnalyzers === undefined
         ? {}
         : { disabledAnalyzers: config.ghidraDisabledAnalyzers }),
@@ -948,6 +959,9 @@ export const createGhidraProviderClient = (input: {
         ? (target.sourcePath ?? target.path)
         : target.path,
     targetSha256: target.sha256,
+    ...(espAppTarget === undefined
+      ? {}
+      : { espAppTarget, expectedImageBase: "0x0" }),
     ...(project === undefined && targetDebugCompanion !== undefined
       ? { debugCompanion: targetDebugCompanion }
       : {}),
@@ -996,6 +1010,7 @@ export const createGhidraProviderClient = (input: {
   const handshakeEstablishesProvider =
     project !== undefined ||
     target.format === "pe" ||
+    espAppTarget !== undefined ||
     extensions.length > 0 ||
     seeds !== undefined ||
     disabledAnalyzers !== undefined ||
@@ -1248,6 +1263,30 @@ export const createGhidraProviderClient = (input: {
     options?: ExecutionOptions,
   ): Promise<Result<GhidraSessionInfo, AnalysisError>> => {
     const started = await client.start(options?.signal, options?.progress);
+    if (
+      !started.ok &&
+      espAppTarget !== undefined &&
+      started.error.kind === "admission" &&
+      started.error.cause instanceof ProviderAdapterError
+    ) {
+      const failure = analysisClientFailureForOperation(
+        started.error.cause,
+        "ghidra",
+        operation,
+        started.error.diagnostics,
+      );
+      for (const secondary of started.error.secondaryFailures)
+        failure.retainSecondaryFailure(secondary);
+      return err(
+        started.error.cleanupFailure === undefined
+          ? failure
+          : analysisErrorWithCleanupDependencies(
+              failure,
+              started.error.cleanupFailure,
+              operation,
+            ),
+      );
+    }
     if (!started.ok)
       return err(
         projectSessionError(
@@ -1316,6 +1355,16 @@ export const createGhidraProviderClient = (input: {
     projection.source,
     cancelGrace,
   );
+  const operationLimitations = (operation: AnalysisOperation) => [
+    ...ghidraOperationLimitations(operation, projection.source),
+    ...(espAppTarget !== undefined &&
+    (operation === "analyze_function" ||
+      operation === "annotate_native_function")
+      ? [
+          "The ESP app header does not declare a calling convention or instruction extensions. A decompiler label such as __stdcall cannot establish the build ABI. Check a matching ELF for declarations.",
+        ]
+      : []),
+  ];
   const projectExecution = (
     operation: AnalysisOperation,
     normalized: JsonValue,
@@ -1344,7 +1393,7 @@ export const createGhidraProviderClient = (input: {
       ...sessionScopedLimitations(
         commonLimitations,
         [
-          ...ghidraOperationLimitations(operation, projection.source),
+          ...operationLimitations(operation),
           ...(observation.limitations ?? []),
         ],
         sessionLimitations(operation),
@@ -1369,10 +1418,7 @@ export const createGhidraProviderClient = (input: {
     if (!parsed.ok) return parsed;
     const { value, ...observation } = parsed.value;
     if (includesExportBodyMetadata && Array.isArray(value)) {
-      const perOperation = ghidraOperationLimitations(
-        "procedure_info",
-        projection.source,
-      );
+      const perOperation = operationLimitations("procedure_info");
       const session = sessionLimitations("procedure_info");
       const rows = value.map((row) => {
         if (!isRecord(row) || !isRecord(row.export_body_metadata)) return row;

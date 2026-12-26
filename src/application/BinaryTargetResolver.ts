@@ -83,6 +83,8 @@ import {
 import { validateDosComLength } from "../domain/dosCom.js";
 import {
   admitRawBinary,
+  espAppSelectionConflict,
+  parseEspAppSelection,
   rawBinarySelectionError,
   type NativeLoadSelection,
   type RawBinaryAdmission,
@@ -378,6 +380,63 @@ const readOpenedBinaryTarget = async (
         rejection: "explicit_format_hint",
       },
     );
+  if (formatHint === "esp-app-program") {
+    if (targetKind !== undefined && targetKind !== "executable")
+      return err(
+        new BinaryTargetError(
+          path,
+          "esp-app-program requires an executable target kind",
+          { constraint: "load_selection_rejected" },
+        ),
+      );
+    const selection = parseEspAppSelection(loadSelection);
+    if (!selection.ok)
+      return err(
+        new BinaryTargetError(path, selection.error.message, {
+          constraint: "load_selection_rejected",
+          field: selection.error.field,
+        }),
+      );
+    const file = await identity();
+    const flash = options.espFlash ?? {};
+    const { resolveEspAppProgram } = await import("./EspAppProgramResolver.js");
+    const program = await resolveEspAppProgram(path, {
+      selectedPath,
+      sha256: file.sha256,
+      selection: selection.value,
+      flash,
+      resources: options.resources,
+      signal,
+    });
+    if (!program.ok) return program;
+    return ok({
+      ...file,
+      artifactSelectedPath: selectedPath,
+      kind: "executable",
+      format: formatHint,
+      architecture: "riscv",
+      availableArchitectures: ["riscv"],
+      byteOrder: "little",
+      bits: 32,
+      espApp: program.value,
+      espFlash: {
+        selected: true,
+        flashOffset: flash.flashOffset ?? null,
+        partitionTableOffset: flash.partitionTableOffset ?? null,
+      },
+    });
+  }
+  const pairing =
+    formatHint === "raw-binary"
+      ? espAppSelectionConflict(loadSelection)
+      : rawBinarySelectionError(loadSelection);
+  if (pairing !== undefined)
+    return err(
+      new BinaryTargetError(path, pairing.message, {
+        constraint: "load_selection_rejected",
+        field: pairing.field,
+      }),
+    );
   if (formatHint === "raw-binary") {
     if (targetKind !== undefined && targetKind !== "executable")
       return err(
@@ -428,14 +487,6 @@ const readOpenedBinaryTarget = async (
       rawLoad: admitted.value.load,
     });
   }
-  const pairing = rawBinarySelectionError(loadSelection);
-  if (pairing !== undefined)
-    return err(
-      new BinaryTargetError(path, pairing.message, {
-        constraint: "load_selection_rejected",
-        field: pairing.field,
-      }),
-    );
   if (formatHint === "gamecube-dol") {
     if (targetKind !== undefined && targetKind !== "executable")
       return err(

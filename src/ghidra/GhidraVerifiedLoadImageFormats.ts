@@ -5,6 +5,7 @@ const VERIFIED_LOAD_IMAGE_FORMAT_LABELS = {
   "dos-com": "explicitly selected DOS COM",
   "raw-binary": "caller-supplied raw-binary",
   "gamecube-dol": "caller-selected GameCube DOL",
+  "esp-app-program": "selected ESP RISC-V app",
 } as const satisfies Partial<Record<BinaryTarget["format"], string>>;
 
 export type GhidraVerifiedLoadImageFormat =

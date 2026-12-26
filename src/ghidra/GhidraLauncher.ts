@@ -259,6 +259,11 @@ export interface GhidraRawBinaryImport {
   readonly applyProcessorLabels?: false;
 }
 
+interface GhidraEspAppImport {
+  readonly languageId: string;
+  readonly compilerSpecId: string;
+}
+
 export interface GhidraHeadlessLauncherOptions {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly analyzeHeadlessPath: string;
@@ -278,6 +283,7 @@ export interface GhidraHeadlessLauncherOptions {
     readonly compilerSpecId?: string;
     readonly sectionFile: string;
   };
+  readonly espApp?: GhidraEspAppImport & { readonly plan: string };
   readonly languageOverride?: GhidraLanguageOverride;
   readonly disabledAnalyzers?: readonly string[];
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
@@ -494,6 +500,16 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           platform,
         );
       }
+      let espApp: GhidraHeadlessArgumentOptions["espApp"];
+      if (this.options.espApp !== undefined) {
+        const { plan, ...language } = this.options.espApp;
+        const planPath = join(
+          dirname(paths.descriptorPath),
+          "esp-app-regions.txt",
+        );
+        await writeGhidraRuntimeFile(planPath, plan, platform);
+        espApp = { ...language, planPath };
+      }
       let disabledAnalyzersPath: string | undefined;
       if (
         this.options.disabledAnalyzers !== undefined &&
@@ -563,6 +579,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         ...(this.options.elfImageBase === undefined
           ? {}
           : { elfImageBase: this.options.elfImageBase }),
+        ...(espApp === undefined ? {} : { espApp }),
         ...(this.options.gamecubeDol === undefined ||
         gamecubeDolSectionPath === undefined
           ? {}
@@ -959,6 +976,7 @@ export interface GhidraHeadlessArgumentOptions {
     readonly compilerSpecId?: string;
     readonly sectionFilePath: string;
   };
+  readonly espApp?: GhidraEspAppImport & { readonly planPath: string };
   readonly languageOverride?: GhidraLanguageOverride;
   readonly elfImageBase?: string;
   readonly disabledAnalyzersPath?: string;
@@ -1045,6 +1063,28 @@ export const ghidraHeadlessArguments = (
   const rawBinary = options.rawBinary;
   const existing = options.existingProject;
   const gamecubeDol = options.gamecubeDol;
+  const espApp = options.espApp;
+  if (
+    espApp !== undefined &&
+    ((options.platform ?? HOST_PLATFORM.platform) === "win32" ||
+      existing !== undefined ||
+      options.packedProgramPath !== undefined ||
+      rawBinary !== undefined ||
+      gamecubeDol !== undefined ||
+      override !== undefined ||
+      options.dosMz === true ||
+      options.dosCom !== undefined ||
+      options.psp === true ||
+      options.mipsSoftFloat === true ||
+      options.xtensaCall0 === true ||
+      options.riscvCallingConvention !== undefined ||
+      options.riscvLoadPreparation !== undefined ||
+      options.elfImageBase !== undefined ||
+      options.seedPath !== undefined ||
+      options.disabledAnalyzersPath !== undefined ||
+      options.analyzerOptionsPath !== undefined)
+  )
+    throw new GhidraAdmissionError("esp_app_combined");
   validateExistingProjectOptions(options);
   if (
     gamecubeDol !== undefined &&
@@ -1134,6 +1174,11 @@ export const ghidraHeadlessArguments = (
     !/^[0-9a-f]{1,8}$/u.test(options.elfImageBase)
   )
     throw new GhidraAdmissionError("elf_image_base_format");
+  const binaryLoader =
+    rawBinary ??
+    (espApp === undefined
+      ? undefined
+      : { ...espApp, baseAddr: "0", applyProcessorLabels: false });
   return [
     options.projectRoot,
     existing?.projectName ?? "rea-project",
@@ -1174,7 +1219,7 @@ export const ghidraHeadlessArguments = (
                     "-cspec",
                     "default",
                   ]
-                : rawBinary === undefined
+                : binaryLoader === undefined
                   ? options.psp === true
                     ? [
                         "-loader",
@@ -1207,14 +1252,14 @@ export const ghidraHeadlessArguments = (
                       "-loader",
                       "BinaryLoader",
                       "-loader-baseAddr",
-                      rawBinary.baseAddr,
-                      ...(rawBinary.applyProcessorLabels === false
+                      binaryLoader.baseAddr,
+                      ...(binaryLoader.applyProcessorLabels === false
                         ? ["-loader-applyLabels", "false"]
                         : []),
                       "-processor",
-                      rawBinary.languageId,
+                      binaryLoader.languageId,
                       "-cspec",
-                      rawBinary.compilerSpecId,
+                      binaryLoader.compilerSpecId,
                     ]),
         ]
       : ["-process", existing.programName]),
@@ -1248,6 +1293,15 @@ export const ghidraHeadlessArguments = (
           rawBinary.entryContext === undefined
             ? "language-default"
             : `${rawBinary.entryContext.register}=${rawBinary.entryContext.value}`,
+        ]),
+    ...(espApp === undefined
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.prepareEspApp),
+          espApp.languageId,
+          espApp.compilerSpecId,
+          espApp.planPath,
         ]),
     ...(gamecubeDol === undefined
       ? []

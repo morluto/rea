@@ -7,8 +7,10 @@ import type {
 } from "../formatMetadata/firmwareMetadata.js";
 import {
   ESP_CHIP_TABLE_SOURCE,
-  classifyEspSegment,
+  espSegmentPlacement,
   espChipForId,
+  espDeclaredPageBytes,
+  espDeclaredPageNote,
   espPageSizedMappingAmbiguity,
   espSegmentLengthLimit,
   type EspChip,
@@ -101,7 +103,9 @@ export const ESP_IMAGE_LIMITATIONS = {
   unknownChip: (chipId: number): string =>
     `ESP image chip_id 0x${chipId.toString(16).padStart(4, "0")} is not in the ${ESP_CHIP_TABLE_SOURCE} chip table; chip, ISA and segment classification are unknown.`,
   unclassifiedPages: (target: string, low: number, high: number): string =>
-    `${target} maps flash through 256 MMU pages of the bootloader's configured size, which the image does not record; segments from ${offsetText(low)} to ${offsetText(high)} are unclassified.`,
+    `${target} maps flash through 256 MMU pages, and this image declares no page size that covers every segment; segments from ${offsetText(low)} to ${offsetText(high)} are unclassified.`,
+  declaredPages: (target: string, pageBytes: number, low: number): string =>
+    `${target} flash placement from ${offsetText(low)} ${espDeclaredPageNote(pageBytes)}`,
   segmentLengthUnaligned: (index: number, length: number): string =>
     `ESP image segment ${String(index)} length ${offsetText(length)} is not a multiple of 4; ESP-IDF rejects such an image.`,
   segmentLengthTooLarge: (
@@ -190,10 +194,11 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
           first.headerOffset + ESP_IMAGE_SEGMENT_HEADER_BYTES,
           limitations,
         );
+  const pageBytes = espDeclaredPageBytes(chip, descriptor);
   const segments = observed.segments.map((segment) =>
-    segmentFacts(observed, segment, chip),
+    segmentFacts(observed, segment, chip, pageBytes),
   );
-  limitations.push(...segmentLimitations(chipId, chip, segments));
+  limitations.push(...segmentLimitations(chipId, chip, segments, pageBytes));
   reportAddressOverlap(segments, limitations);
   const truncated = truncation(observed, segments, limitations);
   const checksum = checksumFacts(observed, truncated, limitations);
@@ -366,6 +371,7 @@ const segmentFacts = (
   observed: EspImageObservations,
   segment: ObservedSegmentHeader,
   chip: EspChip | undefined,
+  pageBytes?: number,
 ): EspImageSegment => {
   const dataOffset = segment.headerOffset + ESP_IMAGE_SEGMENT_HEADER_BYTES;
   return {
@@ -380,7 +386,8 @@ const segmentFacts = (
       load_addr: segment.loadAddress,
       data_len: segment.length,
       header_offset: segment.headerOffset,
-      classification: classifyEspSegment(chip, segment.loadAddress),
+      classification: espSegmentPlacement(chip, segment.loadAddress, pageBytes)
+        .classification,
     },
   };
 };
@@ -409,23 +416,29 @@ const segmentLimitations = (
   chipId: number,
   chip: EspChip | undefined,
   segments: readonly EspImageSegment[],
+  pageBytes: number | undefined,
 ): string[] => {
   const limitations: string[] = [];
-  const ambiguity =
-    chip === undefined ? undefined : espPageSizedMappingAmbiguity(chip);
   if (chip === undefined)
     limitations.push(ESP_IMAGE_LIMITATIONS.unknownChip(chipId));
-  else if (
-    ambiguity !== undefined &&
-    segments.some(({ metadata }) => metadata.classification === "unknown")
-  )
-    limitations.push(
-      ESP_IMAGE_LIMITATIONS.unclassifiedPages(
-        chip.target,
-        ambiguity.low,
-        ambiguity.high,
-      ),
-    );
+  else if (chip.pageSizedMapping !== undefined) {
+    const { low, high } = espPageSizedMappingAmbiguity(chip.pageSizedMapping);
+    if (
+      pageBytes !== undefined &&
+      segments.some(
+        ({ metadata }) =>
+          metadata.classification === "mapped" &&
+          metadata.load_addr + metadata.data_len > low,
+      )
+    )
+      limitations.push(
+        ESP_IMAGE_LIMITATIONS.declaredPages(chip.target, pageBytes, low),
+      );
+    if (segments.some(({ metadata }) => metadata.classification === "unknown"))
+      limitations.push(
+        ESP_IMAGE_LIMITATIONS.unclassifiedPages(chip.target, low, high),
+      );
+  }
   const lengthLimit =
     chip === undefined ? undefined : espSegmentLengthLimit(chip);
   for (const { metadata } of segments) {

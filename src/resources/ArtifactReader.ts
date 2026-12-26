@@ -309,6 +309,7 @@ export interface ArtifactReader {
   open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable>;
   provenance(): readonly ArtifactCommand[];
   formatMetadata?(): ArtifactFormatMetadata | undefined;
+  rootLimitations?(): readonly string[];
   containerIntegrity?(): ArtifactContainerIntegrityPair | undefined;
   prepareContainer?(
     expectedSha256: string,

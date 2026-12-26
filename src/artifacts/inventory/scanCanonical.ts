@@ -588,7 +588,10 @@ const buildInventorySnapshot = async (
     path,
     formatMetadata: input.jvmClass ?? reader?.formatMetadata?.(),
   });
-  rootOccurrence.limitations.push(...(input.recognitionLimitations ?? []));
+  rootOccurrence.limitations.push(
+    ...(reader?.rootLimitations?.() ?? []),
+    ...(input.recognitionLimitations ?? []),
+  );
   for (const occurrence of input.occurrences)
     if (
       occurrence.parent_occurrence_id === null &&

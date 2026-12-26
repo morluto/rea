@@ -11,12 +11,16 @@ Arguments:
 
 Options:
   --snapshot <string>                                                                         Load and update a local analysis snapshot
-  --target-format <dos-com|raw-binary|gamecube-dol>                                           Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection
+  --target-format <dos-com|raw-binary|gamecube-dol|esp-app-program>                           Explicit interpretation: dos-com or raw-binary (headerless), gamecube-dol (GameCube/Wii DOL, never auto-detected), or esp-app-program (one ESP RISC-V app in a flash dump); omission preserves header-based detection
   --architecture <6502|8051|x86|x86_64|arm|arm64|m68k>                                        Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol
   --entry-point <string>                                                                      Caller-supplied code entry address (0xhex), also the load address without --base-address; required with --target-format raw-binary unless --architecture-variant is given, optional with gamecube-dol (must equal the DOL header entry)
   --base-address <string>                                                                     Address of raw file offset 0 (0xhex), separate from --entry-point; only with --architecture-variant
   --architecture-variant <armv6-m|armv7-m|armv7e-m|armv8-m.base|armv8-m.main|armv8.1-m.main>  ARM M-profile variant of a raw image, decoded in Thumb state; requires --architecture arm and --base-address
   --vector-table-address <string>                                                             Address of the M-profile vector table (0xhex) when --entry-point is omitted and the table is not at --base-address
+  --occurrence-id <string>                                                                    App partition occurrence ID from inspect-artifact on the same ESP flash dump; required with esp-app-program
+  --chip <esp32c3|esp32c6|esp32h2>                                                            Chip declared by the selected app header; required with esp-app-program
+  --flash-offset <string>                                                                     Flash address of the first dump byte (0xhex); only with esp-app-program
+  --partition-table-offset <string>                                                           Flash address of the ESP partition table (0xhex); only with esp-app-program
   --dsym-path <string>                                                                        Load a matching .dSYM bundle for a Mach-O executable
   --function-bounds <string>                                                                  File of function ranges to trust over discovery, one START-END or START+SIZE per line with an optional =NAME (Kuna only)
   --function-bounds-only                                                                      List only the functions in --function-bounds and drop every other one

@@ -6,7 +6,10 @@ import {
 } from "../../../tests/fixtures/analysisExecution.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { inventoryArtifact } from "../../../tests/fixtures/artifactInventory.js";
+import { espImage } from "../../../tests/fixtures/espImage.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { espFlashDump } from "../../domain/firmware/espFlash.fixture.js";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { elf } from "../../domain/binaryTarget.fixture.js";
@@ -43,6 +46,64 @@ it("binds omitted provider subjects to the selected target", async () => {
       ? {}
       : { architecture: target.architecture }),
   });
+});
+
+it("starts a new engine and reads again when another ESP slot holds the same bytes", async () => {
+  const directory = await createTestTempDirectory("rea-esp-slot-switch-");
+  const path = join(directory, "flash.bin");
+  const app = espImage({
+    segments: [{ address: 0x4038_0000, data: Buffer.from("82800000", "hex") }],
+  });
+  await writeFile(
+    path,
+    espFlashDump({
+      parts: [
+        { at: 0x1_0000, bytes: app },
+        { at: 0x2_0000, bytes: app },
+      ],
+    }),
+  );
+  const { occurrences } = await inventoryArtifact(path);
+  const [factory, ota] = ["factory", "ota_0"].map((slot) => ({
+    loadSelection: {
+      format: "esp-app-program" as const,
+      chip: "esp32c3",
+      occurrenceId: occurrences.find(
+        (row) => row.logical_path === `partitions/${slot}.bin`,
+      )!.occurrence_id,
+    },
+  }));
+  const { session, deep } = await openSession();
+  const parameters = { document: "0", address: "0x40380000" };
+  const read = async (selection: typeof factory) => {
+    const opened = await session.open(path, selection);
+    if (!opened.ok) throw opened.error;
+    const observed = await session.execute("address_name", parameters);
+    if (!observed.ok) throw observed.error;
+    const snapshot = session.exportAnalysisSnapshot();
+    if (!snapshot.ok) throw snapshot.error;
+    return { observed: observed.value, snapshot: snapshot.value };
+  };
+  const first = await read(factory);
+  const second = await read(ota);
+  expect(deep.created).toHaveLength(2);
+  expect(second.observed.sourceEvidence).toBeUndefined();
+  expect(second.observed.evidenceId).not.toBe(first.observed.evidenceId);
+  for (const [{ snapshot }, slot] of [
+    [first, factory],
+    [second, ota],
+  ] as const) {
+    expect(snapshot.target.identity.selection).toMatchObject({
+      occurrence_id: slot!.loadSelection.occurrenceId,
+    });
+    expect(
+      snapshot.entries.map(
+        ({ execution }) =>
+          execution.subject.identity.kind === "file" &&
+          execution.subject.identity.selection,
+      ),
+    ).toEqual([snapshot.target.identity.selection]);
+  }
 });
 
 it("retains live source Evidence without replaying a prior observation", async () => {

@@ -486,7 +486,7 @@ with `inspect_analysis_view` and a view such as:
 ```
 
 Collections are `source_files`, `mappings`, `relocations`, `entry_points`,
-`entry_context`, `checks` and DOL `sections`. Optional
+`entry_context`, `checks`, DOL `sections` and ESP app `regions`. Optional
 `indices` select original row indices before paging; empty indices select none.
 Fields are collection-specific. Relocation defaults omit byte payloads; check defaults omit potentially large `expected`/`observed` inventories. Request those fields explicitly when needed. Other collections default to all fields. Metadata recovery remains counted and retained in complete parent Evidence.
 Parent Evidence, collection and `source_index` identify a row, including same-address

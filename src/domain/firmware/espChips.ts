@@ -1,3 +1,5 @@
+import type { EspImageMetadata } from "../formatMetadata/firmwareMetadata.js";
+
 export const ESP_CHIP_TABLE_SOURCE = "ESP-IDF v6.1";
 
 export type EspChipIsa = "xtensa" | "riscv";
@@ -155,39 +157,62 @@ export type EspSegmentClassification =
   | "not-loaded"
   | "unknown";
 
-export const classifyEspSegment = (
+export const espPageSizedMappingAmbiguity = (
+  paged: NonNullable<EspChip["pageSizedMapping"]>,
+): EspAddressRange =>
+  range(
+    pageSizedHigh(paged.low, Math.min(...paged.pageSizes)),
+    pageSizedHigh(paged.low, Math.max(...paged.pageSizes)),
+  );
+
+export const espDeclaredPageBytes = (
+  chip: EspChip | undefined,
+  descriptor: EspImageMetadata["descriptor"],
+): number | undefined => {
+  if (descriptor?.kind !== "app" || descriptor.mmu_page_size === null)
+    return undefined;
+  const bytes = 2 ** descriptor.mmu_page_size;
+  return chip?.pageSizedMapping?.pageSizes.includes(bytes) === true
+    ? bytes
+    : undefined;
+};
+
+export const espDeclaredPageNote = (pageBytes: number): string =>
+  `uses the app descriptor's ${String(pageBytes / 1024)} KiB MMU page size. Bootloaders from ESP-IDF v5.4 apply it. An older bootloader must be built with the same size.`;
+
+export const espSegmentPlacement = (
   chip: EspChip | undefined,
   address: number,
-): EspSegmentClassification => {
-  if (chip === undefined) return "unknown";
-  const mapped = isMapped(chip, address);
-  if (mapped === undefined) return "unknown";
-  if (mapped) return "mapped";
-  return address < RESERVED_ADDRESS_LIMIT ? "not-loaded" : "loaded";
-};
+  pageBytes?: number,
+): { classification: EspSegmentClassification; endExclusive: number } => {
+  if (chip === undefined)
+    return { classification: "unknown", endExclusive: 0x1_0000_0000 };
+  if (address < RESERVED_ADDRESS_LIMIT)
+    return {
+      classification: "not-loaded",
+      endExclusive: RESERVED_ADDRESS_LIMIT,
+    };
 
-export const espPageSizedMappingAmbiguity = (
-  chip: EspChip,
-): EspAddressRange | undefined => {
+  let endExclusive = 0x1_0000_0000;
+  for (const { low, high } of chip.mapped) {
+    if (address < low) endExclusive = Math.min(endExclusive, low);
+    else if (address < high)
+      return { classification: "mapped", endExclusive: high };
+  }
   const paged = chip.pageSizedMapping;
-  return paged === undefined
-    ? undefined
-    : range(
-        pageSizedHigh(paged.low, Math.min(...paged.pageSizes)),
-        pageSizedHigh(paged.low, Math.max(...paged.pageSizes)),
-      );
-};
-
-const isMapped = (chip: EspChip, address: number): boolean | undefined => {
-  if (chip.mapped.some(({ low, high }) => address >= low && address < high))
-    return true;
-  const paged = chip.pageSizedMapping;
-  if (paged === undefined || address < paged.low) return false;
-  if (address < pageSizedHigh(paged.low, Math.min(...paged.pageSizes)))
-    return true;
-  return address < pageSizedHigh(paged.low, Math.max(...paged.pageSizes))
-    ? undefined
-    : false;
+  if (paged !== undefined) {
+    if (address < paged.low) endExclusive = Math.min(endExclusive, paged.low);
+    else {
+      const { low, high } = espPageSizedMappingAmbiguity(paged);
+      const mappedHigh =
+        pageBytes === undefined ? low : pageSizedHigh(paged.low, pageBytes);
+      if (address < mappedHigh)
+        return { classification: "mapped", endExclusive: mappedHigh };
+      if (address < high)
+        return { classification: "unknown", endExclusive: high };
+    }
+  }
+  return { classification: "loaded", endExclusive };
 };
 
 const pageSizedHigh = (low: number, pageSize: number): number =>

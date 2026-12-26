@@ -7,6 +7,8 @@ import type { CliResult } from "../support/cli/cliResult.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { callOk } from "../support/mcp/toolResult.js";
 import {
   ESP32C3_APP_SEGMENTS,
   ESP32C3_BOOTLOADER_SEGMENTS,
@@ -56,7 +58,14 @@ cliTest(
     expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
       "inspect_esp_nvs",
       "inspect_artifact",
+      "open_binary",
     ]);
+    expect(inspection.next_probes.at(-1)).toMatchObject({
+      authority: "native-analysis-provider",
+      rationale: expect.stringMatching(
+        /occurrence_id.*logical_path.*esp32c3.*esp32c6.*esp32h2.*esp-app-program/u,
+      ),
+    });
     expect(graph.manifest.root_format).toBe("esp-flash-image");
     expect(root).toMatchObject({
       kind: "esp-flash-image",
@@ -320,5 +329,68 @@ cliTest(
     expect(readArtifactInspection(complete).graph.manifest.root_format).toBe(
       "esp-flash-image",
     );
+  },
+);
+
+cliTest.skipIf(process.platform === "win32")(
+  "names the program format when an engine is asked to read an ESP flash container",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-esp-program-route-");
+    const path = join(directory, "flash.bin");
+    await writeFile(
+      path,
+      espFlashDump({
+        bootloader: {
+          at: 0,
+          bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
+        },
+        parts: [
+          { at: 0x1_0000, bytes: espImage({ segments: ESP32C3_APP_SEGMENTS }) },
+        ],
+      }),
+    );
+    for (const selection of [["--provider", "ghidra"], []]) {
+      const refused = await cli.run({
+        arguments: ["list-procedures", path, ...selection, "--json"],
+      });
+      expect(refused.exitCode, refused.stderr).toBe(1);
+      expect(refused.json).toMatchObject({
+        code: "capability_unavailable",
+        retry_class: "change_first",
+        remediation: {
+          action: expect.stringMatching(
+            /--provider ghidra, --target-format "esp-app-program".*--occurrence-id.*--chip.*inspect-artifact.*path/u,
+          ),
+        },
+        details: { selection_reason: "target_unsupported" },
+      });
+    }
+    const call = await cli.sharedMcpCall!();
+    const refusal = {
+      error: {
+        code: "capability_unavailable",
+        retry_class: "change_first",
+        remediation: {
+          action: expect.stringMatching(
+            /provider_id "ghidra", format "esp-app-program".*occurrence_id.*chip.*inspect_artifact.*path/u,
+          ) as unknown,
+        },
+        details: { selection_reason: "target_unsupported" },
+      },
+    };
+    expect(
+      parseMcpToolError(
+        await call("open_binary", { path, provider_id: "ghidra" }),
+      ),
+    ).toMatchObject(refusal);
+    await callOk(call, "inspect_artifact", { path });
+    await callOk(call, "open_binary", { path });
+    try {
+      expect(
+        parseMcpToolError(await call("list_procedures", {})),
+      ).toMatchObject(refusal);
+    } finally {
+      await callOk(call, "close_binary");
+    }
   },
 );

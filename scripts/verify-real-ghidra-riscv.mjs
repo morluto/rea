@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { verifyEspAppSlots } from "../tests/conformance/ghidra/esp-app-checks.mjs";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
@@ -331,6 +332,58 @@ try {
     );
   }
 
+  const reply = async (name, args = {}) => {
+    throwIfInterrupted();
+    const result = await client.callTool(
+      { name, arguments: args },
+      { timeout: 240000, signal: commandInterruption.signal },
+    );
+    if (result.isError !== true) {
+      const validate = validators.get(name);
+      assert.ok(
+        validate(JSON.parse(mcpTextValue(result))),
+        `${name}: ${JSON.stringify(validate.errors)}`,
+      );
+    }
+    return result;
+  };
+
+  const esp_app_slots = await verifyEspAppSlots({
+    workspace,
+    call: async (name, args) => {
+      const result = await reply(name, args);
+      return ["open_binary", "close_binary"].includes(name)
+        ? requireMcpLifecycleResult(result, name)
+        : parseEvidence(requireMcpOutput(result, name));
+    },
+    readCli: async (path, occurrence, address) => {
+      const { stdout } = await execOwned(
+        process.execPath,
+        [
+          entrypoint,
+          "read-bytes",
+          path,
+          address,
+          "--length",
+          "4",
+          "--target-format",
+          "esp-app-program",
+          "--chip",
+          "esp32c3",
+          "--occurrence-id",
+          occurrence,
+          "--provider",
+          "ghidra",
+          "--detail",
+          "complete",
+          "--json",
+        ],
+        { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+      );
+      return parseEvidence(JSON.parse(stdout));
+    },
+  });
+  reports.push({ esp_app_slots });
   const callSites = [];
   const typed = [];
   let farCalls;
@@ -898,20 +951,6 @@ try {
     reservation.index,
   );
   const layoutCaller = (fixture, limitations) => {
-    const reply = async (name, args) => {
-      const result = await client.callTool(
-        { name, arguments: args },
-        { timeout: 240000, signal: commandInterruption.signal },
-      );
-      if (result.isError !== true) {
-        const validate = validators.get(name);
-        assert.ok(
-          validate(JSON.parse(mcpTextValue(result))),
-          `${name}: ${JSON.stringify(validate.errors)}`,
-        );
-      }
-      return result;
-    };
     const delivered = linkedSessionLimitationReader(reply);
     return async (name, args = {}) => {
       const result = await reply(name, args);

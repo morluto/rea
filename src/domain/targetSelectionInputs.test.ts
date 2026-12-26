@@ -4,6 +4,7 @@ import {
   openBinaryLoadSelection,
 } from "../contracts/sessionLifecycleInputs.js";
 import type { BinaryTarget } from "./binaryTargetTypes.js";
+import { espAppTargetFixture } from "./espAppTarget.fixture.js";
 import { admittedRawLoad, vectorTableWords } from "./rawBinary.fixture.js";
 import { targetSelectionInputs } from "./targetSelectionInputs.js";
 
@@ -83,3 +84,35 @@ it.each([
     else expect(proposed).not.toHaveProperty("base_address");
   },
 );
+
+it("repeats an ESP app selection with explicit controls and preserves omission", () => {
+  const app = espAppTargetFixture("ota_0");
+  const required = {
+    format: "esp-app-program",
+    occurrence_id: app.espApp.occurrence_id,
+    chip: "esp32c3",
+  };
+  const selection = targetSelectionInputs(app);
+  expect(selection).toEqual({
+    ...required,
+    flash_offset: "0x0",
+    partition_table_offset: "0x9000",
+  });
+  expect(
+    targetSelectionInputs({
+      ...app,
+      espFlash: {
+        selected: true,
+        flashOffset: null,
+        partitionTableOffset: null,
+      },
+    }),
+  ).toEqual(required);
+  expect(
+    openBinaryInputSchema.parse({
+      path: app.path,
+      provider_id: "ghidra",
+      ...selection,
+    }),
+  ).toMatchObject(selection);
+});
