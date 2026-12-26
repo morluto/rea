@@ -164,6 +164,14 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
             : `REA's Binary Ninja adapter admits PE, ELF and thin Mach-O executables, not ${target.format} inputs.`,
         diagnostics,
       };
+    if (target.architecture === "arm64_32")
+      return {
+        status: "unsupported",
+        code: "architecture_unsupported",
+        reason:
+          "REA has not verified Binary Ninja GUI analysis for arm64_32 Mach-O files. Use inspect_macho for static inspection.",
+        diagnostics: { ...diagnostics, architecture: target.architecture },
+      };
     return { status: "supported", code: null, reason: null, diagnostics };
   }
 

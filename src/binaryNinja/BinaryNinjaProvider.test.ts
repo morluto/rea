@@ -409,6 +409,34 @@ describe("Binary Ninja provider", () => {
     });
   });
 
+  it("distinguishes arm64_32 from arm64 before contacting the GUI", () => {
+    const candidate = provider();
+    const thin = {
+      path: "/fixtures/watch.o",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "mach-o",
+    } as const;
+    expect(
+      candidate.inspectTargetSupport({
+        ...thin,
+        architecture: "arm64",
+        availableArchitectures: ["arm64"],
+      }).status,
+    ).toBe("supported");
+    expect(
+      candidate.inspectTargetSupport({
+        ...thin,
+        architecture: "arm64_32",
+        availableArchitectures: ["arm64_32"],
+      }),
+    ).toMatchObject({
+      status: "unsupported",
+      code: "architecture_unsupported",
+      diagnostics: { architecture: "arm64_32" },
+    });
+  });
+
   it("admits PE, ELF and thin Mach-O executables only", async () => {
     const candidate = provider(
       await registration({ url: "http://127.0.0.1:24642/mcp" }),
