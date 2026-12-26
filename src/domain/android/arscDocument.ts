@@ -21,18 +21,10 @@ import {
   type ChunkHeader,
 } from "./axmlDocument.js";
 
-/**
- * Android compiled resource table decoder: parses the ResTable chunk stream
- * (global string pool, packages, type specs and typed entries) and renders a
- * deterministic XML projection naming every entry by its key. Values come
- * only from declared data; string values resolve through the table's own
- * global string pool and unresolved references stay numeric.
- */
 const CHUNK_STRING_POOL = 0x0001;
 const CHUNK_PACKAGE = 0x0200;
 const CHUNK_TYPE_SPEC = 0x0202;
 const CHUNK_TYPE = 0x0201;
-// Defined AOSP package members we deliberately do not project yet.
 const CHUNK_LIBRARY = 0x0203;
 const CHUNK_OVERLAYABLE = 0x0204;
 const CHUNK_OVERLAYABLE_POLICY = 0x0205;
@@ -43,7 +35,6 @@ const SPEC_PUBLIC = 0x40000000;
 const NO_ENTRY = 0xffffffff;
 
 const RES_VALUE_BYTES = 8;
-/** ResTable_package headers before the Android O typeIdOffset tail field. */
 const PACKAGE_HEADER_MIN_BYTES = 284;
 const PACKAGE_HEADER_ID_OFFSET_BYTES = 288;
 const TYPE_SPEC_HEADER_BYTES = 16;
@@ -60,7 +51,6 @@ const ARSC_MAX_STRING_BYTES = 64 * 1024 * 1024;
 const ARSC_MAX_ENTRIES = 0x100000;
 const ARSC_MAX_OUTPUT_BYTES = 96 * 1024 * 1024;
 
-/** Resource admission for one decode; every bound is caller-adjustable. */
 export interface ArscDecodeLimits {
   readonly fileBytes: number;
   readonly packages: number;
@@ -70,7 +60,6 @@ export interface ArscDecodeLimits {
   readonly outputBytes: number;
 }
 
-/** Built-in admission applied when neither caller nor configuration acts. */
 export const DEFAULT_ARSC_DECODE_LIMITS: ArscDecodeLimits = {
   fileBytes: ARSC_MAX_FILE_BYTES,
   packages: ARSC_MAX_PACKAGES,
@@ -80,7 +69,6 @@ export const DEFAULT_ARSC_DECODE_LIMITS: ArscDecodeLimits = {
   outputBytes: ARSC_MAX_OUTPUT_BYTES,
 };
 
-/** Recovery instructions naming the adjustable control for one limit. */
 const arscRecovery = (parameter: string): string =>
   `Raise it through artifact_limits.arsc.${parameter} on the next call.`;
 
@@ -92,11 +80,8 @@ export interface ArscDocumentImage {
     readonly string_count: number;
     readonly declared_size: number;
   };
-  /** The deterministic decoded XML text as UTF-8 bytes. */
   readonly xml: Uint8Array;
-  /** Every declared chunk was walked to the declared document size. */
   readonly terminated: boolean;
-  /** Carrier or package bytes exist that were skipped or never interpreted. */
   readonly unexamined: boolean;
   readonly limitations: readonly string[];
 }
@@ -132,10 +117,6 @@ const arscLimitFailure = (
     },
   });
 
-/**
- * Package name lives in a fixed 128-slot UTF-16 array terminated by NUL.
- * Unpaired surrogates fail decoding instead of leaking U+FFFD into XML.
- */
 const readPackageName = (
   reader: BinaryReader,
   base: number,
@@ -156,11 +137,6 @@ const readPackageName = (
   }
 };
 
-/**
- * Packed 5-bit letter/digit triplets used by AOSP ResTable_config: the first
- * character sits in the lowest five bits and each character is `base`-offset
- * ('a' for language letters, '0' for region digits).
- */
 const unpackLocale = (packed: number, base: number): string =>
   String.fromCharCode(
     base + (packed & 0x1f),
@@ -214,12 +190,6 @@ const NAVIGATIONS = [
 const lookup = (table: readonly string[], index: number): string =>
   table[index] ?? `unknown${index}`;
 
-/**
- * Render the ResTable_config qualifier suffix for a type chunk. Only fields
- * inside the declared config size are read. Undecoded encodings and fields
- * that live past the layout we interpret stay explicit instead of collapsing
- * into `default`.
- */
 const renderConfig = (
   reader: BinaryReader,
   base: number,
@@ -286,15 +256,11 @@ const renderConfig = (
     if (smallestWidth !== 0) parts.push(`sw${smallestWidth}dp`);
   }
   if (size >= 36) {
-    // Resource qualifiers such as `w720dp` land in the dp fields; the
-    // pixel fields above are the legacy runtime screen size.
     const widthDp = reader.u16(base + 32);
     const heightDp = reader.u16(base + 34);
     if (widthDp !== 0) parts.push(`w${widthDp}dp`);
     if (heightDp !== 0) parts.push(`h${heightDp}dp`);
   }
-  // Fields past the interpreted layout are reported instead of silently
-  // folded into a default-looking label.
   if (size > 36) parts.push(`fields${size}`);
   return parts.length === 0 ? "default" : parts.join("-");
 };
@@ -414,11 +380,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
             `projected output exceeds the ${limits.outputBytes}-byte bound. ` +
               arscRecovery("output_bytes"),
           );
-    /**
-     * Emit a line assembled from static fragments and escaped attribute
-     * values, charging the exact encoded size before materializing it.
-     * Static fragments are ASCII-only by construction.
-     */
     const emitXml = (
       parts: readonly (string | { attr: string })[],
     ): Result<never, RegionDecodeFailure> | undefined => {
@@ -452,7 +413,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
     let unrenderedValues = 0;
     let globalPool: StringPool | undefined;
 
-    /** Walk a type chunk's entries inside [base, base+size). */
     const emitType = (
       base: number,
       header: ChunkHeader,
@@ -491,9 +451,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
           `type entries start ${entriesStart} lies outside the chunk`,
         );
       const slotBytes = offset16 ? 2 : 4;
-      // The complete offset table must end at or before entriesStart;
-      // otherwise entry data and offsets overlap and the same bytes decode
-      // as both table slots and resource records.
       if (header.headerSize + count * slotBytes > entriesStart)
         return formatFailure(
           `type ${typeId} declares ${count} entry offsets past the table end`,
@@ -508,8 +465,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
             arscRecovery("entries"),
           count,
         );
-      // Resource IDs pack type and entry into 8/16-bit fields; wider values
-      // collide distinct resources onto one exported ID.
       if (typeId + typeIdOffset > 0xff)
         return formatFailure(
           `type ${typeId} with id offset ${typeIdOffset} escapes the 8-bit type field`,
@@ -533,8 +488,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
       ]);
       if (failing !== undefined) return failing;
       const entriesBase = base + entriesStart;
-      // Sparse slots pair a u16 entry index with a u16 offset in 4-byte
-      // units; offset16 slots are plain u16 offsets in 4-byte units.
       const slotAt = (i: number): { index: number; rel: number } => {
         const at = base + header.headerSize + i * slotBytes;
         if (sparse) {
@@ -555,8 +508,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
         if (rel === NO_ENTRY) continue;
         const entryBase = entriesBase + rel;
         if (compact) {
-          // Compact entries are fixed 8-byte records: the upper byte of the
-          // flag field carries the data type and no Res_value follows.
           if (rel + 8 > header.size - entriesStart)
             return formatFailure(
               `compact entry ${index} of type ${typeId} lies outside the entry block`,
@@ -644,7 +595,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
               arscRecovery("entries"),
           );
         if ((entryFlags & ENTRY_COMPLEX) === 0) {
-          // The Res_value record sits after the variable-size entry header.
           const valueAt = entryBase + entrySize;
           if (valueAt + RES_VALUE_BYTES > base + header.size)
             return formatFailure(
@@ -727,7 +677,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
       return emitOrLimit("    </type>\n");
     };
 
-    // The table is a global string pool followed by package chunks.
     if (!emit("<resources>\n"))
       return arscLimitFailure(
         "output_bytes",
@@ -790,7 +739,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
           return formatFailure(
             "package string pool offsets point inside the package header",
           );
-        // The two pools lead the package body at their declared offsets.
         const typePoolHeader = readChunk(cursor + typeStringsAt, packageEnd);
         if (!typePoolHeader.ok) return typePoolHeader;
         const keyPoolHeader = readChunk(cursor + keyStringsAt, packageEnd);
@@ -830,9 +778,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
           },
         );
         if (!keyStrings.ok) return keyStrings;
-        // Account for every byte before the walked body: spans ahead of
-        // the first pool or between the two pools are otherwise invisible
-        // to coverage, while overlapping pools cannot both be genuine.
         const firstPoolAt = Math.min(typeStringsAt, keyStringsAt);
         const firstPool =
           typeStringsAt <= keyStringsAt ? typePoolHeader : keyPoolHeader;
@@ -846,7 +791,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
           return formatFailure(
             "package type/key string pools overlap each other",
           );
-        // Walk the remaining package body after the larger pool offset.
         let inner = cursor + secondPoolAt;
         const last =
           inner === cursor + typeStringsAt ? typePoolHeader : keyPoolHeader;
@@ -985,10 +929,6 @@ class BufferedArscDecoder implements RegionDecoder<ArscDocumentImage> {
   }
 }
 
-/**
- * Create a bounded buffered decoder for an admitted ResTable carrier. The
- * decoder accumulates bytes up to the file bound and parses on finish.
- */
 export const createArscDecoder = (
   fileBytes: number,
   limits: ArscDecodeLimits = DEFAULT_ARSC_DECODE_LIMITS,

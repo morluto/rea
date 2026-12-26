@@ -14,12 +14,6 @@ import type {
   RegionDecoder,
 } from "../firmware/regionDecoder.js";
 
-/**
- * Android binary XML decoder: parses the ResXMLTree chunk stream (string
- * pool, resource map, element tree) and renders the deterministic XML text.
- * Names, values and structure come only from declared data; typed values are
- * rendered literally and unresolved resource references stay numeric.
- */
 const CHUNK_STRING_POOL = 0x0001;
 const CHUNK_RESOURCE_MAP = 0x0180;
 const CHUNK_START_NAMESPACE = 0x0100;
@@ -30,13 +24,8 @@ const CHUNK_CDATA = 0x0104;
 
 const STRING_POOL_UTF8 = 0x00000100;
 export const NO_INDEX = 0xffffffff;
-/** XML 1.0 forbids these characters anywhere in the projected text. */
 export const FORBIDDEN_XML =
   /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/;
-/**
- * Element names, attribute names and declared prefixes must be XML NCNames;
- * a colon can never appear because prefixes are tracked separately.
- */
 const XML_NCNAME = /^[\p{L}_][\p{L}\p{N}\p{M}._·-]*$/u;
 const ANDROID_NS_URI = "http://schemas.android.com/apk/res/android";
 const ANDROID_ATTR_ID_MIN = 0x01010000;
@@ -70,7 +59,6 @@ const AXML_MAX_NAMESPACES = 0x8000;
 const AXML_MAX_DEPTH = 4096;
 const AXML_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
-/** Resource admission for one decode; every bound is caller-adjustable. */
 export interface AxmlDecodeLimits {
   readonly fileBytes: number;
   readonly strings: number;
@@ -82,7 +70,6 @@ export interface AxmlDecodeLimits {
   readonly outputBytes: number;
 }
 
-/** Built-in admission applied when neither caller nor configuration acts. */
 export const DEFAULT_AXML_DECODE_LIMITS: AxmlDecodeLimits = {
   fileBytes: AXML_MAX_FILE_BYTES,
   strings: AXML_MAX_STRINGS,
@@ -94,19 +81,13 @@ export const DEFAULT_AXML_DECODE_LIMITS: AxmlDecodeLimits = {
   outputBytes: AXML_MAX_OUTPUT_BYTES,
 };
 
-/** Recovery instructions naming the adjustable control for one limit. */
 const axmlRecovery = (parameter: string): string =>
   `Raise it through artifact_limits.axml.${parameter} on the next call.`;
 
 const NODE_HEADER_BYTES = 16;
-/** Fixed attrExt fields after the node header: ns, name and the six u16s. */
 const ATTR_EXT_HEADER_BYTES = 20;
 const ATTRIBUTE_BYTES = 20;
 
-/**
- * AOSP Res_value complex radix multipliers, indexed by the data radix bits:
- * radix 0 keeps the mantissa integral, radix 3 scales it by 2^-23.
- */
 const RADIX_MULTS = [1, 1 / (1 << 7), 1 / (1 << 15), 1 / (1 << 23)];
 const DIMENSION_UNITS = ["px", "dip", "sp", "pt", "in", "mm"];
 const FRACTION_UNITS = ["%", "%p"];
@@ -128,11 +109,8 @@ export interface AxmlDocumentImage {
     readonly namespace_count: number;
     readonly declared_size: number;
   };
-  /** The deterministic decoded XML text as UTF-8 bytes. */
   readonly xml: Uint8Array;
-  /** Every declared chunk was walked to the declared document size. */
   readonly terminated: boolean;
-  /** Carrier or chunk bytes exist that were never interpreted. */
   readonly unexamined: boolean;
   readonly limitations: readonly string[];
 }
@@ -211,16 +189,11 @@ export class StringPool {
     return this.#strings.length;
   }
 
-  /** Undefined for the 0xFFFFFFFF no-index; null for an out-of-range index. */
   get(index: number): string | undefined | null {
     if (index === NO_INDEX) return undefined;
     return index < this.#strings.length ? (this.#strings[index] ?? null) : null;
   }
 
-  /**
-   * Memoized XML NCName check per pool index so repeated namespace or
-   * element records referencing a long pool string scan it at most once.
-   */
   isNcName(index: number): boolean {
     if (index === NO_INDEX || index >= this.#strings.length) return false;
     let cache = this.#ncNameValid;
@@ -271,8 +244,6 @@ export class StringPool {
       return formatFailure(
         `style count ${styleCount} exceeds string count ${stringCount}`,
       );
-    // The offset table lists stringCount string offsets then styleCount
-    // style offsets; string data must start past both.
     const offsetTableEnd =
       base + header.headerSize + (stringCount + styleCount) * 4;
     if (offsetTableEnd > base + header.size)
@@ -289,15 +260,11 @@ export class StringPool {
       chunkEnd > bufferEnd
     )
       return formatFailure("string pool data lies outside the declared chunk");
-    // Style offsets index into the styles region after the string data;
-    // each must name a record inside that declared extent.
     if (styleCount > 0) {
       if (stylesStart === 0 || base + stylesStart <= dataStart)
         return formatFailure(
           "styles are declared but the styles region is absent",
         );
-      // Style offsets are relative to the styles region itself, so the
-      // first valid record carries offset zero.
       const stylesBytes = chunkEnd - (base + stylesStart);
       for (let i = 0; i < styleCount; i++) {
         const rel = reader.u32(
@@ -311,8 +278,6 @@ export class StringPool {
     }
     const utf8 = (flags & STRING_POOL_UTF8) !== 0;
     const strings: string[] = new Array(stringCount);
-    // Retained strings live as UTF-16; the ceiling counts heap bytes and is
-    // charged from the declared unit count before any string materializes.
     const retained = new Budget(maxStringBytes);
     for (let i = 0; i < stringCount; i++) {
       const rel = reader.u32(base + header.headerSize + i * 4);
@@ -346,10 +311,6 @@ export class StringPool {
 const u16At = (bytes: Uint8Array, at: number): number =>
   bytes[at]! | (bytes[at + 1]! << 8);
 
-/**
- * The declared length in UTF-16 code units without decoding the string, so
- * the retained-byte budget can fail before the text materializes.
- */
 const peekStringUnits = (
   bytes: Uint8Array,
   at: number,
@@ -385,7 +346,6 @@ const readUtf16String = (
   }
   if (cursor + len * 2 > end) return undefined;
   const bytesEnd = cursor + len * 2;
-  // The required UTF-16 NUL must follow the declared characters.
   if (bytesEnd + 2 > end || u16At(bytes, bytesEnd) !== 0) return undefined;
   try {
     return new TextDecoder("utf-16le", {
@@ -404,7 +364,6 @@ const readUtf8String = (
 ): string | undefined => {
   let cursor = at;
   if (cursor >= end) return undefined;
-  // The first length spec (UTF-16 units) is skipped; the second counts bytes.
   let len16 = bytes[cursor]!;
   cursor += 1;
   if ((len16 & 0x80) !== 0) {
@@ -422,7 +381,6 @@ const readUtf8String = (
   }
   if (cursor + len8 > end) return undefined;
   const bytesEnd = cursor + len8;
-  // The required terminator must follow the declared bytes.
   if (bytesEnd >= end || bytes[bytesEnd] !== 0) return undefined;
   let decoded: string;
   try {
@@ -430,7 +388,6 @@ const readUtf8String = (
   } catch {
     return undefined;
   }
-  // The declared UTF-16 length must agree with the decoded text.
   if (decoded.length !== len16) return undefined;
   return decoded;
 };
@@ -448,7 +405,6 @@ export const escapeAttr = (text: string): string =>
     .replaceAll("\t", "&#9;")
     .replaceAll("\n", "&#10;");
 
-/** UTF-8 byte length of escapeXml(text), without materializing it. */
 const escapedTextByteLength = (text: string): number => {
   let bytes = 0;
   for (const ch of text) {
@@ -463,7 +419,6 @@ const escapedTextByteLength = (text: string): number => {
   return bytes;
 };
 
-/** UTF-8 byte length of escapeAttr(text), without materializing it. */
 export const escapedAttrByteLength = (text: string): number => {
   let bytes = 0;
   for (const ch of text) {
@@ -532,8 +487,6 @@ export const renderTypedValue = (
     case TYPE_INT_COLOR_RGB8:
       return `#${(data & 0xffffff).toString(16).padStart(6, "0")}`;
     case TYPE_INT_COLOR_ARGB4:
-      // Compiled 4-bit colors carry expanded channels: each nibble lives in
-      // the high half of its byte, so collapse 0xAARRGGBB back to #argb.
       return `#${(
         (((data >>> 28) & 0xf) << 12) |
         (((data >>> 20) & 0xf) << 8) |
@@ -551,7 +504,6 @@ export const renderTypedValue = (
         .toString(16)
         .padStart(3, "0")}`;
     default:
-      // Reserved and future types keep both the type code and the raw data.
       return `(type 0x${byteToHex(type)})${hexRef(data)}`;
   }
 };
@@ -666,24 +618,11 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
     let resourceMap: readonly number[] = [];
     let resourceMapCount = 0;
     let resourceMapDrops = 0;
-    /** Global declaration order; END_NS removes the tail per AOSP. */
     const nsStack: { prefix: string; uri: string }[] = [];
-    /** Active URI bindings per prefix; the tail is the current binding. */
     const nsByPrefix = new Map<string, string[]>();
-    /** Active prefixes per URI; a set keeps removal linear. */
     const nsByUri = new Map<string, Set<string>>();
-    /**
-     * Declarations awaiting the next open tag, keyed by prefix so a rebind
-     * before any element emits only the latest URI once.
-     */
     const pendingNs = new Map<string, string>();
-    /**
-     * Bindings emitted into the output and still in scope; a declaration is
-     * only re-emitted when the needed binding differs from this state. An
-     * element's own `xmlns=""` reset is recorded as the empty URI.
-     */
     const emittedNs = new Map<string, string>();
-    /** Synthesized prefixes stay stable per URI across the document. */
     const synthNs = new Map<string, string>();
     let nsCount = 0;
     let elementCount = 0;
@@ -694,17 +633,12 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
     let rootSeen = false;
     let uninterpretedChunks = 0;
     const stack: {
-      /** Local-name string value, compared by value at the end tag. */
       localName: string;
-      /** Namespace URI string value; empty when the element has none. */
       nsUri: string;
       name: string;
       text: boolean;
-      /** Direct text or comments forbid layout whitespace inside. */
       mixed: boolean;
-      /** Inherited xml:space="preserve" forbids layout whitespace inside. */
       preserveSpace: boolean;
-      /** Emitted bindings to undo when the element closes. */
       decls: { prefix: string; prior: string | undefined }[];
     }[] = [];
     const out: Uint8Array[] = [];
@@ -734,11 +668,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       return ok(undefined);
     };
 
-    /**
-     * XML comments cannot contain `--` or end with `-`. Runs of dashes are
-     * spaced apart and a trailing dash is padded; the declared text is
-     * otherwise preserved without padding.
-     */
     const sanitizeComment = (text: string): string => {
       let safe = text.replace(
         /-{2,}/g,
@@ -751,7 +680,7 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       `<!--${sanitizeComment(text)}-->`;
 
     const sanitizedCommentByteLength = (text: string): number => {
-      let bytes = 7; // "<!--" + "-->"
+      let bytes = 7;
       let prevDash = false;
       for (const ch of text) {
         if (ch === "-") {
@@ -785,10 +714,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       return ok(undefined);
     };
 
-    /**
-     * ResXMLTree_node carries an optional comment string index at base + 12;
-     * emit it as an XML comment at the node's position, indented to `depth`.
-     */
     const emitNodeComment = (
       base: number,
       depth: number,
@@ -798,8 +723,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       const text = pool.get(index);
       if (text === null || text === undefined)
         return err(formatError(`node comment index ${index} is invalid`));
-      // Indentation inserts whitespace text; suppress it inside mixed
-      // content or xml:space="preserve" so character data stays untouched.
       const parent = stack.at(-1);
       const lead =
         parent !== undefined &&
@@ -809,7 +732,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       return emitComment(lead, text);
     };
 
-    /** Optional names: the absent index yields an empty prefix/name. */
     const nameOf = (index: number): Result<string, RegionDecodeFailure> => {
       const name = pool.get(index);
       if (name === undefined) return ok(NO_PREFIX);
@@ -820,10 +742,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       return ok(name);
     };
 
-    /**
-     * Required names: an absent, empty or non-NCName string cannot name an
-     * element or attribute without corrupting the projected XML.
-     */
     const requireName = (
       index: number,
     ): Result<string, RegionDecodeFailure> => {
@@ -836,14 +754,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       return name;
     };
 
-    /**
-     * An `android:` prefix inferred from the resource map or the canonical URI
-     * needs a synthesized declaration once, on the element where it appears.
-     */
-    /**
-     * An active binding for a URI. Elements accept the default binding first;
-     * attributes cannot use it and take the first prefixed binding instead.
-     */
     const bindingFor = (
       uri: string,
       forAttribute: boolean,
@@ -857,10 +767,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       return forAttribute ? undefined : "";
     };
 
-    /**
-     * Queue `xmlns` text for the element currently being opened when the
-     * output does not already carry the binding in scope.
-     */
     const needDecl = (
       decls: Map<string, string>,
       prefix: string,
@@ -869,10 +775,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       if (emittedNs.get(prefix) !== uri) decls.set(prefix, uri);
     };
 
-    /**
-     * Whether a non-empty prefix can safely represent `uri` on the current tag
-     * without colliding with queued, source-declared or in-scope bindings.
-     */
     const isPrefixUsableFor = (
       decls: Map<string, string>,
       prefix: string,
@@ -887,7 +789,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       return true;
     };
 
-    /** An inferred `android:` prefix needs one synthesized declaration. */
     const inferAndroidPrefix = (
       decls: Map<string, string>,
       forAttribute = false,
@@ -898,8 +799,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         needDecl(decls, name, ANDROID_NS_URI);
         return ok(binding);
       }
-      // Reuse an already synthesized binding when it still belongs to the
-      // Android URI in the current scope and tag declarations.
       const existing = synthNs.get(ANDROID_NS_URI);
       if (
         existing !== undefined &&
@@ -908,9 +807,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         needDecl(decls, existing, ANDROID_NS_URI);
         return ok(`${existing}:`);
       }
-      // The preferred `android` prefix may already be bound to another URI
-      // in scope; rebinding it here would silently change the expanded names
-      // of elements using it, so fall back to an actually unused prefix.
       let prefix = "android";
       if (!isPrefixUsableFor(decls, prefix, ANDROID_NS_URI)) {
         prefix = `android${++androidSynthCount}`;
@@ -929,7 +825,7 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
     ): Result<string, RegionDecodeFailure> => {
       if (nsIndex === NO_INDEX) return ok("");
       const uri = pool.get(nsIndex);
-      if (uri === null || uri === undefined)
+      if (uri === null || uri === undefined || uri === "")
         return err(formatError(`namespace index ${nsIndex} is invalid`));
       const bound = bindingFor(uri, forAttribute);
       if (bound !== undefined) {
@@ -939,23 +835,14 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       }
       if (uri === ANDROID_NS_URI)
         return inferAndroidPrefix(decls, forAttribute);
-      // The xml: prefix is predefined and needs no declaration.
       if (uri === XML_NS_URI) return ok("xml:");
-      // XML Namespaces reserves the xmlns URI: it can never be bound, so a
-      // name in it cannot be projected as a qualified XML name at all.
       if (uri === XMLNS_NS_URI)
         return err(formatError("a name uses the reserved xmlns namespace URI"));
-      // A name in a URI-bound namespace with no usable binding needs a
-      // synthesized prefix declared on the current element; attributes
-      // cannot use the default namespace and elements without one would
-      // lose their URI identity.
       const existing = synthNs.get(uri);
       if (existing !== undefined && isPrefixUsableFor(decls, existing, uri)) {
         needDecl(decls, existing, uri);
         return ok(`${existing}:`);
       }
-      // The generated prefix must be actually unused: a document may have
-      // declared `ns1` itself, or reserved a spec-defined prefix.
       let prefix = `ns${++synthNsCount}`;
       while (!isPrefixUsableFor(decls, prefix, uri))
         prefix = `ns${++synthNsCount}`;
@@ -964,11 +851,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
       return ok(`${prefix}:`);
     };
 
-    // Pre-scan the deterministic chunk order for elements whose direct
-    // content includes character data or node comments. Layout whitespace
-    // inside such an element would join its text, so indentation decisions
-    // need this knowledge before the text itself arrives. Malformed tails
-    // end the scan early; the decoding pass reports them.
     const mixedElements = new Set<number>();
     {
       let scanOrdinal = 0;
@@ -991,9 +873,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         )
           mixedElements.add(scanFrames[scanFrames.length - 1]!);
         if (sType === CHUNK_START_ELEMENT) {
-          // Past the depth or element admission the decoding pass rejects
-          // the document anyway, so the scan must not retain further state
-          // for it either.
           if (
             scanFrames.length >= limits.depth ||
             scanOrdinal >= limits.elements
@@ -1031,9 +910,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         const count = (size - headerSize) / 4;
         if (!Number.isInteger(count))
           return formatFailure("resource map size is not a whole u32 count");
-        // Entries are indexed by string index; anything beyond the pool
-        // is unreachable, so only the addressable prefix is retained. Drop
-        // counts are aggregated so repeated maps cannot grow limitations.
         const reachable = Math.min(count, pool.count);
         resourceMapDrops += count - reachable;
         const map = new Array<number>(reachable);
@@ -1051,9 +927,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         if (prefix === null || uri === null || uri === undefined)
           return formatFailure("namespace declaration has invalid strings");
         const declaredPrefix = prefix ?? NO_PREFIX;
-        // A prefix names a binding, so it obeys the same NCName rule as
-        // element names; spec-reserved prefixes and URIs keep their fixed
-        // counterparts. XML 1.0 forbids binding a nonempty prefix to "".
         if (declaredPrefix !== NO_PREFIX && !pool.isNcName(prefixIndex))
           return formatFailure("namespace prefix is not an XML NCName");
         if (declaredPrefix !== NO_PREFIX && uri === "")
@@ -1083,8 +956,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
             `namespace count exceeds the ${limits.namespaces} bound. ` +
               axmlRecovery("namespaces"),
           );
-        // A rebinding shadows the prefix's older URI; keep both indexes in
-        // sync so URI lookups never return a shadowed prefix.
         const uris = nsByPrefix.get(declaredPrefix);
         if (uris === undefined) nsByPrefix.set(declaredPrefix, [uri]);
         else {
@@ -1121,8 +992,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         const noted = emitNodeComment(base, stack.length);
         if (!noted.ok) return noted;
         nsStack.pop();
-        // A declaration whose scope closed before any element is dead; it
-        // must not surface on the next open tag.
         pendingNs.delete(ended);
         const bound = nsByUri.get(uri);
         if (bound !== undefined) {
@@ -1133,7 +1002,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         uris?.pop();
         const restored = uris?.at(-1);
         if (restored !== undefined) {
-          // The shadowed outer binding of this prefix resumes.
           const list = nsByUri.get(restored);
           if (list === undefined) nsByUri.set(restored, new Set([ended]));
           else list.add(ended);
@@ -1190,41 +1058,25 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         if (!flushed.ok) return flushed;
         const noted = emitNodeComment(base, stack.length);
         if (!noted.ok) return noted;
-        // Render attributes before the open tag so an inferred android:
-        // prefix can still place its declaration inside the same tag. Every
-        // binding the element and its attributes need is queued for this
-        // tag's own xmlns output.
         const decls = new Map<string, string>();
         for (const [prefix, uri] of pendingNs) {
-          // A pending default binding does not apply to a no-namespace
-          // element; it stays queued for an element that uses it.
           if (prefix === NO_PREFIX && nsIndex === NO_INDEX) continue;
           needDecl(decls, prefix, uri);
         }
         for (const [prefix, uri] of [...pendingNs]) {
-          // Drain every binding this element accounts for, whether it is
-          // declared fresh on this tag or already satisfied by the output
-          // scope; otherwise redundant bindings accumulate without bound.
           if (decls.get(prefix) === uri || emittedNs.get(prefix) === uri)
             pendingNs.delete(prefix);
         }
         const elemPrefix =
           nsIndex === NO_INDEX ? ok("") : prefixFor(decls, nsIndex);
         if (!elemPrefix.ok) return elemPrefix;
-        // A no-namespace element under an emitted default binding resets it
-        // or the projected text silently gains the parent's URI.
         if (
           nsIndex === NO_INDEX &&
           emittedNs.has(NO_PREFIX) &&
           emittedNs.get(NO_PREFIX) !== ""
         )
           decls.set(NO_PREFIX, "");
-        // Attributes accumulate as text and encode once per element: one
-        // Uint8Array per attribute would multiply object headers past the
-        // byte budget the output already charges.
         const attrTexts: string[] = [];
-        // Duplicate detection keys local names under one shared URI string
-        // per namespace; repeating the URI per record would multiply heap.
         const seenAttrs = new Map<string, Set<string>>();
         let preserveSpace = stack.at(-1)?.preserveSpace ?? false;
         for (let i = 0; i < attrCount; i++) {
@@ -1232,7 +1084,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           const aNs = reader.u32(at);
           const aNameIndex = reader.u32(at + 4);
           const rawIndex = reader.u32(at + 8);
-          // The embedded Res_value carries its own size and reserved byte.
           if (reader.u16(at + 12) !== 8 || reader.bytes[at + 14] !== 0)
             return formatFailure(
               `attribute ${aNameIndex} value header is malformed`,
@@ -1242,26 +1093,16 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           const aName = requireName(aNameIndex);
           if (!aName.ok) return aName;
           const aUri = aNs === NO_INDEX ? "" : (pool.get(aNs) ?? undefined);
-          if (aUri === undefined)
+          if (aUri === undefined || (aNs !== NO_INDEX && aUri === ""))
             return formatFailure(
               `attribute ${aNameIndex} namespace index is invalid`,
             );
-          // An unqualified name the resource map carries into the Android
-          // namespace expands identically to a URI-bound android: name, so
-          // deduplication uses the final projected URI.
           const inferredAndroid =
             aNs === NO_INDEX &&
             aNameIndex < resourceMap.length &&
             resourceMap[aNameIndex]! >= ANDROID_ATTR_ID_MIN &&
             resourceMap[aNameIndex]! <= ANDROID_ATTR_ID_MAX;
           const expandedUri = inferredAndroid ? ANDROID_NS_URI : aUri;
-          // Only an unprefixed emission can corrupt the document: bare
-          // `xmlns` would read as a namespace declaration. A qualified
-          // attribute whose local name happens to be `xmlns` (such as
-          // `p:xmlns`) is an ordinary attribute and stays admissible;
-          // local names cannot contain colons, so no prefixed emission can
-          // spell a declaration. The reserved xmlns namespace URI itself
-          // can never carry a projectable name.
           const emittedUnprefixed = aNs === NO_INDEX && !inferredAndroid;
           if (
             expandedUri === XMLNS_NS_URI ||
@@ -1310,8 +1151,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
               `attribute count exceeds the ${limits.attributes} bound. ` +
                 axmlRecovery("attributes"),
             );
-          // Budget the expanded text before materializing it: a reused
-          // pool value must fail here, not after escaping multiplies it.
           const leader = ` ${aPrefix.value}${aName.value}="`;
           const nextBytes =
             encoder.encode(leader).length + escapedAttrByteLength(value) + 1;
@@ -1338,8 +1177,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         if (!opened.ok) return opened;
         const declUndo: { prefix: string; prior: string | undefined }[] = [];
         for (const [prefix, uri] of decls) {
-          // Charge the escaped URI before materializing it, exactly like
-          // attribute values.
           const nextBytes =
             9 +
             (prefix === NO_PREFIX ? 0 : escapedAttrByteLength(prefix) + 1) +
@@ -1364,7 +1201,10 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         if (attrTexts.length > 0) out.push(encoder.encode(attrTexts.join("")));
         const elemNsUri =
           nsIndex === NO_INDEX ? "" : (pool.get(nsIndex) ?? undefined);
-        if (elemNsUri === undefined)
+        if (
+          elemNsUri === undefined ||
+          (nsIndex !== NO_INDEX && elemNsUri === "")
+        )
           return formatFailure(`element namespace index ${nsIndex} is invalid`);
         stack.push({
           localName: nameResult.value,
@@ -1384,9 +1224,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         const open = stack.pop();
         if (open === undefined)
           return formatFailure("end element without an open element");
-        // Compare expanded names by value: a valid pool may carry duplicate
-        // entries, so the matching end tag can reference a different index
-        // for the same name or URI string.
         const endName = pool.get(nameIndex);
         if (endName === null || endName === undefined)
           return formatFailure(
@@ -1394,7 +1231,7 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           );
         const endNsUri =
           nsIndex === NO_INDEX ? "" : (pool.get(nsIndex) ?? undefined);
-        if (endNsUri === undefined)
+        if (endNsUri === undefined || (nsIndex !== NO_INDEX && endNsUri === ""))
           return formatFailure(
             `end element namespace index ${nsIndex} is invalid`,
           );
@@ -1406,7 +1243,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           return formatFailure(
             `end element namespace does not match the open element`,
           );
-        // Declarations emitted on the open tag leave the output scope here.
         for (const undo of open.decls.reverse()) {
           if (undo.prior === undefined) emittedNs.delete(undo.prefix);
           else emittedNs.set(undo.prefix, undo.prior);
@@ -1448,7 +1284,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           if (!wrote.ok) return wrote;
         }
       } else if (type === CHUNK_CDATA) {
-        // ResXMLTree_cdataExt carries the data index plus an 8-byte Res_value.
         if (headerSize < NODE_HEADER_BYTES || size < NODE_HEADER_BYTES + 12)
           return formatFailure("cdata chunk is too small");
         const valueAt = base + NODE_HEADER_BYTES + 4;
@@ -1470,20 +1305,11 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           const noted = emitComment("", comment);
           if (!noted.ok) return noted;
         }
-        // Text preserves declared characters; no layout whitespace is added.
-        // Outside the root only the four XML whitespace characters may pass.
         if (stack.length === 0 && /[^\t\n\r ]/.test(text))
           return formatFailure(
             "character data appears outside the root element",
           );
-        // An empty record emits nothing; its zero-byte buffer would still
-        // grow the retained output list.
         if (text.length > 0) {
-          // Outside the root only ASCII whitespace may appear, and XML does
-          // not recognize character references there: emit it literally rather
-          // than spelling a carriage return as `&#13;`. Inside the root the
-          // escaped form preserves declared characters through reparsing.
-          // Charge the expanded UTF-8 size before materializing escaped text.
           const outsideRoot = stack.length === 0;
           const nextBytes = outsideRoot
             ? text.length
@@ -1503,8 +1329,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
         const top = stack.at(-1);
         if (top !== undefined) top.text = true;
       } else {
-        // Unknown chunks are skipped inside the declared extent but were
-        // never interpreted, so completeness cannot be claimed.
         uninterpretedChunks += 1;
       }
       cursor = next;
@@ -1559,10 +1383,6 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
   }
 }
 
-/**
- * Create a bounded buffered decoder for an admitted AXML carrier. The decoder
- * accumulates bytes up to the file bound and parses on finish.
- */
 export const createAxmlDecoder = (
   fileBytes: number,
   limits: AxmlDecodeLimits = DEFAULT_AXML_DECODE_LIMITS,

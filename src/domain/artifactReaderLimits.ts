@@ -344,8 +344,6 @@ export type KubernetesAuditLogReaderLimits = z.output<
   typeof kubernetesAuditLogReaderLimitsSchema
 >;
 
-// The decoder owns the built-in admission; the contract derives its
-// resolved defaults from it so omission and an empty selection agree.
 export const DEFAULT_AXML_READER_LIMITS = {
   file_bytes: DEFAULT_AXML_DECODE_LIMITS.fileBytes,
   strings: DEFAULT_AXML_DECODE_LIMITS.strings,

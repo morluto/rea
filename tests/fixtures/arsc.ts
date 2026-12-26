@@ -1,5 +1,3 @@
-/** Synthetic Android compiled resource table (resources.arsc) builders. */
-
 const u16 = (value: number): Buffer => {
   const out = Buffer.alloc(2);
   out.writeUInt16LE(value);
@@ -12,21 +10,15 @@ const u32 = (value: number): Buffer => {
 };
 
 export interface ArscEntry {
-  /** Key pool name; entry ids are assigned in array order. */
   readonly name: string;
-  /** Typed [dataType, data] for a simple entry; omit for 0x10/0. */
   readonly typed?: readonly [number, number];
-  /** Complex (bag) items: [nameResId, dataType, data]. */
   readonly items?: readonly (readonly [number, number, number])[];
-  /** Parent res id emitted on complex entries. */
   readonly parent?: number;
 }
 
 export interface ArscType {
-  /** Type pool name, e.g. "attr" or "string". */
   readonly name: string;
   readonly entries: readonly ArscEntry[];
-  /** ResTable_config fields: [configSize, sdkVersion, density, language, region]. */
   readonly config?: {
     readonly size?: number;
     readonly sdk?: number;
@@ -34,25 +26,18 @@ export interface ArscType {
     readonly language?: string;
     readonly region?: string;
   };
-  /** SPEC_PUBLIC flags per entry index. */
   readonly public?: readonly number[];
-  /** Entry layout flag for the type chunk (defaults to dense u32). */
   readonly layout?: "sparse" | "offset16" | "compact";
 }
 
 export interface ArscOptions {
   readonly packageId?: number;
   readonly packageName?: string;
-  /** Global value-pool strings a TYPE_STRING datum indexes into. */
   readonly values?: readonly string[];
   readonly types?: readonly ArscType[];
-  /** Override the declared document size. */
   readonly declaredSize?: number;
-  /** Drop the final byte count to this length (truncation). */
   readonly truncate?: number;
-  /** Extra chunks appended after the package body. */
   readonly tailChunks?: readonly Buffer[];
-  /** Package header size; 284 drops the Android O typeIdOffset tail. */
   readonly packageHeaderSize?: number;
 }
 
@@ -111,11 +96,6 @@ const configBytes = (cfg: ArscType["config"]): Buffer => {
   return out;
 };
 
-/**
- * Build a resources.arsc document: ResTable header, a global string pool
- * (TYPE_STRING values index into it), then one package carrying its type
- * and key pools plus a typeSpec/type chunk pair per declared type.
- */
 export const buildArsc = (options: ArscOptions = {}): Buffer => {
   const packageId = options.packageId ?? 0x7f;
   const types = options.types ?? [];
@@ -265,7 +245,6 @@ export const buildArsc = (options: ArscOptions = {}): Buffer => {
   return file;
 };
 
-/** A minimal table: attr + string type with simple, typed and bag entries. */
 export const ARSC_BASIC_TYPES: readonly ArscType[] = [
   {
     name: "attr",

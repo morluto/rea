@@ -85,7 +85,6 @@ describe("arsc per-call artifact_limits", () => {
 describe("arsc decoder limits", () => {
   it("fails closed on an over-limit global string count", async () => {
     const bytes = basicBytes();
-    // Global pool stringCount is the first u32 of the pool at offset 20.
     bytes.writeUInt32LE(0x100001, 20);
     await withReader(bytes, async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({
@@ -131,7 +130,6 @@ describe("arsc malformed extents", () => {
 
   it("rejects a type id with no name in the type pool", async () => {
     const bytes = basicBytes();
-    // type chunks open with u16 0x0201 + u16 headerSize 48 (0x30).
     const spec = bytes.indexOf(Buffer.from([0x02, 0x02, 0x10, 0x00]));
     expect(spec).toBeGreaterThan(0);
     bytes.writeUInt8(9, spec + 8);
@@ -171,7 +169,6 @@ describe("arsc malformed extents", () => {
 
   it("rejects a table declaring zero packages", async () => {
     const pool = basicBytes().subarray(0, 12);
-    // Keep only the header; body removed so nothing was walked.
     const header = Buffer.concat([
       Buffer.from([0x02, 0x00, 0x0c, 0x00]),
       Buffer.alloc(4),
@@ -237,13 +234,11 @@ describe("arsc malformed extents", () => {
         },
       ],
     });
-    // Type chunk: 0x01 0x02 + u16 headerSize (20 + configSize 28 = 0x30).
     const type = bytes.indexOf(Buffer.from([0x01, 0x02, 0x30, 0x00]));
     expect(type).toBeGreaterThan(0);
-    // Config language/region live at base+8/+10 inside the type header.
-    bytes.writeUInt8(0xad, type + 28); // packed "fil": f|i<<5|l<<10 | 0x8000
+    bytes.writeUInt8(0xad, type + 28);
     bytes.writeUInt8(0x05, type + 29);
-    bytes.writeUInt8(0xa4, type + 30); // packed "419": 4|1<<5|9<<10 | 0x8000
+    bytes.writeUInt8(0xa4, type + 30);
     bytes.writeUInt8(0x24, type + 31);
     await withReader(bytes, async (reader) => {
       const xml = await xmlOf(reader);
@@ -263,9 +258,9 @@ describe("arsc malformed extents", () => {
     });
     const type = bytes.indexOf(Buffer.from([0x01, 0x02, 0x34, 0x00]));
     expect(type).toBeGreaterThan(0);
-    bytes.writeUInt8(2, type + 20 + 12); // orientation land
-    bytes.writeUInt8(0x20, type + 20 + 29); // uiMode night bit
-    bytes.writeUInt16LE(320, type + 20 + 30); // smallestWidth 320dp
+    bytes.writeUInt8(2, type + 20 + 12);
+    bytes.writeUInt8(0x20, type + 20 + 29);
+    bytes.writeUInt16LE(320, type + 20 + 30);
     await withReader(bytes, async (reader) => {
       const xml = await xmlOf(reader);
       expect(xml).toContain("land");
@@ -380,7 +375,7 @@ describe("arsc entry layouts", () => {
     const headerSize = bytes.readUInt16LE(type + 2);
     const entriesStart = bytes.readUInt32LE(type + 16);
     const entryBase = type + entriesStart;
-    bytes.writeUInt16LE(4, entryBase + 8); // Res_value.size below 8
+    bytes.writeUInt16LE(4, entryBase + 8);
     await withReader(bytes, async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
     });
@@ -457,7 +452,6 @@ describe("arsc entry layouts", () => {
     const bytes = basicBytes();
     const pkg = bytes.indexOf(Buffer.from([0x00, 0x02, 0x20, 0x01]));
     expect(pkg).toBeGreaterThan(0);
-    // typeStrings offset sits at +268 inside ResTable_package.
     bytes.writeUInt32LE(16, pkg + 268);
     await withReader(bytes, async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });

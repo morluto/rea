@@ -58,12 +58,16 @@ describe("hasArscHeader", () => {
     expect(hasArscHeader(basicBytes())).toBe(true);
     expect(hasArscHeader(Buffer.from("PK\x03\x04"))).toBe(false);
     expect(hasArscHeader(Buffer.alloc(4))).toBe(false);
-    // Malformed tables keep format identity; the decoder reports details.
     expect(
       hasArscHeader(
         Buffer.from([0x02, 0x00, 0x0c, 0x00, 1, 2, 3, 4, 0, 0, 0, 0]),
       ),
     ).toBe(true);
+    expect(
+      hasArscHeader(
+        Buffer.from([0x02, 0x00, 0x01, 0xea, 0, 0, 0, 0, 0, 0, 0, 0]),
+      ),
+    ).toBe(false);
     expect(
       hasArscHeader(Buffer.from([0x03, 0x00, 0x08, 0x00, 1, 2, 3, 4])),
     ).toBe(false);
@@ -166,7 +170,6 @@ describe("ArscArtifactReader", () => {
 
   it("fails closed when a package precedes the global string pool", async () => {
     const bytes = basicBytes();
-    // The global pool is the first chunk at offset 12; flip its type.
     bytes.writeUInt16LE(0x0200, 12);
     await withReader(bytes, async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });

@@ -35,15 +35,12 @@ const arscRegions = (
       },
     ],
     coverage: {
-      // Unprojected chunks, package gaps or trailing carrier bytes cannot
-      // claim complete coverage even when the table itself terminated cleanly.
       status: image.terminated && !image.unexamined ? "complete" : "unknown",
       limitations: image.limitations,
     },
   }),
 });
 
-/** Per-call artifact_limits fields map onto the decoder's own shape. */
 const decodeLimits = (selected?: ArscReaderLimits): ArscDecodeLimits => ({
   fileBytes: selected?.file_bytes ?? DEFAULT_ARSC_DECODE_LIMITS.fileBytes,
   packages: selected?.packages ?? DEFAULT_ARSC_DECODE_LIMITS.packages,
@@ -53,7 +50,6 @@ const decodeLimits = (selected?: ArscReaderLimits): ArscDecodeLimits => ({
   outputBytes: selected?.output_bytes ?? DEFAULT_ARSC_DECODE_LIMITS.outputBytes,
 });
 
-/** Decode an Android compiled resource table into its XML text region. */
 export class ArscArtifactReader extends DecodedRegionArtifactReader<ArscDocumentImage> {
   constructor(
     path: string,

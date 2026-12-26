@@ -58,7 +58,6 @@ describe("hasAxmlHeader", () => {
     );
     expect(hasAxmlHeader(Buffer.from("PK\x03\x04"))).toBe(false);
     expect(hasAxmlHeader(Buffer.alloc(4))).toBe(false);
-    // Malformed documents keep format identity; the decoder reports details.
     expect(
       hasAxmlHeader(Buffer.from([0x03, 0x00, 0x08, 0x00, 1, 2, 3, 4])),
     ).toBe(true);
@@ -185,11 +184,8 @@ describe("axml value rendering", () => {
         kind: "start",
         name: "view",
         attrs: [
-          // mantissa 16 << 8 | radix 0 (integral) | unit 1 (dip) → "16dip"
           { name: "width", typed: [0x05, (16 << 8) | (0 << 4) | 1] },
-          // negative mantissa -2 << 8 | radix 1 (2^-7) | unit 0 (px) → -0.015625px
           { name: "offset", typed: [0x05, (-2 << 8) | (1 << 4) | 0] },
-          // mantissa 2^22 << 8 | radix 3 (2^-23) | fraction unit 0 → 0.5 × 100%
           { name: "weight", typed: [0x06, (4194304 << 8) | (3 << 4) | 0] },
         ],
       },
@@ -213,8 +209,6 @@ describe("axml value rendering", () => {
     ];
     await withReader(buildAxml(events), async (reader) => {
       const xml = await text(await reader.open((await list(reader))[0]!));
-      // The parent's character data is exactly the declared text; no newline
-      // or indent may join it ahead of the child element or the close tag.
       expect(xml).toContain("<a><b/>tail</a>");
     });
   });
@@ -509,7 +503,6 @@ describe("axml scope and malformed regressions", () => {
     ];
     await withReader(buildAxml(events), async (reader) => {
       const xml = await text(await reader.open((await list(reader))[0]!));
-      // q now names urn:b; the urn:a attribute must serialize under p.
       expect(xml).toContain('xmlns:q="urn:b"');
       expect(xml).toContain('p:attr="v"');
       expect(xml).not.toContain('q:attr="v"');
@@ -612,8 +605,6 @@ describe("axml scope and malformed regressions", () => {
     ];
     await withReader(buildAxml(events), async (reader) => {
       const xml = await text(await reader.open((await list(reader))[0]!));
-      // Character references are not recognized outside the root element,
-      // so the carriage return must appear literally rather than as &#13;.
       expect(xml.startsWith("\r\n")).toBe(true);
       expect(xml).not.toContain("&#13;");
     });
@@ -635,9 +626,6 @@ describe("axml scope and malformed regressions", () => {
       buildAxml(events, { resourceIds: { label: 0x01010001 } }),
       async (reader) => {
         const xml = await text(await reader.open((await list(reader))[0]!));
-        // The element keeps its own android binding; the promoted attribute
-        // must not rebind it, so a synthesized prefix carries the canonical
-        // Android namespace instead.
         expect(xml).toContain('xmlns:android="urn:custom"');
         expect(xml).toContain(
           'xmlns:android2="http://schemas.android.com/apk/res/android"',
@@ -690,7 +678,6 @@ describe("axml scope and malformed regressions", () => {
       ],
       { utf8: true },
     );
-    // First string in the pool: bump its declared UTF-16 length by one.
     const stringsStart = bytes.readUInt32LE(8 + 8 + 12);
     bytes[8 + stringsStart]! += 1;
     await withReader(bytes, async (reader) => {
