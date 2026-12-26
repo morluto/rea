@@ -66,13 +66,14 @@ function* documentSteps(
   document: unknown,
   artifact: ApiContractArtifact,
   format: ApiContract["format"],
+  maxFactBytes: number | undefined,
   aliasedCollections?: WeakSet<object>,
 ) {
   const issue = yield* jsonValueValidationSteps(document, {
     sharedContainers: aliasedCollections,
   });
   if (issue !== undefined) return err(apiContractFormatFailure(issue));
-  return yield* parseApiContractSteps(document, artifact, format);
+  return yield* parseApiContractSteps(document, artifact, format, maxFactBytes);
 }
 
 type OpenApiInput = Extract<
@@ -100,7 +101,13 @@ const importDocument = async (
   );
   if (!document.ok) return document;
   const parsed = await completeApiContractSteps(
-    documentSteps(document.value, artifact, input.format, aliasedCollections),
+    documentSteps(
+      document.value,
+      artifact,
+      input.format,
+      input.max_fact_bytes,
+      aliasedCollections,
+    ),
     signal,
   );
   if (!parsed.ok) {
