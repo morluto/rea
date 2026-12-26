@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { inspectConfiguredPcapStubs } from "../../fixtures/pcap/inspectConfiguredPcapStubs.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { PcapProvider } from "../../../src/pcap/PcapProvider.js";
@@ -229,28 +230,9 @@ it.skipIf(isWindows)(
   },
 );
 
-it("inspects both tools through cross-platform stubs", async () => {
-  const result = await evidenceResult(providerOver(), {
-    operation: "inspect_pcap_client",
-    input: {},
-  });
-  expect(result.client).toMatchObject({
-    tshark_source: "environment",
-    tshark_version: expect.stringContaining("4.6.6") as unknown,
-    tshark_resolved_path: await realpath(tsharkStub),
-    capinfos_source: "environment",
-    capinfos_version: expect.stringContaining("4.6.6") as unknown,
-    capinfos_resolved_path: await realpath(capinfosStub),
-    tshark_sha256: createHash("sha256")
-      .update(await readFile(tsharkStub))
-      .digest("hex"),
-    tshark_identity_status: "verified",
-    capinfos_sha256: createHash("sha256")
-      .update(await readFile(capinfosStub))
-      .digest("hex"),
-    capinfos_identity_status: "verified",
-  });
-});
+it.skipIf(isWindows)("inspects both tools through POSIX stubs", () =>
+  inspectConfiguredPcapStubs(tsharkStub, capinfosStub),
+);
 
 it("projects a missing configured tool as a capability gap", async () => {
   const provider = new PcapProvider({
@@ -394,45 +376,50 @@ it.each([0, 7])(
   },
 );
 
-it.runIf(hasNativeBound)(
-  "inspects a capture with metadata, endpoints, DNS, and protocol facts",
-  async () => {
-    const root = await createTestTempDirectory("rea-pcap-x-");
-    const capturePath = join(root, "capture.pcap");
-    const captureBytes = "cross-platform-pcap-fixture";
-    await writeFile(capturePath, captureBytes);
+const inspectCaptureWithStubs = async () => {
+  const root = await createTestTempDirectory("rea-pcap-x-");
+  const capturePath = join(root, "capture.pcap");
+  const captureBytes = "cross-platform-pcap-fixture";
+  await writeFile(capturePath, captureBytes);
 
-    const result = await evidenceResult(providerOver(), {
-      operation: "inspect_pcap_capture",
-      input: { path: capturePath },
-    });
+  const result = await evidenceResult(providerOver(), {
+    operation: "inspect_pcap_capture",
+    input: { path: capturePath },
+  });
 
-    expect(result.target).toMatchObject({
-      path: capturePath,
-      bytes: captureBytes.length,
-      sha256: createHash("sha256").update(captureBytes).digest("hex"),
-    });
-    expect(result.file_type).toContain("pcap");
-    expect(result.packet_count).toBe(3);
-    expect(result.capture_start).toBe("2026-10-11T14:13:40.608505Z");
-    expect(result.capture_end).toBe("2026-10-11T14:13:40.981978Z");
-    expect((result.endpoints as unknown[]).length).toBeGreaterThan(0);
-    expect((result.protocol_distribution as unknown[]).length).toBeGreaterThan(
-      0,
-    );
-    expect(result.dns_queries).toEqual([
-      {
-        query: "api.example.com",
-        query_labels_hex: ["617069", "6578616d706c65", "636f6d"],
-        response_addresses: ["93.184.216.34"],
-        response_address_count: 1,
-      },
-    ]);
-    expect(result.unattributed_dns_addresses).toEqual([]);
-    expect(result.unattributed_dns_address_count).toBe(0);
-    expect(result.unattributed_dns_packet_count).toBe(0);
-    expect(result.coverage).toBe("complete");
-  },
+  expect(result.target).toMatchObject({
+    path: capturePath,
+    bytes: captureBytes.length,
+    sha256: createHash("sha256").update(captureBytes).digest("hex"),
+  });
+  expect(result.file_type).toContain("pcap");
+  expect(result.packet_count).toBe(3);
+  expect(result.capture_start).toBe("2026-10-11T14:13:40.608505Z");
+  expect(result.capture_end).toBe("2026-10-11T14:13:40.981978Z");
+  expect((result.endpoints as unknown[]).length).toBeGreaterThan(0);
+  expect((result.protocol_distribution as unknown[]).length).toBeGreaterThan(0);
+  expect(result.dns_queries).toEqual([
+    {
+      query: "api.example.com",
+      query_labels_hex: ["617069", "6578616d706c65", "636f6d"],
+      response_addresses: ["93.184.216.34"],
+      response_address_count: 1,
+    },
+  ]);
+  expect(result.unattributed_dns_addresses).toEqual([]);
+  expect(result.unattributed_dns_address_count).toBe(0);
+  expect(result.unattributed_dns_packet_count).toBe(0);
+  expect(result.coverage).toBe("complete");
+};
+
+it.runIf(isWindows)(
+  "inspects a capture with metadata, endpoints, DNS, and protocol facts on Windows",
+  inspectCaptureWithStubs,
+);
+
+it.runIf(process.platform === "linux")(
+  "inspects a capture with metadata, endpoints, DNS, and protocol facts on Linux",
+  inspectCaptureWithStubs,
 );
 
 it.runIf(hasNativeBound)(

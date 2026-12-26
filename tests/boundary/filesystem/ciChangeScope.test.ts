@@ -866,6 +866,37 @@ it("selects only affected Windows candidates from a mixed test plan", async () =
   });
 });
 
+it.each([
+  ["tshark-stub.cmd", true],
+  ["capinfos-stub.cmd", true],
+  ["tshark-stub.sh", false],
+  ["capinfos-stub.sh", false],
+] as const)("routes %s changes to its test host", async (stub, windows) => {
+  const { directory } = await fixture();
+  const suites = [
+    "tests/boundary/pcap/pcapProviderCrossPlatform.test.ts",
+    "tests/boundary/pcap/pcapProviderWindowsStubs.test.ts",
+  ];
+  const path = "tests/fixtures/pcap/" + stub;
+  for (const suite of suites)
+    await change(
+      directory,
+      [suite],
+      await readFile(join(repositoryRoot, suite), "utf8"),
+    );
+  const base = await change(directory, [path]);
+  const head = await change(directory, [path], "updated fixture");
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: false,
+    windowsTestFiles: windows ? suites : [],
+    ...(windows ? { testSelection: { mode: "selected", files: suites } } : {}),
+  });
+  if (windows)
+    expect(await confirmWindowsCandidates(directory)).toMatchObject({
+      confirmed: { mode: "selected", files: suites, shards: 1 },
+    });
+});
+
 const windowsOnlyTest =
   'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
 
