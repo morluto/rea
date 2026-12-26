@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const fault = vi.hoisted(() => ({
   failure: new Error("controlled manifest failure"),
@@ -553,7 +553,6 @@ it.skipIf(process.platform === "win32")(
   async () => {
     denyCleanup = false;
     const manifestGate = phaseGate<void, void>();
-    onTestFinished(() => manifestGate.release());
     const childClosed = phaseArrival<void>();
     fault.beforeManifestError = () => manifestGate.hold();
     const { client, expectExported } = await exportingClient(
@@ -563,9 +562,13 @@ it.skipIf(process.platform === "win32")(
       },
     );
     const started = client.start();
-    await manifestGate.reached(started, "ownership.json write fault");
-    await childClosed.reached(started, "fast-exiting child close");
-    manifestGate.release();
+    try {
+      await manifestGate.reached(started, "ownership.json write fault");
+      await childClosed.reached(started, "fast-exiting child close");
+    } finally {
+      manifestGate.release();
+      await started.catch(() => undefined);
+    }
     await expectExported(await started, "start");
   },
 );
