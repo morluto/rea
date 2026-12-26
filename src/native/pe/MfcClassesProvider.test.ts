@@ -393,7 +393,7 @@ const word = (value: number) => {
 it.each<{
   readonly name: string;
   readonly machine: MfcMachine;
-  readonly base: MfcFixtureClass["base"];
+  readonly base: NonNullable<MfcFixtureClass["base"]>;
   readonly at: number;
   readonly bytes: Uint8Array;
 }>([
