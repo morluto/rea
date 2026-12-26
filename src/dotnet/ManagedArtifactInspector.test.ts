@@ -896,6 +896,29 @@ describe("managed implementation classification", () => {
     },
   );
 
+  it("retains Unity and target framework evidence together with ReadyToRun", () => {
+    const targetFramework = ".NETFramework,Version=v4.8";
+    const result = inspectArtifactFixture(
+      buildManagedPeFixture({
+        readyToRun: true,
+        targetFramework,
+        references: ["UnityEngine.CoreModule"],
+      }),
+    );
+    expect(result).toMatchObject({
+      classification: {
+        runtime_family: "modern-dotnet",
+        implementation: "cil-and-ready-to-run",
+        evidence: expect.arrayContaining([
+          expect.objectContaining({ code: "ready-to-run-signature-observed" }),
+          expect.objectContaining({ code: "unity-reference-observed" }),
+          expect.objectContaining({ code: "target-framework-observed" }),
+        ]),
+      },
+      target_frameworks: [targetFramework],
+    });
+  });
+
   it.each([
     [".NETStandard,Version=v2.0", false, "unknown", "does not identify"],
     [".NETCoreApp,Version=v8.0", false, "modern-dotnet", "names modern .NET"],
