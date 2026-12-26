@@ -381,6 +381,31 @@ it.each([18, 45])(
   },
 );
 
+it("checks the SoundStreamHead2 MP3 data rate independently of playback", () => {
+  const frame = (playback: number, encoding: number) => [
+    swfTag(45, Buffer.of(playback, encoding, 0x40, 2, 0, 0)),
+    streamBlock,
+    swfTag(SHOW_FRAME),
+  ];
+  const result = decode(
+    swfMovie([
+      ...frame(0x02, 0x27),
+      ...frame(0x0e, 0x23),
+      ...frame(0x0e, 0x2f),
+    ]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.streamLimitations).toEqual([
+    "An SWF SoundStreamHead2 header selects the invalid 5.5 kHz rate for MP3 and was skipped.",
+    "An SWF sound block without a readable header on its timeline was skipped.",
+  ]);
+  expect(
+    result.value.soundStreams.map((stream) =>
+      stream.blocks.map((block) => block.metadata),
+    ),
+  ).toMatchObject([[{ frame: 1, rate_code: 1 }], [{ frame: 3, rate_code: 3 }]]);
+});
+
 it("does not borrow a stale header or repeat the same limitation for every block", () => {
   const result = decode(
     swfMovie([

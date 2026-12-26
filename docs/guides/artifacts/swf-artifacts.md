@@ -682,6 +682,12 @@ operation explicit. For example,
 `AVM2.applytype(__AS3__.vec.Vector, int)` applies the argument before
 the constructor runs. The reader leaves the runtime result unknown.
 
+On XML, `data.item` looks for direct children. A descendant search such
+as `data..item` also includes matches below those children. For the same
+name in pool entry 1, compare `AVM2.getproperty(data, 1, "item")` with
+`AVM2.getdescendants(data, 1, "item")`. Each search in `data..section..item`
+keeps its own pool index.
+
 For a named XML attribute, `AVM2.getproperty(data, AVM2.attribute(2, "id"))`
 reads `data.@id`. A descendant search such as `data..@id` uses
 `AVM2.getdescendants(data, AVM2.attribute(2, "id"))`. The number identifies
@@ -843,8 +849,14 @@ For indexed reads, writes and calls such as `(items)[key](value)`, bracket
 notation means the runtime name uses the single public namespace. A read
 that searches several namespaces keeps the pool index and key together,
 as in `AVM2.getproperty(items, AVM2.multinameL(3, key))`. A computed XML
-attribute uses `AVM2.multinameLA(4, key)` instead. The enclosing
+attribute uses `AVM2.multinameLA(4, key)` instead. On a read, the enclosing
 `getproperty` or `getdescendants` tells you where the search starts.
+
+For a write such as `row.@[key] = value`, the listing shows
+`AVM2.setproperty(row, AVM2.multinameLA(4, key), value)`. It evaluates
+the receiver, key and replacement in that order. A deletion such as
+`delete row.@id` uses `AVM2.deleteproperty(row, AVM2.attribute(2, "id"))`.
+Its Boolean result can appear in a condition or a return value.
 
 For `RTQName`, a literal `pushnamespace` can supply the public or built-in
 AS3 namespace. For `RTQNameL`, the key also comes from the stack and the
@@ -1321,8 +1333,12 @@ and, for MP3, a signed `latency_seek`. A block may contain zero samples.
 
 If an MP3 block has fewer than four bytes, REA keeps the entire block.
 Missing counts are null and artifact comparison marks those fields as
-unreadable. A header with an invalid length or nonzero reserved bits
-ends the previous stream. The limitation names the reason. REA skips blocks
+unreadable.
+
+A header with an invalid length or nonzero reserved bits ends the previous
+stream. So does a `SoundStreamHead2` tag that declares 5.5 kHz for MP3 data.
+The playback rate is advisory and can differ from the data rate.
+The limitation names the reason. REA skips blocks
 without a readable header on their timeline and keeps only the first block
 per frame in each stream. These cases mark coverage as `unknown` and leave
 later entries available when the tag boundaries are intact.
