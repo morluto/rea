@@ -202,6 +202,8 @@
 
 - Report a read failure when a PE exception directory or unwind data read returns fewer bytes than requested, even if the returned bytes contain a complete header.
 
+- Skip Bun section lookup when an ELF carrier has an unsupported header version or declares a header smaller than its fixed fields or larger than the file. Thanks @XiaoBinGan.
+
 - Reject incomplete positional reads during ELF dependency scans before decoding a partial dynamic table.
 
 - Report measured `available_bytes` and `required_bytes` for truncated WebAssembly sections and section-size integers in `inspect-rust-binary` / `inspect_rust_binary`, and for short custom-section-name reads from direct `ByteSource` callers.
