@@ -486,6 +486,7 @@ describe("production MCP doctor family scopes", () => {
   it.each([
     { families: "session", output: "off", cliParity: false },
     { families: "session,managed", output: "compact", cliParity: true },
+    { families: "managed,session,views", output: "compact", cliParity: true },
     { families: "session,application", output: "compact", cliParity: true },
   ] as const)(
     "reports a selected family scope healthy with its own inventory and digest ($output)",
