@@ -533,8 +533,8 @@ that selector data is preserved independently of global CLI flags.
 Unmapped annotation destinations and
 oversized later batch names fail before any earlier edit is applied.
 
-`verify:hopper:deadlines` checks the native client's optional request deadlines
-on macOS with an owned source-built fixture. Zero and elapsed deadlines must
+The manual Real Hopper E2E workflow also runs `verify:hopper:deadlines` on macOS
+with an owned source-built fixture. Zero and elapsed deadlines must
 leave native comments unchanged, including when a synchronous progress observer
 delays timer dispatch. For a short analysis deadline, the verifier reports
 late-reply recovery only if the timed-out request remains identifiable, the

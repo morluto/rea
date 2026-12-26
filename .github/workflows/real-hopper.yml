@@ -36,3 +36,5 @@ jobs:
           REA_VERIFY_SERVER_ARGS_JSON: '["mcp"]'
           REA_HOPPER_CONFORMANCE_MANIFEST_PATH: ${{ github.workspace }}/build/conformance/manifest.json
         run: npm run verify:hopper
+      - name: Verify request deadlines with real Hopper
+        run: npm run verify:hopper:deadlines
