@@ -109,6 +109,40 @@ cliTest(
 );
 
 cliTest(
+  "inspects an LZMA block through the packaged UnityFS worker",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-unity-lzma-cli-");
+    const path = join(root, "bundle");
+    const payload = Buffer.from("serialized LZMA bytes");
+    await writeFile(
+      path,
+      buildUnityFs([{ path: "CAB-lzma", data: payload }], {
+        blockCompression: 1,
+      }),
+    );
+    const result = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const inventory = artifactInspectionResultSchema.parse(
+      parseEvidence(result.json).normalized_result,
+    ).substeps[0]!.evidence.normalized_result;
+    expect(inventory.coverage.status).toBe("complete");
+    expect(inventory.occurrences).toContainEqual(
+      expect.objectContaining({
+        logical_path: "CAB-lzma",
+        hash_status: "verified",
+      }),
+    );
+    expect(inventory.nodes).toContainEqual(
+      expect.objectContaining({
+        sha256: createHash("sha256").update(payload).digest("hex"),
+      }),
+    );
+  },
+);
+
+cliTest(
   "keeps an unsafe declared uint64 size unknown in desktop header facts",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-unity-desktop-");
