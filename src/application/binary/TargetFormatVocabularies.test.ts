@@ -177,6 +177,8 @@ const TARGETS: TargetFixtures = {
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
   "python-pyc": { ...artifact, format: "python-pyc" },
   "delphi-map": { ...artifact, format: "delphi-map" },
+  "maven-pom": { ...artifact, format: "maven-pom" },
+  "openapi-json": { ...artifact, format: "openapi-json" },
   "jvm-class": {
     ...artifact,
     format: "jvm-class",

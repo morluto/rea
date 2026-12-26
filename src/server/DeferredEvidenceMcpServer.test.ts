@@ -111,9 +111,12 @@ const fixture = async (
   const canonicalInput = input.superRefine(({ n }) => validated(n));
   const closed = vi.fn();
   let loads = 0;
-  const canonicalOutput = options.unionOutput
-    ? z.union([output, z.strictObject({ message: z.string() })])
-    : output;
+  const outputValidated = vi.fn<() => void>();
+  const canonicalOutput = (
+    options.unionOutput
+      ? z.union([output, z.strictObject({ message: z.string() })])
+      : output
+  ).superRefine(() => outputValidated());
   const recorded = {
     ...catalog,
     tools: catalog.tools.map((tool) => ({
@@ -213,6 +216,7 @@ const fixture = async (
     serverTransport,
     calls,
     validated,
+    outputValidated,
     closed,
     loads: () => loads,
   };
@@ -427,9 +431,21 @@ it("discovers without initialization, then shares one canonical runtime and pres
 });
 
 it("preserves output validation after deferred registration", async () => {
-  const f = await fixture({ invalidOutput: true });
-  const result = await f.client.callTool({ name: "fixture", arguments: {} });
-  expect(result.isError).toBe(true);
+  const f = await fixture({
+    invalidOutput: true,
+    outputProfile: "compact",
+    compactOutputSchema: { type: "object" },
+  });
+  const listing = await f.client.listTools();
+  for (let i = 0; i < 2; i++) {
+    const result = await f.client.callTool({ name: "fixture", arguments: {} });
+    expect(parseMcpToolError(result).error).toMatchObject({
+      code: "unreadable_output",
+      details: { operation: "fixture" },
+    });
+  }
+  expect(f.loads()).toBe(1);
+  expect(await f.client.listTools()).toEqual(listing);
 });
 
 it.each(["legacy", "auto"] as const)(
@@ -448,6 +464,7 @@ it.each(["legacy", "auto"] as const)(
     expect(success.isError).not.toBe(true);
     expect(success.structuredContent).toEqual({ n: 7 });
     expect(valid.calls).toHaveBeenCalledOnce();
+    expect(valid.outputValidated).toHaveBeenCalledOnce();
     expect(await valid.client.listTools()).toEqual(before);
 
     const invalid = await fixture({
@@ -460,8 +477,10 @@ it.each(["legacy", "auto"] as const)(
       arguments: {},
     });
     expect(invalid.calls).toHaveBeenCalledOnce();
-    expect(rejected.isError).toBe(true);
-    expect(rejected.structuredContent).toBeUndefined();
+    expect(parseMcpToolError(rejected).error).toMatchObject({
+      code: "unreadable_output",
+      details: { operation: "fixture" },
+    });
     expect(invalid.loads()).toBe(1);
     expect(await invalid.client.listTools()).toEqual(before);
   },

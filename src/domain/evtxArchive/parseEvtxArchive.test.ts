@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   evtxChunkChecksum as chunkCrc,
+  evtxChunkRecordDataChecksum as recordDataCrc,
   evtxFileHeaderChecksum as fileCrc,
 } from "../../../tests/fixtures/evtxLog.js";
 import { describe, expect, it } from "vitest";
@@ -75,6 +76,7 @@ const chunk = (
     cursor += entry.length;
   }
   bytes.writeUInt32LE(cursor, 0x30);
+  bytes.writeUInt32LE(recordDataCrc(bytes), 0x34);
   bytes.writeUInt32LE(chunkCrc(bytes), 0x7c);
   return bytes;
 };
@@ -142,6 +144,7 @@ describe("parseEvtxArchive", () => {
     const current = parsed(evtx([chunk(0, [record(1)])]));
     const saved = {
       ...current,
+      chunks: current.chunks.map(({ record_data_checksum, ...chunk }) => chunk),
       events: current.events.map((event) => ({
         event_id: event.event_id,
         ordinal: event.ordinal,
@@ -530,10 +533,36 @@ describe("parseEvtxArchive chunk headers", () => {
     expect(mismatched.source_coverage.status).toBe("partial");
   });
 
+  it("reports a record-data checksum mismatch and retains all readable records", () => {
+    const first = chunk(0, [record(1)]);
+    const second = chunk(1, [record(2)]);
+    expect(
+      parsed(evtx([first, second])).chunks.map(
+        (entry) => entry.record_data_checksum,
+      ),
+    ).toEqual(["matched", "matched"]);
+
+    first[CHUNK_HEADER_BYTES + 24] = 0x20;
+    const archive = parsed(evtx([first, second]));
+    expect(archive.chunks).toMatchObject([
+      { checksum: "matched", record_data_checksum: "mismatched" },
+      { checksum: "matched", record_data_checksum: "matched" },
+    ]);
+    expect(archive.diagnostics).toMatchObject([
+      { chunk_number: 0, code: "record-data-checksum-mismatch" },
+    ]);
+    expect(archive.events.map((entry) => entry.event_record_id)).toEqual([
+      "1",
+      "2",
+    ]);
+    expect(archive.source_coverage.status).toBe("partial");
+  });
+
   it("does not invent live records when the free-space offset is invalid", () => {
     const broken = chunk(1, [record(7)]);
     broken.writeUInt32LE(0, 0x30);
     const archive = parsed(evtx([broken]));
+    expect(archive.chunks[0]?.record_data_checksum).toBe("not-checked");
     expect(archive.events).toEqual([]);
     expect(archive.diagnostics.map((entry) => entry.code)).toContain(
       "invalid-chunk",
@@ -547,6 +576,7 @@ describe("parseEvtxArchive chunk headers", () => {
     const hidden = record(8);
     hidden.copy(padded, end);
     padded.writeUInt32LE(end + hidden.length, 0x30);
+    padded.writeUInt32LE(recordDataCrc(padded), 0x34);
     padded.writeUInt32LE(chunkCrc(padded), 0x7c);
     const archive = parsed(evtx([padded]));
     expect(archive.events.map((event) => event.event_record_id)).toEqual(["7"]);
@@ -561,6 +591,7 @@ describe("parseEvtxArchive chunk headers", () => {
   it("accepts zero padding between the last record and free space", () => {
     const padded = chunk(1, [record(7)]);
     padded.writeUInt32LE(CHUNK_BYTES, 0x30);
+    padded.writeUInt32LE(recordDataCrc(padded), 0x34);
     padded.writeUInt32LE(chunkCrc(padded), 0x7c);
     const archive = parsed(evtx([padded]));
     expect(archive.diagnostics).toEqual([]);
@@ -618,7 +649,10 @@ describe("parseEvtxArchive chunk headers", () => {
     const wrapped = chunk(1, [record(7)]);
     record(8).copy(wrapped, wrapped.readUInt32LE(0x30));
     const archive = parsed(evtx([wrapped]));
-    expect(archive.chunks[0]?.events).toBe(1);
+    expect(archive.chunks[0]).toMatchObject({
+      events: 1,
+      record_data_checksum: "matched",
+    });
     expect(archive.events.map((event) => event.event_record_id)).toEqual(["7"]);
     expect(archive.diagnostics).toEqual([]);
     expect(archive.source_coverage.status).toBe("complete-within-scope");
@@ -691,12 +725,15 @@ describe("parseEvtxArchive file header", () => {
     expect(noCrcArchive.source_coverage.status).toBe("complete-within-scope");
   });
 
-  it("reports a disabled chunk header checksum as unchecked", () => {
+  it("reports disabled chunk checksums as unchecked", () => {
     const bytes = chunk(0, [record(1)]);
     bytes.writeUInt32LE(0x4, 0x78);
     bytes.writeUInt32LE(0, 0x7c);
     const archive = parsed(evtx([bytes]));
-    expect(archive.chunks[0]?.checksum).toBe("not-checked");
+    expect(archive.chunks[0]).toMatchObject({
+      checksum: "not-checked",
+      record_data_checksum: "not-checked",
+    });
     expect(archive.events.map((event) => event.event_record_id)).toEqual(["1"]);
     expect(archive.diagnostics).toEqual([]);
     expect(archive.source_coverage.status).toBe("complete-within-scope");

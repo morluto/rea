@@ -802,6 +802,8 @@ const NON_ZIP_FORMATS = {
   }),
   "python-pyc": described("python-pyc", plain),
   "delphi-map": described("delphi-map", plain),
+  "maven-pom": described("maven-pom", plain),
+  "openapi-json": described("openapi-json", plain),
   "jvm-class": described("jvm-class", { ...plain, role: "resource" }),
   baml: described("baml", {
     ...headerOnly,
