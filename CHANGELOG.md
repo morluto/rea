@@ -1007,6 +1007,8 @@
 
 - Reuse a bounded read buffer and skip byte-by-byte counting for zero-filled padding in Mach-O universal files and MetaTrader programs. Inventory still reports the first nonzero byte and any unchecked ranges.
 
+- Skip repeated Mach-O checks when the file signature rules out a universal binary.
+
 - Stop reading padding between .NET bundle members when inspection is cancelled or the reader is closed.
 
 - Check contributor credit in release notes when a commit link uses uppercase hexadecimal digits or a mixed-case GitHub host. [#22245](https://github.com/morluto/rea/pull/22245). Thanks @Plastic-time.
