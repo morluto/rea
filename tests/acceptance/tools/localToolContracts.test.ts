@@ -647,10 +647,12 @@ captureTest.each(["untruncated", "truncated"] as const)(
       owned_process_group: "verified",
       temporary_root: "removed",
     });
-    const compared = await call("compare_process_captures", {
-      left: source,
-      right: source,
-    });
+    const retained = {
+      kind: "retained-evidence",
+      evidence_id: source.evidence_id,
+    } as const;
+    const pair = { left: retained, right: retained };
+    const compared = await call("compare_process_captures", pair);
     expect(compared.isError, JSON.stringify(compared)).not.toBe(true);
     const comparison = toolContract(
       "compare_process_captures",
@@ -716,10 +718,9 @@ captureTest.each(["untruncated", "truncated"] as const)(
       },
     });
     const bundle = await call("get_evidence_bundle", {});
-    expect(
-      (await call("compare_process_captures", { left: source, right: source }))
-        .isError,
-    ).not.toBe(true);
+    expect((await call("compare_process_captures", pair)).isError).not.toBe(
+      true,
+    );
     expect((await call("get_evidence_bundle", {})).structuredContent).toEqual(
       bundle.structuredContent,
     );
