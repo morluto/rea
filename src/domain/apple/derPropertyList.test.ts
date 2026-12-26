@@ -40,6 +40,17 @@ it("requires minimal definite lengths at every level of a DER dictionary", () =>
   }
 });
 
+it("requires canonical BOOLEAN and minimal INTEGER encodings", () => {
+  for (const [raw, message] of [
+    [tlv(0x01, Uint8Array.of(1)), /BOOLEAN/u],
+    [tlv(0x02, Uint8Array.of(0x00, 0x01)), /INTEGER/u],
+    [tlv(0x02, Uint8Array.of(0xff, 0x80)), /INTEGER/u],
+  ] as const)
+    expect(() =>
+      decodeDerPropertyList(derDictionary({ value: { raw } })),
+    ).toThrow(message);
+});
+
 it("decodes the value types a DER profile uses", () => {
   expect(
     decodeDerPropertyList(
