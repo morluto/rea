@@ -544,6 +544,8 @@ describe("lazy CLI discovery", () => {
   });
 
   processTest.for([
+    { words: ["--json", "demangle-s"], index: 2, expected: "demangle-swift" },
+    { words: ["--format", "ya"], index: 2, expected: "yaml" },
     {
       words: ["cutter-command", "--json-"],
       index: 2,
@@ -560,7 +562,7 @@ describe("lazy CLI discovery", () => {
       expected: "cutter-command",
     },
   ])(
-    "completes $expected using the command before the cursor",
+    "completes $expected from the words before the cursor",
     async ({ words, index, expected }, { processes }) => {
       const home = await createTestTempDirectory("rea-cli-completion-");
       const result = await runMonitoredDiscoveryCli(
