@@ -2227,6 +2227,8 @@
 
 - Name the target of CUDA 13 cubins built for sm_75 through sm_90 in `inspect_gpu_code_objects`, instead of reporting an unknown target and partial coverage. Thanks @mvanhorn.
 
+- Read HAR exports from Proxyman 2.5.3, 4.14.0 and 6.7.0, which write `-1` for the send, wait and receive times and can leave the server address empty, instead of refusing the whole capture. The report keeps those values and says they are unknown. [#24689](https://github.com/morluto/rea/pull/24689). Thanks @Plastic-time.
+
 - Audit embedded source maps in extensionless Node launchers that use nested GNU `env -S` options. Report source-map coverage as unknown when an outer environment expansion can change the inner split. [#19826](https://github.com/morluto/rea/pull/19826). Thanks @ShuaixinHuang01.
 
 - Reuse Shannon entropy terms across fixed-size blocks in byte entropy scans.
