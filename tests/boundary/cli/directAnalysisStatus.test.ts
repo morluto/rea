@@ -185,14 +185,7 @@ it.each(["capabilities", "providers"])(
         REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
       }),
     );
-    let stdout = "";
-    await cli.serve([command, "--json"], {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => {},
-    });
+    const { stdout } = await serveInProcessCli(cli, [command, "--json"]);
     expect(JSON.parse(stdout)).toMatchObject({
       server_identity: { catalog: expected },
     });

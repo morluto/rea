@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import {
@@ -172,16 +173,9 @@ describe("CLI formatting stage admission", () => {
         throw new RangeError("Invalid string length");
       },
     });
-    let text = "";
-    let status = 0;
-    await cli.serve(["fixture"], {
-      stdout: (part) => {
-        text += part;
-      },
-      exit: (code) => {
-        status = code;
-      },
-    });
+    const { stdout: text, exitCode: status } = await serveInProcessCli(cli, [
+      "fixture",
+    ]);
     expect(status).toBe(1);
     expect(text).toContain("UNKNOWN");
     expect(text).not.toContain("resource_constraint");
