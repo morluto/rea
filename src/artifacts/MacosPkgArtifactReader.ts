@@ -49,7 +49,7 @@ import {
   assertProducedEntry,
   copyArtifactEntry,
   malformedArtifact,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
@@ -212,7 +212,7 @@ const basename = (path: string): string => {
 };
 
 const cpioRelativePath = (name: string): string | null => {
-  const stripped = withoutCurrentDirectoryPrefix(name);
+  const stripped = withoutRedundantSegments(name);
   return stripped === "" || stripped === "." ? null : stripped;
 };
 
@@ -1091,13 +1091,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     }
     const chargedBytes = parsed.value.decodedBytes + parsed.value.aliasBytes;
     if (chargedBytes > remainingBudget) return "over-budget";
-    if (parsed.value.partialFailure !== null)
-      metadata.refusals.push(
-        refusalFromParse(parsed.value.partialFailure, entry.path),
-      );
+    const { members, partialFailures } = parsed.value;
+    metadata.refusals.push(
+      ...partialFailures.map((failure) =>
+        refusalFromParse(failure, entry.path),
+      ),
+    );
     const entryPathBytes = Buffer.byteLength(entry.path, "utf8");
     const admittedMembers: CpioMember[] = [];
-    for (const member of parsed.value.members) {
+    for (const member of members) {
       const stripped = cpioRelativePath(member.name);
       if (stripped === null) {
         admittedMembers.push(member);
@@ -1120,7 +1122,8 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       admittedMembers.push(member);
     }
     expansionState.retainedMembers += admittedMembers.length;
-    this.#keepStoredArchive(entry, parsed.value.compression);
+    if (members.length > 0 || partialFailures.length === 0)
+      this.#keepStoredArchive(entry, parsed.value.compression);
     this.#mergeArchiveMetadata(
       metadata,
       role,

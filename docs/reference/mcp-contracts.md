@@ -2666,7 +2666,7 @@ contradictions.
 
 Occurrences use normalized logical paths for identity and lookup. Optional
 `source_path` retains the original path within the owning reader when
-normalization changes its spelling, including Unicode NFC, a leading `./`,
+normalization changes its spelling, including Unicode NFC, empty or `.` folder segments,
 Windows folder separators in a ZIP or a trailing slash. For example, a JAR directory named `app/Main.class/` cannot
 supply the stored file `app/Main.class`. Use `source_path` as source evidence
 and the logical path for extraction. New ASAR file occurrences explicitly record the boolean
