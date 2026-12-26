@@ -17,7 +17,10 @@ import {
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { EvidenceLocation } from "../domain/evidence.js";
 import { combineFunctionRelationshipCoverage } from "../domain/functionCallCoverage.js";
-import { nativeAddressSchema } from "../domain/native/nativeAddress.js";
+import {
+  nativeAddressInputSchema,
+  nativeAddressSchema,
+} from "../domain/native/nativeAddress.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
@@ -99,9 +102,6 @@ const calleesReply = bridgeFunctionResultSchema.pick({
   procedure: true,
   callees: true,
 });
-
-const canonicalAddress = (value: string): string =>
-  `0x${BigInt(value).toString(16)}`;
 
 const compareAddresses = (left: string, right: string): number => {
   const difference = BigInt(left) - BigInt(right);
@@ -312,7 +312,7 @@ export class BinaryNinjaHeadlessOperationRunner {
     const raw = await this.bridge.request(
       "strings",
       operation === "list_strings" && typeof parameters.address === "string"
-        ? { address: canonicalAddress(parameters.address) }
+        ? { address: nativeAddressInputSchema.parse(parameters.address) }
         : {},
       signal,
     );
@@ -340,7 +340,7 @@ export class BinaryNinjaHeadlessOperationRunner {
     parameters: Readonly<Record<string, JsonValue>>,
     signal: AbortSignal | undefined,
   ): Promise<BinaryNinjaOperationOutcome> {
-    const address = canonicalAddress(String(parameters.address));
+    const address = nativeAddressInputSchema.parse(parameters.address);
     const raw = await this.bridge.request("xrefs", { address }, signal);
     const xrefs = bridgeXrefsSchema.parse(raw);
     const sources = [
@@ -360,7 +360,7 @@ export class BinaryNinjaHeadlessOperationRunner {
     parameters: Readonly<Record<string, JsonValue>>,
     signal: AbortSignal | undefined,
   ): Promise<BinaryNinjaOperationOutcome> {
-    const address = canonicalAddress(String(parameters.address));
+    const address = nativeAddressInputSchema.parse(parameters.address);
     const raw = await this.bridge.request("containing", { address }, signal);
     const containing = bridgeContainingSchema.parse(raw);
     return {
@@ -382,6 +382,7 @@ export class BinaryNinjaHeadlessOperationRunner {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ): Promise<BinaryNinjaOperationOutcome> {
+    const procedure = z.string().min(1).parse(parameters.procedure);
     const request = async <
       T extends
         | Pick<BinaryNinjaBridgeFunctionResult, "procedure">
@@ -392,7 +393,7 @@ export class BinaryNinjaHeadlessOperationRunner {
     ) => {
       const rawResult = await this.bridge.request(
         "function",
-        { procedure: String(parameters.procedure), facets },
+        { procedure, facets },
         options?.signal,
       );
       const result = schema.parse(rawResult);

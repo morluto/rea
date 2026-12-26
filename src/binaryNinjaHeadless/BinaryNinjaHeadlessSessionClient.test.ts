@@ -553,8 +553,12 @@ describe("Binary Ninja headless address observations", () => {
     const client = createClient(target);
     try {
       const xrefs = unwrap(
-        await client.execute("xrefs", { address: "0x140001100" }),
+        await client.execute("xrefs", { address: "0x000140001100" }),
       );
+      expect(xrefs.locations).toEqual([
+        { kind: "artifact-path", path: target.path },
+        { kind: "address", address: "0x140001100" },
+      ]);
       expect(xrefs.result).toEqual(["0x140001004", "0x14000c000"]);
       const inside = unwrap(
         await client.execute("resolve_containing_procedure", {
@@ -636,6 +640,14 @@ describe("Binary Ninja headless caller mistakes", () => {
       expectFailure(
         await client.execute("set_comment", { address: "0x1", comment: "x" }),
         AnalysisCapabilityUnavailableError,
+      );
+      expectFailure(
+        await client.execute("procedure_address", { procedure: ["main"] }),
+        AnalysisInputError,
+      );
+      expectFailure(
+        await client.execute("xrefs", { address: ["0x1000"] }),
+        AnalysisInputError,
       );
       const missing = expectFailure(
         await client.execute("xrefs", {}),
