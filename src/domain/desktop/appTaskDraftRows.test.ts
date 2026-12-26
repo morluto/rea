@@ -111,6 +111,21 @@ describe("SQLite draft row boundaries", () => {
     expect(file?.suggested).toEqual([{ kind: "file_present", file: FILE }]);
   });
 
+  it("retains changed cells when a rebuild leaves the row array identical", () => {
+    const notes = (columns: string[], row: JsonValue[]) =>
+      database({
+        notes: { ...table(""), columns, rows: [row] },
+      });
+    const before = notes(["id", "title", "body"], [1, "A", "B"]);
+    const reordered = ["id", "body", "title"];
+    const after = notes(reordered, [1, "A", "B"]);
+    const file = draft(before, after);
+    expect(file?.change).toMatchObject({ changed: ["notes:[1]"] });
+    const checks = file?.suggested ?? [];
+    expect(passing(FILE, before, checks, "sqlite")).toEqual([false]);
+    expect(passing(FILE, after, checks, "sqlite")).toEqual([true]);
+  });
+
   it("compares keyed rows by column names through a table rebuild", () => {
     const before = database({ notes: table("kept") });
     const reordered = (body: string) =>
@@ -122,7 +137,7 @@ describe("SQLite draft row boundaries", () => {
           truncated: false,
         },
       });
-    expect(draft(before, reordered("kept"))?.suggested ?? []).toEqual([]);
+    expect(draft(before, reordered("kept"))).toBeUndefined();
     const after = reordered("edited");
     const checks = draft(before, after)?.suggested ?? [];
     expect(checks).toEqual([
@@ -144,6 +159,65 @@ describe("SQLite draft row boundaries", () => {
         ).map((result) => result.passed),
       ).toEqual([passed]);
   });
+});
+
+it.each([{ primary_key: [] }, { primary_key: ["id"] }])(
+  "counts duplicate removals after a reorder with primary key $primary_key",
+  ({ primary_key }) => {
+    const notes = (columns: string[], rows: JsonValue[][]) =>
+      database({
+        notes: { columns, primary_key, rows, truncated: false },
+      });
+    const row = [null, "A", "B"];
+    const before = notes(["id", "title", "body"], [row, row]);
+    const after = notes(["body", "id", "title"], [["B", null, "A"]]);
+    const file = draft(before, after);
+    expect(file?.change).toMatchObject({
+      removed_count: 1,
+      removed: ['notes:["B",null,"A"]#1'],
+      added_count: 0,
+      changed_count: 0,
+    });
+    expect(file?.suggested).toEqual([
+      {
+        kind: "row_count",
+        file: FILE,
+        table: "notes",
+        where: { body: "B", id: null, title: "A" },
+        equals: 1,
+      },
+      { kind: "row_count", file: FILE, table: "notes", equals: 1 },
+    ]);
+  },
+);
+
+it("reuses keyless row counts after a column reorder", () => {
+  const rows = Array.from({ length: 128 }, (_, i) => [i, "note"]);
+  const reordered = rows.map((row) => row.toReversed());
+  let reads = 0;
+  Object.defineProperty(rows[0]!, 0, {
+    get() {
+      reads += 1;
+      return 0;
+    },
+  });
+  const notes = (columns: string[], entries: JsonValue[][]) =>
+    database({
+      notes: { columns, primary_key: [], rows: entries, truncated: false },
+    });
+  const before = notes(["seq", "body"], rows);
+  const after = notes(["body", "seq"], [...reordered, ["note", 0]]);
+  expect(draft(before, after)?.suggested).toEqual([
+    {
+      kind: "row_count",
+      file: FILE,
+      table: "notes",
+      where: { body: "note", seq: 0 },
+      equals: 2,
+    },
+    { kind: "row_count", file: FILE, table: "notes", equals: 129 },
+  ]);
+  expect(reads).toBeLessThan(rows.length);
 });
 
 it("compares wide reordered rows with a newly added field", () => {

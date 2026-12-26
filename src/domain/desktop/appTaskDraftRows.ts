@@ -2,7 +2,7 @@ import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import { countTaskRows } from "./appTaskChecks.js";
 import type { DesktopStatePath } from "./desktopState.js";
-import { sqliteRowKey } from "./stateChanges.js";
+import { sqliteColumnPermutation, sqliteRowKey } from "./stateChanges.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 type Version = DesktopStatePath["versions"][number];
@@ -39,9 +39,12 @@ const rowWhere = (
   table: TableView,
   row: readonly JsonValue[],
   keep: (column: string) => boolean,
+  order?: readonly number[],
 ): Record<string, JsonValue> =>
   Object.fromEntries(
-    table.columns.flatMap((column, index) => {
+    table.columns.flatMap((_, position) => {
+      const index = order?.[position] ?? position;
+      const column = table.columns[index]!;
       const value = row[index] ?? null;
       return keep(column) && !isTimestamp(value) ? [[column, value]] : [];
     }),
@@ -55,7 +58,7 @@ const columnPositions = (columns: readonly string[]) => {
   return positions;
 };
 
-const indexRows = (table: TableView) => {
+const indexRows = (table: TableView, order?: readonly number[]) => {
   const keyed = new Map<string, readonly JsonValue[]>();
   const conditions = new Map<
     string,
@@ -69,7 +72,7 @@ const indexRows = (table: TableView) => {
       keyed.set(key, row);
       continue;
     }
-    const where = rowWhere(table, row, () => true);
+    const where = rowWhere(table, row, () => true, order);
     const width = Object.keys(where).length;
     fullRows &&=
       width === table.columns.length &&
@@ -85,7 +88,9 @@ const indexRows = (table: TableView) => {
     const id = JSON.stringify(where);
     conditions.set(id, { where, count: (conditions.get(id)?.count ?? 0) + 1 });
   }
-  return { keyed, conditions, fullRows, table };
+  const conditionColumns =
+    order?.map((index) => table.columns[index]!) ?? table.columns;
+  return { keyed, conditions, conditionColumns, fullRows, table };
 };
 
 const appendCountChange = (
@@ -116,9 +121,9 @@ const appendRowCounts = (
   const exact =
     oldRows.fullRows &&
     newRows.fullRows &&
-    oldRows.table.columns.length === newRows.table.columns.length &&
-    oldRows.table.columns.every(
-      (column, index) => column === newRows.table.columns[index],
+    oldRows.conditionColumns.length === newRows.conditionColumns.length &&
+    oldRows.conditionColumns.every(
+      (column, index) => column === newRows.conditionColumns[index],
     );
   for (const [id, { where }] of conditions) {
     if (suggestions.length >= limit) return;
@@ -174,7 +179,10 @@ export const rowSuggestions = (
       )
         suggestions.push({ kind, ...tableLocation, where });
     };
-    const oldRows = indexRows(old);
+    const oldRows = indexRows(
+      old,
+      sqliteColumnPermutation(old.columns, table.columns),
+    );
     const newRows = indexRows(table);
     const currentPositions = columnPositions(table.columns);
     const priorPositions = columnPositions(old.columns);
