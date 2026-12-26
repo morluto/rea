@@ -87,6 +87,16 @@ export const isGhidraXtensaTarget = (target: BinaryTarget): boolean =>
   target.architecture === "xtensa" &&
   ghidraXtensaUnsupportedReason(target) === null;
 
+export const ghidraXtensaLanguageUnsupportedReason = (
+  target: BinaryTarget,
+  languageId: string | undefined,
+): string | null =>
+  !isGhidraXtensaTarget(target) ||
+  languageId === undefined ||
+  languageId.startsWith("Xtensa:")
+    ? null
+    : `REA_GHIDRA_LANGUAGE_ID selects ${languageId}, but this file is an Xtensa ELF and REA prepares its code with Ghidra's Xtensa language. Unset REA_GHIDRA_LANGUAGE_ID to use the language that the file declares.`;
+
 export const ghidraXtensaProfileParameters = (
   target: BinaryTarget,
 ): Readonly<Record<string, JsonValue>> => ({
