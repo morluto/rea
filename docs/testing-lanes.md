@@ -592,7 +592,9 @@ The initial real workflow used Binary Ninja Personal 6.0.10601 on Windows 10 x64
 with the shipped `notepad.exe`. The upstream port was additionally verified on
 macOS ARM64 with Personal 6.0.10905 using the repository's C fixture in debug,
 optimized, and stripped builds, including an independently checked tail-call
-reference and selection restoration across open files. See the
+reference and selection restoration across open files. Binary Ninja Free
+6.0.10905 on Ubuntu arm64 passed the GUI lane with token authentication,
+ELF, Mach-O and PE files, and two large paginated functions. See the
 [provider guide](providers/binary-ninja.md) for exact oracles and remaining coverage gaps.
 
 ## Kuna lane

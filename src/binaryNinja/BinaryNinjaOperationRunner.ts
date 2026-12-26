@@ -35,7 +35,10 @@ import {
   type BinaryNinjaMcpConnection,
   type BinaryNinjaToolReply,
 } from "./BinaryNinjaMcpConnection.js";
-import { drainBinaryNinjaPages } from "./BinaryNinjaPaging.js";
+import {
+  drainBinaryNinjaPages,
+  readBinaryNinjaCode,
+} from "./BinaryNinjaPaging.js";
 import {
   BINARY_NINJA_XREF_LIMITATION,
   type BinaryNinjaOperation,
@@ -49,7 +52,6 @@ import {
   parseBinaryNinjaFunctionReferences,
   parseBinaryNinjaTable,
   type BinaryNinjaDocument,
-  type BinaryNinjaPage,
   type BinaryNinjaTableTool,
 } from "./BinaryNinjaProtocolValues.js";
 
@@ -241,29 +243,21 @@ export class BinaryNinjaOperationRunner {
     return document;
   }
 
-  private async pages(
-    tool: string,
-    args: Readonly<Record<string, JsonValue>>,
-    consume: (document: BinaryNinjaDocument, page: BinaryNinjaPage) => void,
-  ): Promise<void> {
-    await drainBinaryNinjaPages(
-      tool,
-      (offset, limit) => this.document(tool, { ...args, offset, limit }),
-      consume,
-    );
-  }
-
   private async table(
     tool: BinaryNinjaTableTool,
     args: Readonly<Record<string, JsonValue>>,
     fn?: BinaryNinjaFunction,
   ): Promise<Record<string, string>[]> {
     const rows: Record<string, string>[] = [];
-    await this.pages(tool, args, (document) => {
-      if (fn !== undefined)
-        this.verifyFunctionPage(tool, fn, document.metadata);
-      rows.push(...parseBinaryNinjaTable(document, tool));
-    });
+    await drainBinaryNinjaPages(
+      tool,
+      (offset, limit) => this.document(tool, { ...args, offset, limit }),
+      (document) => {
+        if (fn !== undefined)
+          this.verifyFunctionPage(tool, fn, document.metadata);
+        rows.push(...parseBinaryNinjaTable(document, tool));
+      },
+    );
     return rows;
   }
 
@@ -295,22 +289,17 @@ export class BinaryNinjaOperationRunner {
     fn: BinaryNinjaFunction,
     languages: readonly string[],
   ): Promise<string[]> {
-    const lines: string[] = [];
+    const args = this.functionArguments(fn);
     let stale = false;
-    await this.pages(tool, this.functionArguments(fn), (document, page) => {
-      this.verifyFunctionPage(tool, fn, document.metadata);
-      if (document.metadata.needsUpdate === true) stale = true;
-      const pageLines = parseBinaryNinjaCodeBlock(
-        document.body,
-        languages,
-        tool,
-      );
-      if (pageLines.length !== page.count)
-        throw new AnalysisProtocolError(
-          `Binary Ninja ${tool} rendered ${String(pageLines.length)} lines for a page count of ${String(page.count)}.`,
-        );
-      lines.push(...pageLines);
-    });
+    const lines = await readBinaryNinjaCode(
+      tool,
+      (offset, limit) => this.document(tool, { ...args, offset, limit }),
+      (document) => {
+        this.verifyFunctionPage(tool, fn, document.metadata);
+        if (document.metadata.needsUpdate === true) stale = true;
+        return parseBinaryNinjaCodeBlock(document.body, languages, tool);
+      },
+    );
     if (stale)
       this.limitations.push(
         "Binary Ninja reported that this function's analysis needs an update; rendered text may be stale.",

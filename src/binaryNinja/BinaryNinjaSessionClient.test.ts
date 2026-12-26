@@ -869,6 +869,161 @@ describe("Binary Ninja operations", () => {
     );
   });
 
+  it.each([1000, 6, 4, 3])(
+    "checks trimmed code edges from Free 6.0.10905 and keeps interior spacing with page size %i",
+    async (pageSize) => {
+      const { client, producer } = await fixture();
+      producer.pageSize = pageSize;
+      producer.trimCodeEdges = true;
+      const body = [
+        "  int32_t rea_branch(int value)",
+        "",
+        "{",
+        "    if (value <= 3)",
+        "        return rea_leaf(-(value));",
+        "",
+        "    return rea_leaf(value);",
+        "}",
+      ];
+      producer.functions[0] = {
+        ...producer.functions[0]!,
+        name: "rea_branch",
+        pseudocode: ["", ...body, ""],
+        disassembly: [
+          "",
+          "  int32_t rea_branch(int value)",
+          "",
+          "0x401000  push    rbp",
+          "0x401001  call    rea_leaf",
+          "",
+          "0x401006  ret",
+          "",
+        ],
+      };
+      try {
+        const selected = { procedure: "rea_branch" };
+        const pseudo = await value(client, "procedure_pseudo_code", selected);
+        expect(pseudo.result).toBe(body.join("\n"));
+        expect(pseudo.rawResult).toMatchObject({
+          observations: expect.arrayContaining([
+            expect.objectContaining({
+              tool: "bn_function_decompile",
+              arguments: expect.objectContaining({ offset: 0, limit: 1 }),
+            }),
+          ]),
+        });
+        expect(
+          (await value(client, "procedure_assembly", selected)).result,
+        ).toBe(
+          "0x401000: push    rbp\n0x401001: call    rea_leaf\n0x401006: ret",
+        );
+      } finally {
+        expect((await client.close()).ok).toBe(true);
+      }
+    },
+  );
+
+  it("anchors a trailing run of blank lines across the final two code pages", async () => {
+    const { client, producer } = await fixture();
+    producer.trimCodeEdges = true;
+    const body = [
+      "int32_t main() {",
+      ...Array.from({ length: 996 }, (_, i) => `    value += ${String(i)};`),
+      "}",
+    ];
+    producer.functions[0] = {
+      ...producer.functions[0]!,
+      pseudocode: ["", ...body, "", "", ""],
+    };
+    try {
+      const code = await value(client, "procedure_pseudo_code", {
+        procedure: "main",
+      });
+      expect(code.result).toBe(body.join("\n"));
+      expect(producer.calls).toContainEqual({
+        name: "bn_function_decompile",
+        args: expect.objectContaining({ offset: 998, limit: 4 }),
+      });
+    } finally {
+      expect((await client.close()).ok).toBe(true);
+    }
+  });
+
+  it("rejects an empty final page when an overlapping read reveals a missing brace", async () => {
+    const { client, producer } = await fixture();
+    producer.pageSize = 4;
+    const original = producer.call.bind(producer);
+    producer.call = async (name, args) => {
+      const reply = await original(name, args);
+      return name === "bn_function_decompile" && args.offset === 4
+        ? { ...reply, text: reply.text!.replace("}\n", "") }
+        : reply;
+    };
+    try {
+      expect(
+        await client.execute("procedure_pseudo_code", { procedure: "main" }),
+      ).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisProtocolError" },
+      });
+      expect(producer.calls).toContainEqual({
+        name: "bn_function_decompile",
+        args: expect.objectContaining({ offset: 3, limit: 2 }),
+      });
+    } finally {
+      expect((await client.close()).ok).toBe(true);
+    }
+  });
+
+  it.each([
+    ["instruction", 1, "0x401001  call    helper\n", ""],
+    ["function", 2, 'function: "0x401000"', 'function: "0x401100"'],
+    ["total", 2, "total: 7", "total: 8"],
+    ["anchor", 2, "int32_t main()", "int64_t main()"],
+    [
+      "count",
+      2,
+      "count: 2\ntotal: 7\nnextOffset: 2",
+      "count: 1\ntotal: 7\nnextOffset: 1",
+    ],
+  ] as const)(
+    "rejects a trimmed disassembly with an inconsistent %s",
+    async (_field, read, from, to) => {
+      const { client, producer } = await fixture();
+      producer.trimCodeEdges = true;
+      const fn = producer.functions[0]!;
+      producer.functions[0] = {
+        ...fn,
+        disassembly: ["", ...fn.disassembly, ""],
+      };
+      const original = producer.call.bind(producer);
+      let reads = 0;
+      let changed = false;
+      producer.call = async (name, args) => {
+        const reply = await original(name, args);
+        if (name !== "bn_function_disassembly" || ++reads !== read)
+          return reply;
+        const text = reply.text!.replace(from, to);
+        changed = text !== reply.text;
+        return { ...reply, text };
+      };
+      try {
+        expect(
+          await client.execute("procedure_assembly", { procedure: "main" }),
+        ).toMatchObject({
+          ok: false,
+          error: {
+            _tag: "AnalysisProtocolError",
+            partialObservation: { normalized_result: { status: "partial" } },
+          },
+        });
+        expect(changed).toBe(true);
+      } finally {
+        expect((await client.close()).ok).toBe(true);
+      }
+    },
+  );
+
   it.each(["0x401001\tcall    helper", "0x401001  ", "0x401001     "])(
     "rejects a malformed instruction between valid lines: %j",
     async (line) => {

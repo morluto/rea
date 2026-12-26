@@ -111,4 +111,20 @@ A second real workflow passed on macOS ARM64 with Binary Ninja Personal 6.0.1090
 
 The macOS workflow also passed against the same source compiled with `clang -arch arm64 -O2 -fno-inline`, both with symbols and after `strip`. The optimized target's SHA-256 was `c88fa736c9fa74ec0d284451cdbaa43225dc98feb3ab31a98f63c611f35234cb`; the stripped target's was `ecdfac2a052a54b508df56e7ff73af11bd20ba0c31147c63123ce5e686c1dfbb`. Independent pre-strip `nm` and `otool` observations identified the branch entry at `0x1000005dc`, the second function at `0x1000005e8`, and its tail-call site at `0x100000614`. The stripped run used those entry addresses instead of source function names. Both runs passed all eight checks, including restoration of a selection belonging to another open fixture, with no unverified checks. These runs used the port onto upstream REA 6.7.0.
 
-Linux hosts, ELF targets, token-protected real servers, and other Binary Ninja releases remain unverified against a real engine. The earlier Windows result belongs to the original proposal; it has not been rerun after the upstream port.
+### Binary Ninja Free on Linux
+
+Binary Ninja Free 6.0.10905-Stable on Ubuntu 24.04.5 LTS arm64 passed the eight GUI checks with a token-protected `binaryninja_ui_mcp` 0.1.0 server. The CLI and MCP used the same open files. This verifies the GUI connection only. Standalone Python analysis requires [an edition with headless access](https://docs.binary.ninja/dev/cookbook.html#loading-files-databases).
+
+Five builds of [the C fixture](https://github.com/morluto/rea/blob/main/tests/conformance/c/fixture.c) used `rea_branch` as the first procedure and `rea_entry` as the second, with `REA_C_ENTRY` as the marker and expected string. Mach-O symbols have a leading underscore. The call site is the address of the call from the second procedure to the first. Read it from your own build with `objdump` or `otool` before passing `--expected-xref`.
+
+| Target | CPU    | Compiler      | Observed call site |
+| ------ | ------ | ------------- | ------------------ |
+| ELF    | arm64  | GCC           | `0x40079c`         |
+| ELF    | x86-64 | GCC           | `0x4011fe`         |
+| Mach-O | arm64  | Clang         | `0x100000660`      |
+| Mach-O | x86-64 | Clang         | `0x10000064e`      |
+| PE     | x86-64 | MinGW-w64 GCC | `0x140001575`      |
+
+Two additional arm64 ELF fixtures exercised pagination. The first returned 5,415 instructions and the second returned 4,975. Every address matched the independent disassembly. Each run restored the previously selected view, preserved the input digest and left the files open without saving a database.
+
+The host was Linux for all seven runs. Testing a PE or Mach-O input there does not verify a Windows or macOS installation. The earlier Windows result belongs to the original proposal and has not been rerun after the upstream port.

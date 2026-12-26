@@ -121,6 +121,7 @@ export class RecordingBinaryNinjaMcp implements BinaryNinjaMcpConnection {
   connected = false;
   closes = 0;
   pageSize = 1000;
+  trimCodeEdges = false;
   analysisState = "IdleState";
   active: string | null = null;
   openPath: string;
@@ -295,6 +296,11 @@ export class RecordingBinaryNinjaMcp implements BinaryNinjaMcpConnection {
       tool === "bn_function_decompile" ? fn.pseudocode : fn.disassembly;
     const offset = Number(args.offset ?? 0);
     const limit = Math.min(Number(args.limit ?? 1000), this.pageSize);
+    const rendered = lines.slice(offset, offset + limit);
+    if (this.trimCodeEdges) {
+      while (rendered[0] === "") rendered.shift();
+      while (rendered.at(-1) === "") rendered.pop();
+    }
     const metadata = {
       function: fn.address,
       arch: "x86_64",
@@ -312,7 +318,7 @@ export class RecordingBinaryNinjaMcp implements BinaryNinjaMcpConnection {
         "---",
         "",
         tool === "bn_function_decompile" ? "````bn-pseudoc" : "````asm",
-        ...lines.slice(offset, offset + limit),
+        ...rendered,
         "````",
         "",
       ].join("\n"),
