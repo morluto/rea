@@ -5,6 +5,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { expect, type OnTestFinishedHandler } from "vitest";
 
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
@@ -12,6 +13,11 @@ import {
   journalBytes,
 } from "../../../src/domain/linux/systemdJournal.fixture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  mftAttributedHeaderPageFixture,
+  mftHeaderPageFixture,
+  mftLargeHeaderPageFixture,
+} from "../../fixtures/ntfsMftHeaderPage.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createSingleEntryZip } from "../../fixtures/zipNames.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -54,7 +60,7 @@ const pageResult = (reply: CallToolResult) => {
   return view;
 };
 
-const inventoryJournal = async (
+const inventoryFormat = async (
   mcp: TestMcp,
   onTestFinished: (handler: OnTestFinishedHandler) => void,
   bytes: Buffer | string,
@@ -152,7 +158,7 @@ mcpTest(
   "pages journal object headers past the inline window by re-reading the file",
   async ({ mcp, onTestFinished }) => {
     const objects = Array.from({ length: 40 }, () => ({ type: 1, size: 32 }));
-    const { client, path, parent } = await inventoryJournal(
+    const { client, path, parent } = await inventoryFormat(
       mcp,
       onTestFinished,
       journalBytes({ objects }),
@@ -190,7 +196,7 @@ mcpTest(
       ...Array.from({ length: 35 }, () => ({ type: 1, size: 32 })),
       { type: 3, size: 8 },
     ];
-    const { client, path, parent } = await inventoryJournal(
+    const { client, path, parent } = await inventoryFormat(
       mcp,
       onTestFinished,
       journalBytes({ objects, tailBytes: 16 }),
@@ -212,7 +218,7 @@ mcpTest(
   async ({ mcp, onTestFinished }) => {
     const objects = Array.from({ length: 40 }, () => ({ type: 1, size: 32 }));
     const bytes = journalBytes({ objects });
-    const { client, path, parent } = await inventoryJournal(
+    const { client, path, parent } = await inventoryFormat(
       mcp,
       onTestFinished,
       bytes,
@@ -239,7 +245,7 @@ mcpTest(
 mcpTest(
   "refuses record pages for a format without a record window",
   async ({ mcp, onTestFinished }) => {
-    const { client, path, parent } = await inventoryJournal(
+    const { client, path, parent } = await inventoryFormat(
       mcp,
       onTestFinished,
       await createSingleEntryZip("a.txt", "a"),
@@ -268,7 +274,7 @@ mcpTest(
   async ({ mcp, onTestFinished }) => {
     const objects = Array.from({ length: 40 }, () => ({ type: 1, size: 32 }));
     const bytes = journalBytes({ objects });
-    const { client, path, parent } = await inventoryJournal(
+    const { client, path, parent } = await inventoryFormat(
       mcp,
       onTestFinished,
       bytes,
@@ -286,5 +292,269 @@ mcpTest(
       },
     });
     expect(missing.isError).toBe(true);
+  },
+);
+cliTest(
+  "reads a later MFT FILE header page from inline Evidence",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-mft-pages-cli-");
+    const path = join(root, "$MFT");
+    await writeFile(path, mftHeaderPageFixture());
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--detail", "complete", "--json"],
+    });
+    expect(inspected.exitCode, inspected.stderr).toBe(0);
+    const request = join(root, "mft-page.json");
+    await writeFile(
+      request,
+      JSON.stringify({
+        source: { kind: "inline", evidence: parseEvidence(inspected.json) },
+        view: {
+          kind: "inventory",
+          collection: "format_record_headers",
+          artifact_path: path,
+          offset: 32,
+          limit: 1,
+        },
+      }),
+    );
+    const page = await cli.run({
+      arguments: ["inspect-analysis-view", request, "--json"],
+    });
+    expect(page.exitCode, page.stderr).toBe(0);
+    const view = analysisViewResultSchema.parse(
+      parseEvidence(page.json).normalized_result,
+    );
+    if (view.kind !== "inventory")
+      throw new Error("Expected an inventory page");
+    expect(view.items).toMatchObject([{ index: 34, fileOffset: 34 * 1024 }]);
+    expect(view.coverage).toMatchObject({
+      examined: 1,
+      next_offset: 33,
+      total: 40,
+    });
+  },
+);
+
+mcpTest(
+  "pages MFT FILE headers in ordinal order across physical slot gaps",
+  async ({ mcp, onTestFinished }) => {
+    const bytes = mftHeaderPageFixture();
+    const { client, path, parent } = await inventoryFormat(
+      mcp,
+      onTestFinished,
+      bytes,
+      "$MFT",
+    );
+    const first = pageResult(await readPage(client, parent, path, 0));
+    expect(first.items).toHaveLength(32);
+    expect(first.items[31]).toMatchObject({ index: 32, fileOffset: 32 * 1024 });
+    expect(first.coverage).toMatchObject({ next_offset: 32, total: 40 });
+
+    const later = pageResult(await readPage(client, parent, path, 32, 2));
+    expect(later.items).toMatchObject([
+      { index: 34, fileOffset: 34 * 1024, fixups: { verifiedSectors: 2 } },
+      { index: 35, fileOffset: 35 * 1024 },
+    ]);
+    expect(later.coverage).toMatchObject({ next_offset: 34, total: 40 });
+
+    const last = pageResult(await readPage(client, parent, path, 34));
+    expect(last.items).toHaveLength(6);
+    expect(last.items[0]).toMatchObject({ index: 36 });
+    expect(last.items[5]).toMatchObject({ index: 41 });
+    expect(last.coverage).toMatchObject({ next_offset: null, exhausted: true });
+    const empty = pageResult(await readPage(client, parent, path, 40));
+    expect(empty.items).toEqual([]);
+    expect(empty.coverage).toMatchObject({ status: "empty", total: 40 });
+
+    const changed = Buffer.from(bytes);
+    changed.writeUInt16LE(2, 34 * 1024 + 16);
+    await writeFile(path, changed);
+    expect(
+      parseMcpToolError(await readPage(client, parent, path, 32)),
+    ).toMatchObject({
+      error: {
+        code: "artifact_integrity_mismatch",
+        details: { integrity_check: "container-identity" },
+      },
+    });
+  },
+);
+
+mcpTest(
+  "returns filenames and the earlier extension from a later MFT page",
+  async ({ mcp, onTestFinished }) => {
+    const bytes = mftAttributedHeaderPageFixture();
+    const { client, path, parent } = await inventoryFormat(
+      mcp,
+      onTestFinished,
+      bytes,
+      "$MFT",
+    );
+    const later = pageResult(await readPage(client, parent, path, 32, 1));
+    expect(later.coverage).toMatchObject({
+      examined: 1,
+      next_offset: 33,
+      total: 40,
+    });
+    expect(later.items).toEqual([
+      expect.objectContaining({
+        index: 34,
+        fileOffset: 34 * 1024,
+        sequenceNumber: 5,
+        hardLinkCount: 1,
+        flags: { raw: 1, names: ["in-use"], unknownMask: 0 },
+        inUse: true,
+        directory: false,
+        usedBytes: 224,
+        totalBytes: 1024,
+        extentValid: true,
+        baseRecordReference: null,
+        declaredRecordNumber: 34,
+        recordNumberMatchesSlot: true,
+        logFileSequenceNumber: "0",
+        firstAttributeOffset: 56,
+        nextAttributeId: 3,
+        fileNames: [
+          expect.objectContaining({
+            fileOffset: 34 * 1024 + 80,
+            name: "later",
+            namespace: 1,
+            parent: { recordNumber: 9, sequenceNumber: 4 },
+            createdFileTime: "133000000000000001",
+            modifiedFileTime: "0",
+            mftChangedFileTime: "0",
+            accessedFileTime: "0",
+            allocatedBytes: "0",
+            dataBytes: "9007199254740993",
+            fileAttributes: 0x20,
+            reparseOrEa: 0,
+          }),
+        ],
+        fileNameCoverage: "incomplete",
+        attributeCoverage: "complete",
+        attributes: [
+          expect.objectContaining({
+            fileOffset: 34 * 1024 + 56,
+            type: 0x30,
+            id: 1,
+            name: "",
+          }),
+          expect.objectContaining({
+            fileOffset: 34 * 1024 + 160,
+            type: 0x20,
+            id: 2,
+            name: "",
+          }),
+        ],
+        attributeListResolution: {
+          coverage: "complete",
+          knownEntryCount: 1,
+          omittedKnownEntries: 0,
+          unreadListAttributeOffsets: [],
+          incompleteRecordIndices: [],
+          references: [
+            {
+              listEntryFileOffset: 34 * 1024 + 184,
+              result: { kind: "resolved", attributeFileOffset: 1080 },
+            },
+          ],
+          linkedAttributes: [
+            expect.objectContaining({ fileOffset: 1080, type: 0x30, id: 3 }),
+          ],
+          linkedFileNames: [
+            expect.objectContaining({
+              fileOffset: 1104,
+              name: "linked",
+              namespace: 1,
+              parent: { recordNumber: 9, sequenceNumber: 4 },
+              createdFileTime: "133000000000000001",
+              dataBytes: "9007199254740993",
+            }),
+          ],
+        },
+        fixups: {
+          sequenceNumber: 0xa55a,
+          entries: 3,
+          verifiedSectors: 2,
+          coveredSectors: 2,
+          mismatchSector: null,
+          malformed: false,
+        },
+      }),
+    ]);
+  },
+);
+
+mcpTest(
+  "bounds a large later MFT FILE header page and resumes by returned ordinals",
+  async ({ mcp, onTestFinished }) => {
+    const { client, path, parent } = await inventoryFormat(
+      mcp,
+      onTestFinished,
+      mftLargeHeaderPageFixture(),
+      "$MFT",
+    );
+    const response = await readPage(client, parent, path, 32, 32);
+    if (response.isError) {
+      const error = parseMcpToolError(response);
+      throw new Error(JSON.stringify(error).slice(0, 1000));
+    }
+    const first = pageResult(response);
+    expect(first.byte_limited).toBe(true);
+    expect(first.items.length).toBeGreaterThan(0);
+    expect(first.items.length).toBeLessThan(32);
+    expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    expect(
+      first.items.map((item) => ("index" in item ? item.index : null)),
+    ).toEqual(
+      Array.from({ length: first.items.length }, (_, index) => 32 + index),
+    );
+    expect(first.items[0]).toMatchObject({
+      index: 32,
+      attributes: [
+        expect.anything(),
+        expect.objectContaining({
+          storage: expect.objectContaining({
+            listEntries: expect.any(Array),
+          }),
+        }),
+      ],
+      attributeListResolution: { knownEntryCount: 2000 },
+    });
+    expect(first.coverage).toMatchObject({
+      examined: first.items.length,
+      total: 64,
+      next_offset: 32 + first.items.length,
+      exhausted: false,
+    });
+    const second = pageResult(
+      await readPage(client, parent, path, first.coverage.next_offset!, 32),
+    );
+    expect(second.items.length).toBeGreaterThan(0);
+    expect(second.items[0]).toMatchObject({
+      index: first.coverage.next_offset,
+    });
+    expect(Buffer.byteLength(JSON.stringify(second))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    expect(second.coverage).toMatchObject({
+      examined: second.items.length,
+      total: 64,
+      next_offset: first.coverage.next_offset! + second.items.length,
+    });
+    const one = pageResult(await readPage(client, parent, path, 32, 1));
+    expect(one.items).toEqual(first.items.slice(0, 1));
+    expect(one.byte_limited).toBeUndefined();
+    const last = pageResult(await readPage(client, parent, path, 63, 32));
+    expect(last.items).toHaveLength(1);
+    expect(last.items[0]).toMatchObject({ index: 63 });
+    expect(last.coverage).toMatchObject({
+      next_offset: null,
+      exhausted: true,
+      total: 64,
+    });
   },
 );

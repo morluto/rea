@@ -49,6 +49,7 @@ import {
   byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
   selectByteBoundedViewRowsSteps,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -66,7 +67,10 @@ import { androidOtaPayloadSummaryMetadataSchema } from "./androidOtaPayloadSumma
 import { androidVbmetaSummaryMetadataSchema } from "./androidVbmetaSummary.js";
 import { mcubootSummaryMetadataSchema } from "./mcubootSummary.js";
 import { ubiImageSummaryMetadataSchema } from "./ubiImageSummary.js";
-import { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
+import {
+  ntfsMftMetadataSchema,
+  systemdJournalObjectHeaderSchema,
+} from "../formatMetadata/androidAndSystemMetadata.js";
 import {
   espFlashImageSummaryMetadataSchema,
   summaryRootMetadata,
@@ -127,7 +131,7 @@ export const artifactInventoryViewRequestSchema = z.discriminatedUnion(
       collection: z
         .literal("format_record_headers")
         .describe(
-          "Per-record headers of the root artifact past its inline window (systemd journal object headers).",
+          "Per-record headers of the root artifact past its inline window (systemd journal object headers or NTFS MFT FILE record headers).",
         ),
       // Its own name: other views' `path` is a semantic selector, such as a
       // devicetree node, that a caller-path rewrite must never touch.
@@ -151,12 +155,15 @@ export const artifactInventoryItemsSchema = z.array(
     artifactEdgeSchema,
     integrityContradictionSchema,
     systemdJournalObjectHeaderSchema,
+    ntfsMftMetadataSchema.shape.record_headers.element,
   ]),
 );
 
 const FORMAT_RECORD_HEADER_TOTALS: Readonly<
   Partial<Record<string, (metadata: ArtifactFormatMetadata) => number | null>>
 > = {
+  "ntfs-mft": (metadata) =>
+    metadata.kind === "ntfs-mft" ? metadata.record_count : null,
   "systemd-journal": (metadata) =>
     metadata.kind === "systemd-journal" ? metadata.object_count : null,
 };
@@ -542,19 +549,25 @@ function* projectArtifactInventoryViewSteps(
       },
       { rows: page.rows, total: matchingTotal },
     );
+  const owner = byteBoundedItemsPageOwner(
+    parent.evidenceId,
+    view.collection,
+    pageContext,
+  );
   if (view.collection === "format_record_headers") {
     const page = parent.formatRecordPage;
     if (page === undefined)
       return invalidAnalysisView(
         "format_record_headers pages are read from the inventoried root file; this source cannot reopen it.",
       );
-    return inventoryPage({ rows: [...page.items], total: page.total });
+    const selected = selectByteBoundedViewRowsWithSingleRowFallback(
+      page.items,
+      { offset: 0, limit: view.limit },
+      { matches: undefined, project: (row) => row },
+      owner,
+    );
+    return inventoryPage(selected, page.total);
   }
-  const owner = byteBoundedItemsPageOwner(
-    parent.evidenceId,
-    view.collection,
-    pageContext,
-  );
   const deliverRows = function* <Source, Row>(
     rows: readonly Source[],
     project: (row: Source) => Row,

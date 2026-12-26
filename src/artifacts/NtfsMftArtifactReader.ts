@@ -25,8 +25,20 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactFormatMetadata> {
   override readonly format = "ntfs-mft" as const;
 
-  constructor(path: string, admitted?: StableRegularFileDescriptor) {
+  readonly #recordHeaderStartOrdinal: number;
+  readonly #recordHeaderResolutionLimit: number | undefined;
+
+  constructor(
+    path: string,
+    admitted?: StableRegularFileDescriptor,
+    options: {
+      readonly recordHeaderStartOrdinal?: number;
+      readonly recordHeaderResolutionLimit?: number;
+    } = {},
+  ) {
     super(path, "$MFT stream", admitted);
+    this.#recordHeaderStartOrdinal = options.recordHeaderStartOrdinal ?? 0;
+    this.#recordHeaderResolutionLimit = options.recordHeaderResolutionLimit;
   }
 
   override async open(
@@ -52,7 +64,11 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
 
   async #decode(signal?: AbortSignal): Promise<MftInventory> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    const decoder = createMftDecoder(initial.size);
+    const decoder = createMftDecoder(
+      initial.size,
+      this.#recordHeaderStartOrdinal,
+      this.#recordHeaderResolutionLimit,
+    );
     if (!decoder.ok) throw this.#failure(decoder.error);
     if (initial.size > 0)
       for await (const chunk of readArtifactFileChunks(
