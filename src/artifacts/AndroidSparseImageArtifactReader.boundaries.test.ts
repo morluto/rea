@@ -685,3 +685,59 @@ artifactPreparationRecoveryCases({
   createReader: (path, admitted) =>
     new AndroidSparseImageArtifactReader(path, admitted),
 });
+
+it("classifies a short raw chunk read above SMALL_PAYLOAD_BYTES as read-coverage integrity", async () => {
+  const blockSize = 64 * 1024;
+  const path = await fixture(
+    buildAndroidSparseImage({
+      blockSize,
+      chunks: [{ type: "raw", data: Buffer.alloc(blockSize, 0x3c) }],
+    }),
+  );
+  const admitted = await openRegularFile(path, { symlinks: "reject" });
+  const reader = new AndroidSparseImageArtifactReader(path, admitted);
+  const originalRead = admitted.handle.read.bind(admitted.handle);
+  const reads = vi.spyOn(admitted.handle, "read");
+  const partialBytes = 1024;
+  let injectedOffset: number | null | undefined;
+  let injectedLength: number | undefined;
+  let failure: unknown;
+  try {
+    const [entry] = await entries(reader);
+    reads.mockImplementation((async (
+      buffer: NodeJS.ArrayBufferView,
+      offset: number,
+      length: number,
+      position: number | null,
+    ) => {
+      if (injectedOffset === undefined) {
+        injectedOffset = position;
+        injectedLength = length;
+        return originalRead(
+          buffer,
+          offset,
+          Math.min(partialBytes, length),
+          position,
+        );
+      }
+      return { bytesRead: 0, buffer };
+    }) as typeof admitted.handle.read);
+    const stream = await reader.open(entry!);
+    failure = await buffer(stream).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+  } finally {
+    reads.mockRestore();
+    await reader.close();
+    await admitted.handle.close();
+  }
+  expect(admitted.handle.fd).toBe(-1);
+  expect(injectedOffset).toBe(40);
+  expect(injectedLength).toBe(blockSize);
+  expect(failure).toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+    message: `android-sparse-image read at byte offset 40 returned ${String(partialBytes)} bytes instead of ${String(blockSize)}.`,
+  });
+});
