@@ -16,6 +16,7 @@
 - Stop preparing MCP tool catalog and completion replies if the client cancels before they are sent. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop sizing an MCP tool catalog page if the client cancels during pagination. [#1065](https://github.com/morluto/rea/issues/1065).
 - Skip retrying a previous MCP HTTP session's cleanup when a client cancels its queued connection request. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop encoding a `list_unknowns` reply when the MCP request is cancelled. The recorded Unknowns remain available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building retained Evidence snapshots when a full bundle request or reconstruction verification is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Retrieve a completed file inventory by Evidence ID when MCP `inspect_artifact` reports that its inspection session could not close. [#740](https://github.com/morluto/rea/issues/740).
