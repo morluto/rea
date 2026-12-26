@@ -198,6 +198,16 @@ const opusIndexedRouting = (
     limitations.push("OpusHead family 0 only supports mono or stereo.");
   if (mappingFamily === 1 && channelCount > 8)
     limitations.push("OpusHead family 1 supports at most eight channels.");
+  if (mappingFamily === 2 || mappingFamily === 3) {
+    const ambisonicChannels = Math.floor(Math.sqrt(channelCount)) ** 2;
+    if (
+      channelCount !== ambisonicChannels &&
+      channelCount !== ambisonicChannels + 2
+    )
+      limitations.push(
+        `OpusHead family ${String(mappingFamily)} declares ${String(channelCount)} output channels. RFC 8486 requires a square number of Ambisonic channels with an optional stereo pair.`,
+      );
+  }
   if (mappingFamily !== 1 && mappingFamily !== 2 && mappingFamily !== 255)
     return {};
   const mapStart = OPUS_HEAD_BYTES + 2;
