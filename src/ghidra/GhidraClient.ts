@@ -1105,6 +1105,15 @@ export class GhidraClient {
     return this.#cleanupRelease.bind(failure);
   }
 
+  get awaitingStart(): boolean {
+    return (
+      !this.#startup.hasStartupAttempt &&
+      this.#startup.activeClose === undefined &&
+      !this.#hasOwnedResources() &&
+      this.#repeatedElapsedStartup() === undefined
+    );
+  }
+
   operationHealthSnapshot(): ProviderOperationHealth | undefined {
     const exit = this.#process?.observedExit();
     const state =

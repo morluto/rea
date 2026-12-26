@@ -26,6 +26,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { waitForExit } from "../../support/process/processFixture.js";
+import { observeOutcome } from "../../support/lifecycleHarness.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { readInventory } from "./sessionMcpHarness.js";
 
@@ -167,11 +168,14 @@ const connectGhidra = async () => {
     activity: async () => (await readInventory(mcp)).result.analysis_activity,
     open: () =>
       mcp.callTool({ name: "open_binary", arguments: { path: target } }),
-    query: (addressSuffix: number) =>
-      mcp.callTool({
-        name: "list_strings",
-        arguments: { address: `0x200${addressSuffix}` },
-      }),
+    query: (addressSuffix: number, signal?: AbortSignal) =>
+      mcp.callTool(
+        {
+          name: "list_strings",
+          arguments: { address: `0x200${addressSuffix}` },
+        },
+        signal === undefined ? undefined : { signal },
+      ),
   };
 };
 
@@ -324,6 +328,24 @@ describe.skipIf(process.platform === "win32")(
       expect(harness.launcher.launches).toHaveLength(1);
       expect((await harness.query(3)).isError).not.toBe(true);
       expect(harness.clients).toHaveLength(2);
+      expect(harness.launcher.launches).toHaveLength(2);
+    });
+
+    it("keeps reopen lazy after a caller cancels the first query during Ghidra startup", async () => {
+      const harness = closedAfterTest(await connectGhidra());
+      const caller = new AbortController();
+      harness.launcher.mode = "silent";
+      expect((await harness.open()).isError).not.toBe(true);
+      const cancelled = observeOutcome(harness.query(1, caller.signal));
+      await harness.launcher.started;
+      caller.abort();
+      expect(await cancelled).toMatchObject({ ok: false });
+
+      harness.launcher.mode = "success";
+      expect((await harness.open()).isError).not.toBe(true);
+      await expectReleased(firstLaunch(harness.launcher));
+      expect(harness.launcher.launches).toHaveLength(1);
+      expect((await harness.query(2)).isError).not.toBe(true);
       expect(harness.launcher.launches).toHaveLength(2);
     });
 
