@@ -2530,6 +2530,17 @@ it.each([
     "src/browser/CdpProviderOperations.ts",
     "src/domain/browserObservation.ts",
   ),
+  ...scopeCases(
+    {
+      browser: true,
+      web_runtime: false,
+      web_source_map: false,
+      web_network: false,
+    },
+    "scripts/fixtures/browser-network-site.mjs",
+    "scripts/fixtures/browser-request-site.mjs",
+    "scripts/lib/verifier-http-server.mjs",
+  ),
   [
     "scripts/verify-web-network-captures.mjs",
     { web_runtime: false, web_source_map: false, web_network: true },
