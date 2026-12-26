@@ -1,3 +1,7 @@
+import {
+  createProducer,
+  supervisedOutput,
+} from "./ProviderProcessOutput.fixture.js";
 import { EventEmitter } from "node:events";
 import { Socket } from "node:net";
 import { PassThrough } from "node:stream";
@@ -10,15 +14,6 @@ import {
   type ProviderProcessDiagnostic,
 } from "./ProviderProcess.js";
 import { redactExplicitOutput } from "../domain/explicitSensitiveValues.js";
-
-const createProducer = () =>
-  Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
-    exitCode: null,
-    signalCode: null,
-    kill: () => false,
-  });
 
 it("retains final stderr between verified exit and output close during stop", async () => {
   const producer = createProducer();
@@ -338,168 +333,126 @@ it.each<{ budget: ProcessDiagnosticBudget; stderr: string }>([
 ])(
   "distinguishes aggregate and per-stream output budgets: $budget",
   ({ budget, stderr }) => {
-    const producer = createProducer();
-    const supervisor = new ProviderProcessSupervisor(
-      { process: producer, ownsProcessLifetime: false },
-      { maxDiagnosticBytes: budget },
+    const { producer, supervisor } = supervisedOutput({
+      maxDiagnosticBytes: budget,
+    });
+    const checkpoint = supervisor.checkpointOutput();
+    producer.stdout.write("abcd");
+    producer.stderr.write("wxyz");
+    const snapshot = supervisor.snapshot();
+    expect(snapshot.stdout).toEqual({
+      text: "abcd",
+      bytes: 4,
+      observedBytes: 4,
+    });
+    expect(snapshot.stderr).toEqual({
+      text: stderr,
+      bytes: stderr.length,
+      observedBytes: 4,
+    });
+    expect(snapshot.diagnosticTruncated === true).toBe(stderr === "");
+    expect(supervisor.snapshotOutputSince(checkpoint).complete).toBe(
+      stderr !== "",
     );
-    try {
-      const checkpoint = supervisor.checkpointOutput();
-      producer.stdout.write("abcd");
-      producer.stderr.write("wxyz");
-      expect(supervisor.snapshot().stdout).toEqual({
-        text: "abcd",
-        bytes: 4,
-        observedBytes: 4,
-      });
-      expect(supervisor.snapshot().stderr).toEqual({
-        text: stderr,
-        bytes: stderr.length,
-        observedBytes: 4,
-      });
-      expect(supervisor.snapshot().diagnosticTruncated === true).toBe(
-        stderr === "",
-      );
-      expect(supervisor.snapshotOutputSince(checkpoint).complete).toBe(
-        stderr !== "",
-      );
-    } finally {
-      supervisor.dispose();
-      producer.stdout.destroy();
-      producer.stderr.destroy();
-    }
   },
 );
 
 it.each(["stdout", "stderr"] as const)(
   "drains and reports overflowing %s without consuming the other stream's budget",
   (stream) => {
-    const producer = createProducer();
     const events: unknown[] = [];
-    const supervisor = new ProviderProcessSupervisor(
-      { process: producer, ownsProcessLifetime: false },
-      {
-        maxDiagnosticBytes: { stdout: 4, stderr: 4 },
-        onDiagnostic: (event) => {
-          if (event.type === "output") events.push(event);
-        },
+    const { producer, supervisor } = supervisedOutput({
+      maxDiagnosticBytes: { stdout: 4, stderr: 4 },
+      onDiagnostic: (event) => {
+        if (event.type === "output") events.push(event);
       },
-    );
+    });
     const other = stream === "stdout" ? "stderr" : "stdout";
-    try {
-      producer[stream].write("abcde");
-      producer[stream].write("fg");
-      producer[other].write("wxyz");
-      expect(supervisor.snapshot()).toMatchObject({
-        diagnosticTruncated: true,
-        [stream]: { text: "abcd", bytes: 4, observedBytes: 7 },
-        [other]: { text: "wxyz", bytes: 4, observedBytes: 4 },
-      });
-      expect(events).toEqual([
-        { type: "output", stream, bytes: 5, totalBytes: 5, truncated: true },
-        { type: "output", stream, bytes: 2, totalBytes: 7, truncated: true },
-        { type: "output", stream: other, bytes: 4, totalBytes: 4 },
-      ]);
-    } finally {
-      supervisor.dispose();
-      producer.stdout.destroy();
-      producer.stderr.destroy();
-    }
+    producer[stream].write("abcde");
+    producer[stream].write("fg");
+    producer[other].write("wxyz");
+    expect(supervisor.snapshot()).toMatchObject({
+      diagnosticTruncated: true,
+      [stream]: { text: "abcd", bytes: 4, observedBytes: 7 },
+      [other]: { text: "wxyz", bytes: 4, observedBytes: 4 },
+    });
+    expect(events).toEqual([
+      { type: "output", stream, bytes: 5, totalBytes: 5, truncated: true },
+      { type: "output", stream, bytes: 2, totalBytes: 7, truncated: true },
+      { type: "output", stream: other, bytes: 4, totalBytes: 4 },
+    ]);
   },
 );
 
 it("tightens aggregate retention without replacing or relaxing the original stream caps", () => {
-  const producer = createProducer();
-  const supervisor = new ProviderProcessSupervisor(
-    { process: producer, ownsProcessLifetime: false },
-    { maxDiagnosticBytes: { stdout: 4, stderr: 10 } },
-  );
-  try {
-    producer.stdout.write("abc");
-    producer.stderr.write("de");
-    supervisor.limitAdditionalOutputBytes(4);
-    producer.stdout.write("fgh");
-    producer.stderr.write("ijklmn");
-    expect(supervisor.snapshot()).toMatchObject({
-      diagnosticTruncated: true,
-      stdout: { text: "abcf", bytes: 4, observedBytes: 6 },
-      stderr: { text: "deijk", bytes: 5, observedBytes: 8 },
-    });
-    supervisor.limitAdditionalOutputBytes(100);
-    producer.stderr.write("op");
-    expect(supervisor.snapshot().stderr).toEqual({
-      text: "deijk",
-      bytes: 5,
-      observedBytes: 10,
-    });
-  } finally {
-    supervisor.dispose();
-    producer.stdout.destroy();
-    producer.stderr.destroy();
-  }
+  const { producer, supervisor } = supervisedOutput({
+    maxDiagnosticBytes: { stdout: 4, stderr: 10 },
+  });
+  producer.stdout.write("abc");
+  producer.stderr.write("de");
+  supervisor.limitAdditionalOutputBytes(4);
+  producer.stdout.write("fgh");
+  producer.stderr.write("ijklmn");
+  expect(supervisor.snapshot()).toMatchObject({
+    diagnosticTruncated: true,
+    stdout: { text: "abcf", bytes: 4, observedBytes: 6 },
+    stderr: { text: "deijk", bytes: 5, observedBytes: 8 },
+  });
+  supervisor.limitAdditionalOutputBytes(100);
+  producer.stderr.write("op");
+  expect(supervisor.snapshot().stderr).toEqual({
+    text: "deijk",
+    bytes: 5,
+    observedBytes: 10,
+  });
 });
 
 it.each(["stdout", "stderr"] as const)(
   "retains raw UTF-8 and checkpoint facts while scanning %s markers past its stream cap",
   (stream) => {
-    const producer = createProducer();
-    const supervisor = new ProviderProcessSupervisor(
-      { process: producer, ownsProcessLifetime: false },
-      { maxDiagnosticBytes: { stdout: 4, stderr: 4 }, outputToken: "DONE" },
-    );
-    try {
-      const checkpoint = supervisor.checkpointOutput();
-      const bytes = Buffer.from("é🧭 DONE\n");
-      producer[stream].write(bytes.subarray(0, 3));
-      producer[stream].write(bytes.subarray(3));
-      const scoped = supervisor.snapshotOutputSince(checkpoint);
-      expect(scoped.complete).toBe(false);
-      expect(scoped.snapshot[stream]).toEqual({
-        text: "é\ufffd",
-        bytes: 4,
-        observedBytes: 12,
-        invalidUtf8: true,
-      });
-      expect(scoped.markers).toEqual([
-        { stream, offset: 7, line: "é🧭 DONE", truncated: false },
-      ]);
-    } finally {
-      supervisor.dispose();
-      producer.stdout.destroy();
-      producer.stderr.destroy();
-    }
+    const { producer, supervisor } = supervisedOutput({
+      maxDiagnosticBytes: { stdout: 4, stderr: 4 },
+      outputToken: "DONE",
+    });
+    const checkpoint = supervisor.checkpointOutput();
+    const bytes = Buffer.from("é🧭 DONE\n");
+    producer[stream].write(bytes.subarray(0, 3));
+    producer[stream].write(bytes.subarray(3));
+    const scoped = supervisor.snapshotOutputSince(checkpoint);
+    expect(scoped.complete).toBe(false);
+    expect(scoped.snapshot[stream]).toEqual({
+      text: "é\ufffd",
+      bytes: 4,
+      observedBytes: 12,
+      invalidUtf8: true,
+    });
+    expect(scoped.markers).toEqual([
+      { stream, offset: 7, line: "é🧭 DONE", truncated: false },
+    ]);
   },
 );
 
 it.each(["stdout", "stderr"] as const)(
   "redacts a budget-cut credential in scoped %s after prior output",
   (stream) => {
-    const producer = createProducer();
-    const supervisor = new ProviderProcessSupervisor(
-      { process: producer, ownsProcessLifetime: false },
-      { maxDiagnosticBytes: 40 },
+    const { producer, supervisor } = supervisedOutput({
+      maxDiagnosticBytes: 40,
+    });
+    producer.stdout.write("p".repeat(32));
+    const checkpoint = supervisor.checkpointOutput();
+    const token = "private-transport-token";
+    producer[stream].write(token);
+    const scoped = supervisor.snapshotOutputSince(checkpoint);
+    expect(scoped.complete).toBe(false);
+    expect(scoped.snapshot.outputIncomplete).toBe(true);
+    expect(scoped.snapshot[stream]).toMatchObject({
+      bytes: 8,
+      observedBytes: Buffer.byteLength(token),
+      text: token.slice(0, 8),
+    });
+    expect(redactExplicitOutput(scoped.snapshot[stream], [token])).toBe(
+      "[REDACTED]",
     );
-    try {
-      producer.stdout.write("p".repeat(32));
-      const checkpoint = supervisor.checkpointOutput();
-      const token = "private-transport-token";
-      producer[stream].write(token);
-      const scoped = supervisor.snapshotOutputSince(checkpoint);
-      expect(scoped.complete).toBe(false);
-      expect(scoped.snapshot.outputIncomplete).toBe(true);
-      expect(scoped.snapshot[stream]).toMatchObject({
-        bytes: 8,
-        observedBytes: Buffer.byteLength(token),
-        text: token.slice(0, 8),
-      });
-      expect(redactExplicitOutput(scoped.snapshot[stream], [token])).toBe(
-        "[REDACTED]",
-      );
-    } finally {
-      supervisor.dispose();
-      producer.stdout.destroy();
-      producer.stderr.destroy();
-    }
   },
 );
 
@@ -893,52 +846,32 @@ it("retains a stream's latest bytes in tail retention, with checkpoints over wha
   }
 });
 
-describe("lazy diagnostic snapshot materialization", () => {
-  it("exposes enumerable memoized snapshots on exit and output-close events", () => {
-    const producer = createProducer();
-    const events: {
-      readonly type: string;
-      readonly snapshot?: unknown;
-    }[] = [];
-    let repeatedExitSnapshotSame = false;
-    let repeatedCloseSnapshotSame = false;
-    const supervisor = new ProviderProcessSupervisor(
-      { process: producer, ownsProcessLifetime: false },
-      {
-        onDiagnostic: (event) => {
-          if (event.type === "exit") {
-            events.push(event);
-            repeatedExitSnapshotSame = event.snapshot === event.snapshot;
-          } else if (event.type === "output-close") {
-            events.push(event);
-            repeatedCloseSnapshotSame = event.snapshot === event.snapshot;
-          }
-        },
-      },
-    );
-    try {
-      producer.stdout.write("hello");
-      producer.emit("exit", 0, null);
-      producer.stdout.end();
-      producer.stderr.end();
-      producer.emit("close", 0, null);
-
-      expect(events).toHaveLength(2);
-      expect(Object.keys(events[0]!)).toContain("snapshot");
-      expect(Object.keys(events[1]!)).toContain("snapshot");
-      expect(repeatedExitSnapshotSame).toBe(true);
-      expect(repeatedCloseSnapshotSame).toBe(true);
-      expect(events[0]?.snapshot).toMatchObject({
-        exitCode: 0,
-        stdout: { text: "hello", bytes: 5 },
-      });
-      expect(events[1]?.snapshot).toEqual(supervisor.snapshot());
-    } finally {
-      supervisor.dispose();
-      producer.stdout.destroy();
-      producer.stderr.destroy();
-    }
+it("exposes enumerable memoized snapshots on exit and output-close events", () => {
+  const events: Extract<
+    ProviderProcessDiagnostic,
+    { type: "exit" | "output-close" }
+  >[] = [];
+  const { producer, supervisor } = supervisedOutput({
+    onDiagnostic(event) {
+      if (event.type === "exit" || event.type === "output-close") {
+        expect(Object.keys(event)).toContain("snapshot");
+        const snapshot = event.snapshot;
+        expect(event.snapshot).toBe(snapshot);
+        events.push(event);
+      }
+    },
   });
+  producer.stdout.write("hello");
+  producer.emit("exit", 0, null);
+  producer.stdout.end();
+  producer.stderr.end();
+  producer.emit("close", 0, null);
+  expect(events.map((event) => event.type)).toEqual(["exit", "output-close"]);
+  expect(events[0]?.snapshot).toMatchObject({
+    exitCode: 0,
+    stdout: { text: "hello", bytes: 5 },
+  });
+  expect(events[1]?.snapshot).toEqual(supervisor.snapshot());
 });
 
 describe("event-time snapshot capture before lazy materialization", () => {
