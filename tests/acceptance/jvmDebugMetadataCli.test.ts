@@ -11,6 +11,8 @@ import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { JVM_DEBUG_METADATA_TOOL_CONTRACTS } from "../../src/contracts/java/jvmDebugMetadataToolContracts.js";
 import { sha256Hex } from "../../src/kernel/sha256Hex.js";
 import { jvmDebugClass } from "../fixtures/jvmDebugClass.js";
+import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 
@@ -101,6 +103,87 @@ cliTest(
         ),
       ).toEqual(release === 11 ? [1, 2, 3] : [1]);
     }
+  },
+);
+
+cliTest(
+  "applies and updates the ZIP member limit for JVM debug metadata",
+  async ({ cli }) => {
+    const zip = new ZipWriter(new Uint8ArrayWriter());
+    await zip.add("Example.class", new Uint8ArrayReader(jvmDebugClass()));
+    await zip.add("README.txt", new TextReader("fixture"));
+    const path = await createTestTempFile(
+      "rea-jvm-debug-jar-limit-",
+      "example.jar",
+      Buffer.from(await zip.close()),
+    );
+    const jarClass = { internal_name: "Example", java_release: 17 };
+    const argumentsForJar = [
+      command,
+      path,
+      "--json",
+      "--jar-class",
+      JSON.stringify(jarClass),
+    ];
+    const cliRefusal = await cli.run({
+      arguments: argumentsForJar,
+      environment: { REA_ARTIFACT_MEMBER_COUNT: "1" },
+    });
+    const { call } = await connectLocalToolsMcp();
+    const setLimit = async (value: number) => {
+      const reply = await call("update_analysis_settings", {
+        changes: [{ setting: "artifact.member_count", action: "set", value }],
+      });
+      expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
+    };
+    await setLimit(1);
+    const settings = await call("inspect_analysis_settings", {
+      operation: "inspect_jvm_debug_metadata",
+    });
+    expect(settings.structuredContent).toMatchObject({
+      settings: expect.arrayContaining([
+        expect.objectContaining({ setting: "artifact.member_count", value: 1 }),
+      ]),
+    });
+    const mcpRefusal = await call("inspect_jvm_debug_metadata", {
+      path,
+      jar_class: jarClass,
+    });
+    expect([cliRefusal.exitCode, mcpRefusal.isError]).toEqual([1, true]);
+    for (const [error, source] of [
+      [cliRefusal.json, "setting"],
+      [parseMcpToolError(mcpRefusal).error, "runtime"],
+    ] as const) {
+      expect(error).toMatchObject({
+        code: "resource_constraint",
+        details: {
+          reported_limits: { member_count: 1 },
+          limit: {
+            setting: "artifact.member_count",
+            effective_value: 1,
+            source,
+          },
+        },
+      });
+    }
+    await setLimit(2);
+    const admitted = await cli.run({
+      arguments: argumentsForJar,
+      environment: { REA_ARTIFACT_MEMBER_COUNT: "2" },
+    });
+    expect(admitted.exitCode, admitted.stdout + admitted.stderr).toBe(0);
+    const mcp = await call("inspect_jvm_debug_metadata", {
+      path,
+      jar_class: jarClass,
+    });
+    expect(mcp.isError, JSON.stringify(mcp.content)).not.toBe(true);
+    const evidence = contract.outputSchema.parse(mcp.structuredContent);
+    expect(evidence.normalized_result).toEqual(
+      contract.outputSchema.parse(admitted.json).normalized_result,
+    );
+    expect(evidence.normalized_result.selected_entry?.stored_path).toBe(
+      "Example.class",
+    );
   },
 );
 
