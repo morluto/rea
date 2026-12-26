@@ -35,14 +35,12 @@ export const chargeArtifactExpansion = (
   bytes: number,
   boundary: ExpansionBoundary,
   requirement: ExpansionRequirement,
+  measureRequiredBytes?: () => number | bigint,
 ): ArtifactReaderFailure | undefined => {
   if (budget.tryCharge(bytes)) return undefined;
-  return expansionRefusal(
-    budget.maximum,
-    BigInt(budget.used) + BigInt(bytes),
-    boundary,
-    requirement,
-  );
+  const required =
+    measureRequiredBytes?.() ?? BigInt(budget.used) + BigInt(bytes);
+  return expansionRefusal(budget.maximum, required, boundary, requirement);
 };
 
 export const admitArtifactExpansion = (

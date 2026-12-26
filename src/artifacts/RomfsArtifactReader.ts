@@ -1,7 +1,5 @@
 import { setImmediate } from "node:timers/promises";
 
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import { Budget } from "../domain/budget.js";
 import {
   inventoryRomfsImage,
   ROMFS_DIRECTORY_DEPTH_LIMIT,
@@ -23,7 +21,8 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
-  artifactReaderLimitFailure,
+  chargeArtifactExpansion,
+  createArtifactExpansionBudget,
   malformedArtifact,
   type ArtifactEntry,
 } from "../resources/index.js";
@@ -116,12 +115,12 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
     if (!parsed.ok) throw mapRomfsFailure(parsed.error, signal);
 
     const image = parsed.value;
-    const declaredBytes = new Budget(
-      this.#expandedBytes ??
-        artifactExpansionBudgetBytes(
-          Math.min(fileSize, image.metadata.full_size),
-        ),
+    const declaredBytes = createArtifactExpansionBudget(
+      Math.min(fileSize, image.metadata.full_size),
+      this.#expandedBytes,
     );
+    const requirement = image.complete ? "exact" : "lower-bound";
+    const measureRequiredBytes = () => totalDeclaredFileBytes(image);
     this.#truncatedEntries.clear();
     const entries: RomfsReaderEntry[] = [];
     const limitations = [...image.limitations];
@@ -142,14 +141,19 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
             "romfs file data extends past available image bytes.",
         );
       const size = declaredFileSize(item);
-      if (size !== null && !declaredBytes.tryCharge(size)) {
-        terminalFailure = artifactReaderLimitFailure(
-          "artifact_limits.expanded_bytes",
-          declaredBytes.maximum,
-          "bytes",
-          expansionRequirement(image),
-        );
-        limitations.push(terminalFailure.message);
+      const refusal =
+        size === null
+          ? undefined
+          : chargeArtifactExpansion(
+              declaredBytes,
+              size,
+              "capacity",
+              requirement,
+              measureRequiredBytes,
+            );
+      if (refusal !== undefined) {
+        terminalFailure = refusal;
+        limitations.push(refusal.message);
         break;
       }
       entries.push(toReaderEntry(item, adapterKey));
@@ -194,10 +198,10 @@ const toReaderEntry = (
 const declaredFileSize = (entry: RomfsEntry): number | null =>
   entry.kind === "file" && !entry.truncated ? entry.size : null;
 
-const expansionRequirement = (image: RomfsImage) => {
+const totalDeclaredFileBytes = (image: RomfsImage): number => {
   let bytes = 0;
   for (const entry of image.entries) bytes += declaredFileSize(entry) ?? 0;
-  return image.complete ? bytes : { lowerBound: bytes };
+  return bytes;
 };
 
 const asReaderFailure = (failure: Error): ArtifactReaderFailure =>
