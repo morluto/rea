@@ -571,7 +571,12 @@ const buildInventorySnapshot = async (
     digest: rootDigest,
     occurrences: input.occurrences,
     treeDigest: input.treeDigest,
-    observedClassFormat: rootFormat === "jvm-class" ? rootFormat : undefined,
+    observedFormat:
+      rootFormat === "jvm-class" ||
+      rootFormat === "openapi-json" ||
+      rootFormat === "maven-pom"
+        ? rootFormat
+        : undefined,
   });
   input.nodes.set(rootNode.artifact_id, rootNode);
   rekeyOccurrences(rootNode.artifact_id, input.occurrences);

@@ -423,6 +423,17 @@ it("checks the depth of the final value and the complete JSON number", () => {
   ).toBeUndefined();
 });
 
+it.each([
+  '"x":1e9999,"x":0',
+  '"meta":{"a":-1e9999,"\\u0061":true}',
+  '"meta":[{"y":1e9999}],"meta":{}',
+  '"openapi":1e9999,"openapi":"3.1.0"',
+])("uses only the final values in an OpenAPI object with %s", (members) => {
+  expect(
+    recognize(Buffer.from(`{"openapi":"3.1.0",${members}}`)),
+  ).toMatchObject(recognizedFormat("openapi-json"));
+});
+
 it("uses the decoded last root OpenAPI version", () => {
   expect(
     recognize(Buffer.from('{"openapi":null,"open\\u0061pi":"3.0.12"}')),
@@ -438,6 +449,10 @@ it.each([
   '{"info":{"openapi":"3.1.0"}}',
   '{"openapi":"3.3.0"}',
   '{"openapi":"3.0.0","openapi":false}',
+  '{"openapi":"3.0.0","x":0,"x":1e9999}',
+  '{"openapi":"3.0.0","a":{"x":1e9999},"x":0}',
+  '{"openapi":"3.0.0","a":[1e9999,0]}',
+  '{"openapi":"3.0.0","x":1e9999,"y":-1e9999,"x":0}',
   '{"openapi":"3.1.0"}{}',
   '\uFEFF{"openapi":"3.1.0"}',
 ])("does not offer a dedicated document reader for %s", (source) => {

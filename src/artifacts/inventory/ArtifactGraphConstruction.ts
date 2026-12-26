@@ -5,7 +5,10 @@ import {
   isStandaloneArtifactFormat,
   recognizeBoundedArtifactFormat,
 } from "../../domain/artifactFormatRecognition.js";
-import { ARTIFACT_LEADING_BYTES } from "../../domain/artifactDocument.js";
+import {
+  ARTIFACT_LEADING_BYTES,
+  type ArtifactDocumentFormat,
+} from "../../domain/artifactDocument.js";
 import type { ArtifactClassificationEvidence } from "../ArtifactClassificationProbe.js";
 import {
   hasDestinationPath,
@@ -193,7 +196,7 @@ export const createRootNode = (input: {
     | null;
   readonly occurrences: readonly ArtifactOccurrence[];
   readonly treeDigest?: DirectoryRootDigest | undefined;
-  readonly observedClassFormat?: "jvm-class" | undefined;
+  readonly observedFormat?: "jvm-class" | ArtifactDocumentFormat | undefined;
 }): ArtifactNode =>
   createArtifactNode({
     sha256:
@@ -218,9 +221,9 @@ export const createRootNode = (input: {
     size: input.digest?.bytes ?? 0,
     ...(input.digest === null
       ? { format: "directory" as const, architecture: null }
-      : input.observedClassFormat === undefined
+      : input.observedFormat === undefined
         ? classifyArtifactHeader(input.digest, input.digest.bytes)
-        : { format: input.observedClassFormat, architecture: null }),
+        : { format: input.observedFormat, architecture: null }),
     contentState: "materialized",
   });
 

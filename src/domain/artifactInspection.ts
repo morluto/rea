@@ -925,7 +925,7 @@ const STANDALONE_FORMAT_READERS = {
   "openapi-json": {
     operation: "inspect_api_contract",
     rationale:
-      "Read the OpenAPI operations, parameters and responses without sending requests.",
+      "List OpenAPI methods, paths and operation IDs without sending requests.",
   },
   "delphi-map": {
     operation: "inspect_delphi_map",

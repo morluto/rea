@@ -1,4 +1,3 @@
-import { Budget } from "../budget.js";
 import { getManyValues, isMany, none, type Many } from "stream-chain/defs.js";
 import { jsonParser, type Token } from "stream-json/core/parser.js";
 import { MAX_JSON_DEPTH } from "../jsonValue.js";
@@ -12,16 +11,20 @@ export const openApiVersionMatch = (version: string): RegExpExecArray | null =>
 
 type Tokenize = (input: string | typeof none) => Many<Token> | typeof none;
 
+interface JsonContainer {
+  key?: string;
+  invalidKeys?: Set<string | undefined>;
+}
+
 export class OpenApiJsonIdentity {
   readonly #decoder = strictUtf8Decoder("preserve");
-  readonly #containers = new Budget(MAX_JSON_DEPTH + 1);
+  readonly #containers: JsonContainer[] = [];
   readonly #tokens = jsonParser({
     streamKeys: false,
     packStrings: false,
     streamNumbers: false,
-    maxDepth: this.#containers.maximum,
+    maxDepth: MAX_JSON_DEPTH + 1,
   }) as Tokenize;
-  #version = false;
   #matched = false;
   #text = "";
 
@@ -51,29 +54,47 @@ export class OpenApiJsonIdentity {
     const tokens = this.#tokens(value);
     if (!isMany(tokens)) return true;
     for (const token of getManyValues(tokens)) {
-      if (token.name === "endObject" || token.name === "endArray") {
-        this.#containers.refund(1);
+      if (token.name === "startObject" || token.name === "startArray") {
+        this.#containers.push({});
         continue;
       }
-      if (token.name === "numberValue" && !Number.isFinite(Number(token.value)))
-        return false;
-      if (token.name === "startObject" || token.name === "startArray") {
-        if (!this.#containers.tryCharge(1)) return false;
-      } else if (this.#containers.remaining === 0) return false;
-      else if (this.#containers.used === 1) this.#readRoot(token);
+      if (token.name === "endObject" || token.name === "endArray") {
+        const child = this.#containers.pop();
+        if (child?.invalidKeys?.size) {
+          const parent = this.#containers.at(-1);
+          if (parent === undefined) return false;
+          markInvalid(parent);
+        }
+        continue;
+      }
+      const current = this.#containers.at(-1);
+      if (current === undefined) return false;
+      if (token.name === "keyValue") {
+        current.key = token.value;
+        current.invalidKeys?.delete(current.key);
+      }
+      if (
+        this.#containers.length > MAX_JSON_DEPTH ||
+        (token.name === "numberValue" && !Number.isFinite(Number(token.value)))
+      )
+        markInvalid(current);
+      if (this.#containers.length === 1 && current.key === OPEN_API_VERSION_KEY)
+        this.#readVersion(token);
     }
     return true;
   }
 
-  #readRoot(token: Token): void {
-    if (token.name === "keyValue") {
-      this.#version = token.value === OPEN_API_VERSION_KEY;
-      if (this.#version) this.#matched = false;
-    } else if (this.#version && token.name === "stringChunk") {
+  #readVersion(token: Token): void {
+    if (token.name === "keyValue") this.#matched = false;
+    else if (token.name === "stringChunk") {
       this.#text += token.value;
-    } else if (this.#version && token.name === "endString") {
+    } else if (token.name === "endString") {
       this.#matched = openApiVersionMatch(this.#text) !== null;
       this.#text = "";
     }
   }
 }
+
+const markInvalid = (container: JsonContainer): void => {
+  (container.invalidKeys ??= new Set()).add(container.key);
+};
