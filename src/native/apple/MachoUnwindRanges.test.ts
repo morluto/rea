@@ -577,6 +577,14 @@ describe("Mach-O unwind refusals", () => {
     expect(plain.coverage.status).toBe("complete");
   });
 
+  it("refuses encryption metadata it cannot resolve instead of reading the table", async () => {
+    expect(
+      await refusal(arm64UnwindImage({ cryptid: 0, cryptPad: 1 })),
+    ).toMatchObject({
+      failure: { kind: "malformed", field: "LC_ENCRYPTION_INFO" },
+    });
+  });
+
   it("measures the whole table before refusing max_entries", async () => {
     const required = 6 + 3 + 1;
     const failure = await refusal(arm64UnwindImage(), {

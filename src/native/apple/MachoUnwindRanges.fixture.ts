@@ -124,6 +124,7 @@ export interface UnwindImageOptions {
   readonly textFileOffset?: number;
   readonly textFileBytes?: number;
   readonly cryptid?: number;
+  readonly cryptPad?: number;
 }
 
 const section64 = (name: string, size: number, offset: number): Buffer => {
@@ -156,8 +157,8 @@ const textSegment = (
   return Buffer.concat([segment, ...sections]);
 };
 
-const encryptionCommand = (cryptid: number): Buffer =>
-  words([0x2c, 24, 0x1000, 0x2000, cryptid, 0]);
+const encryptionCommand = (cryptid: number, pad = 0): Buffer =>
+  words([0x2c, 24, 0x1000, 0x2000, cryptid, pad]);
 
 export const machoUnwindImage = (
   unwind: Buffer,
@@ -187,7 +188,7 @@ export const machoUnwindImage = (
       ),
       ...(options.cryptid === undefined
         ? []
-        : [encryptionCommand(options.cryptid)]),
+        : [encryptionCommand(options.cryptid, options.cryptPad)]),
     ],
   });
   const file = Buffer.alloc(textBytes);

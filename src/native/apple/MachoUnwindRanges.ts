@@ -63,7 +63,18 @@ const requirePlaintext = async (
     0,
   );
   if (encryption.status !== "parsed") return;
-  for (const { range } of encryption.slices)
+  for (const { status, reason, range } of encryption.slices) {
+    if (status === "malformed" || status === "unknown")
+      throw new BinaryFormatFailure(
+        status === "malformed" ? "malformed" : "unsupported",
+        `Mach-O encryption metadata is ${status}${reason === null ? "" : `: ${reason}`}; whether __unwind_info is plaintext is not established`,
+        {
+          format: "macho",
+          field: "LC_ENCRYPTION_INFO",
+          offset,
+          undecodedContent: true,
+        },
+      );
     if (
       range?.content === "ciphertext" &&
       range.slice_start < offset + size &&
@@ -79,6 +90,7 @@ const requirePlaintext = async (
           undecodedContent: true,
         },
       );
+  }
 };
 
 const readUnwindSection = async (
