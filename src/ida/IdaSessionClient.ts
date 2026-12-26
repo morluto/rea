@@ -33,6 +33,11 @@ import {
   type JsonValue,
 } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
+import {
+  retainCloseOutcome,
+  type EngineCloseReport,
+  type RetainedDatabaseReceipt,
+} from "../domain/engineCloseReport.js";
 import type { IdaConfiguration } from "./IdaConfiguration.js";
 import { IdaToolRejection, type IdaMcpConnection } from "./IdaMcpConnection.js";
 import {
@@ -313,7 +318,10 @@ export class IdaSessionClient implements AnalysisClient {
   #startup: Promise<void> | undefined;
   #closed = false;
   #closing = false;
-  #closePromise: Promise<Result<null, AnalysisError>> | undefined;
+  #closePromise:
+    | Promise<Result<EngineCloseReport | null, AnalysisError>>
+    | undefined;
+  #closeReport: EngineCloseReport | null = null;
   #workspace: IdaWorkspace | undefined;
   #database: string | undefined;
   #expectedSession: string | undefined;
@@ -327,9 +335,7 @@ export class IdaSessionClient implements AnalysisClient {
   #retainCompletedDatabase = false;
   #databaseIdentityCurrent = false;
   #completedDatabasePath: string | undefined;
-  #retainedDatabaseFailure: AnalysisError | undefined;
-  #databaseSaveOutcome: "pending" | "saved" | "not_requested" | "unknown" =
-    "pending";
+  #databaseSaveOutcome: "pending" | RetainedDatabaseReceipt["save"] = "pending";
   #savedCloseRequested = false;
   #blockingSessions: readonly UpstreamSession[] | undefined;
   #callGraphAdvertised = false;
@@ -705,14 +711,18 @@ export class IdaSessionClient implements AnalysisClient {
     )
       return;
     this.#retainCompletedDatabase = true;
-    this.#retainedDatabaseFailure = failure;
     if (
       !this.#databaseIdentityCurrent ||
       (idaCompatibilityProfile(this.config).protocol !== "hexrays" &&
         this.#completedDatabasePath === undefined)
     )
       this.#databaseSaveOutcome = "not_requested";
-    this.#publishRetainedDatabase(failure);
+    failure.retainDiagnostics({
+      retained_database: this.#retainedDatabaseDiagnostic(
+        this.#workspace.directory,
+        this.#databaseSaveOutcome,
+      ),
+    });
   }
 
   async #requestSavedClose(workspace: IdaWorkspace): Promise<boolean> {
@@ -734,15 +744,19 @@ export class IdaSessionClient implements AnalysisClient {
     return false;
   }
 
-  #retainedDatabaseDiagnostic(): {
+  #retainedDatabaseDiagnostic<
+    Save extends "pending" | RetainedDatabaseReceipt["save"],
+  >(
+    workspace: string,
+    save: Save,
+  ): {
     readonly workspace: string;
     readonly idb_path?: string;
-    readonly save: "pending" | "saved" | "not_requested" | "unknown";
+    readonly save: Save;
     readonly reason: string;
   } {
-    const save = this.#databaseSaveOutcome;
     return {
-      workspace: this.#workspace!.directory,
+      workspace,
       ...(this.#completedDatabasePath === undefined
         ? {}
         : { idb_path: this.#completedDatabasePath }),
@@ -756,16 +770,10 @@ export class IdaSessionClient implements AnalysisClient {
             ? this.#databaseIdentityCurrent
               ? "Auto-analysis completed before this later tool call failed. REA could not verify a private save destination, so it keeps the workspace without requesting a save."
               : "Auto-analysis completed before this later tool call failed. The current database identity is unverified, so REA keeps the workspace without requesting a save."
-            : "Auto-analysis completed before this later tool call failed. REA keeps the workspace and requests a save only when it can verify the private destination.",
+            : save === "saved"
+              ? "Auto-analysis completed before this later tool call failed. The worker confirmed saving the database before release."
+              : "Auto-analysis completed before this later tool call failed. REA keeps the workspace and requests a save only when it can verify the private destination.",
     };
-  }
-
-  #publishRetainedDatabase(failure?: AnalysisError): void {
-    const diagnostic = {
-      retained_database: this.#retainedDatabaseDiagnostic(),
-    };
-    failure?.retainDiagnostics(diagnostic);
-    this.#retainedDatabaseFailure?.retainDiagnostics(diagnostic);
   }
 
   async #start(operation: string): Promise<void> {
@@ -1138,7 +1146,7 @@ export class IdaSessionClient implements AnalysisClient {
     return this.#metadata;
   }
 
-  async close(): Promise<Result<null, AnalysisError>> {
+  async close(): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     if (this.#closePromise !== undefined) return this.#closePromise;
     const closing = this.#closeOnce();
     const shared = closing.finally(() => {
@@ -1228,7 +1236,7 @@ export class IdaSessionClient implements AnalysisClient {
     return true;
   }
 
-  async #closeOnce(): Promise<Result<null, AnalysisError>> {
+  async #closeOnce(): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     const closed = await this.#closeSession();
     try {
       await this.#sourceReads.retryCleanup();
@@ -1240,22 +1248,27 @@ export class IdaSessionClient implements AnalysisClient {
         "close_binary",
       );
       return err(
-        closed.ok
-          ? descriptors
-          : analysisErrorWithCleanupDependencies(
-              closed.error,
-              descriptors,
-              "close_binary",
-            ),
+        retainCloseOutcome(
+          closed.ok
+            ? descriptors
+            : analysisErrorWithCleanupDependencies(
+                closed.error,
+                descriptors,
+                "close_binary",
+              ),
+          closed,
+        ),
       );
     }
     return closed;
   }
 
-  async #closeSession(): Promise<Result<null, AnalysisError>> {
+  async #closeSession(): Promise<
+    Result<EngineCloseReport | null, AnalysisError>
+  > {
     this.#closing = true;
     await this.#operations.drain();
-    if (this.#closed) return ok(null);
+    if (this.#closed) return ok(this.#closeReport);
     try {
       const workspace = this.#workspace;
       if (workspace !== undefined && this.#openAttempted) {
@@ -1330,34 +1343,37 @@ export class IdaSessionClient implements AnalysisClient {
         this.#openAttempted = false;
       }
       await this.connection.close();
-      if (this.#retainCompletedDatabase && this.#workspace !== undefined)
-        await this.#workspace.retain();
-      else await this.#workspace?.remove();
+      if (this.#retainCompletedDatabase && workspace !== undefined) {
+        await workspace.retain();
+        const save =
+          this.#databaseSaveOutcome !== "pending"
+            ? this.#databaseSaveOutcome
+            : idaCompatibilityProfile(this.config).protocol === "hexrays"
+              ? "unknown"
+              : "not_requested";
+        this.#closeReport = {
+          retained_database: this.#retainedDatabaseDiagnostic(
+            workspace.directory,
+            save,
+          ),
+        };
+      } else await workspace?.remove();
       this.#closed = true;
       if (
-        this.#retainCompletedDatabase &&
-        this.#databaseSaveOutcome === "pending" &&
-        idaCompatibilityProfile(this.config).protocol === "hexrays"
-      )
-        this.#databaseSaveOutcome = "unknown";
-      if (
-        this.#retainCompletedDatabase &&
-        this.#databaseSaveOutcome === "unknown" &&
+        this.#closeReport?.retained_database?.save === "unknown" &&
         this.#savedCloseRequested
       ) {
         const failure = new AnalysisProtocolError(
           "IDA released the worker, but the saved state of the retained database is unknown.",
           {
             diagnostics: {
-              retained_database: this.#retainedDatabaseDiagnostic(),
+              retained_database: this.#closeReport.retained_database,
             },
           },
         );
-        this.#publishRetainedDatabase(failure);
-        return err(failure);
+        return err(retainCloseOutcome(failure, this.#closeReport));
       }
-      if (this.#retainCompletedDatabase) this.#publishRetainedDatabase();
-      return ok(null);
+      return ok(this.#closeReport);
     } catch (cause: unknown) {
       this.connection.detach();
       const path = this.#workspace?.directory ?? "IDA MCP connection";

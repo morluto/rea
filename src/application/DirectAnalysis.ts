@@ -15,7 +15,7 @@ import type { FunctionBoundsSelection } from "../domain/functionBounds.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { NativeLoadSelection } from "../domain/rawBinary.js";
-import type { JsonValue } from "../domain/jsonValue.js";
+import { jsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { DirectAnalysisDependencies } from "./DirectAnalysisDependencies.js";
 import type { BinarySession } from "./binary/BinarySession.js";
 import type { SessionProviderRoute } from "./binary/SessionProviderRouter.js";
@@ -29,7 +29,9 @@ import type { Logger } from "pino";
 import {
   indexEvidenceById,
   withEvidenceCallerInputPath,
+  withEvidenceNormalizedResult,
 } from "../domain/evidence.js";
+import type { RetainedDatabaseReceipt } from "../domain/engineCloseReport.js";
 import { createImmutableEvidenceBundle } from "../domain/evidenceBundle.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
 import { retainAnalysisResultSources } from "./investigation/recordEvidenceSources.js";
@@ -633,6 +635,7 @@ const runAnalysis = async (
     }
     return ok(evidence);
   };
+  let retainedDatabase: RetainedDatabaseReceipt | undefined;
   const outcome = await withSessionCleanup<{
     readonly result: Result<Evidence, AnalysisError>;
     readonly cleanupError?: AnalysisError;
@@ -662,11 +665,26 @@ const runAnalysis = async (
       return { result };
     },
     (value, cleanupError) => ({ ...value, cleanupError }),
+    {
+      onClosed: (report) => {
+        retainedDatabase = report?.retained_database;
+      },
+    },
   );
   await dispatchQueuedInterrupts();
   const result = outcome.result.ok
-    ? completeProviderEvidence(outcome.result.value, signal)
+    ? completeProviderEvidence(
+        tool === "decompile_all" && retainedDatabase !== undefined
+          ? withEvidenceNormalizedResult(outcome.result.value, {
+              ...jsonObjectSchema.parse(outcome.result.value.normalized_result),
+              retained_database: retainedDatabase,
+            })
+          : outcome.result.value,
+        signal,
+      )
     : err(retainFinalCancellation(outcome.result.error, tool, signal));
+  if (!result.ok && retainedDatabase !== undefined)
+    result.error.retainDiagnostics({ retained_database: retainedDatabase });
   if (!result.ok && publishedSnapshot !== undefined)
     result.error.retainDiagnostics({
       analysis_snapshot: { ...publishedSnapshot },

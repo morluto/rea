@@ -669,6 +669,21 @@ export const withEvidenceCallerInputPath = (
   return rememberReboundEvidence(owned, rebound);
 };
 
+export const withEvidenceNormalizedResult = (
+  evidence: Evidence,
+  result: JsonValue,
+): Evidence => {
+  const { evidence_id: _previousId, ...previous } = immutableEvidence(evidence);
+  const updated = {
+    ...previous,
+    normalized_result: jsonValueSchema.parse(result),
+  };
+  return rememberImmutableEvidence({
+    ...updated,
+    evidence_id: computeEvidenceId(updated),
+  });
+};
+
 export const withEvidenceProviderSelection = (
   evidence: Evidence,
   selection: ProviderSelectionProvenance | undefined,

@@ -1485,14 +1485,16 @@ describe("headless IDA completed-database retention", () => {
       },
     });
     const database = producer.database;
-    expect((await client.close()).ok).toBe(true);
+    expect(await client.close()).toMatchObject({
+      ok: true,
+      value: {
+        retained_database: { workspace, idb_path: idbPath, save: "saved" },
+      },
+    });
     expect(producer.calls.filter(({ name }) => name === "idb_close")).toEqual([
       { name: "idb_close", args: { database, save: true } },
     ]);
     expect(producer.closes).toBe(1);
-    expect(result.error.diagnostics).toMatchObject({
-      retained_database: { save: "saved" },
-    });
     expect((await stat(workspace)).isDirectory()).toBe(true);
     expect(await readdir(root)).toEqual(
       expect.arrayContaining(["target.elf", basename(workspace)]),
@@ -1525,20 +1527,21 @@ describe("headless IDA completed-database retention", () => {
       const result = await client.execute("list_procedures", {});
       if (result.ok) throw new Error("Expected the later operation to fail");
       const database = producer.database;
-      expect((await client.close()).ok).toBe(true);
+      const closed = await client.close();
+      expect(closed).toMatchObject({
+        ok: true,
+        value: {
+          retained_database: {
+            workspace,
+            save: "not_requested",
+            reason: expect.stringContaining("private save destination"),
+          },
+        },
+      });
       expect(producer.calls.filter(({ name }) => name === "idb_close")).toEqual(
         [{ name: "idb_close", args: { database, save: false } }],
       );
-      expect(result.error.diagnostics).toMatchObject({
-        retained_database: {
-          workspace,
-          save: "not_requested",
-          reason: expect.stringContaining("private save destination"),
-        },
-      });
-      expect(result.error.diagnostics).not.toHaveProperty(
-        "retained_database.idb_path",
-      );
+      expect(closed).not.toHaveProperty("value.retained_database.idb_path");
       expect((await stat(workspace)).isDirectory()).toBe(true);
     },
   );
@@ -1595,7 +1598,7 @@ describe("headless IDA completed-database retention", () => {
         save: "unknown",
       },
     });
-    expect(result.error.diagnostics).toMatchObject({
+    expect(second.error.partialObservation).toMatchObject({
       retained_database: { save: "unknown" },
     });
     expect(producer.calls.filter(({ name }) => name === "idb_close")).toEqual([
@@ -1607,7 +1610,10 @@ describe("headless IDA completed-database retention", () => {
     expect(await readdir(root)).toEqual(
       expect.arrayContaining(["target.elf", basename(workspace)]),
     );
-    expect((await client.close()).ok).toBe(true);
+    expect(await client.close()).toMatchObject({
+      ok: true,
+      value: { retained_database: { workspace, save: "unknown" } },
+    });
   });
 
   it("still removes the private workspace when auto-analysis never completed", async () => {
@@ -1628,7 +1634,7 @@ describe("headless IDA completed-database retention", () => {
     expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
     expect(result.error.diagnostics).not.toHaveProperty("retained_database");
     const database = producer.database;
-    expect((await client.close()).ok).toBe(true);
+    expect(await client.close()).toEqual({ ok: true, value: null });
     expect(producer.calls.filter(({ name }) => name === "idb_close")).toEqual([
       { name: "idb_close", args: { database, save: false } },
     ]);

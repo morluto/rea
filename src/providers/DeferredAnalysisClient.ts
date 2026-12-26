@@ -6,7 +6,7 @@ import type {
   ProviderCommandCleanup,
 } from "../ports/AnalysisProvider.js";
 import type { ProviderOperationHealth } from "../domain/providerOperationHealth.js";
-import type { EngineCloseReport } from "../domain/engineCloseReport.js";
+import type { CheckpointCloseReport } from "../domain/engineCloseReport.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   closedAnalysisClientError,
@@ -88,7 +88,7 @@ export class DeferredAnalysisClient implements AnalysisClient {
     return this.#creation.ownedClient?.operationHealthSnapshot?.();
   }
 
-  unsavedCloseReport(): EngineCloseReport | null {
+  unsavedCloseReport(): CheckpointCloseReport | null {
     return this.#creation.ownedClient?.unsavedCloseReport?.() ?? null;
   }
 
