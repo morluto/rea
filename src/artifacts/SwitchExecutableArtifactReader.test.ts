@@ -336,6 +336,27 @@ it("keeps NRO assets when bytes follow the last ASET range", async () => {
   );
 });
 
+it("opens NRO text including the startup header from offset zero", async () => {
+  const image = buildNro();
+  const textEnd = image.readUInt32LE(0x28);
+  image.writeUInt32LE(0, 0x20);
+  image.writeUInt32LE(textEnd, 0x24);
+  const path = await writeCarrier("homebrew.nro", image);
+  const reader = closedAfterTest(
+    new SwitchExecutableArtifactReader(path, "nro"),
+  );
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  expect(coverage.at(-1)).toMatchObject({ status: "complete" });
+  const text = entries.find((entry) => entry.path === "text.bin");
+  expect(text?.formatMetadata).toMatchObject({
+    file_offset: 0,
+    file_size: textEnd,
+  });
+  expect(await buffer(await reader.open(text!))).toEqual(
+    image.subarray(0, textEnd),
+  );
+});
+
 it("marks the NRO asset section absent when no ASET follows", async () => {
   const path = await writeCarrier("plain.nro", buildNro());
   const snapshot = await scanCanonicalArtifactInventory(path);
