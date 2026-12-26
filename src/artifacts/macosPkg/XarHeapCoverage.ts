@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 
+import { hasStapledTicketMagic } from "../../domain/apple/stapledTicket.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { MACOS_PKG_FORMAT } from "../../domain/macosPkgFormat.js";
 import { unaccountedBytes } from "../../domain/unaccountedBytes.js";
-import { readArtifactFileBytes } from "../ArtifactFileRange.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "../ArtifactFileRange.js";
 import type { XarHeapRange, XarToc } from "./XarToc.js";
 
 const TRAILER_BYTES = 16;
@@ -12,7 +16,6 @@ const TRAILER_MAGIC = Buffer.from("t8lr", "latin1");
 const TRAILER_VERSION = 1;
 const TRAILER_TERMINATOR = 1;
 const TRAILER_TICKET = 2;
-const TICKET_MAGIC = Buffer.from("s8ch", "latin1");
 const TICKET_HASH_CHUNK_BYTES = 64 * 1024;
 
 const trailerFacts = (
@@ -71,12 +74,10 @@ export interface XarHeapCoverage {
   readonly limitations: readonly string[];
 }
 
-const inspectStapledTicket = async (
-  handle: Pick<FileHandle, "read">,
-  fileSize: number,
+export const inspectStapledTicket = async (
+  read: ReturnType<typeof createExactArtifactRead>,
   offset: number,
   length: number,
-  signal?: AbortSignal,
 ): Promise<{
   readonly sha256: string;
   readonly magic: StapledTicketMagic;
@@ -92,21 +93,8 @@ const inspectStapledTicket = async (
       const size = Math.min(TICKET_HASH_CHUNK_BYTES, length - consumed);
       const destination =
         size === scratch.length ? scratch : scratch.subarray(0, size);
-      await readArtifactFileBytes(
-        MACOS_PKG_FORMAT,
-        handle,
-        offset + consumed,
-        size,
-        fileSize,
-        signal,
-        destination,
-      );
-      if (consumed === 0 && size >= TICKET_MAGIC.length)
-        magic = destination
-          .subarray(0, TICKET_MAGIC.length)
-          .equals(TICKET_MAGIC)
-          ? "s8ch"
-          : "unknown";
+      await read(offset + consumed, size, destination);
+      if (consumed === 0 && hasStapledTicketMagic(destination)) magic = "s8ch";
       hash.update(destination);
       consumed += size;
     }
@@ -152,11 +140,9 @@ export const xarHeapCoverage = async ({
           offset: ticket.offset,
           length: ticket.length,
           ...(await inspectStapledTicket(
-            handle,
-            fileSize,
+            createExactArtifactRead(MACOS_PKG_FORMAT, handle, fileSize, signal),
             ticket.offset,
             ticket.length,
-            signal,
           )),
         };
   const heapEnd =

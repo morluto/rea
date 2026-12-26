@@ -1,8 +1,8 @@
 import { BinaryReader } from "../binaryContainer.js";
 import type { PositionalRead } from "../zipPackageFormat.js";
 
-const UDIF_TRAILER_BYTES = 512;
-const UDIF_TRAILER_SIGNATURE = Buffer.from("koly");
+export const UDIF_TRAILER_BYTES = 512;
+export const UDIF_TRAILER_SIGNATURE = Buffer.from("koly");
 const RAW_PARTITION_BLOCK_BYTES = 512;
 const GPT_MIN_HEADER_BYTES = 92;
 const GPT_HEADER_SIGNATURE = Buffer.from("EFI PART");

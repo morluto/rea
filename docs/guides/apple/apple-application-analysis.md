@@ -214,6 +214,27 @@ read, and `slices.unsigned` those reported unsigned. Any other slice in
 `architectures` that is not in `checked`, and any slice behind
 `unmapped: true`, has an unknown signing state.
 
+## Stapled notarization tickets
+
+For a selected macOS `.app` directory with `Contents/`, or a `.dmg`,
+`inspect_artifact` reports `stapled_ticket` in the root occurrence's
+`format_metadata`. It reads the target's own bytes, without running `stapler`
+or using the network. `status` is one of:
+
+- `stapled`: the ticket location holds bytes that start with `s8ch`. `length`
+  and `sha256` cover them; `path` locates them in an app
+  (`Contents/CodeResources`), `offset` in a disk image (the ticket slot of its
+  UDIF code signature).
+- `not-stapled`: the app has no such file, or the image has no such slot. An
+  unsigned image has none.
+- `unknown`: REA could not read the location or does not recognize its content.
+  `reason` says why. A raw disk image, which has no UDIF trailer, is `unknown`.
+
+The status describes the staple, not notarization: a ticket can exist only on
+Apple's servers, and REA does not check that a stapled one is valid. Other
+targets, and apps inside one, get no status. Flat installer packages report
+`stapled_ticket` in [their own metadata](../../macos-pkg.md).
+
 ## CarPlay detection
 
 An app declares CarPlay support in two places, and REA reads both without

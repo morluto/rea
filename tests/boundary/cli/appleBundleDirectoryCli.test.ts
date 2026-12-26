@@ -8,9 +8,12 @@ import { appleApplicationProjectionResultSchema } from "../../../src/domain/appl
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { readArtifactInspection } from "../../support/cli/artifactInspection.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 
 const projectArchive = async (
   cli: TestCli,
@@ -166,6 +169,45 @@ cliTest(
       status: "complete-within-inventory",
       inventory_complete: true,
     });
+  },
+);
+
+cliTest(
+  "Apple CLI and MCP report an app's stapled ticket without vouching for it",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-apple-ticket-cli-");
+    const app = join(root, "Fixture.app");
+    const ticket = Buffer.from("s8ch-synthetic-ticket");
+    await mkdir(join(app, "Contents"), { recursive: true });
+    await writeFile(join(app, "Contents", "CodeResources"), ticket);
+    const environment = { HOME: root, USERPROFILE: root };
+    const { graph } = readArtifactInspection(
+      await cli.run({
+        arguments: ["inspect-artifact", app, "--json"],
+        environment,
+      }),
+    );
+    expect(
+      graph.occurrences.find(({ logical_path }) => logical_path === ".")
+        ?.format_metadata,
+    ).toEqual({
+      kind: "macos-app",
+      stapled_ticket: {
+        status: "stapled",
+        path: "Contents/CodeResources",
+        length: ticket.length,
+        sha256: sha256Hex(ticket),
+      },
+    });
+    expect(graph.limitations).toEqual([
+      "Stapled notarization ticket cryptographic validity and revocation are not checked against Apple online services.",
+    ]);
+    const { call } = await connectLocalToolsMcp(environment);
+    const mcp = evidenceResult(
+      await call("inspect_artifact", { path: app }),
+      artifactInspectionResultSchema,
+    );
+    expect(mcp.substeps[0]?.evidence.normalized_result).toEqual(graph);
   },
 );
 

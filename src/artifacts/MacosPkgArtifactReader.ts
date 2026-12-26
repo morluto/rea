@@ -13,6 +13,10 @@ import type {
   MacosPkgMetadata,
   MacosPkgRefusal,
 } from "../domain/formatMetadata/macosPkgMetadata.js";
+import {
+  absentStapleLimitation,
+  STAPLED_TICKET_LIMITATION,
+} from "../domain/apple/stapledTicket.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { hasXarMagic } from "../domain/binaryContainer.js";
 import {
@@ -694,8 +698,8 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     metadata.stapled_ticket = heap.stapledTicket;
     limitations.push(
       heap.stapledTicket === null
-        ? "No stapled notarization ticket was found; an absent staple does not prove the package was not notarized."
-        : "Stapled notarization ticket cryptographic validity and revocation are not checked against Apple online services.",
+        ? absentStapleLimitation("package")
+        : STAPLED_TICKET_LIMITATION,
     );
     limitations.push(...unexposedExtents, ...heap.limitations);
     const skipped = await this.#decodeInstallerDocuments(

@@ -276,6 +276,9 @@ notarization ticket that `stapler` appended after the last declared range is
 accounted for and reported as `stapled_ticket`. Other bytes after the heap or
 gaps between ranges leave coverage `unknown`, and a limitation gives the
 unaccounted bytes.
+A selected macOS `.app` directory or `.dmg` reports a
+[stapled ticket status](../guides/apple/apple-application-analysis.md#stapled-notarization-tickets)
+that does not change coverage.
 PyInstaller inventory also preserves distinct table rows that share a logical
 path, including decoded children beneath a colliding file/directory path.
 Inventory coverage describes observed archive facts; extraction still refuses
