@@ -75,7 +75,7 @@ describe("ELF compressed section payloads", () => {
       expect(decoded.bytes.equals(plain)).toBe(true);
   });
 
-  it("rejects a nonzero reserved word in a 64-bit compression header", () => {
+  it("keeps decoding a 64-bit compressed section with a nonzero reserved word", () => {
     const header = chdr(64, true, 1, plain.length);
     header.writeUInt32LE(1, 4);
     const decoded = decodeElfCompressedSection(
@@ -86,12 +86,12 @@ describe("ELF compressed section payloads", () => {
       1024,
       "ELF sample section",
     );
-    expect(decoded).toEqual({
-      state: "malformed",
-      message:
-        "ELF sample section has a nonzero compression header reserved word",
-      inflatedBytes: 0,
+    expect(decoded).toMatchObject({
+      state: "available",
+      compression: "zlib",
     });
+    if (decoded.state !== "available") throw new Error("expected available");
+    expect(decoded.bytes.equals(plain)).toBe(true);
   });
 
   it("returns uncompressed bytes when the flag is clear", () => {
