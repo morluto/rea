@@ -6,6 +6,7 @@ const componentStatusSchema = z.enum([
   "read",
   "absent",
   "ambiguous",
+  "incomplete-directory",
   "unreadable",
   "malformed",
   "unsupported",

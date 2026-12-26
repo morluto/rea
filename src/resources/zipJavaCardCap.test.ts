@@ -94,6 +94,92 @@ it.each([
   },
 );
 
+it("keeps unmatched applet components in the inventory without assigning them to the package", async () => {
+  const unrelatedApplet = { ...APPLET, name: "other/javacard/Applet.cap" };
+  const withoutApplet = await observe([unrelatedApplet, HEADER]);
+  expect(withoutApplet).toMatchObject({
+    header_status: "read",
+    applet_status: "absent",
+    applets: [],
+    component_count: 2,
+    components: [{ path: unrelatedApplet.name }, { path: HEADER.name }],
+  });
+});
+
+it("reads a package applet when a different directory also has an applet component", async () => {
+  const unrelatedApplet = { ...APPLET, name: "other/javacard/Applet.cap" };
+  expect(await observe([unrelatedApplet, HEADER, APPLET])).toMatchObject({
+    header_status: "read",
+    applet_status: "read",
+    applets: [{ aid: APPLET_AID, install_method_offset: 0x10 }],
+    component_count: 3,
+  });
+});
+
+it("keeps component identities unknown when the ZIP has unlisted members", async () => {
+  const path = await createTestTempFile(
+    "rea-java-card-",
+    "a.cap",
+    zipArchive([HEADER, { ...APPLET, listed: false }, METHOD]),
+  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "java-card-cap",
+    header_status: "incomplete-directory",
+    applet_status: "incomplete-directory",
+    package: null,
+    applets: [],
+    component_count: 2,
+    components: [{ path: HEADER.name }, { path: METHOD.name }],
+  });
+});
+
+it.each([
+  ["header", HEADER, APPLET, "header_status"],
+  ["applet", APPLET, HEADER, "applet_status"],
+] as const)(
+  "keeps an intact sibling when the ZIP cannot verify the %s",
+  async (_name, damaged, sibling, status) => {
+    const path = await createTestTempFile(
+      "rea-java-card-",
+      "a.cap",
+      zipArchive([{ ...damaged, crc: 0 }, sibling]),
+    );
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toThrow(
+      /CRC32/i,
+    );
+    const snapshot = await scanCanonicalArtifactInventory(path, {
+      integrity: "record-and-continue",
+    });
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({ kind: "java-card-cap", [status]: "unreadable" });
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === damaged.name),
+    ).toMatchObject({ hash_status: "unavailable" });
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === sibling.name)
+        ?.artifact_id,
+    ).toEqual(expect.any(String));
+  },
+);
+
+it("still refuses a CRC mismatch in other ZIP member content", async () => {
+  const path = await createTestTempFile(
+    "rea-java-card-",
+    "a.cap",
+    zipArchive([HEADER, { ...METHOD, crc: 0 }]),
+  );
+  await expect(
+    scanCanonicalArtifactInventory(path, { integrity: "record-and-continue" }),
+  ).rejects.toThrow(/CRC32/i);
+});
+
 it("adds nothing to a ZIP without a Java Card header", async () => {
   expect(await observe([APPLET, { name: "Header.cap" }])).toBeUndefined();
 });

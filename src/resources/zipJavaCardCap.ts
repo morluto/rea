@@ -5,11 +5,12 @@ import type {
 } from "../domain/formatMetadata/javaCardCapMetadata.js";
 import {
   JAVA_CARD_COMPONENT_MAX_BYTES,
-  javaCardComponentName,
   parseJavaCardApplets,
+  parseJavaCardComponentPath,
   parseJavaCardHeader,
 } from "../domain/java/javaCardCap.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
+import type { ArtifactReaderTraversal } from "./ArtifactReader.js";
 import {
   isZipFileEntry,
   readBoundedZipMember,
@@ -18,15 +19,23 @@ import {
 
 const MAX_LISTED_COMPONENTS = 256;
 
+export type JavaCardIdentityComponent = "header" | "applet";
+
+type ZipJavaCardComponent = {
+  readonly entry: Entry;
+  readonly directory: string;
+};
+
 export class ZipJavaCardComponents {
   readonly #listed: JavaCardCapMetadata["components"] = [];
-  readonly #headers: Entry[] = [];
-  readonly #applets: Entry[] = [];
+  readonly #headers: ZipJavaCardComponent[] = [];
+  readonly #applets: ZipJavaCardComponent[] = [];
   #count = 0;
 
-  add(entry: Entry, path: string): void {
-    const name = javaCardComponentName(path);
-    if (name === undefined || entry.directory) return;
+  add(entry: Entry, path: string): JavaCardIdentityComponent | undefined {
+    const component = parseJavaCardComponentPath(path);
+    if (component === undefined || entry.directory) return;
+    const { directory, name } = component;
     this.#count++;
     if (this.#listed.length < MAX_LISTED_COMPONENTS)
       this.#listed.push({
@@ -35,23 +44,36 @@ export class ZipJavaCardComponents {
         size: zipMemberSize(entry.uncompressedSize),
       });
     const kind = name.toLowerCase();
-    if (kind === "header") this.#headers.push(entry);
-    if (kind === "applet") this.#applets.push(entry);
+    if (kind === "header") this.#headers.push({ directory, entry });
+    else if (kind === "applet") this.#applets.push({ directory, entry });
+    else return undefined;
+    return kind;
   }
 
   async observe(
+    coverage: ArtifactReaderTraversal,
     signal?: AbortSignal,
   ): Promise<JavaCardCapMetadata | undefined> {
-    if (this.#headers.length === 0) return undefined;
+    const [selectedHeader] = this.#headers;
+    if (selectedHeader === undefined) return undefined;
+    const directoryComplete = coverage.status === "complete";
     const header = await readComponent(
       this.#headers,
       parseJavaCardHeader,
+      directoryComplete,
       signal,
     );
     const applets =
       this.#headers.length > 1
         ? { status: "ambiguous" as const, value: undefined }
-        : await readComponent(this.#applets, parseJavaCardApplets, signal);
+        : await readComponent(
+            this.#applets.filter(
+              ({ directory }) => directory === selectedHeader.directory,
+            ),
+            parseJavaCardApplets,
+            directoryComplete,
+            signal,
+          );
     return {
       kind: "java-card-cap",
       header_status: header.value?.status ?? header.status,
@@ -67,8 +89,9 @@ export class ZipJavaCardComponents {
 }
 
 const readComponent = async <Value>(
-  entries: readonly Entry[],
+  components: readonly ZipJavaCardComponent[],
   parse: (bytes: Uint8Array) => Value | undefined,
+  directoryComplete: boolean,
   signal: AbortSignal | undefined,
 ): Promise<{
   readonly status: JavaCardComponentStatus;
@@ -78,9 +101,11 @@ const readComponent = async <Value>(
     status,
     value: undefined,
   });
-  const [entry] = entries;
-  if (entry === undefined) return without("absent");
-  if (entries.length > 1) return without("ambiguous");
+  const [component] = components;
+  if (components.length > 1) return without("ambiguous");
+  if (!directoryComplete) return without("incomplete-directory");
+  if (component === undefined) return without("absent");
+  const { entry } = component;
   if (!isZipFileEntry(entry) || entry.symlink || entry.encrypted)
     return without("unreadable");
   if (

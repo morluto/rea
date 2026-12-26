@@ -36,7 +36,10 @@ import {
   observeZipJarManifest,
   type ZipJarManifest,
 } from "./zipJarManifest.js";
-import { ZipJavaCardComponents } from "./zipJavaCardCap.js";
+import {
+  ZipJavaCardComponents,
+  type JavaCardIdentityComponent,
+} from "./zipJavaCardCap.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
@@ -330,6 +333,11 @@ interface ZipArtifactReaderOptions {
   readonly memberNames?: ZipMemberNames;
 }
 
+interface ZipMemberCrcPolicy {
+  readonly manifest?: ZipJarManifest;
+  readonly recoverableJavaCardComponent?: JavaCardIdentityComponent;
+}
+
 export class ZipArtifactReader implements ArtifactReader {
   readonly format: ZipPackageFormat;
   readonly #source: NodeFileReader;
@@ -344,8 +352,7 @@ export class ZipArtifactReader implements ArtifactReader {
     {
       readonly source: Entry;
       readonly metadata: ArtifactEntry;
-      readonly manifest?: ZipJarManifest;
-    }
+    } & ZipMemberCrcPolicy
   >();
   readonly #expandedBytes: number | undefined;
   readonly #memberCount: number;
@@ -455,7 +462,7 @@ export class ZipArtifactReader implements ArtifactReader {
             : undefined;
         if (candidate) manifest = manifest === undefined ? candidate : null;
         if (metadata === undefined) continue;
-        javaCard?.add(entry, metadata.path);
+        const javaCardIdentity = javaCard?.add(entry, metadata.path);
         if (
           chargeDirectoryExpansion &&
           metadata.kind === "file" &&
@@ -490,6 +497,10 @@ export class ZipArtifactReader implements ArtifactReader {
             source: entry,
             metadata: copyArtifactEntry(metadata),
             ...(candidate && { manifest: candidate }),
+            ...(javaCardIdentity !== undefined &&
+              this.#integrity === "record-and-continue" && {
+                recoverableJavaCardComponent: javaCardIdentity,
+              }),
           });
         yield metadata;
       }
@@ -517,7 +528,7 @@ export class ZipArtifactReader implements ArtifactReader {
         this.#rootMetadata = { ...observed, stored_name_overrides: "recorded" };
       }
       if (javaCard !== undefined) {
-        this.#rootMetadata = await javaCard.observe(signal);
+        this.#rootMetadata = await javaCard.observe(coverage, signal);
         this.#assertOpen(signal);
         await this.#source.verify();
       }
@@ -558,7 +569,7 @@ export class ZipArtifactReader implements ArtifactReader {
       source,
       () => this.#source.verify(),
       signal,
-      stored.manifest,
+      stored,
     );
     this.#streams.set(output, completion);
     output.once("close", () => {
@@ -972,7 +983,7 @@ const extractStream = (
   entry: FileEntry,
   verifySource: () => Promise<StableRegularFileDescriptor>,
   signal?: AbortSignal,
-  manifest?: ZipJarManifest,
+  crcPolicy?: ZipMemberCrcPolicy,
 ): { readonly output: Readable; readonly completion: Promise<void> } => {
   const output = new PassThrough();
   output.on("error", () => undefined);
@@ -993,7 +1004,7 @@ const extractStream = (
   });
   const fail = (cause: unknown): void => {
     output.destroy(
-      toError(typedZipFailure(cause, entry.compressionMethod, manifest)),
+      toError(typedZipFailure(cause, entry.compressionMethod, crcPolicy)),
     );
   };
   const writable = new WritableStream<Uint8Array>({
@@ -1062,10 +1073,11 @@ const ZIP_FAILURE_REASONS: ReadonlyMap<string, "malformed" | "unavailable"> =
 const typedZipFailure = (
   cause: unknown,
   compressionMethod?: number,
-  manifest?: ZipJarManifest,
+  crcPolicy?: ZipMemberCrcPolicy,
 ): unknown => {
   if (!(cause instanceof Error) || cause instanceof ArtifactReaderFailure)
     return cause;
+  const manifest = crcPolicy?.manifest;
   if (manifest && cause.message === ERR_INVALID_CRC32) {
     if (manifest.integrity === "fail")
       return malformedArtifact(
@@ -1080,6 +1092,13 @@ const typedZipFailure = (
       { cause },
     );
   }
+  const capComponent = crcPolicy?.recoverableJavaCardComponent;
+  if (capComponent !== undefined && cause.message === ERR_INVALID_CRC32)
+    return new ArtifactEntryContentUnavailable(
+      `Java Card CAP ${capComponent} failed its CRC32 check`,
+      `Java Card CAP ${capComponent} contents are unavailable because its CRC32 did not match.`,
+      { cause },
+    );
   if (
     compressionMethod !== undefined &&
     cause.message === ERR_UNSUPPORTED_COMPRESSION

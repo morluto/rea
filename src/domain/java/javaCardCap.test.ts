@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  javaCardComponentName,
+  parseJavaCardComponentPath,
   parseJavaCardApplets,
   parseJavaCardHeader,
 } from "./javaCardCap.js";
@@ -14,16 +14,19 @@ import {
 
 describe("Java Card CAP components", () => {
   it("recognizes component paths", () => {
-    expect(javaCardComponentName("com/example/javacard/Header.cap")).toBe(
-      "Header",
-    );
-    expect(javaCardComponentName("javacard/Method.capx")).toBe("Method");
+    expect(
+      parseJavaCardComponentPath("com/example/javacard/Header.cap"),
+    ).toEqual({ directory: "com/example/javacard", name: "Header" });
+    expect(parseJavaCardComponentPath("javacard/Method.capx")).toEqual({
+      directory: "javacard",
+      name: "Method",
+    });
     for (const path of [
       "Header.cap",
       "notjavacard/Header.cap",
       "javacard/a/b.cap",
     ])
-      expect(javaCardComponentName(path)).toBeUndefined();
+      expect(parseJavaCardComponentPath(path)).toBeUndefined();
   });
 
   it("reads the package identity and versions", () => {

@@ -14,8 +14,13 @@ const MAX_AID_BYTES = 16;
 
 const COMPONENT_PATH = /(?:^|\/)javacard\/([^/]+)\.capx?$/iu;
 
-export const javaCardComponentName = (path: string): string | undefined =>
-  COMPONENT_PATH.exec(path)?.[1];
+export const parseJavaCardComponentPath = (
+  path: string,
+): { readonly directory: string; readonly name: string } | undefined => {
+  const name = COMPONENT_PATH.exec(path)?.[1];
+  if (name === undefined) return undefined;
+  return { directory: path.slice(0, path.lastIndexOf("/")), name };
+};
 
 export type JavaCardHeader =
   | ({ readonly status: "read" } & Pick<
