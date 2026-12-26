@@ -489,7 +489,7 @@ it("preserves safetensors scalar, empty and packed tensor declarations and raw s
       empty: { dtype: "F32", shape: [0], data_offsets: [0, 0] },
     }).replace(
       '"shape":[0]',
-      '"shape":[0,9007199254740992,18446744073709551615]',
+      '"shape":[18446744073709551615,0,9007199254740992]',
     ),
     Buffer.alloc(1),
   );
@@ -500,7 +500,7 @@ it("preserves safetensors scalar, empty and packed tensor declarations and raw s
     tensors: expect.arrayContaining([
       expect.objectContaining({
         name: "empty",
-        shape: ["0", "9007199254740992", "18446744073709551615"],
+        shape: ["18446744073709551615", "0", "9007199254740992"],
         parameter_count: "0",
         storage_validation: "consistent",
       }),
