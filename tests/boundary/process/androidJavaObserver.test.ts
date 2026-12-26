@@ -78,10 +78,14 @@ it.each([new Error("observer stream failed"), undefined])(
   },
 );
 
-it.each(["acquire", "verify"] as const)(
-  "reports the observer failure once during %s",
-  async (phase) => {
-    const cause = new Error("observer failed");
+it.each([
+  ["acquire", new Error("observer failed")],
+  ["acquire", undefined],
+  ["verify", new Error("observer failed")],
+  ["verify", undefined],
+] as const)(
+  "reports the observer failure once during %s for %s",
+  async (phase, cause) => {
     const child = fixture(phase, cause);
     await expect(
       withJavaObserver(async (observer) => {
