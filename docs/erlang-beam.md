@@ -20,15 +20,36 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
+## Compressed modules
+
+Erlang releases can store modules compressed with gzip. `beam_lib:strip_files/1`
+and `beam_lib:strip_release/1` write them that way, and so does the `compressed`
+compiler option. The reader decompresses such a file and reports the module in
+it. `artifact` still describes the file on disk, and `decompressed` gives the
+size and SHA-256 of the module:
+
+```json
+"decompressed": { "compression": "gzip", "sha256": "…", "bytes": 25952 }
+```
+
+When `decompressed` is present, offsets in `form`, `chunks` and `code` count
+from the start of the decompressed module. A failure that reports a decoded
+offset sets `details.offset_space` to `"decompressed"`. That offset can exceed
+the stored file size. To check a chunk digest, decompress the file first
+(`gzip -dc app.beam > app.plain.beam`).
+`max_file_bytes` limits the file and the decompressed module separately. Bytes
+after the gzip data make coverage `partial`.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
-`chunks` lists every IFF chunk name, file range, and payload SHA-256.
+`chunks` lists every IFF chunk name, byte range, and payload SHA-256.
 Repeated names retain separate chunk occurrences. Decoded tables and the Code
 header use the last occurrence of each name, matching OTP's loader; the chunk
 inventory still exposes earlier payloads and their source ranges.
 
-To verify `payload.sha256`, hash exactly the range in `payload.location`.
+To verify `payload.sha256`, hash exactly the range in `payload.location`
+(for a [compressed module](#compressed-modules), in the decompressed bytes).
 The chunk's own `location` also includes the eight-byte IFF header and
 any padding to a four-byte boundary. Request both ranges for the same
 occurrence.
@@ -43,7 +64,7 @@ For example, an `AtU8` chunk at offset 12 with a 50-byte payload spans
 padding, and the next chunk starts at 72.
 
 Nonzero alignment padding makes coverage `partial`. The limitation identifies
-the chunk, the number of nonzero bytes and the first affected file offset.
+the chunk, the number of nonzero bytes and the first affected offset.
 Padding belongs to the form, so it does not increase `coverage.trailing_bytes`
 or change the chunk's payload digest.
 
@@ -88,7 +109,7 @@ The last two rows can look identical in a text listing. Keep
 original atom table.
 
 `code` reports the Code chunk instruction-set, opcode maximum, label count,
-function count, and the instruction stream's file range.
+function count, and the instruction stream's byte range.
 
 ### Distinguish a missing table from a zero row count
 

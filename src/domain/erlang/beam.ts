@@ -55,7 +55,9 @@ export const inspectErlangBeamInputSchema = z.strictObject({
   ),
   max_file_bytes: parameterBudgetSchema(
     ERLANG_BEAM_BUDGETS.max_file_bytes,
-  ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+  ).describe(
+    "Maximum bytes of the file, and of the module after gzip decompression (default 64 MiB)",
+  ),
   max_chunks: parameterBudgetSchema(ERLANG_BEAM_BUDGETS.max_chunks).describe(
     "Maximum IFF chunks to examine; exceeding the budget fails without partial success",
   ),
@@ -108,6 +110,16 @@ const chunkSchema = z.strictObject({
 
 export const erlangBeamSchema = z.strictObject({
   artifact: artifactReportSourceSchema(uint),
+  decompressed: z
+    .strictObject({
+      compression: z.literal("gzip"),
+      sha256: digestSchema,
+      bytes: uint,
+    })
+    .optional()
+    .describe(
+      "Present when the file is compressed. Every offset in this report then refers to the decompressed bytes",
+    ),
   form: z.strictObject({
     location: range,
     size: uint,
