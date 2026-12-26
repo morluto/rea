@@ -635,7 +635,8 @@ runs stay in the surrounding ranges; a smaller window reports them.
 
 `max_probe_encoded_bytes` (default 256 MiB) and `max_probe_decoded_bytes`
 (default 1 GiB) bound the bytes fed to stream decoders and the output they
-produce, shared by the whole call. `0` in either turns probing off. Probing runs
+produce, shared by the whole call. A stream that fails to decode is charged for
+its last output step, up to 16 KiB. `0` in either turns probing off. Probing runs
 in offset order. When a budget runs out the call still succeeds with
 `probing.status: "partial"`: `probing.next_offset` is where to continue,
 `probing.limit` names the parameter, and later gzip and zstd candidates have

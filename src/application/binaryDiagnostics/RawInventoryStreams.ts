@@ -18,7 +18,7 @@ import type { FileRangeReader, FileWindow } from "./WindowedFileInspection.js";
 
 const SEARCH_CHUNK_BYTES = 16_384;
 const PRECHECK_INPUT_BYTES = 512;
-const PRECHECK_OUTPUT_BYTES = 16_384;
+const PRECHECK_OUTPUT_BYTES = 1024;
 
 interface StreamPassInput {
   readonly scan: RawInventoryScan;
@@ -152,6 +152,7 @@ class StreamPass {
   }
 
   #rejects(at: number): boolean {
+    if (this.#budget.decodedBytes < PRECHECK_OUTPUT_BYTES) return false;
     const slice = this.#chunk.subarray(
       at,
       at + Math.min(PRECHECK_INPUT_BYTES, this.#budget.encodedBytes),
@@ -159,12 +160,14 @@ class StreamPass {
     try {
       inflateSync(slice, {
         finishFlush: constants.Z_SYNC_FLUSH,
+        chunkSize: PRECHECK_OUTPUT_BYTES,
         maxOutputLength: PRECHECK_OUTPUT_BYTES,
       });
       return false;
     } catch (cause: unknown) {
       if (systemCodeFromError(cause) !== "Z_DATA_ERROR") return false;
       this.#budget.encodedBytes -= slice.length;
+      this.#budget.decodedBytes -= PRECHECK_OUTPUT_BYTES;
       return true;
     }
   }

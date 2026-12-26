@@ -310,6 +310,22 @@ it("offers a way past a stream larger than the whole budget", async () => {
   ]);
 });
 
+it.each([1, 100_000])(
+  "charges output decoded before a zlib checksum fails to %i bytes",
+  async (max_probe_decoded_bytes) => {
+    const broken = deflateSync(Buffer.alloc(12_000, "A"));
+    broken.writeUInt32BE(0, broken.length - 4);
+    const report = await inspect(
+      Buffer.concat(Array.from({ length: 100 }, () => broken)),
+      { max_probe_decoded_bytes },
+    );
+    expect(report.probing).toMatchObject({
+      status: "partial",
+      limit: { parameter: "max_probe_decoded_bytes" },
+    });
+  },
+);
+
 it("charges rejected zlib headers to the encoded budget", async () => {
   const report = await inspect(Buffer.alloc(64 * 1024, "789c", "hex"), {
     max_probe_encoded_bytes: 100_000,

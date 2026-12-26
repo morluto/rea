@@ -59,6 +59,8 @@ export type CompressedStreamProbe = {
 
 const FIRST_CHUNK_BYTES = 512;
 const MAX_CHUNK_BYTES = 64 * 1024;
+const MIN_OUTPUT_CHUNK_BYTES = 64;
+const MAX_OUTPUT_CHUNK_BYTES = 16 * 1024;
 const ZSTD_WALK_WINDOW_BYTES = 4 * 1024;
 export const MAX_GZIP_HEADER_BYTES = 1024 * 1024;
 
@@ -109,17 +111,25 @@ const shortAt = (source: ByteSource, position: number): Failure =>
 
 const decode = async (
   input: ProbeInput,
-  decoder: Transform & { readonly bytesWritten: number },
+  createDecoder: (options: {
+    readonly chunkSize: number;
+  }) => Transform & { readonly bytesWritten: number },
   { start, end }: { readonly start: number; readonly end: number },
   onOutput?: (chunk: Buffer) => void,
 ): Promise<Extent> => {
+  const { budget } = input;
+  const chunkSize = Math.min(
+    MAX_OUTPUT_CHUNK_BYTES,
+    Math.max(MIN_OUTPUT_CHUNK_BYTES, budget.decodedBytes),
+  );
+  const decoder = createDecoder({ chunkSize });
   let decodedLength = 0;
   const settled = new Promise<Extent>((resolve, reject) => {
     decoder.on("data", (chunk: Buffer) => {
       decodedLength += chunk.length;
-      input.budget.decodedBytes -= chunk.length;
-      if (input.budget.decodedBytes < 0) {
-        input.budget.decodedBytes = 0;
+      budget.decodedBytes -= chunk.length;
+      if (budget.decodedBytes < 0) {
+        budget.decodedBytes = 0;
         resolve({ outcome: "decoded_budget" });
       } else onOutput?.(chunk);
     });
@@ -131,6 +141,7 @@ const decode = async (
       }),
     );
     decoder.on("error", (cause) => {
+      budget.decodedBytes = Math.max(0, budget.decodedBytes - chunkSize);
       try {
         resolve({ outcome: decoderFailure(cause) });
       } catch (unexpected: unknown) {
@@ -191,7 +202,7 @@ const probeGzip = async (
     let crc = 0;
     const member = await decode(
       input,
-      createInflateRaw(),
+      createInflateRaw,
       { start: offset + body, end: source.size },
       (chunk) => {
         crc = crc32(chunk, crc);
@@ -253,11 +264,13 @@ const probeZstd = async (
 
   return decode(
     input,
-    createZstdDecompress({
-      params: {
-        [constants.ZSTD_d_windowLogMax]: ZSTANDARD_WINDOW_LOG_MAX,
-      },
-    }),
+    (options) =>
+      createZstdDecompress({
+        ...options,
+        params: {
+          [constants.ZSTD_d_windowLogMax]: ZSTANDARD_WINDOW_LOG_MAX,
+        },
+      }),
     { start: offset, end: Math.min(cursor, source.size) },
   );
 };
@@ -281,7 +294,7 @@ export const probeCompressedStream = async (
         ? await probeGzip(input, offset)
         : format === "zstd"
           ? await probeZstd(input, offset)
-          : await decode(input, createInflate(), {
+          : await decode(input, createInflate, {
               start: offset,
               end: source.size,
             });
