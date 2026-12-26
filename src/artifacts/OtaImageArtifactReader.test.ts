@@ -141,6 +141,25 @@ it("bounds inline Zigbee sub-elements and records trailing bytes as unknown cove
   }
 });
 
+it("reports undecoded Zigbee header bytes as unknown coverage", async () => {
+  const reader = new ZigbeeOtaArtifactReader(
+    await writeOta("extended.ota", buildZigbeeOtaFile({ extraHeaderBytes: 3 })),
+  );
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual(["0-upgrade-image.bin"]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringContaining("declares 3 byte(s) beyond")],
+      },
+    ]);
+    expect(reader.formatMetadata()).toMatchObject({ unparsed_header_bytes: 3 });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("fails Zigbee files shorter than their declared total image size", async () => {
   const file = buildZigbeeOtaFile();
   const reader = new ZigbeeOtaArtifactReader(
@@ -308,6 +327,31 @@ it.each(
     }
   },
 );
+
+it("reports undecoded Matter header tags as unknown coverage", async () => {
+  const reader = new MatterOtaArtifactReader(
+    await writeOta(
+      "extended.ota",
+      buildMatterOtaImage({ extraFields: [{ tag: 12, uint: 1 }] }),
+    ),
+  );
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual(["payload.bin"]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringContaining("context tag(s) 12")],
+      },
+    ]);
+    expect(reader.formatMetadata()).toMatchObject({
+      digest_status: "valid",
+      unknown_header_tags: [12],
+    });
+  } finally {
+    await reader.close();
+  }
+});
 
 it("leaves an unknown Matter digest type unchecked", async () => {
   const reader = new MatterOtaArtifactReader(

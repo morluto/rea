@@ -246,7 +246,10 @@ export class ZigbeeOtaArtifactReader extends PositionalArtifactReader<ZigbeeOtaM
     return {
       entries,
       coverage: {
-        status: trailingBytes > 0 ? "unknown" : "complete",
+        status:
+          trailingBytes > 0 || header.unparsedHeaderBytes > 0
+            ? "unknown"
+            : "complete",
         limitations,
       },
       formatMetadata: metadata,
@@ -425,7 +428,9 @@ export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaM
       entries,
       coverage: {
         status:
-          digestStatus === "invalid" || trailingBytes > 0
+          digestStatus === "invalid" ||
+          trailingBytes > 0 ||
+          header.unknownTags.length > 0
             ? "unknown"
             : "complete",
         limitations,

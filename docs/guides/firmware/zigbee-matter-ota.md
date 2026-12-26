@@ -47,6 +47,9 @@ example `0-upgrade-image.bin`, `1-ecdsa-signature-suite-1.bin` or
 length header. Tags 0x0001 to 0x0006 (signatures, certificates, integrity code
 and picture data) are located but not checked.
 
+Header bytes beyond the known fields and bytes after `total_image_size` are not
+interpreted. Either one makes coverage `unknown` and adds a limitation.
+
 The format bounds no sub-element count, so
 `artifact_limits.zigbee_ota.sub_element_count` bounds the sub-elements walked
 and listed. Without it the session setting `artifact.member_count` (default
@@ -89,7 +92,9 @@ digests. Under `record-and-continue` it is an `integrity_contradictions` record
 of the root (logical path `.`) in inventory and extraction, with `algorithm`,
 `declared_digest` and `observed_digest`; `limitations` also states it and
 coverage becomes `unknown`. An unknown digest type leaves the
-digest unchecked, with a limitation.
+digest unchecked, with a limitation. Unknown header tags and bytes after
+`total_size` are not interpreted; either one makes coverage `unknown` and adds
+a limitation.
 
 ## Where to go next
 
