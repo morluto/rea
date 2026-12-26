@@ -8,6 +8,8 @@
 
 - Resolve local Electron renderer URLs with backslashes in the query or fragment while keeping the original URL in the report. [#829](https://github.com/morluto/rea/issues/829).
 
+- Report a WebAssembly module-name subsection with a missing length as uninterpretable while retaining the core inspection and WAT.
+
 - Capture the screen of Android devices with several displays when `screencap` prints a warning before the PNG. `limitations` notes the notice and `raw_result.screencap_notice` holds its full text.
 
 - Run hosted artifact and provider checks when their shared fixture or cleanup helpers change. The Apple formats job also runs for changes to its bundle fixture, artifact scope, or file digest helper. [#740](https://github.com/morluto/rea/issues/740).
@@ -16,7 +18,7 @@
 
 - Run real Chrome source-map verification when a source-map parser changes. [#740](https://github.com/morluto/rea/issues/740).
 
-- Run the SQLite runtime matrix when the default MCP service wiring changes. [#740](https://github.com/morluto/rea/issues/740).
+- Run native MCP registration and JVM source verification when the Windows cross-compiler action changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
 
@@ -270,6 +272,7 @@
 - Run the verifier jobs that use the shared complete-Evidence MCP or CLI helper when it changes. [#2190](https://github.com/morluto/rea/issues/2190).
 - Run ZIP64 inventory, extraction, package and desktop tests when the shared ZIP64 tail reader changes. [#2190](https://github.com/morluto/rea/issues/2190).
 - Run the real-JDK archive checks when the JVM debug metadata service changes. [#2190](https://github.com/morluto/rea/issues/2190).
+- Run the SQLite runtime matrix when the default MCP service wiring changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Report a Mach-O slice with nonzero `LC_ENCRYPTION_INFO_64` padding as malformed. Keep the command fields and leave its encryption range unknown. [#24925](https://github.com/morluto/rea/pull/24925) Thanks @XiaoBinGan.
 

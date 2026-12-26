@@ -617,6 +617,13 @@ already stored. A flag without that bookmark keeps an unknown origin; REA does
 not treat it as declared. Analysis profiles version this observation contract so older
 snapshots cannot replay unqualified results.
 
+Ghidra starts its Swift demangler once for every Swift symbol. On macOS, a fresh
+import passes Ghidra the `swift-demangle` that `xcrun --find` selects, because
+Ghidra's own choice, `/usr/bin/swift`, starts several times slower and returns
+the same names. Set `GHIDRA_SWIFT_DEMANGLER` in the environment that starts REA
+to choose another demangler. When `xcrun` finds none, Ghidra keeps its own
+lookup.
+
 On non-Windows hosts, the ephemeral import repair clears no-return flags on the
 known returning external ABI names `malloc`, `__tls_get_addr`, `memcpy`, `memset`,
 `strlen`, and `__errno_location`. This relies on their expected ABI behavior;
