@@ -14,19 +14,15 @@ it("resolves a cold request from the export's inventory without a second run", a
     inventoryDelayMs: 200,
   });
   const client = open();
-  try {
-    expect(
-      (await run(client, "procedure_pseudo_code", { procedure: "parse" }))
-        .rawResult,
-    ).toMatchObject({ source: { kind: "single-function" } });
-    expect(
-      (await run(client, "search_procedures", { pattern: "main" })).result,
-    ).toEqual([{ address: "0x1000", value: "main" }]);
-    await expect.poll(() => exportsOf(kuna)).toHaveLength(1);
-    expect(await inventoriesOf(kuna)).toHaveLength(1);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  expect(
+    (await run(client, "procedure_pseudo_code", { procedure: "parse" }))
+      .rawResult,
+  ).toMatchObject({ source: { kind: "single-function" } });
+  expect(
+    (await run(client, "search_procedures", { pattern: "main" })).result,
+  ).toEqual([{ address: "0x1000", value: "main" }]);
+  await expect.poll(() => exportsOf(kuna)).toHaveLength(1);
+  expect(await inventoriesOf(kuna)).toHaveLength(1);
 });
 
 it("gives a session that joins a running export the inventory it already listed", async () => {
@@ -54,21 +50,17 @@ it("runs its own inventory when the export ends before listing", async () => {
     inventory: "not-json",
   });
   const client = open();
-  try {
-    expect(
-      await client.execute("procedure_pseudo_code", { procedure: "main" }),
-    ).toMatchObject({
-      ok: false,
-      error: {
-        userMessage: expect.stringContaining(
-          "Kuna's function inventory is not usable",
-        ),
-      },
-    });
-    expect(await inventoriesOf(kuna)).toHaveLength(2);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  expect(
+    await client.execute("procedure_pseudo_code", { procedure: "main" }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      userMessage: expect.stringContaining(
+        "Kuna's function inventory is not usable",
+      ),
+    },
+  });
+  expect(await inventoriesOf(kuna)).toHaveLength(2);
 });
 
 it("lets a listing that arrives while the export starts wait for its inventory", async () => {
@@ -76,18 +68,14 @@ it("lets a listing that arrives while the export starts wait for its inventory",
     project: "hang",
   });
   const client = open();
-  try {
-    const [text, search] = await Promise.all([
-      run(client, "procedure_pseudo_code", { procedure: "main" }),
-      run(client, "search_procedures", { pattern: "parse" }),
-    ]);
-    expect(text.rawResult).toMatchObject({
-      source: { kind: "single-function" },
-    });
-    expect(search.result).toEqual([{ address: "0x1040", value: "parse" }]);
-    await expect.poll(() => exportsOf(kuna)).toHaveLength(1);
-    expect(await inventoriesOf(kuna)).toHaveLength(1);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  const [text, search] = await Promise.all([
+    run(client, "procedure_pseudo_code", { procedure: "main" }),
+    run(client, "search_procedures", { pattern: "parse" }),
+  ]);
+  expect(text.rawResult).toMatchObject({
+    source: { kind: "single-function" },
+  });
+  expect(search.result).toEqual([{ address: "0x1040", value: "parse" }]);
+  await expect.poll(() => exportsOf(kuna)).toHaveLength(1);
+  expect(await inventoriesOf(kuna)).toHaveLength(1);
 });

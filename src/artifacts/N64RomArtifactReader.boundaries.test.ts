@@ -6,6 +6,8 @@ import { setImmediate } from "node:timers/promises";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   createTestTempDirectory,
   createTestTempFile,
@@ -130,23 +132,19 @@ describe("Nintendo 64 ROM boundaries", () => {
       ok: true,
       value: { kind: "archive", format: "n64-rom" },
     });
-    const reader = new N64RomArtifactReader(path);
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "file-size",
-        fixedAllowance: {
-          name: "The Nintendo 64 ROM size allowance",
-          kind: "bytes",
-          limit: N64_MAX_ROM_BYTES,
-          unit: "bytes",
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new N64RomArtifactReader(path));
+    await expect(async () => {
+      for await (const entry of reader.entries()) void entry;
+    }).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "file-size",
+      fixedAllowance: {
+        name: "The Nintendo 64 ROM size allowance",
+        kind: "bytes",
+        limit: N64_MAX_ROM_BYTES,
+        unit: "bytes",
+      },
+    });
   });
 
   it.each([
@@ -193,21 +191,19 @@ describe("Nintendo 64 ROM boundaries", () => {
       "game.v64",
       image.encoded,
     );
-    const reader = new N64RomArtifactReader(path, undefined, 1024);
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "memory",
-        readerLimit: {
-          parameter: "artifact_limits.expanded_bytes",
-          effective_value: 1024,
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new N64RomArtifactReader(path, undefined, 1024),
+    );
+    await expect(async () => {
+      for await (const entry of reader.entries()) void entry;
+    }).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "memory",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 1024,
+      },
+    });
   });
 
   it("still extracts the program when the CIC is unknown or the CRC mismatches", async () => {

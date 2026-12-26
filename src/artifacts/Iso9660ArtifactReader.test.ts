@@ -5,6 +5,8 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { classifyArtifactContent } from "./inventory/ArtifactGraphConstruction.js";
 import { createArtifactClassificationProbe } from "./ArtifactClassificationProbe.js";
@@ -45,17 +47,13 @@ const files: readonly Iso9660FixtureFile[] = [
 ];
 
 const listing = async (path: string) => {
-  const reader = new Iso9660ArtifactReader(path);
-  try {
-    const entries = await collectEntries(reader);
-    const contents = new Map<string, Buffer>();
-    for (const entry of entries)
-      if (entry.kind === "file")
-        contents.set(entry.path, await buffer(await reader.open(entry)));
-    return { entries, contents, metadata: reader.formatMetadata() };
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new Iso9660ArtifactReader(path));
+  const entries = await collectEntries(reader);
+  const contents = new Map<string, Buffer>();
+  for (const entry of entries)
+    if (entry.kind === "file")
+      contents.set(entry.path, await buffer(await reader.open(entry)));
+  return { entries, contents, metadata: reader.formatMetadata() };
 };
 
 it("classifies an image by its sector 16 descriptor, not its name, when streamed", () => {
@@ -391,24 +389,20 @@ it("serves the first section's own carrier range when a later section is interle
   const second = first + bytes[first]!;
   bytes[second + 26] = 1;
   bytes[second + 27] = 1;
-  const reader = new Iso9660ArtifactReader(
-    await writeCarrier("mixed.iso", bytes),
+  const reader = closedAfterTest(
+    new Iso9660ArtifactReader(await writeCarrier("mixed.iso", bytes)),
   );
-  try {
-    const entries = await collectEntries(reader);
-    const entry = entries.find(({ path }) => path === "mixed.bin")!;
-    expect(entry).toMatchObject({
-      byteOffset: layout.fileOffsets.get("mixed.bin"),
-      byteLength: SECTOR,
-      formatMetadata: { extent_count: 2, extent_layout: "interleaved" },
-    });
-    expect(entry.limitations[0]).toContain("interleaved");
-    await expect(reader.open(entry)).rejects.toMatchObject({
-      reason: "unavailable",
-    });
-  } finally {
-    await reader.close();
-  }
+  const entries = await collectEntries(reader);
+  const entry = entries.find(({ path }) => path === "mixed.bin")!;
+  expect(entry).toMatchObject({
+    byteOffset: layout.fileOffsets.get("mixed.bin"),
+    byteLength: SECTOR,
+    formatMetadata: { extent_count: 2, extent_layout: "interleaved" },
+  });
+  expect(entry.limitations[0]).toContain("interleaved");
+  await expect(reader.open(entry)).rejects.toMatchObject({
+    reason: "unavailable",
+  });
 });
 
 it("cancels an unconsumed separated member and can read it again", async () => {
@@ -427,26 +421,22 @@ it("cancels an unconsumed separated member and can read it again", async () => {
       ],
     }).bytes,
   );
-  const reader = new Iso9660ArtifactReader(path);
-  try {
-    for await (const entry of reader.entries()) {
-      const controller = new AbortController();
-      const stream = await reader.open(entry, controller.signal);
-      const failure = new Promise<unknown>((resolve) =>
-        stream.once("error", resolve),
-      );
-      const reason = new Error("cancel the separated member");
-      controller.abort(reason);
-      await expect(failure).resolves.toMatchObject({
-        reason: "cancelled",
-        cause: reason,
-      });
-      expect((await buffer(await reader.open(entry))).equals(contents)).toBe(
-        true,
-      );
-    }
-  } finally {
-    await reader.close();
+  const reader = closedAfterTest(new Iso9660ArtifactReader(path));
+  for await (const entry of reader.entries()) {
+    const controller = new AbortController();
+    const stream = await reader.open(entry, controller.signal);
+    const failure = new Promise<unknown>((resolve) =>
+      stream.once("error", resolve),
+    );
+    const reason = new Error("cancel the separated member");
+    controller.abort(reason);
+    await expect(failure).resolves.toMatchObject({
+      reason: "cancelled",
+      cause: reason,
+    });
+    expect((await buffer(await reader.open(entry))).equals(contents)).toBe(
+      true,
+    );
   }
 });
 
@@ -483,18 +473,14 @@ it("charges repeated separated ranges to the plaintext budget", async () => {
     }
     at += bytes[at]!;
   }
-  const reader = new Iso9660ArtifactReader(
-    await writeCarrier("alias.iso", bytes),
+  const reader = closedAfterTest(
+    new Iso9660ArtifactReader(await writeCarrier("alias.iso", bytes)),
   );
-  try {
-    await expect(async () => {
-      for await (const _entry of reader.entries()) {
-        throw new Error("Expansion must be admitted before yielding entries");
-      }
-    }).rejects.toMatchObject({ reason: "limit" });
-  } finally {
-    await reader.close();
-  }
+  await expect(async () => {
+    for await (const _entry of reader.entries()) {
+      throw new Error("Expansion must be admitted before yielding entries");
+    }
+  }).rejects.toMatchObject({ reason: "limit" });
 });
 
 it("renames unsafe identifiers and keeps the stored identifier as source_path", async () => {

@@ -2,27 +2,51 @@ import { BinaryReader } from "./binaryContainer.js";
 import type { Budget } from "./budget.js";
 import { reserve } from "./swfMedia.js";
 import {
+  readGradientHeader,
   readStroke,
   renderSvg,
   type ShapeLayer,
+  type Paint,
+  ShapeGradient,
   ShapePath,
   ShapeReader,
   ShapeStop,
 } from "./swfShape.js";
 
-const solid = (input: ShapeReader) => {
-  if (input.bits(8) !== 0) throw new ShapeStop("unsupported");
-};
-
 const paints = (input: ShapeReader, work: Budget) => {
   const start: ShapeLayer = { fills: [], strokes: [] };
   const end: ShapeLayer = { fills: [], strokes: [] };
+  const style = (
+    kind: number,
+    attribute: "fill" | "stroke",
+    index: number,
+  ): [Paint, Paint] => {
+    if (!kind)
+      return [
+        { attrs: input.color(attribute), edges: [] },
+        { attrs: input.color(attribute), edges: [] },
+      ];
+    if (kind !== 0x10 && kind !== 0x12) throw new ShapeStop("unsupported");
+    const id = attribute + String(index + 1);
+    const a = new ShapeGradient(input, id, kind);
+    const b = new ShapeGradient(input, id, kind);
+    const { spread, interpolation, count } = readGradientHeader(input, kind);
+    reserve(work, count * 2);
+    for (let i = 0; i < count; i++) {
+      a.readStop(input);
+      b.readStop(input);
+    }
+    return [
+      a.paint(attribute, spread, interpolation),
+      b.paint(attribute, spread, interpolation),
+    ];
+  };
   const fills = input.count();
   reserve(work, fills);
   for (let i = 0; i < fills; i++) {
-    solid(input);
-    start.fills.push({ attrs: input.color("fill"), edges: [] });
-    end.fills.push({ attrs: input.color("fill"), edges: [] });
+    const [a, b] = style(input.bits(8), "fill", i);
+    start.fills.push(a);
+    end.fills.push(b);
   }
   const lines = input.count();
   reserve(work, lines);
@@ -31,13 +55,9 @@ const paints = (input: ShapeReader, work: Budget) => {
       endWidth = input.short();
     const flags = input.code === 84 ? input.bits(16) : 0;
     const stroke = readStroke(input, flags);
-    if (flags & 0x800) solid(input);
-    start.strokes.push(
-      stroke(startWidth, { attrs: input.color("stroke"), edges: [] }),
-    );
-    end.strokes.push(
-      stroke(endWidth, { attrs: input.color("stroke"), edges: [] }),
-    );
+    const [a, b] = style(flags & 0x800 ? input.bits(8) : 0, "stroke", i);
+    start.strokes.push(stroke(startWidth, a));
+    end.strokes.push(stroke(endWidth, b));
   }
   return { start, end };
 };
@@ -116,8 +136,7 @@ export const morphSvg = (input: ShapeReader, work: Budget, output: Budget) => {
     last = part(split, bytes.length);
   const layers = paints(first, work);
   edges(first, last, layers, work);
-  return [
-    renderSvg(start, false, output, [layers.start]),
-    renderSvg(end, false, output, [layers.end]),
-  ] as const;
+  const render = (bounds: typeof start, layer: ShapeLayer) =>
+    renderSvg(bounds, false, output, [layer]);
+  return [render(start, layers.start), render(end, layers.end)] as const;
 };

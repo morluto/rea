@@ -68,6 +68,7 @@ import {
 } from "../providers/Utf8McpResponse.js";
 
 export class IdaToolRejection extends AnalysisProtocolError {}
+export class IdaOutputTruncationError extends AnalysisProtocolError {}
 
 export interface IdaMcpConnection {
   connect(): Promise<readonly string[]>;
@@ -199,7 +200,7 @@ export const decodeIdaToolResult = (
     );
   }
   if (result._meta?.ida_mcp?.output_truncated === true)
-    throw new AnalysisProtocolError(
+    throw new IdaOutputTruncationError(
       diagnostic.message(
         "IDA MCP truncated its output; the preview cannot establish a complete observation. ",
         diagnostic.blocks([

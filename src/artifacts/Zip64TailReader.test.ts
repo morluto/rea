@@ -7,6 +7,8 @@ import {
   ZipWriter,
 } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { Zip64TailReader } from "../resources/Zip64TailReader.js";
 import { optionalZip64Archive } from "../../tests/fixtures/optionalZip64.js";
 import { zip64LeadingBytes } from "../../tests/fixtures/zip64LeadingBytes.js";
@@ -191,18 +193,14 @@ it("keeps an empty archive unchanged within its archive-sized metadata read budg
     }
   }
   const compatible = new Zip64TailReader(new SmallReads());
-  const reader = new ZipReader(compatible);
-  try {
-    expect(await reader.getEntries()).toEqual([]);
-    expect(
-      Buffer.compare(
-        Buffer.from(await compatible.readUint8Array(0, bytes.length)),
-        bytes,
-      ),
-    ).toBe(0);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ZipReader(compatible));
+  expect(await reader.getEntries()).toEqual([]);
+  expect(
+    Buffer.compare(
+      Buffer.from(await compatible.readUint8Array(0, bytes.length)),
+      bytes,
+    ),
+  ).toBe(0);
 });
 
 it("does not probe negative or out-of-file offsets for incomplete ZIP64 candidates", async () => {
@@ -304,16 +302,13 @@ it.each([
     comment.writeUInt32LE(size, 12);
     if (count === 1)
       comment.writeUInt32LE(fixture.bytes.length - comment.length - size, 16);
-    const reader = new ZipReader(
-      new Zip64TailReader(new Uint8ArrayReader(fixture.bytes)),
+    const reader = closedAfterTest(
+      new ZipReader(new Zip64TailReader(new Uint8ArrayReader(fixture.bytes))),
     );
-    try {
-      expect(
-        (await reader.getEntries()).map((entry) => entry.filename),
-      ).toEqual(["a.txt", "b.txt"]);
-    } finally {
-      await reader.close();
-    }
+    expect((await reader.getEntries()).map((entry) => entry.filename)).toEqual([
+      "a.txt",
+      "b.txt",
+    ]);
   },
 );
 

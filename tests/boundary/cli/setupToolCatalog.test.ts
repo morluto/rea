@@ -292,6 +292,14 @@ cliTest(
         plannedActions: [],
       });
     }
+    for (const [pack, families] of [
+      ["evidence", "application,session"],
+      ["files", "artifact,session"],
+    ] as const) {
+      const switched = await setup("--yes", "--tool-pack", pack);
+      expect(switched.exitCode, switched.stderr).toBe(0);
+      expect(await read()).toMatchObject(registration(families));
+    }
     const reset = await setup("--yes", "--tool-pack", "all");
     expect(reset.exitCode, reset.stderr).toBe(0);
     expect(await read()).toMatchObject(registration(TOOL_FAMILY_IDS.join(",")));

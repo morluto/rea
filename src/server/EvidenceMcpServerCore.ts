@@ -69,7 +69,7 @@ import {
   COMPACT_INPUT_SCHEMA_PRESENTATION,
 } from "../contracts/mcpSchemaPresentation.js";
 import { ErrorEvidenceTransport } from "./ErrorEvidenceTransport.js";
-import type { DisabledToolReason } from "./mcpToolLookupRefusal.js";
+import type { ToolLookupFailure } from "./mcpToolLookupRefusal.js";
 import type {
   AdvertisedToolCatalog,
   AdvertisedToolDescriptor,
@@ -254,7 +254,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           }
         },
         delivery: () => this.delivery,
-        disabledReason: (name) => this.disabledToolReason(name),
+        maximumInputElements: this.maximumInputElements,
+        lookupFailure: (name) => this.toolLookupFailure(name),
       },
     );
     this.discoveryTool = adapter;
@@ -293,7 +294,9 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     )
       throw new Error("MCP catalog identity does not match runtime");
     this.recordEvidence = recordEvidence;
-    this.delivery = delivery;
+    this.delivery = delivery.withMaximumInputElements(
+      this.maximumInputElements,
+    );
     this.identity = identity;
     this.progressiveIdentity = undefined;
   }
@@ -342,6 +345,7 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
       options.maxToolInputElements ?? DEFAULT_MCP_MAX_INPUT_ELEMENTS;
     super(info, { ...options, maxToolInputElements: maximumInputElements });
     this.maximumInputElements = maximumInputElements;
+    this.delivery = delivery.withMaximumInputElements(maximumInputElements);
     this.presentation = advertisedToolPresentation(
       outputSchemaProfile,
       compactPresentation,
@@ -407,7 +411,9 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     const registration = toolInputRegistration(schema);
     if (registration?.canReferenceEvidence === true)
       this.registerEvidenceReferenceAlternative(name);
-    const pageable = this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION);
+    const advertisesViewReader = this.advertisesTool(
+      INSPECT_ANALYSIS_VIEW_OPERATION,
+    );
     const isViewReaderEnabled = () =>
       this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)?.enabled === true;
     return async (input, original) => {
@@ -430,7 +436,8 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
           context.mcpReq.signal.throwIfAborted();
           const selection = {
             detail: isRecord(input) ? input.detail : undefined,
-            pageable,
+            pageable:
+              advertisesViewReader && this.delivery.canPageRetainedEvidence,
             isViewReaderEnabled,
             record: this.recordEvidence,
           };
@@ -595,10 +602,17 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
     );
   }
 
-  private disabledToolReason(name: string): DisabledToolReason | undefined {
+  private toolLookupFailure(name: string): ToolLookupFailure | undefined {
+    const tool =
+      this.registrations.get(name) ??
+      (name === DISCOVER_TOOLS.name ? this.discoveryTool : undefined);
+    if (tool === undefined)
+      return this.registrations.size === 0 && this.discoveryTool === undefined
+        ? undefined
+        : { kind: "unknown" };
+    if (tool.enabled) return undefined;
     if (this.discoveryAvailable() && this.progressiveCatalog?.isUnloaded(name))
       return { kind: "unloaded" };
-    if (!this.registrations.has(name)) return undefined;
     const family = this.toolScope?.familyForTool(name);
     const selected = this.advertisedToolFamilies;
     return family !== undefined &&
@@ -634,11 +648,19 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
         () => this.withAdmittedAnalysis,
         this.presentation.output,
         this.maximumInputElements,
-        this.evidenceReferenceAlternatives,
         this.toolsListPageBudget,
         {
           advertised: () => this.advertisedToolCatalog(),
-          disabledReason: (name) => this.disabledToolReason(name),
+          lookupFailure: (name) => this.toolLookupFailure(name),
+          canReferenceEvidence: (name) =>
+            this.evidenceReferenceAlternatives.has(name),
+          importAvailability: () => {
+            const name = "import_evidence_bundle";
+            if (this.registrations.get(name)?.enabled === true) return "loaded";
+            return this.toolLookupFailure(name)?.kind === "unloaded"
+              ? "unloaded"
+              : undefined;
+          },
         },
       ),
     );

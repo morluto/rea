@@ -1,9 +1,12 @@
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import {
   collectArtifactTraversal,
   collectEntries,
   collectEntriesWithCoverage,
 } from "../../tests/fixtures/artifactEntries.js";
+import { embeddedImages } from "../../tests/fixtures/swfImage.js";
 import {
   swfBinaryData,
   swfMovie,
@@ -50,6 +53,33 @@ it.each(["FWS", "CWS"])(
     });
   },
 );
+
+it("gives no source location for an image whose stray markers were removed", async () => {
+  const { jpeg } = embeddedImages();
+  const tables = jpeg.indexOf(Buffer.of(255, 219));
+  const spliced = Buffer.concat([
+    jpeg.subarray(0, tables),
+    Buffer.of(255, 217, 255, 216),
+    jpeg.subarray(tables),
+  ]);
+  const movie = swfMovie([
+    swfTag(21, Buffer.concat([Buffer.of(1, 0), jpeg])),
+    swfTag(21, Buffer.concat([Buffer.of(2, 0), spliced])),
+  ]);
+  const path = await createTestTempFile("rea-swf-", "movie.swf", movie);
+  const reader = closedAfterTest(new SwfArtifactReader(path));
+  expect(await collectEntries(reader)).toMatchObject([
+    {
+      path: "images/1.jpeg",
+      byteOffset: movie.indexOf(jpeg),
+    },
+    {
+      path: "images/2.jpeg",
+      declaredSize: jpeg.length,
+      byteOffset: null,
+    },
+  ]);
+});
 
 it("cancels ZWS expansion before publishing entries and permits a fresh read", async () => {
   const bytes = swfMovie([swfTag(12, Buffer.of(7, 0))], "ZWS");

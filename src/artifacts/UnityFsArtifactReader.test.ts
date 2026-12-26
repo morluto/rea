@@ -7,6 +7,8 @@ import { Worker } from "node:worker_threads";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -23,14 +25,12 @@ const withReader = async <T>(
   bytes: Buffer,
   use: (reader: UnityFsArtifactReader) => Promise<T>,
 ): Promise<T> => {
-  const reader = new UnityFsArtifactReader(
-    await createTestTempFile("rea-unityfs-", "content.bundle", bytes),
+  const reader = closedAfterTest(
+    new UnityFsArtifactReader(
+      await createTestTempFile("rea-unityfs-", "content.bundle", bytes),
+    ),
   );
-  try {
-    return await use(reader);
-  } finally {
-    await reader.close();
-  }
+  return await use(reader);
 };
 
 const members: readonly UnityFsMember[] = [

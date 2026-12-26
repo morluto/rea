@@ -534,14 +534,10 @@ export class FlutterBuildProvider {
   ): ZipArtifactReader {
     return this.ownResource(
       snapshot.root,
-      new ZipArtifactReader(
-        snapshot.path,
-        "apk",
-        limits.metadata_read_bytes,
-        undefined,
-        undefined,
-        memberCount.value,
-      ),
+      new ZipArtifactReader(snapshot.path, "apk", {
+        maximumMetadataReadBytes: limits.metadata_read_bytes,
+        memberCount: memberCount.value,
+      }),
     );
   }
 

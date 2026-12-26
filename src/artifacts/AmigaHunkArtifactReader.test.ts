@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { amigaLoadFile, amigaObjectFile } from "../domain/amigaHunk.fixture.js";
@@ -124,29 +126,25 @@ it("inventories a load file and extracts stored code and data hunks", async () =
   const directory = await createTestTempDirectory("rea-amiga-hunk-extract-");
   const source = join(directory, "program.hunk");
   await writeFile(source, bytes);
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: source,
-      inputFormat: "amiga-hunk",
-      outputRoot: join(directory, "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    expect(
-      (await readFile(join(extracted.output_root, "hunk-0-code.bin"))).equals(
-        CODE,
-      ),
-    ).toBe(true);
-    expect(
-      (await readFile(join(extracted.output_root, "hunk-1-data.bin"))).equals(
-        DATA,
-      ),
-    ).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: source,
+    inputFormat: "amiga-hunk",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  expect(
+    (await readFile(join(extracted.output_root, "hunk-0-code.bin"))).equals(
+      CODE,
+    ),
+  ).toBe(true);
+  expect(
+    (await readFile(join(extracted.output_root, "hunk-1-data.bin"))).equals(
+      DATA,
+    ),
+  ).toBe(true);
 });
 
 it("lists object units in metadata and extracts no entries", async () => {
@@ -198,26 +196,22 @@ it("extracts both load hunks across a file-level debug block", async () => {
   await writeFile(path, bytes);
   const inventory = await scanCanonicalArtifactInventory(path);
   expect(inventory.coverage.status).toBe("complete");
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: "amiga-hunk",
-      outputRoot: join(directory, "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    for (const [name, expected] of [
-      ["hunk-0-code.bin", CODE],
-      ["hunk-1-data.bin", DATA],
-    ] as const)
-      expect(
-        (await readFile(join(extracted.output_root, name))).equals(expected),
-      ).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: path,
+    inputFormat: "amiga-hunk",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  for (const [name, expected] of [
+    ["hunk-0-code.bin", CODE],
+    ["hunk-1-data.bin", DATA],
+  ] as const)
+    expect(
+      (await readFile(join(extracted.output_root, name))).equals(expected),
+    ).toBe(true);
 });
 
 it("reports a load header cut after its magic as a truncated Amiga Hunk", async () => {

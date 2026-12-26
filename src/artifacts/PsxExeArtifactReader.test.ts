@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -109,6 +111,22 @@ describe("PS-X EXE reader", () => {
     });
   });
 
+  it("inventories nonzero reserved header bytes as unknown coverage", async () => {
+    const exe = psxExe();
+    exe[0x38] = 0x12;
+    const result = await readArtifactEntries(
+      new PsxExeArtifactReader(await write(exe)),
+    );
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "PS-X EXE header reserved bytes at 0x38..0x4B contain 1 nonzero byte(s), the first at offset 0x38; they are not interpreted.",
+        ],
+      },
+    ]);
+  });
+
   it("refuses a header cut short with the offset where the file ends", async () => {
     const exe = psxExe().subarray(0, 0x100);
     await expect(
@@ -145,22 +163,20 @@ describe("PS-X EXE reader", () => {
 
   it("charges both members against artifact_limits.expanded_bytes", async () => {
     const exe = psxExe();
-    const reader = new PsxExeArtifactReader(await write(exe), undefined, 16);
-    try {
-      await expect(async () => {
-        for await (const entry of reader.entries()) void entry;
-      }).rejects.toMatchObject({
-        reason: "limit",
-        boundary: "capacity",
-        readerLimit: {
-          parameter: "artifact_limits.expanded_bytes",
-          effective_value: 16,
-          required_value: exe.length,
-        },
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new PsxExeArtifactReader(await write(exe), undefined, 16),
+    );
+    await expect(async () => {
+      for await (const entry of reader.entries()) void entry;
+    }).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 16,
+        required_value: exe.length,
+      },
+    });
   });
 });
 

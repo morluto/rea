@@ -129,6 +129,19 @@ it.each([uri + "/", "https://adobe.com/AS3/2006/builtin", 'game."world"\n'])(
   },
 );
 
+it.each([
+  [0x66, "getproperty"],
+  [0x59, "getdescendants"],
+] as const)(
+  "preserves the qualified attribute index with %i",
+  (op, operation) => {
+    expect(infer([0xd1, op, 1, 0x48], { ...custom, qname: 13 })).toEqual({
+      status: "inferred",
+      source: `return AVM2.${operation}(text, AVM2.attribute(1, "get"));`,
+    });
+  },
+);
+
 it("keeps explicit namespaces out of lexical names, attributes and unrelated scopes", () => {
   for (const code of [
     [0x60, 1, 0x48],

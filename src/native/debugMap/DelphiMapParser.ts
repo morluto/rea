@@ -15,9 +15,13 @@ const PUBLIC_SEPARATOR = /[ \t]+/u;
 const SYMBOL_LINE_BREAK = /[\r\n\u2028\u2029]/u;
 const SOURCE_PAIR = /^[0-9]+$/u;
 const COORDINATE = /^[0-9a-f]+:[0-9a-f]+$/iu;
+const SEGMENT_COLUMNS =
+  /^([0-9a-f]+:[0-9a-f]+)[ \t]+([0-9a-f]+)[ \t]+C=(\S+)[ \t]+S=(\S+)[ \t]+G=(\S+)[ \t]+M=/iu;
+const SEGMENT_ATTRIBUTE = /[ \t](ACBP|ALIGN)=([^ \t]*)$/u;
 
 type Row = DelphiMapReport["rows"][number];
 type SymbolRow = Extract<Row, { kind: "public" }>;
+type SegmentRow = Extract<Row, { kind: "segment" }>;
 type SourceTable = DelphiMapReport["source_tables"][number];
 
 const table = () => ({
@@ -29,13 +33,65 @@ const table = () => ({
 const addressKey = (address: string): string =>
   address.toLowerCase().replace(/(^|:)0+(?=[0-9a-f])/gu, "$1");
 
+const readSegmentRow = (
+  line: string,
+  mapLine: number,
+): SegmentRow | undefined => {
+  const columns = SEGMENT_COLUMNS.exec(line);
+  if (columns === null) return undefined;
+  const [prefix, address, length, segmentClass, name, group] = columns;
+  if (
+    address === undefined ||
+    length === undefined ||
+    segmentClass === undefined ||
+    name === undefined ||
+    group === undefined
+  ) {
+    return undefined;
+  }
+  const tail = line.slice(prefix.length);
+  const suffix = SEGMENT_ATTRIBUTE.exec(tail);
+  const module = tail.slice(0, suffix?.index).trimEnd();
+  const attributeName = suffix?.[1];
+  const attributeValue = suffix?.[2];
+  if (
+    module.length === 0 ||
+    attributeValue === "" ||
+    (attributeName === "ACBP" && !/^[0-9a-f]+$/iu.test(attributeValue ?? ""))
+  ) {
+    return undefined;
+  }
+  return {
+    kind: "segment",
+    address,
+    length_hex: length,
+    segment_class: segmentClass,
+    segment_name: name,
+    segment_group: group,
+    module,
+    attributes:
+      attributeValue === undefined
+        ? null
+        : {
+            name: attributeName === "ACBP" ? "ACBP" : "ALIGN",
+            value: attributeValue,
+          },
+    map_line: mapLine,
+  };
+};
+
 export const parseDelphiMap = async (
   text: string,
   artifact: DelphiMapReport["artifact"],
   input: InspectDelphiMapInput,
   signal?: AbortSignal,
 ): Promise<DelphiMapReport | undefined> => {
-  const tables = { by_name: table(), by_value: table(), lines: table() };
+  const tables = {
+    by_name: table(),
+    by_value: table(),
+    lines: table(),
+    segments: table(),
+  };
   const rows: Row[] = [];
   const sourceTables = new Set<SourceTable>();
   const publicKeys = new Map<string, SymbolRow | undefined>();
@@ -125,6 +181,13 @@ export const parseDelphiMap = async (
           rows: (previous?.rows ?? 0) + 1,
         };
       }
+    } else if (active === "segments" && input.collection === "segments") {
+      const row = readSegmentRow(line, mapLine);
+      if (row === undefined) {
+        malformed(active);
+      } else if (matchesAddress(addressKey(row.address)) && nextIsOnPage()) {
+        rows.push(row);
+      }
     } else if (active === "lines" && sourceTable !== undefined) {
       const fields = line.matchAll(/[^ \t]+/gu);
       for (const [sourceLine] of fields) {
@@ -160,19 +223,23 @@ export const parseDelphiMap = async (
   const selectedTables =
     input.collection === "publics"
       ? [tables.by_name, tables.by_value]
-      : [tables.lines];
+      : [tables[input.collection]];
   const present = selectedTables.some(
     (item) => item.first_header_line !== null,
   );
   const incomplete = selectedTables.some((item) => item.malformed_rows > 0);
   const delivered = input.offset + rows.length;
+  const { segments, ...lookupTables } = tables;
   return {
     artifact,
     format: "rad-studio-style-map",
     compiler: null,
     executable_association: "unverified",
     collection: input.collection,
-    tables,
+    tables:
+      input.collection === "segments"
+        ? { ...lookupTables, segments }
+        : lookupTables,
     rows,
     source_tables: [...sourceTables],
     page: {

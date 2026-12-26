@@ -1,7 +1,10 @@
 import { appendToMapList } from "../../domain/appendToMapList.js";
 import { sortByStringKey } from "../../domain/canonicalOrdering.js";
 import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
-import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
+import type {
+  EvidenceInspectionRecords,
+  EvidenceMembershipSnapshot,
+} from "../../domain/evidenceRecordSummary.js";
 import { InvalidResidualUnknownGraphError } from "../../domain/residualUnknownGraphError.js";
 import { z } from "zod";
 import { Budget } from "../../domain/budget.js";
@@ -34,7 +37,10 @@ import {
   indexEvidenceById,
   type Evidence,
 } from "../../domain/evidence.js";
-import { freezeJsonSnapshot } from "../../domain/immutableJson.js";
+import {
+  freezeJsonSnapshot,
+  freezeOwnedJsonSnapshotSteps,
+} from "../../domain/immutableJson.js";
 import { safeParseImmutableEvidence } from "../../domain/evidenceValidation.js";
 import {
   createResidualUnknown,
@@ -153,12 +159,16 @@ const finishUnknownRequestSteps = async <Value>(
   steps: Generator<void, Value>,
   signal: AbortSignal,
 ): Promise<Value | undefined> => {
-  while (!isAborted(signal)) {
-    const step = steps.next();
-    if (step.done) return step.value;
-    await dispatchQueuedInterrupts();
+  try {
+    while (!isAborted(signal)) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      await dispatchQueuedInterrupts();
+    }
+    return undefined;
+  } finally {
+    steps.return(undefined as never);
   }
-  return undefined;
 };
 
 export class EvidenceLedger {
@@ -457,6 +467,19 @@ export class EvidenceLedger {
     return this.#records.has(evidenceId);
   }
 
+  captureEvidenceMembership(): EvidenceMembershipSnapshot {
+    const records = this.#records;
+    const count = records.size;
+    function* retainedIds(): Generator<string> {
+      let remaining = count;
+      for (const id of records.keys()) {
+        if (remaining-- === 0) return;
+        yield id;
+      }
+    }
+    return () => (records.size === count ? records : retainedIds());
+  }
+
   get(evidenceId: string): Evidence | undefined {
     const evidence = this.#records.get(evidenceId);
     return evidence === undefined ? undefined : structuredClone(evidence);
@@ -713,13 +736,14 @@ export class EvidenceLedger {
       items.push(structuredClone(heads[index]!));
       if (cooperative && items.length % UNKNOWN_READ_BATCH_ROWS === 0) yield;
     }
-    return {
+    const page = {
       items,
       total: heads.length,
       offset,
       next_offset:
         offset + items.length < heads.length ? offset + items.length : null,
     };
+    return cooperative ? yield* freezeOwnedJsonSnapshotSteps(page) : page;
   }
 
   listUnknownsPage(query: UnknownQuery = {}): UnknownPage {
@@ -781,7 +805,7 @@ export class EvidenceLedger {
   }
 
   clear(): void {
-    this.#records.clear();
+    this.#records = new Map();
     this.#unknownRevisions.clear();
     this.#bundleRevision += 1;
     this.#cachedImmutableBundle = undefined;

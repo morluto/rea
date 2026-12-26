@@ -21,6 +21,7 @@ import {
   readFatContainerHeader,
   readFatSliceDeclarations,
   readMachoHeaderPrefixFacts,
+  validateFatSlice,
 } from "../../domain/apple/machoContainer.js";
 
 const classify = (bytes: Uint8Array) => {
@@ -209,6 +210,49 @@ it("preserves explicit unknown slice evidence instead of falling back to retaine
     offsets: [offset],
   });
 });
+
+it.each([false, true])(
+  "checks the FAT64 reserved field after the slice range and before identity (littleEndian=%s)",
+  (littleEndian) => {
+    const thin = machoImage({ cpu: CPU.arm64 });
+    const bytes = fatImage(
+      [{ cpu: CPU.arm64, bytes: thin }],
+      true,
+      littleEndian,
+    );
+    new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint32(
+      8 + 28,
+      1,
+      littleEndian,
+    );
+    const header = readFatContainerHeader(bytes, bytes.byteLength);
+    expect(header.state).toBe("parsed");
+    if (header.state !== "parsed") return;
+    const slice = header.slices[0]!;
+    expect(slice.reserved).toBe(1);
+    const mismatch = {
+      cpuType: CPU.x86_64.type,
+      cpuSubtype: CPU.x86_64.subtype,
+    };
+    const reason = "FAT64 architecture 0 has a nonzero reserved field";
+    expect(
+      validateFatSlice(slice, bytes.byteLength, header.tableEnd, mismatch),
+    ).toBe(reason);
+    const clear = { ...slice, reserved: 0 };
+    expect(
+      validateFatSlice(clear, bytes.byteLength, header.tableEnd, mismatch),
+    ).toContain("disagrees");
+    expect(
+      validateFatSlice(clear, bytes.byteLength, header.tableEnd),
+    ).toBeNull();
+    const truncated = bytes.byteLength - 1;
+    const bounds = validateFatSlice(clear, truncated, header.tableEnd);
+    expect(bounds).not.toBeNull();
+    expect(validateFatSlice(slice, truncated, header.tableEnd, mismatch)).toBe(
+      bounds,
+    );
+  },
+);
 
 describe("FAT Mach-O identity", () => {
   it.each([

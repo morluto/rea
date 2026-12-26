@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { BfltArtifactReader } from "./BfltArtifactReader.js";
@@ -48,24 +50,20 @@ it("extracts inflated GZIP segments", async () => {
   const directory = await createTestTempDirectory("rea-bflt-extract-");
   const path = join(directory, "app.flt");
   await writeFile(path, bfltFile({ text: TEXT, data: DATA, flags: 0x05 }));
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: "bflt",
-      outputRoot: join(directory, "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    expect(
-      (await readFile(join(extracted.output_root, "data.bin"))).toString(),
-    ).toBe("datadata");
-    const text = await readFile(join(extracted.output_root, "text.bin"));
-    expect(text.subarray(64).toString()).toBe("0123456789abcdef");
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: path,
+    inputFormat: "bflt",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  expect(
+    (await readFile(join(extracted.output_root, "data.bin"))).toString(),
+  ).toBe("datadata");
+  const text = await readFile(join(extracted.output_root, "text.bin"));
+  expect(text.subarray(64).toString()).toBe("0123456789abcdef");
 });
 
 it.each([
@@ -201,21 +199,19 @@ it.each([
 
 it("reports a header cut short after its magic as truncated", async () => {
   const bytes = bfltFile().subarray(0, 40);
-  const reader = new BfltArtifactReader(
-    await createTestTempFile("rea-bflt-short-header-", "app.flt", bytes),
+  const reader = closedAfterTest(
+    new BfltArtifactReader(
+      await createTestTempFile("rea-bflt-short-header-", "app.flt", bytes),
+    ),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "bflt",
-        extent: { availableBytes: 40, requiredBytes: 64 },
-      },
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(collectEntries(reader)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "bflt",
+      extent: { availableBytes: 40, requiredBytes: 64 },
+    },
+  });
 });
 
 it("reports bytes after data when the relocation table is empty", async () => {

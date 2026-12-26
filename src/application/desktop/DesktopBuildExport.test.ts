@@ -12,178 +12,86 @@ import { zipArchive } from "../../domain/desktop/zipArchive.fixture.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { expectResultError } from "../../../tests/support/expectResultValue.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import type { ControlledComputer } from "../../ports/BuildComputerControl.js";
 import { exportBuild } from "./DesktopBuildExport.js";
 
-const runReaderDeadlineExport = async (
-  computer: ControlledComputer,
-  timeouts: readonly number[],
-) =>
-  exportBuild(
-    computer,
-    {
-      folder: ".rea-build/c",
-      attempt: 0,
-      extraPackages: [],
-      secrets: [],
-      keep: async (handle: string) => handle,
-      signIn: false,
-      consents: [],
-    },
-    {
-      directory: join(await createTestTempDirectory("build-export-"), "out"),
-      tasks: [
-        {
-          task: {
-            name: "t",
-            prompt: "Task",
-            checks: [
-              {
-                kind: "lines_present",
-                file: "f0.bin",
-                lines: ["x"],
-                reader: "r0",
-              },
-            ],
-            readers: timeouts.map((timeout_s, index) => ({
-              id: `r${String(index)}`,
-              file: `f${String(index)}.bin`,
-              argv: ["cat", "{file}"],
-              output: "lines" as const,
-              timeout_s,
-            })),
-          },
-        },
-      ],
-    },
-    new AbortController().signal,
-  );
+const FOLDER = ".rea-build/c";
 
-it.each([4, 8])(
-  "gives the export time for both passes over %i readers",
-  async (count) => {
-    let passed: { timeout_s?: number } | undefined;
-    let routeTimeout: number | undefined;
-    const computer = {
-      exec: (argv: readonly string[], timeout: number) => {
-        if (argv[4] === "run-begin")
-          passed = JSON.parse(argv.slice(5).join("")) as { timeout_s?: number };
-        routeTimeout = Math.max(routeTimeout ?? 0, timeout);
-        return Promise.resolve({
-          exit_code: 0,
-          stdout: '{"refused":"stopped for test"}\n',
-          stderr: "",
-          truncated: false,
-          timed_out: false,
-        });
-      },
-      homeFiles: () => Promise.resolve(new Map()),
-      redacted: (text: string) => text,
-    };
-    await runReaderDeadlineExport(
-      computer,
-      Array.from({ length: count }, () => 300),
-    );
-    expect(passed?.timeout_s).toBeGreaterThanOrEqual(
-      1800 + 2 * count * (300 + 30),
-    );
-    expect(routeTimeout).toBeLessThanOrEqual(3600);
-  },
-);
-
-it.each([
-  [[260, 260, 260], "run", 3600],
-  [[261, 260, 260], "run-begin", 90],
-] as const)(
-  "keeps the computer-exec deadline within its protocol limit",
-  async (timeouts, expected, routeTimeout) => {
-    let command: string | undefined;
-    let observedTimeout: number | undefined;
-    const computer = {
-      exec: async (argv: readonly string[], timeout: number) => {
-        command = argv[4];
-        observedTimeout = timeout;
-        return {
-          exit_code: 0,
-          stdout: '{"refused":"stop for test"}\n',
-          stderr: "",
-          timed_out: false,
-          truncated: false,
-        };
-      },
-      homeFiles: async () => new Map(),
-      redacted: (text: string) => text,
-    };
-    await runReaderDeadlineExport(computer, timeouts);
-    expect(command).toBe(expected);
-    expect(observedTimeout).toBe(routeTimeout);
-  },
-);
-
-it("refuses an unusable output folder before running anything in the computer", async () => {
-  const root = await createTestTempDirectory("build-export-");
-  const file = join(root, "file");
-  await writeFile(file, "file");
-  let executions = 0;
-  const computer = {
-    exec: async () => {
-      executions += 1;
-      return {
-        exit_code: 0,
-        stdout: "{}\n",
-        stderr: "",
-        timed_out: false,
-        truncated: false,
-      };
-    },
-    homeFiles: async () => new Map(),
-    redacted: (text: string) => text,
-  };
-  const result = await exportBuild(
-    computer,
-    {
-      folder: ".rea-build/c",
-      attempt: 0,
-      extraPackages: [],
-      secrets: [],
-      keep: async (handle: string) => handle,
-      signIn: false,
-      consents: [],
-    },
-    {
-      directory: file,
-      tasks: [
-        {
-          task: {
-            name: "t",
-            prompt: "Task",
-            checks: [
-              {
-                kind: "lines_present",
-                file: "f0.bin",
-                lines: ["x"],
-              },
-            ],
-          },
-        },
-      ],
-    },
-    new AbortController().signal,
-  );
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.error).toBeInstanceOf(AnalysisInputError);
-  if (!(result.error instanceof AnalysisInputError)) return;
-  expect(result.error.issues).toContainEqual(
-    expect.objectContaining({ path: ["directory"], reason: "invalid_value" }),
-  );
-  expect(executions).toBe(0);
+const answering = (value: unknown) => ({
+  exit_code: 0,
+  stdout: `${JSON.stringify(value)}\n`,
+  stderr: "",
+  truncated: false,
+  timed_out: false,
 });
 
-it("reports a caller abort during the seed zip scan as cancellation", async () => {
-  const zip = zipArchive([{ name: "profile.txt", data: "plain" }]);
-  const zipPath = ".rea-build/c/bundle-0/seed/profile.zip";
+const fakeComputer = (
+  exec: ControlledComputer["exec"],
+  homeFiles: ControlledComputer["homeFiles"] = async () => new Map(),
+): ControlledComputer => ({ exec, homeFiles, redacted: (text) => text });
+
+const exportTask = async (
+  computer: ControlledComputer,
+  options: {
+    readonly directory?: string;
+    readonly secret?: string;
+    readonly signal?: AbortSignal;
+    readonly readerTimeouts?: readonly number[];
+  } = {},
+) => {
+  const readers = options.readerTimeouts?.map((timeout_s, index) => ({
+    id: `r${String(index)}`,
+    file: `f${String(index)}.bin`,
+    argv: ["cat", "{file}"],
+    output: "lines" as const,
+    timeout_s,
+  }));
+  return exportBuild(
+    computer,
+    {
+      folder: FOLDER,
+      attempt: 0,
+      extraPackages: [],
+      secrets:
+        options.secret === undefined
+          ? []
+          : [{ handle: "master", value: options.secret }],
+      keep: async (handle: string) => handle,
+      signIn: false,
+      consents: [],
+    },
+    {
+      directory:
+        options.directory ??
+        join(await createTestTempDirectory("build-export-"), "out"),
+      tasks: [
+        {
+          task: {
+            name: "t",
+            prompt: "Task",
+            checks: [
+              {
+                kind: "lines_present",
+                file: "f0.bin",
+                lines: ["x"],
+                ...(readers === undefined ? {} : { reader: "r0" }),
+              },
+            ],
+            ...(readers === undefined ? {} : { readers }),
+          },
+        },
+      ],
+    },
+    options.signal ?? new AbortController().signal,
+  );
+};
+
+const computerWithSeedZip = (
+  zip: Buffer,
+  onZipRead: () => void = () => undefined,
+): ControlledComputer => {
   const evidence = Buffer.from(
     JSON.stringify(
       createEvidence(
@@ -208,7 +116,7 @@ it("reports a caller abort during the seed zip scan as cancellation", async () =
     JSON.stringify({
       files: [
         {
-          path: zipPath,
+          path: `${FOLDER}/bundle-0/seed/profile.zip`,
           size: zip.length,
           sha256: sha256Hex(zip),
         },
@@ -216,66 +124,99 @@ it("reports a caller abort during the seed zip scan as cancellation", async () =
       skipped: [],
     }),
   );
-  const controller = new AbortController();
-  const reason = new Error("caller stopped the export");
-  const computer: ControlledComputer = {
-    exec: async (argv) => ({
-      exit_code: 0,
-      stdout: `${JSON.stringify(
+  return fakeComputer(
+    async (argv) =>
+      answering(
         argv[4] === "list"
           ? { listing_bytes: listing.length }
           : { exit_code: 0, stdout_bytes: evidence.length, stderr: "" },
-      )}\n`,
-      stderr: "",
-      truncated: false,
-      timed_out: false,
-    }),
-    homeFiles: async (paths) => {
+      ),
+    async (paths) => {
       const path = paths[0] ?? "";
       if (path.endsWith("/export-0.json")) return new Map([[path, evidence]]);
       if (path.endsWith(".listing.json")) return new Map([[path, listing]]);
-      controller.abort(reason);
+      onZipRead();
       return new Map([[path, zip]]);
     },
-    redacted: (text) => text,
-  };
-  const result = await exportBuild(
-    computer,
-    {
-      folder: ".rea-build/c",
-      attempt: 0,
-      extraPackages: [],
-      secrets: [{ handle: "master", value: "declared-secret" }],
-      keep: async (handle: string) => handle,
-      signIn: false,
-      consents: [],
-    },
-    {
-      directory: join(await createTestTempDirectory("build-export-"), "out"),
-      tasks: [
-        {
-          task: {
-            name: "t",
-            prompt: "Task",
-            checks: [
-              {
-                kind: "lines_present",
-                file: "f0.bin",
-                lines: ["x"],
-              },
-            ],
-          },
-        },
-      ],
-    },
-    controller.signal,
   );
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  if (!(result.error instanceof AnalysisCancelledError)) return;
-  expect(result.error.cause).toBe(reason);
-  expect(projectAnalysisError(result.error)).toMatchObject({
+};
+
+it.each([4, 8])(
+  "gives the export time for both passes over %i readers",
+  async (count) => {
+    let passed: { timeout_s?: number } | undefined;
+    const timeouts: number[] = [];
+    await exportTask(
+      fakeComputer(async (argv, timeout) => {
+        if (argv[4] === "run-begin")
+          passed = JSON.parse(argv.slice(5).join("")) as { timeout_s?: number };
+        timeouts.push(timeout);
+        return answering({ refused: "stopped for test" });
+      }),
+      { readerTimeouts: Array.from({ length: count }, () => 300) },
+    );
+    expect(passed?.timeout_s).toBeGreaterThanOrEqual(
+      1800 + 2 * count * (300 + 30),
+    );
+    expect(Math.max(...timeouts)).toBeLessThanOrEqual(3600);
+  },
+);
+
+it.each([
+  [[260, 260, 260], "run", 3600],
+  [[261, 260, 260], "run-begin", 90],
+] as const)(
+  "keeps the computer-exec deadline for readers of %j within its protocol limit",
+  async (readerTimeouts, command, routeTimeout) => {
+    let last: readonly unknown[] = [];
+    await exportTask(
+      fakeComputer(async (argv, timeout) => {
+        last = [argv[4], timeout];
+        return answering({ refused: "stop for test" });
+      }),
+      { readerTimeouts },
+    );
+    expect(last).toEqual([command, routeTimeout]);
+  },
+);
+
+it("refuses an unusable output folder before running anything in the computer", async () => {
+  const file = join(await createTestTempDirectory("build-export-"), "file");
+  await writeFile(file, "file");
+  let executions = 0;
+  const error = expectResultError(
+    await exportTask(
+      fakeComputer(async () => {
+        executions += 1;
+        return answering({});
+      }),
+      { directory: file },
+    ),
+  );
+  expect(error).toBeInstanceOf(AnalysisInputError);
+  expect(error).toMatchObject({
+    issues: expect.arrayContaining([
+      expect.objectContaining({ path: ["directory"], reason: "invalid_value" }),
+    ]),
+  });
+  expect(executions).toBe(0);
+});
+
+it("reports a caller abort during the seed zip scan as cancellation", async () => {
+  const controller = new AbortController();
+  const reason = new Error("caller stopped the export");
+  const error = expectResultError(
+    await exportTask(
+      computerWithSeedZip(
+        zipArchive([{ name: "profile.txt", data: "plain" }]),
+        () => controller.abort(reason),
+      ),
+      { secret: "declared-secret", signal: controller.signal },
+    ),
+  );
+  expect(error).toBeInstanceOf(AnalysisCancelledError);
+  expect(error.cause).toBe(reason);
+  expect(projectAnalysisError(error)).toMatchObject({
     code: "cancelled",
     retry_class: "same_call",
   });
@@ -284,99 +225,24 @@ it("reports a caller abort during the seed zip scan as cancellation", async () =
 it("withholds a seed zip whose central directory does not cover the archive", async () => {
   const filler = "0123456789".repeat(200);
   const secret = "declared-secret";
-  const zip = zipArchive([
-    {
-      name: "hidden.txt",
-      data: `${filler}${secret}${filler}`,
-      listed: false,
-    },
-    { name: "profile.txt", data: "hello" },
-  ]);
-  const zipPath = ".rea-build/c/bundle-0/seed/profile.zip";
-  const evidence = Buffer.from(
-    JSON.stringify(
-      createEvidence(
-        unknownTarget("not-observed"),
-        { id: "agentenv", name: "agentenv", version: "0" },
-        {
-          operation: "export_build_environment",
-          parameters: {},
-          result: {
-            environment: "env",
-            seed_files: ["seed/profile.zip"],
-            scrubbed_files: [],
-            unscrubbed_files: [],
-            limitations: [],
-            tasks: [],
+  const directory = join(await createTestTempDirectory("build-export-"), "out");
+  const error = expectResultError(
+    await exportTask(
+      computerWithSeedZip(
+        zipArchive([
+          {
+            name: "hidden.txt",
+            data: `${filler}${secret}${filler}`,
+            listed: false,
           },
-        },
+          { name: "profile.txt", data: "hello" },
+        ]),
       ),
+      { directory, secret },
     ),
   );
-  const listing = Buffer.from(
-    JSON.stringify({
-      files: [{ path: zipPath, size: zip.length, sha256: sha256Hex(zip) }],
-      skipped: [],
-    }),
-  );
-  const directory = join(await createTestTempDirectory("build-export-"), "out");
-  const computer: ControlledComputer = {
-    exec: async (argv) => ({
-      exit_code: 0,
-      stdout: `${JSON.stringify(
-        argv[4] === "list"
-          ? { listing_bytes: listing.length }
-          : { exit_code: 0, stdout_bytes: evidence.length, stderr: "" },
-      )}\n`,
-      stderr: "",
-      truncated: false,
-      timed_out: false,
-    }),
-    homeFiles: async (paths) => {
-      const path = paths[0] ?? "";
-      if (path.endsWith("/export-0.json")) return new Map([[path, evidence]]);
-      if (path.endsWith(".listing.json")) return new Map([[path, listing]]);
-      return new Map([[path, zip]]);
-    },
-    redacted: (text) => text,
-  };
-  const result = await exportBuild(
-    computer,
-    {
-      folder: ".rea-build/c",
-      attempt: 0,
-      extraPackages: [],
-      secrets: [{ handle: "master", value: secret }],
-      keep: async (handle: string) => handle,
-      signIn: false,
-      consents: [],
-    },
-    {
-      directory,
-      tasks: [
-        {
-          task: {
-            name: "t",
-            prompt: "Task",
-            checks: [
-              {
-                kind: "lines_present",
-                file: "f0.bin",
-                lines: ["x"],
-              },
-            ],
-          },
-        },
-      ],
-    },
-    new AbortController().signal,
-  );
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.error).toBeInstanceOf(AnalysisInputError);
-  if (!(result.error instanceof AnalysisInputError)) return;
-  expect(result.error.userMessage).toContain("not a readable zip archive");
-  expect(result.error.userMessage).not.toContain(secret);
-  const published = await readdir(directory).catch(() => []);
-  expect(published).toEqual([]);
+  expect(error).toBeInstanceOf(AnalysisInputError);
+  expect(error.userMessage).toContain("not a readable zip archive");
+  expect(error.userMessage).not.toContain(secret);
+  expect(await readdir(directory).catch(() => [])).toEqual([]);
 });

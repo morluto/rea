@@ -587,6 +587,7 @@ it("keeps the container's truncated failure and its facts unchanged", async () =
       format: "elf",
       offset: 0,
       field: "ELF load segment",
+      extent: { availableBytes: bytes.length, requiredBytes: bytes.length * 2 },
     },
   });
 });

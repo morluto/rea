@@ -86,6 +86,7 @@ cliTest(
         },
       ],
     });
+    bytes.write("NSO0", 0, "ascii");
     await writeFile(source, bytes);
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],

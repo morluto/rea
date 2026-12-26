@@ -21,6 +21,7 @@ linux("publishes a staged file of exactly the staging budget", async () => {
     path: fixture.path,
     output_directory: fixture.output,
     max_output_bytes: budget,
+    max_output_files: 100,
   });
   if (!outcome.ok) throw outcome.error;
   const result = firmwareResultSchemas.extract_firmware.parse(
@@ -43,6 +44,7 @@ linux(
       path: fixture.path,
       output_directory: fixture.output,
       max_output_bytes: budget,
+      max_output_files: 100,
     });
     expect(outcome).toMatchObject({
       ok: false,

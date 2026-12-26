@@ -229,12 +229,6 @@ export class HopperClient<
   });
   readonly #sessionCleanup = new HopperCleanupRetry();
   readonly #launcherCleanup = new HopperCleanupRetry();
-  readonly #onSocketData = (chunk: Buffer): void => {
-    this.#responses.push(chunk);
-  };
-  readonly #onSocketEnd = (): void => {
-    this.#responses.finish();
-  };
   readonly #onSocketError = (): void => {
     const error = new HopperProcessError(null, {
       providerState: "unreachable",
@@ -1188,8 +1182,7 @@ export class HopperClient<
   #attachSocket(socket: Socket): void {
     this.#responses.reset();
     this.#transport = attachLocalSocket(socket, {
-      data: this.#onSocketData,
-      end: this.#onSocketEnd,
+      reader: this.#responses,
       error: this.#onSocketError,
       close: this.#onSocketClose,
     });

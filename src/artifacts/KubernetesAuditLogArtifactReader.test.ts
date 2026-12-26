@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { KubernetesAuditLogArtifactReader } from "./KubernetesAuditLogArtifactReader.js";
 import { kubernetesAuditLogMetadataSchema } from "../domain/formatMetadata/androidAndSystemMetadata.js";
 import {
@@ -91,20 +93,16 @@ const writeLog = (name: string, text: string): Promise<string> =>
   createTestTempFile("rea-kubernetes-audit-", name, text);
 
 const metadataOf = async (text: string) => {
-  const reader = new KubernetesAuditLogArtifactReader(
-    await writeLog("audit.log", text),
+  const reader = closedAfterTest(
+    new KubernetesAuditLogArtifactReader(await writeLog("audit.log", text)),
   );
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    expect(entries).toHaveLength(0);
-    const limitations = coverage.flatMap((traversal) => traversal.limitations);
-    const metadata = reader.formatMetadata();
-    if (metadata?.kind !== "kubernetes-audit-log")
-      throw new Error("Expected kubernetes-audit-log metadata");
-    return { ...metadata, limitations };
-  } finally {
-    await reader.close();
-  }
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  expect(entries).toHaveLength(0);
+  const limitations = coverage.flatMap((traversal) => traversal.limitations);
+  const metadata = reader.formatMetadata();
+  if (metadata?.kind !== "kubernetes-audit-log")
+    throw new Error("Expected kubernetes-audit-log metadata");
+  return { ...metadata, limitations };
 };
 
 const REQUEST = [
@@ -994,33 +992,29 @@ it("counts the full size of an overlong unterminated line without retaining it",
 });
 
 it("refuses a file whose lines are not audit events as malformed", async () => {
-  const reader = new KubernetesAuditLogArtifactReader(
-    await writeLog("audit.log", "hello\nworld\n"),
+  const reader = closedAfterTest(
+    new KubernetesAuditLogArtifactReader(
+      await writeLog("audit.log", "hello\nworld\n"),
+    ),
   );
-  try {
-    await expect(
-      reader.entries()[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "malformed" });
-  } finally {
-    await reader.close();
-  }
+  await expect(
+    reader.entries()[Symbol.asyncIterator]().next(),
+  ).rejects.toMatchObject({ reason: "malformed" });
 });
 
 it("reports cancellation requested from the coverage callback", async () => {
-  const reader = new KubernetesAuditLogArtifactReader(
-    await writeLog("audit.log", `${REQUEST}\n`),
+  const reader = closedAfterTest(
+    new KubernetesAuditLogArtifactReader(
+      await writeLog("audit.log", `${REQUEST}\n`),
+    ),
   );
   const controller = new AbortController();
-  try {
-    const entries = reader
-      .entries(controller.signal, {
-        onCoverage: () => controller.abort(),
-      })
-      [Symbol.asyncIterator]();
-    await expect(entries.next()).rejects.toMatchObject({ reason: "cancelled" });
-  } finally {
-    await reader.close();
-  }
+  const entries = reader
+    .entries(controller.signal, {
+      onCoverage: () => controller.abort(),
+    })
+    [Symbol.asyncIterator]();
+  await expect(entries.next()).rejects.toMatchObject({ reason: "cancelled" });
 });
 
 it("reports no members to open", async () => {

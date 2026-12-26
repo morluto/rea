@@ -80,6 +80,39 @@ export const swfShape = (
   );
 };
 
+export const lastStyleShape = (
+  code: 2 | 22,
+  count: number,
+  encodedCount: readonly number[],
+) => {
+  const width = Math.ceil(Math.log2(count + 1));
+  const selectLast = bits(count, width);
+  const records =
+    "001100" +
+    selectLast +
+    selectLast +
+    line(false, 1000) +
+    line(true, 600) +
+    line(false, -1000) +
+    line(true, -600) +
+    "000000";
+  return swfTag(
+    code,
+    Buffer.concat([
+      Buffer.of(41, 0),
+      rect(0, 20),
+      Buffer.from(encodedCount),
+      Buffer.alloc(4 * (count - 1)),
+      Buffer.of(0, 20, 100, 180),
+      Buffer.from(encodedCount),
+      Buffer.alloc(5 * (count - 1), Buffer.of(40, 0, 0, 0, 0)),
+      Buffer.of(40, 0, 50, 20, 40),
+      Buffer.of((width << 4) | width),
+      pack(records),
+    ]),
+  );
+};
+
 export const gradientShape = (
   code: 2 | 22 | 32 | 83,
   fill: number,
@@ -194,6 +227,46 @@ export const layeredShape = (
   );
 };
 
+export const morphGradient = (
+  kind: number,
+  {
+    count = 2,
+    first = 0,
+    last = 192,
+    endFirst = 64,
+    endLast = 255,
+    spread = 0,
+    interpolation = 0,
+  } = {},
+) =>
+  Buffer.concat([
+    Buffer.of(kind, 0),
+    pack("00" + bits(6, 5) + bits(12, 6) + bits(-8, 6)),
+    Buffer.of(
+      (spread << 6) | (interpolation << 4) | count,
+      first,
+      255,
+      0,
+      0,
+      255,
+      endFirst,
+      0,
+      255,
+      0,
+      128,
+      last,
+      0,
+      0,
+      255,
+      255,
+      endLast,
+      255,
+      255,
+      255,
+      255,
+    ),
+  ]);
+
 export const morphShape = (
   code: 46 | 84,
   {
@@ -202,6 +275,8 @@ export const morphShape = (
     fewerEdges = false,
     moveFlag = 1,
     fillType = 0,
+    paint = Buffer.of(fillType, 20, 100, 180, 255, 200, 50, 60, 128),
+    strokePaint = Buffer.alloc(0),
     flags = 1,
     startFill = 1,
     changeFill = false,
@@ -234,7 +309,7 @@ export const morphShape = (
     "000000";
   const content = Buffer.concat([
     Buffer.of(changeFill ? 2 : 1),
-    Buffer.of(fillType, 20, 100, 180, 255, 200, 50, 60, 128),
+    paint,
     ...(changeFill ? [Buffer.of(0, 17, 34, 51, 255, 170, 187, 204, 255)] : []),
     stroke
       ? Buffer.from([
@@ -243,15 +318,10 @@ export const morphShape = (
           0,
           60,
           0,
-          ...(code === 84 ? [0, 0] : []),
-          0,
-          0,
-          0,
-          255,
-          80,
-          0,
-          10,
-          255,
+          ...(code === 84 ? [strokePaint.length ? 8 : 0, 0] : []),
+          ...(strokePaint.length
+            ? strokePaint
+            : [0, 0, 0, 255, 80, 0, 10, 255]),
         ])
       : Buffer.of(0),
     Buffer.of(stroke ? 0x21 : 0x20),

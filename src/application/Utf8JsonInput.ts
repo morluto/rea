@@ -5,7 +5,10 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
-import { isHostLimitFailure } from "../domain/parseFailure.js";
+import {
+  hostCapacityFacts,
+  isHostLimitFailure,
+} from "../domain/parseFailure.js";
 import { safeParseJson, type SafeJsonParseResult } from "../domain/safeJson.js";
 import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 
@@ -166,11 +169,8 @@ export const parseUtf8Json = (
     }
   } catch (cause: unknown) {
     if (cause instanceof AnalysisResourceConstraintError) throw cause;
-    const code =
-      typeof cause === "object" && cause !== null && "code" in cause
-        ? cause.code
-        : undefined;
-    if (code === "ERR_STRING_TOO_LONG") throw stringLimitFailure(cause);
+    const { code, stringLimit } = hostCapacityFacts(cause);
+    if (stringLimit) throw stringLimitFailure(cause);
     if (code !== "ERR_ENCODING_INVALID_ENCODED_DATA") throw cause;
     return {
       ok: false,

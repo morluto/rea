@@ -86,6 +86,7 @@ export const createTestProcessRegistry = (
       ...options,
       stdio: ["pipe", "pipe", "pipe"],
     });
+    if (child.pid === undefined) return child;
     children.add(child);
     child.once("exit", () => children.delete(child));
     child.once("close", () => children.delete(child));

@@ -6,6 +6,7 @@ import {
   ZIP64_END,
   ZIP64_LOCATOR,
   ZIP_EOCD_BYTES,
+  ZIP_DIRECTORY_SIGNATURE,
   readZip64DirectoryRecord,
   readZip64Locator,
   zip64EndRecordOffsets,
@@ -82,19 +83,34 @@ const directoryCandidate = (
   return deferred ? undefined : classic;
 };
 
+const validDirectorySuffix = (
+  reader: BinaryReader,
+  at: number,
+  end: number,
+): boolean => {
+  const layout = ZIP_DIRECTORY_SIGNATURE;
+  return (
+    at === end ||
+    (end - at >= layout.bytes &&
+      reader.u32(at) === layout.signature &&
+      at + layout.bytes + reader.u16(at + layout.sizeOffset) === end)
+  );
+};
+
 const directoryEnd = (reader: BinaryReader) => {
   let empty: ReturnType<typeof directoryCandidate>;
   for (const eocd of zipEndOfCentralDirectoryCandidates(reader.bytes)) {
     const candidate = directoryCandidate(reader, eocd);
     if (candidate === undefined) continue;
     const { end, size, entries } = candidate;
-    if (entries === 0n) {
-      if (size === 0) empty ??= candidate;
-      continue;
-    }
     const start = end - size;
     if (start < 0 || entries * BigInt(ZIP_CENTRAL_HEADER.bytes) > BigInt(size))
       continue;
+    if (entries === 0n) {
+      if (empty === undefined && validDirectorySuffix(reader, start, end))
+        empty = candidate;
+      continue;
+    }
     const first = readZipCentralExtent(reader, start, end);
     if (first.ok) return { ...candidate, first };
   }
@@ -187,13 +203,14 @@ export const scanZipDirectory = (
     : undefined;
   let zip64 = false;
   let count = 0;
-  let seen = 0;
-  for (let at = start; at < located.end;) {
+  const total = Number(located.entries);
+  let at = start;
+  for (let seen = 0; seen < total; seen += 1) {
     const extent =
-      at === start && located.first !== undefined
+      seen === 0
         ? located.first
         : readZipCentralExtent(reader, at, located.end);
-    if (!extent.ok) return undefined;
+    if (!extent?.ok) return undefined;
     const { name, extra, comment, next } = extent.value;
     const flags = reader.u16(at + 8);
     const directory = isDirectory(reader, at, { name, extra, comment, flags });
@@ -221,17 +238,17 @@ export const scanZipDirectory = (
       count += 1;
       if (records.length < keep) records.push(bytes.subarray(at, next));
     }
-    seen += 1;
     at = next;
   }
-  if (BigInt(seen) !== located.entries) return undefined;
+  if (total > 0 && !validDirectorySuffix(reader, at, located.end))
+    return undefined;
   return {
     start,
     declaredOffset: located.declaredOffset,
     records,
     count,
-    centralRecordCount: seen,
-    ...(locals?.length === seen ? { memberCoverage: { locals, zip64 } } : {}),
+    centralRecordCount: total,
+    ...(locals?.length === total ? { memberCoverage: { locals, zip64 } } : {}),
   };
 };
 

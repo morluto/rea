@@ -1,3 +1,4 @@
+import { err, ok, type Result } from "./result.js";
 import { swfAdpcm } from "./swfAdpcm.js";
 import type { Budget } from "./budget.js";
 import {
@@ -22,19 +23,28 @@ export const soundEncoding = (flags: number) =>
     channels: flags & 1 ? 2 : 1,
   }) as const;
 
+export const hasInvalidMp3Rate = (encoding: Encoding) =>
+  encoding.sound_format === 2 && encoding.rate_code === 0;
+
 export const readSwfSound = (
   bytes: Buffer,
   tagOffset: number,
   payloadOffset: number,
-): SwfSound | undefined => {
-  if (bytes.length < 7) return undefined;
+): Result<SwfSound, string> => {
+  if (bytes.length < 7) return err("SWF DefineSound has an incomplete header.");
   const reader = new BinaryReader(bytes, true, "swf");
   const id = reader.u16(0);
+  if (id === 0) return err("SWF DefineSound uses reserved character ID 0.");
   const encoding = soundEncoding(bytes[2]!);
   const format = encoding.sound_format;
+  if (format > 6 && format !== 11)
+    return err(`SWF DefineSound uses reserved sound format ${format}.`);
   const start = format === 2 ? 9 : 7;
-  if (!id || start > bytes.length) return undefined;
-  return {
+  if (start > bytes.length)
+    return err("SWF DefineSound has an incomplete MP3 seek offset.");
+  if (hasInvalidMp3Rate(encoding))
+    return err("SWF DefineSound cannot select the 5.5 kHz rate for MP3.");
+  return ok({
     metadata: {
       kind: "swf-sound",
       character_id: id,
@@ -45,7 +55,7 @@ export const readSwfSound = (
       seek_samples: format === 2 ? reader.i16(7) : null,
     },
     bytes: bytes.subarray(start),
-  };
+  });
 };
 
 const rates = [5512, 11025, 22050, 44100] as const;
