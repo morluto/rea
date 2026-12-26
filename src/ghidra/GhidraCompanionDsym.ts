@@ -1,15 +1,17 @@
 import { createHash } from "node:crypto";
-import { stat, type FileHandle } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { mkdir, open, stat, type FileHandle } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 import {
   ArtifactFileCleanupFailure,
   ArtifactReaderFailure,
   assertArtifactReadActive,
   readArtifactFileChunks,
+  withArtifactFileHandle,
   withArtifactRegularFile,
   type ArtifactResourceScope,
 } from "../resources/index.js";
+import type { FileHandleReadCoverage } from "../filesystem/readFileHandleChunks.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
 import {
@@ -20,6 +22,58 @@ import {
 } from "../domain/apple/machoContainer.js";
 import { machoCpuSubtypeBase } from "../domain/apple/machoCpuIdentity.js";
 import type { UniversalMachOSlice } from "../domain/binaryTargetTypes.js";
+
+export const writeCompanionDwarf = async <Value>(options: {
+  readonly source: FileHandle;
+  readonly destination: string;
+  readonly resources: ArtifactResourceScope;
+  readonly signal?: AbortSignal | undefined;
+  readonly read: UniversalMachOSlice;
+  readonly stage?: UniversalMachOSlice | undefined;
+  readonly finish: (
+    sha256: string,
+    coverage: FileHandleReadCoverage,
+  ) => Promise<Value>;
+}): Promise<Value> => {
+  const {
+    source,
+    destination,
+    resources,
+    signal,
+    read,
+    stage = read,
+    finish,
+  } = options;
+  const stageEnd = stage.offset + stage.size;
+  await mkdir(dirname(destination), { recursive: true });
+  assertArtifactReadActive(signal);
+  return withArtifactFileHandle(
+    destination,
+    await open(destination, "wx", 0o600),
+    resources,
+    signal,
+    async (output) => {
+      await output.chmod(0o600);
+      const hash = createHash("sha256");
+      const input = readArtifactFileChunks(source, {
+        start: read.offset,
+        end: read.offset + read.size - 1,
+        signal,
+      });
+      let position = read.offset;
+      for await (const chunk of input) {
+        assertArtifactReadActive(signal);
+        const start = Math.max(0, stage.offset - position);
+        const end = Math.min(chunk.length, stageEnd - position);
+        if (end > start) await output.writeFile(chunk.subarray(start, end));
+        hash.update(chunk);
+        position += chunk.length;
+        assertArtifactReadActive(signal);
+      }
+      return finish(hash.digest("hex"), input.readCoverage());
+    },
+  );
+};
 
 export const companionDwarfPath = (sourcePath: string): string =>
   join(

@@ -504,6 +504,22 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   "Hopper does not serve this operation.",
                 ),
               );
+            if (
+              operation === "procedure_references" &&
+              parameters.size !== undefined
+            )
+              return err(
+                new AnalysisCapabilityUnavailableError(
+                  "hopper",
+                  operation,
+                  "Hopper does not read references by byte range.",
+                  {
+                    remediationAction:
+                      "Omit size to read references to the one address, or select Ghidra for the whole range.",
+                    retry: "change_first",
+                  },
+                ),
+              );
             const observed = await encryption?.observe(options?.signal);
             if (observed instanceof AbortedWait)
               return err(cancelledBy(operation, observed));

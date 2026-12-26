@@ -16,8 +16,8 @@ Collect real samples with known inputs, such as files compiled from available
 sources or images with published specifications. Compare fields across
 samples and against those inputs. Name a field only when that comparison or a
 specification establishes it; report the rest raw with offsets. Say which
-facts are observed, which are inferred and which are unknown, in the code
-comments, the guide and the pull request.
+facts are observed, which are inferred and which are unknown, in the guide
+and the pull request.
 
 Check every claimed field boundary against all samples, not one: a slot that
 ends at its text's NUL in every example can still be shorter than assumed.

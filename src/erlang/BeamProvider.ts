@@ -71,7 +71,8 @@ export class BeamProvider implements BeamPort {
   }
 }
 
-const BEAM_COUNT_BUDGETS = [
+const BEAM_PARSE_BUDGETS = [
+  "max_file_bytes",
   "max_chunks",
   "max_atoms",
   "max_table_rows",
@@ -100,7 +101,7 @@ const beamFailure = (
       recognise: (failure, origin) => {
         if (origin === "owned-or-classified" && isParseLimit(failure, "beam")) {
           const { limit } = failure.failure;
-          const parameter = BEAM_COUNT_BUDGETS.find(
+          const parameter = BEAM_PARSE_BUDGETS.find(
             (name) => name === limit.name,
           );
           return parseLimitConstraint(OPERATION, "capacity", failure, {

@@ -8,7 +8,7 @@ import { REA_WORKFLOW_PROVIDER } from "../domain/investigationProviders.js";
 const workflowRevisions = new Map<AnalysisOperation | undefined, number>([
   ["binary_overview", 5],
   ["batch_decompile", 4],
-  ["trace_feature", 9],
+  ["trace_feature", 11],
   ["get_call_graph", 3],
   ["trace_native_values", 3],
   ["trace_call_path", 2],

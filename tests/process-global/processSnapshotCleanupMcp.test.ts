@@ -1,4 +1,4 @@
-import { mkdir, open, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { expect, it, vi } from "vitest";
@@ -169,7 +169,6 @@ it("retains and retries the exact snapshot file handle through public MCP captur
     await resources.server.close();
     const closed = await resources.session.close();
     expect(closed.ok).toBe(true);
-    await rm(root, { recursive: true, force: true });
     injected.path = "";
     injected.handle = undefined;
   }

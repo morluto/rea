@@ -39,6 +39,7 @@ const MIPS_FP_ABI_FPXX = 5;
 const MIPS_ET_REL = 1;
 const MIPS_ET_EXEC = 2;
 const MIPS_ET_DYN = 3;
+const MIPS_RECORDLESS_ALLOWED_FLAGS = EF_MIPS_ARCH | 0x9f;
 const DECLARED_O32_OPTIONS = EF_MIPS_NOREORDER | EF_MIPS_PIC | EF_MIPS_CPIC;
 
 const unsupportedRecordlessO32Options = (flags: number): number =>
@@ -294,7 +295,13 @@ export const ghidraMipsUnsupportedReason = (
       return "EF_MIPS_32BITMODE declares code for a 64-bit processor in 32-bit mode; it is outside the recordless MIPS32 admission.";
     if ((metadata.flags & EF_MIPS_ABI_ON32) !== 0)
       return "EF_MIPS_ABI_ON32 declares the n32 ABI; recordless headers carrying it are outside the recordless legacy admission.";
-    if (hasLegacyMipsHeaderShape(target)) return null;
+    if (hasLegacyMipsHeaderShape(target)) {
+      const unsupportedFlags =
+        (metadata.flags & ~MIPS_RECORDLESS_ALLOWED_FLAGS) >>> 0;
+      return unsupportedFlags === 0
+        ? null
+        : `The recordless MIPS ELF header carries unsupported e_flags bits (0x${unsupportedFlags.toString(16)}).`;
+    }
     if (isa.level === 2)
       return "A MIPS-II header must declare the o32 ABI; the recordless legacy admission covers MIPS-I and MIPS32.";
     if (metadata.type !== MIPS_ET_EXEC)
@@ -321,6 +328,8 @@ export const ghidraMipsUnsupportedReason = (
     (earlier || (!shared && metadata.abiFlags === null))
   )
     return `This Ghidra MIPS profile does not support ELF header option bits 0x${unsupportedOptions.toString(16)}. The supported options are NOREORDER, PIC and CPIC.`;
+  const incomplete = ghidraMipsIncompleteDeclarationsReason(metadata);
+  if (incomplete !== null) return incomplete;
   if (shared) {
     if ((metadata.flags & EF_MIPS_ABI_ON32) !== 0)
       return "EF_MIPS_ABI_ON32 declares an unverified ABI for the MIPS16 shared-image lane.";
@@ -345,8 +354,6 @@ export const ghidraMipsUnsupportedReason = (
     if (load.prelinkBase !== null)
       return "This MIPS shared image ends with a prelink trailer, which Ghidra prefers over its PT_LOAD link base; prelinked placement requires separate verification.";
   }
-  const incomplete = ghidraMipsIncompleteDeclarationsReason(metadata);
-  if (incomplete !== null) return incomplete;
   const abi = metadata.abiFlags;
   if (abi === undefined)
     return "The MIPS ABI flags record has not been inspected. Recordless analysis requires confirmed absence.";

@@ -12,6 +12,10 @@ it.each([
   ],
   ["the Mach-O issue struct", "type T = MachoReadIssue | null;"],
   ["the FAT range issue struct", "const r: FatSliceRangeIssue = x;"],
+  [
+    "a standalone name after a longer identifier",
+    "type ExtendedMachoReadIssue = MachoReadIssue;",
+  ],
   ["the retired detail field", "details.format_failure"],
   ["a TypeScript format reason", '{ reason: "format", detail }'],
   ["a format reason comparison", 'if (failure.reason === "format") {}'],

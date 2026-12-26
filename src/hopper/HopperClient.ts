@@ -15,7 +15,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import writeFileAtomic from "write-file-atomic";
 
-import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
 import {
   analysisErrorWithCloseRejection,
   analysisErrorWithCloseRejections,
@@ -76,10 +75,7 @@ import {
 import { redactExplicitOutput } from "../domain/explicitSensitiveValues.js";
 import { ProviderRunLineage } from "../process/ProviderRunLineage.js";
 import { bridgeReplyFailure } from "../providers/bridgeReplyFailure.js";
-import {
-  BridgeStartupCoordinator,
-  type StartupCloseHandoff,
-} from "../providers/BridgeStartupCoordinator.js";
+import { BridgeStartupCoordinator } from "../providers/BridgeStartupCoordinator.js";
 import {
   type ProviderProcessDiagnostic,
   ProviderProcessSupervisor,
@@ -93,6 +89,7 @@ import type { HopperDiagnostic } from "./HopperDiagnostics.js";
 import {
   cleanupHopperSession,
   confirmExternalApplicationExit,
+  HopperCleanupRetry,
   type HopperOwnedResources,
 } from "./HopperCleanup.js";
 import { HOPPER_SHUTDOWN_TIMEOUT_MS } from "./HopperSessionValues.js";
@@ -227,21 +224,11 @@ export class HopperClient<
         "Hopper startup promise rejected during bookkeeping",
       );
     },
-    activeClose: () => this.#closePromise,
     afterClose: (closed) =>
       closed.ok ? { kind: "retry" } : { kind: "return", result: closed },
   });
-  #closePromise: Promise<Result<null, AnalysisError>> | undefined;
-  readonly #closeRetries: {
-    session: AnalysisCleanupRelease | undefined;
-    launcher: AnalysisCleanupRelease | undefined;
-  } = { session: undefined, launcher: undefined };
-  readonly #onSocketData = (chunk: Buffer): void => {
-    this.#responses.push(chunk);
-  };
-  readonly #onSocketEnd = (): void => {
-    this.#responses.finish();
-  };
+  readonly #sessionCleanup = new HopperCleanupRetry();
+  readonly #launcherCleanup = new HopperCleanupRetry();
   readonly #onSocketError = (): void => {
     const error = new HopperProcessError(null, {
       providerState: "unreachable",
@@ -359,7 +346,7 @@ export class HopperClient<
   operationHealth(): ProviderOperationHealth {
     if (
       this.#closing ||
-      this.#closePromise !== undefined ||
+      this.#startup.activeClose !== undefined ||
       (!this.#startup.startupSucceeded &&
         this.#startup.hasStartupAttempt &&
         this.#operationFailure === undefined)
@@ -367,7 +354,7 @@ export class HopperClient<
       return {
         state: "busy",
         stage:
-          this.#closing || this.#closePromise !== undefined
+          this.#closing || this.#startup.activeClose !== undefined
             ? "connection"
             : "launch",
         retryAction: "wait",
@@ -429,7 +416,7 @@ export class HopperClient<
       this.#socket !== undefined &&
       !this.#socket.destroyed &&
       !this.#closing &&
-      this.#closePromise === undefined
+      this.#startup.activeClose === undefined
     );
   }
 
@@ -761,21 +748,7 @@ export class HopperClient<
   close(
     options: HopperClientCloseOptions = {},
   ): Promise<Result<null, AnalysisError>> {
-    const starting = this.#startup.abortForClose();
-    this.#closePromise ??= Promise.resolve().then(() =>
-      this.#close(starting, options),
-    );
-    return this.#closePromise;
-  }
-
-  async #close(
-    starting: StartupCloseHandoff,
-    options: HopperClientCloseOptions,
-  ): Promise<Result<null, AnalysisError>> {
-    try {
-      // best-effort cleanup: a rejected startup must not mask close/cleanup;
-      // #cleanup reports the authoritative close result.
-      await starting.settle();
+    return this.#startup.close(async () => {
       await confirmExternalApplicationExit(this.#resources, this.#socket, () =>
         this.#releaseTransport(),
       );
@@ -783,10 +756,7 @@ export class HopperClient<
       const closed = await this.#cleanup(options);
       if (closed.ok) this.#startupFailureResult = undefined;
       return closed;
-    } finally {
-      starting.release();
-      this.#closePromise = undefined;
-    }
+    });
   }
 
   /**
@@ -900,22 +870,9 @@ export class HopperClient<
             ),
           ),
         );
-      const retries = this.#closeRetries;
-      if (closed.ok) {
-        retries.session?.confirm();
-        retries.session = undefined;
-      } else
-        (retries.session ??= new AnalysisCleanupRelease()).bindUnowned(
-          closed.error,
-        );
-      if (launcherClosed === undefined || launcherClosed.ok) {
-        retries.launcher?.confirm();
-        retries.launcher = undefined;
-        return closed;
-      }
-      (retries.launcher ??= new AnalysisCleanupRelease()).bindUnowned(
-        launcherClosed.error,
-      );
+      this.#sessionCleanup.observe(closed);
+      this.#launcherCleanup.observe(launcherClosed);
+      if (launcherClosed === undefined || launcherClosed.ok) return closed;
       return closed.ok
         ? launcherClosed
         : err(
@@ -1225,8 +1182,7 @@ export class HopperClient<
   #attachSocket(socket: Socket): void {
     this.#responses.reset();
     this.#transport = attachLocalSocket(socket, {
-      data: this.#onSocketData,
-      end: this.#onSocketEnd,
+      reader: this.#responses,
       error: this.#onSocketError,
       close: this.#onSocketClose,
     });

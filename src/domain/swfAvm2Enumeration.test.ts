@@ -70,6 +70,76 @@ it.each([
     });
   },
 );
+const iterate = (body: number[], test = [0x32, 1, 2]) => [
+  0x10,
+  body.length + 1,
+  0,
+  0,
+  0x09,
+  ...body,
+  ...test,
+  0x11,
+  256 - (body.length + test.length + 5),
+  0xff,
+  0xff,
+];
+const key = [0xd1, 0xd2, 0x1e, 0x63, 4];
+const save = [0x62, 4, 0xd7];
+
+it.each([
+  [0x1e, "nextname"],
+  [0x23, "nextvalue"],
+] as const)(
+  "declares the current %s inside the enumeration loop",
+  (op, name) => {
+    expect(
+      infer([...iterate([0xd1, 0xd2, op, 0x63, 4, ...save]), 0xd3, 0x48]),
+    ).toEqual({
+      status: "inferred",
+      source: [
+        "while (AVM2.hasnext2(obj, pos)) {",
+        `  var local4 = AVM2.${name}(obj, pos);`,
+        "  item = local4;",
+        "}",
+        "return item;",
+      ].join("\n"),
+    });
+  },
+);
+
+it("keeps outer locals until their own loop test", () => {
+  const inner = iterate([0x62, 4, 0x63, 5, 0x62, 5, 0xd7], [0xd2]);
+  expect(infer([...iterate([...key, ...inner, ...save]), 0x47])).toEqual({
+    status: "inferred",
+    source: [
+      "while (AVM2.hasnext2(obj, pos)) {",
+      "  var local4 = AVM2.nextname(obj, pos);",
+      "  while (pos) {",
+      "    var local5 = local4;",
+      "    item = local5;",
+      "  }",
+      "  item = local4;",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it.each([
+  [...iterate(key), ...save, 0x47],
+  [...iterate(key, [0x62, 4]), 0x47],
+  [...iterate(key, [0x32, 4, 2]), 0x47],
+  [...iterate([0xd2, 0x12, key.length, 0, 0, ...key, ...save]), 0x47],
+  [...iterate([...iterate(key, [0xd2]), ...save]), 0x47],
+  [...iterate([...save, ...key]), 0x47],
+])("declines a local whose assignment can be skipped %#", (...code) => {
+  expect(infer(code).status).toBe("unsupported");
+});
+
+it("checks the name and register limit of a loop declaration", () => {
+  expect(infer([...iterate(key), 0x47], "local4").status).toBe("unsupported");
+  expect(infer([...iterate(key.with(4, 6)), 0x47]).status).toBe("malformed");
+});
+
 it("checks stack capacity and charges the generated enumeration expression", () => {
   const code = [0x32, 1, 2, 0x48];
   expect(infer(code)).toEqual({

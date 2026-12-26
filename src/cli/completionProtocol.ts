@@ -9,6 +9,8 @@ import {
 
 export type CompletionShell = "bash" | "zsh" | "fish" | "nushell";
 
+export const FILE_FALLBACK_MARKER = ":rea-file-fallback";
+
 export interface CompletionCommand {
   readonly description?: string | undefined;
   readonly options?: z.ZodObject | undefined;
@@ -69,7 +71,16 @@ export const bashCompletionInput = (
     }
     end = start + word.length;
   }
-  const current = assembled.pop() ?? "";
+  let current = assembled.pop() ?? "";
+  const opening = /^(?:--[\w-]+=)?["']/u.exec(current);
+  if (
+    opening !== null &&
+    !fragment.startsWith("-") &&
+    current.slice(opening[0].length) === fragment
+  ) {
+    replacementPrefix = opening[0].slice(0, -1);
+    current = replacementPrefix + fragment;
+  }
   return {
     before: assembled.slice(1),
     current,
@@ -128,10 +139,13 @@ _incur_complete_${id}() {
     local completions=("\${(@f)$(
         export _COMPLETE_INDEX=$(( CURRENT - 1 ))
         export COMPLETE="zsh"
+        export _COMPLETE_ZSH_FILE_FALLBACK=1
         "${name}" -- "\${words[@]}" 2>/dev/null
     )}")
-    if [[ -n $completions ]]; then
-        _describe 'values' completions -S ''
+    if [[ \${completions[1]-} == '${FILE_FALLBACK_MARKER}' ]]; then
+        _files
+    elif [[ -n $completions ]]; then
+        _describe 'values' completions
     elif [[ \${words[CURRENT]} != -* ]]; then
         _files
     fi
@@ -143,11 +157,13 @@ const fishCompletionScript = (name: string): string => {
   const id = identifier(name);
   return `function _incur_complete_${id}
     set -l token (commandline --current-token)
-    set -l candidates (COMPLETE=fish ${name} -- (commandline --current-process --tokenize --cut-at-cursor) $token)
-    if set -q candidates[1]
+    set -l candidates (COMPLETE=fish _COMPLETE_FISH_FILE_FALLBACK=1 ${name} -- (commandline --current-process --tokenize --cut-at-cursor) $token)
+    if set -q candidates[1]; and test "$candidates[1]" != '${FILE_FALLBACK_MARKER}'
         printf '%s\\n' $candidates
-    else if not string match --quiet -- '-*' "$token"
+    else if test -n "$token"; and not string match --quiet -- '-*' "$token"
         __fish_complete_path "$token"
+    else if set -q candidates[1]; or test -z "$token"
+        __fish_complete_path "./$token" | string replace -r '^[.]/' ''
     end
 end
 complete --keep-order --exclusive --command ${name} --arguments '(_incur_complete_${id})'`;
@@ -158,7 +174,13 @@ const nushellCompletionScript = (name: string): string => {
   return `# External completer for ${name}
 # Add to $env.config.completions.external.completer or use in a dispatch completer.
 let _incur_complete_${id} = {|spans|
-    COMPLETE=nushell ${name} -- ...$spans | from json
+    let candidates = (COMPLETE=nushell ${name} -- ...$spans | from json)
+    let token = ($spans | last)
+    if ($candidates | is-empty) and (not ($token | str starts-with '-')) {
+        null
+    } else {
+        $candidates
+    }
 }`;
 };
 

@@ -899,6 +899,38 @@ it.each([null, 7])("leaves a missing SWF image ID unknown against %s", (id) => {
   );
 });
 
+it("compares a missing JPEG4 filter setting consistently in both directions", () => {
+  const image = {
+    kind: "swf-image",
+    tag_code: 90,
+    character_id: 7,
+    normalized_tag_offset: 16,
+    normalized_payload_offset: 18,
+    conversion: "malformed",
+    image_format: null,
+    width: null,
+    height: null,
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  const unavailable = recordObservation(image, content);
+  const known = (value: number) =>
+    recordObservation({ ...image, deblock_raw: value }, content);
+  for (const other of [unavailable, known(0), known(192)]) {
+    expect(compareArtifacts(unavailable, other)).toMatchObject(
+      unknownAvailabilityChange(),
+    );
+    expect(compareArtifacts(other, unavailable)).toMatchObject(
+      unknownAvailabilityChange(),
+    );
+  }
+  expect(compareArtifacts(known(0), known(0))).toMatchObject({
+    status: "unchanged",
+  });
+  expect(compareArtifacts(known(0), known(192))).toMatchObject(
+    changedDimensions("metadata"),
+  );
+});
+
 it("compares NDS CPU entry addresses with identical member content", () => {
   const arm9 = {
     kind: "nds-entry",

@@ -224,7 +224,7 @@ it("repeats a register write on every evaluation of a loop test", () => {
   ).toEqual({
     status: "inferred",
     source:
-      "var f = function(x) {\n  play();\n  while (true) {\n    x = (+(x) + 1);\n    if (!((x < 5))) { break; }\n    stop();\n  }\n  return x;\n};",
+      "var f = function(x) {\n  play();\n  while (true) {\n    x++;\n    if (!((x < 5))) { break; }\n    stop();\n  }\n  return x;\n};",
   });
 });
 it("keeps chained stores in order inside an empty loop", () => {
@@ -247,7 +247,7 @@ it("keeps chained stores in order inside an empty loop", () => {
   ];
   expect(infer(fn(2, 0, [[1, "x"]], body))).toMatchObject({
     source:
-      "var f = function(x) {\n  while (true) {\n    x = (+(x) + 1);\n    var register2 = x;\n    if (register2) { break; }\n  }\n  return register2;\n};",
+      "var f = function(x) {\n  while (true) {\n    x++;\n    var register2 = x;\n    if (register2) { break; }\n  }\n  return register2;\n};",
   });
 });
 it("leaves a discarded store before the loop outside its test", () => {
@@ -263,7 +263,7 @@ it("leaves a discarded store before the loop outside its test", () => {
     ),
   ).toMatchObject({
     source:
-      "var f = function(x) {\n  x = (+(x) + 1);\n  while ((x < 5)) {\n    stop();\n  }\n};",
+      "var f = function(x) {\n  x++;\n  while ((x < 5)) {\n    stop();\n  }\n};",
   });
 });
 
@@ -290,9 +290,28 @@ it("keeps the saved value available after a register write", () => {
   ).toEqual({
     status: "inferred",
     source:
-      "var f = function(x) {\n  var register2 = (+(x) + 1);\n  trace(register2);\n  x = register2;\n  return x;\n};",
+      "var f = function(x) {\n  var register2 = (x - (-1));\n  trace(register2);\n  x = register2;\n  return x;\n};",
   });
 });
+it("keeps a parameter named Number out of numeric coercion", () => {
+  expect(
+    infer(
+      fn(
+        2,
+        0,
+        [
+          [1, "x"],
+          [2, "Number"],
+        ],
+        [...read(1), 0x50, 0x3e],
+      ),
+    ),
+  ).toEqual({
+    status: "inferred",
+    source: "var f = function(x, Number) {\n  return (x - (-1));\n};",
+  });
+});
+
 it("evaluates the expression just once and updates the existing register", () => {
   expect(
     infer(
@@ -342,6 +361,26 @@ it.each([
 ])("does not turn a name lookup into a register read %#", (...body) => {
   expect(infer(fn(2, 0, [], body))).toMatchObject({ status: "unsupported" });
 });
+it("protects parameters, captured names and timeline registers when a pool already names the slot", () => {
+  const pool = [0x88, 12, 0, 1, 0, ...Buffer.from("register2"), 0];
+  const save = [...literal("x"), ...store(2), 0x17];
+  const capture = fn(1, 0, [], [...literal("register2_"), 0x1c, 0x3e], "inner");
+  expect(
+    infer([...pool, ...fn(2, 0, [], [...save, ...read(2), 0x3e])]),
+  ).toMatchObject({
+    source: expect.stringContaining(
+      'var register2_ = "x";\n  return register2_;',
+    ),
+  });
+  for (const actions of [
+    fn(2, 0, [[1, "register2_"]], save),
+    fn(2, 0, [], [...save, ...capture]),
+    fn(2, 0, [], [...capture, ...save]),
+    [...save, ...literal("register2"), 0x1c, 0x26],
+  ])
+    expect(infer([...pool, ...actions]).status).toBe("unsupported");
+});
+
 it("protects parameter bindings and preloads from synthetic names", () => {
   const write = [...literal("x"), ...store(1), 0x17];
   expect(infer(fn(2, 0, [[0, "register1"]], write))).toMatchObject({

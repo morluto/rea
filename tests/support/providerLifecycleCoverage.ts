@@ -385,7 +385,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/application/binaryDiagnostics/FileStringsService.test.ts",
-        "honors cancellation %s and closes any admitted descriptor",
+        "forwards the caller's cancellation to the inspection",
       ),
     ),
   ),
@@ -487,6 +487,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
           "tests/boundary/providers/ghidra/ghidraClient.test.ts",
           "retains the identity refusal when cancellation arrives during final startup cleanup",
         ),
+        test(
+          "tests/boundary/mcp/ghidraReopen.test.ts",
+          "keeps reopen lazy after a caller cancels the first query during Ghidra startup",
+        ),
       ),
       cleanup: covered(
         test(
@@ -502,6 +506,10 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
         test(
           "tests/boundary/providers/ghidra/ghidraClient.test.ts",
           "redacts authentication after failed startup cleanup and retry",
+        ),
+        test(
+          "tests/boundary/mcp/ghidraReopen.test.ts",
+          "restores the current checkpoint on reopen after another session superseded the selected one",
         ),
       ),
     },
@@ -630,7 +638,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       retry: covered(
         test(
           "tests/boundary/providers/hopper/hopperClient.cleanupRetry.test.ts",
-          "retries a failed lease release after document, process, and runtime cleanup are confirmed",
+          "keeps only the lease after the process stops when startup cleanup first fails at the %s",
         ),
       ),
     },
@@ -948,7 +956,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           "src/native/WindowsProcessSampling.test.ts",
-          "refuses older Windows addons without processSample or protocolStdin and enforces host/target applicability",
+          "refuses an older Windows addon that offers only %j",
         ),
       ),
       handshake: notApplicable(
@@ -1115,7 +1123,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/application/analysisView/AnalysisViewService.test.ts",
-        "returns typed cancellation when a running file request is aborted",
+        "preserves file cancellation %s",
       ),
     ),
   ),
@@ -1331,6 +1339,21 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-delphi-map": inProcess(
+    covered(
+      test(
+        "tests/acceptance/delphiMapCliMcp.test.ts",
+        "reconciles exact MAP publics through CLI and MCP",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/debugMap/DelphiMapParser.test.ts",
+        "cooperates with cancellation while scanning MAP records",
+      ),
+      SHARED_INSPECTION_CANCEL_TEST,
+    ),
+  ),
   "rea-devicetree": inProcess(
     covered(
       test(
@@ -1462,6 +1485,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
     typedFailures("src/evm/SoliditySourceMapProvider.test.ts"),
+  ),
+  "rea-solidity-abi-payload": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/solidityAbiPayloadMcpCli.test.ts",
+        "decodes the same ABI payload through CLI and stdio MCP",
+      ),
+    ),
+    typedFailures("src/evm/SolidityAbiPayloadProvider.test.ts"),
   ),
   "rea-solidity-metadata": inProcess(
     covered(
@@ -1646,6 +1678,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-jvm-debug-metadata": inProcess(
+    covered(
+      test(
+        "tests/acceptance/jvmDebugMetadataCli.test.ts",
+        "binds JVM debug metadata to the exact multi-release JAR member through CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "tests/process-global/jvmDebugMetadataLifetime.test.ts",
+        "retains the selected artifact identity on cancellation during final close",
+      ),
+    ),
+  ),
   "rea-native-exports": inProcess(
     covered(
       test(
@@ -1715,6 +1761,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       test(
         "tests/boundary/filesystem/peResources.test.ts",
         "admits the largest measured stock Windows resource table by default",
+      ),
+    ),
+    SHARED_INSPECTION_CANCEL,
+  ),
+  "rea-mfc-classes": inProcess(
+    covered(
+      test(
+        "tests/acceptance/mfcClassesCli.test.ts",
+        "lists MFC classes identically over CLI and MCP",
       ),
     ),
     SHARED_INSPECTION_CANCEL,
@@ -1832,6 +1887,34 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-privacy-manifest": inProcess(
+    covered(
+      test(
+        "tests/acceptance/privacyManifestCli.test.ts",
+        "matches privacy reports and refusals across CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/apple/PrivacyManifestProvider.test.ts",
+        "returns a cancellation instead of a partial report",
+      ),
+    ),
+  ),
+  "rea-provisioning-profile": inProcess(
+    covered(
+      test(
+        "tests/acceptance/provisioningProfileCli.test.ts",
+        "matches app bundle comparisons and refusals across CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "src/native/apple/ProvisioningProfileProvider.test.ts",
+        "returns a cancellation instead of a partial report",
+      ),
+    ),
+  ),
   "rea-python-wheel": inProcess(
     covered(
       test(
@@ -1845,7 +1928,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/vsixPackageMcp.test.ts",
-        "advertises inspect_vsix_package and reads package identity (%j)",
+        "advertises inspect_vsix_package and reads package identity",
       ),
     ),
     SHARED_INSPECTION_CANCEL,
@@ -2068,6 +2151,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "rea-windows-minidump": inProcess(
+    covered(
+      test(
+        "tests/acceptance/windowsMinidumpCli.test.ts",
+        "agrees on recorded minidump evidence across CLI and stdio MCP",
+      ),
+    ),
+    covered(
+      test(
+        "tests/boundary/filesystem/windowsMinidump.test.ts",
+        "classifies cancellation after the file read and retains the observed identity",
+      ),
+    ),
+  ),
   "rea-windows-shortcut": inProcess(
     covered(
       test(
@@ -2098,7 +2195,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       launch: covered(
         test(
           REVERSE_LAUNCH_ERRORS,
-          "preserves provider-launch ENOENT for a real execute_rizin_command target and records launch failure",
+          "records a real missing %s executable as a provider launch failure",
         ),
       ),
       handshake: ONE_SHOT,
@@ -2123,7 +2220,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       retry: covered(
         test(
           REVERSE_EDGE_CASES,
-          "releases a retained provider owner after cleanup succeeds",
+          "retains an objdump command's unverified process owner until a later inspection stops it",
         ),
       ),
     },

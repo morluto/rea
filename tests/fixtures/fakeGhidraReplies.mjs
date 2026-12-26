@@ -28,6 +28,7 @@ export const FAKE_GHIDRA_CAPABILITIES = Object.freeze([
   "read_bytes",
   "search_bytes",
   "search_instructions",
+  "derive_byte_signature",
   "address_to_file_offset",
   "address_name",
   "list_documents",
@@ -293,6 +294,21 @@ const searchInstructionsReply = (params) => {
   };
 };
 
+const deriveByteSignatureReply = (params) => ({
+  address: params.address ?? "0x1000",
+  procedure: { address: "0x1000", name: "fixture_main" },
+  status: "unique",
+  pattern: "e8????????c3",
+  mask: null,
+  length: 6,
+  limited_by: null,
+  variable_bytes: [{ offset: 1, length: 4, reason: "pc_relative" }],
+  competing: [],
+  competing_total: 0,
+  searched_bytes: Number(TEXT_BLOCK.size),
+  skipped_blocks: [{ segment: BSS_BLOCK.name, reason: "uninitialized" }],
+});
+
 export const FAKE_GHIDRA_INVENTORY_REPLIES = Object.freeze({
   read_binary_inventory_summary: () => ({
     document: "fixture",
@@ -302,6 +318,7 @@ export const FAKE_GHIDRA_INVENTORY_REPLIES = Object.freeze({
   }),
   search_bytes: searchBytesReply,
   search_instructions: searchInstructionsReply,
+  derive_byte_signature: deriveByteSignatureReply,
   address_name: () => "fixture_main",
   list_documents: () => ["fixture"],
   list_names: () => [nameItem()],

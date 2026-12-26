@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   buildRomfsImage,
   type RomfsFixtureNode,
@@ -31,17 +33,10 @@ const readBoundary = async (
   expandedBytes?: number,
   limits?: RomfsReaderLimitOverrides,
 ) => {
-  const reader = new RomfsArtifactReader(
-    path,
-    undefined,
-    expandedBytes,
-    limits,
+  const reader = closedAfterTest(
+    new RomfsArtifactReader(path, undefined, expandedBytes, limits),
   );
-  try {
-    return await collectEntries(reader);
-  } finally {
-    await reader.close();
-  }
+  return await collectEntries(reader);
 };
 
 const traverseBoundary = async (
@@ -257,6 +252,24 @@ describe("RomfsArtifactReader boundaries", () => {
         format: "romfs",
         field: "superblock",
         extent: { availableBytes: 10, requiredBytes: 16 },
+      },
+    });
+  });
+
+  it("reports the measured volume-name bounds when the name runs to the end of the file", async () => {
+    const bytes = Buffer.alloc(24);
+    bytes.write("-rom1fs-", 0, "latin1");
+    bytes.writeUInt32BE(24, 8);
+    bytes.fill(0x61, 16);
+    const path = await writeBoundaryImage(bytes);
+    await expect(readBoundary(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "romfs",
+        offset: 16,
+        field: "volume_name",
+        extent: { availableBytes: 8, requiredBytes: 9 },
       },
     });
   });

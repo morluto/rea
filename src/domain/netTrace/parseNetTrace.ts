@@ -12,6 +12,7 @@ import {
   type NetTrace,
   type NetTraceArtifact,
 } from "./netTrace.js";
+import { readNetTraceException } from "./netTraceException.js";
 import { hasNetTraceHeader } from "./netTraceFormat.js";
 import {
   malformedTrace,
@@ -53,12 +54,22 @@ type BlockName = keyof typeof BLOCK_COUNTERS;
 const isBlockName = (name: string): name is BlockName =>
   Object.hasOwn(BLOCK_COUNTERS, name);
 
-const LIMITATIONS = [
+const OPAQUE_PAYLOADS =
+  "Event payloads are not decoded and stacks are not resolved to methods; payload_offset and payload_bytes locate each payload in the file.";
+const PARTIAL_PAYLOADS =
+  "Payload decoding covers only listed ExceptionThrown version 1 events identified by their runtime provider metadata. Stacks are not resolved to methods; payload_offset and payload_bytes locate each payload in the file.";
+const limitations = (payloads: string): string[] => [
   "An event missing from this file is not evidence that it did not occur: the providers, keywords and levels enabled while recording are not stated in the file.",
-  "Event payloads are not decoded and stacks are not resolved to methods; payload_offset and payload_bytes locate each payload in the file.",
+  payloads,
   "recorded_process_id is historical. It does not identify a process running now.",
   "Events are listed in file order, which is not guaranteed to be time order. UTC times are derived from the recorded clock synchronization point.",
 ];
+
+interface NetTracePage {
+  readonly offset: number;
+  readonly maxEvents: number;
+  readonly exceptionPayloadBytes?: number | undefined;
+}
 
 type Diagnostic = NetTrace["diagnostics"][number];
 type Recording = NonNullable<NetTrace["recording"]>;
@@ -68,8 +79,10 @@ interface EventTypeState extends Omit<
   "providerName" | "eventName"
 > {
   readonly providerName: string;
+  readonly providerNameAt: number;
   readonly eventName: string;
   readonly opcode: number | null;
+  identity: "current" | "unreadable" | "unresolved";
   events: number;
 }
 
@@ -126,6 +139,7 @@ class NetTraceDecoder {
   readonly #unknown = new Set<number>();
   readonly #threads = new Map<bigint, ThreadState>();
   readonly #events: NetTrace["events"] = [];
+  readonly #exceptionEvents: NetTrace["events"] = [];
   readonly #diagnostics: Diagnostic[] = [];
   readonly #blocks = {
     event_blocks: 0,
@@ -135,6 +149,9 @@ class NetTraceDecoder {
   };
   readonly #untracked = new Set<keyof typeof TRACKING_LIMITS>();
   readonly #nameCharacters = new Budget(NETTRACE_MAX_NAME_CHARACTERS);
+  readonly #exceptionBytes: Budget | undefined;
+  #decodedExceptions = 0;
+  #unavailableExceptions = 0;
   #unknownEvents = 0;
   #diagnosticsSuppressed = false;
   #skippedEventBlocks = 0;
@@ -148,8 +165,11 @@ class NetTraceDecoder {
   constructor(
     readonly bytes: Buffer,
     readonly artifact: NetTraceArtifact,
-    readonly page: { readonly offset: number; readonly maxEvents: number },
-  ) {}
+    readonly page: NetTracePage,
+  ) {
+    if (page.exceptionPayloadBytes !== undefined)
+      this.#exceptionBytes = new Budget(page.exceptionPayloadBytes);
+  }
 
   #diagnose(
     code: Diagnostic["code"],
@@ -162,7 +182,6 @@ class NetTraceDecoder {
   }
 
   #unknownType(metadataId: number, offset: number): void {
-    this.#unknownEvents += 1;
     if (this.#unknown.has(metadataId)) return;
     if (this.#unknown.size >= NETTRACE_MAX_DIAGNOSTICS) {
       this.#diagnosticsSuppressed = true;
@@ -377,7 +396,17 @@ class NetTraceDecoder {
       payloadAt + payloadBytes,
       this.#checkpoint,
     );
-    const type = yield* readEventType(payload);
+    const metadataId = payload.u32();
+    const previous = this.#types.get(metadataId);
+    let type: NetTraceEventType;
+    try {
+      type = yield* readEventType(payload, metadataId);
+    } catch (failure: unknown) {
+      if (failure instanceof BinaryFormatFailure)
+        this.#invalidateTypeIdentity(previous);
+      throw failure;
+    }
+    if (previous?.identity === "unresolved") return;
     const { providerName, eventName } = type;
     const nameCharacters =
       (providerName.end -
@@ -386,10 +415,31 @@ class NetTraceDecoder {
         eventName.start) /
       2;
     if (
-      (this.#types.size >= NETTRACE_MAX_TRACKED &&
-        !this.#types.has(type.metadataId)) ||
+      previous !== undefined &&
+      (previous.eventId !== type.eventId ||
+        previous.version !== type.version ||
+        !this.bytes
+          .subarray(providerName.start, providerName.end)
+          .equals(
+            this.bytes.subarray(
+              previous.providerNameAt,
+              previous.providerNameAt + previous.providerName.length * 2,
+            ),
+          ))
+    ) {
+      this.#invalidateTypeIdentity(previous);
+      this.#diagnose(
+        "conflicting-metadata",
+        payloadAt,
+        `Metadata ID ${type.metadataId} describes different event identities. Its events are kept, but their type and payload interpretation are unknown.`,
+      );
+      return;
+    }
+    if (
+      (this.#types.size >= NETTRACE_MAX_TRACKED && previous === undefined) ||
       !this.#nameCharacters.tryCharge(nameCharacters)
     ) {
+      if (previous !== undefined) previous.identity = "unreadable";
       this.#untracked.add("types");
       return;
     }
@@ -411,18 +461,30 @@ class NetTraceDecoder {
         providerName.start,
         providerName.end,
       ),
+      providerNameAt: providerName.start,
       eventName: this.bytes.toString("utf16le", eventName.start, eventName.end),
       opcode,
-      events: this.#types.get(type.metadataId)?.events ?? 0,
+      identity: "current",
+      events: previous?.events ?? 0,
     });
+  }
+
+  #invalidateTypeIdentity(type: EventTypeState | undefined): void {
+    if (type === undefined || type.identity === "unresolved") return;
+    type.identity = "unresolved";
+    this.#unknownEvents += type.events;
   }
 
   #visitEvent(header: Readonly<NetTraceEventHeader>, payloadAt: number): void {
     const ordinal = this.#total;
     this.#total += 1;
     const type = this.#types.get(header.metadataId);
-    if (type === undefined) this.#unknownType(header.metadataId, payloadAt);
-    else type.events += 1;
+    if (type?.identity === "current") type.events += 1;
+    else {
+      this.#unknownEvents += 1;
+      if (type?.identity !== "unresolved")
+        this.#unknownType(header.metadataId, payloadAt);
+    }
     this.#observeSequence(
       header.captureThreadId,
       header.sequenceNumber,
@@ -441,7 +503,7 @@ class NetTraceDecoder {
       return;
     const activity = this.#activity(header.activityAt);
     const related = this.#activity(header.relatedActivityAt);
-    this.#events.push({
+    const event: NetTrace["events"][number] = {
       ordinal,
       metadata_id: header.metadataId,
       timestamp: timestamp.toString(),
@@ -453,7 +515,53 @@ class NetTraceDecoder {
       payload_bytes: header.payloadBytes,
       ...(activity === null ? {} : { activity_id: activity }),
       ...(related === null ? {} : { related_activity_id: related }),
-    });
+    };
+    this.#events.push(event);
+    if (
+      this.#exceptionBytes !== undefined &&
+      type?.identity === "current" &&
+      type.providerName === "Microsoft-Windows-DotNETRuntime" &&
+      type.eventId === 80 &&
+      type.version === 1
+    )
+      this.#exceptionEvents.push(event);
+  }
+
+  *#decodeExceptions(): Generator<void> {
+    const budget = this.#exceptionBytes;
+    if (budget === undefined || this.#recording === null) return;
+    for (const event of this.#exceptionEvents) {
+      if (this.#types.get(event.metadata_id)?.identity !== "unresolved")
+        yield* this.#decodeExceptionPayload(
+          event,
+          budget,
+          this.#recording.pointer_bytes,
+        );
+      if (this.#checkpoint()) yield;
+    }
+  }
+
+  *#decodeExceptionPayload(
+    event: NetTrace["events"][number],
+    budget: Budget,
+    pointerBytes: number,
+  ): Generator<void> {
+    const { payload_offset: at, payload_bytes: bytes } = event;
+    if (!budget.tryCharge(bytes)) {
+      this.#unavailableExceptions += 1;
+      event.exception_payload = {
+        status: "byte-budget-exceeded",
+        remaining_bytes: budget.remaining,
+      };
+      return;
+    }
+    const payload = yield* readNetTraceException(
+      new NetTraceCursor(this.bytes, at, at + bytes, this.#checkpoint),
+      pointerBytes,
+    );
+    event.exception_payload = payload;
+    if (payload.status === "decoded") this.#decodedExceptions += 1;
+    else this.#unavailableExceptions += 1;
   }
 
   #activity(at: number | null): string | null {
@@ -541,6 +649,8 @@ class NetTraceDecoder {
   *#providers(): Generator<void, NetTrace["providers"]> {
     const providers = new Map<string, NetTrace["providers"][number]>();
     for (const type of this.#types.values()) {
+      if (this.#checkpoint()) yield;
+      if (type.identity === "unresolved") continue;
       const provider = providers.get(type.providerName) ?? {
         name: type.providerName,
         event_types: 0,
@@ -550,7 +660,6 @@ class NetTraceDecoder {
       provider.event_types += 1;
       provider.events += type.events;
       providers.set(type.providerName, provider);
-      if (this.#checkpoint()) yield;
     }
     return [...providers.values()].sort(
       (left, right) => right.events - left.events,
@@ -603,8 +712,11 @@ class NetTraceDecoder {
   }
 
   *#report(): Generator<void, NetTrace> {
+    yield* this.#decodeExceptions();
     const providers = yield* this.#providers();
-    const types = [...this.#types.values()];
+    const types = [...this.#types.values()].filter(
+      ({ identity }) => identity !== "unresolved",
+    );
     const listedProviders = this.#limited(
       providers,
       NETTRACE_MAX_PROVIDERS,
@@ -639,6 +751,8 @@ class NetTraceDecoder {
         code: "event-limit-reached",
         message: `Listed ${returned} of ${this.#total} events at max_events=${maxEvents}; repeat with offset=${nextOffset} for the next events.`,
       });
+    const payloadBudget =
+      this.#recording === null ? undefined : this.#exceptionBytes;
     return {
       trace_id: `nettrace_${sha256Hex(`nettrace\u0000${this.artifact.sha256}`)}`,
       format: "nettrace",
@@ -685,11 +799,21 @@ class NetTraceDecoder {
               ? "complete-within-scope"
               : "partial",
         examined_bytes: this.#examined,
-        payloads: "not-decoded",
+        payloads:
+          payloadBudget === undefined
+            ? "not-decoded"
+            : {
+                scope: "runtime-exceptions-on-page",
+                decoded: this.#decodedExceptions,
+                unavailable: this.#unavailableExceptions,
+                max_exception_payload_bytes: payloadBudget.maximum,
+              },
         stacks: "not-resolved",
         live_process: "not-contacted",
       },
-      limitations: [...LIMITATIONS],
+      limitations: limitations(
+        payloadBudget === undefined ? OPAQUE_PAYLOADS : PARTIAL_PAYLOADS,
+      ),
     };
   }
 }
@@ -697,6 +821,6 @@ class NetTraceDecoder {
 export const parseNetTraceSteps = (
   bytes: Buffer,
   artifact: NetTraceArtifact,
-  page: { readonly offset: number; readonly maxEvents: number },
+  page: NetTracePage,
 ): Generator<void, NetTrace> =>
   new NetTraceDecoder(bytes, artifact, page).decode();

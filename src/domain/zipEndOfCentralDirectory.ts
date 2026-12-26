@@ -1,6 +1,12 @@
 import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
+export const ZIP_DIRECTORY_SIGNATURE = {
+  signature: 0x05054b50,
+  bytes: 6,
+  sizeOffset: 4,
+} as const;
+
 export const ZIP_EOCD_BYTES = 22;
 export const ZIP_MAX_COMMENT_BYTES = 0xffff;
 
@@ -59,6 +65,16 @@ export const readZip64Locator = (
   };
 };
 
+export const zip64EndRecordBytes = (reader: BinaryReader, offset: number) => {
+  const bytes =
+    BigInt(ZIP64_END.sizePrefixBytes) +
+    reader.word(offset + ZIP64_END.sizeOffset, 64);
+  return bytes >= BigInt(ZIP64_END.fixedBytes) &&
+    bytes <= BigInt(Number.MAX_SAFE_INTEGER)
+    ? Number(bytes)
+    : undefined;
+};
+
 type Zip64DirectoryRecord = {
   readonly end: number;
   readonly disk: number;
@@ -81,14 +97,10 @@ export const readZip64DirectoryRecord = (
   )
     return err("fixed-fields");
   if (reader.u32(offset) !== ZIP64_END.signature) return err("signature");
-  const bodyBytes = reader.word(offset + ZIP64_END.sizeOffset, 64);
-  if (
-    bodyBytes < BigInt(ZIP64_END.fixedBytes - ZIP64_END.sizePrefixBytes) ||
-    bodyBytes > BigInt(room - ZIP64_END.sizePrefixBytes)
-  )
-    return err("size");
+  const bytes = zip64EndRecordBytes(reader, offset);
+  if (bytes === undefined || bytes > room) return err("size");
   return ok({
-    end: offset + ZIP64_END.sizePrefixBytes + Number(bodyBytes),
+    end: offset + bytes,
     disk: reader.u32(offset + ZIP64_END.diskOffset),
     directoryDisk: reader.u32(offset + ZIP64_END.directoryDiskOffset),
     entriesOnDisk: reader.word(offset + ZIP64_END.entriesOnDiskOffset, 64),

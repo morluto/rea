@@ -52,7 +52,7 @@ import {
   parseKunaInventory,
   scanKunaProjectSource,
   type KunaExportSummary,
-  type KunaInventoryFunction,
+  type KunaInventory,
   type KunaProjectFunction,
 } from "./KunaProjectFiles.js";
 import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
@@ -62,6 +62,12 @@ import {
 } from "../filesystem/OwnedRegularFile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import type { TargetFunctionBounds } from "../domain/functionBounds.js";
+import {
+  kunaFunctionBoundsArguments,
+  kunaFunctionBoundsChanged,
+  kunaFunctionBoundsCopy,
+} from "./KunaFunctionBounds.js";
 
 export const KUNA_EXPORT_OPERATION = "kuna:decompile-project";
 
@@ -97,12 +103,12 @@ export interface KunaExport {
   readonly files: KunaExportFiles;
   readonly summary: KunaExportSummary;
   readonly functions: readonly KunaProjectFunction[];
-  readonly inventory: readonly KunaInventoryFunction[];
+  readonly inventory: KunaInventory;
 }
 
 export interface KunaExportStatus {
   readonly phase: "inventory" | "decompiling" | "sealing";
-  readonly inventory: readonly KunaInventoryFunction[] | null;
+  readonly inventory: KunaInventory | null;
 }
 
 export type KunaExportOutcome =
@@ -121,6 +127,7 @@ export interface KunaExportRequest {
   readonly installation: KunaInstallation;
   readonly targetPath: string;
   readonly targetSha256: string;
+  readonly functionBounds: TargetFunctionBounds | undefined;
   readonly workspace: string;
   readonly output: string;
   readonly signal: AbortSignal;
@@ -250,6 +257,29 @@ export const exportKunaProject = async (
         ),
       ),
     };
+  const { functionBounds } = request;
+  const boundsCopy = kunaFunctionBoundsCopy(
+    request.workspace,
+    request.targetPath,
+  );
+  if (functionBounds !== undefined) {
+    const map = await copyAndHash(functionBounds.path, boundsCopy, {
+      signal,
+      resources: request.copyResources,
+    });
+    if (map.sha256 !== functionBounds.sha256)
+      return {
+        kind: "done",
+        result: err(
+          kunaFunctionBoundsChanged(KUNA_EXPORT_OPERATION, functionBounds),
+        ),
+      };
+  }
+  const boundsArguments = kunaFunctionBoundsArguments(
+    functionBounds,
+    boundsCopy,
+    "map",
+  );
   await prepareProcessOwnershipInspection(signal);
   const run = async (arguments_: readonly string[], outputBytes: number) => {
     const outcome = await runKunaCommand({
@@ -288,7 +318,7 @@ export const exportKunaProject = async (
 
   request.onStatus({ phase: "inventory", inventory: null });
   const listed = await run(
-    ["functions", input, "--json"],
+    ["functions", input, "--json", ...boundsArguments],
     KUNA_INVENTORY_OUTPUT_BYTES,
   );
   if (!listed.ok) return listed.outcome;
@@ -309,6 +339,7 @@ export const exportKunaProject = async (
       request.output,
       "--jobs",
       String(installation.configuration.jobs),
+      ...boundsArguments,
     ],
     KUNA_DIAGNOSTIC_BYTES,
   );
@@ -404,7 +435,7 @@ export const readKunaExport = async (
   Result<
     {
       readonly functions: readonly KunaProjectFunction[];
-      readonly inventory: readonly KunaInventoryFunction[];
+      readonly inventory: KunaInventory;
     },
     string
   >

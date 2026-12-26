@@ -939,3 +939,24 @@ it.each(["function", "DLL"])(
     expect(report.imphash.reason).toMatch(/mapping|compatibility/u);
   },
 );
+
+it.each([0, 10])(
+  "refuses a PE import window returning only %i bytes",
+  async (received) => {
+    const bytes = peImportImage({ bits: 64 });
+    let reads = 0;
+    await expect(
+      parseFromSource(bytes, async (offset, length) => {
+        reads++;
+        return bytes.subarray(
+          offset,
+          offset + (reads === 1 ? received : length),
+        );
+      }),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+    expect(reads).toBe(1);
+  },
+);

@@ -1,15 +1,17 @@
+import {
+  MAVEN_POM_NAMESPACE_PREFIX,
+  MavenProjectIdentity,
+  decodeMavenGradleText,
+} from "../domain/java/mavenPomIdentity.js";
 import { nonBlankString as gradleText } from "../domain/nonBlankString.js";
 import { MavenGradleUnresolvedCollector } from "./MavenGradleUnresolvedCollector.js";
 import { Budget } from "../domain/budget.js";
-import {
-  decodeXmlPlistText,
-  XmlPlistTextDecodeError,
-} from "../domain/propertyListXmlText.js";
+import { XmlPlistTextDecodeError } from "../domain/propertyListXmlText.js";
 import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { trimEdges } from "../kernel/trimEdges.js";
 import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
-import type { Element, Node } from "@xmldom/xmldom";
+import type { Element } from "@xmldom/xmldom";
 
 import {
   isXmlElement,
@@ -19,7 +21,6 @@ import {
   parseXmlDocumentWithinNodeLimit,
   xmlChildElements,
   xmlChildrenNamed,
-  xmlFirstChildNamed,
 } from "../domain/xmlDocument.js";
 import {
   mavenGradleReportLimits,
@@ -64,20 +65,8 @@ const soleNamed = (element: Element, local: string): Element | undefined => {
   return match;
 };
 
-const MAVEN_POM_NAMESPACE_PREFIX = "http://maven.apache.org/POM/";
 const MAVEN_POM_MODEL_VERSIONS: readonly string[] = ["4.0.0", "4.1.0"];
 const MAVEN_4_MODEL_VERSION = "4.1.0";
-
-const isMavenProjectRoot = (root: Node | null): root is Element => {
-  if (!isXmlElement(root) || root.localName !== "project") return false;
-  if (root.namespaceURI?.startsWith(MAVEN_POM_NAMESPACE_PREFIX) === true)
-    return true;
-  return (
-    (root.namespaceURI === null || root.namespaceURI === "") &&
-    (xmlFirstChildNamed(root, "modelVersion", "") !== undefined ||
-      xmlFirstChildNamed(root, "artifactId", "") !== undefined)
-  );
-};
 
 const admit = (
   allowance: MavenGradleReportLimitField,
@@ -287,7 +276,9 @@ const parseMavenDependencies = <
 
 const parsePom = (xml: string, limits: MavenGradleReportLimits) => {
   const limitations: string[] = [...BASE_LIMITATIONS];
+  const identity = new MavenProjectIdentity();
   const parsed = parseXmlDocumentWithinNodeLimit(xml, {
+    observeElement: identity.observe,
     lineEndings: "normalize",
     maximumNodes: limits.xml_nodes,
   });
@@ -305,7 +296,7 @@ const parsePom = (xml: string, limits: MavenGradleReportLimits) => {
         )
       : malformedMetadata("Maven POM is not well-formed XML.");
   const root = parsed.value.documentElement;
-  if (!isMavenProjectRoot(root))
+  if (!isXmlElement(root) || !identity.matched)
     throw unsupportedMetadata(
       "Selected XML document is not a Maven project POM.",
     );
@@ -718,7 +709,7 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
  */
 const decodeMetadataText = (bytes: Uint8Array): string => {
   try {
-    return decodeXmlPlistText(bytes, ["iso-8859-1"]);
+    return decodeMavenGradleText(bytes);
   } catch (cause: unknown) {
     if (!(cause instanceof XmlPlistTextDecodeError)) throw cause;
     if (cause.reason === "unsupported-encoding")

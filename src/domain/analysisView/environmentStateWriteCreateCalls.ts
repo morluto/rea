@@ -391,36 +391,31 @@ const mergedField = (
       );
     return rule === undefined ? undefined : { rule };
   }
-  if (
-    before?.rule === "reference" &&
-    after === undefined &&
-    emptyReference(later.body[before.member], later.entity[field])
-  )
-    return { rule: before };
-  if (
-    before === undefined &&
-    after?.rule === "reference" &&
-    emptyReference(calls.pinned.get(after.member), exemplar[field])
-  )
-    return { rule: after };
-  if (before !== undefined)
-    return before.rule === "echo" && !Object.hasOwn(later.body, field)
-      ? {
-          rule: before,
-          default: { member: field, value: later.entity[field]! },
-        }
-      : undefined;
-  if (before === undefined && after !== undefined) {
+  if (before !== undefined) {
+    if (before.rule === "reference")
+      return emptyReference(later.body[before.member], later.entity[field])
+        ? { rule: before }
+        : undefined;
+    if (before.rule !== "echo" || Object.hasOwn(later.body, field))
+      return undefined;
+    return {
+      rule: before,
+      default: { member: field, value: later.entity[field]! },
+    };
+  }
+  if (after !== undefined) {
+    if (after.rule === "reference")
+      return emptyReference(calls.pinned.get(after.member), exemplar[field])
+        ? { rule: after }
+        : undefined;
     const rule = spellsExemplar(field, after, calls);
     if (rule !== undefined) return { rule };
+    if (after.rule !== "echo" || calls.required.has(field)) return undefined;
+    return {
+      rule: after,
+      default: { member: field, value: ownMember(exemplar, field)! },
+    };
   }
-  if (after !== undefined)
-    return after.rule === "echo" && !calls.required.has(field)
-      ? {
-          rule: after,
-          default: { member: field, value: ownMember(exemplar, field)! },
-        }
-      : undefined;
   return same(ownMember(exemplar, field), later.entity[field]) ? {} : undefined;
 };
 

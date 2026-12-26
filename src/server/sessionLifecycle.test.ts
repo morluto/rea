@@ -1,3 +1,4 @@
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { expect, it } from "vitest";
 
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -16,52 +17,48 @@ const discarded = {
   },
 } as const satisfies EngineCloseReport;
 
-it("reports a discard on the close that released the edits, not on a close sharing its cleanup failure", async () => {
-  const cleanup = new ProcessCaptureError(
+const cleanupFailure = (
+  partialObservation?: PartialProcessCaptureObservation,
+) =>
+  new ProcessCaptureError(
     "Process capture cleanup remains incomplete: denied",
     {
       reason: "cleanup_incomplete",
       executionFailure: "denied",
+      ...(partialObservation === undefined ? {} : { partialObservation }),
       cleanup: {
         reason: "denied",
         resources: ["process_capture_resources"],
       },
     },
   );
-  let release: () => void = () => undefined;
-  const started = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+
+it("reports a discard on the close that released the edits, not on a close sharing its cleanup failure", async () => {
+  const cleanup = cleanupFailure();
+  const started = phaseGate();
   const close = closeWithProcessResources({
     logger: silentLogger,
-    closeProcessResources: () => started.then(() => err(cleanup)),
+    closeProcessResources: () => started.hold().then(() => err(cleanup)),
   });
   const releasing = close(async () => ok(discarded));
   const other = close(async () => ok(null));
-  release();
+  started.release();
   const [released, untouched] = await Promise.all([releasing, other]);
   if (released.ok || untouched.ok)
     throw new Error("shared cleanup failure was not reported");
-  expect(projectAnalysisError(released.error)).toMatchObject({
-    code: "cleanup_incomplete",
-    recovery: { kind: "retry_cleanup", operation: "close_binary" },
-    details: {
-      execution_failure: "denied",
-      resources: ["process_capture_resources"],
-      partial_observation: discarded,
-    },
-  });
-  expect(projectAnalysisError(untouched.error)).toMatchObject({
-    code: "cleanup_incomplete",
-    recovery: { kind: "retry_cleanup", operation: "close_binary" },
-    details: {
-      execution_failure: "denied",
-      resources: ["process_capture_resources"],
-    },
-  });
-  expect(
-    projectAnalysisError(untouched.error).details?.partial_observation,
-  ).toBeUndefined();
+  const withDiscard = projectAnalysisError(released.error);
+  const withoutDiscard = projectAnalysisError(untouched.error);
+  for (const projected of [withDiscard, withoutDiscard])
+    expect(projected).toMatchObject({
+      code: "cleanup_incomplete",
+      recovery: { kind: "retry_cleanup", operation: "close_binary" },
+      details: {
+        execution_failure: "denied",
+        resources: ["process_capture_resources"],
+      },
+    });
+  expect(withDiscard.details?.partial_observation).toEqual(discarded);
+  expect(withoutDiscard.details?.partial_observation).toBeUndefined();
   expect(cleanup.partialObservation).toBeUndefined();
   expect(released.error).not.toBe(untouched.error);
 });
@@ -70,18 +67,7 @@ it("keeps a process capture's collected facts on the close that reports them", a
   const captured = {
     scenario_id: "cap-kept",
   } as unknown as PartialProcessCaptureObservation;
-  const cleanup = new ProcessCaptureError(
-    "Process capture cleanup remains incomplete: denied",
-    {
-      reason: "cleanup_incomplete",
-      executionFailure: "denied",
-      partialObservation: captured,
-      cleanup: {
-        reason: "denied",
-        resources: ["process_capture_resources"],
-      },
-    },
-  );
+  const cleanup = cleanupFailure(captured);
   const close = closeWithProcessResources({
     logger: silentLogger,
     closeProcessResources: async () => err(cleanup),

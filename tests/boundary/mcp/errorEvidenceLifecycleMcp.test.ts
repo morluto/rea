@@ -8,6 +8,8 @@ import {
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 import { z } from "zod";
 
@@ -71,9 +73,8 @@ const authoredRecord = () =>
     { operation: "fixture_publication", parameters: {}, result: true },
   );
 
-const customFixture = () => {
+const customFixture = (delivery = createToolResultDelivery(4096)) => {
   const session = createTestBinarySession(createCacheProvider([]));
-  const delivery = createToolResultDelivery(4096);
   const server = new EvidenceMcpServer(
     { name: "request-publication-fixture", version: "1" },
     { capabilities: {} },
@@ -245,20 +246,16 @@ it.each([
 ] as const)(
   "does not retain or offer a %s reference after shutdown admission closes",
   async (_, delivery) => {
-    const test = await fixture(delivery);
-    try {
-      test.session.beginShutdown();
-      const reply = await test.client.callTool(invalidRequest);
-      const projected = parseMcpToolError(reply).error;
-      expect(projected.code).toBe("cancelled");
-      expect(projected.details).not.toHaveProperty(
-        "reported_limits.evidence_reference",
-      );
-      expect(projected.details).not.toHaveProperty("failure_delivery");
-      expect(test.session.exportEvidenceBundle().records).toEqual([]);
-    } finally {
-      await test.close();
-    }
+    const test = closedAfterTest(await fixture(delivery));
+    test.session.beginShutdown();
+    const reply = await test.client.callTool(invalidRequest);
+    const projected = parseMcpToolError(reply).error;
+    expect(projected.code).toBe("cancelled");
+    expect(projected.details).not.toHaveProperty(
+      "reported_limits.evidence_reference",
+    );
+    expect(projected.details).not.toHaveProperty("failure_delivery");
+    expect(test.session.exportEvidenceBundle().records).toEqual([]);
   },
 );
 
@@ -304,6 +301,13 @@ it("suppresses a recovered error reply cancelled before its transport write", as
     recovery.release();
     await writing.value;
     expect(
+      encoding.mock.calls.filter(
+        ([error]) =>
+          error instanceof AnalysisResourceConstraintError &&
+          error.resource === "transport",
+      ),
+    ).toHaveLength(1);
+    expect(
       wire.mock.calls.some(
         ([message]) =>
           isJSONRPCResultResponse(message) && message.id === offer.id,
@@ -325,6 +329,81 @@ it("suppresses a recovered error reply cancelled before its transport write", as
     await test.close();
   }
 });
+
+it.each(["SDK text", "structured"] as const)(
+  "cancels oversized unencoded %s errors before recording overflow Evidence",
+  async (representation) => {
+    const controller = new AbortController();
+    const diagnostic = "Fixture diagnostic. ".repeat(64 * 1024);
+    const fixture = customFixture(createToolResultDelivery(768 * 1024));
+    const request = { name: "fixture_error_encoding", arguments: {} };
+    fixture.server.registerTool(
+      request.name,
+      { inputSchema: z.strictObject({}) },
+      async (): Promise<CallToolResult> =>
+        representation === "structured"
+          ? { isError: true, content: [], structuredContent: { diagnostic } }
+          : { isError: true, content: [{ type: "text", text: diagnostic }] },
+    );
+    const test = await fixture.connect();
+    const send = ErrorEvidenceTransport.prototype.send;
+    let cancellation: NodeJS.Immediate | undefined;
+    const offered = vi
+      .spyOn(ErrorEvidenceTransport.prototype, "send")
+      .mockImplementationOnce(function (
+        this: ErrorEvidenceTransport,
+        message,
+        options,
+      ) {
+        if (
+          !isJSONRPCResultResponse(message) ||
+          !isCallToolResult(message.result) ||
+          message.result.isError !== true
+        )
+          throw new Error("Expected the SDK to offer the tool error");
+        cancellation = setImmediate(() =>
+          controller.abort(
+            new Error("Cancelled while budgeting the tool error"),
+          ),
+        );
+        return send.call(this, message, options);
+      });
+    const wire = vi.spyOn(InMemoryTransport.prototype, "send");
+    const pending = test.client
+      .callTool(request, { signal: controller.signal })
+      .catch((cause: unknown) => cause);
+    try {
+      const outcome = await pending;
+      const offer = offered.mock.calls[0]?.[0];
+      const writing = offered.mock.results[0];
+      if (offer === undefined || !("id" in offer) || writing?.type !== "return")
+        throw new Error("Expected the SDK to offer the tool error reply");
+      await writing.value;
+      expect(test.session.exportEvidenceBundle().records).toHaveLength(0);
+      expect(outcome).toMatchObject({ code: "REQUEST_TIMEOUT" });
+      expect(
+        wire.mock.calls.some(
+          ([message]) =>
+            isJSONRPCResultResponse(message) && message.id === offer.id,
+        ),
+      ).toBe(false);
+      await expect(test.client.ping()).resolves.toEqual({});
+      const retry = await test.client.callTool(request);
+      expect(
+        test.session
+          .exportEvidenceBundle()
+          .records.map((record) => record.evidence_id),
+      ).toEqual([retainedReference(retry)]);
+    } finally {
+      if (cancellation !== undefined) clearImmediate(cancellation);
+      controller.abort();
+      await pending;
+      wire.mockRestore();
+      offered.mockRestore();
+      await test.close();
+    }
+  },
+);
 
 it("cancels queued SDK error recovery before it can write into the next investigation", async () => {
   const test = await fixture();
@@ -432,29 +511,24 @@ it.each(["handler throws", "output fails validation"] as const)(
         return { content: [], structuredContent: { accepted: false } };
       },
     );
-    const test = await fixture.connect();
+    const test = closedAfterTest(await fixture.connect());
     const root = await createTestTempDirectory("rea-sdk-error-publication-");
     const path = join(root, "saved.json");
-    try {
-      const reply = await test.client
-        .callTool({ name: "fixture_publication", arguments: {} })
-        .then(
-          (result) => result,
-          (cause: unknown) => cause,
-        );
-      if (reply instanceof Error)
-        expect(reply.message.length).toBeGreaterThan(0);
-      else expect(reply).toMatchObject({ isError: true });
-      const reset = await test.client.callTool({
-        name: "reset_investigation",
-        arguments: { save_path: path },
-      });
-      expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
-      expect((await readBundle(path)).records).toContainEqual(record);
-      expect(test.session.exportEvidenceBundle().records).toEqual([]);
-    } finally {
-      await test.close();
-    }
+    const reply = await test.client
+      .callTool({ name: "fixture_publication", arguments: {} })
+      .then(
+        (result) => result,
+        (cause: unknown) => cause,
+      );
+    if (reply instanceof Error) expect(reply.message.length).toBeGreaterThan(0);
+    else expect(reply).toMatchObject({ isError: true });
+    const reset = await test.client.callTool({
+      name: "reset_investigation",
+      arguments: { save_path: path },
+    });
+    expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
+    expect((await readBundle(path)).records).toContainEqual(record);
+    expect(test.session.exportEvidenceBundle().records).toEqual([]);
   },
 );
 

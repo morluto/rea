@@ -62,14 +62,16 @@ const readTrace = async (
   signal?: AbortSignal,
 ): Promise<Result<{ bytes: Buffer; sha256: string }, AnalysisError>> => {
   try {
-    const source = await resources.run(() =>
-      readStableArtifact(
-        input.path,
-        input.max_file_bytes,
-        signal,
-        undefined,
-        resources,
-      ),
+    const source = await resources.run(
+      () =>
+        readStableArtifact(
+          input.path,
+          input.max_file_bytes,
+          signal,
+          undefined,
+          resources,
+        ),
+      signal,
     );
     return ok(source);
   } catch (failure: unknown) {
@@ -112,6 +114,7 @@ export const inspectNetTraceEvidence = async (
   const steps = parseNetTraceSteps(bytes, artifact, {
     offset: input.offset,
     maxEvents: input.max_events,
+    exceptionPayloadBytes: input.max_exception_payload_bytes,
   });
   let step = steps.next();
   while (!step.done) {

@@ -44,9 +44,34 @@ File order is not guaranteed to be time order. To order events, compare
 `Microsoft-Windows-DotNETRuntime`. Identify those events by provider and event
 ID. For example, event ID 80 from that provider is an exception being thrown.
 
-REA does not decode event contents or turn stacks into method names.
-`payload_offset` and `payload_bytes` show where each event's contents sit in the
-file.
+`payload_offset` and `payload_bytes` locate the recorded contents of each
+event. Stack IDs are retained without resolving them to method names.
+
+## Read recorded .NET exceptions
+
+Set `max_exception_payload_bytes` to decode the payloads of
+`Microsoft-Windows-DotNETRuntime` event 80, version 1 (`ExceptionThrown_V1`),
+on the listed page. Other event payloads stay opaque. Omit this parameter to
+list headers only.
+
+```sh
+rea inspect-nettrace ./app.nettrace --max-exception-payload-bytes 1048576 --json
+```
+
+A decoded `exception_payload` contains the recorded exception type and
+message, instruction pointer, HRESULT, flags and CLR instance ID. The
+instruction pointer uses the recording's pointer width and is a historical
+address. The unmodified exception message may contain sensitive data.
+Conflicting definitions or an incomplete replacement definition leave a known
+metadata ID unresolved. REA retains those event headers and payload locations,
+and omits their event types and decoded exception fields.
+
+`source_coverage.payloads` counts decoded and unavailable payloads in the
+selected page for this event type. The event headers and trace totals are still
+returned when one payload is malformed, truncated or over budget. For
+`byte-budget-exceeded`, compare the event's `payload_bytes` with the reported
+`remaining_bytes`. Retry from its `ordinal` with a smaller `max_events` or a
+higher `max_exception_payload_bytes`, up to 4 MiB.
 
 ## Missing and lost events
 
@@ -81,6 +106,9 @@ such as a byte inside an event's contents, cannot be detected.
 
 `unknown-metadata` means events refer to a type the file never described. They
 stay in `events` and are counted in `summary.unknown_metadata_events`.
+`conflicting-metadata` also counts events with a metadata ID assigned to
+different event identities. Their headers stay visible, with no decoded
+payload or matching `event_types` entry.
 
 ## Large traces
 
@@ -100,3 +128,6 @@ summary and keeps the full result as described in the
 
 REA follows Microsoft's
 [NetTrace format description](https://github.com/microsoft/perfview/blob/main/src/TraceEvent/EventPipe/NetTraceFormat_v5.md).
+
+The supported exception layout is documented in
+[.NET runtime exception events](https://learn.microsoft.com/en-us/dotnet/fundamentals/diagnostics/runtime-exception-events#exceptionthrown_v1-event).

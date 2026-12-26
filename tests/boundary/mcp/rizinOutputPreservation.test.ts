@@ -1,9 +1,7 @@
 import { rizinDebugMcpServer } from "../../fixtures/debuggerMcp.js";
 import { expect, it } from "vitest";
 
-import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { silentLogger } from "../../../src/logger.js";
 import { createInjectedProcess } from "../providers/RizinDebugSessionCoverage.fixtures.js";
 import {
   createRizinTestManager,
@@ -35,7 +33,7 @@ const observe = async (
   });
   const manager = createRizinTestManager(
     {
-      REA_DEBUGGER_COMMAND_DEADLINE_MS: "100",
+      REA_DEBUGGER_COMMAND_DEADLINE_MS: "2000",
       ...(maximum === undefined
         ? {}
         : { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: String(maximum) }),

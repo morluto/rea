@@ -49,6 +49,7 @@ import {
   installedReaPackageEvidence,
   nixRegistrationLauncher,
   removedReaInstallation,
+  type RemovedReaInstallation,
 } from "./InstalledReaPackage.js";
 
 type PackageRunner = "npx" | "bunx";
@@ -714,7 +715,7 @@ export interface ClientRegistrationCommandFacts {
     | "unknown";
   readonly entrypoint: string | undefined;
   readonly installation?: "current" | "other";
-  readonly removedInstallation?: "npx" | "nix";
+  readonly removedInstallation?: RemovedReaInstallation;
   readonly independentFallback?: boolean;
   readonly package:
     | {

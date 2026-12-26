@@ -6,6 +6,8 @@ import { projectAnalysisError } from "../../../domain/analysisErrorProjection.js
 import { createHash } from "node:crypto";
 import { readFile, writeFile, open } from "node:fs/promises";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../../tests/support/closedAfterTest.js";
 import { ArtifactResourceScope } from "../../../resources/ArtifactResourceScope.js";
 import { PlaywrightTraceDecoder } from "./PlaywrightTraceDecoder.js";
 import { playwrightTraceFixture } from "../../../../tests/fixtures/playwrightTrace.js";
@@ -281,23 +283,19 @@ it("refuses other declared trace versions with verified archive identity", async
 });
 
 it("preserves opaque pre-cancellation without reading or claiming a source snapshot", async () => {
-  const resources = new ArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const controller = new AbortController();
   const reason = { reason: "owned caller" };
   controller.abort(reason);
-  try {
-    const result = await new PlaywrightTraceDecoder(resources).inspect(
-      "/unused.zip",
-      playwrightTraceLimits(),
-      controller.signal,
-    );
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cause).toBe(reason);
-    expect(result.error.partialObservation).toBeUndefined();
-  } finally {
-    await resources.close();
-  }
+  const result = await new PlaywrightTraceDecoder(resources).inspect(
+    "/unused.zip",
+    playwrightTraceLimits(),
+    controller.signal,
+  );
+  if (result.ok) throw new Error("Expected cancellation");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(reason);
+  expect(result.error.partialObservation).toBeUndefined();
 });
 
 it("keeps unsafe numeric literals exact instead of rounding recorded times", async () => {
@@ -461,6 +459,47 @@ it("distinguishes ambiguous and missing archive resource references", async () =
       interpretation: "partial",
       recording_completeness: "unknown",
     });
+  });
+});
+
+it("reports the fixed trace ZIP expansion allowance without suggesting a reader parameter", async () => {
+  const root = await createTestTempDirectory("rea-trace-expansion-");
+  const path = join(root, "trace.zip");
+  await writeFile(
+    path,
+    zstandardZipFixture(Buffer.from("x"), {
+      method: 0,
+      compressed: Buffer.from("x"),
+      declaredSize: 300 * 1024 ** 2,
+      name: "trace.trace",
+    }),
+  );
+  await withTraceResources(async (resources) => {
+    const result = await new PlaywrightTraceDecoder(resources).inspect(
+      path,
+      playwrightTraceLimits(),
+    );
+    if (result.ok) throw new Error("Expected an expansion refusal");
+    const error = projectAnalysisError(result.error);
+    expect(error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        resource: "capacity",
+        refusal: {
+          kind: "fixed_ceiling",
+          allowance_kind: "parser",
+          limit: 256 * 1024 ** 2,
+          unit: "bytes",
+        },
+        reported_limits: {
+          max_expanded_bytes: 256 * 1024 ** 2,
+          required_expanded_bytes: 300 * 1024 ** 2,
+        },
+      },
+    });
+    expect(error.message).not.toContain("artifact_limits");
+    expect(error.remediation.action).not.toContain("artifact_limits");
   });
 });
 

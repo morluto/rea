@@ -1,4 +1,4 @@
-import { CliOutcome, cliFailureOutcome } from "../../../src/cliLogging.js";
+import { CliOutcome, cliAnalysisFailure } from "../../../src/cliLogging.js";
 import { Writable } from "node:stream";
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
@@ -166,15 +166,17 @@ describe("token windows and CLI presentation policy", () => {
         destination,
       )!;
       const handled = await output.write(
-        cliFailureOutcome({
-          error: "Analysis failed",
-          code: "target_unavailable",
-          category: "unavailable",
-          message: "Artifact missing",
-          retryable: false,
-          remediation: { action: "Check the path." },
-          details: {},
-        }),
+        cliAnalysisFailure(
+          {
+            code: "target_unavailable",
+            category: "unavailable",
+            message: "Artifact missing",
+            retryable: false,
+            remediation: { action: "Check the path." },
+            details: {},
+          },
+          "Analysis failed",
+        ),
         {
           command: "fixture",
           duration: "0ms",

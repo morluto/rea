@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
@@ -8,7 +9,10 @@ import {
   fixtureUserStringHeap,
   managedPeFixtureTarget,
 } from "./ManagedPe.fixture.js";
-import { parseExceptionRegions } from "./ManagedMemberInstructionDecoder.js";
+import {
+  decodeInstructions,
+  parseExceptionRegions,
+} from "./ManagedMemberInstructionDecoder.js";
 
 const smallExceptionSection = (
   physicalSize: number,
@@ -98,7 +102,11 @@ const tinyBody = (il: readonly number[]) => {
     bytes,
     managedPeFixtureTarget(bytes),
   );
-  return { body: inspection.methods[0]?.body, coverage: inspection.coverage };
+  return {
+    body: inspection.methods[0]?.body,
+    coverage: inspection.coverage,
+    userStrings: inspection.user_strings,
+  };
 };
 
 it.each([0x20, 0x30])(
@@ -126,6 +134,84 @@ it.each([0x20, 0x30])(
     });
   },
 );
+
+describe("managed CIL section mapping", () => {
+  const inspect = (bytes: Buffer) =>
+    inspectManagedMembersBytes(bytes, managedPeFixtureTarget(bytes));
+
+  it.each([
+    [0x800, "malformed"],
+    [0x801, "malformed"],
+    [0x802, "present"],
+  ] as const)(
+    "bounds a method body by the section's virtual size %i",
+    (virtualSectionSize, status) => {
+      const complete = status === "present";
+      expect(
+        inspect(
+          buildManagedPeFixture({
+            virtualSectionSize,
+            ilBody: Buffer.from([0x06, 0x2a]),
+          }),
+        ),
+      ).toMatchObject({
+        methods: [
+          {
+            rva: 0x2800,
+            body: {
+              status,
+              normalized_il_sha256: complete ? expect.any(String) : null,
+            },
+          },
+        ],
+        coverage: { state: complete ? "complete" : "partial" },
+      });
+    },
+  );
+
+  it("reads no member through a section without a virtual size", () => {
+    expect(
+      inspect(buildManagedPeFixture({ virtualSectionSize: 0 })),
+    ).toMatchObject({
+      methods: [],
+      metadata: { status: "malformed" },
+      coverage: { state: "unavailable" },
+    });
+  });
+
+  it.each([0x800, 0x900])(
+    "tells raw padding from an overlapping virtual section (size %i)",
+    (virtualSectionSize) => {
+      const bytes = buildManagedPeFixture({ virtualSectionSize });
+      const coff = bytes.readUInt32LE(0x3c) + 4;
+      const second = coff + 20 + bytes.readUInt16LE(coff + 16) + 40;
+      bytes.writeUInt16LE(2, coff + 2);
+      bytes.write(".il", second, "ascii");
+      for (const [index, value] of [0x100, 0x2800, 0x100, 0x0a00].entries())
+        bytes.writeUInt32LE(value, second + 8 + index * 4);
+      const adjacent = virtualSectionSize === 0x800;
+      expect(inspect(bytes)).toMatchObject({
+        methods: [
+          {
+            rva: 0x2800,
+            body: adjacent
+              ? {
+                  status: "present",
+                  file_offset: 0x0a00,
+                  normalized_il_sha256: expect.any(String),
+                }
+              : {
+                  status: "malformed",
+                  normalized_il_sha256: null,
+                  issue: expect.stringContaining("ambiguous overlapping"),
+                },
+          },
+        ],
+        coverage: { state: adjacent ? "complete" : "partial" },
+      });
+    },
+  );
+});
 
 describe("managed CIL decoding", () => {
   it("reads fat method header size from the full flags-and-size word", () => {
@@ -379,7 +465,7 @@ describe("managed CIL prefix completion", () => {
     "retains decoded evidence but rejects a terminal %s prefix",
     (_label, prefix, prefixCount) => {
       const il = Buffer.from([0x00, ...prefix]);
-      const { body, coverage } = tinyBody([...il]);
+      const { body, coverage, userStrings } = tinyBody([...il]);
       expect(body).toMatchObject({
         status: "malformed",
         il_size: il.length,
@@ -390,6 +476,7 @@ describe("managed CIL prefix completion", () => {
         issue: "CIL prefix chain at IL offset 1 has no following instruction",
       });
       expect(coverage.state).toBe("partial");
+      expect(userStrings?.state).toBe("partial");
     },
   );
 
@@ -439,7 +526,7 @@ describe("managed CIL prefix completion", () => {
   });
 
   it("keeps a completed prefix chain present with its fingerprint", () => {
-    const { body, coverage } = tinyBody([
+    const { body, coverage, userStrings } = tinyBody([
       0xfe, 0x12, 1, 0xfe, 0x13, 0x4a, 0x2a,
     ]);
     expect(body).toMatchObject({
@@ -449,6 +536,7 @@ describe("managed CIL prefix completion", () => {
       issue: null,
     });
     expect(coverage.state).toBe("complete");
+    expect(userStrings?.state).toBe("complete");
   });
 });
 
@@ -1029,5 +1117,60 @@ describe("managed catch fact retention", () => {
         );
       expect(result.user_strings?.state).toBe("complete");
     },
+  );
+});
+
+const OPERAND_FORMS: Readonly<Record<string, readonly [number, string]>> = {
+  InlineNone: [0, "none"],
+  ShortInlineVar: [1, "variable"],
+  InlineVar: [2, "variable"],
+  ShortInlineI: [1, "constant"],
+  InlineI: [4, "constant"],
+  InlineI8: [8, "constant"],
+  ShortInlineR: [4, "constant"],
+  InlineR: [8, "constant"],
+  ShortInlineBrTarget: [1, "branch"],
+  InlineBrTarget: [4, "branch"],
+  InlineSwitch: [4, "switch"],
+  InlineMethod: [4, "method"],
+  InlineField: [4, "field"],
+  InlineType: [4, "type"],
+  InlineString: [4, "string"],
+  InlineSig: [4, "signature"],
+  InlineTok: [4, "token"],
+};
+
+it.each(
+  readFileSync(
+    new URL("../../tests/fixtures/managed-cil-opcodes.txt", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .slice(1)
+    .map((line) => line.split(" ") as [string, ...string[]]),
+)("decodes the .NET runtime's %s instructions", (form, ...instructions) => {
+  const [width, operandKind] = OPERAND_FORMS[form]!;
+  const decoded = instructions.map((instruction) => {
+    const [code, name] = instruction.split(":") as [string, string];
+    const opcode = Buffer.from(code, "hex");
+    const il = Buffer.concat([
+      opcode,
+      Buffer.alloc(width),
+      Buffer.from("2a", "hex"),
+    ]);
+    const { issue, parsed } = decodeInstructions(il);
+    return {
+      expected: { name, operandKind, next: opcode.length + width, issue: null },
+      actual: {
+        name: parsed[0]?.opcode,
+        operandKind: parsed[0]?.operandKind,
+        next: parsed[1]?.offset,
+        issue,
+      },
+    };
+  });
+  expect(decoded.map(({ actual }) => actual)).toEqual(
+    decoded.map(({ expected }) => expected),
   );
 });

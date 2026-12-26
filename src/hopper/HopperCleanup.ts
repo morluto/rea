@@ -2,6 +2,7 @@ import type { Socket } from "node:net";
 
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
 import { HopperProcessError } from "./HopperErrors.js";
 
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -29,6 +30,33 @@ import { parseHopperShutdownReply } from "./HopperReplyContracts.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { retainArtifactCommandCleanup } from "../providers/OwnedCommandCleanup.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
+
+export class HopperCleanupRetry {
+  #pending:
+    | {
+        readonly release: AnalysisCleanupRelease;
+        cleanupResources: readonly string[];
+      }
+    | undefined;
+
+  observe(outcome: Result<null, AnalysisError> | undefined): void {
+    if (outcome === undefined || outcome.ok) {
+      if (this.#pending === undefined) return;
+      this.#pending.cleanupResources = [];
+      this.#pending.release.confirm();
+      this.#pending = undefined;
+      return;
+    }
+    const { error } = outcome;
+    if (!error.cleanupIncomplete || error.hasCleanupOwner) return;
+    const owner = (this.#pending ??= {
+      release: new AnalysisCleanupRelease(),
+      cleanupResources: [],
+    });
+    owner.cleanupResources = error.cleanupResources;
+    owner.release.bind(error).bindCleanupResourceOwner(owner);
+  }
+}
 
 interface CleanupIssue {
   readonly resource: string;

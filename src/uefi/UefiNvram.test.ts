@@ -437,6 +437,23 @@ it("stops after max_stores EDK2 regions", () => {
   expect(limited.limitations.join(" ")).toContain("Stopped after 1 EDK2");
 });
 
+it("reports an EDK2 store signature cut before its header ends", () => {
+  const full = Buffer.alloc(0x80, 0xff);
+  guidBytes("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(full, 0);
+  full.writeUInt32LE(0x100, 16);
+  full.writeUInt8(0x5a, 20);
+  full.writeUInt8(0xfe, 21);
+  const image = full.subarray(0, 20);
+
+  const scan = scanEdk2VariableStores(image, 8);
+  expect(scan.stores).toEqual([]);
+  expect(scan.coverage).toBe("partial");
+  expect(scan.absent).toBe(false);
+  expect(scan.limitations).toEqual([
+    "EDK2 gEfiVariableGuid signature at 0x0 is truncated: 20 of 28 variable-store header bytes are present.",
+  ]);
+});
+
 it("keeps a truncated EDK2 store header with readable variables and partial coverage", () => {
   const full = Buffer.alloc(0x80, 0xff);
   guidBytes("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(full, 0);
@@ -527,44 +544,51 @@ it("keeps an EDK2 variable with a damaged name as name null", () => {
   ]);
 });
 
-it("preserves an enclosing non-authenticated EDK2 store when variable data embeds an authenticated header", () => {
-  const image = Buffer.alloc(0x200, 0xff);
-  const embedded = Buffer.alloc(28, 0xff);
-  guidBytes("aaf32c78-947b-439a-a180-2e144ec37792").copy(embedded, 0);
-  embedded.writeUInt32LE(0x80, 16);
-  embedded.writeUInt8(0x5a, 20);
-  embedded.writeUInt8(0xfe, 21);
+it.each([
+  { embeddedBytes: 28, trailingBytes: 412 },
+  { embeddedBytes: 16, trailingBytes: 0 },
+])(
+  "keeps the outer store complete when variable data holds $embeddedBytes bytes of an authenticated header with $trailingBytes bytes left over",
+  ({ embeddedBytes, trailingBytes }) => {
+    const nameBuf = Buffer.from("Outer\0", "utf16le");
+    const off = 28;
+    const dataStart = off + 32 + nameBuf.length;
+    const image = Buffer.alloc(dataStart + embeddedBytes + trailingBytes, 0xff);
+    const embedded = Buffer.alloc(28, 0xff);
+    guidBytes("aaf32c78-947b-439a-a180-2e144ec37792").copy(embedded, 0);
+    embedded.writeUInt32LE(0x80, 16);
+    embedded.writeUInt8(0x5a, 20);
+    embedded.writeUInt8(0xfe, 21);
 
-  guidBytes("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(image, 0);
-  image.writeUInt32LE(0x200, 16);
-  image.writeUInt8(0x5a, 20);
-  image.writeUInt8(0xfe, 21);
+    guidBytes("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(image, 0);
+    image.writeUInt32LE(image.length, 16);
+    image.writeUInt8(0x5a, 20);
+    image.writeUInt8(0xfe, 21);
 
-  const nameBuf = Buffer.from("Outer\0", "utf16le");
-  const off = 28;
-  image.writeUInt16LE(0x55aa, off);
-  image.writeUInt8(0x3f, off + 2);
-  image.writeUInt32LE(0x7, off + 4);
-  image.writeUInt32LE(nameBuf.length, off + 8);
-  image.writeUInt32LE(embedded.length, off + 12);
-  guidBytes("8be4df61-93ca-11d2-aa0d-00e098032b8c").copy(image, off + 16);
-  nameBuf.copy(image, off + 32);
-  embedded.copy(image, off + 32 + nameBuf.length);
+    image.writeUInt16LE(0x55aa, off);
+    image.writeUInt8(0x3f, off + 2);
+    image.writeUInt32LE(0x7, off + 4);
+    image.writeUInt32LE(nameBuf.length, off + 8);
+    image.writeUInt32LE(embeddedBytes, off + 12);
+    guidBytes("8be4df61-93ca-11d2-aa0d-00e098032b8c").copy(image, off + 16);
+    nameBuf.copy(image, off + 32);
+    embedded.copy(image, dataStart, 0, embeddedBytes);
 
-  const scan = scanEdk2VariableStores(image, 8);
-  expect(scan.coverage).toBe("complete");
-  expect(scan.stores).toHaveLength(1);
-  expect(scan.stores[0]).toMatchObject({
-    offset: 0,
-    authenticated: false,
-  });
-  expect(scan.stores[0]?.variables).toEqual([
-    expect.objectContaining({
-      name: "Outer",
-      dataLength: embedded.length,
-    }),
-  ]);
-});
+    const scan = scanEdk2VariableStores(image, 8);
+    expect(scan.coverage).toBe("complete");
+    expect(scan.stores).toHaveLength(1);
+    expect(scan.stores[0]).toMatchObject({
+      offset: 0,
+      authenticated: false,
+    });
+    expect(scan.stores[0]?.variables).toEqual([
+      expect.objectContaining({
+        name: "Outer",
+        dataLength: embeddedBytes,
+      }),
+    ]);
+  },
+);
 
 it("does not let a damaged oversized header hide a valid later EDK2 store", () => {
   const image = Buffer.alloc(0x200, 0xff);
