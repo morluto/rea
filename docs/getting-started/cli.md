@@ -1450,6 +1450,8 @@ establish complete coverage. When exporting
 The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.
+REA also quotes headers and cells containing `#` so readers that treat unquoted
+`#` as a comment marker can skip the metadata line without losing data.
 Values are emitted as UTF-8 without Unicode normalization. Missing and `null`
 cells are empty. In a single-column export, an empty cell is written as `""`
 so readers do not skip it as a blank line. Booleans and finite numbers use
