@@ -363,14 +363,14 @@ const parseUnit = (
     }
     draft.abbrev_offset = 0;
   }
-  if (draft.abbrev_offset > input.abbrev.length) {
+  const table = abbrev.get(draft.abbrev_offset);
+  if (table.kind === "out-of-range") {
     issue(
       "abbrev_offset_out_of_range",
       `Abbreviation offset ${String(draft.abbrev_offset)} is outside .debug_abbrev`,
     );
     return draft;
   }
-  const table = abbrev.get(draft.abbrev_offset);
   if (table.kind === "budget") {
     issue("abbrev_budget", table.message);
     return draft;
@@ -744,7 +744,7 @@ const lookupString = (
     issue("string_unresolved", "String section was not available");
     return null;
   }
-  if (offset < 0 || offset > section.length) {
+  if (offset < 0 || offset >= section.length) {
     issue("string_unresolved", "String offset is outside its section");
     return null;
   }
