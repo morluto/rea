@@ -50,6 +50,10 @@ type CliFailure =
     }
   | { readonly kind: "completedReport" | "command" };
 
+type CliFailureProjector = (
+  failure: AnalysisErrorProjection,
+) => AnalysisErrorProjection;
+
 export class CliOutcome<Value = unknown> {
   constructor(
     readonly value: Value,
@@ -64,15 +68,8 @@ export class CliOutcome<Value = unknown> {
         : this.value;
   }
 
-  projectFailure(project: <T>(value: T) => T): CliOutcome {
-    if (this.failure?.kind !== "analysis") return this;
-    const value = project(this.value);
-    if (value === this.value) return this;
-    const projection =
-      this.failure.projection === this.value
-        ? (value as AnalysisErrorProjection)
-        : project(this.failure.projection);
-    return new CliOutcome(value, { ...this.failure, projection });
+  projectFailure(_project: CliFailureProjector): CliOutcome {
+    return this;
   }
 }
 
@@ -106,6 +103,10 @@ export class CliAnalysisFailure extends CliOutcome<AnalysisErrorProjection> {
     );
   }
 
+  override projectFailure(project: CliFailureProjector): CliAnalysisFailure {
+    return this.withProjection(project(this.projection));
+  }
+
   withProjection(projection: AnalysisErrorProjection): CliAnalysisFailure {
     return projection === this.projection
       ? this
@@ -113,10 +114,22 @@ export class CliAnalysisFailure extends CliOutcome<AnalysisErrorProjection> {
   }
 }
 
-export const cliNestedAnalysisFailure = (
-  projection: AnalysisErrorProjection,
-): CliOutcome<JsonValue> =>
-  new CliOutcome({ error: projection }, canonicalFailure(projection));
+export class CliNestedAnalysisFailure extends CliOutcome<{
+  readonly error: AnalysisErrorProjection;
+}> {
+  constructor(projection: AnalysisErrorProjection) {
+    super({ error: projection }, canonicalFailure(projection));
+  }
+
+  override projectFailure(
+    project: CliFailureProjector,
+  ): CliNestedAnalysisFailure {
+    const projection = project(this.value.error);
+    return projection === this.value.error
+      ? this
+      : new CliNestedAnalysisFailure(projection);
+  }
+}
 
 export const cliAnalysisFailure = (
   projection: AnalysisErrorProjection,

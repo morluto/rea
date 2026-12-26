@@ -2,6 +2,8 @@ import { sha256 as hash } from "../../tests/support/sha256.js";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   fixtureDosLoadImage,
@@ -99,20 +101,16 @@ it.each([41, 170])(
     const directory = await createTestTempDirectory("rea-mz-identity-");
     const path = join(directory, "inert.exe");
     await writeFile(path, fixture.bytes);
-    const handle = await open(path, "r");
-    try {
-      expect(
-        await attestGhidraDosSnapshot(
-          handle,
-          fixture.bytes.length,
-          path,
-          fixture.sha256,
-          fixture.observation,
-        ),
-      ).toMatchObject({ ok: false, error: expect.stringContaining("digest") });
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r"));
+    expect(
+      await attestGhidraDosSnapshot(
+        handle,
+        fixture.bytes.length,
+        path,
+        fixture.sha256,
+        fixture.observation,
+      ),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("digest") });
   },
 );
 
@@ -135,23 +133,19 @@ it.each(["ZZZZ", "NE00"])(
     const directory = await createTestTempDirectory("rea-mz-signature-");
     const path = join(directory, "inert.exe");
     await writeFile(path, fixture.bytes);
-    const handle = await open(path, "r");
-    try {
-      const result = await attestGhidraDosSnapshot(
-        handle,
-        fixture.bytes.length,
-        path,
-        fixture.sha256,
-        fixture.observation,
-      );
-      expect(result).toMatchObject(
-        signature === "ZZZZ"
-          ? { ok: true, value: { status: "verified" } }
-          : { ok: false, error: expect.stringContaining("Windows new header") },
-      );
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r"));
+    const result = await attestGhidraDosSnapshot(
+      handle,
+      fixture.bytes.length,
+      path,
+      fixture.sha256,
+      fixture.observation,
+    );
+    expect(result).toMatchObject(
+      signature === "ZZZZ"
+        ? { ok: true, value: { status: "verified" } }
+        : { ok: false, error: expect.stringContaining("Windows new header") },
+    );
   },
 );
 
@@ -205,19 +199,15 @@ it.each([
     const directory = await createTestTempDirectory("rea-mz-extent-");
     const path = join(directory, "inert.exe");
     await writeFile(path, fixture.bytes);
-    const handle = await open(path, "r");
-    try {
-      await expect(
-        attestGhidraDosSnapshot(
-          handle,
-          fixture.bytes.length,
-          path,
-          fixture.sha256,
-          fixture.observation,
-        ),
-      ).resolves.toEqual({ ok: false, error });
-    } finally {
-      await handle.close();
-    }
+    const handle = closedAfterTest(await open(path, "r"));
+    await expect(
+      attestGhidraDosSnapshot(
+        handle,
+        fixture.bytes.length,
+        path,
+        fixture.sha256,
+        fixture.observation,
+      ),
+    ).resolves.toEqual({ ok: false, error });
   },
 );
