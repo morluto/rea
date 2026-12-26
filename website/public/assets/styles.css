@@ -3470,6 +3470,9 @@ html[dir="rtl"] .scroll-progress {
   .guide-route span {
     color: #000;
   }
+  main details::details-content {
+    content-visibility: visible;
+  }
   pre {
     white-space: pre-wrap;
   }

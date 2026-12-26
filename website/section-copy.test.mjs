@@ -739,6 +739,40 @@ await test("canceled copy actions preserve the clipboard and the page address", 
   assert.equal(page.url(), "https://rea.tools/");
 });
 
+await test("print includes collapsed FAQ answers and nested setup commands", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/*", (route) => route.abort());
+  for (const [guide, selector] of [
+    ["faq", "#faq-setup"],
+    ["get-started", "#node-windows"],
+  ]) {
+    await t.test(guide, async () => {
+      await page.setContent(
+        await readFile(
+          new URL(`public/${guide}/index.html`, import.meta.url),
+          "utf8",
+        ),
+      );
+      await page.addStyleTag({
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+      const visible = () =>
+        page.locator(selector).evaluate((node) => node.checkVisibility());
+      assert.equal(await visible(), false);
+      await page.emulateMedia({ media: "print" });
+      assert.equal(await visible(), true);
+      await page.emulateMedia({ media: "screen" });
+      assert.equal(await visible(), false);
+    });
+  }
+});
+
 await test("printed setup commands wrap instead of clipping the download URL", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
