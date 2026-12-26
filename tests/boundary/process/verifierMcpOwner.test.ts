@@ -9,7 +9,13 @@ import {
   createVerifierMcpOwner,
   VerifierStdioTransport,
   withLoggedVerifierMcpClient,
+  withFixtureMcpClient,
 } from "../../../scripts/lib/verifier-mcp-owner.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "../../../scripts/lib/verifier-fixture.mjs";
+import { verifierFailureReasons } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
@@ -44,33 +50,96 @@ it.each(["initialize", "discovery"])(
   },
 );
 
-it.each(["initialize", "discovery"])(
-  "owns and closes the logged verifier when %s fails",
-  async (mode) => {
-    const workspace = await createTestTempDirectory("rea-logged-mcp-owner-");
-    const exitMarker = join(workspace, "exit.txt");
-    const ownershipMarker = join(workspace, "ownership.txt");
-    await expect(
-      withLoggedVerifierMcpClient(
-        {
-          entrypoint: verifierMcpFailure,
-          cwd: process.cwd(),
-          env: {
-            REA_TEST_EXIT_MARKER: exitMarker,
-            REA_TEST_FAILURE_MODE: mode,
-            REA_TEST_OWNERSHIP_MARKER: ownershipMarker,
-          },
-          name: "logged-verifier-owner-test",
-        },
-        async (client: Client) => {
-          await client.listTools();
-        },
-      ),
-    ).rejects.toThrow(`intentional ${mode} failure`);
-    expect(await readFile(ownershipMarker, "utf8")).toBe("owned");
-    expect(await readFile(exitMarker, "utf8")).toBe("exited");
+const verifierOptions = (workspace: string, mode: string) => ({
+  name: "verifier-owner-test",
+  env: {
+    REA_TEST_EXIT_MARKER: join(workspace, "exit.txt"),
+    REA_TEST_FAILURE_MODE: mode,
+    REA_TEST_OWNERSHIP_MARKER: join(workspace, "ownership.txt"),
+  },
+});
+
+it.each([
+  ["logged", "initialize"],
+  ["logged", "discovery"],
+  ["fixture", "initialize"],
+  ["fixture", "discovery"],
+] as const)(
+  "owns and closes the %s verifier when %s fails",
+  async (kind, mode) => {
+    const fixture = await VerifierFixture.open({
+      prefix: "rea-verifier-owner-",
+      private: false,
+    });
+    await withVerifierFixture(fixture, async () => {
+      const options = verifierOptions(fixture.path, mode);
+      const discover = async (client: Client) => {
+        await client.listTools();
+      };
+      const verification =
+        kind === "logged"
+          ? withLoggedVerifierMcpClient(
+              {
+                ...options,
+                entrypoint: verifierMcpFailure,
+                cwd: process.cwd(),
+              },
+              discover,
+            )
+          : withFixtureMcpClient(
+              {
+                ...options,
+                fixture,
+                command: process.execPath,
+                args: [verifierMcpFailure],
+              },
+              discover,
+            );
+      await expect(verification).rejects.toThrow(`intentional ${mode} failure`);
+      expect(
+        await readFile(options.env.REA_TEST_OWNERSHIP_MARKER, "utf8"),
+      ).toBe("owned");
+      expect(await readFile(options.env.REA_TEST_EXIT_MARKER, "utf8")).toBe(
+        "exited",
+      );
+    });
   },
 );
+
+it("preserves the failed request when fixture cleanup also needs a retry", async () => {
+  const fixture = await VerifierFixture.open({
+    prefix: "rea-verifier-retry-",
+    private: false,
+  });
+  let attempts = 0;
+  const failure = await withVerifierFixture(fixture, () =>
+    withFixtureMcpClient(
+      {
+        ...verifierOptions(fixture.path, "discovery"),
+        fixture: {
+          closeEarly: (tasks) =>
+            fixture.closeEarly([
+              ...tasks,
+              () => {
+                if (++attempts === 1) throw new Error("auxiliary close failed");
+              },
+            ]),
+        },
+        command: process.execPath,
+        args: [verifierMcpFailure],
+      },
+      async (client) => {
+        await client.listTools();
+      },
+    ),
+  ).catch((cause: unknown) => cause);
+  expect(verifierFailureReasons(failure)).toEqual([
+    "intentional discovery failure",
+    "auxiliary close failed",
+  ]);
+  expect(attempts).toBe(2);
+  expect(fixture.released).toBe(true);
+});
 
 it("retains an owner after failed cleanup and retries every close", async () => {
   const failure = new Error("discovery failed");

@@ -27,3 +27,17 @@ export function withLoggedVerifierMcpClient(
   },
   useClient: (client: Client) => void | Promise<void>,
 ): Promise<void>;
+
+export function withFixtureMcpClient(
+  options: {
+    readonly fixture: Pick<
+      import("./verifier-fixture.mjs").VerifierFixture,
+      "closeEarly"
+    >;
+    readonly command: string;
+    readonly args: readonly string[];
+    readonly env: Readonly<NodeJS.ProcessEnv>;
+    readonly name: string;
+  },
+  useClient: (client: Client) => void | Promise<void>,
+): Promise<void>;
