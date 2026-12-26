@@ -17,6 +17,7 @@ import {
   PARTIAL_OBSERVATION_DELIVERY,
 } from "../domain/agentResultBudget.js";
 import {
+  AnalysisInputError,
   AnalysisResourceConstraintError,
   cancelledBy,
   OwnerCancellation,
@@ -142,6 +143,94 @@ const deliver = (
 
 const deliveryOf = (result: { readonly structuredContent?: unknown }) =>
   (result.structuredContent as { readonly delivery?: unknown }).delivery;
+
+it.each(["successful", "partial"] as const)(
+  "stops sizing %s Evidence before building its summary when cancellation is queued",
+  async (kind) => {
+    const evidence = await largeEntropyEvidence();
+    const ledger = new EvidenceLedger();
+    const summarize = vi.fn(() => ({ ok: true as const, value: evidence }));
+    const delivery = new ToolResultDelivery(
+      64 * 1024 * 1024,
+      undefined,
+      undefined,
+      String(VALID_SEED_BYTES),
+      summarize,
+    );
+    const request = new McpToolRequest(1, contract.name);
+    request.deliverySelection = { detail: undefined, pageable: true };
+    const failure = new AnalysisInputError(
+      contract.name,
+    ).retainPartialObservation(evidence);
+    const record = ledger.record.bind(ledger);
+    const jsonParts = jsonSerialization.jsonParts;
+    const started = vi.fn();
+    const exhausted = vi.fn();
+    const closed = vi.fn();
+    const serialize = vi
+      .spyOn(jsonSerialization, "jsonParts")
+      .mockImplementation(function* (value, pretty) {
+        if (
+          summarize.mock.calls.length > 0 ||
+          value === null ||
+          typeof value !== "object" ||
+          !("evidence_id" in value) ||
+          value.evidence_id !== evidence.evidence_id
+        ) {
+          yield* jsonParts(value, pretty);
+          return;
+        }
+        started();
+        try {
+          yield* jsonParts(value, pretty);
+          exhausted();
+        } finally {
+          closed();
+        }
+      });
+    const dispatched = new Promise<void>((resolve) => {
+      setImmediate(() => {
+        request.cancel(OwnerCancellation.ownerClosed);
+        resolve();
+      });
+    });
+    try {
+      const result = await runMcpToolRequest(request, () =>
+        kind === "successful"
+          ? delivery.toSummarizableEvidenceToolResult(
+              evidence,
+              contract,
+              record(evidence),
+              undefined,
+              record,
+            )
+          : delivery.toPartialErrorToolResult(failure, false, record),
+      );
+      await dispatched;
+
+      expect(summarize).not.toHaveBeenCalled();
+      expect(started).toHaveBeenCalledOnce();
+      expect(exhausted).not.toHaveBeenCalled();
+      expect(closed).toHaveBeenCalledOnce();
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          details: {
+            partial_observation: {
+              kind: "retained-evidence",
+              evidence_id: evidence.evidence_id,
+            },
+          },
+        },
+      });
+      expect(ledger.get(evidence.evidence_id)).toEqual(evidence);
+      expect(ledger.statistics().evidenceRecords).toBe(1);
+    } finally {
+      await dispatched;
+      serialize.mockRestore();
+    }
+  },
+);
 
 const frameBytes = (result: unknown): number => {
   const measured = measureMcpResultWithinBudget(
