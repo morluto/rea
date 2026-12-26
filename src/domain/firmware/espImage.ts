@@ -187,7 +187,13 @@ const ESP32_LAYOUT: EspImageLayout<EspImageMetadata> = {
   headerBytes: ESP_IMAGE_HEADER_BYTES,
   admitHeader: (header, fileSize) => {
     const recognized = recognizeHeader(header, fileSize);
-    if (recognized === "esp-image") return undefined;
+    if (recognized === "esp-image")
+      return header.subarray(19, 23).some((byte) => byte !== 0)
+        ? {
+            kind: "malformed",
+            message: "ESP image header reserved bytes are nonzero.",
+          }
+        : undefined;
     return recognized === "esp8266"
       ? { kind: "unsupported", message: ESP8266_REFUSAL }
       : {
