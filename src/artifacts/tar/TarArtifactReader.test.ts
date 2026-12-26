@@ -880,6 +880,40 @@ describe("gzip expansion", () => {
     }
   });
 
+  it("preserves the decoded position across buffered reads, skips and EOF", async () => {
+    const plain = Buffer.alloc(50_000, "0123456789abcdefg");
+    const path = await write("stream.gz", gzipSync(plain));
+    const handle = await open(path, "r");
+    const { size } = await handle.stat();
+    let charged = 0;
+    const stream = new GzipTarStream(handle, size, (bytes) => {
+      charged += bytes;
+    });
+    try {
+      expect(await stream.read(511)).toEqual(plain.subarray(0, 511));
+      const signal = AbortSignal.abort(new Error("caller cancelled"));
+      await expect(stream.read(7, signal)).rejects.toMatchObject({
+        reason: "cancelled",
+      });
+      await expect(stream.skip(7, signal)).rejects.toMatchObject({
+        reason: "cancelled",
+      });
+      expect(stream.position).toBe(511);
+      expect(await stream.skip(16_000)).toBe(16_000);
+      expect(stream.position).toBe(16_511);
+      expect(await stream.read(20_000)).toEqual(plain.subarray(16_511, 36_511));
+      expect(await stream.skip(1_200)).toBe(1_200);
+      expect(await stream.read(7)).toEqual(plain.subarray(37_711, 37_718));
+      expect(await stream.skip(plain.length)).toBe(plain.length - 37_718);
+      expect(stream.position).toBe(plain.length);
+      expect(await stream.read(1)).toHaveLength(0);
+      expect(charged).toBe(plain.length);
+    } finally {
+      stream.close();
+      await handle.close();
+    }
+  });
+
   it("serves members opened out of archive order from a fresh decompression", async () => {
     const path = await write(
       "archive.tar.gz",
