@@ -19,6 +19,8 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { pe } from "../domain/binaryTarget.fixture.js";
+import { buildIso9660Image } from "../domain/iso9660/iso9660.fixture.js";
+import { vpk } from "../domain/vpk.fixture.js";
 import { nodeSeaElf } from "./nodeSea/NodeSea.fixture.js";
 import * as nodeSeaLocation from "./nodeSea/NodeSeaLocation.js";
 import * as bunLayout from "./bun/BunModuleGraphLayout.js";
@@ -6226,5 +6228,58 @@ describe("ReleaseExposureReader inventory reuse regressions", () => {
       },
     ]);
     expect(scanned.pdb).toMatchObject({ examined: 1, failed: 0, paths: [] });
+  });
+});
+
+describe("ReleaseExposureReader members stored in separate ranges", () => {
+  const first = `run();${" ".repeat(2041)}\n`;
+  const rest = `//# sourceMappingURL=data:application/json;base64,${emptyModuleSourceMap().toString("base64")}\n`;
+  const script = Buffer.from(first + rest);
+
+  it.each([
+    [
+      "a split VPK member",
+      "app.vpk",
+      () =>
+        vpk([
+          {
+            extension: "js",
+            directory: " ",
+            name: "app",
+            preload: Buffer.from(first),
+            data: Buffer.from(rest),
+          },
+        ]),
+    ],
+    [
+      "a fragmented ISO 9660 file",
+      "app.iso",
+      () =>
+        buildIso9660Image({
+          files: [
+            {
+              path: "app.js",
+              bytes: script,
+              extents: [first.length, rest.length],
+              fragmented: true,
+            },
+          ],
+        }).bytes,
+    ],
+  ])("reads every range of %s", async (_, name, build) => {
+    const root = await createTestTempDirectory("rea-release-ranges-");
+    const path = join(root, name);
+    await writeFile(path, build());
+    const reader = closedAfterTest(new ReleaseExposureReader());
+    const texts: string[] = [];
+    const result = await reader.inspect({ path }, undefined, (text) => {
+      texts.push(text);
+    });
+    if (!result.ok) throw result.error;
+    expect(texts).toEqual([script.toString()]);
+    expect(result.value.source_maps).toMatchObject({
+      embedded: 1,
+      embedded_paths: ["app.js"],
+    });
   });
 });
