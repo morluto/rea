@@ -350,6 +350,69 @@ describe("Qt resources inside a program", () => {
     expect(read).toEqual({ "color.icc": data.toString() });
   });
 
+  it("lists several files without content when two starts fit all of them", async () => {
+    const [first, second] = [300, 284].map((length) => {
+      const data = Buffer.alloc(300, 0x41);
+      data.writeUInt32BE(length, 12);
+      return data;
+    });
+    const located = await locateEmbeddedQtResources(
+      bufferByteSource(
+        embedQtTables(
+          carrier,
+          buildQtTables([
+            { path: "a", data: first! },
+            { path: "b", data: second! },
+          ]),
+          { order: "data-first", alignment: 16 },
+        ),
+      ),
+      LIMITS,
+    );
+    expect(located).toMatchObject([{ dataOffset: null }]);
+  });
+
+  it("does not use alignment as evidence when the tables are packed", async () => {
+    const data = Buffer.alloc(300, 0x41);
+    data.writeUInt32BE(300 - 8 - 4, 8);
+    const located = await locateEmbeddedQtResources(
+      bufferByteSource(
+        embedQtTables(
+          Buffer.alloc(1025, 0x42),
+          buildQtTables([{ path: "color.icc", data }]),
+          { order: "data-first", alignment: 1 },
+        ),
+      ),
+      LIMITS,
+    );
+    expect(located).toMatchObject([{ dataOffset: null }]);
+  });
+
+  it("counts whole names against the directory limit", async () => {
+    const source = bufferByteSource(
+      embedQtTables(
+        carrier,
+        buildQtTables([{ path: "n".repeat(1000), data: "x" }]),
+        { order: "tree-first", alignment: 1 },
+      ),
+    );
+    const bytes = 2 * 22 + 6 + 2000;
+    await expect(
+      locateEmbeddedQtResources(source, {
+        ...LIMITS,
+        directory_bytes: bytes - 1,
+      }),
+    ).rejects.toMatchObject({
+      readerLimit: { parameter: "artifact_limits.qt_rcc.directory_bytes" },
+    });
+    expect(
+      await locateEmbeddedQtResources(source, {
+        ...LIMITS,
+        directory_bytes: bytes,
+      }),
+    ).toHaveLength(1);
+  });
+
   it("lists files without content when two starts are equally likely", async () => {
     const data = Buffer.alloc(300, 0x41);
     data.writeUInt32BE(300 - 108 - 4, 108);
