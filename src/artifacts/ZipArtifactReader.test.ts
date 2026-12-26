@@ -827,6 +827,7 @@ describe("ZipArtifactReader decompression budget", () => {
       expect((await iterator.next()).value?.declaredSize).toBe(half);
       await expect(iterator.next()).rejects.toMatchObject({
         reason: "limit",
+        boundary: "capacity",
         readerLimit: {
           parameter: "artifact_limits.expanded_bytes",
           effective_value: MINIMUM_ARTIFACT_EXPANDED_BYTES,
@@ -858,6 +859,7 @@ describe("ZipArtifactReader decompression budget", () => {
         const refused = iterator.next();
         await expect(refused).rejects.toMatchObject({
           reason: "limit",
+          boundary: "capacity",
           readerLimit: { lower_bound: lower, can_increase: true },
           message: expect.stringContaining(
             "at least " + String(lower) + " bytes",
