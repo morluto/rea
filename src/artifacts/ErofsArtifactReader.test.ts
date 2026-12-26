@@ -55,6 +55,20 @@ const tree: readonly ErofsFixtureNode[] = [
   { path: "empty" },
 ];
 
+it("reports nonzero reserved superblock bytes as unknown coverage", async () => {
+  for (const offset of [104, 127]) {
+    const { bytes } = buildErofsImage(tree);
+    bytes[1024 + offset] = 1;
+    const image = await listing(bytes);
+    expect(image.coverage).toEqual({
+      status: "unknown",
+      limitations: [
+        `EROFS superblock reserved bytes at 0x468..0x47F contain 1 nonzero byte(s), the first at offset 0x${(1024 + offset).toString(16)}; they are not interpreted.`,
+      ],
+    });
+  }
+});
+
 it("lists the tree with owners, links and special nodes", async () => {
   const { bytes, inodes } = buildErofsImage(tree);
   const image = await listing(bytes);

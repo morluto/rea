@@ -76,6 +76,10 @@ export interface ErofsSuperblock {
   readonly features: ReadonlySet<string>;
   readonly uuid: string;
   readonly volumeName: string | null;
+  readonly reservedBytes: {
+    readonly count: number;
+    readonly firstOffset: number;
+  } | null;
 }
 
 export const erofsFields = (bytes: Buffer): BinaryReader =>
@@ -186,6 +190,15 @@ export const readErofsSuperblock = async (
       : 0;
   const wide = (at: number, field: string) =>
     safeNumber(bytes.word(at, 64), SUPERBLOCK_OFFSET + at, field);
+  const reserved = bytes.bytes.subarray(104, SUPERBLOCK_BYTES);
+  const firstReserved = reserved.findIndex((byte) => byte !== 0);
+  const reservedBytes =
+    firstReserved < 0
+      ? null
+      : {
+          count: reserved.filter((byte) => byte !== 0).length,
+          firstOffset: SUPERBLOCK_OFFSET + 104 + firstReserved,
+        };
   return {
     blockBits,
     blockSize,
@@ -206,6 +219,7 @@ export const readErofsSuperblock = async (
     features,
     uuid: filesystemUuid(bytes.bytes.subarray(48, 64)),
     volumeName: paddedFilesystemText(bytes.bytes.subarray(64, 80)),
+    reservedBytes,
   };
 };
 
