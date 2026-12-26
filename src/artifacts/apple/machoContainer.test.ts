@@ -21,6 +21,7 @@ import {
   readFatContainerHeader,
   readFatSliceDeclarations,
   readMachoHeaderPrefixFacts,
+  validateFatSlice,
 } from "../../domain/apple/machoContainer.js";
 
 const classify = (bytes: Uint8Array) => {
@@ -208,6 +209,24 @@ it("preserves explicit unknown slice evidence instead of falling back to retaine
     state: "needs-slice-header",
     offsets: [offset],
   });
+});
+
+it("rejects a nonzero FAT64 reserved field through the shared slice admission", () => {
+  const thin = machoImage({ cpu: CPU.arm64 });
+  const bytes = fatImage([{ cpu: CPU.arm64, bytes: thin }], true);
+  new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint32(
+    8 + 28,
+    1,
+    false,
+  );
+  const header = readFatContainerHeader(bytes, bytes.byteLength);
+  expect(header.state).toBe("parsed");
+  if (header.state !== "parsed") return;
+  const slice = header.slices[0];
+  expect(slice).toBeDefined();
+  expect(validateFatSlice(slice!, bytes.byteLength, header.tableEnd)).toBe(
+    "FAT64 architecture 0 has a nonzero reserved field",
+  );
 });
 
 describe("FAT Mach-O identity", () => {
