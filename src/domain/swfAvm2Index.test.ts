@@ -87,6 +87,7 @@ it.each([
     for (const [op, operation] of [
       [0x66, "getproperty"],
       [0x59, "getdescendants"],
+      [0x6a, "deleteproperty"],
     ] as const) {
       expect(infer([0xd1, 0xd2, op, 1, 0x48], options)).toEqual({
         status: "inferred",
@@ -104,11 +105,24 @@ it.each([
         offset: 3,
       });
     }
-    expect(infer([0xd1, 0xd2, 0x6a, 1, 0x48], options)).toEqual({
-      status: "unsupported",
+    const write = [0xd1, 0xd2, 0xd3, 0x61, 1, 0x47];
+    expect(infer(write, options)).toEqual({
+      status: "inferred",
+      source: `AVM2.setproperty(items, AVM2.${label}(1, key), value);`,
+    });
+    expect(infer(write.slice(1), options)).toEqual({
+      status: "malformed",
       offset: 2,
     });
-    expect(infer([0xd1, 0xd2, 0xd3, 0x61, 1, 0x47], options)).toEqual({
+    expect(infer(write, { ...options, receiver: "AVM2" })).toEqual({
+      status: "unsupported",
+      offset: 3,
+    });
+    expect(infer([0x5e, 2, ...write.slice(1)], options)).toEqual({
+      status: "unsupported",
+      offset: 4,
+    });
+    expect(infer([0xd1, 0xd2, 0xd3, 0x68, 1, 0x47], options)).toEqual({
       status: "unsupported",
       offset: 3,
     });
@@ -122,6 +136,40 @@ it("reads the receiver before the key and evaluates both calls once", () => {
     status: "inferred",
     source:
       "return AVM2.getproperty((items).draw(), AVM2.multinameLA(1, (key).draw()));",
+  });
+});
+
+it("evaluates the receiver, key and replacement once in that order", () => {
+  const call = [0x46, 2, 0];
+  const code = [0xd1, ...call, 0xd2, ...call, 0xd3, ...call, 0x61, 1, 0x47];
+  expect(infer(code, { kind: 28 })).toEqual({
+    status: "inferred",
+    source:
+      "AVM2.setproperty((items).draw(), AVM2.multinameLA(1, (key).draw()), (value).draw());",
+  });
+});
+
+it("keeps the internal namespace set Royale uses to delete an attribute", () => {
+  const code = [0xd1, 0xd2, 0x6a, 1, 0x48];
+  expect(infer(code, { kind: 28, ns: 23 })).toEqual({
+    status: "inferred",
+    source: "return AVM2.deleteproperty(items, AVM2.multinameLA(1, key));",
+  });
+});
+
+it("keeps a deletion when the script discards or branches on its result", () => {
+  const drop = [0xd1, 0xd2, 0x6a, 1];
+  const options = { kind: 28 };
+  const call = "AVM2.deleteproperty(items, AVM2.multinameLA(1, key))";
+  expect(infer([...drop, 0x29, 0x47], options)).toEqual({
+    status: "inferred",
+    source: `${call};`,
+  });
+  expect(
+    infer([...drop, 0x12, 2, 0, 0, 0x26, 0x48, 0x27, 0x48], options),
+  ).toEqual({
+    status: "inferred",
+    source: `if (${call}) {\n  return true;\n}\nreturn false;`,
   });
 });
 
@@ -147,6 +195,10 @@ it.each([
   { set: [0] },
   { index: 0 },
 ])("leaves unresolved namespace sets unsupported for %j", (options) => {
+  expect(infer([0xd1, 0xd2, 0xd3, 0x61, 1, 0x47], options)).toEqual({
+    status: "unsupported",
+    offset: 3,
+  });
   expect(infer([0xd1, 0xd2, 0x6a, 1, 0x48], options)).toEqual({
     status: "unsupported",
     offset: 2,
