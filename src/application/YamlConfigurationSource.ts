@@ -5,6 +5,7 @@ import {
   isScalar,
   isSeq,
   Pair,
+  Scalar,
   visit,
   YAMLMap,
   type Document,
@@ -55,6 +56,18 @@ export const yamlConfigurationStringTag = (tag: Tags[number]): Tags[number] => {
           );
         if (value.endsWith("\n") && /^[ \t\n]+$/u.test(value))
           return JSON.stringify(value);
+        if (
+          item.type === Scalar.BLOCK_FOLDED &&
+          /(?:^|\n)[ \t]+\n/u.test(value)
+        )
+          return stringify(
+            item,
+            {
+              ...context,
+              options: { ...context.options, blockQuote: "literal" },
+            },
+            ...rest,
+          );
       }
       return stringify(item, context, ...rest);
     },

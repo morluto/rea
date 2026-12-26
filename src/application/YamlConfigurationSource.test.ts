@@ -27,16 +27,32 @@ describe.each([
     stringify: stringifyGooseConfigurationYaml,
   },
 ])("$client YAML strings", ({ section, edit, parse, stringify }) => {
-  it("keeps a single-space line in an unrelated prompt through setup and removal", () => {
-    const prompt = "Always answer in Chinese.\n \nPreserve user preferences.";
-    const source = `prompt: ${JSON.stringify(prompt)} # personal\n`;
-    const path = [section, "rea"];
-    const added = edit(source, path, { enabled: true });
-    for (const text of [added, edit(added, path, undefined)]) {
-      expect(parse(text)).toMatchObject({ prompt });
-      expect(text).toContain("# personal");
-    }
-  });
+  it.each([
+    {
+      style: "double-quoted",
+      source:
+        'prompt: "Always answer in Chinese.\\n \\nPreserve user preferences." # personal\n',
+      prompt: "Always answer in Chinese.\n \nPreserve user preferences.",
+    },
+    {
+      style: "folded",
+      source:
+        "prompt: >- # personal\n  Example:\n    print(42)\n    \n  Explain the output.\n",
+      prompt: "Example:\n  print(42)\n  \nExplain the output.",
+    },
+  ])(
+    "keeps whitespace in a $style prompt through setup and removal",
+    ({ source, prompt }) => {
+      const path = [section, "rea"];
+      const other = "summary: >-\n  Other prompt\n";
+      const added = edit(source + other, path, { enabled: true });
+      for (const text of [added, edit(added, path, undefined)]) {
+        expect(parse(text)).toMatchObject({ prompt });
+        expect(text).toContain("# personal");
+        expect(text).toContain(other);
+      }
+    },
+  );
 
   it("preserves spaces and tabs when a new value contains only blank lines", () => {
     const settings = { separator: "\n \n", indent: "\t\n \n" };
