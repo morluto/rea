@@ -223,9 +223,16 @@ it("filters deeply nested row arrays without losing literal keys or positions", 
   let rows: unknown = [{ name: "first", " id": 7, id: 8 }, { name: "last" }];
   for (let level = 0; level < depth; level++) rows = [rows];
   const nested = (text: string) => "[".repeat(depth) + text + "]".repeat(depth);
-  expect((await runFilteredCli(rows, "json", "[0]")).trim()).toBe(
-    nested('[{"name":"first"," id":7,"id":8},{"name":"last"}]'),
-  );
+  for (const filter of ["[0]", "[0],name", "name,[0]"]) {
+    expect((await runFilteredCli(rows, "json", filter)).trim()).toBe(
+      nested('[{"name":"first"," id":7,"id":8},{"name":"last"}]'),
+    );
+  }
+  for (const filter of ["[1],name", "name,[0][1]"]) {
+    expect((await runFilteredCli(rows, "json", filter)).trim()).toBe(
+      nested('[{"name":"first"},{"name":"last"}]'),
+    );
+  }
   expect((await runFilteredCli(rows, "json", "name")).trim()).toBe(
     nested('["first","last"]'),
   );
