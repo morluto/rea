@@ -244,6 +244,12 @@ export const MACHO_FUNCTION_STARTS_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const MACHO_UNWIND_RANGES_PROVIDER = Object.freeze({
+  id: "rea-macho-unwind-ranges",
+  name: "REA Mach-O compact unwind parser",
+  version: "1",
+} as const);
+
 export const PE_LOAD_CONFIG_PROVIDER = Object.freeze({
   id: "rea-pe-load-config",
   name: "REA PE TLS/load-config parser",
