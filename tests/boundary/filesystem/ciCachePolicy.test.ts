@@ -1262,8 +1262,7 @@ it("requires an explicit cache policy wherever a workflow runs Turbo", async () 
               const permitted =
                 (grantsReleaseWrite && grant) ||
                 (ref === `refs/heads/${defaultBranch}` &&
-                  (["push", "schedule", "workflow_dispatch"].includes(event) ||
-                    (!grantsReleaseWrite && event === "workflow_call")));
+                  ["push", "schedule", "workflow_dispatch"].includes(event));
               const context = {
                 github: {
                   ref,
@@ -1278,11 +1277,7 @@ it("requires an explicit cache policy wherever a workflow runs Turbo", async () 
                 permitted ? "recording-token" : "",
               );
               expect(evaluatePolicy(cache, context), label).toBe(
-                permitted
-                  ? "local:rw,remote:rw"
-                  : grantsReleaseWrite
-                    ? "local:rw"
-                    : "local:rw,remote:r",
+                permitted ? "local:rw,remote:rw" : "local:rw",
               );
             }
           }
