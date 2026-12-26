@@ -46,7 +46,10 @@ import { artifactInspectionResultSchema } from "../../../src/domain/artifactInsp
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { z } from "zod";
 import { ghidraFunctionDossier } from "../../../src/domain/ghidraValues.fixture.js";
-import { evidenceBundleSummarySchema } from "../../../src/domain/evidenceRecordSummary.js";
+import {
+  evidenceBundleSummarySchema,
+  evidenceLinkInspectionSchema,
+} from "../../../src/domain/evidenceRecordSummary.js";
 import {
   createEvidenceBundle,
   parseEvidenceBundle,
@@ -973,11 +976,20 @@ cliTest(
         status: "retained",
       }))
       .sort((left, right) => (left.evidence_id < right.evidence_id ? -1 : 1));
-    expect(await query(targetFilter)).toMatchObject({
+    const direct = evidenceLinkInspectionSchema.parse(
+      await query(targetFilter),
+    );
+    expect(direct).toMatchObject({
       ...targetFilter,
       link_status: "all",
       links: { total: 2, retained: 2, missing: 0 },
       rows,
+    });
+    expect(await query({ ...targetFilter, compact: true })).toStrictEqual({
+      ...direct,
+      kind: "evidence-link-inspection-compact",
+      groups: [{ ...targetFilter, status: "retained" }],
+      rows: rows.map(({ evidence_id }) => ({ evidence_id, group: 0 })),
     });
     expect(await query({ ...targetFilter, limit: 1 })).toMatchObject({
       matching_links: 2,

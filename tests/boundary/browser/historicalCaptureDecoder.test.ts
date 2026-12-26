@@ -13,10 +13,12 @@ import {
   truncate,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
+import type { z } from "zod";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { HistoricalCaptureDecoder } from "../../../src/browser/history/HistoricalCaptureDecoder.js";
+import type { HistoricalCaptureFormatAdapter } from "../../../src/browser/history/HistoricalCaptureFormatAdapter.js";
 import { MitmproxyCaptureAdapter } from "../../../src/browser/history/MitmproxyCaptureAdapter.js";
 import {
   MITMPROXY_CAPTURE_PROVIDER_IDENTITY,
@@ -32,9 +34,58 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+import { expectResultError } from "../../support/expectResultValue.js";
 import { waitFor } from "../../support/testWait.js";
 
 const linux = it.skipIf(process.platform !== "linux");
+
+type HarCommand = HistoricalCaptureFormatAdapter["command"];
+
+const harDecoder = (
+  command: HarCommand,
+  {
+    environment = process.env,
+    createRuntime,
+  }: {
+    readonly environment?: NodeJS.ProcessEnv;
+    readonly createRuntime?: HistoricalCaptureDecoder["createRuntime"];
+  } = {},
+): HistoricalCaptureDecoder =>
+  closedAfterTest(
+    new HistoricalCaptureDecoder(
+      [{ format: "har", identity: HAR_CAPTURE_PROVIDER_IDENTITY, command }],
+      environment,
+      createRuntime,
+    ),
+  );
+
+const harInput = (
+  capture_path: string,
+  options: Partial<z.input<typeof inspectWebNetworkCaptureInputSchema>> = {},
+) =>
+  inspectWebNetworkCaptureInputSchema.parse({
+    ...options,
+    capture_path,
+    format: "har",
+  });
+
+const harCapture = async (name = "capture.har") => {
+  const path = join(await createTestTempDirectory("rea-capture-"), name);
+  const text = JSON.stringify(historicalHar());
+  await writeFile(path, text);
+  return { path, text };
+};
+
+const nodeCommand = (script: string, ...arguments_: string[]) => ({
+  command: process.execPath,
+  arguments: ["-e", script, ...arguments_],
+});
+
+const expectMissing = async (path: string | undefined): Promise<void> => {
+  if (path === undefined) throw new Error("Expected an acquired path");
+  await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
+};
 
 linux("refuses a directory configured as the mitmdump executable", async () => {
   const root = await createTestTempDirectory("rea-mitmdump-command-");
@@ -92,53 +143,38 @@ it("keeps the admitted decoder environment across adapter preparation and refres
   await writeFile(path, text);
   const environment = { ...process.env, REA_CAPTURE_TEST_VALUE: "first" };
   let runtimePath: string | undefined;
-  const decoder = new HistoricalCaptureDecoder(
-    [
-      {
-        format: "har",
-        identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-        command: async (_, selectedRuntime) => {
-          await Promise.resolve();
-          environment.REA_CAPTURE_TEST_VALUE = "changed-during-preparation";
-          return {
-            command: process.execPath,
-            arguments: [
-              "-e",
-              `
+  const decoder = harDecoder(
+    async (_, selectedRuntime) => {
+      await Promise.resolve();
+      environment.REA_CAPTURE_TEST_VALUE = "changed-during-preparation";
+      return nodeCommand(
+        `
             const fs = require("node:fs");
             fs.writeFileSync(process.argv[1], JSON.stringify(process.env.REA_CAPTURE_TEST_VALUE));
             fs.writeFileSync(process.argv[2], process.argv[3]);
           `,
-              observedPath,
-              join(selectedRuntime, "reply.json"),
-              JSON.stringify({ ok: true, value: decodeHarCapture(text, []) }),
-            ],
-          };
-        },
+        observedPath,
+        join(selectedRuntime, "reply.json"),
+        JSON.stringify({ ok: true, value: decodeHarCapture(text, []) }),
+      );
+    },
+    {
+      environment,
+      createRuntime: async () => {
+        const runtime = await PrivateRuntimeRoot.create({
+          prefix: "rea-capture-environment-",
+        });
+        runtimePath = runtime.path;
+        return runtime;
       },
-    ],
-    environment,
-    async () => {
-      const runtime = await PrivateRuntimeRoot.create({
-        prefix: "rea-capture-environment-",
-      });
-      runtimePath = runtime.path;
-      return runtime;
     },
   );
-  onTestFinished(() => decoder.close());
   for (const selected of ["first", "second"]) {
     environment.REA_CAPTURE_TEST_VALUE = selected;
-    const result = await decoder.inspect(
-      inspectWebNetworkCaptureInputSchema.parse({
-        capture_path: path,
-        format: "har",
-      }),
-    );
+    const result = await decoder.inspect(harInput(path));
     expect(result.ok).toBe(true);
     expect(JSON.parse(await readFile(observedPath, "utf8"))).toBe(selected);
-    if (runtimePath === undefined) throw new Error("runtime was not acquired");
-    await expect(access(runtimePath)).rejects.toMatchObject({ code: "ENOENT" });
+    await expectMissing(runtimePath);
   }
 });
 
@@ -187,20 +223,21 @@ fs.writeFileSync(request.reply_path, ${JSON.stringify(JSON.stringify({ ok: true,
       REA_CAPTURE_TEST_VALUE: "first-host",
     };
     let runtimePath: string | undefined;
-    const decoder = new HistoricalCaptureDecoder(
-      [new MitmproxyCaptureAdapter(adapterEnvironment)],
-      hostEnvironment,
-      async () => {
-        adapterEnvironment.REA_MITMDUMP_COMMAND = second;
-        hostEnvironment.REA_CAPTURE_TEST_VALUE = "changed-during-preparation";
-        const runtime = await PrivateRuntimeRoot.create({
-          prefix: "rea-mitmproxy-environment-",
-        });
-        runtimePath = runtime.path;
-        return runtime;
-      },
+    const decoder = closedAfterTest(
+      new HistoricalCaptureDecoder(
+        [new MitmproxyCaptureAdapter(adapterEnvironment)],
+        hostEnvironment,
+        async () => {
+          adapterEnvironment.REA_MITMDUMP_COMMAND = second;
+          hostEnvironment.REA_CAPTURE_TEST_VALUE = "changed-during-preparation";
+          const runtime = await PrivateRuntimeRoot.create({
+            prefix: "rea-mitmproxy-environment-",
+          });
+          runtimePath = runtime.path;
+          return runtime;
+        },
+      ),
     );
-    onTestFinished(() => decoder.close());
     for (const [selectedCommand, selectedHost] of [
       [first, "first-host"],
       [second, "second-host"],
@@ -221,11 +258,7 @@ fs.writeFileSync(request.reply_path, ${JSON.stringify(JSON.stringify({ ok: true,
         command: selectedCommand,
         host: selectedHost,
       });
-      if (runtimePath === undefined)
-        throw new Error("runtime was not acquired");
-      await expect(access(runtimePath)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
+      await expectMissing(runtimePath);
     }
   },
 );
@@ -283,46 +316,37 @@ it.each(["cancelled", "process"] as const)(
     let targetRuntime: string | undefined;
     let targetRootCloses = 0;
     let denyRoot = false;
-    const decoder = new HistoricalCaptureDecoder(
-      [
-        {
-          format: "har",
-          identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-          command: async (_, runtimePath) => {
-            if (calls++ === 0)
-              return {
-                command: process.execPath,
-                arguments: [
-                  "-e",
-                  `const fs = require("node:fs"); fs.writeFileSync(process.argv[1], JSON.stringify(process.pid)); setInterval(() => { if (fs.existsSync(process.argv[2])) { process.stderr.write("authored workload failure"); process.exit(7); } }, 10)`,
-                  markerPath,
-                  finishPath,
-                ],
-              };
-            await peerCommand.hold();
-            await writeFile(
-              join(runtimePath, "reply.json"),
-              JSON.stringify({ ok: true, value: decodeHarCapture(text, []) }),
-            );
-            return { command: process.execPath, arguments: ["-e", ""] };
-          },
+    const decoder = harDecoder(
+      async (_, runtimePath) => {
+        if (calls++ === 0)
+          return nodeCommand(
+            `const fs = require("node:fs"); fs.writeFileSync(process.argv[1], JSON.stringify(process.pid)); setInterval(() => { if (fs.existsSync(process.argv[2])) { process.stderr.write("authored workload failure"); process.exit(7); } }, 10)`,
+            markerPath,
+            finishPath,
+          );
+        await peerCommand.hold();
+        await writeFile(
+          join(runtimePath, "reply.json"),
+          JSON.stringify({ ok: true, value: decodeHarCapture(text, []) }),
+        );
+        return nodeCommand("");
+      },
+      {
+        createRuntime: async () => {
+          const runtime = await PrivateRuntimeRoot.create({
+            prefix: "capture-private-runtime-",
+          });
+          if (roots++ !== 0) return runtime;
+          targetRuntime = runtime.path;
+          return {
+            path: runtime.path,
+            close: async () => {
+              targetRootCloses++;
+              if (denyRoot) throw new Error("controlled root close refusal");
+              await runtime.close();
+            },
+          };
         },
-      ],
-      process.env,
-      async () => {
-        const runtime = await PrivateRuntimeRoot.create({
-          prefix: "capture-private-runtime-",
-        });
-        if (roots++ !== 0) return runtime;
-        targetRuntime = runtime.path;
-        return {
-          path: runtime.path,
-          close: async () => {
-            targetRootCloses++;
-            if (denyRoot) throw new Error("controlled root close refusal");
-            await runtime.close();
-          },
-        };
       },
     );
     onTestFinished(async () => {
@@ -333,9 +357,7 @@ it.each(["cancelled", "process"] as const)(
       await decoder.close();
       vi.restoreAllMocks();
     });
-    const input = inspectWebNetworkCaptureInputSchema.parse({
-      capture_path: capturePath,
-      format: "har",
+    const input = harInput(capturePath, {
       sensitive_values: ["capture-private-runtime"],
     });
     const target = decoder.inspect(input, { signal: controller.signal });
@@ -395,77 +417,43 @@ it.each(["cancelled", "process"] as const)(
 );
 
 it("applies a non-default capture deadline and releases its runtime", async () => {
-  const root = await createTestTempDirectory("rea-capture-deadline-");
-  const path = join(root, "capture.har");
-  await writeFile(path, JSON.stringify(historicalHar()));
+  const { path } = await harCapture();
   let runtimePath: string | undefined;
-  const decoder = new HistoricalCaptureDecoder(
-    [
-      {
-        format: "har",
-        identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-        command: () =>
-          Promise.resolve({
-            command: process.execPath,
-            arguments: ["-e", "setInterval(() => {}, 1_000_000)"],
-          }),
+  const decoder = harDecoder(
+    () => Promise.resolve(nodeCommand("setInterval(() => {}, 1_000_000)")),
+    {
+      createRuntime: async () => {
+        const runtime = await PrivateRuntimeRoot.create({
+          prefix: "rea-capture-deadline-",
+        });
+        runtimePath = runtime.path;
+        return runtime;
       },
-    ],
-    process.env,
-    async () => {
-      const runtime = await PrivateRuntimeRoot.create({
-        prefix: "rea-capture-deadline-",
-      });
-      runtimePath = runtime.path;
-      return runtime;
     },
   );
-  const result = await decoder.inspect(
-    inspectWebNetworkCaptureInputSchema.parse({
-      capture_path: path,
-      format: "har",
-      capture_timeout_ms: 250,
-    }),
+  const error = expectResultError(
+    await decoder.inspect(harInput(path, { capture_timeout_ms: 250 })),
   );
-  if (result.ok) throw new Error("expected capture timeout");
-  expect(result.error._tag).toBe("AnalysisTimeoutError");
-  expect(result.error.userMessage).toContain("250");
-  expect(result.error.userMessage).toContain("capture_timeout_ms");
-  if (runtimePath === undefined) throw new Error("runtime was not acquired");
-  await expect(access(runtimePath)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(error._tag).toBe("AnalysisTimeoutError");
+  expect(error.userMessage).toContain("250");
+  expect(error.userMessage).toContain("capture_timeout_ms");
+  await expectMissing(runtimePath);
 });
 
 it.each([true, false])(
   "binds decoder replies to the complete selected provider identity (matching name: %s)",
   async (matching) => {
-    const root = await createTestTempDirectory("rea-capture-identity-");
-    const path = join(root, "capture.har");
-    const text = JSON.stringify(historicalHar());
-    await writeFile(path, text);
-    const decoder = new HistoricalCaptureDecoder(
-      [
-        {
-          format: "har",
-          identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-          command: async (_, runtimePath) => {
-            const value = decodeHarCapture(text, []);
-            if (!matching) value.decoder.name = "different adapter";
-            await writeFile(
-              join(runtimePath, "reply.json"),
-              JSON.stringify({ ok: true, value }),
-            );
-            return { command: process.execPath, arguments: ["-e", ""] };
-          },
-        },
-      ],
-      process.env,
-    );
-    const result = await decoder.inspect(
-      inspectWebNetworkCaptureInputSchema.parse({
-        capture_path: path,
-        format: "har",
-      }),
-    );
+    const { path, text } = await harCapture();
+    const decoder = harDecoder(async (_, runtimePath) => {
+      const value = decodeHarCapture(text, []);
+      if (!matching) value.decoder.name = "different adapter";
+      await writeFile(
+        join(runtimePath, "reply.json"),
+        JSON.stringify({ ok: true, value }),
+      );
+      return nodeCommand("");
+    });
+    const result = await decoder.inspect(harInput(path));
     expect(result.ok).toBe(matching);
     if (!result.ok) expect(result.error._tag).toBe("AnalysisOutputError");
     else expect(result.value.decoder).toEqual(HAR_CAPTURE_PROVIDER_IDENTITY);
@@ -477,27 +465,12 @@ it("classifies an oversized selected capture before creating an owned decoder", 
   const path = join(root, "input.har");
   await writeFile(path, "");
   await truncate(path, WEB_NETWORK_CAPTURE_LIMITS.inputBytes + 1);
-  const decoder = new HistoricalCaptureDecoder(
-    [
-      {
-        format: "har",
-        identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-        command: async () => {
-          throw new Error("Oversized input must not launch decoding");
-        },
-      },
-    ],
-    process.env,
-  );
-  const result = await decoder.inspect(
-    inspectWebNetworkCaptureInputSchema.parse({
-      capture_path: path,
-      format: "har",
-    }),
-  );
-  if (result.ok) throw new Error("Oversized input must fail");
-  expect(result.error._tag).toBe("AnalysisInputError");
-  expect(projectAnalysisError(result.error)).toMatchObject({
+  const decoder = harDecoder(async () => {
+    throw new Error("Oversized input must not launch decoding");
+  });
+  const error = expectResultError(await decoder.inspect(harInput(path)));
+  expect(error._tag).toBe("AnalysisInputError");
+  expect(projectAnalysisError(error)).toMatchObject({
     category: "invalid_input",
     details: {
       issues: [
@@ -514,9 +487,7 @@ it("classifies an oversized selected capture before creating an owned decoder", 
 });
 
 it("retains a failed capture reader and retries it before a fresh load", async () => {
-  const root = await createTestTempDirectory("rea-capture-reader-close-");
-  const path = join(root, "input.har");
-  await writeFile(path, JSON.stringify(historicalHar()));
+  const { path } = await harCapture("input.har");
   const originalClose = OwnedFileHandle.prototype.close;
   const close = vi.spyOn(OwnedFileHandle.prototype, "close");
   let allowClose = false;
@@ -527,26 +498,11 @@ it("retains a failed capture reader and retries it before a fresh load", async (
     await originalClose.call(this);
   });
   let decoderCalls = 0;
-  const decoder = new HistoricalCaptureDecoder(
-    [
-      {
-        format: "har",
-        identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-        command: async () => {
-          decoderCalls += 1;
-          return {
-            command: process.execPath,
-            arguments: ["-e", "process.exit(0)"],
-          };
-        },
-      },
-    ],
-    process.env,
-  );
-  const input = inspectWebNetworkCaptureInputSchema.parse({
-    capture_path: path,
-    format: "har",
+  const decoder = harDecoder(async () => {
+    decoderCalls += 1;
+    return nodeCommand("process.exit(0)");
   });
+  const input = harInput(path);
   try {
     const first = await decoder.inspect(input);
     if (first.ok) throw new Error("Reader close failure must fail inspection");
@@ -574,33 +530,15 @@ it("retains a failed capture reader and retries it before a fresh load", async (
 });
 
 it("does not misclassify decoder filesystem failures as missing selected input", async () => {
-  const root = await createTestTempDirectory("rea-historical-command-");
-  const path = join(root, "input.har");
-  await writeFile(path, JSON.stringify(historicalHar()));
-  const decoder = new HistoricalCaptureDecoder(
-    [
-      {
-        format: "har",
-        identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-        command: async () => {
-          throw Object.assign(
-            new Error("Configured decoder command file missing"),
-            { code: "ENOENT" },
-          );
-        },
-      },
-    ],
-    process.env,
-  );
-  const result = await decoder.inspect(
-    inspectWebNetworkCaptureInputSchema.parse({
-      capture_path: path,
-      format: "har",
-    }),
-  );
-  if (result.ok) throw new Error("Failed decoder command must fail");
-  expect(result.error._tag).toBe("ProviderAdapterError");
-  expect(projectAnalysisError(result.error)).toMatchObject({
+  const { path } = await harCapture("input.har");
+  const decoder = harDecoder(async () => {
+    throw Object.assign(new Error("Configured decoder command file missing"), {
+      code: "ENOENT",
+    });
+  });
+  const error = expectResultError(await decoder.inspect(harInput(path)));
+  expect(error._tag).toBe("ProviderAdapterError");
+  expect(projectAnalysisError(error)).toMatchObject({
     details: {
       diagnostics: {
         phase: "decoder",
@@ -618,41 +556,26 @@ it.each(["missing-capture", "missing-reply", "failed-command"])(
     if (mode !== "missing-capture")
       await writeFile(path, JSON.stringify(historicalHar()));
     let privatePath: string | undefined;
-    const decoder = new HistoricalCaptureDecoder(
-      [
-        {
-          format: "har",
-          identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-          command: async (_, runtimePath) => {
-            privatePath = runtimePath;
-            return {
-              command: process.execPath,
-              arguments: [
-                "-e",
-                mode === "failed-command"
-                  ? 'process.stderr.write("explicit-private-value ordinary diagnostic"); process.exit(2)'
-                  : "process.exit(0)",
-              ],
-            };
-          },
-        },
-      ],
-      process.env,
+    const decoder = harDecoder(async (_, runtimePath) => {
+      privatePath = runtimePath;
+      return nodeCommand(
+        mode === "failed-command"
+          ? 'process.stderr.write("explicit-private-value ordinary diagnostic"); process.exit(2)'
+          : "process.exit(0)",
+      );
+    });
+    const error = expectResultError(
+      await decoder.inspect(
+        harInput(path, {
+          sensitive_values: ["explicit-private-value", "REDACTED"],
+        }),
+      ),
     );
-    onTestFinished(() => decoder.close());
-    const result = await decoder.inspect(
-      inspectWebNetworkCaptureInputSchema.parse({
-        capture_path: path,
-        format: "har",
-        sensitive_values: ["explicit-private-value", "REDACTED"],
-      }),
-    );
-    if (result.ok) throw new Error("Failure required");
-    const projected = projectAnalysisError(result.error);
+    const projected = projectAnalysisError(error);
     const serialized = JSON.stringify(projected);
     expect(serialized).not.toContain("explicit-private-value");
     expect(serialized).not.toContain("REDACTED");
-    expect(result.error._tag).toBe(
+    expect(error._tag).toBe(
       mode === "missing-capture"
         ? "AnalysisInputError"
         : mode === "missing-reply"
@@ -664,11 +587,8 @@ it.each(["missing-capture", "missing-reply", "failed-command"])(
       expect(serialized).toContain("ENOENT");
       return;
     }
-    if (privatePath === undefined)
-      throw new Error("Private root was not acquired");
-    await expect(access(privatePath)).rejects.toMatchObject({ code: "ENOENT" });
-    if (mode === "missing-reply")
-      expect(result.error.message).toContain("ENOENT");
+    await expectMissing(privatePath);
+    if (mode === "missing-reply") expect(error.message).toContain("ENOENT");
     if (mode === "failed-command")
       expect(serialized).toContain('"exit_code":2');
   },
@@ -677,50 +597,32 @@ it.each(["missing-capture", "missing-reply", "failed-command"])(
 const inspectDuringRuntimeClose = async (
   onFirstClose: (controller: AbortController) => void,
 ) => {
-  const root = await createTestTempDirectory("rea-historical-runtime-close-");
-  const path = join(root, "input.har");
-  const text = JSON.stringify(historicalHar());
-  await writeFile(path, text);
+  const { path, text } = await harCapture("input.har");
   const reply = JSON.stringify({ ok: true, value: decodeHarCapture(text, []) });
-  const runtime = await PrivateRuntimeRoot.create({ parent: root });
+  const runtime = await PrivateRuntimeRoot.create({ parent: dirname(path) });
   onTestFinished(() => runtime.close());
   const controller = new AbortController();
   let attempts = 0;
-  const decoder = new HistoricalCaptureDecoder(
-    [
-      {
-        format: "har",
-        identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-        command: async (_, runtimePath) => ({
-          command: process.execPath,
-          arguments: [
-            "-e",
-            "require('node:fs').writeFileSync(process.argv[1], process.argv[2])",
-            join(runtimePath, "reply.json"),
-            reply,
-          ],
-        }),
-      },
-    ],
-    process.env,
-    async () => ({
-      path: runtime.path,
-      close: async () => {
-        if (++attempts === 1) onFirstClose(controller);
-        await runtime.close();
-      },
-    }),
+  const decoder = harDecoder(
+    async (_, runtimePath) =>
+      nodeCommand(
+        "require('node:fs').writeFileSync(process.argv[1], process.argv[2])",
+        join(runtimePath, "reply.json"),
+        reply,
+      ),
+    {
+      createRuntime: async () => ({
+        path: runtime.path,
+        close: async () => {
+          if (++attempts === 1) onFirstClose(controller);
+          await runtime.close();
+        },
+      }),
+    },
   );
-  onTestFinished(() => decoder.close());
-  const result = await decoder.inspect(
-    inspectWebNetworkCaptureInputSchema.parse({
-      capture_path: path,
-      format: "har",
-    }),
-    { signal: controller.signal },
+  const error = expectResultError(
+    await decoder.inspect(harInput(path), { signal: controller.signal }),
   );
-  if (result.ok) throw new Error("Expected finalization failure");
-  const { error } = result;
   expect(error.partialObservation).toMatchObject({
     artifact: {
       path,
@@ -791,44 +693,24 @@ it.each([
 ])(
   "preserves $reason decoder failures through the public error boundary",
   async ({ reason, tag }) => {
-    const root = await createTestTempDirectory("rea-historical-reply-");
-    const path = join(root, "input.har");
-    await writeFile(path, JSON.stringify(historicalHar()));
+    const { path } = await harCapture("input.har");
     let privatePath: string | undefined;
-    const decoder = new HistoricalCaptureDecoder(
-      [
-        {
-          format: "har",
-          identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-          command: async (_, runtimePath) => {
-            privatePath = runtimePath;
-            await writeFile(
-              join(runtimePath, "reply.json"),
-              JSON.stringify({
-                ok: false,
-                reason,
-                message: "Specific decoder constraint",
-                pointer: "/extension/child",
-              }),
-            );
-            return {
-              command: process.execPath,
-              arguments: ["-e", "process.exit(0)"],
-            };
-          },
-        },
-      ],
-      process.env,
-    );
-    const result = await decoder.inspect(
-      inspectWebNetworkCaptureInputSchema.parse({
-        capture_path: path,
-        format: "har",
-      }),
-    );
-    if (result.ok) throw new Error("Failure required");
-    expect(result.error._tag).toBe(tag);
-    const projected = projectAnalysisError(result.error);
+    const decoder = harDecoder(async (_, runtimePath) => {
+      privatePath = runtimePath;
+      await writeFile(
+        join(runtimePath, "reply.json"),
+        JSON.stringify({
+          ok: false,
+          reason,
+          message: "Specific decoder constraint",
+          pointer: "/extension/child",
+        }),
+      );
+      return nodeCommand("process.exit(0)");
+    });
+    const error = expectResultError(await decoder.inspect(harInput(path)));
+    expect(error._tag).toBe(tag);
+    const projected = projectAnalysisError(error);
     if (reason === "limit") {
       expect(projected).toMatchObject({
         code: "unreadable_output",
@@ -853,7 +735,7 @@ it.each([
         "do not recreate a completed report from a refused decode",
       );
       expect(projected.remediation.action).not.toContain("rea doctor");
-      expect(result.error.partialObservation).toMatchObject({
+      expect(error.partialObservation).toMatchObject({
         kind: "file-snapshot-hash",
         path,
         sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
@@ -870,9 +752,7 @@ it.each([
         },
       });
     }
-    if (privatePath === undefined)
-      throw new Error("Private root was not acquired");
-    await expect(access(privatePath)).rejects.toMatchObject({ code: "ENOENT" });
+    await expectMissing(privatePath);
   },
 );
 
@@ -882,27 +762,12 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     const root = await createTestTempDirectory("rea-historical-denied-");
     const path = join(root, "unreadable.har");
     await writeFile(path, JSON.stringify(historicalHar()), { mode: 0o000 });
-    const decoder = new HistoricalCaptureDecoder(
-      [
-        {
-          format: "har",
-          identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-          command: async () => {
-            throw new Error("Permission-denied input must not launch decoding");
-          },
-        },
-      ],
-      process.env,
-    );
-    const result = await decoder.inspect(
-      inspectWebNetworkCaptureInputSchema.parse({
-        capture_path: path,
-        format: "har",
-      }),
-    );
+    const decoder = harDecoder(async () => {
+      throw new Error("Permission-denied input must not launch decoding");
+    });
+    const error = expectResultError(await decoder.inspect(harInput(path)));
     await chmod(path, 0o600);
-    if (result.ok) throw new Error("Permission denial required");
-    expect(projectAnalysisError(result.error)).toMatchObject({
+    expect(projectAnalysisError(error)).toMatchObject({
       code: "access_denied",
       category: "unavailable",
       retryable: false,
@@ -912,7 +777,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         system_code: "EACCES",
       },
     });
-    expect(projectAnalysisError(result.error).remediation.action).toContain(
+    expect(projectAnalysisError(error).remediation.action).toContain(
       "read access",
     );
   },
@@ -921,63 +786,53 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 it.each(["malformed", "process"])(
   "preserves the structured %s failure when runtime cleanup fails",
   async (kind) => {
-    const root = await createTestTempDirectory("rea-historical-cleanup-");
-    const path = join(root, "capture-private.har");
-    await writeFile(path, JSON.stringify(historicalHar()));
-    const decoder = new HistoricalCaptureDecoder(
-      [
-        {
-          format: "har",
-          identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-          command: async (_, runtimePath) => {
-            if (kind === "malformed")
-              await writeFile(
-                join(runtimePath, "reply.json"),
-                JSON.stringify({
-                  ok: false,
-                  reason: "malformed",
-                  message: "Malformed retained record",
-                  pointer: "/metadata/capture-private",
-                }),
-              );
-            return {
-              command: process.execPath,
-              arguments: [
-                "-e",
-                kind === "malformed"
-                  ? "process.exit(0)"
-                  : 'process.stderr.write("Specific provider fault"); process.exit(3)',
-              ],
-            };
-          },
+    const { path } = await harCapture("capture-private.har");
+    let denied = true;
+    const decoder = harDecoder(
+      async (_, runtimePath) => {
+        if (kind === "malformed")
+          await writeFile(
+            join(runtimePath, "reply.json"),
+            JSON.stringify({
+              ok: false,
+              reason: "malformed",
+              message: "Malformed retained record",
+              pointer: "/metadata/capture-private",
+            }),
+          );
+        return nodeCommand(
+          kind === "malformed"
+            ? "process.exit(0)"
+            : 'process.stderr.write("Specific provider fault"); process.exit(3)',
+        );
+      },
+      {
+        createRuntime: async () => {
+          const runtime = await PrivateRuntimeRoot.create({
+            prefix: "rea-cleanup-proof-",
+          });
+          return {
+            path: runtime.path,
+            close: async () => {
+              if (denied) throw new Error("Deliberate cleanup denial");
+              await runtime.close();
+            },
+          };
         },
-      ],
-      process.env,
-      async () => {
-        const runtime = await PrivateRuntimeRoot.create({
-          prefix: "rea-cleanup-proof-",
-        });
-        onTestFinished(() => runtime.close());
-        return {
-          path: runtime.path,
-          close: async () => {
-            throw new Error("Deliberate cleanup denial");
-          },
-        };
       },
     );
-    const result = await decoder.inspect(
-      inspectWebNetworkCaptureInputSchema.parse({
-        capture_path: path,
-        format: "har",
-        sensitive_values: ["capture-private"],
-      }),
+    onTestFinished(() => {
+      denied = false;
+    });
+    const error = expectResultError(
+      await decoder.inspect(
+        harInput(path, { sensitive_values: ["capture-private"] }),
+      ),
     );
-    if (result.ok) throw new Error("Cleanup failure required");
-    expect(result.error.cleanupPrimary?._tag).toBe(
+    expect(error.cleanupPrimary?._tag).toBe(
       kind === "malformed" ? "AnalysisInputError" : "ProviderAdapterError",
     );
-    const projected = projectAnalysisError(result.error);
+    const projected = projectAnalysisError(error);
     expect(projected).toMatchObject({
       code: "cleanup_incomplete",
       details: {
@@ -1023,11 +878,8 @@ it.each([
 ])(
   "retains validated reply completion through descriptor cancellation %j",
   async ({ closeFails, reply }) => {
-    const root = await createTestTempDirectory("rea-reply-finalization-");
-    const path = join(root, "input.har");
-    const text = JSON.stringify(historicalHar());
+    const { path, text } = await harCapture("input.har");
     const sha256 = createHash("sha256").update(text).digest("hex");
-    await writeFile(path, text);
     const controller = new AbortController();
     const reason = { caller: "reply descriptor close" };
     const originalClose = OwnedFileHandle.prototype.close;
@@ -1054,51 +906,32 @@ it.each([
         await originalClose.call(this);
         if (isReply && replyCloses === 1) controller.abort(reason);
       });
-    const decoder = new HistoricalCaptureDecoder(
-      [
-        {
-          format: "har",
-          identity: HAR_CAPTURE_PROVIDER_IDENTITY,
-          command: async (_, runtimePath) => {
-            replyPath = join(runtimePath, "reply.json");
-            const content =
-              reply === "malformed"
-                ? "{"
-                : JSON.stringify(
-                    reply === "refusal"
-                      ? {
-                          ok: false,
-                          reason: "limit",
-                          message: "Complete reply allowance exceeded",
-                          pointer: "",
-                        }
-                      : { ok: true, value: decodeHarCapture(text, []) },
-                  );
-            return {
-              command: process.execPath,
-              arguments: [
-                "-e",
-                "require('node:fs').writeFileSync(process.argv[1], process.argv[2])",
-                replyPath,
-                content,
-              ],
-            };
-          },
-        },
-      ],
-      process.env,
-    );
-    try {
-      const result = await decoder.inspect(
-        inspectWebNetworkCaptureInputSchema.parse({
-          capture_path: path,
-          format: "har",
-        }),
-        { signal: controller.signal },
+    const decoder = harDecoder(async (_, runtimePath) => {
+      replyPath = join(runtimePath, "reply.json");
+      const content =
+        reply === "malformed"
+          ? "{"
+          : JSON.stringify(
+              reply === "refusal"
+                ? {
+                    ok: false,
+                    reason: "limit",
+                    message: "Complete reply allowance exceeded",
+                    pointer: "",
+                  }
+                : { ok: true, value: decodeHarCapture(text, []) },
+            );
+      return nodeCommand(
+        "require('node:fs').writeFileSync(process.argv[1], process.argv[2])",
+        replyPath,
+        content,
       );
-      if (result.ok)
-        throw new Error("Expected reply finalization cancellation");
-      expect(projectAnalysisError(result.error).code).toBe(
+    });
+    try {
+      const error = expectResultError(
+        await decoder.inspect(harInput(path), { signal: controller.signal }),
+      );
+      expect(projectAnalysisError(error).code).toBe(
         closeFails
           ? "cleanup_incomplete"
           : reply === "capture"
@@ -1106,23 +939,23 @@ it.each([
             : "unreadable_output",
       );
       if (reply !== "capture")
-        expect(result.error.partialObservation).toMatchObject({
+        expect(error.partialObservation).toMatchObject({
           kind: "file-snapshot-hash",
           path,
           bytes: Buffer.byteLength(text),
           sha256,
         });
       else
-        expect(result.error.partialObservation).toMatchObject({
+        expect(error.partialObservation).toMatchObject({
           artifact: { path, sha256, bytes: Buffer.byteLength(text) },
           records: [{ ordinal: 0 }],
         });
       await decoder.close();
-      expect(result.error.cleanupIncomplete).toBe(false);
-      expect(projectAnalysisError(result.error).code).toBe(
+      expect(error.cleanupIncomplete).toBe(false);
+      expect(projectAnalysisError(error).code).toBe(
         reply === "capture" ? "cancelled" : "unreadable_output",
       );
-      const primary = primaryAnalysisError(result.error);
+      const primary = primaryAnalysisError(error);
       if (reply !== "capture") {
         expect(primary.diagnostics).toMatchObject({
           reply_finalization_error: { code: "cancelled" },

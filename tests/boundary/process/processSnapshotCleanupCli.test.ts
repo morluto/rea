@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -105,94 +105,90 @@ itWithCaptureCapability(
     );
     await writeFile(preloadPath, snapshotClosePreload);
 
-    try {
-      const cliEntry = resolve("scripts/rea.mjs");
-      const result = await execFileAsync(
-        process.execPath,
-        [cliEntry, "capture-process", scenarioPath, "--json"],
-        {
-          cwd: fixtureRoot,
-          env: {
-            ...process.env,
-            NODE_OPTIONS: `--import=${pathToFileURL(preloadPath).href}`,
-            REA_TEST_CLI_ENTRY: cliEntry,
-            REA_TEST_SNAPSHOT_FILE: observedPath,
-            REA_TEST_SNAPSHOT_CLOSE_MARKER: markerPath,
-          },
-          timeout: CLI_TIMEOUT_MS,
+    const cliEntry = resolve("scripts/rea.mjs");
+    const result = await execFileAsync(
+      process.execPath,
+      [cliEntry, "capture-process", scenarioPath, "--json"],
+      {
+        cwd: fixtureRoot,
+        env: {
+          ...process.env,
+          NODE_OPTIONS: `--import=${pathToFileURL(preloadPath).href}`,
+          REA_TEST_CLI_ENTRY: cliEntry,
+          REA_TEST_SNAPSHOT_FILE: observedPath,
+          REA_TEST_SNAPSHOT_CLOSE_MARKER: markerPath,
         },
-      ).then(
-        ({ stdout, stderr }) => ({ exitCode: 0, stdout, stderr }),
-        (cause: unknown) => {
-          if (!(cause instanceof Error)) throw cause;
-          const failure = cause as Error & {
-            readonly code?: number | string;
-            readonly stdout?: string;
-            readonly stderr?: string;
-          };
-          return {
-            exitCode: failure.code,
-            stdout: failure.stdout ?? "",
-            stderr: failure.stderr ?? "",
-          };
-        },
-      );
-      const marker = snapshotCloseMarkerSchema.parse(
-        JSON.parse(await readFile(markerPath, "utf8")),
-      );
-      expect(result.exitCode, result.stderr || result.stdout).toBe(1);
-      expect(
-        marker,
-        JSON.stringify({
-          exitCode: result.exitCode,
-          stdout: result.stdout,
-          stderr: result.stderr,
-        }),
-      ).toEqual({
-        closeAttempts: 2,
-        released: true,
-        descriptorClosed: true,
-        closeFailureMessage: "controlled final snapshot close failure",
-      });
-      await expect(access(observedPath)).resolves.toBeUndefined();
-      const output = analysisCliErrorEnvelopeSchema.parse(
-        JSON.parse(result.stdout),
-      );
-      const expectedHash = createHash("sha256")
-        .update(observedBytes)
-        .digest("hex");
-      expect(output).toMatchObject({
-        code: "process_capture_failed",
-        details: {
-          partial_observation: {
-            observations: {
-              exit: {
+        timeout: CLI_TIMEOUT_MS,
+      },
+    ).then(
+      ({ stdout, stderr }) => ({ exitCode: 0, stdout, stderr }),
+      (cause: unknown) => {
+        if (!(cause instanceof Error)) throw cause;
+        const failure = cause as Error & {
+          readonly code?: number | string;
+          readonly stdout?: string;
+          readonly stderr?: string;
+        };
+        return {
+          exitCode: failure.code,
+          stdout: failure.stdout ?? "",
+          stderr: failure.stderr ?? "",
+        };
+      },
+    );
+    const marker = snapshotCloseMarkerSchema.parse(
+      JSON.parse(await readFile(markerPath, "utf8")),
+    );
+    expect(result.exitCode, result.stderr || result.stdout).toBe(1);
+    expect(
+      marker,
+      JSON.stringify({
+        exitCode: result.exitCode,
+        stdout: result.stdout,
+        stderr: result.stderr,
+      }),
+    ).toEqual({
+      closeAttempts: 2,
+      released: true,
+      descriptorClosed: true,
+      closeFailureMessage: "controlled final snapshot close failure",
+    });
+    await expect(access(observedPath)).resolves.toBeUndefined();
+    const output = analysisCliErrorEnvelopeSchema.parse(
+      JSON.parse(result.stdout),
+    );
+    const expectedHash = createHash("sha256")
+      .update(observedBytes)
+      .digest("hex");
+    expect(output).toMatchObject({
+      code: "process_capture_failed",
+      details: {
+        partial_observation: {
+          observations: {
+            exit: {
+              state: "available",
+              value: { code: 0, reason: "exited" },
+            },
+            filesystem_snapshots: {
+              after: {
                 state: "available",
-                value: { code: 0, reason: "exited" },
-              },
-              filesystem_snapshots: {
-                after: {
-                  state: "available",
-                  value: {
-                    files: expect.arrayContaining([
-                      expect.objectContaining({
-                        path: "root_0:final-observation.txt",
-                        sha256: expectedHash,
-                      }),
-                    ]),
-                  },
+                value: {
+                  files: expect.arrayContaining([
+                    expect.objectContaining({
+                      path: "root_0:final-observation.txt",
+                      sha256: expectedHash,
+                    }),
+                  ]),
                 },
               },
             },
           },
-          execution_failure: expect.stringContaining(
-            "controlled final snapshot close failure",
-          ),
         },
-      });
-    } finally {
-      await rm(fixtureRoot, { recursive: true, force: true });
-    }
+        execution_failure: expect.stringContaining(
+          "controlled final snapshot close failure",
+        ),
+      },
+    });
   },
   CLI_TIMEOUT_MS,
 );

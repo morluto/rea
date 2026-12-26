@@ -2,6 +2,8 @@ import { sha256 as digest } from "../../tests/support/sha256.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { prepareHopperExecutableImage } from "./HopperImageCopy.js";
@@ -12,30 +14,26 @@ it("whole executable copying rejects pre-copy replacement and retains captured b
   const destination = join(root, "private-image");
   const selected = Buffer.from("MZ selected executable bytes");
   const replacement = Buffer.from("MZ replacement executable bytes");
-  const resources = new ArtifactResourceScope();
-  try {
-    await writeFile(source, replacement);
-    const changed = await resources.run(() =>
-      prepareHopperExecutableImage(source, digest(selected), destination, {
-        resourceScope: resources,
-      }),
-    );
-    expect(changed).toMatchObject({
-      ok: false,
-      error: { userMessage: expect.stringContaining("changed before launch") },
-    });
-    const capturedPath = join(root, "captured-image");
-    await writeFile(source, selected);
-    const captured = await resources.run(() =>
-      prepareHopperExecutableImage(source, digest(selected), capturedPath, {
-        resourceScope: resources,
-      }),
-    );
-    expect(captured).toEqual({ ok: true, value: capturedPath });
-    await writeFile(source, replacement);
-    expect(Buffer.compare(await readFile(capturedPath), selected)).toBe(0);
-    expect(Buffer.compare(await readFile(source), replacement)).toBe(0);
-  } finally {
-    await resources.close();
-  }
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  await writeFile(source, replacement);
+  const changed = await resources.run(() =>
+    prepareHopperExecutableImage(source, digest(selected), destination, {
+      resourceScope: resources,
+    }),
+  );
+  expect(changed).toMatchObject({
+    ok: false,
+    error: { userMessage: expect.stringContaining("changed before launch") },
+  });
+  const capturedPath = join(root, "captured-image");
+  await writeFile(source, selected);
+  const captured = await resources.run(() =>
+    prepareHopperExecutableImage(source, digest(selected), capturedPath, {
+      resourceScope: resources,
+    }),
+  );
+  expect(captured).toEqual({ ok: true, value: capturedPath });
+  await writeFile(source, replacement);
+  expect(Buffer.compare(await readFile(capturedPath), selected)).toBe(0);
+  expect(Buffer.compare(await readFile(source), replacement)).toBe(0);
 });

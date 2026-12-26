@@ -1,10 +1,14 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { getEventListeners } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { ListenOptions } from "node:net";
 
 import { expect, it, vi } from "vitest";
 
-import { phaseArrival } from "../../../tests/support/lifecycleHarness.js";
+import {
+  phaseArrival,
+  settledCause,
+} from "../../../tests/support/lifecycleHarness.js";
 
 import { listenHttpServer } from "./listenHttpServer.js";
 
@@ -55,17 +59,14 @@ it.each([
   async (_label, failure, cancelled) => {
     const controller = new AbortController();
     const server = failingServer(failure, controller);
-    const rejected = await listenHttpServer(
-      server,
-      "127.0.0.1",
-      0,
-      controller.signal,
-    ).catch((cause: unknown) => cause);
+    const rejected = await settledCause(
+      listenHttpServer(server, "127.0.0.1", 0, controller.signal),
+    );
     expect(rejected).toBe(cancelled ? callerReason : failure);
   },
 );
 
-it("cancels a pending listen when another abort listener stops propagation", async () => {
+const interceptAbort = () => {
   const controller = new AbortController();
   controller.signal.addEventListener(
     "abort",
@@ -74,6 +75,11 @@ it("cancels a pending listen when another abort listener stops propagation", asy
     },
     { once: true },
   );
+  return controller;
+};
+
+it("cancels a pending listen when another abort listener stops propagation", async () => {
+  const controller = interceptAbort();
   const server = createServer();
   const listenStarted = phaseArrival<AbortSignal | undefined>();
   const closeSpy = vi.spyOn(server, "close");
@@ -106,14 +112,7 @@ it("cancels a pending listen when another abort listener stops propagation", asy
 });
 
 it("closes a real listening server when aborted on listening past stopImmediatePropagation", async () => {
-  const controller = new AbortController();
-  controller.signal.addEventListener(
-    "abort",
-    (event) => {
-      event.stopImmediatePropagation();
-    },
-    { once: true },
-  );
+  const controller = interceptAbort();
   const server = createServer();
   server.once("listening", () => {
     controller.abort(callerReason);
@@ -140,7 +139,7 @@ it("disposes its abort listener after listening and keeps the server open on lat
     expect(getEventListeners(controller.signal, "abort")).toEqual([]);
 
     controller.abort(callerReason);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await nextTurn();
     expect(server.listening).toBe(true);
   } finally {
     if (server.listening)

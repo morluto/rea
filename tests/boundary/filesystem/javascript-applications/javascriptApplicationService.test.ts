@@ -2,6 +2,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../support/closedAfterTest.js";
 import { z } from "zod";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../../src/domain/javascript/javascriptApplicationAnalysis.js";
@@ -31,61 +33,59 @@ describe("JavaScript source selection cancellation boundary", () => {
     );
     await writeJavaScriptSourceSelectionFixture(root);
     const snapshot = await scanCanonicalArtifactInventory(root, {});
-    const reader = createJavaScriptArtifactReader(root, "directory");
+    const reader = closedAfterTest(
+      createJavaScriptArtifactReader(root, "directory"),
+    );
     const controller = new AbortController();
     const reason = { request: "caller cancelled selected sources" };
     const sourcePaths = ["main.mjs"];
+    const files = await readJavaScriptArtifactFiles(
+      reader,
+      snapshot,
+      controller.signal,
+      sourcePaths,
+    );
+    const worker = await createJavaScriptSourceAnalysis(
+      { heapMb: 512, timeoutMs: 30_000 },
+      1,
+    );
+    let outcome: Awaited<
+      ReturnType<typeof analyzeAndAdoptJavaScriptArtifactFiles>
+    >;
     try {
-      const files = await readJavaScriptArtifactFiles(
-        reader,
-        snapshot,
-        controller.signal,
-        sourcePaths,
-      );
-      const worker = await createJavaScriptSourceAnalysis(
-        { heapMb: 512, timeoutMs: 30_000 },
-        1,
-      );
-      let outcome: Awaited<
-        ReturnType<typeof analyzeAndAdoptJavaScriptArtifactFiles>
-      >;
-      try {
-        const realWorker = worker.analyze.bind(worker);
-        outcome = await analyzeAndAdoptJavaScriptArtifactFiles(
-          files,
-          {
-            analyze: async (...args) => {
-              const result = await realWorker(...args);
-              controller.abort(reason);
-              return result;
-            },
+      const realWorker = worker.analyze.bind(worker);
+      outcome = await analyzeAndAdoptJavaScriptArtifactFiles(
+        files,
+        {
+          analyze: async (...args) => {
+            const result = await realWorker(...args);
+            controller.abort(reason);
+            return result;
           },
-          createJavaScriptSemanticGraphProjection(),
-          async () => {},
-          controller.signal,
-        );
-      } finally {
-        await worker.close();
-      }
-      expect(outcome.interruption).toBeInstanceOf(AnalysisCancelledError);
-      expect(outcome.interruption?.cause).toBe(reason);
-      const unselected = outcome.analysis.files.filter(
-        ({ file }) =>
-          !file.text.included && file.text.reason === "outside-analysis-scope",
+        },
+        createJavaScriptSemanticGraphProjection(),
+        async () => {},
+        controller.signal,
       );
-      expect(unselected).toHaveLength(5);
-      expect(
-        unselected.every(
-          ({ analysis_failure }) => analysis_failure === undefined,
-        ),
-      ).toBe(true);
-      expect(
-        outcome.analysis.files.find(({ file }) => file.path === "main.mjs")
-          ?.javascript,
-      ).toMatchObject({ parse_status: "complete" });
     } finally {
-      await reader.close();
+      await worker.close();
     }
+    expect(outcome.interruption).toBeInstanceOf(AnalysisCancelledError);
+    expect(outcome.interruption?.cause).toBe(reason);
+    const unselected = outcome.analysis.files.filter(
+      ({ file }) =>
+        !file.text.included && file.text.reason === "outside-analysis-scope",
+    );
+    expect(unselected).toHaveLength(5);
+    expect(
+      unselected.every(
+        ({ analysis_failure }) => analysis_failure === undefined,
+      ),
+    ).toBe(true);
+    expect(
+      outcome.analysis.files.find(({ file }) => file.path === "main.mjs")
+        ?.javascript,
+    ).toMatchObject({ parse_status: "complete" });
   });
 });
 
@@ -102,7 +102,9 @@ it("resolves lazy package and JSON facts without completing their skipped observ
     "app/vendor/package.json": JSON.stringify({ main: "vendor.cjs" }),
   });
   const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = createJavaScriptArtifactReader(root, "directory");
+  const reader = closedAfterTest(
+    createJavaScriptArtifactReader(root, "directory"),
+  );
   const controller = new AbortController();
   const reason = { request: "stop before structured files" };
   const sourcePaths = [
@@ -112,118 +114,110 @@ it("resolves lazy package and JSON facts without completing their skipped observ
     "app/node_modules/late-pkg/index.cjs",
     "app/config.json",
   ];
+  const files = await readJavaScriptArtifactFiles(
+    reader,
+    snapshot,
+    controller.signal,
+    sourcePaths,
+  );
+  const worker = await createJavaScriptSourceAnalysis(
+    { heapMb: 512, timeoutMs: 30_000 },
+    1,
+  );
+  let outcome: Awaited<
+    ReturnType<typeof analyzeAndAdoptJavaScriptArtifactFiles>
+  >;
+  let completedWorkers = 0;
+  const projection = createJavaScriptSemanticGraphProjection();
   try {
-    const files = await readJavaScriptArtifactFiles(
-      reader,
-      snapshot,
-      controller.signal,
-      sourcePaths,
-    );
-    const worker = await createJavaScriptSourceAnalysis(
-      { heapMb: 512, timeoutMs: 30_000 },
-      1,
-    );
-    let outcome: Awaited<
-      ReturnType<typeof analyzeAndAdoptJavaScriptArtifactFiles>
-    >;
-    let completedWorkers = 0;
-    const projection = createJavaScriptSemanticGraphProjection();
-    try {
-      const realWorker = worker.analyze.bind(worker);
-      outcome = await analyzeAndAdoptJavaScriptArtifactFiles(
-        files,
-        {
-          analyze: async (...args) => {
-            const result = await realWorker(...args);
-            completedWorkers += 1;
-            if (completedWorkers === 2) controller.abort(reason);
-            return result;
-          },
-        },
-        projection,
-        async () => {},
-        controller.signal,
-      );
-    } finally {
-      await worker.close();
-    }
-
-    expect(completedWorkers).toBe(2);
-    expect(outcome.interruption).toBeInstanceOf(AnalysisCancelledError);
-    expect(outcome.interruption?.cause).toBe(reason);
-    const analysisByPath = new Map(
-      outcome.analysis.files.map((entry) => [entry.file.path, entry]),
-    );
-    for (const path of sourcePaths.slice(0, 2))
-      expect(analysisByPath.get(path)?.javascript).toMatchObject({
-        parse_status: "complete",
-      });
-    for (const path of [
-      "app/node_modules/late-pkg/package.json",
-      "app/config.json",
-    ])
-      expect(analysisByPath.get(path)?.analysis_failure?.status).toBe(
-        "not-started",
-      );
-    expect(
-      outcome.analysis.packages.some(
-        ({ path }) => path === "app/node_modules/late-pkg/package.json",
-      ),
-    ).toBe(false);
-    expect(
-      outcome.analysis.json_modules.some(
-        ({ path }) => path === "app/config.json",
-      ),
-    ).toBe(false);
-
-    const graph = await immutableArtifactGraph(
-      snapshot,
+    const realWorker = worker.analyze.bind(worker);
+    outcome = await analyzeAndAdoptJavaScriptArtifactFiles(
       files,
-      outcome.analysis,
+      {
+        analyze: async (...args) => {
+          const result = await realWorker(...args);
+          completedWorkers += 1;
+          if (completedWorkers === 2) controller.abort(reason);
+          return result;
+        },
+      },
+      projection,
+      async () => {},
+      controller.signal,
     );
-    expect(graph.coverage.status).toBe("partial");
-    const packageRelationships = graph.edges.filter(
-      ({ relation, properties }) =>
-        relation === "imports" &&
-        properties.module_link_kind === "require" &&
-        properties.specifier === "late-pkg",
-    );
-    expect(packageRelationships).toHaveLength(1);
-    expect(packageRelationships[0]?.properties).toMatchObject({
-      resolution_status: "resolved",
-      resolved_path: "app/node_modules/late-pkg/index.cjs",
-    });
-    const jsonRelationships = graph.edges.filter(
-      ({ relation, properties }) =>
-        relation === "imports" &&
-        properties.module_link_kind === "require" &&
-        properties.specifier === "./config.json",
-    );
-    expect(jsonRelationships).toHaveLength(1);
-    expect(jsonRelationships[0]?.properties).toMatchObject({
-      target_file_kind: "json",
-      target_json_status: "included",
-    });
-    for (const [path, operation] of [
-      ["app/node_modules/late-pkg/package.json", "parse-package-json"],
-      ["app/config.json", "parse-json-module"],
-    ] as const)
-      expectSkippedStructuredSource(graph, path, operation);
-    const excluded = analysisByPath.get("app/vendor/package.json");
-    expect(excluded?.file.text).toMatchObject({
-      included: false,
-      reason: "outside-analysis-scope",
-    });
-    expect(excluded?.analysis_failure).toBeUndefined();
-    expect(
-      unknownScopeObservation(graph, "app/vendor/package.json"),
-    ).toMatchObject({
-      properties: { operation: "select-javascript-sources" },
-      evidence: { confidence: "unknown", state: "unavailable" },
-    });
   } finally {
-    await reader.close();
+    await worker.close();
   }
+
+  expect(completedWorkers).toBe(2);
+  expect(outcome.interruption).toBeInstanceOf(AnalysisCancelledError);
+  expect(outcome.interruption?.cause).toBe(reason);
+  const analysisByPath = new Map(
+    outcome.analysis.files.map((entry) => [entry.file.path, entry]),
+  );
+  for (const path of sourcePaths.slice(0, 2))
+    expect(analysisByPath.get(path)?.javascript).toMatchObject({
+      parse_status: "complete",
+    });
+  for (const path of [
+    "app/node_modules/late-pkg/package.json",
+    "app/config.json",
+  ])
+    expect(analysisByPath.get(path)?.analysis_failure?.status).toBe(
+      "not-started",
+    );
+  expect(
+    outcome.analysis.packages.some(
+      ({ path }) => path === "app/node_modules/late-pkg/package.json",
+    ),
+  ).toBe(false);
+  expect(
+    outcome.analysis.json_modules.some(
+      ({ path }) => path === "app/config.json",
+    ),
+  ).toBe(false);
+
+  const graph = await immutableArtifactGraph(snapshot, files, outcome.analysis);
+  expect(graph.coverage.status).toBe("partial");
+  const packageRelationships = graph.edges.filter(
+    ({ relation, properties }) =>
+      relation === "imports" &&
+      properties.module_link_kind === "require" &&
+      properties.specifier === "late-pkg",
+  );
+  expect(packageRelationships).toHaveLength(1);
+  expect(packageRelationships[0]?.properties).toMatchObject({
+    resolution_status: "resolved",
+    resolved_path: "app/node_modules/late-pkg/index.cjs",
+  });
+  const jsonRelationships = graph.edges.filter(
+    ({ relation, properties }) =>
+      relation === "imports" &&
+      properties.module_link_kind === "require" &&
+      properties.specifier === "./config.json",
+  );
+  expect(jsonRelationships).toHaveLength(1);
+  expect(jsonRelationships[0]?.properties).toMatchObject({
+    target_file_kind: "json",
+    target_json_status: "included",
+  });
+  for (const [path, operation] of [
+    ["app/node_modules/late-pkg/package.json", "parse-package-json"],
+    ["app/config.json", "parse-json-module"],
+  ] as const)
+    expectSkippedStructuredSource(graph, path, operation);
+  const excluded = analysisByPath.get("app/vendor/package.json");
+  expect(excluded?.file.text).toMatchObject({
+    included: false,
+    reason: "outside-analysis-scope",
+  });
+  expect(excluded?.analysis_failure).toBeUndefined();
+  expect(
+    unknownScopeObservation(graph, "app/vendor/package.json"),
+  ).toMatchObject({
+    properties: { operation: "select-javascript-sources" },
+    evidence: { confidence: "unknown", state: "unavailable" },
+  });
 });
 
 const unknownScopeObservation = (

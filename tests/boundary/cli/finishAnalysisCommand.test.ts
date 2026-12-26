@@ -1,4 +1,4 @@
-import { projectCliAnalysisResult } from "../../../src/cli/projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../../../src/cliLogging.js";
 import { expect, it } from "vitest";
 
 import { finishAnalysisCommand } from "../../../src/cli/finishAnalysisCommand.js";
@@ -126,7 +126,7 @@ it("retains late cancellation and completed Evidence when close also fails", asy
     "fixture-provider",
     "inspect_web_page",
     controller.signal,
-  ).then(projectCliAnalysisResult);
+  ).then((outcome) => cliOutcomeFromResult(outcome).value);
   expect(result).toMatchObject({
     code: "cleanup_incomplete",
     category: "cancelled",
@@ -229,7 +229,7 @@ it.each([false, true])(
       controller.signal,
       undefined,
       { recoverCompletedObservation: (observation) => observation },
-    ).then(projectCliAnalysisResult);
+    ).then((outcome) => cliOutcomeFromResult(outcome).value);
     if (!cancel) expect(result).toEqual(evidence);
     else
       expect(result).toMatchObject({
@@ -283,7 +283,7 @@ it.each(["unresolved", "ordinary-partial", "initial-projection"] as const)(
           return observation;
         },
       },
-    ).then(projectCliAnalysisResult);
+    ).then((outcome) => cliOutcomeFromResult(outcome).value);
     expect(attemptedRecovery).toBe(false);
     expect(result).toEqual(
       kind === "initial-projection" ? initial : projectAnalysisError(failure),

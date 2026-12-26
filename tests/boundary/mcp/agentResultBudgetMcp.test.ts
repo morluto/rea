@@ -32,6 +32,7 @@ import {
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -50,6 +51,7 @@ const connect = async (
   const {
     REA_AGENT_RESULT_BUDGET_BYTES: _seed,
     REA_MCP_TOOL_FAMILIES: _families,
+    REA_MCP_MAX_INPUT_ELEMENTS: _inputLimit,
     ...environment
   } = process.env;
   const server = createServer(
@@ -164,7 +166,7 @@ const pageEvidenceJson = async (
         view: { ...next.arguments.view, offset },
       },
     });
-    expect(page.isError).not.toBe(true);
+    if (page.isError) throw new Error(JSON.stringify(page.structuredContent));
     expect(textBytes(page.content)).toBeLessThanOrEqual(budgetBytes);
     const result = parseEvidence(page.structuredContent)
       .normalized_result as unknown as EvidenceJsonPage;
@@ -175,14 +177,22 @@ const pageEvidenceJson = async (
 };
 
 it.each([
-  ["artifact", undefined],
-  ["artifact,session", "export_evidence_bundle"],
-  ["artifact,application", "inspect_analysis_view"],
+  ["artifact", undefined, undefined],
+  ["artifact,session", undefined, "export_evidence_bundle"],
+  ["artifact,application", undefined, "inspect_analysis_view"],
+  ["artifact,application", "6", undefined],
+  ["artifact,application,session", "6", "export_evidence_bundle"],
+  ["artifact,application", "7", "inspect_analysis_view"],
 ] as const)(
-  "offers recovery for an oversized error within the %s catalog",
-  async (families, operation) => {
+  "offers recovery for an oversized error in the %s catalog with input limit %s",
+  async (families, inputLimit, operation) => {
     const client = await connect(
-      { REA_MCP_TOOL_FAMILIES: families },
+      {
+        REA_MCP_TOOL_FAMILIES: families,
+        ...(inputLimit === undefined
+          ? {}
+          : { REA_MCP_MAX_INPUT_ELEMENTS: inputLimit }),
+      },
       new ToolResultDelivery(4096),
     );
     const { tools } = await client.listTools();
@@ -204,10 +214,14 @@ it.each([
         },
       },
     });
-    for (const tool of ["inspect_analysis_view", "export_evidence_bundle"]) {
-      expect(names.has(tool)).toBe(operation === tool);
+    expect(names.has("inspect_analysis_view")).toBe(
+      families.split(",").includes("application"),
+    );
+    expect(names.has("export_evidence_bundle")).toBe(
+      families.split(",").includes("session"),
+    );
+    for (const tool of ["inspect_analysis_view", "export_evidence_bundle"])
       expect(error.remediation.action.includes(tool)).toBe(operation === tool);
-    }
     if (operation === undefined)
       expect(error.details).not.toHaveProperty(
         "reported_limits.next_operation",
@@ -277,7 +291,7 @@ it("stops encoding a retained resource when its MCP read is cancelled", async ()
   expect(await client.readResource({ uri }, opts)).toEqual(complete);
 });
 
-it("stops sizing a retained resource link when its tool call is cancelled", async () => {
+it("stops sizing retained Evidence when its tool call is cancelled", async () => {
   const request = {
     name: "inspect_byte_entropy",
     arguments: await entropyTarget(1024 * 1024),
@@ -290,6 +304,7 @@ it("stops sizing a retained resource link when its tool call is cancelled", asyn
   );
   const controller = new AbortController();
   const scanFinished = createDeferred<boolean>();
+  const observed = observeToolCall(request.name, { kind: "none" });
   let scannedEvidenceId: unknown;
   const jsonParts = jsonSerialization.jsonParts;
   const serialize = vi.spyOn(jsonSerialization, "jsonParts");
@@ -324,9 +339,13 @@ it("stops sizing a retained resource link when its tool call is cancelled", asyn
     expect(scannedEvidenceId).toBe(control.evidence_id);
     expect(await scanFinished.promise).toBe(false);
     expect(outcome).toBe("rejected");
+    await observed.settled(new Promise<never>(() => undefined), request.name);
+    expect(observed.replies).toEqual([]);
   } finally {
     serialize.mockRestore();
+    observed.restore();
   }
+  await expect(client.ping()).resolves.toEqual({});
   const resource = { uri: control.link.uri };
   const options = { cacheMode: "bypass" } as const;
   expect(await client.readResource(resource, options)).toEqual(
@@ -648,12 +667,16 @@ it("serves retained Evidence by template only, and refuses an ID this session do
 });
 
 it.each([
-  [undefined, "inspect_analysis_view", true],
-  ["session", "export_evidence_bundle", true],
-  ["artifact", undefined, false],
+  ["full", undefined, undefined, "inspect_analysis_view", true],
+  ["full", "session", undefined, "export_evidence_bundle", true],
+  ["full", "artifact", undefined, undefined, false],
+  ["full", undefined, "1", "export_evidence_bundle", true],
+  ["full", "application", "6", undefined, false],
+  ["full", "application", "7", "inspect_analysis_view", false],
+  ["hot-cold", undefined, "1", "export_evidence_bundle", true],
 ] as const)(
-  "offers resource recovery from the %s tool catalog",
-  async (families, operation, listsBundle) => {
+  "offers resource recovery from the %s profile with families %s and input limit %s",
+  async (profile, families, inputLimit, operation, listsBundle) => {
     const evidence = createEvidence(
       unknownTarget("not-observed"),
       { id: "fixture", name: "Fixture", version: "1" },
@@ -664,13 +687,29 @@ it.each([
       },
     );
     const client = await connect(
-      families === undefined ? {} : { REA_MCP_TOOL_FAMILIES: families },
-      new ToolResultDelivery(8_192),
+      {
+        REA_MCP_TOOL_CATALOG_PROFILE: profile,
+        REA_AGENT_RESULT_BUDGET_BYTES: String(
+          MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+        ),
+        ...(families === undefined ? {} : { REA_MCP_TOOL_FAMILIES: families }),
+        ...(inputLimit === undefined
+          ? {}
+          : { REA_MCP_MAX_INPUT_ELEMENTS: inputLimit }),
+      },
+      new ToolResultDelivery(
+        12_288,
+        undefined,
+        undefined,
+        String(MINIMUM_AGENT_RESULT_BUDGET_BYTES),
+      ),
       evidence,
     );
     const { tools } = await client.listTools();
     if (operation !== undefined)
-      expect(tools.map(({ name }) => name)).toContain(operation);
+      expect(tools.some(({ name }) => name === operation)).toBe(
+        profile !== "hot-cold",
+      );
     const refusal = await client
       .readResource({
         uri: `rea://evidence/${evidence.evidence_id}`,
@@ -686,21 +725,21 @@ it.each([
       data: { reason: "response-budget", constraint: "receive-buffer" },
     });
     if (operation === "inspect_analysis_view") {
-      expect(refusal).toMatchObject({
-        data: {
-          next: {
-            operation,
-            arguments: {
-              source: {
-                kind: "retained-evidence",
-                evidence_id: evidence.evidence_id,
-              },
-              view: { kind: "evidence-json", offset: 0 },
-              retain_page: false,
-            },
+      const next = {
+        operation,
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: evidence.evidence_id,
           },
+          view: { kind: "evidence-json", offset: 0 },
+          retain_page: false,
         },
-      });
+      };
+      expect(refusal).toHaveProperty("data.next", next);
+      expect(await pageEvidenceJson(client, next, 11_264)).toBe(
+        JSON.stringify(evidence),
+      );
     } else if (operation === "export_evidence_bundle") {
       expect(refusal).toMatchObject({
         message: expect.stringContaining(operation),
@@ -710,10 +749,25 @@ it.each([
         await createTestTempDirectory("rea-resource-export-"),
         "bundle.json",
       );
-      const saved = await client.callTool({
-        name: operation,
-        arguments: { path },
-      });
+      const request = { name: operation, arguments: { path } };
+      if (profile === "hot-cold") {
+        await expect(client.callTool(request)).rejects.toMatchObject({
+          message: expect.stringContaining(
+            `query: ${JSON.stringify(operation)}`,
+          ),
+        });
+        const discovered = await client.callTool({
+          name: "discover_tools",
+          arguments: { query: operation },
+        });
+        expect(discovered.isError).not.toBe(true);
+        expect(discovered.structuredContent).toMatchObject({
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: operation }),
+          ]),
+        });
+      }
+      const saved = await client.callTool(request);
       expect(saved.isError).not.toBe(true);
       expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
         records: [{ evidence_id: evidence.evidence_id }],
@@ -732,6 +786,21 @@ it.each([
     else await expect(missing).rejects.not.toThrow("get_evidence_bundle");
   },
 );
+
+it("delivers complete Evidence when automatic summary paging cannot fit the input allowance", async () => {
+  const client = await connect({
+    REA_MCP_MAX_INPUT_ELEMENTS: "6",
+    REA_AGENT_RESULT_BUDGET_BYTES: "12000",
+  });
+  const delivered = await client.callTool({
+    name: "inspect_byte_entropy",
+    arguments: await entropyTarget(256 * 1024),
+  });
+  expect(delivered.isError).not.toBe(true);
+  expect(parseEvidence(delivered.structuredContent).operation).toBe(
+    "inspect_byte_entropy",
+  );
+});
 
 it("refuses a retained Evidence URI whose template variable is not valid percent-encoding", async () => {
   const client = await connect();

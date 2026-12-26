@@ -63,3 +63,5 @@ jobs:
         run: npm run verify:solidity:metadata
       - name: Map every PC of owned compiler artifacts to source
         run: npm run verify:solidity:source-map
+      - name: Verify ABI selectors and event topics against the compiler
+        run: npm run verify:solidity:abi

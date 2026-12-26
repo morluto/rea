@@ -17,6 +17,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
+import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
@@ -61,6 +62,8 @@ import {
 } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 afterEach(async () => {
@@ -1312,6 +1315,127 @@ it.each(["off", "compact"])(
   },
 );
 
+it("stops encoding a known-metadata reply when the MCP caller cancels", async () => {
+  const target = await createStubHopperProject("rea-known-metadata-cancel-");
+  const provider = candidate("hopper", []);
+  let strings: { address: string; value: string }[] = [];
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([
+      {
+        ...provider,
+        capabilities: () => [
+          { ...capability(provider.identity()), operation: "search_strings" },
+        ],
+        createClient: (_target, profile) => ({
+          execute: async () =>
+            ok(
+              createAnalysisExecution(
+                strings,
+                profile?.provider ?? provider.identity(),
+                { limitations: ["Defined strings only"] },
+              ),
+            ),
+          close: async () => ok(null),
+        }),
+      },
+    ]),
+  );
+  const { client } = await createApplicationMcpHarness({
+    session,
+    testDelivery: "budgeted",
+    serverOptions: {
+      environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "off" },
+      delivery: createToolResultDelivery(undefined, {
+        REA_AGENT_RESULT_BUDGET_BYTES: "1048576",
+      }),
+    },
+  });
+  const opened = await client.callTool({
+    name: "open_binary",
+    arguments: { path: target },
+  });
+  expect(opened.isError).not.toBe(true);
+  const query = { name: "search_strings", arguments: { pattern: "first" } };
+  const first = await client.callTool(query);
+  const { analysis_profile, provider_selection, limitations } = parseEvidence(
+    first.structuredContent,
+  );
+  expect(analysis_profile).not.toBeNull();
+  const metadata = { analysis_profile, provider_selection, limitations };
+  const digest = digestCanonicalValue(metadata);
+  const next = {
+    ...query,
+    arguments: { pattern: "next" },
+    _meta: { "rea.tools/known-metadata": digest },
+  };
+  strings = Array.from({ length: 1_024 }, (_, index) => ({
+    address: `0x${(0x1000 + index * 320).toString(16)}`,
+    value: `next ${index}: ${"x".repeat(300)}`,
+  }));
+  const controller = new AbortController();
+  const reason = new Error("stop encoding the known-metadata reply");
+  const observed = observeToolCall(query.name, { kind: "none" });
+  const jsonParts = jsonSerialization.jsonParts;
+  let retainedId: string | undefined;
+  let closed = false;
+  let exhausted = false;
+  const parts = vi
+    .spyOn(jsonSerialization, "jsonParts")
+    .mockImplementation(function* (value, pretty) {
+      if (
+        retainedId !== undefined ||
+        value === null ||
+        typeof value !== "object" ||
+        !("session_metadata_ref" in value) ||
+        value.session_metadata_ref !== digest ||
+        !("evidence_id" in value) ||
+        typeof value.evidence_id !== "string"
+      )
+        return yield* jsonParts(value, pretty);
+      retainedId = value.evidence_id;
+      setImmediate(() => controller.abort(reason));
+      try {
+        yield* jsonParts(value, pretty);
+        exhausted = true;
+      } finally {
+        closed = true;
+      }
+    });
+  try {
+    const outcome = await client
+      .callTool(next, { signal: controller.signal })
+      .then(
+        () => "replied",
+        (cause: unknown) => {
+          expect(cause).toMatchObject({
+            code: "REQUEST_TIMEOUT",
+            message: expect.stringContaining(reason.message),
+          });
+          return "cancelled";
+        },
+      );
+    if (retainedId === undefined)
+      throw new Error("Expected known-metadata encoding");
+    expect(outcome).toBe("cancelled");
+    const waiting = new Promise<never>(() => undefined);
+    await observed.cancelled(waiting, query.name);
+    await observed.settled(waiting, query.name);
+    expect({ closed, exhausted }).toEqual({ closed: true, exhausted: false });
+    expect(observed.replies).toEqual([]);
+    const retained = session.evidenceForAnalysis(retainedId);
+    expect(retained?.normalized_result).toEqual(strings);
+    await expect(client.ping()).resolves.toEqual({});
+
+    const retry = structured(await client.callTool(next));
+    const { session_metadata_ref, ...projection } = retry;
+    expect(session_metadata_ref).toBe(digest);
+    expect({ ...projection, ...metadata }).toEqual(retained);
+  } finally {
+    parts.mockRestore();
+    observed.restore();
+  }
+});
+
 it.each(["compact"] as const)(
   "keeps provider-owned release verification bound to the selected session (%s)",
   async (profile) => {
@@ -1752,11 +1876,15 @@ it("does not cancel an already admitted prompt lookup for a candidate refresh", 
       };
     },
   });
-  let lookup: ReturnType<typeof session.executeIfProviderReady> | undefined;
+  let lookup: ReturnType<typeof session.withReadyProviderResult> | undefined;
   try {
     await succeed(mcp, "open_binary", { path: target, provider_id: "alpha" });
     await succeed(mcp, "address_name");
-    lookup = session.executeIfProviderReady("address_name", {});
+    lookup = session.withReadyProviderResult(
+      "address_name",
+      {},
+      async (execution) => execution,
+    );
     await promptLookup.reached(lookup, "prompt lookup");
     await succeed(mcp, "binary_session", { refresh_candidates: true });
     promptLookup.release();

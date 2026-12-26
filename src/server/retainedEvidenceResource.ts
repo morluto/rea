@@ -12,10 +12,12 @@ import {
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { nodeStringCeilingRecovery } from "../config/mcpResponseBudget.js";
 import type { Evidence } from "../domain/evidence.js";
+import { isImmutableJsonSnapshot } from "../domain/immutableJson.js";
 import { jsonParts } from "../domain/jsonSerialization.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import { MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS } from "../domain/analysisView/evidenceJsonView.js";
 import type { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
+import { fitsMcpInputLimit } from "./mcpRecoveryAdmission.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -45,32 +47,55 @@ export const retainedEvidencePagingCall = (evidenceId: string) =>
 export interface RetainedRecoveryTools {
   readonly page: boolean;
   readonly exportBundle: boolean;
+  readonly maximumInputElements?: number;
 }
 
 export const DEFAULT_RETAINED_RECOVERY_TOOLS: RetainedRecoveryTools =
   Object.freeze({ page: true, exportBundle: true });
 
+const pagingArguments = retainedEvidencePagingCall("").arguments;
+
+export const canPageRetainedEvidence = (
+  tools: RetainedRecoveryTools,
+): boolean =>
+  tools.page && fitsMcpInputLimit(pagingArguments, tools.maximumInputElements);
+
 export const retainedEvidenceRecovery = (
   evidenceId: string,
   tools: RetainedRecoveryTools = DEFAULT_RETAINED_RECOVERY_TOOLS,
 ) => {
-  if (tools.page)
+  if (canPageRetainedEvidence(tools)) {
+    const canSetPageLimit = fitsMcpInputLimit(
+      { ...pagingArguments, view: { ...pagingArguments.view, limit: 1 } },
+      tools.maximumInputElements,
+    );
     return {
       next: retainedEvidencePagingCall(evidenceId),
-      guidance: `Call inspect_analysis_view with the supplied continuation arguments to page the exact JSON of the retained Evidence. Follow coverage.next_offset and join the pages in offset order; set view.limit, at most ${String(MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS)} UTF-16 code units, for fewer and larger pages.`,
+      guidance: `Call inspect_analysis_view with the supplied continuation arguments to page the exact JSON of the retained Evidence. Follow coverage.next_offset and join the pages in offset order.${
+        canSetPageLimit
+          ? ` Set view.limit, at most ${String(MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS)} UTF-16 code units, for fewer and larger pages.`
+          : ""
+      }`,
     };
+  }
   if (tools.exportBundle)
     return {
       next: { operation: "export_evidence_bundle" as const },
       guidance:
-        "Export the retained Evidence with export_evidence_bundle to consume the complete analysis.",
+        "Choose an output path and call export_evidence_bundle with that path to save the complete retained Evidence.",
     };
   return {
     next: undefined,
-    guidance:
-      "The Evidence remains retained in this session. The current tool catalog omits Evidence paging and bundle export.",
+    guidance: tools.page
+      ? `The Evidence remains retained in this session. This connection's input allowance (${String(tools.maximumInputElements)} elements) cannot fit Evidence paging, and its tool catalog omits bundle export.`
+      : "The Evidence remains retained in this session. The current tool catalog omits Evidence paging and bundle export.",
   };
 };
+
+const retainedReadSizes = new WeakMap<
+  Evidence,
+  { readonly bytes: number; readonly codeUnits: number }
+>();
 
 function* measureRetainedEvidenceRead(
   evidence: Evidence,
@@ -78,11 +103,18 @@ function* measureRetainedEvidenceRead(
   stringLimit: number,
   parts?: string[],
 ): Generator<void, "receive-buffer" | "string-length" | undefined> {
+  const known = retainedReadSizes.get(evidence);
+  const fits =
+    known !== undefined &&
+    known.bytes <= budgetBytes &&
+    known.codeUnits <= stringLimit;
+  if (fits && parts === undefined) return undefined;
+  const yieldBytes = fits ? READ_YIELD_BYTES / 2 : READ_YIELD_BYTES;
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
-  let nextYield = bytes + READ_YIELD_BYTES;
+  let nextYield = bytes + yieldBytes;
   for (const part of jsonParts(evidence)) {
-    if (part.includes('"') || part.includes("\\")) {
+    if (!fits && (part.includes('"') || part.includes("\\"))) {
       const escaped = JSON.stringify(part);
       bytes += Buffer.byteLength(escaped, "utf8") - 2;
       codeUnits += escaped.length - 2;
@@ -94,10 +126,12 @@ function* measureRetainedEvidenceRead(
     if (bytes > budgetBytes) return "receive-buffer";
     parts?.push(part);
     if (bytes >= nextYield) {
-      nextYield = bytes + READ_YIELD_BYTES;
+      nextYield = bytes + yieldBytes;
       yield;
     }
   }
+  if (!fits && isImmutableJsonSnapshot(evidence))
+    retainedReadSizes.set(evidence, { bytes, codeUnits });
   return undefined;
 }
 

@@ -32,6 +32,7 @@ import { sigrokHostSupported } from "../signals/SigrokRecordingProvider.js";
 import { wasmArtifactModule } from "./wasm.js";
 import { apkSignatureModule } from "./apkSignature.js";
 import { evmInterfaceModule } from "./evm.js";
+import { createSolidityAbiPayloadService } from "./solidityAbiPayload.js";
 import { createSolidityMetadataBindingService } from "./solidityMetadata.js";
 import { createSoliditySourceMapService } from "./soliditySourceMap.js";
 import {
@@ -118,12 +119,14 @@ import { createEspNvsService } from "./binaryDiagnostics/espNvs.js";
 import { createFirmwareMmioService } from "./binaryDiagnostics/firmwareMmio.js";
 import { createFirmwareVectorTableService } from "./binaryDiagnostics/firmwareVectorTable.js";
 import { createElfNotesService } from "./binaryDiagnostics/elfNotes.js";
+import { createDelphiMapService } from "./binaryDiagnostics/delphiMap.js";
 import { createDwarfUnitsService } from "./binaryDiagnostics/dwarfUnits.js";
 import { createNativeToolchainService } from "./binaryDiagnostics/nativeToolchain.js";
 import { createElfDebugLinkService } from "./binaryDiagnostics/elfDebugLink.js";
 import { createNativeInitializersService } from "./binaryDiagnostics/nativeInitializers.js";
 import { createElfUnwindRangesService } from "./binaryDiagnostics/elfUnwindRanges.js";
 import { createAppleIpsService } from "./binaryDiagnostics/appleIps.js";
+import { createProvisioningProfileService } from "./binaryDiagnostics/provisioningProfile.js";
 import { createKernelModuleService } from "./binaryDiagnostics/kernelModule.js";
 import { createElfDependenciesService } from "./binaryDiagnostics/elfDependencies.js";
 import { createKernelBuildConfigService } from "./binaryDiagnostics/kernelBuildConfig.js";
@@ -317,6 +320,7 @@ const modules = {
     apkSignatureModule.create(environment, options.apkSignature),
   ),
   soliditySourceMap: service(() => createSoliditySourceMapService()),
+  solidityAbiPayload: service(() => createSolidityAbiPayloadService()),
   solidityMetadata: service(() => createSolidityMetadataBindingService()),
   evmInterface: service(
     ({ environment, options, platform, arch }) =>
@@ -448,11 +452,13 @@ const modules = {
   firmwareVectorTable: service(() => createFirmwareVectorTableService()),
   elfNotes: service(() => createElfNotesService()),
   dwarfUnits: service(() => createDwarfUnitsService()),
+  delphiMap: service(() => createDelphiMapService()),
   nativeToolchain: service(() => createNativeToolchainService()),
   elfDebugLink: service(() => createElfDebugLinkService()),
   nativeInitializers: service(() => createNativeInitializersService()),
   elfUnwindRanges: service(() => createElfUnwindRangesService()),
   appleIps: service(() => createAppleIpsService()),
+  provisioningProfile: service(() => createProvisioningProfileService()),
   kernelModule: service(() => createKernelModuleService()),
   elfDependencies: service(() => createElfDependenciesService()),
   kernelBuildConfig: service(() => createKernelBuildConfigService()),

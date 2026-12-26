@@ -132,7 +132,7 @@ const readJar = async (
 ): Promise<SelectedJvmArtifact> => {
   const path = await resolveArtifactSourcePath(selectedPath);
   const root = await openRootArtifact(path, resources, signal);
-  const reader = new ZipArtifactReader(path, "jar", undefined, root);
+  const reader = new ZipArtifactReader(path, "jar", { admitted: root });
   let outcome:
     | { readonly kind: "completed"; readonly value: SelectedJvmArtifact }
     | { readonly kind: "failed"; readonly cause: unknown };
