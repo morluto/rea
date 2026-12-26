@@ -95,6 +95,8 @@
 - Start Ghidra sessions faster on Linux and macOS by keeping the compiled bridge between sessions. Ghidra used to compile the same Java sources again every time a binary was opened. [#18959](https://github.com/morluto/rea/issues/18959).
 - Distinguish incomplete reads of admitted Go build-info bytes from declared ranges that extend past the file.
 
+- Run ordered tool calls in one local session with `rea batch`. Read JSONL results as they finish or save each call to a separate file. [#2927](https://github.com/morluto/rea/issues/2927). Thanks @matbrgz.
+
 - Show why cleanup could not be confirmed when a command finishes. An earlier command error, timeout or cancellation still takes precedence.
 
 - Run reconstruction readiness when its CLI launcher, Evidence reader, MCP transport, or cleanup helper changes. [#740](https://github.com/morluto/rea/issues/740).

@@ -91,10 +91,9 @@ it.each([
       continuation: cursor(512),
       fallback_continuation: cursor(256),
     }));
-    const delivery = new ToolResultDelivery(
-      8_192,
-      native,
-    ).withMaximumInputElements(inputLimit);
+    const delivery = new ToolResultDelivery(8_192, {
+      nativeContinuation: native,
+    }).withMaximumInputElements(inputLimit);
     const reply = await delivery.toEvidenceToolResult(
       evidence,
       contract,

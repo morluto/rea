@@ -266,26 +266,44 @@ type EvidenceSummarizer = (
   evidence: Evidence,
 ) => Result<Evidence, AnalysisError>;
 
+interface DeliveryOptions {
+  readonly nativeContinuation?:
+    | ((
+        evidence: Evidence,
+        selected?: JsonValue,
+        viewSource?: JsonValue,
+      ) => Readonly<Record<string, JsonValue>>)
+    | undefined;
+  readonly channel?: "mcp" | "local";
+  readonly noTargetRecovery?: string;
+  readonly retainedRecoveryTools?: RetainedRecoveryTools;
+  readonly agentBudgetSeed?: string | undefined;
+  readonly summarizeEvidence?: EvidenceSummarizer | undefined;
+}
+
+const structuredResult = (
+  value: JsonValue,
+  content: CallToolResult["content"],
+  targetContent: boolean,
+): CallToolResult => ({
+  content,
+  structuredContent: value,
+  ...(targetContent ? { _meta: TARGET_CONTENT_RESULT_META } : {}),
+});
+
 export class ToolResultDelivery {
   readonly maximumResponseBytes: number;
   readonly resultBudgetBytes: number;
   readonly canPageRetainedEvidence: boolean;
+  private readonly retainedRecoveryTools: RetainedRecoveryTools;
+  private readonly options: DeliveryOptions;
   private readonly resolveEvidenceSummary: (
     fallback?: EvidenceSummarizer,
   ) => EvidenceSummarizer | undefined;
 
-  constructor(
-    maximumResponseBytes: number,
-    private readonly nativeContinuation: (
-      evidence: Evidence,
-      selected?: JsonValue,
-      viewSource?: JsonValue,
-    ) => Readonly<Record<string, JsonValue>> = () => ({}),
-    private readonly noTargetRecovery?: string,
-    readonly agentBudgetSeed?: string,
-    summarizeEvidence?: EvidenceSummarizer,
-    private readonly retainedRecoveryTools: RetainedRecoveryTools = DEFAULT_RETAINED_RECOVERY_TOOLS,
-  ) {
+  constructor(maximumResponseBytes: number, options: DeliveryOptions = {}) {
+    const { summarizeEvidence, ...policy } = options;
+    this.options = Object.freeze(policy);
     let selectedSummary = summarizeEvidence;
     this.resolveEvidenceSummary = (fallback) => {
       selectedSummary ??= fallback;
@@ -293,32 +311,35 @@ export class ToolResultDelivery {
     };
     this.maximumResponseBytes = maximumResponseBytes;
     this.resultBudgetBytes = maximumResponseBytes - 1024;
+    this.retainedRecoveryTools =
+      options.retainedRecoveryTools ?? DEFAULT_RETAINED_RECOVERY_TOOLS;
     this.canPageRetainedEvidence = canPageRetainedEvidence(
-      retainedRecoveryTools,
+      this.retainedRecoveryTools,
     );
     Object.freeze(this);
   }
 
+  get agentBudgetSeed(): string | undefined {
+    return this.options.agentBudgetSeed;
+  }
+
   withNoTargetRecovery(recovery: string): ToolResultDelivery {
-    return new ToolResultDelivery(
-      this.maximumResponseBytes,
-      this.nativeContinuation,
-      recovery,
-      this.agentBudgetSeed,
-      this.resolveEvidenceSummary(),
-      this.retainedRecoveryTools,
-    );
+    return new ToolResultDelivery(this.maximumResponseBytes, {
+      ...this.options,
+      noTargetRecovery: recovery,
+      summarizeEvidence: this.resolveEvidenceSummary(),
+    });
   }
 
   withRetainedRecoveryTools(tools: RetainedRecoveryTools): ToolResultDelivery {
-    return new ToolResultDelivery(
-      this.maximumResponseBytes,
-      tools.page ? this.nativeContinuation : undefined,
-      this.noTargetRecovery,
-      this.agentBudgetSeed,
-      this.resolveEvidenceSummary(),
-      tools,
-    );
+    return new ToolResultDelivery(this.maximumResponseBytes, {
+      ...this.options,
+      nativeContinuation: tools.page
+        ? this.options.nativeContinuation
+        : undefined,
+      retainedRecoveryTools: tools,
+      summarizeEvidence: this.resolveEvidenceSummary(),
+    });
   }
 
   withMaximumInputElements(maximumInputElements: number): ToolResultDelivery {
@@ -334,7 +355,7 @@ export class ToolResultDelivery {
     viewSource?: JsonValue,
   ): Readonly<Record<string, JsonValue>> {
     const { continuation, fallback_continuation, ...facts } =
-      this.nativeContinuation(evidence, selected, viewSource);
+      this.options.nativeContinuation?.(evidence, selected, viewSource) ?? {};
     const fits = (candidate: JsonValue | undefined) =>
       isRecord(candidate) &&
       isRecord(candidate.arguments) &&
@@ -417,6 +438,7 @@ export class ToolResultDelivery {
       ...(forwarded as CallToolResult["content"]),
     ];
     const combined = { ...delivered, content };
+    if (this.options.channel === "local") return combined;
     const measured = measureMcpResultWithinBudget(
       combined,
       this.resultBudgetBytes,
@@ -523,7 +545,7 @@ export class ToolResultDelivery {
     recorded: Result<unknown, AnalysisError> | undefined,
     viewSource?: JsonValue | (() => JsonValue | undefined),
   ): Promise<CallToolResult> {
-    const refusal = this.evidenceDeliveryRefusal(contract, recorded);
+    const refusal = this.deliveryRefusal(contract, recorded);
     if (refusal !== undefined) return refusal;
     const recovery = (): OverflowRecovery => {
       const resolvedViewSource =
@@ -650,7 +672,7 @@ export class ToolResultDelivery {
         contract.returnsTargetContent,
       );
     }
-    const refusal = this.evidenceDeliveryRefusal(contract, recorded);
+    const refusal = this.deliveryRefusal(contract, recorded);
     if (refusal !== undefined) return refusal;
     return this.successResult(
       view,
@@ -669,9 +691,9 @@ export class ToolResultDelivery {
     );
   }
 
-  private evidenceDeliveryRefusal(
+  private deliveryRefusal(
     contract: ToolContract,
-    recorded: Result<unknown, AnalysisError> | undefined,
+    recorded?: Result<unknown, AnalysisError> | undefined,
   ): Promise<CallToolResult> | undefined {
     if (recorded !== undefined && !recorded.ok)
       return this.toErrorToolResult(
@@ -743,13 +765,13 @@ export class ToolResultDelivery {
         : { ...base, details: { ...base.details, ...details } };
     if (
       error instanceof NoBinaryOpenError &&
-      this.noTargetRecovery !== undefined
+      this.options.noTargetRecovery !== undefined
     )
       return this.projectedErrorResult(
         {
           ...projected,
-          message: this.noTargetRecovery,
-          remediation: { action: this.noTargetRecovery },
+          message: this.options.noTargetRecovery,
+          remediation: { action: this.options.noTargetRecovery },
         },
         targetContent,
       );
@@ -979,10 +1001,19 @@ export class ToolResultDelivery {
     ) => Iterable<JsonValue>,
     supplement?: ResourceLink | ExampleText,
   ): Promise<CallToolResult> {
+    if (this.options.channel === "local")
+      return (
+        this.deliveryRefusal(contract) ??
+        structuredResult(
+          value,
+          supplement === undefined ? [] : [supplement],
+          contract.returnsTargetContent,
+        )
+      );
+    const signal = currentMcpToolRequest()?.cancellation.signal;
     const reservedBytes =
       supplement?.type === "resource_link" ? contentBlockBytes(supplement) : 0;
     const budgetBytes = this.resultBudgetBytes - reservedBytes;
-    const signal = currentMcpToolRequest()?.cancellation.signal;
     const encode = (candidate: JsonValue) =>
       encodeSuccessToolResult(
         candidate,
@@ -1023,13 +1054,7 @@ export class ToolResultDelivery {
             Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT))
       )
         content.push(supplement);
-      return {
-        content,
-        structuredContent: value,
-        ...(contract.returnsTargetContent
-          ? { _meta: TARGET_CONTENT_RESULT_META }
-          : {}),
-      };
+      return structuredResult(value, content, contract.returnsTargetContent);
     }
     const overflow = typeof recovery === "function" ? recovery() : recovery;
     const nextStep = overflowNextStep(overflow, contract);
