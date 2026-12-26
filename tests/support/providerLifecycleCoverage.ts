@@ -449,6 +449,47 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "binary-ninja-headless": {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "src/binaryNinjaHeadless/BinaryNinjaHeadlessSessionClient.test.ts",
+          "starts the bridge under the isolated interpreter contract",
+        ),
+      ),
+      handshake: covered(
+        test(
+          "src/binaryNinjaHeadless/BinaryNinjaHeadlessSessionClient.test.ts",
+          "times out startup under the configured deadline and names the setting",
+        ),
+      ),
+      operation: covered(
+        test(
+          "src/binaryNinjaHeadless/BinaryNinjaHeadlessSessionClient.test.ts",
+          "reports relationships with explicit coverage and a strict dossier",
+        ),
+      ),
+      cancel: covered(
+        test(
+          "src/binaryNinjaHeadless/BinaryNinjaHeadlessSessionClient.test.ts",
+          "stops the interpreter when the caller cancels during load, then recovers",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          "src/binaryNinjaHeadless/BinaryNinjaHeadlessSessionClient.test.ts",
+          "retries an incomplete close and releases the original failure",
+        ),
+      ),
+      retry: covered(
+        test(
+          "src/binaryNinjaHeadless/BinaryNinjaHeadlessSessionClient.test.ts",
+          "fails a request whose bridge breaks the protocol and restarts afterwards",
+        ),
+      ),
+    },
+  },
   ghidra: {
     ownership: "process",
     stages: {

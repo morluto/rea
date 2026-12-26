@@ -15,6 +15,8 @@ import {
 import { parseRuntimeEnvironment } from "./environment.js";
 import { providerStartupTimeoutSchema } from "./providerStartupTimeout.js";
 import {
+  DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
+  DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES,
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
   DEFAULT_HOPPER_CALLER_SCAN_BUDGET_MS,
   DEFAULT_HOPPER_STARTUP_TIMEOUT_MS,
@@ -150,6 +152,9 @@ export const parseConfig = (
     invalidRuntimeSeeds[id] = result.error;
     return undefined;
   };
+  const binaryNinjaStartup = admitted(
+    "binary-ninja-headless.startup_timeout_ms",
+  );
   const ghidraStartup = admitted("ghidra.startup_timeout_ms");
   const hopperStartup = admitted("hopper.startup_timeout_ms");
   const decompileTimeout = admitted("ghidra.decompile_timeout_seconds");
@@ -193,6 +198,23 @@ export const parseConfig = (
       ? {}
       : { mcpToolCatalogProfile: env.REA_MCP_TOOL_CATALOG_PROFILE }),
     analysisProvider: env.REA_ANALYSIS_PROVIDER,
+    ...(providerFailures["binary-ninja-headless"] === undefined
+      ? {}
+      : {
+          binaryNinjaHeadlessConfigurationFailure:
+            providerFailures["binary-ninja-headless"],
+        }),
+    ...(env.BINARY_NINJA_INSTALL_DIR === undefined
+      ? {}
+      : { binaryNinjaInstallDir: env.BINARY_NINJA_INSTALL_DIR }),
+    ...(env.REA_BINARY_NINJA_PYTHON === undefined
+      ? {}
+      : { binaryNinjaPythonPath: env.REA_BINARY_NINJA_PYTHON }),
+    binaryNinjaMaxReplyBytes:
+      admitted("binary-ninja-headless.max_reply_bytes") ??
+      DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES,
+    binaryNinjaStartupTimeoutMs:
+      binaryNinjaStartup ?? DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
     ...(env.REA_IDA_MCP_CONFIG === undefined
       ? {}
       : { idaMcpConfigPath: env.REA_IDA_MCP_CONFIG }),

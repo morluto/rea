@@ -1,3 +1,4 @@
+import { DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS } from "../domain/analysisResourceLimits.js";
 import type { AnalysisProviderSelector } from "../domain/providerSelection.js";
 import {
   mcpPhaseBudgetRecovery,
@@ -15,6 +16,7 @@ export const mcpDoctorDeadlineRecovery = (budget: McpPhaseBudget): string =>
 
 export interface McpToolTimeoutInputs {
   readonly analysisProvider: AnalysisProviderSelector;
+  readonly binaryNinjaStartupTimeoutMs?: number;
   readonly ghidraStartupTimeoutMs: number;
   readonly ghidraDecompileTimeoutMs?: number;
   readonly hopperStartupTimeoutMs: number;
@@ -22,41 +24,70 @@ export interface McpToolTimeoutInputs {
   readonly providerRequestTimeoutMs?: number;
 }
 
+export const mcpStartupSources = (
+  provider: AnalysisProviderSelector = "auto",
+) => {
+  const binaryNinja = provider === "binary-ninja-headless";
+  return {
+    binaryNinja,
+    ghidra: !binaryNinja && provider !== "hopper",
+    hopper: !binaryNinja && provider !== "ghidra",
+  };
+};
+
+const providerStartup = (inputs: McpToolTimeoutInputs) => {
+  const sources = mcpStartupSources(inputs.analysisProvider);
+  if (sources.binaryNinja)
+    return {
+      ms:
+        inputs.binaryNinjaStartupTimeoutMs ??
+        DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
+      control: "binary-ninja-headless.startup_timeout_ms",
+    };
+  const ghidraMs =
+    inputs.ghidraStartupTimeoutMs + (inputs.ghidraDecompileTimeoutMs ?? 0);
+  if (
+    !sources.ghidra ||
+    (sources.hopper && inputs.hopperStartupTimeoutMs >= ghidraMs)
+  )
+    return {
+      ms: inputs.hopperStartupTimeoutMs,
+      control: "hopper.startup_timeout_ms",
+    };
+  return {
+    ms: ghidraMs,
+    control:
+      inputs.ghidraDecompileTimeoutMs === undefined
+        ? "ghidra.startup_timeout_ms"
+        : "ghidra.startup_timeout_ms or ghidra.decompile_timeout_seconds",
+  };
+};
+
+const providerDeadline = (inputs: McpToolTimeoutInputs) => {
+  let selected = providerStartup(inputs);
+  if (
+    inputs.jebMcpTimeoutMs !== undefined &&
+    inputs.jebMcpTimeoutMs >= selected.ms
+  )
+    selected = { ms: inputs.jebMcpTimeoutMs, control: "jeb.mcp_timeout_ms" };
+  if (
+    inputs.providerRequestTimeoutMs !== undefined &&
+    inputs.providerRequestTimeoutMs >= selected.ms
+  )
+    return {
+      ms: inputs.providerRequestTimeoutMs,
+      control: "the selected provider's request timeout",
+    };
+  return selected;
+};
+
 export const mcpProviderDeadlineAllowanceMs = (
   inputs: McpToolTimeoutInputs,
-): number => {
-  const selectedProvider = inputs.analysisProvider;
-  const ghidraAllowance =
-    inputs.ghidraStartupTimeoutMs + (inputs.ghidraDecompileTimeoutMs ?? 0);
-  const selectedTimeout =
-    selectedProvider === "ghidra"
-      ? ghidraAllowance
-      : selectedProvider === "hopper"
-        ? inputs.hopperStartupTimeoutMs
-        : Math.max(ghidraAllowance, inputs.hopperStartupTimeoutMs);
-  return Math.max(
-    selectedTimeout,
-    inputs.jebMcpTimeoutMs ?? 0,
-    inputs.providerRequestTimeoutMs ?? 0,
-  );
-};
+): number => providerDeadline(inputs).ms;
 
 export const mcpProviderDeadlineControl = (
   inputs: McpToolTimeoutInputs,
-): string => {
-  const allowance = mcpProviderDeadlineAllowanceMs(inputs);
-  if (inputs.providerRequestTimeoutMs === allowance)
-    return "the selected provider's request timeout";
-  if (inputs.jebMcpTimeoutMs === allowance) return "jeb.mcp_timeout_ms";
-  if (
-    inputs.analysisProvider !== "ghidra" &&
-    inputs.hopperStartupTimeoutMs === allowance
-  )
-    return "hopper.startup_timeout_ms";
-  return inputs.ghidraDecompileTimeoutMs === undefined
-    ? "ghidra.startup_timeout_ms"
-    : "ghidra.startup_timeout_ms or ghidra.decompile_timeout_seconds";
-};
+): string => providerDeadline(inputs).control;
 
 export const recommendedMcpToolTimeoutMs = (
   inputs: McpToolTimeoutInputs,

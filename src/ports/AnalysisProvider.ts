@@ -423,6 +423,7 @@ export interface AnalysisProviderReadinessSnapshot {
 }
 
 export interface AnalysisProviderCandidate extends AnalysisProvider {
+  readonly requiresExplicitSelection?: true;
   readonly acceptsFunctionBounds?: true;
   resolveAnalysisProfile(
     target: BinaryTarget,

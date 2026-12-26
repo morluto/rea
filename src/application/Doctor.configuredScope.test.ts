@@ -54,7 +54,7 @@ const registration = (
         };
 };
 const unconfigured = (
-  id: "ghidra" | "ida" | "jadx" | "kuna",
+  id: "binary-ninja-headless" | "ghidra" | "ida" | "jadx" | "kuna",
 ): DoctorProviderInspection => ({
   id,
   configured: false,
@@ -112,6 +112,7 @@ const workstation = (
         unconfigured("ida"),
         unconfigured("jadx"),
         unconfigured("kuna"),
+        unconfigured("binary-ninja-headless"),
       ]),
     inspectTarget: (path) =>
       Promise.resolve({
@@ -174,6 +175,7 @@ describe("doctor configured scope", () => {
             checks: [],
           },
           unconfigured("kuna"),
+          unconfigured("binary-ninja-headless"),
         ],
       });
       const result = await runDoctor(undefined, system, {
@@ -213,6 +215,7 @@ describe("doctor configured scope", () => {
           unconfigured("ghidra"),
           unconfigured("ida"),
           unconfigured("kuna"),
+          unconfigured("binary-ninja-headless"),
         ],
       }),
     );
@@ -252,7 +255,7 @@ describe("doctor configured scope", () => {
       native_analysis: {
         status: "unknown",
         available_providers: [],
-        unknown_providers: ["ida", "kuna"],
+        unknown_providers: ["ida", "kuna", "binary-ninja-headless"],
         target_support: "not_checked",
       },
     });

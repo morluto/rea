@@ -19,6 +19,8 @@ import {
   DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
   MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
   MAXIMUM_GHIDRA_DECOMPILE_PAYLOAD_MIB,
+  DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
+  DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES,
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
   DEFAULT_HOPPER_STARTUP_TIMEOUT_MS,
   MAX_NODE_TIMER_DELAY_MS,
@@ -151,6 +153,25 @@ const windowsChangeTimeOperations = [
   "extract_artifact",
   "inspect_binary_layout",
   "inspect_recorded_crash",
+] as const;
+
+const binaryNinjaOperations = [
+  "open_binary",
+  "binary_overview",
+  "list_documents",
+  "list_procedures",
+  "search_procedures",
+  "list_strings",
+  "search_strings",
+  "procedure_address",
+  "procedure_pseudo_code",
+  "procedure_assembly",
+  "procedure_callers",
+  "procedure_callees",
+  "read_function_instructions",
+  "xrefs",
+  "resolve_containing_procedure",
+  "analyze_function",
 ] as const;
 
 const hopperAndGhidraBridgeOperations = [
@@ -323,6 +344,28 @@ export const ANALYSIS_SETTINGS = {
     relatedProviders: [...asarRelatedProviders],
     operations: [...asarOperations],
   },
+  "binary-ninja-headless.startup_timeout_ms": {
+    updateMode: "runtime",
+    ...timer,
+    environment: "REA_BINARY_NINJA_STARTUP_TIMEOUT_MS",
+    defaultValue: DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
+    appliesAt: "next_startup",
+    provider: "binary-ninja-headless",
+    operations: binaryNinjaOperations,
+  },
+  "binary-ninja-headless.max_reply_bytes": {
+    updateMode: "runtime",
+    environment: "REA_BINARY_NINJA_MAX_REPLY_BYTES",
+    defaultValue: DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES,
+    minimum: MINIMUM_BRIDGE_MAX_REPLY_BYTES,
+    maximum: MAXIMUM_BRIDGE_MAX_REPLY_BYTES,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "binary-ninja-headless",
+    operations: binaryNinjaOperations,
+    budgetRecoveryContext:
+      "Request one function or a narrower observation. If you need the full result, raise the limit before retrying.",
+  },
   "ghidra.startup_timeout_ms": {
     updateMode: "runtime",
     ...timer,
@@ -399,7 +442,7 @@ export const ANALYSIS_SETTINGS = {
     defaultValue: DEFAULT_REGEX_MATCHING_DEADLINE_MS,
     maximum: MAX_NODE_TIMER_DELAY_MS,
     provider: "regex",
-    relatedProviders: ["ida", "hopper", "kuna"],
+    relatedProviders: ["ida", "hopper", "kuna", "binary-ninja-headless"],
     operations: ["search_strings", "search_procedures"],
   },
   "regex.worker_heap_request_mib": {
@@ -411,7 +454,7 @@ export const ANALYSIS_SETTINGS = {
     unit: "MiB",
     appliesAt: "next_worker",
     provider: "regex",
-    relatedProviders: ["ida", "hopper", "kuna"],
+    relatedProviders: ["ida", "hopper", "kuna", "binary-ninja-headless"],
     operations: ["search_strings", "search_procedures"],
   },
   "capture.decoder_old_generation_mib": {

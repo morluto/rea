@@ -11,6 +11,10 @@ import {
   selectedProviderSettings,
   settingAffectsProbe,
 } from "./doctorRuntime.js";
+import {
+  doctorHealthy,
+  doctorProviderSummary,
+} from "./application/DoctorScope.js";
 import { DOCTOR_PROVIDER_IDS } from "./domain/doctorProviderIds.js";
 import { providerRegistrationEnvironment } from "./application/SetupRegistrationEnvironment.js";
 import { createTestTempDirectory } from "../tests/fixtures/temporaryDirectory.js";
@@ -571,6 +575,64 @@ it("shares one parsed IDA registration between timeout-budget and doctor project
   }
 });
 
+test("checks the headless installation independently of an unresolved GUI registration", async () => {
+  expect(DOCTOR_PROVIDER_IDS).toContain("binary-ninja-headless");
+  const root = await createTestTempDirectory("rea-binary-ninja-config-");
+  const api = join(root, "python", "binaryninja");
+  await mkdir(api, { recursive: true });
+  await writeFile(join(api, "__init__.py"), "");
+  await mkdir(join(root, ".dsh"));
+  await writeFile(
+    join(root, ".dsh/cordis.patch.yml"),
+    [
+      ...dshRegistrationHeader,
+      `          BINARY_NINJA_INSTALL_DIR: ${JSON.stringify(root)}`,
+      `          REA_BINARY_NINJA_PYTHON: ${JSON.stringify(process.execPath)}`,
+      "          REA_BINARY_NINJA_MCP_CONFIG: !!js caller.path",
+      "",
+    ].join("\n"),
+  );
+  const host = createSystemDoctorHost({ HOME: root, USERPROFILE: root });
+  try {
+    const inspections = await host.providerInspections?.(["dsh"]);
+    const inspection = inspections?.find(
+      ({ id }) => id === "binary-ninja-headless",
+    );
+    expect(inspection).toMatchObject({
+      configured: true,
+      available: null,
+      providerVersion: null,
+      checks: [
+        {
+          name: "installation",
+          ok: true,
+          details: { engine_probed: false, license_verified: false },
+        },
+      ],
+    });
+    if (inspection === undefined)
+      throw new Error("Expected an installation inspection");
+    const summary = doctorProviderSummary({
+      checks: [],
+      providerInspections: [inspection],
+    });
+    expect(summary.native_analysis.unknown_providers).toContain(
+      "binary-ninja-headless",
+    );
+    expect(
+      doctorHealthy([], {
+        summary,
+        hopperAvailable: false,
+        hopperConfigured: false,
+        providerInspections: [inspection],
+      }),
+    ).toBe(false);
+    expect(providerRegistrationEnvironment([inspection])).toEqual({});
+  } finally {
+    await host.close?.();
+  }
+});
+
 it("carries a validated REA_KUNA_COMMAND into the provider registration environment", async () => {
   expect(DOCTOR_PROVIDER_IDS).toContain("kuna");
   const root = await createTestTempDirectory("rea-kuna-registration-");
@@ -1066,6 +1128,77 @@ test("scopes local provider readiness independently of manual registration statu
       classification: "missing_analysis_engine",
     }),
   );
+});
+
+test.each([
+  {
+    literal: "BINARY_NINJA_INSTALL_DIR",
+    expression: "REA_BINARY_NINJA_PYTHON",
+    configured: true,
+  },
+  {
+    literal: "REA_BINARY_NINJA_PYTHON",
+    expression: "BINARY_NINJA_INSTALL_DIR",
+    configured: true,
+  },
+  {
+    literal: undefined,
+    expression: "BINARY_NINJA_INSTALL_DIR",
+    configured: null,
+  },
+] as const)(
+  "keeps headless configuration from $literal when $expression is unresolved",
+  async ({ literal, expression, configured }) => {
+    const home = await createTestTempDirectory("rea-dsh-bn-partial-");
+    await mkdir(join(home, ".dsh"));
+    await writeFile(
+      join(home, ".dsh/cordis.patch.yml"),
+      [
+        ...dshRegistrationHeader,
+        ...(literal === undefined
+          ? []
+          : [`          ${literal}: ${JSON.stringify(home)}`]),
+        `          ${expression}: !!js caller.path`,
+        "",
+      ].join("\n"),
+    );
+    const host = createSystemDoctorHost({
+      HOME: home,
+      USERPROFILE: home,
+      [expression]: home,
+    });
+    try {
+      const inspections = await host.providerInspections?.(["dsh"]);
+      expect(
+        inspections?.find(({ id }) => id === "binary-ninja-headless"),
+      ).toMatchObject({
+        configured,
+        available: null,
+        checks: [
+          {
+            classification: "unknown",
+            code: "registration_environment_unknown",
+          },
+        ],
+      });
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+test("requires the selected client's Program Files only for Windows default discovery", () => {
+  const needsProgramFiles = (platform: NodeJS.Platform, installDir?: string) =>
+    settingAffectsProbe(
+      "binary-ninja-headless",
+      "PROGRAMFILES",
+      { BINARY_NINJA_INSTALL_DIR: installDir },
+      platform,
+    );
+  expect(needsProgramFiles("win32")).toBe(true);
+  expect(needsProgramFiles("win32", "D:\\BinaryNinja")).toBe(false);
+  expect(needsProgramFiles("darwin")).toBe(false);
+  expect(needsProgramFiles("linux")).toBe(false);
 });
 
 test("keeps a known provider configuration when only its Java setting is unresolved", async () => {

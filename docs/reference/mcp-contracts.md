@@ -1721,7 +1721,10 @@ fields are not interchangeable. Target-free discovery is sorted by provider ID,
 reports host availability and `unknown` target support, and does not create an
 analysis client. `open_binary.provider_id` accepts a concrete provider ID or
 `auto`; it uses the same parser and selection policy as CLI `--provider` and
-`REA_ANALYSIS_PROVIDER`. A successful deep open exposes one immutable provider,
+`REA_ANALYSIS_PROVIDER`. [Binary Ninja headless](../providers/binary-ninja-headless.md)
+requires explicit selection. Pass `"provider_id": "binary-ninja-headless"`
+alongside `path` in `open_binary` to bind it to the session.
+A successful deep open exposes one immutable provider,
 concrete version, selection source, and complete analysis profile through
 `analysis_provider_binding`. Ambiguity and unknown, unavailable, or unsupported
 choices return typed selection details. A selected provider is never replaced

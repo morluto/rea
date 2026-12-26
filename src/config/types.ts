@@ -29,6 +29,11 @@ export interface AppConfig {
   readonly mcpToolCatalogProfile?: McpToolCatalogProfile;
   readonly analysisProvider: AnalysisProviderSelector;
   readonly idaMcpConfigPath?: string;
+  readonly binaryNinjaHeadlessConfigurationFailure?: ConfigurationError;
+  readonly binaryNinjaInstallDir?: string;
+  readonly binaryNinjaPythonPath?: string;
+  readonly binaryNinjaStartupTimeoutMs: number;
+  readonly binaryNinjaMaxReplyBytes: number;
   readonly idaConfigurationFailure?: ConfigurationError;
   readonly ghidraConfigurationFailure?: ConfigurationError;
   readonly ghidraInstallDir: string | undefined;

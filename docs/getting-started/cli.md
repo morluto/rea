@@ -347,10 +347,10 @@ selector and distinguishes null from empty text. The MCP tool additionally
 supports `detail: "summary"` on its first call to retain the complete source
 without returning the body inline; see [native investigation](../guides/native/native-investigation.md).
 
-Configure [Ghidra](installation.md#ghidra), [Hopper](installation.md#hopper), the
-[IDA adapter](../providers/ida-provider.md), or [Kuna](../kuna-provider.md) before analyzing a
-native target. Substitute
-your target, search text, and function name or address in these examples:
+Before analyzing a native target, configure [Ghidra](installation.md#ghidra),
+[Hopper](installation.md#hopper), the [IDA adapter](../providers/ida-provider.md),
+[Kuna](../kuna-provider.md) or [Binary Ninja headless](../providers/binary-ninja-headless.md).
+Substitute your target, search text and function name or address in these examples:
 
 ```bash
 rea analyze /absolute/path/to/program --provider ghidra --json
@@ -501,8 +501,16 @@ These commands describe binary-session providers and auxiliary capabilities.
 For the complete MCP surface, use the connected server's tool list and the
 session's advertised availability; individual guides describe prerequisites.
 
-With automatic selection, REA uses the single available provider that supports
-the target. When several providers support it, select one explicitly:
+With `auto`, REA chooses a provider when exactly one available provider
+supports both automatic selection and the target. Binary Ninja requires an
+explicit choice such as `--provider binary-ninja-headless`, even if it is
+the only provider installed. In `rea providers --json`, the candidate's
+`availability.diagnostics.requires_explicit_selection` marks this requirement.
+Use the [installation check](installation.md#check-readiness-for-your-task)
+to check the paths without starting the engine or checking out a license.
+
+When several providers support a target, use `--provider` to choose one.
+This example selects Hopper.
 
 ```bash
 rea analyze /absolute/path/to/program --provider hopper

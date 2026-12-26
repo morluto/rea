@@ -359,12 +359,21 @@ const selectedProviderChecksFor = (
       ? isHopperCheck(name)
       : doctorProviderCheckName(providerId, name),
   );
+  const inspection = providers.providerInspections?.find(
+    ({ id }) => id === providerId,
+  );
   const available =
     providerId === "hopper"
       ? providers.hopperAvailable
-      : providers.providerInspections?.find(({ id }) => id === providerId)
-          ?.available === true;
-  if (available || selected.some(({ ok }) => !ok)) return selected;
+      : inspection?.available === true;
+  if (
+    available ||
+    selected.some(({ ok }) => !ok) ||
+    (inspection?.verifiedScope === "installation" &&
+      inspection.available === null &&
+      selected.length > 0)
+  )
+    return selected;
   return [
     ...selected,
     {

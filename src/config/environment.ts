@@ -39,6 +39,19 @@ import { parseLoaderArgs, parseStringArray } from "./parsers.js";
 import { processStartConfigurationSchema } from "./processStart.js";
 import { parseJebMcpEndpoint } from "./jebMcpEndpoint.js";
 
+const binaryNinjaHeadlessEnvironmentShape = {
+  BINARY_NINJA_INSTALL_DIR: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "BINARY_NINJA_INSTALL_DIR must be absolute")
+    .optional(),
+  REA_BINARY_NINJA_PYTHON: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "REA_BINARY_NINJA_PYTHON must be absolute")
+    .optional(),
+};
+
 const ghidraEnvironmentShape = {
   GHIDRA_INSTALL_DIR: z
     .string()
@@ -92,6 +105,7 @@ const idaEnvironmentShape = {
 const environmentSchema = z.object({
   ...ghidraEnvironmentShape,
   ...idaEnvironmentShape,
+  ...binaryNinjaHeadlessEnvironmentShape,
   ...debuggerSessionLimitEnvironmentShape,
   REA_ANALYSIS_PROVIDER: analysisProviderSelectorSchema.default("auto"),
   REA_MCP_MAX_RESPONSE_BYTES: mcpResponseBudgetSchema.optional(),
@@ -321,12 +335,14 @@ export const parseEnvironment = (
   return parsed;
 };
 
-type ProviderEnvironmentId = "ghidra" | "ida";
+type ProviderEnvironmentId = "ghidra" | "ida" | "binary-ninja-headless";
 
 const providerOwningSetting = (
   setting: string,
 ): ProviderEnvironmentId | undefined => {
   if (Object.hasOwn(ghidraEnvironmentShape, setting)) return "ghidra";
+  if (Object.hasOwn(binaryNinjaHeadlessEnvironmentShape, setting))
+    return "binary-ninja-headless";
   return Object.hasOwn(idaEnvironmentShape, setting) ? "ida" : undefined;
 };
 

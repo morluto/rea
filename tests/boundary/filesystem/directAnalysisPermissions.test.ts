@@ -32,7 +32,13 @@ describe("direct analysis snapshot files", () => {
       details: {
         selection_reason: "unknown_provider",
         requested_provider_id: "request-provider",
-        candidate_ids: ["ghidra", "hopper", "ida", "kuna"],
+        candidate_ids: [
+          "binary-ninja-headless",
+          "ghidra",
+          "hopper",
+          "ida",
+          "kuna",
+        ],
       },
     });
   });

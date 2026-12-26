@@ -5,6 +5,7 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   DEFAULT_ASAR_MAX_HEADER_BYTES,
   DEFAULT_ASAR_MAX_LISTING_BYTES,
+  DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
@@ -155,6 +156,9 @@ it("keeps accepted operations and their typed provider views stable across concu
     expect(live.ghidraValueFlowMaxEdges).toBe(
       DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
     );
+    expect(live.binaryNinjaStartupTimeoutMs).toBe(
+      DEFAULT_BINARY_NINJA_STARTUP_TIMEOUT_MS,
+    );
     expect(live.ghidraStartupTimeoutMs).toBe(DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS);
     expect(live.regexMatchingDeadline.deadlineMs).toBe(
       DEFAULT_REGEX_MATCHING_DEADLINE_MS,
@@ -177,6 +181,16 @@ it("keeps accepted operations and their typed provider views stable across concu
           value: 128,
         },
         { setting: "ghidra.value_flow_max_edges", action: "set", value: 24000 },
+        {
+          setting: "binary-ninja-headless.startup_timeout_ms",
+          action: "set",
+          value: 64000,
+        },
+        {
+          setting: "binary-ninja-headless.max_reply_bytes",
+          action: "set",
+          value: 8000000,
+        },
         { setting: "ghidra.startup_timeout_ms", action: "set", value: 999999 },
         { setting: "regex.matching_deadline_ms", action: "set", value: 10000 },
       ],
@@ -193,6 +207,8 @@ it("keeps accepted operations and their typed provider views stable across concu
     expect(live.ghidraValueFlowMaxOperations).toBe(6000);
     expect(live.ghidraValueFlowMaxInputsPerOperation).toBe(128);
     expect(live.ghidraValueFlowMaxEdges).toBe(24000);
+    expect(live.binaryNinjaStartupTimeoutMs).toBe(64000);
+    expect(live.binaryNinjaMaxReplyBytes).toBe(8000000);
     expect(live.ghidraStartupTimeoutMs).toBe(999999);
     expect(live.regexMatchingDeadline.deadlineMs).toBe(10000);
   });

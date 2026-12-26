@@ -187,6 +187,12 @@
       "reason": "Duplicate-blob verification work is bounded by the carrier's own file size, so the bound grows with the admitted input."
     }
   },
+  "src/binaryNinjaHeadless/BinaryNinjaHeadlessBridgeProcess.ts": {
+    "\"The Binary Ninja bridge request line\"": {
+      "class": "protocol",
+      "reason": "The Python bridge advertises the maximum UTF-8 request line it accepts during the handshake. Reject longer control messages before writing to its NDJSON stream."
+    }
+  },
   "src/browser/WebBundleAnalysisWorker.ts": {
     "\"The web-bundle worker transfer allowance\"": {
       "class": "pending",
