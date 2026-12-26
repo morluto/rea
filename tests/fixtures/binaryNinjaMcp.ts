@@ -50,6 +50,7 @@ interface FixtureString {
 
 interface FixtureSymbol {
   readonly name: string;
+  readonly fullName?: string;
   readonly type: string;
 }
 
@@ -60,7 +61,7 @@ const fixtureBlocks = (
 ): readonly (readonly [string, string])[] =>
   fn.blocks ?? [[fn.address, `0x${(BigInt(fn.address) + 1n).toString(16)}`]];
 
-const symbolCells = ([address, { name, type }]: readonly [
+const symbolCells = ([address, { name, fullName, type }]: readonly [
   string,
   FixtureSymbol,
 ]) => [
@@ -70,7 +71,7 @@ const symbolCells = ([address, { name, type }]: readonly [
   "BNINTERNALNAMESPACE",
   "0",
   "NoBinding",
-  name,
+  fullName ?? name,
   "true",
 ];
 

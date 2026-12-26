@@ -1252,6 +1252,31 @@ describe("Binary Ninja relationships, strings and dossiers", () => {
     }
   });
 
+  it("keeps distinct full names and import roles across list and address queries", async () => {
+    const { client, producer } = await fixture();
+    producer.symbols.set("0x403000", {
+      name: "puts",
+      fullName: "libc::puts",
+      type: "ImportAddressSymbol",
+    });
+    producer.symbols.set("0x403010", { name: "puts", type: "ExternalSymbol" });
+    const slot = [
+      { address: "0x403000", value: "puts", import_role: "slot" },
+      { address: "0x403000", value: "libc::puts", import_role: "slot" },
+    ];
+    try {
+      expect((await value(client, "list_names")).result).toEqual([
+        ...slot,
+        { address: "0x403010", value: "puts", import_role: "placeholder" },
+      ]);
+      expect(
+        (await value(client, "list_names", { address: "0x403000" })).result,
+      ).toEqual(slot);
+    } finally {
+      expect((await client.close()).ok).toBe(true);
+    }
+  });
+
   it("resolves an import name to its slot and rejects ambiguity between real slots", async () => {
     const { client, producer } = await fixture();
     producer.symbols.set("0x403010", { name: "puts", type: "ExternalSymbol" });

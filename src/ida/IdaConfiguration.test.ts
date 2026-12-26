@@ -152,7 +152,7 @@ describe("IDA registration and MCP result boundaries", () => {
       await writeFile(path, bytes);
       expect(await read(path)).toMatchObject({
         ok: false,
-        error: { message: expect.stringContaining("valid UTF-8 JSON") },
+        error: { message: expect.stringContaining("readable JSON") },
       });
     }
   });

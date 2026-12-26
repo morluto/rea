@@ -96,7 +96,7 @@ describe("Binary Ninja registration", () => {
 
   it("rejects non-loopback hosts, URL credentials, queries and extra commands", async () => {
     for (const value of [
-      { url: "http://192.168.1.2:24642/mcp" },
+      { url: "http://192.0.2.1:24642/mcp" },
       { url: "http://localhost:24642/mcp" },
       { url: "http://user:pass@127.0.0.1:24642/mcp" },
       { url: "http://127.0.0.1:24642/mcp?token=x" },
