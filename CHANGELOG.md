@@ -97,7 +97,7 @@
 - Stop sizing a large MCP error reply when the request is cancelled, before saving an Evidence record for the undelivered error. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop an MCP `tools/list` reply if the client cancels while REA creates or checks the page cursor. [#1065](https://github.com/morluto/rea/issues/1065).
 
-- Stop sizing an MCP tool catalog page if the client cancels during pagination. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop sizing an MCP tool catalog page if the client cancels during pagination, including while sizing one large tool definition. [#1065](https://github.com/morluto/rea/issues/1065).
 - Skip retrying a previous MCP HTTP session's cleanup when a client cancels its queued connection request. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop encoding a `list_unknowns` reply when the MCP request is cancelled. The recorded Unknowns remain available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building retained Evidence snapshots when a full bundle request or reconstruction verification is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
