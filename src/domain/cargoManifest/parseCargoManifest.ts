@@ -188,7 +188,7 @@ const declarationProblems = (
   declaration: Record<string, unknown>,
   declaredBy: DependencyTable["declaredBy"],
   legacyStatus: "supported" | "unsupported" | "unknown",
-): readonly string[] => {
+): string[] => {
   const problems: string[] = [];
   if (
     declaration.optional !== undefined &&
@@ -221,12 +221,19 @@ const declarationProblems = (
     stringArray(declaration.features) === undefined
   )
     problems.push("features is not an array of strings");
-  if (
-    declaration.package !== undefined &&
-    typeof declaration.package !== "string"
-  )
-    problems.push("package is not a string");
-  for (const key of ["registry", "registry-index", "rev", "tag", "branch"]) {
+  if (declaration.workspace !== undefined && declaration.workspace !== true)
+    problems.push("workspace must be true");
+  for (const key of [
+    "package",
+    "version",
+    "path",
+    "git",
+    "registry",
+    "registry-index",
+    "rev",
+    "tag",
+    "branch",
+  ]) {
     if (declaration[key] !== undefined && typeof declaration[key] !== "string")
       problems.push(`${key} is not a string`);
   }
@@ -334,19 +341,24 @@ class CargoInventory {
       );
     }
     const classified = classify(declaration);
-    if (classified === undefined) {
-      return this.diagnostic(
+    const legacyStatus =
+      declaredBy === "package" ? this.packageLegacyStatus : "supported";
+    const problems = declarationProblems(declaration, declaredBy, legacyStatus);
+    if (classified === undefined)
+      problems.push("no usable version, path, git or workspace source");
+    if (problems.length > 0) {
+      const recorded = this.diagnostic(
         "invalid-dependency-declaration",
         pointer,
-        `Dependency "${key}" declares no version, path, git or workspace source.`,
+        `Dependency "${key}" declares ${problems.join("; ")}.`,
       );
+      if (!recorded.ok) return recorded;
     }
+    if (classified === undefined) return ok(undefined);
     const packageName = declaration.package;
     const alias = typeof packageName === "string" ? key : null;
     const name = typeof packageName === "string" ? packageName : key;
     const features = stringArray(declaration.features) ?? [];
-    const legacyStatus =
-      declaredBy === "package" ? this.packageLegacyStatus : "supported";
     const retained = this.retain(
       pointer,
       name,
@@ -382,14 +394,7 @@ class CargoInventory {
       target: table.target,
       source_pointer: pointer,
     });
-    const problems = declarationProblems(declaration, declaredBy, legacyStatus);
-    return problems.length === 0
-      ? ok(undefined)
-      : this.diagnostic(
-          "invalid-dependency-declaration",
-          pointer,
-          `Dependency "${key}" declares ${problems.join("; ")}.`,
-        );
+    return ok(undefined);
   }
 }
 

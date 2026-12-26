@@ -42,6 +42,7 @@ import {
   type FileMappingIndex,
 } from "../../domain/binaryContainer.js";
 import {
+  elfSectionCompression,
   readElfDirectoryFromBuffer,
   readElfDirectoryFromBufferCooperative,
 } from "../../domain/native/nativeSectionDirectory.js";
@@ -355,7 +356,11 @@ const matchesName = (section: NativeSection, name: string): boolean =>
 const withinSection =
   (section: NativeSection, width: number) =>
   (address: bigint): number | null => {
-    if (!section.file_backed || section.compressed || address < section.address)
+    if (
+      !section.file_backed ||
+      elfSectionCompression(section) !== null ||
+      address < section.address
+    )
       return null;
     const delta = address - section.address;
     if (delta + BigInt(width) > section.size) return null;
@@ -375,7 +380,7 @@ const sectionSource = (
     section.name.length <= MAX_NATIVE_INITIALIZER_NAME_BYTES
       ? section.name
       : fallbackName;
-  if (section.compressed) {
+  if (elfSectionCompression(section) !== null) {
     note(
       scan,
       `${label} is compressed. Its initializer slots were not decoded.`,

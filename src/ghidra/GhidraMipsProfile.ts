@@ -270,6 +270,8 @@ export const ghidraMipsUnsupportedReason = (
     unsupportedRecordlessO32Options(metadata.flags) !== 0
   )
     return "For declared-o32 MIPS32 executables, only the NOREORDER, PIC and CPIC header options are supported.";
+  const incomplete = ghidraMipsIncompleteDeclarationsReason(metadata);
+  if (incomplete !== null) return incomplete;
   if (shared) {
     if ((metadata.flags & EF_MIPS_ABI_ON32) !== 0)
       return "EF_MIPS_ABI_ON32 declares an unverified ABI for the MIPS16 shared-image lane.";
@@ -294,8 +296,6 @@ export const ghidraMipsUnsupportedReason = (
     if (load.prelinkBase !== null)
       return "This MIPS32 shared image ends with a prelink trailer, which Ghidra prefers over its PT_LOAD link base; prelinked placement requires separate verification.";
   }
-  const incomplete = ghidraMipsIncompleteDeclarationsReason(metadata);
-  if (incomplete !== null) return incomplete;
   const abi = metadata.abiFlags;
   if (declaredMips32Exec)
     return abi === null
