@@ -73,6 +73,16 @@ const LIMIT = new Set([
   "take",
 ]);
 const OFFSET = new Set(["_start", "offset", "skip", "start"]);
+
+export const pagingRole = (
+  name: string,
+): "limit" | "offset" | "page" | undefined => {
+  const key = name.toLowerCase();
+  if (LIMIT.has(key)) return "limit";
+  if (OFFSET.has(key)) return "offset";
+  return key === "page" ? "page" : undefined;
+};
+
 const SEARCH = new Set([
   "keyword",
   "keywords",
@@ -479,10 +489,10 @@ const choicesFor = (
   const key = name.toLowerCase();
   const choices: QueryParameter[] = [];
   const number = integer(value);
+  const paging = pagingRole(name);
   if (
-    ((LIMIT.has(key) || OFFSET.has(key) || key === "page") &&
-      (number === undefined ||
-        ((OFFSET.has(key) || key === "page") && number < 0))) ||
+    (paging !== undefined &&
+      (number === undefined || (paging !== "limit" && number < 0))) ||
     (SEARCH.has(key) && !plainSearch(value))
   )
     return [];
@@ -495,9 +505,8 @@ const choicesFor = (
         : [{ role: "sort", syntax: "postgrest" }];
     return [{ role: order }];
   }
-  if (LIMIT.has(key)) choices.push({ role: "limit" });
-  else if (OFFSET.has(key)) choices.push({ role: "offset" });
-  else if (key === "page")
+  if (paging === "limit" || paging === "offset") choices.push({ role: paging });
+  else if (paging === "page")
     choices.push({ role: "page", first: 1 }, { role: "page", first: 0 });
   else if (SEARCH.has(key)) {
     const fields = searchFields(items, value);

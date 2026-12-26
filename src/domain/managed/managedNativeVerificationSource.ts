@@ -1,4 +1,8 @@
-import { isMachOFormat } from "../binaryTargetTypes.js";
+import { binaryMetadataArchitecture } from "../binaryMetadataArchitecture.js";
+import {
+  isMachOFormat,
+  type BinaryArchitecture,
+} from "../binaryTargetTypes.js";
 import { getEvidenceInputContract } from "../evidenceInputContract.js";
 import { managedNativeVerificationRequestSchema } from "./managedNativeVerificationSchemas.js";
 
@@ -44,6 +48,7 @@ export interface ManagedNativeObservationFacts {
   readonly symbols: readonly NativeSymbol[];
   readonly supported: boolean;
   readonly platform: ManagedNativePlatform;
+  readonly architecture: BinaryArchitecture | null;
   readonly exportCoverage?: {
     readonly exhaustive: boolean;
     readonly limitations: readonly string[];
@@ -74,12 +79,15 @@ const readNativeObservation = (
     : format === "pe" || format === "elf"
       ? format
       : null;
+  const architecture =
+    binaryMetadataArchitecture(target?.architecture ?? "") ?? null;
   if (evidence.operation === "inspect_macho") {
     const payload = readEvidenceResult(inspectMachoSchema, evidence);
     if (!payload.ok) return payload;
     return ok({
       evidence,
       platform,
+      architecture,
       supported: true,
       exportCoverage: {
         exhaustive: payload.value.exports.exhaustive,
@@ -102,6 +110,7 @@ const readNativeObservation = (
     return ok({
       evidence,
       platform,
+      architecture,
       supported: true,
       symbols: [
         {
@@ -163,6 +172,7 @@ const readNativeObservation = (
     return ok({
       evidence,
       platform,
+      architecture: binaryMetadataArchitecture(report.architecture) ?? null,
       supported: true,
       exportCoverage: {
         exhaustive: report.coverage.status === "complete",
@@ -183,6 +193,7 @@ const readNativeObservation = (
   return ok({
     evidence,
     platform,
+    architecture,
     supported: false,
     symbols: [],
   });

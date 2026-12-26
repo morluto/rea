@@ -1,10 +1,15 @@
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  getDefaultEnvironment,
+  StdioClientTransport,
+} from "@modelcontextprotocol/client/stdio";
 import {
   closeVerifierResources,
   withVerifierCleanup,
 } from "./verifier-cleanup.mjs";
+import { onceConfirmed } from "./verifier-fixture.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "./owned-mcp-stdio.mjs";
 
 export class VerifierStdioTransport extends StdioClientTransport {
   #closing;
@@ -17,6 +22,13 @@ export class VerifierStdioTransport extends StdioClientTransport {
     });
     return this.#closing;
   }
+}
+
+export function registerVerifierMcpCleanup(fixture, client, transport) {
+  return [
+    fixture.releaseAfter(onceConfirmed(() => client.close())),
+    fixture.releaseAfter(onceConfirmed(() => transport.close())),
+  ];
 }
 
 export function createVerifierMcpOwner() {
@@ -53,48 +65,49 @@ export function createVerifierMcpOwner() {
   };
 }
 
+async function createVerifierClient({ command, args, cwd, env, name }) {
+  const transport = await createOwnedMcpStdioTransport({
+    command,
+    arguments: args,
+    cwd,
+    hostEnvironment: getDefaultEnvironment(),
+    env,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  const client = completeEvidenceClient(new Client({ name, version: "1" }));
+  return { client, transport };
+}
+
 export async function withLoggedVerifierMcpClient(
   { entrypoint, cwd, env, name },
   useClient,
 ) {
-  const transport = new StdioClientTransport({
+  const { client, transport } = await createVerifierClient({
     command: process.execPath,
     args: [entrypoint, "mcp"],
     cwd,
     env,
-    stderr: "pipe",
+    name,
   });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-  const client = completeEvidenceClient(new Client({ name, version: "1" }));
-  try {
-    await client.connect(transport, { timeout: 30_000 });
-    await useClient(client);
-  } catch (cause) {
-    process.stderr.write(stderr);
-    throw cause;
-  } finally {
-    await client.close();
-  }
+  await withVerifierCleanup(async () => {
+    try {
+      await client.connect(transport, { timeout: 30_000 });
+      await useClient(client);
+    } catch (cause) {
+      const stderr = transport.diagnostics()?.stderr;
+      if (stderr) process.stderr.write(stderr);
+      throw cause;
+    }
+  }, [() => client.close(), () => transport.close()]);
 }
 
-export async function withFixtureMcpClient(
-  { fixture, command, args, env, name },
-  useClient,
-) {
-  const client = completeEvidenceClient(new Client({ name, version: "1" }));
-  const transport = new StdioClientTransport({
-    command,
-    args,
-    env,
-    stderr: "pipe",
-  });
-  try {
+export async function withFixtureMcpClient({ fixture, ...options }, useClient) {
+  const { client, transport } = await createVerifierClient(options);
+  await withVerifierCleanup(async () => {
     await client.connect(transport);
     await useClient(client);
-  } finally {
-    await fixture.closeEarly([() => client.close(), () => transport.close()]);
-  }
+  }, [
+    () => fixture.closeEarly([() => client.close(), () => transport.close()]),
+  ]);
 }

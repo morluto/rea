@@ -7,6 +7,8 @@ import {
 import { join } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createAppleIpsService } from "../../../src/composition/binaryDiagnostics/appleIps.js";
 import { appleIpsBytes } from "../../fixtures/binaryDiagnostics/appleIps.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -525,54 +527,50 @@ it("retains completed report facts on a failed join read and charges join intege
   const path = join(root, "report.ips");
   const joinPath = join(root, "join.bin");
   await writeFile(path, appleIpsBytes());
-  const service = createAppleIpsService();
-  try {
-    const plain = await service.inspect({ path });
-    if (!plain.ok) throw plain.error;
-    const report = appleIpsSchema.parse(plain.value.normalized_result);
-    const missing = await service.inspect({ path, join_path: joinPath });
-    expect(missing).toMatchObject({ ok: false });
-    if (missing.ok) throw new Error("Missing join was admitted");
-    expect(missing.error.partialObservation).toEqual(report);
-    await writeFile(
-      joinPath,
-      machoSlice({ cpu: ARM64, uuid: FIXTURE_UUID, textVmaddr: 0x100000000n }),
-    );
-    const allowance = appleIpsReportIntegerTextBytes(report) + 128;
-    const baseline = await service.inspect({
-      path,
-      max_integer_text_bytes: allowance,
-    });
-    expect(baseline.ok).toBe(true);
-    const limited = await service.inspect({
-      path,
-      join_path: joinPath,
-      max_integer_text_bytes: allowance,
-    });
-    expect(limited).toMatchObject({ ok: false });
-    if (limited.ok) throw new Error("Join expansion exceeded its allowance");
-    expect(limited.error.partialObservation).toEqual({
-      ...report,
-      join_artifact: {
-        kind: "file-snapshot-hash",
-        path: joinPath,
-        sha256: createHash("sha256")
-          .update(await readFile(joinPath))
-          .digest("hex"),
-        bytes: machoSlice({
-          cpu: ARM64,
-          uuid: FIXTURE_UUID,
-          textVmaddr: 0x100000000n,
-        }).length,
-      },
-    });
-    const complete = await service.inspect({ path, join_path: joinPath });
-    if (!complete.ok) throw complete.error;
-    const joined = appleIpsSchema.parse(complete.value.normalized_result);
-    expect(appleIpsReportIntegerTextBytes(joined)).toBeGreaterThan(allowance);
-  } finally {
-    await service.close();
-  }
+  const service = closedAfterTest(createAppleIpsService());
+  const plain = await service.inspect({ path });
+  if (!plain.ok) throw plain.error;
+  const report = appleIpsSchema.parse(plain.value.normalized_result);
+  const missing = await service.inspect({ path, join_path: joinPath });
+  expect(missing).toMatchObject({ ok: false });
+  if (missing.ok) throw new Error("Missing join was admitted");
+  expect(missing.error.partialObservation).toEqual(report);
+  await writeFile(
+    joinPath,
+    machoSlice({ cpu: ARM64, uuid: FIXTURE_UUID, textVmaddr: 0x100000000n }),
+  );
+  const allowance = appleIpsReportIntegerTextBytes(report) + 128;
+  const baseline = await service.inspect({
+    path,
+    max_integer_text_bytes: allowance,
+  });
+  expect(baseline.ok).toBe(true);
+  const limited = await service.inspect({
+    path,
+    join_path: joinPath,
+    max_integer_text_bytes: allowance,
+  });
+  expect(limited).toMatchObject({ ok: false });
+  if (limited.ok) throw new Error("Join expansion exceeded its allowance");
+  expect(limited.error.partialObservation).toEqual({
+    ...report,
+    join_artifact: {
+      kind: "file-snapshot-hash",
+      path: joinPath,
+      sha256: createHash("sha256")
+        .update(await readFile(joinPath))
+        .digest("hex"),
+      bytes: machoSlice({
+        cpu: ARM64,
+        uuid: FIXTURE_UUID,
+        textVmaddr: 0x100000000n,
+      }).length,
+    },
+  });
+  const complete = await service.inspect({ path, join_path: joinPath });
+  if (!complete.ok) throw complete.error;
+  const joined = appleIpsSchema.parse(complete.value.normalized_result);
+  expect(appleIpsReportIntegerTextBytes(joined)).toBeGreaterThan(allowance);
 });
 
 it("keeps a frame without imageOffset unjoined", async () => {
@@ -607,27 +605,23 @@ it("uses the selected join budget even when report and join paths are identical"
   const root = await createTestTempDirectory("rea-ips-same-path-");
   const path = join(root, "report.ips");
   await writeFile(path, appleIpsBytes());
-  const service = createAppleIpsService();
-  try {
-    const result = await service.inspect({
-      path,
-      join_path: path,
-      max_join_bytes: 2,
-    });
-    if (result.ok) throw new Error("The join exceeded its own read allowance");
-    const failure = projectAnalysisError(result.error);
-    expect(failure).toMatchObject({
-      code: "resource_constraint",
-      details: {
-        partial_observation: { artifact: { path } },
-        reported_limits: { max_join_bytes: 2, selected_input: "join_path" },
-      },
-    });
-    expect(JSON.stringify(failure)).toContain("max_join_bytes");
-    expect(JSON.stringify(failure)).not.toContain("Raise max_file_bytes");
-  } finally {
-    await service.close();
-  }
+  const service = closedAfterTest(createAppleIpsService());
+  const result = await service.inspect({
+    path,
+    join_path: path,
+    max_join_bytes: 2,
+  });
+  if (result.ok) throw new Error("The join exceeded its own read allowance");
+  const failure = projectAnalysisError(result.error);
+  expect(failure).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      partial_observation: { artifact: { path } },
+      reported_limits: { max_join_bytes: 2, selected_input: "join_path" },
+    },
+  });
+  expect(JSON.stringify(failure)).toContain("max_join_bytes");
+  expect(JSON.stringify(failure)).not.toContain("Raise max_file_bytes");
 });
 
 it("includes an admitted hidden ARM64 compatibility slice", async () => {
@@ -660,22 +654,18 @@ it("rejects overlapping FAT slices through shared container admission", async ()
   overlap.writeUInt32BE(overlap.readUInt32BE(16), 36);
   const joinPath = join(root, "overlap.bin");
   await writeFile(joinPath, overlap);
-  const service = createAppleIpsService();
-  try {
-    const rejected = await service.inspect({
-      path: join(root, "report.ips"),
-      join_path: joinPath,
-    });
-    if (!rejected.ok) throw rejected.error;
-    expect(
-      appleIpsSchema.parse(rejected.value.normalized_result).join,
-    ).toMatchObject({
-      status: "unreadable",
-      reason: expect.stringContaining("overlap"),
-    });
-  } finally {
-    await service.close();
-  }
+  const service = closedAfterTest(createAppleIpsService());
+  const rejected = await service.inspect({
+    path: join(root, "report.ips"),
+    join_path: joinPath,
+  });
+  if (!rejected.ok) throw rejected.error;
+  expect(
+    appleIpsSchema.parse(rejected.value.normalized_result).join,
+  ).toMatchObject({
+    status: "unreadable",
+    reason: expect.stringContaining("overlap"),
+  });
 });
 
 it("retains architecture diagnostics once per image instead of expanding them per frame", async () => {
@@ -698,26 +688,22 @@ it("retains architecture diagnostics once per image instead of expanding them pe
     joinPath,
     machoSlice({ cpu: ARM64, uuid: FIXTURE_UUID, textVmaddr: 0x100000000n }),
   );
-  const service = createAppleIpsService();
-  try {
-    const result = await service.inspect({ path, join_path: joinPath });
-    if (!result.ok) throw result.error;
-    const report = appleIpsSchema.parse(result.value.normalized_result);
-    expect(report.join?.status).toBe("selected");
-    if (report.join?.status !== "selected") throw new Error("Missing join");
-    expect(report.join.limitations.join(" ")).toContain(ips.usedImages[0].arch);
-    expect(report.join.frames[0]?.reason).toContain("join.limitations");
-    expect(
-      report.join.frames.every(
-        ({ reason }) => !reason?.includes(ips.usedImages[0].arch),
-      ),
-    ).toBe(true);
-    expect(Buffer.byteLength(JSON.stringify(report.join.frames))).toBeLessThan(
-      8192,
-    );
-  } finally {
-    await service.close();
-  }
+  const service = closedAfterTest(createAppleIpsService());
+  const result = await service.inspect({ path, join_path: joinPath });
+  if (!result.ok) throw result.error;
+  const report = appleIpsSchema.parse(result.value.normalized_result);
+  expect(report.join?.status).toBe("selected");
+  if (report.join?.status !== "selected") throw new Error("Missing join");
+  expect(report.join.limitations.join(" ")).toContain(ips.usedImages[0].arch);
+  expect(report.join.frames[0]?.reason).toContain("join.limitations");
+  expect(
+    report.join.frames.every(
+      ({ reason }) => !reason?.includes(ips.usedImages[0].arch),
+    ),
+  ).toBe(true);
+  expect(Buffer.byteLength(JSON.stringify(report.join.frames))).toBeLessThan(
+    8192,
+  );
 });
 
 it.each(["S", "C"])(
@@ -736,28 +722,24 @@ it.each(["S", "C"])(
       joinPath,
       machoSlice({ cpu: ARM64, uuid: FIXTURE_UUID, textVmaddr: 0x100000000n }),
     );
-    const service = createAppleIpsService();
-    try {
-      const result = await service.inspect({ path, join_path: joinPath });
-      if (!result.ok) throw result.error;
-      const parsed = appleIpsSchema.parse(result.value.normalized_result);
-      expect(parsed.join).toMatchObject({
-        status: "selected",
-        image_matches: [],
-        frames: expect.arrayContaining([
-          expect.objectContaining({
-            thread_index: 0,
-            frame_index: 0,
-            status: "unjoined",
-          }),
-        ]),
-      });
-      if (parsed.join?.status === "selected")
-        expect(parsed.join.limitations.join(" ")).toContain(
-          "shared-cache-backed",
-        );
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createAppleIpsService());
+    const result = await service.inspect({ path, join_path: joinPath });
+    if (!result.ok) throw result.error;
+    const parsed = appleIpsSchema.parse(result.value.normalized_result);
+    expect(parsed.join).toMatchObject({
+      status: "selected",
+      image_matches: [],
+      frames: expect.arrayContaining([
+        expect.objectContaining({
+          thread_index: 0,
+          frame_index: 0,
+          status: "unjoined",
+        }),
+      ]),
+    });
+    if (parsed.join?.status === "selected")
+      expect(parsed.join.limitations.join(" ")).toContain(
+        "shared-cache-backed",
+      );
   },
 );

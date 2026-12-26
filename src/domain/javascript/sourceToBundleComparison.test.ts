@@ -244,6 +244,38 @@ describe("source to bundle digest changes", () => {
   });
 });
 
+it("keeps a changed source located in a module that also holds a longer path", () => {
+  const observation = (path: string, digest: string) => ({
+    label: path,
+    properties: { path, source_sha256: digest },
+    evidence: artifactEvidence(HASH.artifact, "bundle.js"),
+  });
+  const node = createJavaScriptApplicationNode({
+    kind: "javascript-module",
+    identity: {
+      strategy: "artifact-local-key",
+      stability: "artifact-version",
+      artifact_sha256: HASH.artifact,
+      namespace: "test",
+      key: "shared",
+    },
+    observations: [
+      observation("dist/split/part.ts", HASH.split),
+      observation("dist/part.ts", HASH.modified),
+    ],
+  });
+  const result = comparePathsToNodes(["part.ts", "split/part.ts"], [node]);
+
+  expect(item(result, "part.ts")).toMatchObject({
+    status: "modified",
+    current_node_ids: [node.node_id],
+  });
+  expect(item(result, "split/part.ts")).toMatchObject({
+    status: "unchanged",
+    current_node_ids: [node.node_id],
+  });
+});
+
 describe("source to bundle Unicode path collisions", () => {
   it("keeps colliding canonical-equivalent current paths ambiguous", () => {
     const historicalPath = "src/a\u0301\u0323.ts";

@@ -166,6 +166,7 @@ cliTest(
       present: 2,
       missing_from_inventory: 0,
       missing_from_md5sums: 0,
+      conffiles_missing_from_md5sums: 0,
     });
   },
 );

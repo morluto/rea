@@ -132,9 +132,14 @@ try {
         specifications,
       );
     }
-    if (ciFastBuilt && shutdownSignal === undefined) {
+    if (
+      (ciFastBuilt || (ciSelected && !vitest.config.coverage.enabled)) &&
+      shutdownSignal === undefined
+    ) {
       const acceptance = specifications.find(
-        ({ project }) => project.name === "acceptance",
+        ({ project, moduleId }) =>
+          project.name === "acceptance" &&
+          (ciFastBuilt || moduleId.endsWith("Cli.test.ts")),
       )?.project;
       if (acceptance) {
         const { completeDetailCommands } =

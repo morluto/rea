@@ -248,28 +248,21 @@ describe("browser scenario analysis view pages", () => {
 
   it("filters events by step, kind and transaction, keeping original item indices", async () => {
     const capture = scenarioCaptureFixture();
-    const responses = (await view(capture, {
+    const responses = await view(capture, {
       kind: "browser-scenario",
       collection: "events",
       event_kinds: ["response", "request-failed"],
       transaction_ids: ["request-2", "request-8"],
       offset: 0,
       limit: 64,
-    })) as { items: { rows: { item_index: number; event: unknown }[] } };
-    expect(
-      responses.items.rows.map(({ item_index, event }) => ({
-        item_index,
-        event,
-      })),
-    ).toEqual(
-      capture.events.items.flatMap((event, item_index) =>
-        (event.kind === "response" || event.kind === "request-failed") &&
-        ["request-2", "request-8"].includes(event.transaction_id)
-          ? [{ item_index, event }]
-          : [],
-      ),
-    );
-    expect(responses.items.rows).toHaveLength(2);
+    });
+    expect(responses.items).toEqual({
+      collection: "events",
+      rows: [
+        { item_index: 4, event: capture.events.items[4] },
+        { item_index: 23, event: capture.events.items[23] },
+      ],
+    });
     for (const empty of [
       { step_indices: [] },
       { event_kinds: [] },
@@ -424,24 +417,21 @@ describe("browser scenario retained boundaries", () => {
     });
     if (!page.ok) throw page.error;
     const result = page.value.normalized_result;
+    const identity = {
+      transaction_id: "request-2",
+      source_item_indices: [3, 4, 5],
+    };
     expect(result).toMatchObject({
       items: {
         collection: "transactions",
-        rows: [{ transaction_id: "request-2" }],
-      },
-    });
-    expect(result).toMatchObject({
-      items: {
         rows: [
           {
-            events: expect.not.arrayContaining([
-              expect.objectContaining({
-                event: expect.objectContaining({ kind: "network-content" }),
-              }),
-            ]),
-            omitted_events: expect.arrayContaining([
-              expect.objectContaining({ kind: "network-content" }),
-            ]),
+            ...identity,
+            events: [
+              { item_index: 3, event: { kind: "request" } },
+              { item_index: 4, event: { kind: "response" } },
+            ],
+            omitted_events: [{ item_index: 5, kind: "network-content" }],
           },
         ],
       },
@@ -455,25 +445,27 @@ describe("browser scenario retained boundaries", () => {
       items: {
         rows: [
           {
-            transaction_id: "request-2",
+            ...identity,
             events: [
-              expect.objectContaining({
-                event: expect.objectContaining({
+              {
+                item_index: 5,
+                event: {
                   kind: "network-content",
                   transaction_id: "request-2",
                   phase: "response",
-                  body: expect.objectContaining({
+                  body: {
                     state: "captured",
                     content: Buffer.from('{"id":2,"login":"probe"}').toString(
                       "base64",
                     ),
-                  }),
-                }),
-              }),
+                  },
+                },
+              },
             ],
-            omitted_events: expect.arrayContaining([
-              { item_index: expect.any(Number), kind: "request" },
-            ]),
+            omitted_events: [
+              { item_index: 3, kind: "request" },
+              { item_index: 4, kind: "response" },
+            ],
           },
         ],
       },
@@ -518,36 +510,6 @@ describe("browser scenario network observation", () => {
 });
 
 describe("browser scenario text and selection boundaries", () => {
-  it("pages exact Unicode text with the full artifact digest and reports unavailable text explicitly", async () => {
-    const capture = quizCapture("completed");
-    const step = capture.steps[1]!;
-    step.artifacts.accessibility = tree("A💡B\nC");
-    const request = {
-      kind: "browser-scenario" as const,
-      collection: "text" as const,
-      step_index: 1,
-      artifact: "accessibility" as const,
-      offset: 1,
-      limit: 2,
-    };
-    expect(await view(capture, request)).toMatchObject({
-      items: {
-        state: "captured",
-        text: "💡",
-        sha256: tree("A💡B\nC").value.sha256,
-        bytes: Buffer.byteLength("A💡B\nC"),
-      },
-      coverage: { examined: 2, total: 6, next_offset: 3 },
-    });
-    expect(await view(capture, { ...request, offset: 99 })).toMatchObject({
-      items: { text: "" },
-      coverage: { status: "empty", total: 6, exhausted: true },
-    });
-    expect(await view(capture, { ...request, step_index: 0 })).toMatchObject({
-      items: { state: "not_requested", text: null, sha256: null, bytes: null },
-    });
-  });
-
   it("rejects irrelevant selection fields and nonexistent text steps with typed diagnostics", async () => {
     for (const request of [
       { kind: "browser-scenario", collection: "events", artifacts: [] },
@@ -623,12 +585,20 @@ it("keeps scenario text pages on Unicode boundaries and distinguishes unavailabl
   };
   const first = await view(capture, request);
   expect(first).toMatchObject({
-    items: { text: "A", sha256: tree("A💡B").value.sha256 },
+    items: {
+      text: "A",
+      sha256: tree("A💡B").value.sha256,
+      bytes: Buffer.byteLength("A💡B"),
+    },
     coverage: { examined: 1, total: 4, next_offset: 1, exhausted: false },
   });
   expect(await view(capture, { ...request, offset: 1 })).toMatchObject({
     items: { text: "💡" },
     coverage: { examined: 2, total: 4, next_offset: 3 },
+  });
+  expect(await view(capture, { ...request, offset: 99 })).toMatchObject({
+    items: { text: "" },
+    coverage: { status: "empty", total: 4, exhausted: true },
   });
   for (const selection of [
     { offset: 2, limit: 2 },
@@ -656,7 +626,7 @@ it("keeps scenario text pages on Unicode boundaries and distinguishes unavailabl
   ]) {
     capture.steps[1]!.artifacts.accessibility = artifact;
     expect(await view(capture, request)).toMatchObject({
-      items: { state: artifact.state, text: null },
+      items: { state: artifact.state, text: null, sha256: null, bytes: null },
       coverage: {
         status: "unavailable",
         total: null,
@@ -697,17 +667,14 @@ it("continues large transaction pages without splitting transaction evidence", a
     expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThanOrEqual(
       ANALYSIS_VIEW_PAGE_BYTES,
     );
-    return projected;
+    return { rows: projected.items.rows, coverage: projected.coverage };
   };
   const first = await read(0);
   const next = first.coverage.next_offset;
-  if (first.items.collection !== "transactions" || next === null)
-    throw new Error("Expected a continuation offset");
-  expect(next).toBe(first.items.rows.length);
+  if (next === null) throw new Error("Expected a continuation offset");
+  expect(next).toBe(first.rows.length);
   const last = await read(next);
-  if (last.items.collection !== "transactions")
-    throw new Error("Expected transactions");
-  const rows = [...first.items.rows, ...last.items.rows];
+  const rows = [...first.rows, ...last.rows];
   expect(rows).toHaveLength(exchanges.length);
   expect(new Set(rows.map((row) => row.transaction_id)).size).toBe(
     exchanges.length,

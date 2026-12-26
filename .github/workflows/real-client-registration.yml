@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/real-client-registration.yml"
       - ".nvmrc"
+      - ".npmrc"
       - "package*.json"
       - "scripts/rea.mjs"
       - "scripts/verify-*-client.mjs"
@@ -16,10 +17,13 @@ on:
       - "!scripts/lib/test-projects.d.mts"
       - "src/application/*Client*.ts"
       - "src/application/Setup*.ts"
+      - "src/cli*.ts"
       - "src/cli/**"
       - "src/composition/**"
       - "src/config/**"
       - "src/contracts/**"
+      - "src/main.ts"
+      - "src/main/**"
       - "src/server/**"
       - "!src/**/*.test.ts"
 

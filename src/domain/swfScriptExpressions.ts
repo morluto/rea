@@ -3,24 +3,25 @@ import type { Budget } from "./budget.js";
 import { jsonStringCharacterByteLength } from "./jsonStringByteLength.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 
+type ScriptFailure = Exclude<SwfScriptSource, { status: "inferred" }>;
+
 export class ScriptStop extends Error {
   constructor(
-    readonly status: "unsupported" | "malformed" | "limited",
+    readonly status: ScriptFailure["status"],
     readonly offset: number,
   ) {
     super(status);
   }
 }
 
-export const inferScript = (
+export const readScript = <T>(
   bytes: Buffer,
   budget: Budget,
-  translate: (reader: BinaryReader) => string,
-): SwfScriptSource => {
+  decode: (reader: BinaryReader) => T,
+): T | ScriptFailure => {
   if (!budget.tryCharge(bytes.length)) return { status: "limited", offset: 0 };
   try {
-    const source = translate(new BinaryReader(bytes, true, "swf"));
-    return { status: "inferred", source };
+    return decode(new BinaryReader(bytes, true, "swf"));
   } catch (cause) {
     if (cause instanceof ScriptStop)
       return { status: cause.status, offset: cause.offset };
@@ -33,10 +34,21 @@ export const inferScript = (
   }
 };
 
+export const inferScript = (
+  bytes: Buffer,
+  budget: Budget,
+  translate: (reader: BinaryReader) => string,
+): SwfScriptSource =>
+  readScript(bytes, budget, (reader) => ({
+    status: "inferred" as const,
+    source: translate(reader),
+  }));
+
 export type Avm1Operand =
   | "constant"
   | "undefined"
   | "reference"
+  | { readonly timeline: boolean; readonly discardable: boolean }
   | "call"
   | "delete"
   | number;
@@ -150,13 +162,16 @@ export const isScriptKeyword = (name: string) =>
     name,
   );
 
+export const isScriptIdentifierName = (name: string) =>
+  /^[A-Za-z_$][\w$]*$/u.test(name);
+
 export const scriptIdentifier = (
   name: string | undefined,
   offset: number,
 ): string => {
   if (
     name === undefined ||
-    !/^[A-Za-z_$][\w$]*$/u.test(name) ||
+    !isScriptIdentifierName(name) ||
     isScriptKeyword(name)
   )
     throw new ScriptStop("unsupported", offset);

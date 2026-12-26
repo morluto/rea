@@ -144,6 +144,7 @@ children of `/images` and deduplicate the unmatched names.
 | Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation                                  |
 | Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation                                      |
 | Dangling configuration reference, missing default configuration                                | Reported as a limitation                                              |
+| Nonzero bytes inside the devicetree `totalsize` that no FDT block holds                        | Coverage unknown, with a limitation                                   |
 | Unexplained bytes between the devicetree and external image data                               | Coverage unknown, with a limitation                                   |
 | Zero bytes at a mkimage padding or fill position                                               | Not an entry; may stay complete                                       |
 | Bytes after the devicetree and its external image data                                         | Coverage unknown, with a limitation                                   |
@@ -156,6 +157,11 @@ entries remain available. A zero-filled tail counts as `mkimage -E` padding
 when its length matches the final external image's default alignment. Four
 bytes is the default for all image types in older versions. Newer versions
 use eight bytes for `flat_dt` images.
+
+`mkimage -E` from U-Boot 2020.07 through 2023.10 rounds `totalsize` up to the
+external-data alignment without clearing the added bytes. A few old bytes can
+remain there. REA cannot tell them from hidden data, so coverage is `unknown`
+for those files too. Later versions clear them.
 
 Unexplained bytes can also lie inside the FIT, between the devicetree, the
 aligned external-data store and later images. REA reports each interior gap

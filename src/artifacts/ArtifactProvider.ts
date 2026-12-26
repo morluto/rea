@@ -25,6 +25,7 @@ import {
   outputDirectoryAdmissionRefusal,
 } from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import {
   createAnalysisExecution,
@@ -44,7 +45,10 @@ import {
 import { traceDylibResolution } from "./apple/DylibResolutionReader.js";
 import { dirname } from "node:path";
 import { readJvmMemberPage } from "./JvmMemberReader.js";
-import { inventoryArtifact } from "./inventory/ArtifactInventory.js";
+import {
+  capturedArtifactInventory,
+  inventoryArtifact,
+} from "./inventory/ArtifactInventory.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { analyzeInterfaceBuilderBundle } from "./apple/InterfaceBuilderAnalysis.js";
 import { analyzeAppleAssetCatalogs } from "./apple/AppleAssetCatalogAnalysis.js";
@@ -89,7 +93,6 @@ import type {
   BundleResourceRoot,
 } from "../domain/apple/bundleResourceRoot.js";
 import { BUNDLE_ARTIFACT_RESOURCE_OPERATIONS } from "../ports/BundleResourceOperations.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 export class ArtifactProvider implements AnalysisProvider {
   readonly #capabilities: readonly CapabilityDescriptor[];
@@ -135,8 +138,8 @@ export class ArtifactProvider implements AnalysisProvider {
     try {
       inspected = await inspectInventory(
         artifactInventoryInputSchema.parse(parameters),
-        (inventoryParameters) =>
-          inventoryArtifact(path, {
+        async (inventoryParameters) => {
+          const inventoryOptions = {
             selectedPath: path,
             resourceScope: resources,
             ...inventoryRuntimeOptions(
@@ -146,7 +149,33 @@ export class ArtifactProvider implements AnalysisProvider {
               options,
               policy,
             ),
-          }),
+          };
+          try {
+            return await inventoryArtifact(path, inventoryOptions);
+          } catch (cause: unknown) {
+            if (
+              !(cause instanceof ArtifactReaderFailure) ||
+              (cause.cleanup === undefined && cause.reason !== "cancelled")
+            )
+              throw cause;
+            const inventory = capturedArtifactInventory(
+              cause.partialObservation,
+              inventoryOptions.readerLimits,
+            );
+            if (inventory === undefined) throw cause;
+            const error = translateArtifactFailure(
+              "inspect_artifact",
+              path,
+              cause,
+            );
+            error.partialObservation = createArtifactInventoryEvidence(
+              artifactInventorySubject(path, inventory),
+              inventoryParameters,
+              inventory,
+            );
+            throw error;
+          }
+        },
         (inventory) => ({
           subject: artifactInventorySubject(path, inventory),
           rootImage: undefined,
@@ -161,15 +190,22 @@ export class ArtifactProvider implements AnalysisProvider {
     }
     if (!inspected.ok) policy.bind(inspected.error, parameters);
     const closed = await closeArtifactResources(resources, path);
-    if (!closed.ok)
-      retained?.retain(
-        {
-          close: () => resources.close(),
-          cleanupResources: resources.cleanupResources,
-        },
-        `artifact directory inspection of ${path}`,
-      );
-    return closed.ok || !inspected.ok ? inspected : closed;
+    if (closed.ok) return inspected;
+    retained?.retain(
+      {
+        close: () => resources.close(),
+        cleanupResources: resources.cleanupResources,
+      },
+      `artifact directory inspection of ${path}`,
+    );
+    if (inspected.ok) return closed;
+    return err(
+      analysisErrorWithCleanupDependencies(
+        inspected.error,
+        closed.error,
+        "inspect_artifact",
+      ),
+    );
   }
 
   createBundleResourceClient(
@@ -190,15 +226,15 @@ const closeArtifactResources = (
   resources.close().then(
     () => ok(null),
     (cause: unknown) => {
-      const failure =
-        cause instanceof ArtifactReaderFailure ? cause : undefined;
+      const cleanup = ArtifactReaderFailure.cleanupObservation(
+        cause,
+        fallbackResource,
+      );
       const error = new ProviderCleanupError(
         ARTIFACT_GRAPH_PROVIDER.id,
-        failure?.cleanup?.resources ?? [fallbackResource],
-        {
-          reason: failure?.cleanup?.reason ?? errorMessage(cause),
-        },
-        { cause, operation: "close_binary" },
+        cleanup.resources,
+        { reason: cleanup.reason },
+        { cause, cleanup, operation: "close_binary" },
       );
       bindArtifactFileCleanup(cause, error);
       return err(error);
@@ -754,7 +790,7 @@ class ArtifactReaderPolicy {
 const inspectInventory = async (
   parsed: InventoryParameters,
   inventory: (
-    parameters: InventoryParameters,
+    parameters: InventoryParameters & Readonly<Record<string, JsonValue>>,
   ) => Promise<ArtifactInventoryResult>,
   describe: (inventory: ArtifactInventoryResult) => {
     readonly subject: InventorySubject;

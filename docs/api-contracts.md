@@ -4,6 +4,10 @@
 (`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`)
 and GraphQL SDL (`format: "graphql-sdl"`). No profile contacts endpoints.
 
+`inspect-artifact` recognizes OpenAPI JSON by its top-level `openapi` version
+and suggests `inspect_api_contract` even if the file has been renamed. Use the
+dedicated reader to check the operations and see diagnostics.
+
 For YAML input, pass `--contract-format openapi-yaml` on the CLI or
 `format: "openapi-yaml"` in MCP. The filename extension does not select
 the parser. The CLI's `--format` option controls output, so you can read a
@@ -308,6 +312,13 @@ document; subsequent iterative AST admission limits traversal depth to 128.
 These are REA resource policies, not GraphQL language limits. Very deep input can
 be refused by the parser before AST admission. Selected replies reduce transport
 and retained queries reuse immutable facts; they do not avoid the initial parse.
+
+If the runtime runs out of stack space or cannot represent the document,
+`details.diagnostics` identifies the affected file role, the GraphQL library
+step and the kind of runtime limit. `reported_limits` is null because the
+runtime did not report a numeric limit. For a stack error, reduce nesting
+in the affected file. For a size error, use a smaller complete document.
+Changing the response detail or page size cannot reduce parsing work.
 
 The committed SWAPI SDL is an unchanged public application fixture with provenance
 in `tests/fixtures/graphql/README.md`. It supplies 53 types and 243 fields;

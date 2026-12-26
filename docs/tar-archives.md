@@ -28,7 +28,9 @@ bytes, whether or not the header declares `hdrcharset=BINARY`; GNU tar
 writes such names without it. A named `SCHILY.xattr.*` record can contain
 arbitrary attribute bytes, as in archives written by bsdtar (libarchive).
 REA checks the record framing and skips the attribute without displaying or
-restoring it. Other pax values must be UTF-8. Member contents are hashed and classified like ZIP members, so an ELF, Godot PCK or
+restoring it. REA also accepts Latin-1 in `GNU.sparse.name`. Other pax
+values must be UTF-8. Member contents are hashed and classified like ZIP
+members, so an ELF, Godot PCK or
 UnityFS member inside a tarball is named by its format.
 
 Directory, symbolic link, device and FIFO headers store no data blocks, as
@@ -101,10 +103,15 @@ archives separately to inventory both files.
 
 If an uncompressed file ends inside the first 512-byte header, REA can
 still identify tar once the complete dialect marker is present (263 bytes
-for ustar or 265 for GNU). Inspection reports a truncated header at offset
-0 with the available byte count and the 512 bytes required. Retrieve the
-complete archive before retrying. Padding the header cannot recover its
-missing fields.
+for ustar or 265 for GNU). If the numeric fields and stored checksum are
+readable, the header takes precedence over a format signature in the first
+member name. A marker alone is a fallback after checking the other formats.
+For example, an ar member can contain `ustar` at byte 257 of the archive.
+
+Inspection reports a truncated header at offset 0 with the available byte
+count and the 512 bytes required. REA can verify the checksum only with
+the full header. Retrieve the complete archive before retrying. Padding
+the header cannot recover its missing fields.
 
 A complete first header with a bad checksum is malformed. Neither failure
 produces an inventory. After the first valid header, the reader keeps what
@@ -148,6 +155,13 @@ the ustar magic are unsupported.
 Unsafe member paths are handled as they are for ZIP. An absolute path, a
 `..` component or a NUL refuses inventory with a path error, and
 extraction never writes outside its fresh output root.
+
+For pax sparse members, `GNU.sparse.name` supplies the path in the omission.
+The stored name still determines how much data to skip. The reader passes
+a sparse name such as `./` through the usual path checks even when a regular
+directory of that name would stand for the archive root. When a local pax path
+uses Latin-1, the traversal limitations keep the omitted name's original bytes
+in hexadecimal.
 
 ## Resource bounds
 

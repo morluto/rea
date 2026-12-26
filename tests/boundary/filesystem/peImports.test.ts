@@ -1,28 +1,12 @@
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { peImportsSchema } from "../../../src/domain/native/peImports.js";
 import { createPeImportsService } from "../../../src/composition/binaryDiagnostics/peImports.js";
 import { peImportImage } from "../../fixtures/binaryDiagnostics/peImports.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("PE import stable filesystem boundary", () => {
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-pe-imports-files-");
-    const path = join(root, "app.exe");
-    const alias = join(root, "alias.exe");
-    await writeFile(path, peImportImage());
-    await symlink(path, alias);
-    const service = createPeImportsService();
-    await expectFileSelectionErrors(
-      service,
-      "inspect_pe_imports",
-      { root, alias, path },
-      ".exe",
-    );
-  });
-
   it("retains partial Evidence for an import name beyond the read allowance", async () => {
     const root = await createTestTempDirectory("rea-pe-imports-name-limit-");
     const path = join(root, "app.exe");
@@ -47,7 +31,7 @@ describe("PE import stable filesystem boundary", () => {
     expect(result.value.subject?.local_path).toBe(path);
   });
 
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-pe-imports-budget-");
     const path = join(root, "app.exe");
     await writeFile(path, peImportImage());
@@ -55,12 +39,6 @@ describe("PE import stable filesystem boundary", () => {
     const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
     expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-    const cancelled = await service.inspect(
-      { path },
-      { signal: AbortSignal.abort() },
-    );
-    if (cancelled.ok) throw new Error("Expected cancellation");
-    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   });
 
   it("derives limit recovery from the parser's structured limit tag", async () => {

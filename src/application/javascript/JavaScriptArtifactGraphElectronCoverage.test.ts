@@ -96,6 +96,7 @@ const graphForEntries = (
   limitations: readonly string[];
   electronSemantics: string | undefined;
   browserWindows: number;
+  unproven: object | undefined;
 } => {
   const analysis = artifactAnalysisFixture([...entries]);
   const fileSet = {
@@ -112,6 +113,7 @@ const graphForEntries = (
     limitations: graph.limitations,
     electronSemantics: electronSummary.electron_semantics,
     browserWindows: electronSummary.browser_windows,
+    unproven: electronSummary.unproven,
   };
 };
 
@@ -129,6 +131,32 @@ describe("Electron semantic coverage", () => {
       expect(limitations).not.toContain(EMPTY_COVERAGE);
     },
   );
+
+  it("counts Electron calls a Webpack runtime patch leaves unproven", async () => {
+    const bundle = (patch: string): string =>
+      `(()=>{var m={1:e=>{e.exports=require("electron")},2:(e,t,n)=>{const s=n(1);new s.BrowserWindow({});s.ipcMain.handle("a",()=>1);s.ipcMain.on("b",()=>1)},` +
+      `3:(e,t,n)=>{t.set=(id,key,value)=>{n.c[id][key]=value}}},c={};` +
+      `function n(t){var r=c[t];if(void 0!==r)return r.exports;var o=c[t]={exports:{}};return m[t](o,o.exports,n),o.exports}` +
+      `n.c=c;${patch}n(2)})();`;
+    const entry = await analyzedEntry(bundle("n(3);"), "main.cjs");
+    const { unproven, browserWindows, limitations } = graphForEntries([entry]);
+    expect(browserWindows).toBe(0);
+    expect(unproven).toEqual({
+      browser_windows: 1,
+      context_bridge_apis: 0,
+      ipc_operations: 2,
+      main_handlers: 2,
+    });
+    expect(limitations.join(" ")).toContain("Conditional Electron findings");
+    expect(limitations).not.toContain(EMPTY_COVERAGE);
+    const proven = graphForEntries([
+      await analyzedEntry(
+        bundle("").replace("n.c[id][key]=value", "return id"),
+        "main.cjs",
+      ),
+    ]);
+    expect(proven).toMatchObject({ browserWindows: 1, unproven: undefined });
+  });
 
   it("reports empty Electron coverage when the module is referenced but nothing is recovered", async () => {
     const { limitations, electronSemantics } = await graphFor(

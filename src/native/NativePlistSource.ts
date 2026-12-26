@@ -35,6 +35,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  fileSizeObservation,
 } from "../domain/analysisErrorCore.js";
 import { BinaryTargetError } from "../domain/configurationErrors.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -189,50 +190,44 @@ export const nativePlistFailure = (
     classifyPrimary: (facts) => nativePlistPrimaryFailure(facts, selection),
   }) ?? nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection);
 
+const plistReaderFailure = (
+  cause: ArtifactReaderFailure,
+  selection: NativePlistSelection | undefined,
+): AnalysisError | undefined => {
+  if (cause.reason === "cancelled")
+    return artifactFileCancellationError("inspect_plist", cause);
+  if (cause.reason === "unavailable")
+    return new AnalysisCapabilityUnavailableError(
+      IDENTITY.id,
+      "inspect_plist",
+      cause.message,
+      { cause },
+    );
+  if (cause.reason === "integrity" && selection !== undefined)
+    return readerIntegrityFailure("inspect_plist", selection.path, cause);
+  if (cause.reason === "limit" && cause.boundary === "file-size")
+    return new AnalysisResourceConstraintError(
+      "inspect_plist",
+      "file-size",
+      cause.message,
+      {
+        maximum_input_bytes: MAX_NATIVE_PLIST_BYTES,
+        ...fileSizeObservation(cause.observedBytes),
+      },
+      { cause, ...nativePlistInputAllowance() },
+    );
+  return undefined;
+};
+
 const nativePlistPrimaryFailure = (
   { cause, origin }: ArtifactFilePrimaryFacts,
   selection: NativePlistSelection | undefined,
 ): AnalysisError => {
   if (origin === "owned-or-classified") {
     if (cause instanceof AnalysisError) return cause;
-    if (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
-      return artifactFileCancellationError("inspect_plist", cause);
-    if (
-      cause instanceof ArtifactReaderFailure &&
-      cause.reason === "unavailable"
-    )
-      return new AnalysisCapabilityUnavailableError(
-        IDENTITY.id,
-        "inspect_plist",
-        cause.message,
-        { cause },
-      );
-    if (
-      selection !== undefined &&
-      cause instanceof ArtifactReaderFailure &&
-      cause.reason === "integrity"
-    )
-      return readerIntegrityFailure("inspect_plist", selection.path, cause);
-    if (cause instanceof ArtifactReaderFailure && cause.reason === "limit") {
-      const resource = cause.boundary ?? "memory";
-      return resource === "file-size"
-        ? new AnalysisResourceConstraintError(
-            "inspect_plist",
-            resource,
-            cause.message,
-            { maximum_input_bytes: MAX_NATIVE_PLIST_BYTES },
-            {
-              cause,
-              ...nativePlistInputAllowance(),
-            },
-          )
-        : new AnalysisResourceConstraintError(
-            "inspect_plist",
-            resource,
-            cause.message,
-            null,
-            { cause, retryable: false },
-          );
+    if (cause instanceof ArtifactReaderFailure) {
+      const failure = plistReaderFailure(cause, selection);
+      if (failure !== undefined) return failure;
     }
   }
   if (selection === undefined)
@@ -438,17 +433,27 @@ export const readNativePlistBytes = async (
   }
 };
 
+const assertPlistInputSize = (
+  path: string,
+  observedBytes: bigint,
+  phase: "before" | "after",
+): void => {
+  const bytes = MAX_NATIVE_PLIST_BYTES;
+  if (observedBytes <= BigInt(bytes)) return;
+  const reason = phase === "before" ? "exceeds" : "grew beyond";
+  throw new ArtifactReaderFailure(
+    "limit",
+    `Selected plist ${reason} ${String(bytes)} bytes: ${path}. This release has no runtime override for this ${String(bytes)}-byte allowance.`,
+    { boundary: "file-size", observedBytes },
+  );
+};
+
 const readPlistSourceBytes = async (
   input: PlistFileInput,
   file: FileHandle,
   before: BigIntStats,
 ): Promise<Buffer> => {
-  if (before.size > BigInt(MAX_NATIVE_PLIST_BYTES))
-    throw new ArtifactReaderFailure(
-      "limit",
-      `Selected plist exceeds ${String(MAX_NATIVE_PLIST_BYTES)} bytes: ${input.selection.path}. This release has no runtime override for this ${String(MAX_NATIVE_PLIST_BYTES)}-byte allowance.`,
-      { boundary: "file-size" },
-    );
+  assertPlistInputSize(input.selection.path, before.size, "before");
   const bytes = Buffer.allocUnsafe(Number(before.size));
   let position = 0;
   while (position < bytes.length) {
@@ -459,12 +464,7 @@ const readPlistSourceBytes = async (
     position += bytesRead;
   }
   const after = await file.stat({ bigint: true });
-  if (after.size > BigInt(MAX_NATIVE_PLIST_BYTES))
-    throw new ArtifactReaderFailure(
-      "limit",
-      `Selected plist grew beyond ${String(MAX_NATIVE_PLIST_BYTES)} bytes: ${input.selection.path}. This release has no runtime override for this ${String(MAX_NATIVE_PLIST_BYTES)}-byte allowance.`,
-      { boundary: "file-size" },
-    );
+  assertPlistInputSize(input.selection.path, after.size, "after");
   if (!sameRegularFileState(before, after) || BigInt(position) !== before.size)
     throw new ArtifactReaderFailure(
       "integrity",

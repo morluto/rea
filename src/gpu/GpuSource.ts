@@ -45,11 +45,12 @@ export class GpuReportCapacityFailure extends BinaryResourceFailure {
 export const rejectGpu = (message: string): never => {
   throw new BinaryFormatFailure("malformed", message);
 };
-export const rejectGpuTruncatedHeader = (
+export const rejectTruncatedGpuRange = (
   message: string,
   facts: {
     readonly format: string;
     readonly offset: number;
+    readonly field?: "header" | "payload";
     readonly availableBytes: number;
     readonly requiredBytes: number;
   },
@@ -57,7 +58,7 @@ export const rejectGpuTruncatedHeader = (
   throw new BinaryFormatFailure("truncated", message, {
     format: facts.format,
     offset: facts.offset,
-    field: "header",
+    field: facts.field ?? "header",
     extent: {
       availableBytes: facts.availableBytes,
       requiredBytes: facts.requiredBytes,

@@ -200,6 +200,46 @@ it("accounts for captured names and the closure in the text allowance", () => {
     offset: 9,
   });
 });
+
+it.each([
+  [[0x80, 0x80, 0x02], -32768],
+  [[0x80, 0x80, 0xfe, 0xff, 0x0f], -32768],
+  [[0xff, 0xfe, 0xff, 0xff, 0x0f], -129],
+  [[0xff, 0xff, 0xff, 0xff, 0x0f], -1],
+  [[0xff, 0xff, 0x01], 32767],
+] as const)("keeps the return after a signed short %#", (bytes, value) => {
+  expect(read({ body: [0x25, ...bytes, 0x48] })).toEqual({
+    status: "inferred",
+    source: `return ${value};`,
+  });
+});
+
+it.each([
+  [0x80, 0x80, 0x80, 0x80, 0x04],
+  [0xff, 0xff, 0xfd, 0xff, 0x0f],
+  [0x80, 0x80, 0xfe, 0xff, 0x10],
+  [0xff, 0xff, 0xff, 0xff, 0xff],
+])("rejects a wide short without valid sign extension %#", (...bytes) => {
+  expect(read({ body: [0x25, ...bytes, 0x48] })).toEqual({
+    status: "malformed",
+    offset: 5,
+  });
+});
+
+it("rejects an incomplete sign-extended short", () => {
+  expect(read({ body: [0x25, 0x80, 0x80, 0xfe, 0xff] })).toEqual({
+    status: "malformed",
+    offset: 5,
+  });
+});
+
+it("keeps a variable-length U30 short operand", () => {
+  expect(read({ body: [0x25, 0x81, 0x80, 0x04, 0x48] })).toEqual({
+    status: "inferred",
+    source: "return 1;",
+  });
+});
+
 it("does not mistake an operand for a new activation", () => {
   expect(read({ body: [0x25, 0x81, 0x57, 0x48] })).toEqual({
     status: "inferred",
@@ -441,6 +481,7 @@ const integerPools = numericPools("int");
 it.each([
   [[0x24, 0xff], "-1"],
   [[0x25, 0xff, 0xff, 3], "-1"],
+  [[0x25, 0xff, 0xfe, 0xff, 0xff, 0x0f], "-129"],
   [[0x2d, 1], "300"],
   [[0x2e, 1], "4294967295"],
 ] as const)(
@@ -840,5 +881,19 @@ it("preserves NaN in a subtraction", () => {
   expect(fractional([0x28, 0xd1, 0xa1])).toEqual({
     status: "inferred",
     source: "var x = (NaN - arg1);\nreturn AVM2.newfunction(1);",
+  });
+});
+it("keeps a string concatenation captured from parameter text", () => {
+  expect(
+    read({
+      signature: [1, 0, 2, 0, 2],
+      body: initializer(0xd1, 0x2c, 3, 0xa0),
+      maxStack: 3,
+      constantPool: namePool("x", "String", 22, ["-x"]),
+      bodyTraits: typedSlot,
+    }),
+  ).toEqual({
+    status: "inferred",
+    source: 'var x = (arg1 + "-x");\nreturn AVM2.newfunction(1);',
   });
 });

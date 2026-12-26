@@ -1,3 +1,4 @@
+import { byPid } from "./ProcessOwnership.fixture.js";
 import { expect, it, vi } from "vitest";
 
 const source = vi.hoisted(() => ({
@@ -17,23 +18,17 @@ vi.mock("./DarwinProcessRunTokenReader.js", () => ({
   createDarwinProcessRunTokenReader: () => ({
     read: async (processes: readonly { readonly pid: number }[]) => {
       source.reads.push(processes.map(({ pid }) => pid));
-      return new Map(
-        processes.map(({ pid }) => [
-          pid,
-          source.runId === undefined
-            ? { state: "unavailable" as const, reason: source.reason }
-            : { state: "readable" as const, runId: source.runId },
-        ]),
+      return byPid(processes, () =>
+        source.runId === undefined
+          ? { state: "unavailable" as const, reason: source.reason }
+          : { state: "readable" as const, runId: source.runId },
       );
     },
     identities: async (processes: readonly { readonly pid: number }[]) =>
-      new Map(
-        processes.map(({ pid }) => [
-          pid,
-          source.identity === undefined
-            ? { state: "absent" as const, reason: "not-in-snapshot" as const }
-            : { state: "readable" as const, identity: source.identity },
-        ]),
+      byPid(processes, () =>
+        source.identity === undefined
+          ? { state: "absent" as const, reason: "not-in-snapshot" as const }
+          : { state: "readable" as const, identity: source.identity },
       ),
   }),
 }));
