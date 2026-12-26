@@ -8,7 +8,8 @@ import {
 } from "../../../src/cli/artifactCommands.js";
 import { registerCoreBinaryCommands } from "../../../src/cli/coreBinaryCommands.js";
 import { registerCoreNativeCommands } from "../../../src/cli/coreNativeCommands.js";
-import { registerManagedCommands } from "../../../src/cli/managedCommands.js";
+import { registerManagedInspectionCommands } from "../../../src/cli/managedInspectionCommands.js";
+import { registerManagedWorkflowCommands } from "../../../src/cli/managedCommands.js";
 import { registerUtilityCommands } from "../../../src/cli/utilityCommands.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -42,10 +43,12 @@ const registry = () => {
   registerAppleBundleCommands(cli, silentLogger, runProviderAnalysis);
   registerCoreBinaryCommands(cli, silentLogger, runDirectAnalysis, {});
   registerCoreNativeCommands(cli, silentLogger, runDirectAnalysis);
-  registerManagedCommands(cli, silentLogger, {
-    runProviderAnalysis,
+  registerManagedInspectionCommands(cli, silentLogger, runProviderAnalysis);
+  registerManagedWorkflowCommands(
+    cli,
+    silentLogger,
     runManagedProviderEvidence,
-  });
+  );
   registerUtilityCommands(
     cli,
     silentLogger,

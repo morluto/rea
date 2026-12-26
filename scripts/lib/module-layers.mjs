@@ -203,6 +203,7 @@ export const ENTRY_FILES = Object.freeze(
         "ArtifactProviderMetadata.ts",
         "DesktopApplicationReader.ts",
         "formatRecordHeaderPage.ts",
+        "JvmDebugArtifactReader.ts",
         "ReleaseExposureReader.ts",
         "inventory/scanCanonical.ts",
         "javascript/JavaScriptArtifactFiles.ts",
