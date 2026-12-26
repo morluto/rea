@@ -8,19 +8,18 @@ import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
 import { createApplicationMcpHarness } from "../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { observeOutcome, phaseGate } from "../support/lifecycleHarness.js";
-import { observeToolCall } from "../support/mcpToolCallObserver.js";
+import { observeTrackedToolCall } from "../support/mcpToolCallObserver.js";
 
 vi.mock("node:fs/promises", async (importOriginal) => ({
   ...(await importOriginal<typeof fs>()),
 }));
 
 const steps = ["stat", "realpath", "access"] as const;
-const serverSide = new Promise<never>(() => undefined);
 
 it.for(steps)(
   "stops JavaScript path admission after cancelled %s",
   async (phase) => {
-    const { client, session } = await createApplicationMcpHarness();
+    const { client, server, session } = await createApplicationMcpHarness();
     const root = await createTestTempDirectory("rea-js-path-cancellation-");
     await fs.writeFile(join(root, "main.js"), "export const answer = 42;\n");
     const native = await vi.importActual<typeof fs>("node:fs/promises");
@@ -62,16 +61,16 @@ it.for(steps)(
       name: "analyze_javascript_application",
       arguments: { input_path: root, format: "directory" },
     };
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const observed = observeTrackedToolCall(server, request.name);
     const pending = observeOutcome(
       client.callTool(request, { signal: controller.signal }),
     );
     try {
       await held.reached(pending, `selected path ${phase}`);
       controller.abort(new Error("cancel selected path admission"));
-      await observed.cancelled(serverSide, "selected path cancellation");
+      await observed.cancelled("selected path cancellation");
       held.release();
-      await observed.settled(serverSide, "selected path settlement");
+      await observed.settled("selected path settlement");
 
       expect(await pending).toMatchObject({ ok: false });
       expect(selected).toEqual(steps.slice(0, steps.indexOf(phase) + 1));
@@ -86,7 +85,7 @@ it.for(steps)(
       controller.abort();
       held.release();
       await pending;
-      observed.restore();
+      await observed.restore();
       delivery.mockRestore();
       scan.mockRestore();
       readable.mockRestore();

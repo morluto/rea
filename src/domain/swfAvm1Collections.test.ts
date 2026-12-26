@@ -408,3 +408,81 @@ it.each([6, 7, 8])(
     });
   },
 );
+
+const withSlots = (body: number[]) => [
+  0x8e,
+  9,
+  0,
+  102,
+  0,
+  0,
+  0,
+  3,
+  0,
+  0,
+  body.length,
+  0,
+  ...body,
+];
+const firstCall = [...call("first"), 0x87, 1, 0, 1, 0x17];
+const saved = (slot: number) => push(4, slot);
+
+it.each([6, 7, 8])(
+  "reads an array of saved results after recompilation in SWF %i",
+  (version) => {
+    const body = [
+      ...firstCall,
+      ...call("second"),
+      0x87,
+      1,
+      0,
+      2,
+      0x17,
+      ...push(4, 1, ...num(5), 4, 2, 4, 1),
+      ...arrayOf(4),
+      0x3e,
+    ];
+    expect(read(withSlots(body), version)).toEqual({
+      status: "inferred",
+      source: [
+        "var f = function() {",
+        "  var register1 = first();",
+        "  var register2 = second();",
+        "  return [register1, register2, 5, register1];",
+        "};",
+      ].join("\n"),
+    });
+  },
+);
+
+it("keeps a saved array separate from its literal arguments", () => {
+  const body = [
+    ...firstCall,
+    ...push(...word(","), ...num(1), 4, 1),
+    ...arrayOf(1),
+    ...push(...word("join")),
+    0x52,
+    0x26,
+  ];
+  expect(read(withSlots(body))).toMatchObject({
+    source: expect.stringContaining('trace(([register1])["join"](","));'),
+  });
+});
+
+it("does not treat an array of register reads as a constant", () => {
+  const value = [...saved(1), ...arrayOf(1)];
+  for (const body of [
+    [...call("other"), ...saved(1), ...arrayOf(2), 0x26],
+    [...saved(1), ...call("other"), ...arrayOf(2), 0x26],
+    [...value, ...push(...num(1), ...word("other")), 0x3d, 0x26],
+    [...value, ...arrayOf(1), 0x26],
+    [...push(...word("key")), ...saved(1), ...push(...num(1)), 0x43, 0x26],
+    [...saved(2), ...arrayOf(1), 0x26],
+  ])
+    expect(read(withSlots([...firstCall, ...body]))).toMatchObject({
+      status: "unsupported",
+    });
+  expect(read([...firstCall, ...value, 0x26])).toMatchObject({
+    status: "unsupported",
+  });
+});

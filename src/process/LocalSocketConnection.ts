@@ -53,8 +53,10 @@ export const connectLocalSocketOnce = (
       });
 
 export interface LocalSocketHandlers {
-  readonly data: (chunk: Buffer) => void;
-  readonly end: () => void;
+  readonly reader: {
+    readonly push: (chunk: Buffer) => void;
+    readonly finish: () => void;
+  };
   readonly error: () => void;
   readonly close: () => void;
 }
@@ -68,7 +70,9 @@ export const attachLocalSocket = (
   socket: Socket,
   handlers: LocalSocketHandlers,
 ): AttachedLocalSocket => {
-  const { data, end, error, close } = handlers;
+  const { reader, error, close } = handlers;
+  const data = (chunk: Buffer) => reader.push(chunk);
+  const end = () => reader.finish();
   socket.on("data", data);
   socket.on("end", end);
   socket.on("error", error);

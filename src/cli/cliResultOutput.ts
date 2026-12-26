@@ -14,7 +14,7 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { isJsonOmittedValue } from "../domain/jsonSerialization.js";
-import { hostRangeErrorKind } from "../domain/parseFailure.js";
+import { hostCapacityFacts } from "../domain/parseFailure.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { formatTokenWindow } from "./tokenWindow.js";
@@ -239,11 +239,8 @@ export const createCliResultOutput = (
       !(formattingCause instanceof Error)
     )
       return false;
-    const stringCapacity =
-      hostRangeErrorKind(formattingCause) === "host-capacity" &&
-      formattingCause.message === "Invalid string length";
-    const systemCode =
-      "code" in formattingCause ? formattingCause.code : undefined;
+    const { code: systemCode, stringLimit } =
+      hostCapacityFacts(formattingCause);
     const stagingCapacity =
       format === "toon" &&
       (systemCode === "ENOSPC" ||
@@ -251,7 +248,7 @@ export const createCliResultOutput = (
         systemCode === "EFBIG")
         ? systemCode
         : undefined;
-    if (!stringCapacity && stagingCapacity === undefined) return false;
+    if (!stringLimit && stagingCapacity === undefined) return false;
     const { originalFailure } = completed;
     const refusal = retainCliPublicationOnError(
       new AnalysisResourceConstraintError(

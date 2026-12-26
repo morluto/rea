@@ -1021,6 +1021,33 @@ it("reports a short MSBAML header as truncated", () => {
   });
 });
 
+it("requires the full suffix of each text record inside its declared size", () => {
+  const element = (record: Buffer) =>
+    bamlDocument(
+      baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+      record,
+      baml.elementEnd(),
+    );
+  for (const [field, record, required] of [
+    ["TextWithConverter", baml.textWithConverter, 2],
+    ["LiteralContent", baml.literalContent, 8],
+  ] as const) {
+    for (let width = 0; width < required; width += 1)
+      expect(failure(element(record("hi", Buffer.alloc(width))))).toMatchObject(
+        {
+          kind: "malformed",
+          format: "baml",
+          field,
+        },
+      );
+    expect(
+      decode(element(record("hi", Buffer.alloc(required)))).elements[0]
+        ?.content,
+    ).toEqual(["hi"]);
+  }
+  expect(decode(element(baml.text("hi"))).elements[0]?.content).toEqual(["hi"]);
+});
+
 it("stops at its record and element budgets", () => {
   expect(failure(windowDocument(), { max_records: 5 })).toMatchObject({
     kind: "limit",

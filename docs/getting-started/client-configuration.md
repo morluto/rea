@@ -165,9 +165,10 @@ Cursor, run the following command or ask your agent to run it for you.
 npx rea-agents@latest setup --client cursor --tool-pack web
 ```
 
-Replace `cursor` with your app's setup ID. Choose `android`, `web`, `dotnet`
-or `firmware` for the task at hand. To reopen a saved Evidence bundle and
-read selected pages of results, use `--tool-pack evidence`.
+Replace `cursor` with your app's setup ID. For local files, archives and
+packages, use `--tool-pack files`. To reopen a saved Evidence bundle and
+read selected pages of results, use `--tool-pack evidence`. You can also
+choose `android`, `web`, `dotnet` or `firmware`.
 
 Use `--tool-pack choose` for a guided choice in a terminal.
 Interactive setup offers this choice automatically
