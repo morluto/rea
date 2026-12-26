@@ -28,24 +28,25 @@ import type { ProviderFailureDialect } from "../providers/classifyProviderFailur
 import { processInspectionCancellationError } from "../providers/OwnedCommandCleanup.js";
 import { VINEFLOWER_PROVIDER_IDENTITY } from "./VineflowerProviderIdentity.js";
 
-export const VERSION_PROBE_MS = 20_000;
 export const TIMEOUT_MS = 600_000;
 
 export interface VineflowerCommandLimits {
+  readonly kind: "version" | "decompile";
   readonly timeoutMs: number;
   readonly diagnosticBytes: number;
 }
 
 export const VERSION_PROBE_LIMITS: VineflowerCommandLimits = {
-  timeoutMs: VERSION_PROBE_MS,
+  kind: "version",
+  timeoutMs: 20_000,
   diagnosticBytes: 4 * 1024 * 1024,
 };
 
 const diagnosticRecovery = ({
-  timeoutMs,
+  kind,
   diagnosticBytes,
 }: VineflowerCommandLimits) =>
-  timeoutMs === VERSION_PROBE_MS
+  kind === "version"
     ? fixedAllowanceOptions(
         "The Vineflower version-output capture allowance",
         "capture",
@@ -78,7 +79,7 @@ export const vineflowerFailureDialect = (
     capturedOutput: capturedProviderOutput,
     timeout: {
       ms: limits.timeoutMs,
-      remediationAction: `The Vineflower ${limits.timeoutMs === VERSION_PROBE_MS ? "version probe" : "decompilation command"} reached its fixed ${String(limits.timeoutMs)} ms deadline (no runtime override). Check the selected launcher and Java installation. For decompilation, select a smaller complete artifact if it answers the same question.`,
+      remediationAction: `The Vineflower ${limits.kind === "version" ? "version probe" : "decompilation command"} reached its fixed ${String(limits.timeoutMs)} ms deadline (no runtime override). Check the selected launcher and Java installation. For decompilation, select a smaller complete artifact if it answers the same question.`,
     },
     outputLimit: {
       reason: "Vineflower diagnostics exceeded the retained output budget",

@@ -1089,8 +1089,10 @@ remains derived from twice the admitted image length.
 
 `artifact_limits.auditd_log.file_bytes` and
 `artifact_limits.kubernetes_audit_log.file_bytes` set the largest audit log
-admitted (default 4 GiB, up to the largest safe integer; the readers stream the
-file). A refusal reports the measured size as `required_value`.
+admitted. Both readers stream the file. The default is 4 GiB and the maximum
+is the largest safe integer. An `adjustable_budget` refusal names the control in
+`details.refusal.control` and reports the measured size in `required_value`.
+Set that control to the reported size to admit the file on the next call.
 
 `artifact_limits.kubernetes_audit_log.line_bytes` sets the largest audit JSON
 record inspected from the log (default 4 MiB, range 1 byte to 16 MiB). The

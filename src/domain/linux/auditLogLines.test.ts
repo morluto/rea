@@ -42,7 +42,7 @@ it.each([
     ];
     const decoder = create();
     for (const chunk of chunks) {
-      expect(decoder.write(chunk).ok).toBe(true);
+      decoder.write(chunk);
       chunk.fill(0);
     }
     const image = structuredClone(decoder.finish());

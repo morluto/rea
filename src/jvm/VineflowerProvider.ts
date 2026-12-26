@@ -27,7 +27,6 @@ import {
   vineflowerFailureDialect,
   withVineflowerDeadline,
   VERSION_PROBE_LIMITS,
-  VERSION_PROBE_MS,
   type VineflowerCommandLimits,
   TIMEOUT_MS,
 } from "./VineflowerFailure.js";
@@ -91,7 +90,7 @@ type Resources = {
   scope: ArtifactResourceScope;
   lease?: AnalysisCleanupLease;
   publishedEvidence?: Evidence;
-  commandLimits?: VineflowerCommandLimits;
+  commandLimits: VineflowerCommandLimits;
   capturedOutput?: AnalysisCapturedOutput;
   root?: string;
   rootIdentity?: DirectoryIdentity;
@@ -102,6 +101,7 @@ type Resources = {
 const decompilationLimits = (
   input: JvmDecompilationInput,
 ): VineflowerCommandLimits => ({
+  kind: "decompile",
   timeoutMs: TIMEOUT_MS,
   diagnosticBytes:
     input.producer_limits?.diagnostic_bytes ?? VINEFLOWER_DIAGNOSTIC_BYTES,
@@ -170,10 +170,11 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
     const resources: Resources = {
       operation: request.operation,
       scope: new ArtifactResourceScope(),
+      commandLimits: VERSION_PROBE_LIMITS,
     };
     const timeoutMs =
       request.operation === "inspect_jvm_decompiler"
-        ? VERSION_PROBE_MS
+        ? VERSION_PROBE_LIMITS.timeoutMs
         : TIMEOUT_MS;
     let deadline: AbortSignal | undefined;
     let signal = options?.signal;
@@ -238,7 +239,7 @@ export class VineflowerProvider implements RequestAnalysisPort<JvmRequest> {
         cause,
         vineflowerFailureDialect(
           request.operation,
-          resources.commandLimits ?? { ...VERSION_PROBE_LIMITS, timeoutMs },
+          resources.commandLimits,
           signal,
         ),
       );

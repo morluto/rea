@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parameterBudgetLimit } from "./parameterBudget.js";
 import { constants as bufferConstants } from "node:buffer";
 
 const bytes = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -312,8 +313,14 @@ export const ubiImageReaderLimitsSchema = z.strictObject({
 });
 export type UbiImageReaderLimits = z.output<typeof ubiImageReaderLimitsSchema>;
 
+export const AUDIT_LOG_FILE_PARAMETER = {
+  "auditd-log": "artifact_limits.auditd_log.file_bytes",
+  "kubernetes-audit-log": "artifact_limits.kubernetes_audit_log.file_bytes",
+} as const satisfies Readonly<Record<string, ArtifactReaderLimitParameter>>;
+
+const DEFAULT_AUDIT_LOG_FILE_BYTES = 4 * 1024 ** 3;
 export const DEFAULT_AUDITD_LOG_READER_LIMITS = {
-  file_bytes: 4 * 1024 * 1024 * 1024,
+  file_bytes: DEFAULT_AUDIT_LOG_FILE_BYTES,
 };
 const auditdLogReaderLimitsSchema = z.strictObject({
   file_bytes: bytes,
@@ -323,7 +330,7 @@ export type AuditdLogReaderLimits = z.output<
 >;
 
 export const DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS = {
-  file_bytes: 4 * 1024 * 1024 * 1024,
+  file_bytes: DEFAULT_AUDIT_LOG_FILE_BYTES,
   line_bytes: 4 * 1024 * 1024,
 };
 export const MAX_KUBERNETES_AUDIT_LINE_BYTES = 16 * 1024 * 1024;
@@ -851,6 +858,20 @@ export interface ArtifactReaderLimitFact {
   readonly update_mode: "parameter";
   readonly pending_restart: false;
 }
+
+export const artifactReaderParameterLimit = (fact: ArtifactReaderLimitFact) => {
+  if (
+    fact.parameter !== AUDIT_LOG_FILE_PARAMETER["auditd-log"] &&
+    fact.parameter !== AUDIT_LOG_FILE_PARAMETER["kubernetes-audit-log"]
+  )
+    return undefined;
+  return parameterBudgetLimit(
+    fact.parameter,
+    { ...fact, default_value: DEFAULT_AUDIT_LOG_FILE_BYTES },
+    fact.effective_value,
+    typeof fact.required_value === "number" ? fact.required_value : undefined,
+  );
+};
 
 export const artifactReaderLimitMaximum = (
   parameter: ArtifactReaderLimitParameter,

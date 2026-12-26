@@ -6,6 +6,7 @@ import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { err, ok, type Result } from "../result.js";
 import { distinctItems } from "../schemaConstraints.js";
+import { webNetworkProjectionBytesSchema } from "./webNetworkProjectionBudget.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { ownedView, type AdmittedView } from "./analysisViewShape.js";
 import { EnvironmentManifestAccumulator } from "./EnvironmentManifestAccumulator.js";
@@ -16,7 +17,6 @@ import {
   type TemplateRule,
 } from "./environmentManifestRules.js";
 import { admitHarCaptureParent } from "./WebNetworkProjectionAccumulator.js";
-import { webNetworkProjectionBytesSchema } from "./webNetworkProjectionBudget.js";
 import {
   admitScenarioCaptureParent,
   type ScenarioResponseBodyRetention,

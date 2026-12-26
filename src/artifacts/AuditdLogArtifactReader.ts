@@ -15,10 +15,7 @@ export class AuditdLogArtifactReader extends AuditLogArtifactReader<"auditd-log"
   ) {
     super("auditd-log", path, admitted, {
       label: "auditd log",
-      fileBytes: {
-        parameter: "artifact_limits.auditd_log.file_bytes",
-        effective: limits.file_bytes,
-      },
+      fileBytes: limits.file_bytes,
       schema: auditdLogMetadataSchema,
       createDecoder: createAuditdLogDecoder,
     });

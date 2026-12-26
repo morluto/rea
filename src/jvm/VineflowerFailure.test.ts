@@ -17,10 +17,13 @@ const outputRefusal = (limits: VineflowerCommandLimits) =>
     ),
   );
 
-it("names the per-call diagnostic budget of the decompilation command", () => {
-  expect(
-    outputRefusal({ timeoutMs: 600_000, diagnosticBytes: 8192 }),
-  ).toMatchObject({
+it("uses the decompilation budget even with the same timeout as the version probe", () => {
+  const decompilation = {
+    ...VERSION_PROBE_LIMITS,
+    kind: "decompile",
+    diagnosticBytes: 8192,
+  } as const;
+  expect(outputRefusal(decompilation)).toMatchObject({
     code: "resource_constraint",
     retryable: false,
     details: {

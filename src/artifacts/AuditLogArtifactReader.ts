@@ -1,3 +1,4 @@
+import { AUDIT_LOG_FILE_PARAMETER } from "../domain/artifactReaderLimits.js";
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import type {
   AuditLogDecodeFailure,
@@ -16,7 +17,7 @@ import {
 } from "../resources/index.js";
 import { RootObservationArtifactReader } from "./RootObservationArtifactReader.js";
 
-type AuditLogFormat = "auditd-log" | "kubernetes-audit-log";
+type AuditLogFormat = keyof typeof AUDIT_LOG_FILE_PARAMETER;
 
 interface AuditLogInventory<Format extends AuditLogFormat> {
   readonly metadata: { readonly kind: Format };
@@ -25,10 +26,7 @@ interface AuditLogInventory<Format extends AuditLogFormat> {
 
 interface AuditLogDecoding<Format extends AuditLogFormat> {
   readonly label: string;
-  readonly fileBytes: {
-    readonly parameter: `artifact_limits.${"auditd_log" | "kubernetes_audit_log"}.file_bytes`;
-    readonly effective: number;
-  };
+  readonly fileBytes: number;
   readonly schema: {
     parse(metadata: unknown): Extract<ArtifactFormatMetadata, { kind: Format }>;
   };
@@ -74,11 +72,10 @@ export abstract class AuditLogArtifactReader<
 
   async #decode(signal?: AbortSignal): Promise<AuditLogInventory<Format>> {
     const { handle, initial } = await this.source.read(signal);
-    const { parameter, effective } = this.#decoding.fileBytes;
-    if (initial.size > effective)
+    if (initial.size > this.#decoding.fileBytes)
       throw artifactReaderLimitFailure(
-        parameter,
-        effective,
+        AUDIT_LOG_FILE_PARAMETER[this.format],
+        this.#decoding.fileBytes,
         "bytes",
         initial.size,
         "file-size",
@@ -103,10 +100,7 @@ export abstract class AuditLogArtifactReader<
 
   #failure(failure: AuditLogDecodeFailure): ArtifactReaderFailure {
     return failure.kind === "truncated"
-      ? truncatedArtifactFor(this.format, this.#decoding.label)(
-          failure.message,
-          failure.extent ?? {},
-        )
+      ? truncatedArtifactFor(this.format, this.#decoding.label)(failure.message)
       : malformedArtifactFor(
           this.format,
           this.#decoding.label,

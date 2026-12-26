@@ -15,10 +15,7 @@ export class KubernetesAuditLogArtifactReader extends AuditLogArtifactReader<"ku
   ) {
     super("kubernetes-audit-log", path, admitted, {
       label: "Kubernetes audit log",
-      fileBytes: {
-        parameter: "artifact_limits.kubernetes_audit_log.file_bytes",
-        effective: limits.file_bytes,
-      },
+      fileBytes: limits.file_bytes,
       schema: kubernetesAuditLogMetadataSchema,
       createDecoder: () => createKubernetesAuditLogDecoder(limits.line_bytes),
     });
