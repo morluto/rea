@@ -10,6 +10,7 @@ on:
       - scripts/lib/verifier-run.mjs
       - scripts/lib/verify-commands.mjs
       - scripts/lib/verifier-command-owner.mts
+      - scripts/lib/windows-owned-command.mjs
       - scripts/verify/jvm/**
       - scripts/lib/complete-evidence.mjs
       - scripts/lib/verifier-cleanup.mjs

@@ -4,7 +4,7 @@
 
 - Capture the screen of Android devices with several displays when `screencap` prints a warning before the PNG. `limitations` notes the notice and `raw_result.screencap_notice` holds its full text.
 
-- Run real JVM source verification when its fixture, cleanup, or complete Evidence helper changes. [#740](https://github.com/morluto/rea/issues/740).
+- Run real JVM source verification when its fixture, cleanup, complete Evidence, or Windows process ownership helper changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
 
