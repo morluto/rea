@@ -39,24 +39,7 @@ const pngRows = (bytes: Buffer, colorType: number) => {
   expect(bytes.subarray(24, 26)).toEqual(Buffer.of(8, colorType));
   return inflateSync(pixels.value.data);
 };
-const opaque = Buffer.of(
-  0,
-  10,
-  20,
-  30,
-  0,
-  40,
-  50,
-  60,
-  0,
-  70,
-  80,
-  90,
-  0,
-  100,
-  110,
-  120,
-);
+const opaque = Buffer.of(10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120);
 const alpha = Buffer.of(
   255,
   12,
@@ -79,7 +62,7 @@ const alpha = Buffer.of(
 it.each(["FWS", "CWS"])(
   "exports direct RGB and straight RGBA in tag order from %s",
   (signature) => {
-    const a = payload(opaque);
+    const a = payload(opaque, 2, 2, 5);
     const b = payload(alpha);
     const tags = [swfTag(20, a), swfTag(36, b)];
     const entries = images(tags, undefined, signature);
@@ -189,12 +172,12 @@ it("bounds the advertised size before inflating compressed pixels", () => {
       {
         parameter: "artifact_limits.swf.movie_bytes",
         effective: DEFAULT_SWF_READER_LIMITS.movie_bytes,
-        required_at_least: 65535 ** 2 * 4,
+        required_at_least: 65535 ** 2 * 3,
       },
       {
         parameter: "artifact_limits.expanded_bytes",
         effective: 220,
-        required_at_least: 65535 ** 2 * 4,
+        required_at_least: 65535 ** 2 * 3,
       },
     ],
   });
@@ -226,7 +209,7 @@ it.each(["FWS", "CWS"])(
   "preserves room for a smaller bitmap after a PNG exceeds its limit in %s",
   (signature) => {
     const pixels = Buffer.from(
-      Array.from({ length: 8 * 8 * 4 }, (_, i) => (i % 4 === 0 ? 0 : i)),
+      Array.from({ length: 8 * 8 * 3 }, (_, i) => i % 256),
     );
     const large = payload(pixels, 8, 8);
     large.writeUInt16LE(18);
