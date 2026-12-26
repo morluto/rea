@@ -2,7 +2,7 @@ import { sha256 } from "../../../support/sha256.js";
 import { artifactInventoryResultSchema } from "../../../../src/domain/artifactGraph.js";
 import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysisResult.js";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { expect, it } from "vitest";
 
@@ -25,6 +25,10 @@ import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixture.js";
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
+import {
+  READABLE_TEXT_FORMATS,
+  REFUSED_TEXT_FORMATS,
+} from "../../../fixtures/textFormats.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { evtxLog } from "../../../fixtures/evtxLog.js";
@@ -265,6 +269,42 @@ it.each([
       subject: format,
       probes: [],
     });
+  },
+);
+
+const TEXT_FORMAT_READERS = {
+  "maven-pom": "inspect_maven_gradle_metadata",
+  "openapi-json": "inspect_api_contract",
+} as const;
+
+const formatInsideDirectory = async (file: string, bytes: Uint8Array) => {
+  const path = await fixturePath(file, bytes);
+  return inspectionOf(await inspectArtifact(dirname(path))).occurrence(file)
+    ?.artifact_format;
+};
+
+it.each(READABLE_TEXT_FORMATS)(
+  "routes $name to its reader and inventories it alike in a directory",
+  async ({ file, bytes, format }) => {
+    const inspected = await inspectBytes(file, bytes);
+    expect(inspected).toMatchObject({ format, subject: format });
+    expect(inspected.probes).toEqual([
+      expect.objectContaining({
+        operation: TEXT_FORMAT_READERS[format],
+        authority: "artifact-bytes",
+      }),
+    ]);
+    expect(await formatInsideDirectory(file, bytes)).toBe(format);
+  },
+);
+
+it.each(REFUSED_TEXT_FORMATS)(
+  "refuses $name and inventories it as a plain file in a directory",
+  async ({ file, bytes }) => {
+    expect(await inspectArtifact(await fixturePath(file, bytes))).toMatchObject(
+      { code: "target_unavailable" },
+    );
+    expect(await formatInsideDirectory(file, bytes)).toBe("file");
   },
 );
 
