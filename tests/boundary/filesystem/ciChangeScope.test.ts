@@ -1840,6 +1840,11 @@ it.each([
     "scripts/lib/owned-mcp-stdio.mjs",
     "bridge/android/ReaJadxBridge.java",
   ),
+  ...scopeCases(
+    { runtime: true, android_cli_mcp: true, android_metadata: false },
+    "scripts/lib/verify-commands.mjs",
+    "scripts/lib/verifier-command-owner.mts",
+  ),
   [
     "scripts/verify/jvm/outputs.mjs",
     { android_metadata: false, android_cli_mcp: false },

@@ -1202,6 +1202,7 @@ export const CI_LANES = {
       "scripts/lib/verifier-cleanup.mjs",
       "scripts/lib/verifier-fixture.mjs",
       "scripts/lib/verify-commands.mjs",
+      "scripts/lib/verifier-command-owner.mts",
       "scripts/lib/windows-owned-command.mjs",
     ],
   }),
