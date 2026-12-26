@@ -55,6 +55,7 @@
 - Run the SQLite compatibility matrix when its test runner, project list, or Vitest configuration changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Follow setup, approval, Doctor and maintenance in order in the installation guide, with commands for both npx and installed copies. [#2156](https://github.com/morluto/rea/issues/2156).
+- Show how to compare a historical JavaScript source tree with a current application using the CLI. [#2156](https://github.com/morluto/rea/issues/2156).
 
 - Tell callers to ask the JEB project owner to close the active project when the engine requires it before opening another project. [#15319](https://github.com/morluto/rea/issues/15319).
 
