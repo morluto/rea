@@ -822,4 +822,34 @@ describe("DwarfCursor ulebSafe and duplicate attribute truncation", () => {
     });
     expect(parsed.units[0]?.name).toEqual({ state: "unknown", value: null });
   });
+
+  it("reports an abbreviation offset at the section end as outside the section", () => {
+    const abbrev = compileUnitAbbrev([]);
+    const parsed = walk(
+      compileUnit({ abbrevOffset: abbrev.length, attributes: [] }),
+      abbrev,
+    );
+    expect(parsed.units[0]).toMatchObject({
+      abbrev_offset: abbrev.length,
+      die_complete: false,
+      issues: [
+        {
+          code: "abbrev_offset_out_of_range",
+          detail: `Abbreviation offset ${String(abbrev.length)} is outside .debug_abbrev`,
+        },
+      ],
+    });
+  });
+
+  it("reports a string offset at the section end as outside its section", () => {
+    const abbrev = compileUnitAbbrev([{ name: 0x03, form: 0x0e }]);
+    const info = compileUnit({ attributes: [Buffer.from([4, 0, 0, 0])] });
+    const parsed = walk(info, abbrev, { str: Buffer.from("abc\0", "latin1") });
+    expect(parsed.units[0]?.issues).toEqual([
+      {
+        code: "string_unresolved",
+        detail: "String offset is outside its section",
+      },
+    ]);
+  });
 });

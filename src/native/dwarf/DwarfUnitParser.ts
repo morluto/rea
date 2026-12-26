@@ -352,7 +352,7 @@ const parseUnit = (
     }
     draft.abbrev_offset = 0;
   }
-  if (draft.abbrev_offset > input.abbrev.length) {
+  if (draft.abbrev_offset >= input.abbrev.length) {
     issue(
       "abbrev_offset_out_of_range",
       `Abbreviation offset ${String(draft.abbrev_offset)} is outside .debug_abbrev`,
@@ -748,7 +748,7 @@ const lookupString = (
     issue("string_unresolved", "String section was not available");
     return null;
   }
-  if (offset < 0 || offset > section.length) {
+  if (offset < 0 || offset >= section.length) {
     issue("string_unresolved", "String offset is outside its section");
     return null;
   }
