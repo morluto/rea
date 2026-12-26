@@ -16,17 +16,27 @@ files. A map can identify an original position even when it omits source text.
    You can also use an absolute virtual or file URL.
 
 To reproduce a successful browser map lookup from
-`analyze-web-bundle --fetch-source-maps`, find the map in
-`normalized_result.observations.source_maps.items`. Use its `effective_url` as
-the map URL. REA can follow a redirect before it receives the map.
-`declared_url` preserves the earlier URL, which can resolve the same source name
-to a different location.
+`analyze-web-bundle --fetch-source-maps`, find the map in the complete result's
+`normalized_result.observations.source_maps.items`. Save its `artifact.text`
+as the local map. Choose its URL context by how REA collected the map.
+
+- For a fetched map, use `effective_url`. REA can follow a redirect before it
+  receives the map. The earlier `declared_url` can resolve the same source name
+  to a different location.
+- For an inline map, `declared_url` is `"data:"` and `effective_url` is `null`.
+  Match the map's `script_key` to a manifest `page-script` entry's
+  `source.script_key`. Use that entry's `url` as the map URL. A missing script URL
+  leaves the base for relative sources unverified.
 
 For example, `/src/app.js.map` redirects to `/maps/v1/app.js.map?revision=2`
 on the same origin. With no `sourceRoot`, the effective URL resolves
 `../src/original.js` to `/maps/src/original.js`. The declared URL resolves it
 to `/src/original.js`. Compare the trace's `matches[].resolved_url` with
 `original_sources[].source` from the browser result.
+
+For an inline map in `https://example.test/js/app.js`, use that script URL.
+A map with no `sourceRoot` resolves `src/original.ts` to
+`https://example.test/js/src/original.ts`.
 
 ## Trace one generated position
 
