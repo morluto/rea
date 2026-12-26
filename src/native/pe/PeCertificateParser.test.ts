@@ -1797,7 +1797,7 @@ it("rejects malformed and repeated certificate extensions", () => {
     derSeq(ski, derInt(1)),
     derSeq(ski, derInt(1), skiValue),
     derSeq(ski, critical(0xff, 0xff), skiValue),
-    ...[0x00, 0x01, 0x7f, 0xfe].map((value) =>
+    ...[0x01, 0x7f, 0xfe].map((value) =>
       derSeq(ski, critical(value), skiValue),
     ),
     derSeq(ski, skiValue, critical(0xff)),
@@ -1823,6 +1823,37 @@ it("rejects malformed and repeated certificate extensions", () => {
       ),
     ).subject.text,
   ).toBe("commonName=Fixture");
+});
+
+it("reads certificates whose installer tag extension states critical FALSE", async () => {
+  const tagOid = der(0x06, Buffer.from("2b06010401d6790201ce0f", "hex"));
+  const payload = pkcs7SignedDataFixture(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      extensions: derSeq(
+        derSeq(
+          tagOid,
+          der(0x01, Buffer.from([0x00])),
+          der(0x04, Buffer.from("Gact2.0Omaha")),
+        ),
+      ),
+    },
+    "Dummy certificate",
+  );
+  const result = await parse(peCertificateFixture(true, payload));
+  expect(result.coverage).toMatchObject({
+    status: "complete",
+    certificates: 2,
+  });
+  expect(
+    result.entries[0]?.pkcs7?.certificates.map(({ subject }) => subject.text),
+  ).toEqual([
+    "commonName=Dummy certificate, organizationName=REA Tests",
+    "commonName=REA Fixture, organizationName=REA Tests",
+  ]);
 });
 
 it.each([[], [0x00, 0x01], [0xff, 0xff]].map((version) => ({ version })))(

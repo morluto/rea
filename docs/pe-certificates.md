@@ -62,6 +62,10 @@ The payload range and SHA-256 remain available even if the bytes do
 not encode a valid X.509 certificate. Use `pkcs7.certificates` on each
 type-2 entry to find the decoded certificate fields.
 
+Google installers can carry an extra certificate named `Dummy certificate`. It
+holds installer tag data and signs nothing. The report lists it beside the
+certificates of the signer.
+
 Each name attribute reports `rdn_index`, the zero-based position of its relative
 distinguished name (RDN) in the encoded name. Attributes in the same RDN share
 an index. Older retained Evidence may omit the index.
