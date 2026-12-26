@@ -28,10 +28,15 @@ import {
   encryptedMacho,
   encryptedUniversalMacho,
 } from "../domain/apple/machoEncryption.fixture.js";
-import { cancelReadWithFailingClose } from "../../tests/support/cancelReadWithFailingClose.js";
+import {
+  cancelReadWithFailingClose,
+  expectCancelledReadCleanup,
+} from "../../tests/support/cancelReadWithFailingClose.js";
 import { MachoEncryptionObservation } from "../providers/MachoEncryptionObservation.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import {
+  phaseArrival,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { isSnapshotCacheable } from "../application/binary/AnalysisSnapshotCache.js";
@@ -664,60 +669,29 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
 
   it("reports a cancelled encryption read with the descriptor cleanup it left, then releases it at close", async () => {
     const { client, path } = await openEncrypted(encryptedMacho(1));
-    const controller = new AbortController();
-    const reason = new Error("caller cancelled");
-    const fault = await cancelReadWithFailingClose(path, controller, reason);
-    onTestFinished(() => {
-      vi.restoreAllMocks();
-    });
-    const result = await client.execute(
-      "list_documents",
-      {},
-      { signal: controller.signal },
+    await expectCancelledReadCleanup(
+      path,
+      (signal) => client.execute("list_documents", {}, { signal }),
+      () => client.close(),
     );
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cleanupPrimary?.cause).toBe(reason);
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.cleanupResources).toContain(path);
-    fault.release();
-    expect(await client.close()).toMatchObject({ ok: true });
-    expect(fault.state.closeAttempts).toBe(2);
-    expect(result.error.cleanupIncomplete).toBe(false);
   });
   it("does not restart a stopped encryption read past the descriptor it failed to close", async () => {
     const { client, path } = await openEncrypted(encryptedMacho(1));
     const controller = new AbortController();
-    const heldClose = createDeferred<undefined>();
+    const heldClose = phaseGate();
     const fault = await cancelReadWithFailingClose(
       path,
       controller,
       new Error("caller cancelled"),
-      { holdClose: heldClose.promise.then(() => undefined) },
+      heldClose.hold,
     );
     let closed = false;
     const launched: Promise<unknown>[] = [];
     onTestFinished(async () => {
-      heldClose.resolve(undefined);
+      heldClose.release();
       fault.release();
       await Promise.allSettled(launched);
-      vi.restoreAllMocks();
       if (!closed) await client.close();
-    });
-    const joined = createDeferred<undefined>();
-    const observe = MachoEncryptionObservation.prototype.observe;
-    let observers = 0;
-    vi.spyOn(
-      MachoEncryptionObservation.prototype,
-      "observe",
-    ).mockImplementation(function (
-      this: MachoEncryptionObservation,
-      signal?: AbortSignal,
-    ) {
-      const waited = observe.call(this, signal);
-      observers += 1;
-      if (observers === 2) joined.resolve(undefined);
-      return waited;
     });
     const first = client.execute(
       "list_documents",
@@ -725,20 +699,28 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
       { signal: controller.signal },
     );
     launched.push(first);
-    await awaitAcknowledgement(
-      fault.closeStarted,
-      first,
-      "held descriptor close of the stopped read",
-    );
+    await heldClose.reached(first, "held descriptor close of the stopped read");
+    const joined = phaseArrival();
+    const observe = MachoEncryptionObservation.prototype.observe;
+    const observing = vi
+      .spyOn(MachoEncryptionObservation.prototype, "observe")
+      .mockImplementationOnce(function (
+        this: MachoEncryptionObservation,
+        signal?: AbortSignal,
+      ) {
+        const waited = observe.call(this, signal);
+        joined.arrive();
+        return waited;
+      });
+    onTestFinished(() => observing.mockRestore());
     const second = client.execute("list_documents", {});
     launched.push(second);
-    await awaitAcknowledgement(
-      joined.promise,
+    await joined.reached(
       second,
       "second request reaching the encryption observer",
     );
     expect(fault.state.closeAttempts).toBe(1);
-    heldClose.resolve(undefined);
+    heldClose.release();
     expect((await first).ok).toBe(false);
     const blocked = await second;
     if (blocked.ok)
@@ -756,9 +738,7 @@ describe("Hopper results on an encrypted Mach-O slice", () => {
     const reason = new Error("caller cancelled");
     const fault = await cancelReadWithFailingClose(path, controller, reason);
     fault.release();
-    onTestFinished(() => {
-      vi.restoreAllMocks();
-    });
+
     const result = await client.execute(
       "list_documents",
       {},

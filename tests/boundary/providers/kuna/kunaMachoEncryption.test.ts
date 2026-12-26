@@ -1,8 +1,11 @@
-import { expect, it as test, onTestFinished, vi } from "vitest";
+import { expect, it as test } from "vitest";
 
 import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
 import { encryptedMacho } from "../../../../src/domain/apple/machoEncryption.fixture.js";
-import { cancelReadWithFailingClose } from "../../../support/cancelReadWithFailingClose.js";
+import {
+  cancelReadWithFailingClose,
+  expectCancelledReadCleanup,
+} from "../../../support/cancelReadWithFailingClose.js";
 import { run, session } from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
@@ -37,30 +40,11 @@ it("adds no encryption limitation for an unencrypted slice", async () => {
 it("reports a cancelled encryption read with the descriptor cleanup it left, then releases it at close", async () => {
   const { open, target } = await encryptedSession(1);
   const client = open();
-  const controller = new AbortController();
-  const reason = new Error("caller cancelled");
-  const fault = await cancelReadWithFailingClose(
+  await expectCancelledReadCleanup(
     target.path,
-    controller,
-    reason,
+    (signal) => client.execute("health", {}, { signal }),
+    () => client.close(),
   );
-  onTestFinished(() => {
-    vi.restoreAllMocks();
-  });
-  const result = await client.execute(
-    "health",
-    {},
-    { signal: controller.signal },
-  );
-  if (result.ok) throw new Error("Expected cancellation");
-  expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cleanupPrimary?.cause).toBe(reason);
-  expect(result.error.cleanupIncomplete).toBe(true);
-  expect(result.error.cleanupResources).toContain(target.path);
-  fault.release();
-  expect(await client.close()).toMatchObject({ ok: true });
-  expect(fault.state.closeAttempts).toBe(2);
-  expect(result.error.cleanupIncomplete).toBe(false);
 });
 
 it("reports a cancelled encryption read whose descriptor closed with the caller's own reason", async () => {
@@ -74,9 +58,7 @@ it("reports a cancelled encryption read whose descriptor closed with the caller'
     reason,
   );
   fault.release();
-  onTestFinished(() => {
-    vi.restoreAllMocks();
-  });
+
   const result = await client.execute(
     "health",
     {},
@@ -98,9 +80,7 @@ it("retries a retained descriptor before the next read and refuses the read whil
     controller,
     new Error("caller cancelled"),
   );
-  onTestFinished(() => {
-    vi.restoreAllMocks();
-  });
+
   expect(
     (await client.execute("health", {}, { signal: controller.signal })).ok,
   ).toBe(false);
