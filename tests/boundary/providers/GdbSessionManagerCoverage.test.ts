@@ -3673,6 +3673,43 @@ it("still stops the session for an oversized result record", async () => {
     expect(failed.error._tag).toBe("AnalysisCapabilityUnavailableError");
 });
 
+it("does not count the CRLF terminator against the MI line limit when it is split across chunks", async () => {
+  const manager = await managerFor(`
+process.stdout.write('(gdb)\\n');
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  input += chunk;
+  for (;;) {
+    const end = input.indexOf('\\n');
+    if (end < 0) break;
+    const line = input.slice(0, end); input = input.slice(end + 1);
+    const match = /^(\\d+)(.*)/.exec(line);
+    if (!match) continue;
+    if (match[2] === '-gdb-set auto-load off') process.stdout.write(match[1] + '^done\\n');
+    else if (match[2] === '-interpreter-exec console "at-limit"') {
+      const prefix = match[1] + '^done,value="';
+      process.stdout.write(prefix + 'x'.repeat(16 * 1024 * 1024 - prefix.length - 1) + '"\\r\\n');
+    } else if (match[2] === '-interpreter-exec console "at-limit-split"') {
+      const prefix = match[1] + '^done,value="';
+      process.stdout.write(prefix + 'x'.repeat(16 * 1024 * 1024 - prefix.length - 1) + '"\\r');
+      setTimeout(() => process.stdout.write('\\n'), 50);
+    } else process.stdout.write(match[1] + '^error,msg="unmodeled request"\\n');
+  }
+});
+`);
+  const started = await expectGdbSessionStarted(manager);
+
+  const joined = await manager.execute(started.value.session_id, "at-limit");
+  expect(joined.ok).toBe(true);
+
+  const split = await manager.execute(
+    started.value.session_id,
+    "at-limit-split",
+  );
+  expect(split.ok).toBe(true);
+});
+
 it("caps the number of MI records retained for a single command", async () => {
   const recordCount = 16_385;
   const manager = await managerFor(
