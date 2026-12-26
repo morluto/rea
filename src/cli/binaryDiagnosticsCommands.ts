@@ -229,6 +229,29 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_macho_unwind_ranges"),
+    {
+      description:
+        "List Mach-O function ranges from compact unwind without executing the image",
+      ...singleCallerPath,
+      fields: {
+        path: {
+          description: "Local thin Mach-O or universal Mach-O image",
+        },
+        architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/machoUnwindRanges.js")
+        ).createMachoUnwindRangesService(),
+      "rea-macho-unwind-ranges",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_apple_ips"),
     {
       description:
