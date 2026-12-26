@@ -2,7 +2,7 @@ import type { Element } from "@xmldom/xmldom";
 import {
   malformedInput,
   unrecognizedInput,
-  type ParseFailure,
+  type ParseFailureError,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -13,7 +13,8 @@ import {
   xmlTrimmedAttribute,
 } from "../xmlDocument.js";
 
-/** Known Microsoft AppxManifest.xml root namespaces. */
+export const APPX_MANIFEST_FORMAT = "appx-manifest";
+
 export const APPX_MANIFEST_NAMESPACES = [
   "http://schemas.microsoft.com/appx/manifest/foundation/windows10",
   "http://schemas.microsoft.com/appx/2013/manifest",
@@ -92,10 +93,18 @@ const elementPrefix = (element: Element): string | null =>
 const elementNamespace = (element: Element): string | null =>
   element.namespaceURI || null;
 
-const parseIdentity = (root: Element): Result<AppxIdentity, ParseFailure> => {
-  const el = xmlFirstChildNamed(root, "Identity");
+const parseIdentity = (
+  root: Element,
+  schemaNamespace: string,
+): Result<AppxIdentity, ParseFailureError> => {
+  const el = xmlFirstChildNamed(root, "Identity", schemaNamespace);
   if (!el) {
-    return err(malformedInput("AppxManifest.xml is missing <Identity>."));
+    return err(
+      malformedInput(
+        APPX_MANIFEST_FORMAT,
+        "AppxManifest.xml is missing <Identity>.",
+      ),
+    );
   }
   const name = xmlTrimmedAttribute(el, "Name");
   const publisher = xmlTrimmedAttribute(el, "Publisher");
@@ -103,6 +112,7 @@ const parseIdentity = (root: Element): Result<AppxIdentity, ParseFailure> => {
   if (!name || !publisher || !version) {
     return err(
       malformedInput(
+        APPX_MANIFEST_FORMAT,
         "AppxManifest.xml <Identity> requires Name, Publisher, and Version attributes.",
       ),
     );
@@ -116,8 +126,11 @@ const parseIdentity = (root: Element): Result<AppxIdentity, ParseFailure> => {
   });
 };
 
-const parseProperties = (root: Element): AppxProperties => {
-  const el = xmlFirstChildNamed(root, "Properties");
+const parseProperties = (
+  root: Element,
+  schemaNamespace: string,
+): AppxProperties => {
+  const el = xmlFirstChildNamed(root, "Properties", schemaNamespace);
   if (!el) {
     return { displayName: null, publisherDisplayName: null, logo: null };
   }
@@ -128,15 +141,29 @@ const parseProperties = (root: Element): AppxProperties => {
   };
 };
 
-const parseDependencies = (root: Element): AppxDependencies => {
-  const el = xmlFirstChildNamed(root, "Dependencies");
+const parseDependencies = (
+  root: Element,
+  schemaNamespace: string,
+): Result<AppxDependencies, ParseFailureError> => {
+  const el = xmlFirstChildNamed(root, "Dependencies", schemaNamespace);
   if (!el) {
-    return { targetDeviceFamilies: [], packageDependencies: [] };
+    return ok({ targetDeviceFamilies: [], packageDependencies: [] });
   }
   const targetDeviceFamilies: AppxTargetDeviceFamily[] = [];
-  for (const child of iterateXmlChildElements(el, "TargetDeviceFamily")) {
+  for (const child of iterateXmlChildElements(
+    el,
+    "TargetDeviceFamily",
+    schemaNamespace,
+  )) {
     const name = xmlTrimmedAttribute(child, "Name");
-    if (!name) continue;
+    if (!name) {
+      return err(
+        malformedInput(
+          APPX_MANIFEST_FORMAT,
+          "AppxManifest.xml <TargetDeviceFamily> is missing required Name attribute.",
+        ),
+      );
+    }
     targetDeviceFamilies.push({
       name,
       minVersion: xmlTrimmedAttribute(child, "MinVersion"),
@@ -144,31 +171,67 @@ const parseDependencies = (root: Element): AppxDependencies => {
     });
   }
   const packageDependencies: AppxPackageDependency[] = [];
-  for (const child of iterateXmlChildElements(el, "PackageDependency")) {
+  for (const child of iterateXmlChildElements(
+    el,
+    "PackageDependency",
+    schemaNamespace,
+  )) {
     const name = xmlTrimmedAttribute(child, "Name");
-    if (!name) continue;
+    if (!name) {
+      return err(
+        malformedInput(
+          APPX_MANIFEST_FORMAT,
+          "AppxManifest.xml <PackageDependency> is missing required Name attribute.",
+        ),
+      );
+    }
     packageDependencies.push({
       name,
       publisher: xmlTrimmedAttribute(child, "Publisher"),
       minVersion: xmlTrimmedAttribute(child, "MinVersion"),
     });
   }
-  return { targetDeviceFamilies, packageDependencies };
+  return ok({ targetDeviceFamilies, packageDependencies });
 };
 
-const parseApplications = (root: Element): AppxApplication[] => {
-  const container = xmlFirstChildNamed(root, "Applications");
-  if (!container) return [];
+const parseApplications = (
+  root: Element,
+  schemaNamespace: string,
+): Result<AppxApplication[], ParseFailureError> => {
+  const container = xmlFirstChildNamed(root, "Applications", schemaNamespace);
+  if (!container) return ok([]);
   const applications: AppxApplication[] = [];
-  for (const appEl of iterateXmlChildElements(container, "Application")) {
+  for (const appEl of iterateXmlChildElements(
+    container,
+    "Application",
+    schemaNamespace,
+  )) {
     const id = xmlTrimmedAttribute(appEl, "Id");
-    if (!id) continue;
+    if (!id) {
+      return err(
+        malformedInput(
+          APPX_MANIFEST_FORMAT,
+          "AppxManifest.xml <Application> is missing required Id attribute.",
+        ),
+      );
+    }
     const extensions: AppxExtension[] = [];
-    const extContainer = xmlFirstChildNamed(appEl, "Extensions");
+    const extContainer = xmlFirstChildNamed(
+      appEl,
+      "Extensions",
+      schemaNamespace,
+    );
     if (extContainer) {
       for (const extEl of iterateXmlChildElements(extContainer, "Extension")) {
         const category = xmlTrimmedAttribute(extEl, "Category");
-        if (!category) continue;
+        if (!category) {
+          return err(
+            malformedInput(
+              APPX_MANIFEST_FORMAT,
+              "AppxManifest.xml <Extension> is missing required Category attribute.",
+            ),
+          );
+        }
         extensions.push({
           category,
           executable: xmlTrimmedAttribute(extEl, "Executable"),
@@ -185,18 +248,28 @@ const parseApplications = (root: Element): AppxApplication[] => {
       extensions,
     });
   }
-  return applications;
+  return ok(applications);
 };
 
-const parseCapabilities = (root: Element): AppxCapability[] => {
-  const container = xmlFirstChildNamed(root, "Capabilities");
-  if (!container) return [];
+const parseCapabilities = (
+  root: Element,
+  schemaNamespace: string,
+): Result<AppxCapability[], ParseFailureError> => {
+  const container = xmlFirstChildNamed(root, "Capabilities", schemaNamespace);
+  if (!container) return ok([]);
   const capabilities: AppxCapability[] = [];
   for (const child of iterateXmlChildElements(container)) {
     const local = child.localName;
     if (local !== "Capability" && local !== "DeviceCapability") continue;
     const name = xmlTrimmedAttribute(child, "Name");
-    if (!name) continue;
+    if (!name) {
+      return err(
+        malformedInput(
+          APPX_MANIFEST_FORMAT,
+          `AppxManifest.xml <${local}> is missing required Name attribute.`,
+        ),
+      );
+    }
     capabilities.push({
       kind: local === "Capability" ? "capability" : "deviceCapability",
       name,
@@ -204,26 +277,32 @@ const parseCapabilities = (root: Element): AppxCapability[] => {
       namespaceUri: elementNamespace(child),
     });
   }
-  return capabilities;
+  return ok(capabilities);
 };
 
-/**
- * Parse a UTF-8 AppxManifest.xml document into structured read-only facts.
- * Manifest content is treated strictly as data and DOCTYPE declarations are rejected.
- */
 export const parseAppxManifest = (
   source: string,
-): Result<AppxManifest, ParseFailure> => {
+): Result<AppxManifest, ParseFailureError> => {
   const parsed = parseXmlDocument(source, {
     doctype: "reject",
     lineEndings: "normalize",
   });
-  if (!parsed.ok) return parsed;
+  if (!parsed.ok) {
+    return err(
+      malformedInput(
+        APPX_MANIFEST_FORMAT,
+        `AppxManifest.xml is not valid XML: ${parsed.error.message}`,
+      ),
+    );
+  }
 
   const root = parsed.value.documentElement;
   if (!root || root.localName !== "Package") {
     return err(
-      unrecognizedInput("AppxManifest.xml root element must be <Package>."),
+      unrecognizedInput(
+        APPX_MANIFEST_FORMAT,
+        "AppxManifest.xml root element must be <Package>.",
+      ),
     );
   }
 
@@ -231,20 +310,30 @@ export const parseAppxManifest = (
   if (!KNOWN_APPX_NAMESPACES.has(schemaNamespace)) {
     return err(
       unrecognizedInput(
+        APPX_MANIFEST_FORMAT,
         `Unrecognized AppxManifest.xml schema namespace: ${schemaNamespace || "(none)"}.`,
       ),
     );
   }
 
-  const identity = parseIdentity(root);
+  const identity = parseIdentity(root, schemaNamespace);
   if (!identity.ok) return identity;
+
+  const dependencies = parseDependencies(root, schemaNamespace);
+  if (!dependencies.ok) return dependencies;
+
+  const applications = parseApplications(root, schemaNamespace);
+  if (!applications.ok) return applications;
+
+  const capabilities = parseCapabilities(root, schemaNamespace);
+  if (!capabilities.ok) return capabilities;
 
   return ok({
     schemaNamespace,
     identity: identity.value,
-    properties: parseProperties(root),
-    dependencies: parseDependencies(root),
-    applications: parseApplications(root),
-    capabilities: parseCapabilities(root),
+    properties: parseProperties(root, schemaNamespace),
+    dependencies: dependencies.value,
+    applications: applications.value,
+    capabilities: capabilities.value,
   });
 };
