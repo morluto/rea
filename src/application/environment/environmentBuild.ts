@@ -8,6 +8,7 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
+  AnalysisResourceConstraintError,
   cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { summarizeEnvironmentCoverage } from "../../domain/analysisView/environmentCoverageView.js";
@@ -15,6 +16,11 @@ import {
   TEMPLATE_RULES,
   type TemplateRule,
 } from "../../domain/analysisView/environmentManifestRules.js";
+import {
+  ANALYSIS_VIEW_PROJECTION_REQUEST,
+  WEB_NETWORK_PROJECTION_BUDGET,
+} from "../../domain/analysisView/webNetworkProjectionBudget.js";
+import { webNetworkProjectionRefusal } from "../../domain/analysisView/WebNetworkProjectionAccumulator.js";
 import type { EnvironmentBuildReport } from "../../domain/environmentBundleExport.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
@@ -90,6 +96,7 @@ export interface EnvironmentBuildInput {
   readonly directory?: string | undefined;
   readonly name?: string | undefined;
   readonly packageTarball?: string | undefined;
+  readonly maxProjectionBytes?: number | undefined;
   readonly dryRun: boolean;
   readonly progress?: ((stage: string) => void) | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -222,6 +229,25 @@ const environmentName = (
 const shellWord = (path: string): string =>
   /^[\w./@%+=:,-]+$/u.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
 
+const buildProjectionRefusal = (
+  error: AnalysisError,
+  maximumBytes: number = WEB_NETWORK_PROJECTION_BUDGET.default_value,
+): AnalysisError =>
+  error instanceof AnalysisResourceConstraintError &&
+  error.limit !== undefined &&
+  "parameter" in error.limit &&
+  error.limit.parameter === ANALYSIS_VIEW_PROJECTION_REQUEST.parameter
+    ? webNetworkProjectionRefusal(
+        {
+          operation: ENVIRONMENT_BUILD_OPERATION,
+          parameter: "max_projection_bytes",
+        },
+        error.reason,
+        maximumBytes,
+        error,
+      )
+    : error;
+
 export const buildEnvironment = async (
   input: EnvironmentBuildInput,
 ): Promise<Result<EnvironmentBuildReport, AnalysisError>> => {
@@ -247,11 +273,20 @@ export const buildEnvironment = async (
   const projected = await inspectAnalysisView(
     {
       source: { kind: "retained-evidence", evidence_id: capture.evidence_id },
-      view: { kind: "environment-manifest", template_rules: templateRules },
+      view: {
+        kind: "environment-manifest",
+        template_rules: templateRules,
+        ...(input.maxProjectionBytes === undefined
+          ? {}
+          : { max_projection_bytes: input.maxProjectionBytes }),
+      },
     },
     (id) => (id === capture.evidence_id ? capture : undefined),
   );
-  if (!projected.ok) return projected;
+  if (!projected.ok)
+    return err(
+      buildProjectionRefusal(projected.error, input.maxProjectionBytes),
+    );
   const stopped = await cancelled(input.signal);
   if (stopped !== undefined) return err(stopped);
   const manifest = await environmentExportEvidenceFile(

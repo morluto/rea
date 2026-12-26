@@ -94,3 +94,16 @@ not establish an exact count.
 When `event_count_upper_bound` is true, a split event may have inflated
 both `event_count` and `omitted_events`. Use the original records to
 confirm the number of distinct events in either case.
+
+## Read a log larger than 4 GiB
+
+The reader admits files up to 4 GiB by default. A larger file is refused with
+`details.reader_limit` naming `artifact_limits.auditd_log.file_bytes` and the
+measured size as `required_value`. Set that value on the next call:
+
+```bash
+rea inspect-artifact /artifacts/audit.log \
+  --artifact-limits '{"auditd_log":{"file_bytes":8589934592}}' --json
+```
+
+The log is streamed, so a larger allowance costs time rather than memory.

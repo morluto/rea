@@ -655,7 +655,8 @@ and `content_issues` relative to the file's JSON root; those locations do not
 refer to the request's `source.path` string.
 The envelope clone, hash scratch and capture clone stay charged during grouping.
 Temporary URL/path/MIME/query work and retained state must
-fit together within a 96 MiB projection representation budget. A whole group or
+fit together within the projection representation budget: 96 MiB by default,
+or `view.max_projection_bytes` (1 byte to 1 GiB) for this call. A whole group or
 merge is admitted before allocating its retained sets, map entries or array
 values. Fixed group storage, distinct text, exclusions and limitations count as
 well as matched segments. Per-record reservations are released after each
@@ -668,7 +669,11 @@ changing a group. Repeated names within a request retain that ordinal once.
 The representation budget uses conservative storage and worst-case JSON-escaping
 allowances; it is not an enforced V8 heap or process-memory limit. It is separate
 from the decoder's actual reply-byte limit and MCP transport admission. Exceeding
-it returns `resource_constraint` without a partial view. Limitations on the
+it returns `resource_constraint` without a partial view, and `details.limit`
+names `view.max_projection_bytes`. Projection stops at the first excess, so the
+refusal carries no `required_value`; raise the field, or for an inline source
+pass the capture as an `evidence-file`. The selected value is echoed in the
+result's `view`. Limitations on the
 parent envelope, capture and examined records are deduplicated onto the view.
 Portable captures must retain unique ordinals within their declared total;
 caller-selected subsets can preserve any requested ordinal order.
@@ -755,12 +760,14 @@ Source-specific limitations remain accessible on the linked source Evidence;
 the comparison reports their counts without copying unrelated source text.
 Query strings, fragments, headers and bodies are not projected. Sensitive-parent
 refusals are the same as API-surface. Sources, grouping, whole-path witnesses
-and derived rows share its 96 MiB representation allowance. No URL is contacted,
+and derived rows share one representation allowance, `max_projection_bytes`
+(96 MiB by default, 1 byte to 1 GiB); a refusal names it in `details.limit`.
+Raising it changes neither the facts nor `comparison_id`. No URL is contacted,
 and this workflow does not reopen targets or rerun static analysis.
 
 CLI uses the same comparison and standard Evidence publication. Put
-`application`, `capture` and optional `origin` in the input JSON; delivery uses
-flags.
+`application`, `capture` and optional `origin` and `max_projection_bytes` in the
+input JSON; delivery uses flags.
 
 On the CLI, omitting `--detail` applies the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
@@ -894,8 +901,8 @@ The manifest accumulator shares the api-surface admission model: the capture
 clone, the inline envelope (for an inline source), record pointers, groups, every route part, observed
 values, query names and body-shape keys are admitted before allocation, and each
 recorded body is charged as temporary bytes before it is parsed. Retained state and
-temporary work must fit together within the 96 MiB projection representation
-budget; exceeding it returns `resource_constraint` without a partial manifest.
+temporary work must fit together within the same `view.max_projection_bytes`
+budget, 96 MiB by default; exceeding it returns `resource_constraint` without a partial manifest.
 Name a large capture with `{"kind": "evidence-file", "path": "/abs/capture.json"}`
 rather than inline: response bodies the manifest never reads are then charged
 once per value in the capture clone, not per character. A
@@ -1310,7 +1317,7 @@ computes responses or derived values, and write effects only as modelled from
 recorded calls. The state
 accumulator charges the manifest's admission and grouping, every record line,
 each body as temporary bytes before it is decoded and parsed, and every value
-it keeps, within the same 96 MiB budget. Documents hold whole recorded response
+it keeps, within the same `view.max_projection_bytes` budget. Documents hold whole recorded response
 values whose recorded text and rendered JSON are each at most 256 KiB, so a
 capture with many read-only paths yields a correspondingly larger state result.
 The view performs no network activity and serves nothing; `rea environment-serve`
