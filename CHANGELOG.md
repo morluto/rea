@@ -717,6 +717,8 @@
 
 - Reject JSON Lines before `rea mcp add` writes client settings. [#22602](https://github.com/morluto/rea/pull/22602). Thanks @Plastic-time.
 
+- Report incomplete reads inside a Deno compile section as file read errors with their position in the original file. Invalid section contents still report format errors.
+
 - Report cut MCUboot, Ogg, Android super, Deno, JVM class and UEFI volume signatures as truncated when inspection recognizes the incomplete header. [#22107](https://github.com/morluto/rea/pull/22107). Thanks @XiaoBinGan.
 
 - Report a non-ZIP Playwright trace as unrecognized and an incomplete ZIP signature as truncated. [#23438](https://github.com/morluto/rea/pull/23438). Thanks @Ali-Raza-Arain.
