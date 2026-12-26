@@ -511,3 +511,106 @@ describe("Mach-O unwind issues", () => {
     expect(report.coverage.total_functions).toBe(3);
   });
 });
+
+describe("Mach-O unwind refusals", () => {
+  it.each([
+    ["an unsupported version", 0, 2, "unsupported"],
+    ["common encodings past the section", 8, 0x10000, "malformed"],
+    ["personalities past the section", 16, 0x10000, "malformed"],
+    ["an index past the section", 24, 0x10000, "malformed"],
+    ["an index offset past the section", 20, 0xffffffff, "malformed"],
+    ["an index with no sentinel", 24, 0, "malformed"],
+    ["a page past the section", 28 + 4, 0x10000, "malformed"],
+    ["an LSDA range that runs backwards", 28 + 8, 0xf000, "malformed"],
+    ["an LSDA range that splits an entry", 28 + 8, 60, "malformed"],
+  ])("refuses %s", async (_name, offset, value, kind) => {
+    const failure = await refusal(
+      patched({ pages: simplePages, end: 0x1200 }, (section) =>
+        section.writeUInt32LE(value, offset),
+      ),
+    );
+    expect(failure).toBeInstanceOf(BinaryFormatFailure);
+    expect(failure).toMatchObject({ failure: { kind, format: "macho" } });
+  });
+
+  it.each([
+    ["entry count", { entryCount: 0xffff }],
+    ["entry offset", { entryPageOffset: 0xfff0 }],
+    ["encoding count", { encodingsCount: 0xffff }],
+  ])("refuses a page whose %s leaves the section", async (_name, page) => {
+    const failure = await refusal(
+      machoUnwindImage(
+        unwindInfoSection({
+          pages: [{ functions: [[0x1000, frame]], ...page }],
+          end: 0x1200,
+        }),
+      ),
+    );
+    expect(failure).toMatchObject({ failure: { kind: "malformed" } });
+  });
+
+  it("refuses a section cut inside its header, its file or its segment", async () => {
+    const short = await refusal(arm64UnwindImage({ sectionBytes: 20 }));
+    expect(short).toMatchObject({
+      failure: {
+        kind: "truncated",
+        extent: { availableBytes: 20, requiredBytes: 28 },
+      },
+    });
+    const past = await refusal(arm64UnwindImage({ sectionBytes: 0x3000 }));
+    expect(past).toMatchObject({
+      failure: { kind: "truncated", field: "__unwind_info" },
+    });
+    const outside = await refusal(
+      arm64UnwindImage({ textFileBytes: MACHO_UNWIND_SECTION_OFFSET }),
+    );
+    expect(outside).toMatchObject({
+      failure: { kind: "malformed", field: "__unwind_info" },
+    });
+  });
+
+  it("refuses ciphertext instead of decoding it", async () => {
+    expect(await refusal(arm64UnwindImage({ cryptid: 1 }))).toMatchObject({
+      failure: { kind: "unsupported", undecodedContent: true },
+    });
+    const plain = await parse(arm64UnwindImage({ cryptid: 0 }));
+    expect(plain.coverage.status).toBe("complete");
+  });
+
+  it("measures the whole table before refusing max_entries", async () => {
+    const required = 6 + 3 + 1;
+    const failure = await refusal(arm64UnwindImage(), {
+      max_entries: required - 1,
+      limit: 1,
+    });
+    expect(failure).toBeInstanceOf(BinaryResourceFailure);
+    expect(failure).toMatchObject({
+      failure: { limit: { maximum: required - 1, required } },
+    });
+    const fits = await parse(arm64UnwindImage(), { max_entries: required });
+    expect(fits.coverage.total_functions).toBe(6);
+  });
+
+  it("stops on cancellation between batches of entries", async () => {
+    const functions = Array.from(
+      { length: 1500 },
+      (_, index) => [0x1000 + index, frame] as const,
+    );
+    const image = machoUnwindImage(
+      unwindInfoSection({
+        pages: Array.from({ length: 4 }, () => ({
+          kind: "regular" as const,
+          functions,
+        })),
+        end: 0x1000 + functions.length,
+      }),
+    );
+    const controller = new AbortController();
+    const reason = new Error("caller stopped");
+    const running = parse(image, {}, controller.signal);
+    setImmediate(() => controller.abort(reason));
+    await expect(running).rejects.toMatchObject({ cause: reason });
+    const complete = await parse(image, { limit: 0 });
+    expect(complete.coverage.total_functions).toBe(6000);
+  });
+});
