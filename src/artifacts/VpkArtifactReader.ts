@@ -14,6 +14,7 @@ import {
   vpkDataLimitation,
   vpkEntries,
   vpkSizeLimitation,
+  vpkTreeTruncation,
   type VpkEntry,
   type VpkHeader,
   type VpkRange,
@@ -46,7 +47,9 @@ const treeStop = (
   const failure = artifactParseFailure(cause, signal);
   if (
     failure instanceof ArtifactReaderFailure &&
-    (failure.reason === "malformed" || failure.reason === "limit")
+    (failure.reason === "malformed" ||
+      failure.reason === "truncated" ||
+      failure.reason === "limit")
   )
     return failure;
   throw failure;
@@ -117,14 +120,20 @@ export class VpkArtifactReader extends PositionalArtifactReader<
         fileSize,
       );
       if (header.treeBytes > this.limits.tree_bytes)
-        throw artifactReaderLimitFailure(
-          "artifact_limits.vpk.tree_bytes",
-          this.limits.tree_bytes,
-          "bytes",
-          header.treeBytes,
-          "memory",
+        throw (
+          vpkTreeTruncation(header, fileSize) ??
+          artifactReaderLimitFailure(
+            "artifact_limits.vpk.tree_bytes",
+            this.limits.tree_bytes,
+            "bytes",
+            header.treeBytes,
+            "memory",
+          )
         );
-      const tree = await read(header.headerBytes, header.treeBytes);
+      const tree = await read(
+        header.headerBytes,
+        Math.min(header.treeBytes, fileSize - header.headerBytes),
+      );
       const entries: VpkArtifactEntry[] = [];
       const archives = new Set<number>();
       let archiveEntries = 0;

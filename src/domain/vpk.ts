@@ -8,6 +8,7 @@ import {
   malformedInput,
   truncatedInput,
   unsupportedInput,
+  type ParseFailureError,
 } from "./parseFailure.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
@@ -73,19 +74,6 @@ export const parseVpkHeader = (
     );
   const reader = readerOf(prefix);
   const treeBytes = reader.u32(8);
-  if (treeBytes > fileSize - headerBytes)
-    throw truncatedInput(
-      VPK_FORMAT,
-      `The directory tree ends at ${hex(headerBytes + treeBytes)}; the file ends at offset ${hex(fileSize)}.`,
-      {
-        offset: fileSize,
-        field: "tree",
-        extent: {
-          availableBytes: fileSize - headerBytes,
-          requiredBytes: treeBytes,
-        },
-      },
-    );
   return {
     version,
     headerBytes,
@@ -102,21 +90,41 @@ export const parseVpkHeader = (
   };
 };
 
+export const vpkTreeTruncation = (
+  { headerBytes, treeBytes }: VpkHeader,
+  fileSize: number,
+): ParseFailureError<"truncated"> | undefined =>
+  treeBytes <= fileSize - headerBytes
+    ? undefined
+    : truncatedInput(
+        VPK_FORMAT,
+        `The directory tree ends at ${hex(headerBytes + treeBytes)}; the file ends at offset ${hex(fileSize)}.`,
+        {
+          offset: fileSize,
+          field: "tree",
+          extent: {
+            availableBytes: fileSize - headerBytes,
+            requiredBytes: treeBytes,
+          },
+        },
+      );
+
 export const vpkSizeLimitation = (
-  header: VpkHeader,
+  { version, headerBytes, treeBytes, sections }: VpkHeader,
   fileSize: number,
 ): string | undefined => {
-  if (header.sections === null) return undefined;
+  const treeEnd = headerBytes + treeBytes;
   const declared =
-    header.headerBytes +
-    header.treeBytes +
-    header.sections.file_data_bytes +
-    header.sections.archive_md5_bytes +
-    header.sections.other_md5_bytes +
-    header.sections.signature_bytes;
-  return declared === fileSize
+    sections === null
+      ? treeEnd
+      : treeEnd +
+        sections.file_data_bytes +
+        sections.archive_md5_bytes +
+        sections.other_md5_bytes +
+        sections.signature_bytes;
+  return declared === fileSize || (sections === null && declared < fileSize)
     ? undefined
-    : `The version 2 header declares ${String(declared)} bytes; the file has ${String(fileSize)}.`;
+    : `The version ${String(version)} header declares ${String(declared)} bytes; the file has ${String(fileSize)}.`;
 };
 
 export const vpkDataLimitation = (
@@ -156,16 +164,19 @@ export const vpkEntries = function* (
 ): Generator<VpkEntry | "pause", number> {
   const reader = readerOf(tree);
   const base = header.headerBytes;
+  const truncation = vpkTreeTruncation(header, base + tree.length);
+  const pastTree = (detail: string, offset: number, field: string): Error =>
+    truncation ?? malformedInput(VPK_FORMAT, detail, { offset, field });
   let cursor = 0;
   const text = (
     field: string,
   ): { readonly value: string; readonly bytes: number } => {
     const end = tree.indexOf(0, cursor);
     if (end < 0)
-      throw malformedInput(
-        VPK_FORMAT,
+      throw pastTree(
         `The ${field} at offset ${hex(base + cursor)} has no NUL before the directory tree ends.`,
-        { offset: base + cursor, field },
+        base + cursor,
+        field,
       );
     const value = decodeUtf8PreservingBomOrNull(tree.subarray(cursor, end));
     if (value === null)
@@ -182,7 +193,10 @@ export const vpkEntries = function* (
   let pauseAt = VPK_PAUSE_BYTES;
   for (;;) {
     const extension = text("extension");
-    if (extension.value === "") return cursor;
+    if (extension.value === "") {
+      if (truncation !== undefined) throw truncation;
+      return cursor;
+    }
     for (;;) {
       if (cursor >= pauseAt) {
         pauseAt = cursor + VPK_PAUSE_BYTES;
@@ -195,10 +209,10 @@ export const vpkEntries = function* (
         const name = text("file name");
         if (name.value === "") break;
         if (tree.length - cursor < VPK_ENTRY_BYTES)
-          throw malformedInput(
-            VPK_FORMAT,
+          throw pastTree(
             `The directory entry at offset ${hex(base + cursor)} runs past the directory tree.`,
-            { offset: base + cursor, field: "entry" },
+            base + cursor,
+            "entry",
           );
         const at = cursor;
         const preloadBytes = reader.u16(at + 4);
@@ -213,10 +227,10 @@ export const vpkEntries = function* (
           );
         cursor += VPK_ENTRY_BYTES;
         if (tree.length - cursor < preloadBytes)
-          throw malformedInput(
-            VPK_FORMAT,
+          throw pastTree(
             `The ${String(preloadBytes)} preload bytes at offset ${hex(base + cursor)} run past the directory tree.`,
-            { offset: base + cursor, field: "preload" },
+            base + cursor,
+            "preload",
           );
         const preload = { offset: base + cursor, length: preloadBytes };
         cursor += preloadBytes;

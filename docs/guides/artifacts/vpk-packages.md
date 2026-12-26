@@ -57,9 +57,11 @@ before that point.
   version 2 header declares, is listed without bytes.
 - A version 2 size that disagrees with the file, or a tree that ends before its
   declared size, is reported as a limitation.
-- A damaged tree record, `entry_count`, `path_bytes`, `path_parts` or
-  `path_nodes` stops the read. The failure keeps the members before that point as partial Evidence with
-  `unknown` coverage.
+- A damaged tree record, a file that ends inside the tree, `entry_count`,
+  `path_bytes`, `path_parts` or `path_nodes` stops the read. The failure keeps
+  the header facts and the members before that point as partial Evidence with
+  `unknown` coverage. A member whose own record or preload bytes are cut is not
+  listed.
 - Maps, materials, models and compiled resources inside a package are not
   decoded.
 

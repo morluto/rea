@@ -3,7 +3,10 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntriesWithCoverage,
+  readArtifactEntries,
+} from "../../tests/fixtures/artifactEntries.js";
 import {
   inventoryArtifact,
   materializeArtifactInventory,
@@ -226,6 +229,166 @@ describe("VPK reader", () => {
           ]),
         },
       },
+    });
+  });
+
+  it.each([
+    [1, "after the first member", 0],
+    [1, "in the second name", 3],
+    [1, "in the second record", 17],
+    [1, "in the second preload", 27],
+    [2, "after the first member", 0],
+    [2, "in the second name", 3],
+    [2, "in the second record", 17],
+    [2, "in the second preload", 27],
+  ])(
+    "keeps the members of a version %i tree cut %s",
+    async (version, _, cut) => {
+      const image = vpk(
+        ["first", "second"].map((name) => ({
+          extension: "txt",
+          directory: " ",
+          name,
+          preload: Buffer.from(name),
+        })),
+        { version },
+      );
+      const headerBytes = version === 1 ? 12 : 28;
+      const treeBytes = image.readUInt32LE(8);
+      const size = image.indexOf("second\0") + cut;
+      const path = await write(image.subarray(0, size));
+      const failure = {
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "vpk",
+          offset: size,
+          field: "tree",
+          extent: {
+            availableBytes: size - headerBytes,
+            requiredBytes: treeBytes,
+          },
+        },
+      };
+      const causes: unknown[] = [];
+      const result = await readArtifactEntries(
+        new VpkArtifactReader(path),
+        (cause) => causes.push(cause),
+      );
+      expect(causes).toHaveLength(1);
+      expect(causes[0]).toMatchObject(failure);
+      expect([...result.contents]).toEqual([
+        ["first.txt", Buffer.from("first")],
+      ]);
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            expect.stringContaining(`the file has ${String(size)}`),
+            expect.stringContaining("The directory tree ends at"),
+          ],
+        },
+      ]);
+      await expect(inventoryArtifact(path)).rejects.toMatchObject({
+        ...failure,
+        partialObservation: {
+          normalized_result: {
+            coverage: { status: "unknown" },
+            occurrences: [
+              {
+                format_metadata: {
+                  kind: "vpk",
+                  format_version: version,
+                  tree_bytes: treeBytes,
+                  entry_count: 1,
+                },
+              },
+              { logical_path: "first.txt", hash_status: "verified" },
+            ],
+          },
+        },
+      });
+    },
+  );
+
+  it.each([
+    {
+      name: "before its first member",
+      image: () => vpk(LOCAL).subarray(0, 28),
+      members: [],
+      field: "tree",
+      limitations: ["header declares", "The directory tree ends at"],
+    },
+    {
+      name: "after its last member",
+      image: () => {
+        const image = vpk(LOCAL, { trailingTreeBytes: 5, version: 1 });
+        return image.subarray(0, 12 + image.readUInt32LE(8) - 2);
+      },
+      members: [
+        ["scripts/items/readme.txt", false],
+        ["materials/wall.vmt", true],
+        ["materials/wall.vtf", false],
+        ["LICENSE", false],
+      ],
+      field: "tree",
+      limitations: [
+        "header declares",
+        "The directory tree ends at",
+        "3 members extend past the end",
+      ],
+    },
+    {
+      name: "after a damaged record",
+      image: () => {
+        const image = vpk(
+          [
+            { extension: "txt", directory: " ", name: "a", terminator: 0 },
+            { extension: "txt", directory: " ", name: "b" },
+          ],
+          { version: 1 },
+        );
+        return image.subarray(0, image.length - 4);
+      },
+      members: [],
+      field: "entry-terminator",
+      limitations: ["header declares", "does not end with 0xffff"],
+    },
+  ])(
+    "reports a tree cut $name",
+    async ({ image, members, field, limitations }) => {
+      const causes: unknown[] = [];
+      const reader = new VpkArtifactReader(await write(image()));
+      const { entries, coverage } = await collectEntriesWithCoverage(
+        reader,
+        (cause) => causes.push(cause),
+      );
+      await reader.close();
+      expect(
+        entries.map(({ path, byteOffset }) => [path, byteOffset !== null]),
+      ).toEqual(members);
+      expect(causes).toHaveLength(1);
+      expect(causes[0]).toMatchObject({ parseFailure: { field } });
+      expect(coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: limitations.map((text) => expect.stringContaining(text)),
+        },
+      ]);
+    },
+  );
+
+  it("reports a cut tree rather than asking for a larger tree limit", async () => {
+    await expect(
+      readArtifactEntries(
+        new VpkArtifactReader(await write(vpk().subarray(0, 60)), undefined, {
+          ...DEFAULT_VPK_READER_LIMITS,
+          tree_bytes: 16,
+        }),
+      ),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: { field: "tree" },
     });
   });
 
