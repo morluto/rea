@@ -133,6 +133,23 @@ export class AnalysisResourceConstraintError extends AnalysisError {
   }
 }
 
+export const unattributedResourceConstraint = (
+  operation: string,
+  resource: AnalysisResourceConstraintError["resource"],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  cause: unknown,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    {
+      cause,
+    },
+  );
+
 export const measuredHeapConstraint = (
   operation: string,
   reason: string,

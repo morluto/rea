@@ -9,7 +9,24 @@ import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
+import { erlangBeamFixture } from "../../src/erlang/Beam.fixture.js";
+import { MAX_INSPECT_ERLANG_BEAM_FILE_BYTES } from "../../src/domain/erlang/beam.js";
+import { v8CodeCacheFixture } from "../../src/v8/V8CodeCache.fixture.js";
+import { MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES } from "../../src/domain/v8/v8CodeCache.js";
+
 cliTest.for([
+  {
+    operation: "inspect_erlang_beam",
+    filename: "sample.beam",
+    create: () => erlangBeamFixture(),
+    maximum: MAX_INSPECT_ERLANG_BEAM_FILE_BYTES,
+  },
+  {
+    operation: "inspect_v8_code_cache",
+    filename: "sample.jsc",
+    create: () => v8CodeCacheFixture(),
+    maximum: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
+  },
   {
     operation: "inspect_windows_shortcut",
     filename: "sample.lnk",

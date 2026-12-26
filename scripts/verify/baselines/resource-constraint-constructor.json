@@ -57,7 +57,6 @@
   "src/domain/pngVisualDiff.ts": 1,
   "src/domain/wasm/wasmInterfaceBudget.ts": 1,
   "src/dotnet/ManagedSnapshot.ts": 1,
-  "src/erlang/BeamProvider.ts": 1,
   "src/evm/EvmoleFailures.ts": 3,
   "src/firmware/FirmwareFailures.ts": 1,
   "src/firmware/FirmwareFiles.ts": 2,
@@ -118,6 +117,5 @@
   "src/sqlite/SqliteDatabaseProvider.ts": 1,
   "src/sqlite/SqliteDatabaseSnapshot.ts": 1,
   "src/sqlite/SqliteDatabaseWorkerExecution.ts": 3,
-  "src/v8/V8CodeCacheProvider.ts": 1,
   "src/wasm/WabtFailures.ts": 2
 }

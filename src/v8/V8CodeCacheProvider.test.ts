@@ -1,12 +1,16 @@
 import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import {
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+} from "../resources/index.js";
 import {
   MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
   MAX_INSPECT_V8_CODE_CACHE_MIN_STRING_BYTES,
@@ -17,6 +21,44 @@ import {
 } from "../domain/v8/v8CodeCache.js";
 import { v8CodeCacheFixture } from "./V8CodeCache.fixture.js";
 import { V8CodeCacheProvider } from "./V8CodeCacheProvider.js";
+
+it.each([
+  { boundary: "capacity", resource: "capacity" },
+  { boundary: undefined, resource: "memory" },
+] as const)(
+  "preserves a generic reader refusal as $resource without retry guidance",
+  async ({ boundary, resource }) => {
+    const provider = closedAfterTest(new V8CodeCacheProvider());
+    const input = inspectV8CodeCacheInputSchema.parse({
+      path: join(process.cwd(), "module.jsc"),
+    });
+    const injection = vi
+      .spyOn(ArtifactResourceScope.prototype, "run")
+      .mockRejectedValueOnce(
+        new ArtifactReaderFailure(
+          "limit",
+          "reader allowance exhausted",
+          boundary === undefined ? undefined : { boundary },
+        ),
+      );
+    try {
+      const result = await provider.inspect(input);
+      if (result.ok) throw new Error("Expected generic reader refusal");
+      const failure = result.error;
+      if (!(failure instanceof AnalysisResourceConstraintError)) throw failure;
+      expect(failure.resource).toBe(resource);
+      expect(failure.reportedLimits).toEqual({
+        max_file_bytes: input.max_file_bytes,
+        max_strings: input.max_strings,
+      });
+      expect(failure.limit).toBeUndefined();
+      expect(failure.retryable).toBeUndefined();
+      expect(failure.remediationAction).toBeUndefined();
+    } finally {
+      injection.mockRestore();
+    }
+  },
+);
 
 it.each([
   {
@@ -186,17 +228,15 @@ it.each([
     scenario: "default budget with file above 64 MiB ceiling",
     selection: {},
     effectiveValue: V8_CODE_CACHE_BUDGETS.max_file_bytes.default_value,
-    expectedMessage: "above the max_file_bytes maximum",
   },
   {
     scenario: "budget already at 64 MiB ceiling",
     selection: { max_file_bytes: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES },
     effectiveValue: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
-    expectedMessage: "already at its maximum",
   },
 ])(
   "refuses a file larger than the max_file_bytes ceiling ($scenario)",
-  async ({ selection, effectiveValue, expectedMessage }) => {
+  async ({ selection, effectiveValue }) => {
     const root = await createTestTempDirectory("rea-v8-file-ceiling-");
     const path = join(root, "oversized.jsc");
     const oversizeBytes = MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES + 1;
@@ -210,19 +250,21 @@ it.each([
     if (refused.ok) throw new Error("Expected file-size ceiling refusal");
     const failure = refused.error;
     if (!(failure instanceof AnalysisResourceConstraintError)) throw failure;
-    expect(failure.limit).toEqual({
-      control_kind: "parameter",
-      parameter: "max_file_bytes",
-      effective_value: effectiveValue,
-      unit: "bytes",
-      minimum: V8_CODE_CACHE_BUDGETS.max_file_bytes.minimum,
-      maximum: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
-      default_value: V8_CODE_CACHE_BUDGETS.max_file_bytes.default_value,
-      applies_at: "next_call",
-      required_value: oversizeBytes,
-    });
+    expect(failure.limit).toBeUndefined();
     const projected = projectAnalysisError(failure);
-    expect(projected.remediation?.action).toContain(expectedMessage);
+    expect(projected.details).not.toHaveProperty("limit");
+    expect(projected.details).toMatchObject({
+      reported_limits: {
+        max_file_bytes: effectiveValue,
+        observed_file_bytes: oversizeBytes,
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        limit: MAX_INSPECT_V8_CODE_CACHE_FILE_BYTES,
+        unit: "bytes",
+      },
+    });
+    expect(projected.remediation?.action).toContain("max_file_bytes");
     expect(projected.remediation?.action).not.toContain(
       "Pass a larger max_file_bytes",
     );
