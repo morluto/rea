@@ -43,6 +43,7 @@ interface HarProducerProfile {
   readonly negativeTimings?: true;
   readonly unavailableTimings?: true;
   readonly reqableOmissions?: true;
+  readonly failedRequests?: true;
 }
 
 const OBSERVED_CHARLES_VERSIONS = [
@@ -104,8 +105,13 @@ const HAR_PRODUCER_PROFILES: readonly HarProducerProfile[] = [
     emptyCookieExpiry: true,
   },
   { name: "WebKit Web Inspector", version: "1.0", emptyCookieExpiry: true },
-  { name: "mitmproxy", version: "12.2.3", nullPostDataText: true },
-  { name: "mitmproxy", version: "12.3.1", nullPostDataText: true },
+  ...["12.2.3", "12.3.1"].map((version): HarProducerProfile => ({
+    name: "mitmproxy",
+    version,
+    nullPostDataText: true,
+    failedRequests: true,
+  })),
+  { name: "mitmproxy", version: "12.3.2", failedRequests: true },
   ...OBSERVED_CHARLES_VERSIONS.map((version): HarProducerProfile => ({
     name: "Charles Proxy",
     version,
@@ -156,6 +162,7 @@ interface HarProducerAdaptations {
   readonly negativeTimings?: HarEntryAdaptation;
   readonly unavailableTimings?: HarEntryAdaptation;
   readonly reqableOmissions?: HarEntryAdaptation;
+  readonly failedRequests?: HarEntryAdaptation;
 }
 
 let compiledHarValidator: ValidateFunction | undefined;
@@ -364,6 +371,17 @@ const adaptReqableOmissions = (candidate: Record<string, unknown>): boolean => {
   return adapted;
 };
 
+const fillFailedRequestContent = ({
+  response,
+}: Record<string, unknown>): boolean => {
+  if (!captureObject(response) || response.status !== 0) return false;
+  const { content } = response;
+  if (!captureObject(content) || Object.keys(content).length > 0) return false;
+  content.size = 0;
+  content.mimeType = "";
+  return true;
+};
+
 const adaptServerIpAddress = (
   profile: HarProducerProfile,
   candidate: Record<string, unknown>,
@@ -468,6 +486,7 @@ const allowObservedProducerRepresentations = (
   const negativeTimingEntries: number[] = [];
   const unavailableTimingEntries: number[] = [];
   const reqableOmissionEntries: number[] = [];
+  const failedRequestEntries: number[] = [];
   const addressSets = { adaptedEntries, emptyAddressEntries };
   const entries = log.entries;
   for (let ordinal = 0; ordinal < entries.length; ordinal += 1) {
@@ -479,6 +498,8 @@ const allowObservedProducerRepresentations = (
       unavailableTimingEntries.push(ordinal);
     if (profile.reqableOmissions && adaptReqableOmissions(candidate))
       reqableOmissionEntries.push(ordinal);
+    if (profile.failedRequests && fillFailedRequestContent(candidate))
+      failedRequestEntries.push(ordinal);
     adaptServerIpAddress(profile, candidate, ordinal, addressSets);
     if (profile.emptyCookieExpiry && omitEmptyCookieExpiry(candidate))
       emptyExpiryEntries.push(ordinal);
@@ -531,6 +552,9 @@ const allowObservedProducerRepresentations = (
     ...(reqableOmissionEntries.length === 0
       ? {}
       : { reqableOmissions: { producer, entries: reqableOmissionEntries } }),
+    ...(failedRequestEntries.length === 0
+      ? {}
+      : { failedRequests: { producer, entries: failedRequestEntries } }),
   };
 };
 
