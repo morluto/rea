@@ -798,6 +798,8 @@
 
 - Keep the files in desktop ZIP views and exported Python checks when a comment resembles an empty or invalid ZIP directory footer.
 
+- Report the missing bytes in an empty ZIP64 footer when its declared size is valid. An undersized declaration no longer produces a misleading byte count. [#24775](https://github.com/morluto/rea/pull/24775). Thanks @XiaoBinGan.
+
 - Reject partial ZIP extra-field headers in desktop state views, exported Python checks and trailing ZIP64 offset lookups. [#24737](https://github.com/morluto/rea/pull/24737). Thanks @XiaoBinGan.
 
 - Mark created, deleted, unreadable, format-change and binary desktop state

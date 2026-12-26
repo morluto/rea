@@ -11,6 +11,7 @@ import {
   ZIP_EOCD_BYTES,
   ZIP64_END,
   ZIP64_LOCATOR,
+  zip64EndRecordBytes,
 } from "../zipEndOfCentralDirectory.js";
 
 const SIGNATURE_BYTES = 4;
@@ -94,8 +95,8 @@ const zip64EndStep = (header: BinaryReader, at: Position): Step => {
   const record =
     at.available < ZIP64_END.sizePrefixBytes
       ? ZIP64_END.fixedBytes
-      : ZIP64_END.sizePrefixBytes +
-        Number(header.word(ZIP64_END.sizeOffset, 64));
+      : zip64EndRecordBytes(header, 0);
+  if (record === undefined) return { shortfall: undefined };
   const required = record + ZIP64_LOCATOR.bytes + ZIP_EOCD_BYTES;
   return at.available < required && Number.isSafeInteger(required)
     ? cut("ZIP64 end of central directory", "directory", at, required)
