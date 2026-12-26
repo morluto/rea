@@ -308,6 +308,7 @@ it.each([0, 7])(
           "-e",
           `process.stdout.write("TShark (Wireshark) 4.6.6\\n"); process.exitCode = ${exitCode}`,
         ],
+        windowsVerbatimArguments: false,
         expectedCommand: process.execPath,
       });
       launches++;
@@ -616,7 +617,7 @@ it.each(["availability", "execution"] as const)(
       if (!allowClose) throw new Error("controlled capinfos close denial");
     });
     const provider = new PcapProvider({
-      platform: "linux",
+      platform: isWindows ? "win32" : "linux",
       environment: {
         REA_TSHARK_COMMAND: missing,
         REA_CAPINFOS_COMMAND: capinfosStub,
