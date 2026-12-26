@@ -64,17 +64,19 @@ const RESERVED_DESCRIPTOR_RANGES: readonly (readonly [number, number])[] = [
   [1395, ISO9660_SECTOR_BYTES],
 ];
 
-const reservedDescriptorLimitation = (
-  label: string,
+const reservedDescriptorLimitations = (
+  label: "primary" | "Joliet supplementary",
   sector: Buffer,
   base: number,
-): string | undefined => {
+): string[] => {
   const counts = new NonzeroByteCounts();
   for (const [start, end] of RESERVED_DESCRIPTOR_RANGES)
     counts.observe(sector.subarray(start, end), base + start);
   return counts.firstNonzero === undefined
-    ? undefined
-    : `${String(counts.nonzeroBytes)} nonzero byte(s) in the ISO 9660 ${label} volume descriptor reserved fields, the first at offset ${String(counts.firstNonzero)}, were not interpreted.`;
+    ? []
+    : [
+        `${String(counts.nonzeroBytes)} nonzero byte(s) in the ISO 9660 ${label} volume descriptor reserved fields, the first at offset ${String(counts.firstNonzero)}, were not interpreted.`,
+      ];
 };
 
 const textField = (bytes: Buffer, start: number, end: number): string =>
@@ -246,7 +248,7 @@ interface DescriptorState {
   bootCatalogSector: number | null;
   readonly skippedJoliet: string[];
   readonly unwalkedTrees: string[];
-  readonly reservedDescriptors: string[];
+  readonly reservedLimitations: string[];
 }
 
 const jolietIneligibility = (sector: Buffer): string | null => {
@@ -299,13 +301,9 @@ const recordDescriptor = (
     }
     state.primarySector = sector;
     state.primary = primaryVolume(sector, base);
-    const primaryReserved = reservedDescriptorLimitation(
-      "primary",
-      sector,
-      base,
+    state.reservedLimitations.push(
+      ...reservedDescriptorLimitations("primary", sector, base),
     );
-    if (primaryReserved !== undefined)
-      state.reservedDescriptors.push(primaryReserved);
     return;
   }
   if (type === 3) return;
@@ -340,13 +338,9 @@ const recordDescriptor = (
     volumeSequenceNumber: set.sequence,
     root: rootRecord(sector, base, set, "joliet"),
   };
-  const jolietReserved = reservedDescriptorLimitation(
-    "Joliet supplementary",
-    sector,
-    base,
+  state.reservedLimitations.push(
+    ...reservedDescriptorLimitations("Joliet supplementary", sector, base),
   );
-  if (jolietReserved !== undefined)
-    state.reservedDescriptors.push(jolietReserved);
 };
 
 const completedSet = (
@@ -381,7 +375,24 @@ const completedSet = (
         );
   const { offset: _offset, ...facts } = volume;
   const volumeBytes = volume.volumeSpaceSize * ISO9660_SECTOR_BYTES;
-  const unwalked = [
+  const limitations = [
+    ...(volumeBytes > fileSize
+      ? [
+          `The primary volume descriptor declares ${String(volume.volumeSpaceSize)} blocks; the image holds ${String(fileSize)} bytes.`,
+        ]
+      : []),
+    ...(fileSize > volumeBytes
+      ? [
+          `${String(fileSize - volumeBytes)} byte(s) after the declared ISO 9660 volume space, starting at offset ${String(volumeBytes)}, were not exposed as entries.`,
+        ]
+      : []),
+    ...state.reservedLimitations,
+    ...state.skippedJoliet,
+    ...(state.joliet === null && state.skippedJoliet.length > 0
+      ? [
+          "Names come from the primary tree, and whether the skipped Joliet tree applies is unknown.",
+        ]
+      : []),
     ...(joliet === null
       ? []
       : [
@@ -398,33 +409,8 @@ const completedSet = (
     elTorito: state.bootCatalogSector !== null,
     bootCatalogSector: state.bootCatalogSector,
     descriptorCount,
-    treeCoverage:
-      unwalked.length > 0 ||
-      state.skippedJoliet.length > 0 ||
-      state.reservedDescriptors.length > 0 ||
-      fileSize !== volumeBytes
-        ? "unknown"
-        : "complete",
-    limitations: [
-      ...(volumeBytes > fileSize
-        ? [
-            `The primary volume descriptor declares ${String(volume.volumeSpaceSize)} blocks; the image holds ${String(fileSize)} bytes.`,
-          ]
-        : []),
-      ...(fileSize > volumeBytes
-        ? [
-            `${String(fileSize - volumeBytes)} byte(s) after the declared ISO 9660 volume space, starting at offset ${String(volumeBytes)}, were not exposed as entries.`,
-          ]
-        : []),
-      ...state.reservedDescriptors,
-      ...state.skippedJoliet,
-      ...(state.joliet === null && state.skippedJoliet.length > 0
-        ? [
-            "Names come from the primary tree, and whether the skipped Joliet tree applies is unknown.",
-          ]
-        : []),
-      ...unwalked,
-    ],
+    treeCoverage: limitations.length === 0 ? "complete" : "unknown",
+    limitations,
   };
 };
 
@@ -457,7 +443,7 @@ export const parseIso9660VolumeDescriptors = (
       bootCatalogSector: null,
       skippedJoliet: [],
       unwalkedTrees: [],
-      reservedDescriptors: [],
+      reservedLimitations: [],
     };
     const sectors = Math.floor(bytes.length / ISO9660_SECTOR_BYTES);
     const limit = ISO9660_LIMITS.descriptors;
