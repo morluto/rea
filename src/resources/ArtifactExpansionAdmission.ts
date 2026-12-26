@@ -4,7 +4,10 @@ import type { ArtifactReaderFailure } from "./ArtifactReader.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
 
 type ExpansionBoundary = "capacity" | "memory";
-type ExpansionRequirement = "exact" | "lower-bound";
+type ExpansionRequirement = {
+  readonly bytes: number | bigint;
+  readonly precision: "exact" | "lower-bound";
+};
 
 const effectiveExpansionBytes = (
   encodedBytes: number,
@@ -13,15 +16,14 @@ const effectiveExpansionBytes = (
 
 const expansionRefusal = (
   maximum: number,
-  required: number | bigint,
   boundary: ExpansionBoundary,
-  requirement: ExpansionRequirement,
+  { bytes, precision }: ExpansionRequirement,
 ): ArtifactReaderFailure =>
   artifactReaderLimitFailure(
     "artifact_limits.expanded_bytes",
     maximum,
     "bytes",
-    requirement === "exact" ? required : { lowerBound: required },
+    precision === "exact" ? bytes : { lowerBound: bytes },
     boundary,
   );
 
@@ -34,13 +36,14 @@ export const chargeArtifactExpansion = (
   budget: Budget,
   bytes: number,
   boundary: ExpansionBoundary,
-  requirement: ExpansionRequirement,
-  measureRequiredBytes?: () => number | bigint,
+  requirement: ExpansionRequirement["precision"] | (() => ExpansionRequirement),
 ): ArtifactReaderFailure | undefined => {
   if (budget.tryCharge(bytes)) return undefined;
   const required =
-    measureRequiredBytes?.() ?? BigInt(budget.used) + BigInt(bytes);
-  return expansionRefusal(budget.maximum, required, boundary, requirement);
+    typeof requirement === "function"
+      ? requirement()
+      : { bytes: BigInt(budget.used) + BigInt(bytes), precision: requirement };
+  return expansionRefusal(budget.maximum, boundary, required);
 };
 
 export const admitArtifactExpansion = (
@@ -51,6 +54,9 @@ export const admitArtifactExpansion = (
 ): number => {
   const budget = effectiveExpansionBytes(encodedBytes, expandedBytes);
   if (declared > budget)
-    throw expansionRefusal(budget, declared, boundary, "exact");
+    throw expansionRefusal(budget, boundary, {
+      bytes: declared,
+      precision: "exact",
+    });
   return budget;
 };

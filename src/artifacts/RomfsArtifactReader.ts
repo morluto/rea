@@ -119,8 +119,7 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
       Math.min(fileSize, image.metadata.full_size),
       this.#expandedBytes,
     );
-    const requirement = image.complete ? "exact" : "lower-bound";
-    const measureRequiredBytes = () => totalDeclaredFileBytes(image);
+    const measureRequiredBytes = () => expansionRequirement(image);
     this.#truncatedEntries.clear();
     const entries: RomfsReaderEntry[] = [];
     const limitations = [...image.limitations];
@@ -148,7 +147,6 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
               declaredBytes,
               size,
               "capacity",
-              requirement,
               measureRequiredBytes,
             );
       if (refusal !== undefined) {
@@ -198,10 +196,13 @@ const toReaderEntry = (
 const declaredFileSize = (entry: RomfsEntry): number | null =>
   entry.kind === "file" && !entry.truncated ? entry.size : null;
 
-const totalDeclaredFileBytes = (image: RomfsImage): number => {
+const expansionRequirement = (image: RomfsImage) => {
   let bytes = 0;
   for (const entry of image.entries) bytes += declaredFileSize(entry) ?? 0;
-  return bytes;
+  return {
+    bytes,
+    precision: image.complete ? "exact" : "lower-bound",
+  } as const;
 };
 
 const asReaderFailure = (failure: Error): ArtifactReaderFailure =>
