@@ -938,6 +938,47 @@ describe("managed TypeRef resolution scopes", () => {
   );
 });
 
+it.each([
+  [0x71, "ldobj", "type"],
+  [0x7e, "ldsfld", "field"],
+  [0xd0, "ldtoken", "method"],
+] as const)(
+  "reports a malformed MethodSpec used only by opcode %i",
+  (code, opcode, operandKind) => {
+    const result = inspect({
+      memberRefName: "NotAMethod",
+      memberRefSignature: Buffer.from([0x06, 0x0e]),
+      methodSpecMethods: [(1 << 1) | 1],
+      ilBody: tokenBody([[code, 0x2b00_0001]]),
+    });
+    expect(result.methods[0]?.body).toMatchObject({
+      status: "present",
+      normalized_il_sha256: expect.any(String),
+      issue: null,
+      anchors: expect.arrayContaining([
+        expect.objectContaining({
+          opcode,
+          operand_kind: operandKind,
+          operand: "0x2b000001",
+        }),
+      ]),
+    });
+    expect(result.call_edges).toEqual([]);
+    expect(result.field_accesses).toMatchObject(
+      opcode === "ldsfld"
+        ? [{ opcode, field_token: "0x2b000001", field_name: null }]
+        : [],
+    );
+    expect(result.coverage.issues).toContainEqual(
+      expect.objectContaining({
+        code: "invalid-row",
+        scope: "metadata.MethodSpec:0x2b000001",
+        detail: "MethodSpec method does not have a decodable method signature",
+      }),
+    );
+  },
+);
+
 describe("managed MethodSpec call targets", () => {
   it("names generic method calls after the method they instantiate", () => {
     const result = inspect({
