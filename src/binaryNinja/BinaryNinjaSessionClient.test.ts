@@ -581,6 +581,22 @@ describe("Binary Ninja startup and lifecycle", () => {
     expect((await value(client, "list_procedures")).result).toHaveLength(2);
   });
 
+  it("checks the verified GUI MCP 0.1.0 tool subset before opening the target", async () => {
+    const { client, producer } = await fixture();
+    const verified = producer.tools;
+    producer.tools = [];
+    try {
+      const result = await client.execute("health", {});
+      if (result.ok) throw new Error("Expected a missing tool refusal");
+      expect(result.error.diagnostics).toMatchObject({
+        missing_tools: verified,
+      });
+      expect(producer.calls).toHaveLength(0);
+    } finally {
+      expect((await client.close()).ok).toBe(true);
+    }
+  });
+
   it("reports missing built-in tools before reading any target data", async () => {
     const { client, producer } = await fixture();
     producer.tools = producer.tools.filter(

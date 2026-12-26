@@ -428,14 +428,11 @@ export class BinaryNinjaOperationRunner {
     return symbols;
   }
 
-  private async names(filter: { address?: string; query?: string }) {
+  private async names(selectedAddress?: string) {
     const rows =
-      filter.address === undefined
-        ? await this.table(
-            "bn_symbol_list",
-            filter.query === undefined ? {} : { query: filter.query },
-          )
-        : await this.symbolsAt(filter.address);
+      selectedAddress === undefined
+        ? await this.table("bn_symbol_list", {})
+        : await this.symbolsAt(selectedAddress);
     return rows.flatMap(({ symbol, name, fullName, type }) => {
       const address = binaryNinjaAddressSchema.parse(symbol);
       const role =
@@ -456,9 +453,9 @@ export class BinaryNinjaOperationRunner {
   ): Promise<string | undefined> {
     if (isHexAddress(query)) {
       const address = binaryNinjaAddressSchema.parse(query);
-      return (await this.names({ address }))[0]?.address;
+      return (await this.names(address))[0]?.address;
     }
-    const match = selectNativeSymbol(await this.names({ query }), query);
+    const match = selectNativeSymbol(await this.names(), query);
     if (match.status === "ambiguous")
       throw this.procedureLookupFailure(
         query,
@@ -788,7 +785,7 @@ export class BinaryNinjaOperationRunner {
       if (references.length > 0) continue;
       const address = binaryNinjaAddressSchema.parse(row["Callee Address"]);
       if (result.entries.has(address) || unnamed.has(address)) continue;
-      const name = (await this.names({ address }))[0]?.value;
+      const name = (await this.names(address))[0]?.value;
       if (name === undefined) unnamed.add(address);
       else result.entries.set(address, { address, name });
     }
@@ -864,8 +861,8 @@ export class BinaryNinjaOperationRunner {
     if (operation === "list_names")
       return this.names(
         parameters.address === undefined
-          ? {}
-          : { address: binaryNinjaAddressSchema.parse(parameters.address) },
+          ? undefined
+          : binaryNinjaAddressSchema.parse(parameters.address),
       );
     if (operation === "list_strings") {
       const address =

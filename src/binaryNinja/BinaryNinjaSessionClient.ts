@@ -54,7 +54,7 @@ import {
   type BinaryNinjaView,
 } from "./BinaryNinjaProtocolValues.js";
 
-export const BINARY_NINJA_REQUIRED_TOOLS = [
+const BINARY_NINJA_REQUIRED_TOOLS = [
   "bn_open_item_list",
   "bn_binary_view_list",
   "bn_binary_view_get_active",

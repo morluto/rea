@@ -242,6 +242,26 @@ describe("Binary Ninja tool results", () => {
     ).toThrow(AnalysisProtocolError);
   });
 
+  it("redacts individual cookie values in tool errors without hiding ordinary text", () => {
+    const redact = createBinaryNinjaRedactor(
+      new Headers({
+        Cookie: 'sid="fixture-part=1"; theme=fixture-part; sid=fixture-other',
+        "Set-Cookie": "mode=fixture-server; Path=/",
+        Accept: "application/json",
+      }),
+    );
+    const failure = new BinaryNinjaToolError(
+      "bn_function_info",
+      "fixture-other",
+      "fixture-part=1 and fixture-part and fixture-server / application/json",
+      redact,
+    );
+    expect(failure.message).toBe(
+      "Binary Ninja bn_function_info failed with [redacted]: [redacted] and [redacted] and [redacted] / application/json",
+    );
+    expect(JSON.stringify(failure)).not.toContain("fixture-");
+  });
+
   it("redacts both a header value and a bare bearer token", () => {
     const redact = createBinaryNinjaRedactor(
       new Headers({ Authorization: "Bearer abc" }),

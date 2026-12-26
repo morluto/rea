@@ -297,7 +297,7 @@ const SYMBOL_COLUMNS = [
   "autoDefined",
 ] as const;
 
-export const BINARY_NINJA_COLUMNS = {
+const BINARY_NINJA_COLUMNS = {
   bn_open_item_list: [
     "openItem",
     "kind",

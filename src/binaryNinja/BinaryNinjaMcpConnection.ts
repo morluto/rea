@@ -1,3 +1,5 @@
+import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
+import { transportCredentialValues } from "../providers/TransportCredentialValues.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
 import {
   cancelledBy,
@@ -71,23 +73,12 @@ const MAX_DIAGNOSTIC_CHARACTERS = 4096;
 export const createBinaryNinjaRedactor = (
   headers: Headers,
 ): ((text: string) => string) => {
-  const secrets = [...headers.entries()]
-    .filter(([name]) =>
-      ["authorization", "proxy-authorization", "cookie"].includes(name),
-    )
-    .map(([, value]) => value)
-    .flatMap((value) => {
-      const bearer = /^Bearer\s+(.+)$/iu.exec(value)?.[1];
-      return bearer === undefined ? [value] : [value, bearer];
-    })
-    .filter((value) => value.length > 0)
-    .sort((left, right) => right.length - left.length);
-  return (text) => {
-    let redacted = text;
-    for (const secret of secrets)
-      redacted = redacted.replaceAll(secret, "[redacted]");
-    return ellipsisExcerpt(redacted, MAX_DIAGNOSTIC_CHARACTERS);
-  };
+  const values = transportCredentialValues(headers.entries());
+  return (text) =>
+    ellipsisExcerpt(
+      redactExplicitText(text, values, { replacement: "[redacted]" }),
+      MAX_DIAGNOSTIC_CHARACTERS,
+    );
 };
 
 export const decodeBinaryNinjaToolResult = (

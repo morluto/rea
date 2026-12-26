@@ -68,12 +68,17 @@ it("keeps data references when a credential overlaps the function lookup error c
 it("resolves the same import slot for named xrefs and callers across symbol pages", async () => {
   const { client, producer } = await fixture();
   producer.pageSize = 1;
+  producer.symbols.set("0x403000", {
+    name: "puts",
+    fullName: "libc::puts",
+    type: "ImportAddressSymbol",
+  });
   producer.symbols.set("0x403010", { name: "puts", type: "ExternalSymbol" });
-  const lookup = (operation: "xrefs" | "procedure_callers") =>
+  const lookup = (operation: "xrefs" | "procedure_callers", name = "puts") =>
     executeWithNativeSymbolSelection(
       client,
       operation,
-      operation === "xrefs" ? { address: "puts" } : { procedure: "puts" },
+      operation === "xrefs" ? { address: name } : { procedure: name },
       (parameters) => client.execute(operation, parameters),
     );
   const find = () =>
@@ -86,14 +91,16 @@ it("resolves the same import slot for named xrefs and callers across symbol page
       ok: true,
       value: { status: "resolved", address: "0x403000", xrefs: ["0x401107"] },
     });
-    expect(await lookup("xrefs")).toMatchObject({
-      ok: true,
-      value: { result: ["0x401107"] },
-    });
-    expect(await lookup("procedure_callers")).toMatchObject({
-      ok: true,
-      value: { result: ["0x401100"] },
-    });
+    for (const name of ["puts", "libc::puts"]) {
+      expect(await lookup("xrefs", name)).toMatchObject({
+        ok: true,
+        value: { result: ["0x401107"] },
+      });
+      expect(await lookup("procedure_callers", name)).toMatchObject({
+        ok: true,
+        value: { result: ["0x401100"] },
+      });
+    }
     expect(
       await client.execute("list_names", { address: "0x403010" }),
     ).toMatchObject({

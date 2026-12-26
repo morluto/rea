@@ -9,12 +9,52 @@ import {
   type BinaryNinjaMcpConnection,
   type BinaryNinjaToolReply,
 } from "../../src/binaryNinja/BinaryNinjaMcpConnection.js";
-import {
-  BINARY_NINJA_COLUMNS,
-  type BinaryNinjaTableTool,
-} from "../../src/binaryNinja/BinaryNinjaProtocolValues.js";
-import { BINARY_NINJA_REQUIRED_TOOLS } from "../../src/binaryNinja/BinaryNinjaSessionClient.js";
 import { elf } from "../../src/domain/binaryTarget.fixture.js";
+
+const verifiedGuiMcpTools = [
+  "bn_open_item_list",
+  "bn_binary_view_list",
+  "bn_binary_view_get_active",
+  "bn_binary_view_set_active",
+  "bn_analysis_status",
+  "bn_memory_read",
+  "bn_function_list",
+  "bn_function_search",
+  "bn_function_info",
+  "bn_function_decompile",
+  "bn_function_disassembly",
+  "bn_function_callers",
+  "bn_function_callees",
+  "bn_function_basic_blocks",
+  "bn_string_list",
+  "bn_data_xrefs_to",
+  "bn_symbol_list",
+  "bn_symbol_list_at",
+] as const;
+
+const functionHeader =
+  "function | arch | name | platform | lowestAddress | highestAddress | definition | basicBlockCount | exported | autoDiscovered";
+const symbolHeader =
+  "symbol | name | type | namespace | ordinal | binding | fullName | autoDefined";
+const guiMcpTableHeaders = {
+  bn_open_item_list:
+    "openItem | kind | displayName | path | projectPath | sessionId | modified | analysisModified | saveable | databaseBacked | validSavePath",
+  bn_binary_view_list:
+    "binaryView | openItem | viewType | longName | created | active | available | recommended | architecture | platform | addressSize | start | end | entryPoint | modified | analysisModified",
+  bn_function_list: functionHeader,
+  bn_function_search: functionHeader,
+  bn_string_list:
+    "string | type | length | previewEscaped | previewHex | previewTruncated",
+  bn_function_callers: "Callsite | Architecture | Caller Function",
+  bn_function_callees:
+    "Callsite | Architecture | Callee Address | Callee Functions",
+  bn_function_basic_blocks:
+    "Index | Range | Flags | Incoming Edges | Outgoing Edges",
+  bn_data_xrefs_to: "Source | Source Data Variable | Source Definition",
+  bn_symbol_list: symbolHeader,
+  bn_symbol_list_at: symbolHeader,
+};
+type BinaryNinjaTableTool = keyof typeof guiMcpTableHeaders;
 
 export const createBinaryNinjaTarget = async () => {
   const root = await createTestTempDirectory("rea-binary-ninja-test-");
@@ -80,7 +120,7 @@ export const renderBinaryNinjaTable = (
   metadata: Readonly<Record<string, JsonValue>>,
   rows: readonly (readonly string[])[],
 ): string => {
-  const columns = BINARY_NINJA_COLUMNS[tool];
+  const columns = guiMcpTableHeaders[tool].split(" | ");
   return [
     "---",
     `tool: ${JSON.stringify(tool)}`,
@@ -118,7 +158,7 @@ export class RecordingBinaryNinjaMcp implements BinaryNinjaMcpConnection {
     name: string;
     args: Readonly<Record<string, JsonValue>>;
   }[] = [];
-  tools: string[] = [...BINARY_NINJA_REQUIRED_TOOLS];
+  tools: string[] = [...verifiedGuiMcpTools];
   connected = false;
   closes = 0;
   pageSize = 1000;
