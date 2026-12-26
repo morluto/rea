@@ -2,6 +2,7 @@ import {
   BinaryFormatFailure,
   type BinaryReader,
 } from "../../domain/binaryContainer.js";
+import { yieldDue, yieldToCaller } from "./MachoUnwindYield.js";
 
 const SUPPORTED_VERSION = 1;
 const HEADER_BYTES = 28;
@@ -66,13 +67,15 @@ export const readUnwindIndexEntry = (
   };
 };
 
-const readLsdaArray = (
+const readLsdaArray = async (
   section: BinaryReader,
   index: UnwindArray,
-): UnwindArray => {
+  signal: AbortSignal | undefined,
+): Promise<UnwindArray> => {
   const start = readUnwindIndexEntry(section, index, 0).lsdaOffset;
   let previous = start;
   for (let at = 1; at < index.count; at += 1) {
+    if (yieldDue(at)) await yieldToCaller(signal);
     const { lsdaOffset } = readUnwindIndexEntry(section, index, at);
     if (lsdaOffset < previous || (lsdaOffset - previous) % LSDA_ENTRY_BYTES)
       malformedUnwind(
@@ -94,9 +97,10 @@ const readLsdaArray = (
   return lsda;
 };
 
-export const readUnwindInfoHeader = (
+export const readUnwindInfoHeader = async (
   section: BinaryReader,
-): UnwindInfoHeader => {
+  signal?: AbortSignal,
+): Promise<UnwindInfoHeader> => {
   const available = section.bytes.length;
   if (available < HEADER_BYTES)
     throw new BinaryFormatFailure(
@@ -145,7 +149,7 @@ export const readUnwindInfoHeader = (
     commonEncodings,
     personalities,
     index,
-    lsda: readLsdaArray(section, index),
+    lsda: await readLsdaArray(section, index, signal),
   };
 };
 

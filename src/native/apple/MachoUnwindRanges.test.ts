@@ -688,4 +688,22 @@ describe("Mach-O unwind refusals", () => {
     const complete = await parse(image, { limit: 0 });
     expect(complete.coverage.total_functions).toBe(6000);
   });
+
+  it("stops on cancellation while validating a large first-level index", async () => {
+    const image = machoUnwindImage(
+      unwindInfoSection({
+        pages: Array.from({ length: 4200 }, (_, index) => ({
+          kind: "regular" as const,
+          functionOffset: 0x1000 + index,
+          functions: [[0x1000 + index, frame] as const],
+        })),
+        end: 0x1000 + 4200,
+      }),
+    );
+    const controller = new AbortController();
+    const reason = new Error("caller stopped");
+    const running = parse(image, {}, controller.signal);
+    setImmediate(() => controller.abort(reason));
+    await expect(running).rejects.toMatchObject({ cause: reason });
+  });
 });

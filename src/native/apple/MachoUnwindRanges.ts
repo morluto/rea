@@ -99,6 +99,7 @@ const readUnwindSection = async (
   section: MachoSection,
   littleEndian: boolean,
   structureBytes: number | undefined,
+  signal: AbortSignal | undefined,
 ): Promise<UnwindTable> => {
   const { offset, size } = section.declared_range;
   if (!section.on_disk && size > 0n) {
@@ -126,7 +127,10 @@ const readUnwindSection = async (
     littleEndian,
     "macho",
   );
-  return { section: reader, header: readUnwindInfoHeader(reader) };
+  return {
+    section: reader,
+    header: await readUnwindInfoHeader(reader, signal),
+  };
 };
 
 const describeHeader = (
@@ -250,6 +254,7 @@ const decodeUnwindInfo = async (
     unwind,
     image.byte_order === "little",
     input.max_structure_bytes,
+    signal,
   );
   const personalityOffsets = readUnwindWords(
     table.section,

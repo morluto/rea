@@ -1,5 +1,3 @@
-import { setImmediate } from "node:timers/promises";
-
 import {
   BinaryResourceFailure,
   type BinaryReader,
@@ -12,7 +10,6 @@ import {
   type MachoUnwindPage,
   type MachoUnwindRanges,
 } from "../../domain/native/machoUnwindRanges.js";
-import { assertArtifactReadActive } from "../../resources/index.js";
 import {
   classifyUnwindFunction,
   describeUnwindFunction,
@@ -36,24 +33,14 @@ import {
   type UnwindPage,
   type UnwindPageLayout,
 } from "./MachoUnwindPages.js";
+import { yieldDue, yieldToCaller } from "./MachoUnwindYield.js";
 
 export const MACHO_UNWIND_ENTRY_LIMIT = "entries";
-const YIELD_EVERY = 4096;
 
 type PageIssue = MachoUnwindPage["issues"][number];
 
 const pageIssueBit = (issue: PageIssue): number =>
   1 << PAGE_ISSUES.indexOf(issue);
-
-const yieldDue = (processed: number): boolean =>
-  processed > 0 && processed % YIELD_EVERY === 0;
-
-const yieldToCaller = async (
-  signal: AbortSignal | undefined,
-): Promise<void> => {
-  await setImmediate();
-  assertArtifactReadActive(signal);
-};
 
 export interface UnwindTable {
   readonly section: BinaryReader;
