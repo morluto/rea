@@ -273,7 +273,7 @@ it.each([48, 49, 60, 71, 72])(
   },
 );
 
-it.each([0x0002, 0x3ffe, 0xc003])(
+it.each([0x0100, 0x3ffe])(
   "reports reserved NTFS attribute flag bits 0x%x as malformed",
   (rawFlags) => {
     const attribute = residentMftAttribute(0x80, 0, Buffer.from("data"));
@@ -288,3 +288,29 @@ it.each([0x0002, 0x3ffe, 0xc003])(
     });
   },
 );
+
+it.each([0x0002, 0xc003])(
+  "reports an unsupported NTFS compression method 0x%x without using the bit-0 layout",
+  (rawFlags) => {
+    const attribute = nonresident();
+    attribute.writeUInt16LE(rawFlags, 12);
+    expect(scan(attribute)).toMatchObject({
+      attributeCoverage: "incomplete",
+      attributeIssue: {
+        kind: "malformed",
+        message: `NTFS attribute flags 0x${rawFlags.toString(16).padStart(4, "0")} use an unsupported compression method`,
+      },
+      attributes: [],
+    });
+  },
+);
+
+it("keeps a supported compressed control readable", () => {
+  const attribute = residentMftAttribute(0x80, 0, Buffer.from("data"));
+  attribute.writeUInt16LE(0x0001, 12);
+  expect(scan(attribute)).toMatchObject({
+    attributeCoverage: "complete",
+    attributeIssue: null,
+    attributes: [{ flags: 0x0001 }],
+  });
+});
