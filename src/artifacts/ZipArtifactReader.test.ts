@@ -188,6 +188,90 @@ it.each([
   },
 );
 
+it("reports a fixed record cut short inside a carrier region as truncated", async () => {
+  const path = join(await createTestTempDirectory("rea-zip-region-"), "a.exe");
+  const region = { offset: 64, bytes: 10 };
+  const carrier = Buffer.alloc(256);
+  carrier.write("PK\x03\x04", region.offset, "latin1");
+  await writeFile(path, carrier);
+  const reader = new ZipArtifactReader(path, "squirrel-setup", { region });
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: { extent: { availableBytes: 10, requiredBytes: 30 } },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("refuses a region outside its carrier and leaves the admitted file open", async () => {
+  const fixture = await admittedZip();
+  const reader = new ZipArtifactReader(fixture.path, "squirrel-setup", {
+    admitted: fixture,
+    region: { offset: 1, bytes: fixture.initial.size },
+  });
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "malformed",
+      parseFailure: { offset: 1 },
+    });
+    await reader.close();
+    await expect(fixture.handle.stat()).resolves.toMatchObject({
+      size: fixture.initial.size,
+    });
+  } finally {
+    await fixture.handle.close();
+  }
+});
+
+it("reads a region's members at their carrier positions without leaving the region", async () => {
+  const fixture = await admittedZip();
+  const archive = await readFile(fixture.path);
+  await fixture.handle.close();
+  const region = { offset: 777, bytes: archive.length };
+  await writeFile(
+    fixture.path,
+    Buffer.concat([
+      Buffer.alloc(region.offset, 0x50),
+      archive,
+      Buffer.alloc(4096, 0x4b),
+    ]),
+  );
+  const admitted = await openRegularFile(fixture.path, { symlinks: "reject" });
+  const reads = vi.spyOn(admitted.handle, "read");
+  const reader = new ZipArtifactReader(fixture.path, "squirrel-setup", {
+    admitted,
+    region,
+  });
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+    const [entry] = entries;
+    if (entry === undefined) throw new Error("Expected a ZIP member");
+    expect((await buffer(await reader.open(entry))).toString()).toBe(
+      fixture.content,
+    );
+    const ranges = reads.mock.calls.map((call) => {
+      const [, , length, position] = call as unknown as [
+        Buffer,
+        number,
+        number,
+        number,
+      ];
+      return { start: position, end: position + length };
+    });
+    expect(ranges.length).toBeGreaterThan(0);
+    for (const { start, end } of ranges) {
+      expect(start).toBeGreaterThanOrEqual(region.offset);
+      expect(end).toBeLessThanOrEqual(region.offset + region.bytes);
+    }
+  } finally {
+    await reader.close();
+    await admitted.handle.close();
+  }
+});
+
 it("only reads ZIP fixed record signatures for potentially short files", async () => {
   const read = vi.fn(() => Promise.resolve(Buffer.from("other format")));
   await expect(zipRecordShortfall(3, read)).resolves.toBeUndefined();

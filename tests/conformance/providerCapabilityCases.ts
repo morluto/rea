@@ -177,6 +177,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   peOverlay: { cases: ["tests/acceptance/peOverlayCli.test.ts"] },
   peResources: { cases: ["tests/acceptance/applications/peResources.test.ts"] },
   nugetNupkg: { cases: ["tests/acceptance/nugetNupkgCli.test.ts"] },
+  squirrelPackage: { cases: ["tests/boundary/mcp/squirrelPackageMcp.test.ts"] },
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },
   ociImageLayout: { cases: ["tests/acceptance/ociImageLayoutCli.test.ts"] },
   pythonPyc: { cases: ["tests/acceptance/pythonPycCli.test.ts"] },

@@ -1856,6 +1856,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
+  "rea-squirrel-package": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/squirrelPackageMcp.test.ts",
+        "advertises inspect_squirrel_package and reads a Setup.exe bundle: %s",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/squirrel/SquirrelPackageService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
   "rea-provisioning-profile": inProcess(
     covered(
       test(

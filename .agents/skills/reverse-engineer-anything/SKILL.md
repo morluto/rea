@@ -309,6 +309,8 @@ explicit path or endpoint and do not need it.
     [Python wheels](references/native-and-artifacts.md#python-wheels).
   - Language bytecode and packages. `inspect_python_pyc`, `inspect_erlang_beam`, `inspect_nuget_nupkg`, `inspect_vsix_package`.
     [pyc](https://github.com/morluto/rea/blob/main/docs/python-pyc.md), [BEAM](https://github.com/morluto/rea/blob/main/docs/erlang-beam.md), [NuGet](https://github.com/morluto/rea/blob/main/docs/guides/managed/nuget-nupkg.md), [VSIX](https://github.com/morluto/rea/blob/main/docs/guides/managed/vsix-package.md).
+  - Squirrel.Windows installers, release packages or `RELEASES`. `inspect_squirrel_package`.
+    [Squirrel guide](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/squirrel-windows.md).
   - YARA rules for a selected file. `inspect_yara_matches` with an installed YARA or YARA-X executable.
     [YARA guide](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md).
   - SQLite snapshot. `inspect_sqlite_database`.

@@ -237,6 +237,29 @@ export interface PeOverlaySectionInput {
   readonly characteristics: number;
 }
 
+export const peOverlayHeaderFacts = (image: {
+  readonly pe_size_of_headers: number;
+  readonly pe_section_alignment: number;
+  readonly pe_file_alignment: number;
+  readonly sections: readonly {
+    readonly name: string;
+    readonly raw_offset: number;
+    readonly raw_size: number;
+    readonly characteristics: number;
+  }[];
+}): PeOverlayHeaderFacts => ({
+  sizeOfHeaders: image.pe_size_of_headers,
+  sectionAlignment: image.pe_section_alignment,
+  fileAlignment: image.pe_file_alignment,
+  sections: image.sections.map((section, index) => ({
+    index,
+    name: section.name,
+    pointerToRawData: section.raw_offset,
+    sizeOfRawData: section.raw_size,
+    characteristics: section.characteristics,
+  })),
+});
+
 export interface PeOverlayHeaderFacts {
   readonly sizeOfHeaders: number;
   readonly sectionAlignment: number;
@@ -269,7 +292,7 @@ const uint32 = (value: number): boolean =>
 const roundPeRawPointer = (pointer: number, alignment: number): number =>
   pointer - (pointer % alignment);
 
-const peSectionExtendsImage = (
+export const peSectionExtendsImage = (
   sizeOfRawData: number,
   characteristics: number,
 ): boolean =>

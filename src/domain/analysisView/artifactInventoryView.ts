@@ -386,6 +386,7 @@ function* projectArtifactInventoryViewSteps(
     inventory.manifest.root_format === "wxapkg" ||
     inventory.manifest.root_format === "jimage" ||
     inventory.manifest.root_format === "iso9660" ||
+    inventory.manifest.root_format === "squirrel-setup" ||
     inventory.manifest.root_format === "tar" ||
     inventory.manifest.root_format === "ar" ||
     inventory.manifest.root_format === "dotnet-resources" ||

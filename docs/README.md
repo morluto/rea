@@ -161,6 +161,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Export Java source with Vineflower](guides/artifacts/jvm-analysis.md)
 - [Maven POM and Gradle module metadata](maven-gradle-metadata.md)
 - [OCI image layouts](guides/artifacts/oci-image-layout.md)
+- [Squirrel.Windows installers and release packages](guides/artifacts/squirrel-windows.md)
 - [Release exposure](release-exposure.md)
 - [Model file declarations](model-artifacts.md)
 - [Python packaged applications](python-packaged-applications.md)
