@@ -321,3 +321,9 @@ export const SOLIDITY_ABI_PAYLOAD_PROVIDER = Object.freeze({
   name: "REA offline Solidity ABI payload decoder",
   version: "1",
 } as const);
+
+export const RAW_INVENTORY_PROVIDER = Object.freeze({
+  id: "raw-inventory",
+  name: "REA raw inventory",
+  version: "1",
+} as const);

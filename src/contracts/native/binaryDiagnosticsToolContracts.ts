@@ -51,6 +51,8 @@ import {
 } from "../../domain/native/nativeToolchain.js";
 import { inspectByteEntropyInputSchema } from "../../domain/native/byteEntropy.js";
 import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
+import { inspectRawInventoryInputSchema } from "../../domain/native/rawInventory.js";
+import { rawInventoryOutputSchema } from "./rawInventoryOutputSchema.js";
 import { inspectFileStringsInputSchema } from "../../domain/native/fileStrings.js";
 import { fileStringsOutputSchema } from "./fileStringsOutputSchema.js";
 import {
@@ -171,6 +173,9 @@ export const inspectByteEntropyRequestSchema =
 
 export const inspectFileStringsRequestSchema =
   inspectFileStringsInputSchema.extend({ detail: analysisDetailSchema });
+
+export const inspectRawInventoryRequestSchema =
+  inspectRawInventoryInputSchema.extend({ detail: analysisDetailSchema });
 
 export const FIRMWARE_VECTOR_TABLE_DESCRIPTION =
   "Decode an ARM M-profile, ARM A/R, RISC-V mtvec, Atmel AVR, or Motorola 68000 interrupt/exception vector table from local firmware without opening a session or executing code. AVR base, slot and target addresses are in bytes.";
@@ -581,6 +586,31 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           offset: 4096,
           length: 65536,
           block_size: 4096,
+          detail: "summary",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_raw_inventory",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_raw_inventory", evidenceEffects),
+    kind: "native-provider",
+    description:
+      'Map one explicit local file offline, without execution, extraction or external tools: embedded PE, ELF, Mach-O, DXBC, SPIR-V, PNG, DDS, Ogg, gzip, zstd and LZ4 signatures at any offset, zero padding, and the unexplained ranges with their entropy, plus the file identity verdict and next probes. Candidates are signature matches, not identifications; zlib and raw deflate are not searched. An optional offset/length selects a byte window; the whole file is read either way. A window stops at 4096 candidates and reports next_offset to continue with offset. An embedded image must be copied to its own file before a native tool can open it. Omitted detail returns complete Evidence only within the agent result budget and otherwise the retained summary with the first 32 candidates and ranges; inspect_analysis_view view {kind:"raw-inventory",collection:"candidates" or "ranges",offset,limit} pages the rest.',
+    inputSchema: inspectRawInventoryRequestSchema,
+    outputSchema: rawInventoryOutputSchema,
+    examples: [
+      {
+        title: "Map an unrecognized file",
+        input: { path: "/artifacts/blob.bin" },
+      },
+      {
+        title: "Continue from a later offset",
+        input: {
+          path: "/artifacts/blob.bin",
+          offset: 1048576,
           detail: "summary",
         },
       },

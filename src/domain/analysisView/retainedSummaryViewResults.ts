@@ -31,6 +31,7 @@ import { binaryLayoutSummaryViewResultSchema } from "./summarySchemas/binaryLayo
 import { browserScenarioSummaryViewResultSchema } from "./summarySchemas/browserScenarioSummarySchema.js";
 import { nativeUiScenarioSummaryViewResultSchema } from "./nativeUiScenarioView.js";
 import { byteEntropySummaryViewResultSchema } from "./summarySchemas/byteEntropySummarySchema.js";
+import { rawInventorySummaryViewResultSchema } from "./summarySchemas/rawInventorySummarySchema.js";
 import { dartAotSummaryViewResultSchema } from "./summarySchemas/dartAotSummarySchema.js";
 import { debPackageSummaryViewResultSchema } from "./summarySchemas/debPackageSummarySchema.js";
 import { desktopApplicationSummaryViewResultSchema } from "./summarySchemas/desktopApplicationSummarySchema.js";
@@ -132,6 +133,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_pe_resources: peResourcesSummaryViewResultSchema,
   inspect_elf_dependencies: elfDependenciesSummaryViewResultSchema,
   inspect_byte_entropy: byteEntropySummaryViewResultSchema,
+  inspect_raw_inventory: rawInventorySummaryViewResultSchema,
   gdb_console: gdbCommandSummaryViewResultSchema,
   inspect_with_objdump: objdumpSummaryViewResultSchema,
   frida_session_status: fridaSessionStatusSummaryViewResultSchema,

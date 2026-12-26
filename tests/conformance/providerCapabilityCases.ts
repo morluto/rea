@@ -85,6 +85,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
   },
   fileStrings: { cases: ["tests/boundary/mcp/fileStringsMcp.test.ts"] },
+  rawInventory: { cases: ["tests/boundary/mcp/rawInventoryMcp.test.ts"] },
   firmwareAnalysis: { cases: ["tests/boundary/mcp/firmwareMcp.test.ts"] },
   firmwareArchitectureCandidates: {
     cases: ["tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts"],

@@ -218,6 +218,7 @@ import {
 } from "./summarySchemas/apiContractSummarySchemas.js";
 import { apkSignaturePageViewResultSchema } from "./summarySchemas/apkSignatureSummarySchema.js";
 import { byteEntropyPageViewResultSchema } from "./summarySchemas/byteEntropySummarySchema.js";
+import { rawInventoryPageViewResultSchema } from "./summarySchemas/rawInventorySummarySchema.js";
 import { firmwareMmioPageViewResultSchema } from "./summarySchemas/firmwareMmioSummarySchema.js";
 import { uefiExtractionPageViewResultSchema } from "./summarySchemas/uefiExtractionSummarySchema.js";
 import { uefiFirmwarePageViewResultSchema } from "./summarySchemas/uefiFirmwareSummarySchema.js";
@@ -580,6 +581,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   uefiExtractionPageViewResultSchema,
   firmwareMmioPageViewResultSchema,
   byteEntropyPageViewResultSchema,
+  rawInventoryPageViewResultSchema,
   webSourceLocationMatchesViewResultSchema,
   webSourceLocationTextViewResultSchema,
   erlangBeamTableViewResultSchema,

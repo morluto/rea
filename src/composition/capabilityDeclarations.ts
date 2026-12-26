@@ -35,6 +35,7 @@ import {
   BINARY_HARDENING_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
   FILE_STRINGS_PROVIDER,
+  RAW_INVENTORY_PROVIDER,
   DEVICETREE_PROVIDER,
   DELPHI_MAP_PROVIDER,
   DWARF_UNITS_PROVIDER,
@@ -256,6 +257,10 @@ export const CAPABILITY_DECLARATIONS = {
   },
   byteEntropy: singleOperation(BYTE_ENTROPY_PROVIDER, "inspect_byte_entropy"),
   fileStrings: singleOperation(FILE_STRINGS_PROVIDER, "inspect_file_strings"),
+  rawInventory: singleOperation(
+    RAW_INVENTORY_PROVIDER,
+    "inspect_raw_inventory",
+  ),
   cutter: {
     providers: [
       providerBinding(CUTTER_PROVIDER_IDENTITY, {
