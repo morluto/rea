@@ -9,6 +9,7 @@ import {
   encodeToolResult,
   errorTextWireBytes,
   measureMcpResultWithinBudget,
+  measureMcpResultWithinBudgetCooperatively,
   mcpResultStringAllowance,
   MCP_RESULT_STRING_LIMIT,
   TARGET_CONTENT_RESULT_META,
@@ -44,21 +45,35 @@ describe("MCP result encoding budget", () => {
     { result: "\\".repeat(64) + "é".repeat(70_000) + '"\n\ud800' },
     { result: "x".repeat(8191) + "😀" + '中文\n"'.repeat(20000) },
     { result: { ['"é😀\u0000\\\ud800'.repeat(8_201)]: "end" } },
-  ])("counts actual UTF-8 structured and escaped text bytes", (candidate) => {
-    const result = projectedResult(candidate);
-    const wire = JSON.stringify(result);
-    const expected = Buffer.byteLength(wire);
-    expect(measureMcpResultWithinBudget(result, expected)).toEqual({
-      ok: true,
-      bytes: expected,
-    });
-    expect(measureMcpResultWithinBudget(result, expected - 1)).toEqual({
-      ok: false,
-      bytesAtLeast: expected,
-      constraint: "receive-buffer",
-    });
-    expectStructuredEncoding(candidate, wire);
-  });
+  ])(
+    "counts actual UTF-8 structured and escaped text bytes",
+    async (candidate) => {
+      const result = projectedResult(candidate);
+      const wire = JSON.stringify(result);
+      const expected = Buffer.byteLength(wire);
+      expect(measureMcpResultWithinBudget(result, expected)).toEqual({
+        ok: true,
+        bytes: expected,
+      });
+      expect(measureMcpResultWithinBudget(result, expected - 1)).toEqual({
+        ok: false,
+        bytesAtLeast: expected,
+        constraint: "receive-buffer",
+      });
+      const signal = new AbortController().signal;
+      await expect(
+        measureMcpResultWithinBudgetCooperatively(result, expected, signal),
+      ).resolves.toEqual({ ok: true, bytes: expected });
+      await expect(
+        measureMcpResultWithinBudgetCooperatively(result, expected - 1, signal),
+      ).resolves.toEqual({
+        ok: false,
+        bytesAtLeast: expected,
+        constraint: "receive-buffer",
+      });
+      expectStructuredEncoding(candidate, wire);
+    },
+  );
 
   it.each([
     { error: { code: "invalid_request", message: '中文"\n'.repeat(30000) } },
