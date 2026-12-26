@@ -639,15 +639,28 @@ it.each([
   },
 );
 
-it("does not claim an ELF section when the ELF header version is unsupported", async () => {
-  const bytes = elfBunSection(
-    bunPrefixedPayload(
-      bunModuleGraphPayload({ modules: [{ name: "main.js" }] }),
-    ),
-  );
-  bytes.writeUInt32LE(0, 20);
-  expect((await probe(bytes)).result).toEqual({ status: "absent" });
-});
+it.each([
+  ["an unsupported version", (bytes: Buffer) => bytes.writeUInt32LE(0, 20)],
+  [
+    "a header smaller than the fixed fields",
+    (bytes: Buffer) => bytes.writeUInt16LE(63, 52),
+  ],
+  [
+    "a header extending past EOF",
+    (bytes: Buffer) => bytes.writeUInt16LE(bytes.length + 1, 52),
+  ],
+] as const)(
+  "does not claim a Bun section in an ELF image with %s",
+  async (_reason, invalidate) => {
+    const bytes = elfBunSection(
+      bunPrefixedPayload(
+        bunModuleGraphPayload({ modules: [{ name: "main.js" }] }),
+      ),
+    );
+    invalidate(bytes);
+    expect((await probe(bytes)).result).toEqual({ status: "absent" });
+  },
+);
 
 it("requires PE raw section padding to fit before reading a Bun graph", async () => {
   const payload = bunPrefixedPayload(

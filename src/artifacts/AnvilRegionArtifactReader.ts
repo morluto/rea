@@ -51,8 +51,10 @@ export class AnvilRegionArtifactReader extends PositionalArtifactReader<AnvilReg
           }));
           await scanArtifactPadding({
             ranges: scanned,
-            budget:
-              this.expandedBytes ?? artifactExpansionBudgetBytes(initial.size),
+            budget: artifactExpansionBudgetBytes(
+              initial.size,
+              this.expandedBytes,
+            ),
             read,
           });
           return scanned.map(({ counts }) => {

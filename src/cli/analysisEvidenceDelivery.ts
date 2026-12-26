@@ -522,7 +522,7 @@ const budgetDelivery = (
     budget,
     retained: true,
     pageable: true,
-    ...(envelopeBytes === undefined ? {} : { envelopeBytes }),
+    ...(envelopeBytes === undefined ? {} : { envelope: envelopeBytes }),
   });
   return completeBytes === undefined || budget === undefined
     ? undefined

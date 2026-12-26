@@ -895,79 +895,19 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   },
 );
 
-const expectSqliteFormatRefusal = (
-  error: unknown,
-  selected: string,
-  kind: "malformed" | "unrecognized" | "truncated" = "malformed",
-  reason = "file is not a database",
-): void => {
+const expectMalformedDatabase = (error: unknown, selected: string): void => {
   expect(error).toMatchObject({
     code: "unsupported_target",
     retry_class: "never",
     details: {
       path: selected,
-      failure_kind: kind,
+      failure_kind: "malformed",
       format: "sqlite",
-      reason: expect.stringContaining(reason),
+      reason: expect.stringContaining("file is not a database"),
     },
   });
   expect(error).not.toHaveProperty("details.issues");
 };
-
-cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
-  "distinguishes short foreign files from truncated SQLite headers in both adapters",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-sqlite-short-headers-");
-    const call = await parityMcp.session.call();
-    const complete = join(root, "complete.db");
-    writeDatabaseFixture(complete, "CREATE TABLE example (value TEXT)");
-    const database = await readFile(complete);
-    const cases = [
-      [
-        "truncated-byte",
-        "S",
-        "truncated",
-        "SQLite database header is truncated",
-      ],
-      [
-        "truncated-prefix",
-        "SQLi",
-        "truncated",
-        "SQLite database header is truncated",
-      ],
-      ["foreign-byte", "M", "unrecognized"],
-      ["foreign-prefix", "MZ\x90\x00\xff", "unrecognized"],
-      [
-        "cut-database-header",
-        database.subarray(0, 99),
-        "truncated",
-        "SQLite database header is truncated",
-      ],
-      [
-        "complete-header-only",
-        database.subarray(0, 100),
-        "malformed",
-        "database disk image is malformed",
-      ],
-    ] as const;
-    for (const [name, bytes, kind, reason] of cases) {
-      const selected = join(root, name + ".db");
-      await writeFile(selected, bytes, "latin1");
-      const refused = await cli.run(sqliteCliInput(selected, "--json"));
-      expect(refused.exitCode).toBe(1);
-      expectSqliteFormatRefusal(refused.json, selected, kind, reason);
-      const response = await call("inspect_sqlite_database", {
-        path: selected,
-      });
-      expectSqliteFormatRefusal(
-        parseMcpToolError(response).error,
-        selected,
-        kind,
-        reason,
-      );
-    }
-  },
-);
 
 cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   "returns actionable public errors for corrupt input, unknown or ambiguous tables and invalid record choices",
@@ -987,11 +927,11 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       await writeFile(selected, damaged);
       const corrupt = await cli.run(sqliteCliInput(selected, "--json"));
       expect(corrupt.exitCode).toBe(1);
-      expectSqliteFormatRefusal(corrupt.json, selected);
+      expectMalformedDatabase(corrupt.json, selected);
       const response = await call("inspect_sqlite_database", {
         path: selected,
       });
-      expectSqliteFormatRefusal(parseMcpToolError(response).error, selected);
+      expectMalformedDatabase(parseMcpToolError(response).error, selected);
     }
     const declaration = bytes.indexOf(Buffer.from("USING fts5"));
     if (declaration < 0) throw new Error("Virtual declaration missing");

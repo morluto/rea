@@ -1,48 +1,19 @@
-import { EventEmitter, once } from "node:events";
-import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { once } from "node:events";
+import { describe, expect, it, vi } from "vitest";
 import { ProcessOutputTokenScanner } from "./ProcessOutputTokenScanner.js";
-import { ProviderProcessSupervisor } from "./ProviderProcess.js";
+import { supervisedOutput } from "./ProviderProcessOutput.fixture.js";
 
 const MARKER = "java.lang.OutOfMemoryError";
 const EXPECTED_CONTEXT_BYTES = 1024;
 const OOME_LINE =
   "ERROR Abort due to Headless analyzer error: Java heap space (HeadlessAnalyzer) java.lang.OutOfMemoryError: Java heap space";
 
-const cleanups: (() => void)[] = [];
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup();
-});
-
-const supervised = (
-  maxDiagnosticBytes = 64,
-  outputToken: string | null = MARKER,
-) => {
-  const producer = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
-    exitCode: null,
-    signalCode: null,
-    kill: () => false,
-  });
-  const supervisor = new ProviderProcessSupervisor(
-    { process: producer, ownsProcessLifetime: false },
-    {
-      maxDiagnosticBytes,
-      ...(outputToken === null ? {} : { outputToken }),
-    },
-  );
-  cleanups.push(() => {
-    supervisor.dispose();
-    producer.stdout.destroy();
-    producer.stderr.destroy();
-  });
-  return { producer, supervisor };
-};
-
 describe("ProviderProcessSupervisor output marker", () => {
   it("keeps token offsets and context on both streams after capture fills", () => {
-    const { producer, supervisor } = supervised();
+    const { producer, supervisor } = supervisedOutput({
+      maxDiagnosticBytes: 64,
+      outputToken: MARKER,
+    });
     const checkpoint = supervisor.checkpointOutput();
     const progress = `${"x".repeat(200)}\n`;
     producer.stdout.write(progress);
@@ -68,7 +39,10 @@ describe("ProviderProcessSupervisor output marker", () => {
   });
 
   it("excludes earlier markers, including a split marker crossing the checkpoint, and forgets them on reset", () => {
-    const { producer, supervisor } = supervised(0);
+    const { producer, supervisor } = supervisedOutput({
+      maxDiagnosticBytes: 0,
+      outputToken: MARKER,
+    });
     const stale = supervisor.checkpointOutput();
     producer.stderr.write(`${OOME_LINE}\n`);
     const afterOld = supervisor.checkpointOutput();
@@ -88,7 +62,9 @@ describe("ProviderProcessSupervisor output marker", () => {
   });
 
   it("does not scan when no marker is configured", () => {
-    const { producer, supervisor } = supervised(0, null);
+    const { producer, supervisor } = supervisedOutput({
+      maxDiagnosticBytes: 0,
+    });
     const checkpoint = supervisor.checkpointOutput();
     producer.stderr.write(`${OOME_LINE}\n`);
     expect(supervisor.snapshotOutputSince(checkpoint).markers).toBeUndefined();
@@ -179,7 +155,10 @@ it("keeps a confirmed token when a later identifier shares its literal prefix ac
 });
 
 it("omits line context owned by an earlier operation even when the token starts at the checkpoint", () => {
-  const { producer, supervisor } = supervised(0);
+  const { producer, supervisor } = supervisedOutput({
+    maxDiagnosticBytes: 0,
+    outputToken: MARKER,
+  });
   producer.stderr.write("earlier operation: unable to create native thread; ");
   const checkpoint = supervisor.checkpointOutput();
   producer.stderr.write(`${MARKER}: Java heap space\n`);
@@ -196,7 +175,10 @@ it("omits line context owned by an earlier operation even when the token starts 
 it.each(["end", "close"] as const)(
   "confirms a terminal bare token at EOF, with stderr %s",
   async (event) => {
-    const { producer, supervisor } = supervised(0);
+    const { producer, supervisor } = supervisedOutput({
+      maxDiagnosticBytes: 0,
+      outputToken: MARKER,
+    });
     const checkpoint = supervisor.checkpointOutput();
     producer.stderr.write(MARKER);
     expect(supervisor.snapshotOutputSince(checkpoint).markers).toBeUndefined();
