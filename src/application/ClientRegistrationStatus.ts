@@ -666,6 +666,12 @@ export const readClientRegistrationInspections = async (
         commandFacts.identity !== "owned"
           ? commandFacts.identity
           : (duplicates.nonOwned ?? "owned");
+      const setupRepairableImport =
+        effective.importedRegistration === true &&
+        effectiveIdentity === "owned";
+      const launcherRemediationScope = setupRepairableImport
+        ? undefined
+        : launcherRegistrationScope;
       const status = configuredStatus({
         client: effectiveClient,
         command,
@@ -722,7 +728,7 @@ export const readClientRegistrationInspections = async (
                 client,
                 {
                   path: launcherPath,
-                  scope: launcherRegistrationScope,
+                  scope: launcherRemediationScope,
                   setupCommand,
                   preferManaged,
                 },
@@ -735,10 +741,10 @@ export const readClientRegistrationInspections = async (
             ? sharedDisabledActivationRemediation()
             : undefined) ??
           (transientPaths.length > 0 && effectiveIdentity === "owned"
-            ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, setupCommand)}`
+            ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRemediationScope, setupCommand)}`
             : undefined) ??
           (commandFacts.removedInstallation === "nix"
-            ? `The saved launcher points to a REA package removed from the Nix store. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, setupCommand)}`
+            ? `The saved launcher points to a REA package removed from the Nix store. ${remediation(effectiveClient, launcherPath, launcherRemediationScope, setupCommand)}`
             : undefined) ??
           (commandFacts.removedInstallation === "npx" ||
           commandFacts.removedInstallation === "bunx"
@@ -746,13 +752,13 @@ export const readClientRegistrationInspections = async (
                 commandFacts.removedInstallation === "npx"
                   ? "The saved launcher is in an npx cache entry that npm has removed."
                   : "The saved REA launcher has disappeared from the Bun cache."
-              } ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, nixProfile === undefined ? `npx ${PRODUCT_IDENTITY.packageSpecifier} setup` : setupCommand)}`
+              } ${remediation(effectiveClient, launcherPath, launcherRemediationScope, nixProfile === undefined ? `npx ${PRODUCT_IDENTITY.packageSpecifier} setup` : setupCommand)}`
             : undefined) ??
           (commandFacts.installation === "other"
-            ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope, setupCommand)}`
+            ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRemediationScope, setupCommand)}`
             : undefined) ??
           (duplicates.count > 0
-            ? `Multiple "${PRODUCT_IDENTITY.mcpServerKey}" registrations exist in ${configPath}. ${remediation(effectiveClient, configPath, selectedScope, setupCommand)}`
+            ? `Multiple "${PRODUCT_IDENTITY.mcpServerKey}" registrations exist in ${configPath}. ${remediation(effectiveClient, configPath, setupRepairableImport ? undefined : selectedScope, setupCommand)}`
             : undefined),
         activationRemediation: piDisabledConflict
           ? "Open /mcp in Pi and enable the REA server."
@@ -1065,13 +1071,15 @@ const configuredStatus = (input: {
       remediation: null,
       ...(advisory === undefined ? {} : { advisory }),
     };
+  const setupRepairableImport =
+    configuration.importedRegistration === true && commandIdentity === "owned";
   const launcherRepair =
     policyRemediation ??
     (alignmentStale
       ? remediation(
           client,
           launcherConfigPath ?? configPath,
-          launcherScope ?? scope,
+          setupRepairableImport ? undefined : (launcherScope ?? scope),
           setupCommand,
         )
       : undefined);
@@ -1084,7 +1092,7 @@ const configuredStatus = (input: {
       ? remediation(
           client,
           activationConfigPath ?? configPath,
-          activationScope ?? scope,
+          setupRepairableImport ? undefined : (activationScope ?? scope),
           setupCommand,
         )
       : undefined);
@@ -1101,7 +1109,12 @@ const configuredStatus = (input: {
     remediation:
       repairs.length > 0
         ? repairs.join(" ")
-        : remediation(client, configPath, scope, setupCommand),
+        : remediation(
+            client,
+            configPath,
+            setupRepairableImport ? undefined : scope,
+            setupCommand,
+          ),
     ...(advisory === undefined ? {} : { advisory }),
   };
 };

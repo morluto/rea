@@ -177,7 +177,8 @@ export const parseClientRegistrationLauncher = (
     dialect === "opencode" ||
     dialect === "opencode_v2" ||
     dialect === "fx" ||
-    dialect === "kilo"
+    dialect === "kilo" ||
+    dialect === "mimo_code"
       ? arrayLauncherSchema
           .transform(normalizeOpencodeLauncher)
           .safeParse(value)
@@ -263,7 +264,11 @@ export const parseClientRegistrationPolicy = (
       ? ok(parsed.data)
       : err(registrationError(parsed.error));
   }
-  if (client.format === "opencode" || client.format === "kilo") {
+  if (
+    client.format === "opencode" ||
+    client.format === "kilo" ||
+    client.format === "mimo_code"
+  ) {
     const entry = opencodeLauncherSchema
       .extend({
         environment: jsonRecordSchema(z.string()).optional(),
@@ -433,11 +438,19 @@ export const replaceClientRegistrationLauncher = (
             inheritsGooseEnvironmentAlias(inherited)))
       )
         delete defaults[key];
+  const normalizedDisabled = (row: Record<string, unknown>): unknown =>
+    dialect === "opencode"
+      ? openCodeDisabled(row, dialect)
+      : row.enabled !== undefined
+        ? typeof row.enabled === "boolean"
+          ? !row.enabled
+          : row.enabled
+        : row.disabled;
   if (
-    dialect === "opencode" &&
-    (openCodeDisabled(retained, dialect) !== undefined ||
+    (dialect === "opencode" || dialect === "mimo_code") &&
+    (normalizedDisabled(retained) !== undefined ||
       (inheritedPolicy.success &&
-        openCodeDisabled(inheritedPolicy.data, dialect) !== undefined))
+        normalizedDisabled(inheritedPolicy.data) !== undefined))
   )
     delete defaults.enabled;
   const launcher = clientRegistrationLauncherEntry(dialect, command);

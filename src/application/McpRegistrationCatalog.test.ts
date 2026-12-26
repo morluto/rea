@@ -295,6 +295,7 @@ const REVIEWED_CLIENT_IDS = [
   "mastracode",
   "muse-code",
   "mcporter",
+  "mimo-code",
   "opencode",
   "pi",
   "vscode",

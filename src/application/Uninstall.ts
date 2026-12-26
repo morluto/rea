@@ -20,6 +20,10 @@ import {
   removeManagedSkills,
 } from "./UninstallDataAndSkills.js";
 import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
+import {
+  mimoCodeClaudeImportPaths,
+  readMimoCodeClaudeImport,
+} from "./MimoCodeClaudeImport.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import {
@@ -728,7 +732,9 @@ export const systemUninstallHost = (
           }
         }
         if (
-          (client.format === "opencode" || client.format === "kilo") &&
+          (client.format === "opencode" ||
+            client.format === "kilo" ||
+            client.format === "mimo_code") &&
           (removal.value.removeNative || removal.value.legacyPath !== undefined)
         ) {
           const originalLayers: ClientConfigurationSource[] = [];
@@ -790,6 +796,27 @@ export const systemUninstallHost = (
             inlineRegistrationOrigins(client).length > 0
               ? inline.path
               : undefined;
+          if (client.format === "mimo_code" && remaining === undefined) {
+            const imported = await readMimoCodeClaudeImport(
+              mimoCodeClaudeImportPaths(
+                client.claudeImportPaths ?? [],
+                process.cwd(),
+                platform,
+              ),
+              resources,
+            );
+            if (!imported.ok)
+              return item(client.name, "failed", imported.error.detail);
+            if (
+              imported.value !== undefined &&
+              enabledRegistration(imported.value.entry)
+            )
+              return item(
+                client.name,
+                "failed",
+                `Removing REA's native MiMo Code registration would expose the "${PRODUCT_IDENTITY.mcpServerKey}" registration MiMo Code imports from Claude Code settings in ${imported.value.path}, which REA does not edit, so it would stay in effect; no change was made. Remove that registration from ${imported.value.path}, then rerun uninstall.`,
+              );
+          }
           if (altersEffectiveRegistration)
             return item(
               client.name,
@@ -798,7 +825,9 @@ export const systemUninstallHost = (
                 ? `${overriding} sets REA's ${PRODUCT_IDENTITY.mcpServerKey} registration and REA does not edit it, so it stays in effect; no change was made. Remove the ${PRODUCT_IDENTITY.mcpServerKey} server from ${overriding}, then rerun uninstall.${inlineCaution(client)}`
                 : client.format === "opencode"
                   ? "Removing REA's registration would activate or change an unowned OpenCode registration in another configuration layer, including a possible V1 fallback; no change was made. Remove or replace that registration manually, then rerun uninstall."
-                  : `Removing REA's registration would activate or change a registration that another Kilo configuration layer${inline === undefined ? "" : ` or ${inline.origin}, which REA does not edit,`} keeps in effect; no change was made. Remove or replace that registration manually, then rerun uninstall.`,
+                  : client.format === "mimo_code"
+                    ? "Removing REA's registration would activate or change an unowned MiMo Code registration in another configuration layer; no change was made. Remove or replace that registration manually, then rerun uninstall."
+                    : `Removing REA's registration would activate or change a registration that another Kilo configuration layer${inline === undefined ? "" : ` or ${inline.origin}, which REA does not edit,`} keeps in effect; no change was made. Remove or replace that registration manually, then rerun uninstall.`,
             );
         }
         if (client.readOnlyLowerLayers === true && removal.value.removeNative) {

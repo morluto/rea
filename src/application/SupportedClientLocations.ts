@@ -326,7 +326,7 @@ const devinProjectConfigurationPaths = (
 };
 
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "name" | "format"> & {
+  client: Pick<SetupClient, "name" | "format" | "openCodeUserOverridePaths"> & {
     readonly markerPath?: string;
   },
   projectDirectory: string,
@@ -372,6 +372,30 @@ export const clientProjectConfigurationPaths = (
       platform,
       client.markerPath,
     );
+  if (client.format === "mimo_code" && purpose === "uninstall") return ok([]);
+  if (client.format === "mimo_code") {
+    const ancestors = gitAncestorDirectories(
+      projectDirectory,
+      paths,
+      "MiMo Code",
+    );
+    if (!ancestors.ok) return ancestors;
+    return ok([
+      ...ancestors.value.flatMap((directory) =>
+        MIMO_CODE_CONFIGURATION_FILES.map((name) =>
+          paths.join(directory, name),
+        ),
+      ),
+      ...ancestors.value
+        .toReversed()
+        .flatMap((directory) =>
+          MIMO_CODE_CONFIGURATION_FILES.map((name) =>
+            paths.join(directory, ".mimocode", name),
+          ),
+        ),
+      ...(client.openCodeUserOverridePaths ?? []),
+    ]);
+  }
   if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;
@@ -537,6 +561,109 @@ export const existingOpenCodeConfigPath = (
       context.platform,
     )
   );
+};
+
+const MIMO_CODE_CONFIGURATION_FILES = ["mimocode.json", "mimocode.jsonc"];
+
+export const mimoCodeImportsClaudeMcp = (
+  env: ClientPathContext["env"],
+): boolean =>
+  ![
+    env.MIMOCODE_DISABLE_CLAUDE_CODE_MCP,
+    env.MIMOCODE_DISABLE_CLAUDE_CODE,
+  ].some((value) => ["true", "1"].includes(value?.toLowerCase() ?? ""));
+
+export const mimoCodeUserOverridePaths = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): readonly string[] => [
+  ...MIMO_CODE_CONFIGURATION_FILES.map((name) =>
+    joinClientPath(home, platform, ".mimocode", name),
+  ),
+  ...(env.MIMOCODE_CONFIG_DIR === undefined || env.MIMOCODE_CONFIG_DIR === ""
+    ? []
+    : MIMO_CODE_CONFIGURATION_FILES.map((name) =>
+        resolveForPlatformIfQualified(
+          env.MIMOCODE_CONFIG_DIR ?? "",
+          platform,
+          name,
+        ),
+      )),
+];
+
+const mimoCodeConfigDirectory = (
+  context: ClientPathContext,
+): ClientPathResult => {
+  const mimoHome = context.env.MIMOCODE_HOME;
+  if (mimoHome !== undefined && mimoHome !== "") {
+    const pathApi = context.platform === "win32" ? win32 : posix;
+    if (!pathApi.isAbsolute(mimoHome))
+      return err({
+        path: mimoHome,
+        message: `MIMOCODE_HOME must be an absolute path, got ${JSON.stringify(mimoHome)}. Set it to an absolute path or unset it, then rerun.`,
+      });
+    return ok(joinClientPath(mimoHome, context.platform, "config"));
+  }
+  return ok(
+    joinClientPath(
+      xdgConfigHomeOrDefault(context),
+      context.platform,
+      "mimocode",
+    ),
+  );
+};
+
+export const mimoCodeConfigurationPaths = (
+  context: ClientPathContext,
+): readonly string[] => {
+  const directory = mimoCodeConfigDirectory(context);
+  if (!directory.ok) return [];
+  const global = ["config.json", ...MIMO_CODE_CONFIGURATION_FILES].map((name) =>
+    joinClientPath(directory.value, context.platform, name),
+  );
+  const explicit = context.env.MIMOCODE_CONFIG;
+  return [
+    ...global,
+    ...(explicit === undefined || explicit === ""
+      ? []
+      : [resolveForPlatformIfQualified(explicit, context.platform)]),
+    ...mimoCodeUserOverridePaths(context),
+  ];
+};
+
+export const mimoCodeLocation = (
+  context: ClientPathContext,
+): Result<ClientLocation, ClientPathFailure> => {
+  const directory = mimoCodeConfigDirectory(context);
+  if (!directory.ok) return directory;
+  const explicit = context.env.MIMOCODE_CONFIG;
+  const configDir = context.env.MIMOCODE_CONFIG_DIR;
+  const overridden = configDir !== undefined && configDir !== "";
+  const selected = overridden
+    ? MIMO_CODE_CONFIGURATION_FILES.map((name) =>
+        resolveForPlatformIfQualified(configDir, context.platform, name),
+      )
+    : explicit !== undefined && explicit !== ""
+      ? [resolveForPlatformIfQualified(explicit, context.platform)]
+      : ["config.json", ...MIMO_CODE_CONFIGURATION_FILES].map((name) =>
+          joinClientPath(directory.value, context.platform, name),
+        );
+  const candidates = overridden
+    ? selected
+    : [...selected, ...mimoCodeUserOverridePaths(context)];
+  const existing = candidates.toReversed().find((path) => {
+    try {
+      lstatSync(path);
+      return true;
+    } catch (cause: unknown) {
+      return !isEnoentError(cause);
+    }
+  });
+  return ok({
+    configPath: existing ?? selected.at(-1) ?? directory.value,
+    markerPath: directory.value,
+  });
 };
 
 export const geminiSettings = ({
