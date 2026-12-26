@@ -46,6 +46,7 @@ import {
   type LinuxCgroupMemoryState,
 } from "../process/LinuxCgroupMemory.js";
 import { PendingOperations } from "../process/PendingOperations.js";
+import type { AttachedLocalSocket } from "../process/LocalSocketConnection.js";
 import {
   JsonLineBridgeReader,
   type JsonLineBridgeFailure,
@@ -195,8 +196,7 @@ export class GhidraClient {
     number,
     Result<JsonValue, GhidraSessionError>
   >();
-  #socket: Socket | undefined;
-  #detachSocket: (() => void) | undefined;
+  #transport: AttachedLocalSocket | undefined;
   #launch: GhidraLaunch | undefined;
   #process: ProviderProcessSupervisor | undefined;
   readonly #roots: BridgeRuntimeRoots = { runtimeRoot: undefined };
@@ -297,12 +297,6 @@ export class GhidraClient {
     },
     fail: (failure) => this.#abortReplyStream(failure),
   });
-  readonly #onSocketData = (chunk: Buffer): void => {
-    this.#replies.push(chunk);
-  };
-  readonly #onSocketEnd = (): void => {
-    this.#replies.finish();
-  };
   readonly #onSocketError = (): void => {
     this.#failAll(this.#failure("process", "Ghidra bridge socket failed"));
   };
@@ -1612,12 +1606,19 @@ export class GhidraClient {
         this.#process?.observedExit() !== undefined
       )
         return completed;
-      this.#detachSocket?.();
-      this.#detachSocket = undefined;
-      this.#socket?.destroy();
-      this.#socket = undefined;
+      this.#releaseSocket();
       this.#replies.reset();
     }
+  }
+
+  get #socket(): Socket | undefined {
+    return this.#transport?.socket;
+  }
+
+  #releaseSocket(): void {
+    this.#transport?.detach();
+    this.#transport?.socket.destroy();
+    this.#transport = undefined;
   }
 
   async #connect(
@@ -1632,15 +1633,13 @@ export class GhidraClient {
       isClosed: () => this.#closing,
       processExited: () => this.#process?.observedExit() !== undefined,
       handlers: {
-        data: this.#onSocketData,
-        end: this.#onSocketEnd,
+        reader: this.#replies,
         error: this.#onSocketError,
         close: this.#onSocketClose,
       },
     });
     if (!connected.ok) return connected;
-    this.#socket = connected.value.socket;
-    this.#detachSocket = connected.value.detach;
+    this.#transport = connected.value;
     return ok(undefined);
   }
 
@@ -1737,10 +1736,7 @@ export class GhidraClient {
           );
       }
       this.#failAll(this.#failure("process", "Ghidra session closed"));
-      this.#detachSocket?.();
-      this.#detachSocket = undefined;
-      socket?.destroy();
-      this.#socket = undefined;
+      this.#releaseSocket();
       if (this.#process !== undefined) {
         await this.#process.waitForExit(500);
         this.#processSnapshot = this.#process.snapshot();

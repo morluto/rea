@@ -136,7 +136,15 @@ it("detaches only the listeners owned by a bridge session", () => {
     const record = () => {
       observed.push(label);
     };
-    return { data: record, end: record, error: record, close: record };
+    const reader = {
+      push(chunk: Buffer) {
+        observed.push(`${label} data ${chunk.toString("utf8")}`);
+      },
+      finish() {
+        observed.push(`${label} end`);
+      },
+    };
+    return { reader, error: record, close: record };
   };
   const first = attachLocalSocket(socket, handlers("first"));
   const next = attachLocalSocket(socket, handlers("next"));
@@ -144,7 +152,10 @@ it("detaches only the listeners owned by a bridge session", () => {
     first.detach();
     first.detach();
     socket.emit("data", Buffer.from("ok"));
-    expect(observed).toEqual(["next"]);
+    socket.emit("end");
+    socket.emit("error", new Error("test"));
+    socket.emit("close");
+    expect(observed).toEqual(["next data ok", "next end", "next", "next"]);
     expect(events.map((event) => socket.listenerCount(event))).toEqual(
       before.map((count) => count + 1),
     );
