@@ -23,7 +23,8 @@ export interface MfcFixtureClass {
   readonly create?: boolean;
   readonly base?:
     | string
-    | { readonly ordinal: number }
+    | { readonly ordinal: number; readonly loaded?: true }
+    | { readonly returns: null }
     | { readonly rva: number };
   readonly vftables?: readonly MfcFixtureVftable[];
 }
@@ -134,6 +135,24 @@ export const buildMfcImage = (
           ? relative([0x48, 0xff, 0x25], rva, slot)
           : absolute([0xff, 0x25], slot),
     );
+  const loading = (slot: number): number =>
+    emit((rva) =>
+      machine === "arm64"
+        ? code(
+            adrp(rva, slot, 8),
+            0xf9400000 | (((slot & 0xfff) / 8) << 10) | (8 << 5),
+            0xd65f03c0,
+          )
+        : machine === "x64"
+          ? relative([0x48, 0x8b, 0x05], rva, slot, [0xc3])
+          : absolute([0xa1], slot, [0xc3]),
+    );
+  const returningNull = (): number =>
+    emit(() =>
+      machine === "arm64"
+        ? code(0xd2800000, 0xd65f03c0)
+        : Buffer.from([0x33, 0xc0, 0xc3]),
+    );
   const jumping = (target: number): number =>
     emit((rva) =>
       machine === "arm64"
@@ -199,11 +218,14 @@ export const buildMfcImage = (
         baseField,
         getters ? returning(records.get(base)!) : records.get(base)!,
       );
-    else if (base !== undefined)
+    else if (base !== undefined && "ordinal" in base) {
+      const slot = importSlot(base.ordinal);
       pointer(
         baseField,
-        "ordinal" in base ? importing(importSlot(base.ordinal)) : base.rva,
+        base.loaded === true ? loading(slot) : importing(slot),
       );
+    } else if (base !== undefined)
+      pointer(baseField, "rva" in base ? base.rva : returningNull());
     const getter = returning(record);
     for (const vftable of entry.vftables ?? []) {
       const { type, serialize, thunkedGetter } = vftable;

@@ -232,18 +232,17 @@ describe("tools/list pagination", () => {
   });
 });
 
-describe("tools/list page sizing cancellation", () => {
+describe("tools/list page cancellation", () => {
   it.each([
-    { pageKind: "initial", bytes: 128 * 1_024, crossesCheckpoint: true },
-    { pageKind: "resumed", bytes: 128 * 1_024, crossesCheckpoint: true },
-    {
-      pageKind: "short initial",
-      bytes: PAGING_TEST_PAGE_BUDGET_BYTES,
-      crossesCheckpoint: false,
-    },
+    ["initial", "sizing", 128 * 1_024],
+    ["resumed", "sizing", 128 * 1_024],
+    ["initial", "sizing", PAGING_TEST_PAGE_BUDGET_BYTES],
+    ["initial", "digest", PAGING_TEST_PAGE_BUDGET_BYTES],
+    ["resumed", "digest", PAGING_TEST_PAGE_BUDGET_BYTES],
   ] as const)(
-    "stops sizing a catalog page when the SDK caller cancels ($pageKind request)",
-    async ({ pageKind, bytes, crossesCheckpoint }) => {
+    "stops the %s page when the SDK caller cancels during %s at %i bytes",
+    async (pageKind, stage, bytes) => {
+      const crossesCheckpoint = bytes > PAGING_TEST_PAGE_BUDGET_BYTES;
       const budget = pageBudget(bytes);
       const { server } = createCatalogServer(
         crossesCheckpoint ? 200 : SMALL_PAGED_CATALOG_SIZE,
@@ -253,9 +252,16 @@ describe("tools/list page sizing cancellation", () => {
       const controller = new AbortController();
       const offered = vi.spyOn(ErrorEvidenceTransport.prototype, "send");
       const wire = vi.spyOn(InMemoryTransport.prototype, "send");
-      const digest = vi.spyOn(canonicalDigest, "digestCanonicalValue");
-      const measure = jsonSerialization.jsonByteLength;
       let armed = false;
+      const calculate = canonicalDigest.digestCanonicalValue;
+      const digest = vi
+        .spyOn(canonicalDigest, "digestCanonicalValue")
+        .mockImplementation((...args) => {
+          if (armed && stage === "digest" && args[1] === "tools/list")
+            setImmediate(() => controller.abort());
+          return calculate(...args);
+        });
+      const measure = jsonSerialization.jsonByteLength;
       let sized = 0;
       const sizing = vi
         .spyOn(jsonSerialization, "jsonByteLength")
@@ -269,7 +275,8 @@ describe("tools/list page sizing cancellation", () => {
             value.name.startsWith("pagination_tool_")
           ) {
             sized++;
-            if (sized === 1) setImmediate(() => controller.abort());
+            if (stage === "sizing" && sized === 1)
+              setImmediate(() => controller.abort());
           }
           return measure(value, maximum);
         });
@@ -311,12 +318,13 @@ describe("tools/list page sizing cancellation", () => {
               message.params?.requestId === reply.id,
           ),
         ).toBe(true);
-        expect(sized).toBeGreaterThan(0);
+        if (stage === "digest" && pageKind === "resumed") expect(sized).toBe(0);
+        else expect(sized).toBeGreaterThan(0);
         if (crossesCheckpoint)
           expect(sized).toBeLessThan(expected.result.tools.length);
         expect(
           digest.mock.calls.filter(([, context]) => context === "tools/list"),
-        ).toHaveLength(pageKind === "resumed" ? 1 : 0);
+        ).toHaveLength(pageKind === "resumed" || stage === "digest" ? 1 : 0);
 
         armed = false;
         await expect(client.ping()).resolves.toEqual({});

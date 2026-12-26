@@ -15,7 +15,7 @@ import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
-  AnalysisResourceConstraintError,
+  parameterFileSizeConstraint,
 } from "../../domain/analysisErrorCore.js";
 import {
   windowsShortcutBudgetLimit,
@@ -209,19 +209,12 @@ const windowsShortcutFailure = (
       return undefined;
     },
     fileSize: (failure) =>
-      new AnalysisResourceConstraintError(
+      parameterFileSizeConstraint(
         OPERATION,
-        "file-size",
         failure.message,
-        { max_file_bytes: input.max_file_bytes },
-        {
-          cause: failure,
-          retryable: false,
-          limit: windowsShortcutBudgetLimit(
-            "max_file_bytes",
-            input.max_file_bytes,
-          ),
-        },
+        windowsShortcutBudgetLimit("max_file_bytes", input.max_file_bytes),
+        failure.observedBytes,
+        { cause: failure },
       ),
   });
 };
