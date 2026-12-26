@@ -42,7 +42,7 @@ REA MCP launches the same Python adapter as the CLI. It does not require the [ve
 
 ## What the owned interpreter does
 
-REA starts the interpreter in isolated mode with UTF-8 stdio and bytecode generation disabled (`python -I -B -X utf8 -u bridge.py --api-dir <install>/python`). It sets `BN_DISABLE_USER_PLUGINS=1`, `BN_DISABLE_REPOSITORY_PLUGINS=1` and `BN_DISABLE_USER_SETTINGS=1`. Binary Ninja still maintains its own user directory, including its license and `lastrun` state, when it starts. REA owns the process through its usual Windows Job Object or POSIX process-group supervision and stops it on close, cancellation and failure.
+REA starts the isolated interpreter in the selected installation’s `python` directory with UTF-8 stdio and bytecode generation disabled (`python -I -B -X utf8 -u bridge.py --api-from-cwd`). The bridge checks that Python selected `binaryninja/__init__.py` in that directory before importing the package. REA checks the directory reported by the bridge before opening the target. It sets `BN_DISABLE_USER_PLUGINS=1`, `BN_DISABLE_REPOSITORY_PLUGINS=1` and `BN_DISABLE_USER_SETTINGS=1`. Binary Ninja still maintains its own user directory, including its license and `lastrun` state, when it starts. REA owns the process through its usual Windows Job Object or POSIX process-group supervision and stops it on close, cancellation and failure.
 
 If startup fails, check `details.diagnostics.bridge_code`. With `import_failed`, Python could not import the selected API. With `initialization_failed`, Python imported the API but Binary Ninja failed while reporting its engine details. This can include a license refusal. Read the engine message, correct the cause and retry the operation in the same MCP session. REA starts a fresh interpreter.
 

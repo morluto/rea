@@ -19,12 +19,7 @@ const ready = {
     mode !== "repository-plugins" &&
     process.env.BN_DISABLE_REPOSITORY_PLUGINS === "1",
   python_version: "3.13.14",
-  api_dir:
-    mode === "wrong-api"
-      ? "/other/api"
-      : process.argv.includes("--api-dir")
-        ? process.argv[process.argv.indexOf("--api-dir") + 1]
-        : "fixture",
+  api_dir: mode === "wrong-api" ? "/other/api" : process.cwd(),
   user_plugins_disabled: process.env.BN_DISABLE_USER_PLUGINS === "1",
   user_settings_disabled: process.env.BN_DISABLE_USER_SETTINGS === "1",
   pid: process.pid,

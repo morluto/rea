@@ -1117,12 +1117,10 @@ def read_requests(session: Session, stdin: Any, writer: ProtocolWriter) -> int:
 
 
 def main(argv: Sequence[str]) -> int:
-    if len(argv) != 3 or argv[1] != "--api-dir":
-        sys.stderr.write(
-            "usage: rea_binaryninja_bridge.py --api-dir <binaryninja python directory>\n"
-        )
+    if len(argv) != 2 or argv[1] != "--api-from-cwd":
+        sys.stderr.write("usage: rea_binaryninja_bridge.py --api-from-cwd\n")
         return 2
-    api_dir = argv[2]
+    api_dir = os.getcwd()
     writer = ProtocolWriter()
     sys.path.insert(0, api_dir)
     try:

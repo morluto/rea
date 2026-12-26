@@ -576,10 +576,22 @@ class ReplyBudgetTest(unittest.TestCase):
 
 
 class ApiSelectionTest(unittest.TestCase):
+    def test_rejects_directory_arguments_before_searching_for_the_package(self):
+        with (
+            patch.object(sys, "path", list(sys.path)),
+            patch.object(sys, "stderr", io.StringIO()),
+            patch.object(bridge, "ProtocolWriter", return_value=Writer()),
+            patch.object(importlib.util, "find_spec", return_value=None) as find_spec,
+        ):
+            code = bridge.main(["bridge.py", "--api-dir", "/other/python"])
+            self.assertEqual(code, 2)
+            find_spec.assert_not_called()
+
     def test_import_uses_the_selected_package_even_with_another_installation(self):
         for selection in ("installed", "missing", "preloaded"):
             with self.subTest(selection=selection), tempfile.TemporaryDirectory() as root:
-                selected = Path(root, "selected", "python")
+                selected = Path(root, "selected installation", "python").resolve()
+                selected.mkdir(parents=True)
                 other = Path(root, "other", "python")
                 other_package = other / "binaryninja"
                 other_package.mkdir(parents=True)
@@ -608,10 +620,16 @@ class ApiSelectionTest(unittest.TestCase):
                     if selection == "preloaded":
                         importlib.import_module("binaryninja")
                         marker.unlink()
-                    code = bridge.main(["bridge.py", "--api-dir", str(selected)])
+                    previous = os.getcwd()
+                    try:
+                        os.chdir(selected)
+                        code = bridge.main(["bridge.py", "--api-from-cwd"])
+                    finally:
+                        os.chdir(previous)
                     self.assertFalse(marker.exists(), "an unselected package ran")
                     if selection == "installed":
                         self.assertEqual(code, 0, writer.frames)
+                        self.assertEqual(serve.call_args.args[1], str(selected))
                         loaded = serve.call_args.args[0]
                         self.assertTrue(Path(loaded.__file__).samefile(package / "__init__.py"))
                     else:

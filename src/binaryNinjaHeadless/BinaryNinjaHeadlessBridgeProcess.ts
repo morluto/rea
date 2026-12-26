@@ -70,6 +70,7 @@ interface PendingRequest {
 
 export interface BinaryNinjaHeadlessBridgeProcessOptions {
   readonly command: string;
+  readonly cwd: string;
   readonly arguments: readonly string[];
 
   readonly env: Readonly<NodeJS.ProcessEnv>;
@@ -126,6 +127,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
     try {
       spawned = await (this.#options.launcher ?? spawnOwnedProviderProcess)({
         command: this.#options.command,
+        cwd: this.#options.cwd,
         arguments: [...this.#options.arguments],
         runId: this.runId,
         env: { ...this.#options.env },

@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, symlink } from "node:fs/promises";
 import { expect } from "vitest";
 
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -7,11 +7,17 @@ import { createBinaryNinjaHeadlessFixture } from "../../fixtures/binaryNinjaHead
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 
 workspaceCliTest(
-  "binds complete function Evidence to the selected headless API and closes the view",
+  "binds complete function Evidence to a symlinked headless API and closes the view",
   async ({ cli, processes, workspace }) => {
     const fixture = await createBinaryNinjaHeadlessFixture(
       workspace,
       processes,
+    );
+    const alias = workspace.path("Selected installation");
+    await symlink(
+      fixture.environment.BINARY_NINJA_INSTALL_DIR,
+      alias,
+      "junction",
     );
     const result = await cli.run({
       arguments: [
@@ -25,7 +31,10 @@ workspaceCliTest(
         "--json",
       ],
       freshProcess: true,
-      environment: fixture.environment,
+      environment: {
+        ...fixture.environment,
+        BINARY_NINJA_INSTALL_DIR: alias,
+      },
     });
     expect(result.exitCode, result.stderr).toBe(0);
     const evidence = parseEvidence(result.json);

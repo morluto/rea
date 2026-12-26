@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -47,7 +47,7 @@ const installation: AvailableBinaryNinjaHeadlessInstallation = {
   status: "available",
   installDir: "/opt/binaryninja",
   installDirSource: "setting",
-  apiDir: "/opt/binaryninja/python",
+  apiDir: dirname(fixturePath),
   pythonPath: "/usr/bin/python3",
   pythonSource: "setting",
 };
@@ -74,6 +74,7 @@ const fixtureLauncher = (
       process.execPath,
       [fixturePath, mode, ...options.arguments],
       {
+        cwd: options.cwd,
         stdio: ["pipe", "pipe", "pipe"],
         env: {
           ...options.hostEnvironment,
@@ -174,9 +175,9 @@ describe("Binary Ninja headless inventories", () => {
           "utf8",
           "-u",
           bridgeScriptPath,
-          "--api-dir",
-          installation.apiDir,
+          "--api-from-cwd",
         ],
+        cwd: installation.apiDir,
         env: BINARY_NINJA_BRIDGE_ENVIRONMENT,
         stdin: "pipe",
       });

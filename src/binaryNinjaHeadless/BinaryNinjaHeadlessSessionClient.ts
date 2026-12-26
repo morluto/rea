@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import type { Logger } from "pino";
 import { binaryNinjaFailureDialect } from "./BinaryNinjaHeadlessFailures.js";
 
@@ -54,20 +55,6 @@ export const BINARY_NINJA_BRIDGE_ENVIRONMENT: Readonly<NodeJS.ProcessEnv> =
     BN_DISABLE_REPOSITORY_PLUGINS: "1",
     BN_DISABLE_USER_SETTINGS: "1",
   });
-
-export const binaryNinjaBridgeArguments = (
-  bridgeScriptPath: string,
-  apiDir: string,
-): readonly string[] => [
-  "-I",
-  "-B",
-  "-X",
-  "utf8",
-  "-u",
-  bridgeScriptPath,
-  "--api-dir",
-  apiDir,
-];
 
 export interface BinaryNinjaHeadlessSessionClientOptions extends BinaryNinjaRegexOptions {
   readonly target: BinaryTarget;
@@ -304,12 +291,19 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
   ): Promise<StartedBridge> {
     if (deadline.signal.aborted) throw cancelledBy(operation, deadline.signal);
     const { installation, target } = this.#options;
+    const resolvedApiDir = realpathSync.native(installation.apiDir);
     const bridge = new BinaryNinjaHeadlessBridgeProcess({
       command: installation.pythonPath,
-      arguments: binaryNinjaBridgeArguments(
+      cwd: resolvedApiDir,
+      arguments: [
+        "-I",
+        "-B",
+        "-X",
+        "utf8",
+        "-u",
         this.#options.bridgeScriptPath,
-        installation.apiDir,
-      ),
+        "--api-from-cwd",
+      ],
       env: BINARY_NINJA_BRIDGE_ENVIRONMENT,
       hostEnvironment: this.#options.hostEnvironment,
       platform: this.#options.platform,
@@ -336,7 +330,7 @@ export class BinaryNinjaHeadlessSessionClient implements AnalysisClient {
         throw new AnalysisProtocolError(
           "Binary Ninja did not report an isolated headless interpreter. No target was opened.",
         );
-      if (ready.api_dir !== installation.apiDir)
+      if (ready.api_dir !== resolvedApiDir)
         throw new AnalysisProtocolError(
           "Binary Ninja reported a different API directory. No target was opened.",
         );
