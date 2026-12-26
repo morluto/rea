@@ -1,6 +1,8 @@
 import type { Transform } from "node:stream";
 import * as zlib from "node:zlib";
 
+import { Budget } from "../../domain/budget.js";
+
 import {
   MACOS_PKG_FORMAT,
   macosPkgLimitFailure,
@@ -11,6 +13,7 @@ import { err, ok, type Result } from "../../domain/result.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import { nodeCodecResult } from "../../kernel/nodeCodecResult.js";
 import {
+  chargeArtifactExpansion,
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   malformedArtifact,
@@ -78,11 +81,13 @@ export const extractedSizeLimitError = (
 export const extractedSizeMismatchError = (
   path: string,
   declaredSize: number,
-  actualLength: number,
-): MacosPkgParseError =>
+  decoded: number | { readonly lowerBound: number },
+) =>
   malformedInput(
     MACOS_PKG_FORMAT,
-    `${path} extracted size ${String(declaredSize)} does not match the ${String(actualLength)}-byte decoded member`,
+    typeof decoded === "number"
+      ? `${path} extracted size ${String(declaredSize)} does not match the ${String(decoded)}-byte decoded member`
+      : `${path} declares ${String(declaredSize)} extracted bytes but decoding produced at least ${String(decoded.lowerBound)} bytes`,
     { field: "extracted-size" },
   );
 
@@ -194,7 +199,7 @@ export const createBoundedXarInflate = (
   archivedBytes: number,
 ): Transform => {
   const inflate = zlib.createInflate();
-  let emitted = 0;
+  const budget = new Budget(maxOutputBytes);
   const push = inflate.push.bind(inflate);
   inflate.push = ((chunk: unknown, encoding?: BufferEncoding) => {
     if (chunk === null && inflate.bytesWritten < archivedBytes) {
@@ -212,17 +217,14 @@ export const createBoundedXarInflate = (
       return false;
     }
     if (chunk !== null && chunk !== undefined) {
-      emitted += (chunk as Buffer).length;
-      if (emitted > maxOutputBytes) {
-        inflate.destroy(
-          artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            maxOutputBytes,
-            "bytes",
-            emitted,
-            "memory",
-          ),
-        );
+      const refusal = chargeArtifactExpansion(
+        budget,
+        (chunk as Buffer).length,
+        "memory",
+        "lower-bound",
+      );
+      if (refusal !== undefined) {
+        inflate.destroy(refusal);
         return false;
       }
     }

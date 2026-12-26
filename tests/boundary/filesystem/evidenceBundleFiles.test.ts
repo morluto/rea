@@ -9,6 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { getHeapStatistics } from "node:v8";
 
 import { describe, expect, it, vi } from "vitest";
@@ -40,6 +41,7 @@ import {
 import { writeTextParts } from "../../../src/resources/TextFileWrite.js";
 import { failFileReadAfterAbort } from "../../support/failFileReadAfterAbort.js";
 import { holdFirstFileRead } from "../../support/holdFirstFileRead.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import { JsonInputPhysicalReadFailure } from "../../../src/application/JsonInputFile.js";
 import {
   createEvidenceBundle,
@@ -49,7 +51,11 @@ import {
   isImmutableEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { analysisViewLayoutEvidence } from "../../fixtures/analysisView.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { CliOutcome } from "../../../src/cliLogging.js";
+import {
+  publishCliAnalysisEvidence,
+  publishCliEvidenceOutcome,
+} from "../../../src/cli/analysisEvidenceDelivery.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import * as processCaptureParsing from "../../../src/domain/process/processCaptureParsing.js";
@@ -200,8 +206,8 @@ it("preserves tagged refusal JSON without interpreting Evidence-shaped fields", 
     evidence_id: "caller-selected diagnostic",
     normalized_result: { partial: true },
   };
-  const delivered = await publishCliAnalysisEvidence(
-    { ok: false, error: refusal },
+  const { value: delivered } = await publishCliEvidenceOutcome(
+    new CliOutcome(refusal, { kind: "command" }),
     {
       operation: "inspect_artifact",
       signal: new AbortController().signal,
@@ -240,7 +246,7 @@ it("merges CLI identities for repeated inspection sources", async () => {
     "./selected",
   );
   const path = join(root, "cli.json");
-  const delivered = await publishCliAnalysisEvidence(
+  const { value: delivered } = await publishCliAnalysisEvidence(
     { ok: true, value: complete },
     {
       operation: "inspect_artifact",
@@ -268,7 +274,7 @@ it("retains a malformed artifact parent and refuses its publication", async () =
     { id: "fixture", name: "Fixture", version: "1" },
     { operation: "inspect_artifact", parameters: {}, result: {} },
   );
-  const cli = await publishCliAnalysisEvidence(
+  const { value: cli } = await publishCliAnalysisEvidence(
     { ok: true, value: evidence },
     {
       operation: "inspect_artifact",
@@ -308,7 +314,7 @@ it.each([undefined, "../selected-link/./artifact"])(
         : withEvidenceCallerInputPath(original, callerInputPath, {
             operations_path: "./query 雪.graphql",
           });
-    const output = await publishCliAnalysisEvidence(
+    const { value: output } = await publishCliAnalysisEvidence(
       { ok: true, value: parent },
       {
         operation: parent.operation,
@@ -701,6 +707,125 @@ const writeParts = (
   withArtifactResourceScope((resources) =>
     writeTextParts(parts, path, overwrite, resources, cancellation),
   );
+
+it.each([
+  { overwrite: false, retryFails: false },
+  { overwrite: true, retryFails: true },
+])(
+  "cancels an export waiting for earlier staged cleanup (overwrite: $overwrite, retry fails: $retryFails)",
+  async ({ overwrite, retryFails }) => {
+    const root = await createTestTempDirectory("rea-export-admission-cancel-");
+    const earlier = join(root, "earlier.json");
+    const destination = join(root, "cancelled.json");
+    const peer = join(root, "peer.json");
+    if (overwrite) await writeFile(destination, "caller-owned contents");
+    const value = createEvidenceBundle([]);
+    const resources = new ArtifactResourceScope();
+    const admission = vi.spyOn(resources, "run");
+    const retry = phaseGate();
+    const controller = new AbortController();
+    const reason = new Error("cancel queued Evidence export");
+    const pending: Promise<unknown>[] = [];
+    const originalClose = OwnedStagedOutput.prototype.close;
+    const close = vi
+      .spyOn(OwnedStagedOutput.prototype, "close")
+      .mockRejectedValueOnce(new Error("earlier staged cleanup failed"))
+      .mockImplementationOnce(async function (this: OwnedStagedOutput) {
+        await retry.hold();
+        if (retryFails) throw new Error("earlier staged cleanup remains busy");
+        await originalClose.call(this);
+      });
+    try {
+      const first = await writeEvidenceBundle(value, earlier, false, resources);
+      if (first.ok)
+        throw new Error("Expected an earlier retained staging owner");
+      const [stage] = resources.cleanupResources;
+      expect(stage).toBeDefined();
+      expect(first.error.cleanupResources).toEqual([stage]);
+      const before = (await readdir(root)).sort();
+
+      const live = writeEvidenceBundle(value, peer, false, resources);
+      pending.push(live);
+      await retry.reached(live, "earlier staged output cleanup retry");
+      const cancelled = writeEvidenceBundle(
+        value,
+        destination,
+        overwrite,
+        resources,
+        controller.signal,
+      );
+      pending.push(cancelled);
+      await expect.poll(() => admission.mock.calls.length).toBe(3);
+      controller.abort(reason);
+      expect(
+        await Promise.race([
+          cancelled,
+          setImmediate("still waiting for earlier staged cleanup"),
+        ]),
+      ).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisCancelledError",
+          operation: "export_evidence_bundle",
+          cause: reason,
+          cleanupIncomplete: false,
+        },
+      });
+      expect((await readdir(root)).sort()).toEqual(before);
+      expect(resources.cleanupResources).toEqual([stage]);
+      expect(close).toHaveBeenCalledTimes(2);
+
+      retry.release();
+      const liveResult = await live;
+      if (retryFails) {
+        if (liveResult.ok)
+          throw new Error("Expected the live peer to report cleanup");
+        expect(projectAnalysisError(liveResult.error)).toMatchObject({
+          code: "cleanup_incomplete",
+          details: {
+            cleanup_reason: "earlier staged cleanup remains busy",
+            resources: [stage],
+          },
+        });
+        expect((await readdir(root)).sort()).toEqual(before);
+        expect(resources.cleanupResources).toEqual([stage]);
+        await resources.retryCleanup();
+        expect(liveResult.error.cleanupIncomplete).toBe(false);
+        expect(
+          await writeEvidenceBundle(value, peer, false, resources),
+        ).toMatchObject({
+          ok: true,
+          value: { path: peer },
+        });
+      } else {
+        expect(liveResult).toMatchObject({ ok: true, value: { path: peer } });
+      }
+      expect(first.error.cleanupIncomplete).toBe(false);
+      expect(resources.hasPending).toBe(false);
+      expect(await readEvidenceBundle(earlier)).toEqual({ ok: true, value });
+      expect(await readEvidenceBundle(peer)).toEqual({ ok: true, value });
+      expect((await readdir(root)).sort()).toEqual(
+        overwrite
+          ? ["cancelled.json", "earlier.json", "peer.json"]
+          : ["earlier.json", "peer.json"],
+      );
+      if (overwrite)
+        expect(await readFile(destination, "utf8")).toBe(
+          "caller-owned contents",
+        );
+    } finally {
+      controller.abort();
+      retry.release();
+      await Promise.allSettled(pending);
+      try {
+        await resources.close();
+      } finally {
+        admission.mockRestore();
+        close.mockRestore();
+      }
+    }
+  },
+);
 
 describe("evidence bundle publication", () => {
   it("retains the committed bundle receipt when cancellation arrives during final cleanup", async () => {

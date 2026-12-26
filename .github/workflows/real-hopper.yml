@@ -28,14 +28,11 @@ jobs:
         uses: ./.github/actions/npm-cache
       - run: npm ci
       - name: Install packed CLI in isolation
-        shell: bash
-        run: |
-          tarball="$(npm pack --silent)"
-          prefix="${RUNNER_TEMP}/rea-prefix"
-          npm install --global --ignore-scripts --prefix "${prefix}" "./${tarball}"
-          echo "REA_VERIFY_SERVER_COMMAND=${prefix}/bin/rea" >> "${GITHUB_ENV}"
-          echo 'REA_VERIFY_SERVER_ARGS_JSON=["mcp"]' >> "${GITHUB_ENV}"
+        id: installed
+        uses: ./.github/actions/install-verifier-package
       - name: Verify source-owned fixtures with real Hopper
         env:
+          REA_VERIFY_SERVER_COMMAND: ${{ steps.installed.outputs.command }}
+          REA_VERIFY_SERVER_ARGS_JSON: '["mcp"]'
           REA_HOPPER_CONFORMANCE_MANIFEST_PATH: ${{ github.workspace }}/build/conformance/manifest.json
         run: npm run verify:hopper

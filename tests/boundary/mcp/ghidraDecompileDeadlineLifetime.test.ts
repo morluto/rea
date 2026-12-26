@@ -17,11 +17,13 @@ import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { waitFor } from "../../support/testWait.js";
 import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
 
 const environment = {
   GHIDRA_INSTALL_DIR: "/fixture/ghidra",
   REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS: "1",
+  REA_GHIDRA_CANCEL_GRACE_MS: "100",
 };
 const BRIDGE_MESSAGE =
   "Ghidra decompilation of 0x1000 exceeded the 1-second configured decompilation limit (ghidra.decompile_timeout_seconds; launch seed REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS)";
@@ -169,8 +171,11 @@ it("keeps same-session and runtime-update guidance for a continuing MCP connecti
     expect(timedOut.details?.limit).not.toHaveProperty("environment");
     expect(timedOut.message.startsWith(BRIDGE_MESSAGE)).toBe(true);
     expect(timedOut.message.endsWith(` ${GHIDRA_SESSION_RETAINED}`)).toBe(true);
-    const run = runId.parse((await tool("binary_session")).structuredContent)
-      .result.analysis_run.run_id;
+    const status = (await tool("binary_session")).structuredContent;
+    expect(status).not.toHaveProperty(
+      "result.analysis_run.provider_session_resets",
+    );
+    const run = runId.parse(status).result.analysis_run.run_id;
     const address = await tool("procedure_address", {
       procedure: "fixture_main",
     });
@@ -183,6 +188,84 @@ it("keeps same-session and runtime-update guidance for a continuing MCP connecti
         .analysis_run.run_id,
     ).toBe(run);
     expect(launcher.processes).toHaveLength(1);
+  } finally {
+    await harness.close();
+    await expectReleased(launcher);
+  }
+});
+
+it("reports a forced Program reset on the same open target after an unanswered MCP cancellation", async () => {
+  const launcher = new GhidraFixtureLauncher("hang_tools");
+  const harness = await createApplicationMcpHarness({
+    session: ghidraSession(launcher),
+    serverOptions: { logger: silentLogger },
+    clientIdentity: { name: "ghidra-cancel", version: "1" },
+  });
+  const open = async () => {
+    const reply = await harness.client.callTool({
+      name: "open_binary",
+      arguments: { path: process.execPath, provider_id: "ghidra" },
+    });
+    expect(reply.isError).not.toBe(true);
+  };
+  const status = async (detail = "summary") =>
+    (
+      await harness.client.callTool({
+        name: "binary_session",
+        arguments: { detail },
+      })
+    ).structuredContent;
+  try {
+    await open();
+    const before = await status();
+    const run = runId.parse(before).result.analysis_run.run_id;
+    expect(before).not.toHaveProperty(
+      "result.analysis_run.provider_session_resets",
+    );
+    for (const count of [1, 2]) {
+      const controller = new AbortController();
+      const pending = harness.client.callTool(
+        {
+          name: "procedure_pseudo_code",
+          arguments: { procedure: "fixture_main" },
+        },
+        { signal: controller.signal },
+      );
+      await waitFor(() =>
+        expect(
+          launcher.requests.filter(
+            (method) => method === "procedure_pseudo_code",
+          ),
+        ).toHaveLength(count),
+      );
+      controller.abort();
+      await expect(pending).rejects.toThrow(/abort/iu);
+      await waitFor(() => expectReleased(launcher));
+      expect(launcher.processes).toHaveLength(count);
+      expect(await status(count === 1 ? "summary" : "complete")).toMatchObject({
+        result: {
+          open: true,
+          analysis_run: {
+            run_id: run,
+            provider_session_resets: [
+              {
+                provider_id: "ghidra",
+                reason: "active_request_cancelled",
+                count,
+                remediation: expect.stringContaining("unsaved"),
+              },
+            ],
+          },
+        },
+      });
+    }
+    await harness.client.callTool({ name: "close_binary", arguments: {} });
+    await open();
+    const reopened = await status();
+    expect(runId.parse(reopened).result.analysis_run.run_id).not.toBe(run);
+    expect(reopened).not.toHaveProperty(
+      "result.analysis_run.provider_session_resets",
+    );
   } finally {
     await harness.close();
     await expectReleased(launcher);

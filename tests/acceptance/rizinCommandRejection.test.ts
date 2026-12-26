@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { REVERSE_ENGINEERING_TOOL_CONTRACTS } from "../../src/contracts/reverseEngineeringToolContracts.js";
+import { rizinCommandLimitations } from "../../src/rizin/RizinCommand.js";
+import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -92,9 +95,12 @@ const outcomes: readonly Outcome[] = [
   {
     command: "echo refusal",
     stdout: "ERROR: Command 'axffj' does not exist.\n",
-    stderr: "",
+    stderr: "WARNING: fixture warning\n",
   },
+  { command: "q", stdout: "", stderr: "" },
 ];
+
+const CONTENT = "caller-selected inert artifact";
 
 const expectClassified = (raw: unknown, outcome: Outcome): void => {
   const evidence = contract.outputSchema.parse(raw);
@@ -103,7 +109,18 @@ const expectClassified = (raw: unknown, outcome: Outcome): void => {
     stderr: outcome.stderr,
     exit_code: 0,
     completion_status: outcome.refused === undefined ? "complete" : "rejected",
+    output_truncated: false,
+    artifact_changed: false,
   });
+  expect(fileIdentity(evidence.subject).sha256).toBe(
+    createHash("sha256").update(CONTENT).digest("hex"),
+  );
+  expect(evidence.parameters.command).toBe(outcome.command);
+  expect(evidence.limitations).toEqual(
+    expect.arrayContaining([
+      ...rizinCommandLimitations({ path: "", command: outcome.command }),
+    ]),
+  );
   expect(evidence.raw_result).toBeNull();
   if (outcome.refusal === undefined)
     expect(evidence.normalized_result).not.toHaveProperty("refusal");
@@ -129,7 +146,7 @@ cliTest.skipIf(process.platform === "win32")(
     const root = await createTestTempDirectory("rea-rizin-rejection-");
     const provider = join(root, "rizin-fixture");
     const artifact = join(root, "artifact.bin");
-    await writeFile(artifact, "caller-selected inert artifact");
+    await writeFile(artifact, CONTENT);
     await writeFile(
       provider,
       `#!${process.execPath}\n` +

@@ -1,4 +1,11 @@
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 
 import type { CallToolResult } from "@modelcontextprotocol/server";
@@ -8,6 +15,10 @@ import type {
   BuildSettle,
   SettleClock,
 } from "../../../src/application/desktop/DesktopBuildSettle.js";
+import {
+  guestFileAnswerCeiling,
+  guestFileAnswerWorkingBytes,
+} from "../../../src/desktop/AgentEnvComputer.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import type { SettleTiming } from "../../../src/domain/desktop/appSettle.js";
 import { parseDesktopTask } from "../../../src/domain/desktop/appTask.js";
@@ -591,6 +602,36 @@ it("ends the witness when the seed already passes, and refuses its later stages"
     parseMcpToolError(await check({ task: passing, stage: "after_edit" })).error
       .message,
   ).toContain("ended");
+});
+
+it("reports an oversized verifier before recording and accepts a repaired bundle", async () => {
+  const { check, computer, directory, bundle } = await witnessed();
+  const path = join(bundle, "artifacts", "add-eggs-check", "verify.py");
+  const source = await readFile(path);
+  const maximum = guestFileAnswerWorkingBytes(guestFileAnswerCeiling());
+  await truncate(path, maximum + 1);
+  const { error } = parseMcpToolError(
+    await check({ stage: "seed", directory }),
+  );
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    retry_class: "change_first",
+    details: {
+      reported_limits: { max_bytes: maximum, path },
+      refusal: {
+        kind: "host_capacity",
+        operation: "check_build_task",
+        representation: "file",
+        effective_value: maximum,
+        required_value: maximum + 1,
+      },
+    },
+  });
+  expect(computer.recordingRequests).toEqual([]);
+  await writeFile(path, source);
+  expect(
+    parsed(await check({ stage: "seed", directory })).witness,
+  ).toMatchObject({ stage: "seed" });
 });
 
 it("witnesses only the task the bundle holds, by its steps and its checks", async () => {

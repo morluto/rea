@@ -31,17 +31,27 @@ function rememberLanguage(code) {
 }
 
 function followLanguage(link) {
-  const updateFragment = () => {
+  const updateDestination = () => {
     const target = new URL(link.href);
     target.hash = window.location.hash;
+    if (
+      document.getElementById("contributor-search") !== null &&
+      target.origin === window.location.origin
+    ) {
+      const contributor = new URLSearchParams(window.location.search).get(
+        "contributor",
+      );
+      if (contributor !== null)
+        target.searchParams.set("contributor", contributor);
+    }
     link.href = target.href;
   };
   link.addEventListener("contextmenu", (event) => {
-    if (!event.defaultPrevented) updateFragment();
+    if (!event.defaultPrevented) updateDestination();
   });
   const choose = (event) => {
     if (event.defaultPrevented) return;
-    updateFragment();
+    updateDestination();
     if (rememberLanguage(link.dataset.language) && event.detail === 0)
       restorePickerFocus();
   };

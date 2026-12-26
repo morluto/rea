@@ -546,7 +546,7 @@ const digestArtifactEntry = async (
   );
   reconstruction?.regionOrder.push(entry.path);
   const claim = entry.declaredIntegrity;
-  const observed = claim?.algorithm === "md5" ? digest.md5 : digest.sha256;
+  const observed = digest[claim?.algorithm ?? "sha256"];
   if (claim !== null && observed === undefined)
     throw new ArtifactReaderFailure(
       "integrity",

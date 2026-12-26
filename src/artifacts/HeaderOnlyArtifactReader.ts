@@ -8,8 +8,25 @@ import {
   EVTX_FILE_HEADER_BYTES,
   hasEvtxHeader,
 } from "../domain/evtxArchive/evtxArchiveFormat.js";
+import { BAML_HEADER_BYTES, hasBamlHeader } from "../domain/managed/baml.js";
+import {
+  hasNetTraceHeader,
+  NETTRACE_IDENTITY_BYTES,
+} from "../domain/netTrace/netTraceFormat.js";
+import {
+  hasWindowsMinidumpSignature,
+  WINDOWS_MINIDUMP_HEADER_BYTES,
+} from "../domain/native/windowsMinidumpFormat.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
+import {
+  hasLabviewRsrcHeader,
+  LABVIEW_RSRC_HEADER_BYTES,
+} from "../domain/labview/labviewArtifact.js";
 import { truncatedInput } from "../domain/parseFailure.js";
+import {
+  hasSqliteHeader,
+  SQLITE_DATABASE_HEADER_BYTES,
+} from "../domain/sqliteFormat.js";
 import {
   hasWindowsShortcutHeader,
   SHELL_LINK_HEADER_BYTES,
@@ -22,12 +39,47 @@ import {
 } from "./PositionalArtifactReader.js";
 
 const headers = {
+  baml: {
+    label: "BAML document",
+    bytes: BAML_HEADER_BYTES,
+    matches: hasBamlHeader,
+    malformed: "BAML header magic does not match",
+    required: `BAML header needs ${String(BAML_HEADER_BYTES)} bytes`,
+  },
+  "labview-rsrc": {
+    label: "LabVIEW RSRC container",
+    bytes: LABVIEW_RSRC_HEADER_BYTES,
+    matches: hasLabviewRsrcHeader,
+    malformed: "LabVIEW RSRC header magic does not match",
+    required: `LabVIEW RSRC header needs ${String(LABVIEW_RSRC_HEADER_BYTES)} bytes`,
+  },
   evtx: {
     label: "EVTX event log",
     bytes: EVTX_FILE_HEADER_BYTES,
     matches: hasEvtxHeader,
     malformed: "EVTX header magic does not match",
     required: `EVTX file header needs ${String(EVTX_FILE_HEADER_BYTES)} bytes`,
+  },
+  nettrace: {
+    label: ".NET EventPipe trace",
+    bytes: NETTRACE_IDENTITY_BYTES,
+    matches: hasNetTraceHeader,
+    malformed: "NetTrace header magic does not match",
+    required: `NetTrace header needs ${String(NETTRACE_IDENTITY_BYTES)} bytes`,
+  },
+  "windows-minidump": {
+    label: "Windows minidump",
+    bytes: WINDOWS_MINIDUMP_HEADER_BYTES,
+    matches: hasWindowsMinidumpSignature,
+    malformed: "Windows minidump signature does not match",
+    required: `Windows minidump header needs ${String(WINDOWS_MINIDUMP_HEADER_BYTES)} bytes`,
+  },
+  sqlite: {
+    label: "SQLite database",
+    bytes: SQLITE_DATABASE_HEADER_BYTES,
+    matches: hasSqliteHeader,
+    malformed: "SQLite header magic does not match",
+    required: `SQLite database header needs ${String(SQLITE_DATABASE_HEADER_BYTES)} bytes`,
   },
   "hermes-bytecode": {
     label: "Hermes bytecode",

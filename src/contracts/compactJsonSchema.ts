@@ -228,10 +228,9 @@ class BudgetedSchemaSerializer {
     let scopeRefs = this.active.get(currentScope);
     if (scopeRefs?.has(ref)) return false;
     const target = this.references.resolve(currentScope, ref);
-    if (
-      target.kind !== "target" ||
-      (this.strip && this.isStrippedTarget(currentScope, target.path))
-    ) {
+    if (target.kind !== "target") return false;
+    const targetScope = target.scope ?? currentScope;
+    if (this.strip && this.isStrippedTarget(targetScope, target.path)) {
       return false;
     }
     const siblings = this.hasSchemaField(value, isRoot, "siblings");
@@ -242,9 +241,9 @@ class BudgetedSchemaSerializer {
     }
     scopeRefs.add(ref);
     const ok = !siblings
-      ? this.visit(target.value, "schema", currentScope, false)
+      ? this.visit(target.value, "schema", targetScope, false)
       : this.emitAscii('{"allOf":[') &&
-        this.visit(target.value, "schema", currentScope, false) &&
+        this.visit(target.value, "schema", targetScope, false) &&
         this.emitAscii(",") &&
         this.visitObject(
           value,

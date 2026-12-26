@@ -298,11 +298,19 @@ const narrow = (
   range: readonly [number, number],
   depth: number,
   unit: number,
-): [number, number] => {
+): readonly [number, number] => {
   const at = (index: number) => {
     const name = reversed[index] ?? "";
     return name.length > depth ? name.charCodeAt(depth) : -1;
   };
+  const [start, end] = range;
+  if (start === end) return range;
+  const first = at(start);
+  if (unit < first) return [start, start];
+  const last = at(end - 1);
+  if (unit > last) return [end, end];
+  if (first === last) return range;
+
   const bound = (inclusive: boolean) => {
     let [low, high] = range;
     while (low < high) {
@@ -320,7 +328,7 @@ const isNamedOccurrence = (
   { code, index: start, match }: IdentifierOccurrence,
 ): boolean => {
   if (index.names.has(match)) return true;
-  let range: [number, number] = [0, index.reversed.length];
+  let range: readonly [number, number] = [0, index.reversed.length];
   for (let depth = 0; depth < start + match.length; depth += 1) {
     if (index.remainingSteps <= 0) {
       index.exhausted = true;

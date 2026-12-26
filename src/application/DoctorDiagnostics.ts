@@ -1,9 +1,9 @@
 import { windowsNativeHostSupported } from "../domain/windowsNativeArtifactHost.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+import { supportsJavaScriptRuntime } from "../domain/runtimeSupport.js";
 import {
   reportedRuntimeVersion,
   SUPPORTED_NODE_VERSION_PROSE,
-  supportsJavaScriptRuntime,
 } from "../domain/runtimeVersion.js";
 import {
   hopperHostSupported,
@@ -36,6 +36,7 @@ import type { HopperSetupSupport } from "./LinuxHopper.js";
 import { settleConcurrent } from "./settleConcurrent.js";
 
 export interface DoctorDiagnostics {
+  readonly nativeConfiguration?: DoctorProviderProbeHost["nativeConfiguration"];
   readonly checks: readonly DoctorCheck[];
   readonly hopperPath?: string;
   readonly configuredHopperPath?: string;
@@ -128,7 +129,7 @@ const collectProviderDiagnostics = async (
     configuration,
   );
   if (timeout !== undefined) checks.push(timeout);
-  checks.push(...runtimeConfigurationChecks(host));
+  checks.push(...runtimeConfigurationChecks(providerHost));
   if (hopperVersionCheck !== undefined) checks.push(hopperVersionCheck);
   if (providerInspections !== undefined)
     checks.push(...providerInspections.flatMap(providerDoctorChecks));
@@ -159,6 +160,7 @@ const collectProviderDiagnostics = async (
         };
   return {
     checks,
+    nativeConfiguration: providerHost.nativeConfiguration,
     ...(hopperPath === undefined ? {} : { hopperPath }),
     ...(configuredHopperPath === undefined ? {} : { configuredHopperPath }),
     ...(Object.keys(settings).length === 0
@@ -293,7 +295,7 @@ const observeHost = async (host: DoctorHost): Promise<HostObservation> => {
   return {
     hopper,
     check: check("host", supported, detail, {
-      remediation: `REA supports macOS 12+, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires ${LINUX_HOPPER_SETUP_HOSTS}.`,
+      remediation: `REA supports macOS 12+, NixOS, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires ${LINUX_HOPPER_SETUP_HOSTS}.`,
       classification: "unsupported_host",
     }),
   };
@@ -403,7 +405,7 @@ const optionalHopperStartupTimeoutCheck = (
 };
 
 const runtimeConfigurationChecks = (
-  host: DoctorHost,
+  host: DoctorProviderProbeHost,
 ): readonly DoctorCheck[] => {
   const issues = host.nativeConfiguration?.issues;
   if (issues === undefined || issues.length === 0) return [];

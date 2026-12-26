@@ -123,6 +123,8 @@ const SHUTTING_DOWN = (): Response =>
   jsonError(503, -32000, "Server shutting down");
 const SESSION_NOT_FOUND = (): Response =>
   jsonError(404, -32001, "Session not found");
+const REQUEST_CANCELLED = (): Response =>
+  jsonError(400, -32000, "HTTP request cancelled");
 const DEFAULT_SESSION_DRAIN_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_CONCURRENT_DISPATCHES = 8;
 
@@ -344,11 +346,11 @@ export class McpSessionSlot {
 
   async #openInitialize(request: Request): Promise<Response> {
     if (this.#closed) return SHUTTING_DOWN();
+    if (isAborted(request.signal)) return REQUEST_CANCELLED();
     if (this.#draining) await this.#live?.transport.close();
     if (this.#closed) return SHUTTING_DOWN();
     const open = this.#live;
     if (open?.transport.sessionId !== undefined && !isAborted(request.signal)) {
-      if (this.#closed) return SHUTTING_DOWN();
       this.logger?.info("MCP HTTP session replaced by a new client");
       await closeAsOwner(open);
     }
@@ -358,8 +360,10 @@ export class McpSessionSlot {
   async #useCurrent(request: Request): Promise<Response> {
     if (this.#draining) await this.#live?.transport.close();
     if (this.#closed) return SHUTTING_DOWN();
+    if (isAborted(request.signal)) return REQUEST_CANCELLED();
     const session = await this.#current();
     if (this.#closed) return SHUTTING_DOWN();
+    if (isAborted(request.signal)) return REQUEST_CANCELLED();
     return session.handle(request);
   }
 

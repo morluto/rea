@@ -1,6 +1,8 @@
+import { CliOutcome, cliAnalysisFailure } from "../cliLogging.js";
 import { registerPlaywrightTraceCommand } from "./playwrightTraceCommand.js";
 import { registerApiContractCommand } from "./apiContractCommand.js";
 import { registerEvtxArchiveCommand } from "./evtxArchiveCommand.js";
+import { registerNetTraceCommand } from "./netTraceCommand.js";
 import { registerNtfsJournalCommand } from "./ntfsJournalCommand.js";
 import type { CliInstance } from "./types.js";
 
@@ -74,6 +76,7 @@ export const registerApplicationCommands = (
   });
   registerApiContractCommand(cli, logger);
   registerEvtxArchiveCommand(cli, logger);
+  registerNetTraceCommand(cli, logger);
   registerNtfsJournalCommand(cli, logger);
   registerEvidenceJsonCommand({
     cli,
@@ -144,11 +147,11 @@ const registerReconstructionDocumentCommand = <
     async (input) => {
       const result = await workflow(input);
       return result.ok
-        ? result.value
-        : {
-            error: "Application workflow failed",
-            ...projectAnalysisError(result.error, "invocation"),
-          };
+        ? new CliOutcome(result.value)
+        : cliAnalysisFailure(
+            projectAnalysisError(result.error, "invocation"),
+            "Application workflow failed",
+          );
     },
   );
 
@@ -212,20 +215,17 @@ const registerEvidenceJsonCommand = ({
       ...(omit === undefined ? {} : { omit }),
       cliOptions: { evidenceBundle: evidenceBundleOption },
     },
-    async (input, { signal, frame, cliOptions }) => {
-      const result = await runEvidenceInputCommand(
+    (input, context) =>
+      runEvidenceInputCommand(
         input,
-        { operation, signal, frame, cliOptions },
+        context,
         async (lookup) => {
           const workflow = await loadWorkflow();
-          const selected = workflow(input, lookup, { signal });
+          const selected = workflow(input, lookup, { signal: context.signal });
           return selected.ok
             ? { ok: true, value: selected.value.evidence }
             : selected;
         },
-      );
-      return result.ok
-        ? result.value
-        : { error: "Application workflow failed", ...result.error };
-    },
+        "Application workflow failed",
+      ),
   );

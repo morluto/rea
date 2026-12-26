@@ -128,9 +128,9 @@ describe("ESP partition tables", () => {
       "no terminating entry within 96 entries (0xc00 bytes)",
     ],
     [
-      "short bytes",
+      "input ending exactly between entries",
       partitionEntry(TWO_OTA_PARTITIONS[0]!),
-      "the bytes end at 0x20, inside entry 1",
+      "the bytes end at table-relative offset 0x20 before entry 1, with no terminating entry",
     ],
   ])("rejects %s as not a table", (_name, bytes, reason) => {
     expect(decodeEspPartitionTable(bytes)).toEqual({

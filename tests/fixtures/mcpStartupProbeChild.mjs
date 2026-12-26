@@ -4,6 +4,24 @@ import { createInterface } from "node:readline";
 
 const mode = process.env.REA_MCP_PROBE_MODE ?? "serve";
 
+if (process.env.REA_MCP_PROBE_SPLIT_DIAGNOSTIC === "1") {
+  const run = process.env.REA_PROCESS_RUN_ID;
+  if (run === undefined || run === "fixture-unowned") {
+    throw new Error("Expected an owned MCP probe launch");
+  }
+  const diagnostic = Buffer.from(
+    "ESM 1: Storing file:///opt/node_modules/fixture-package/café.mjs\n",
+  );
+  const split = diagnostic.indexOf(0xc3) + 1;
+  const write = (chunk) =>
+    new Promise((resolve) => process.stderr.write(chunk, resolve));
+  const padding = "unrelated diagnostic\n".repeat(4096);
+  if (mode === "fail") await write(padding);
+  await write(diagnostic.subarray(0, split));
+  await write(diagnostic.subarray(split));
+  if (mode === "serve") await write(padding);
+}
+
 if (mode === "fail") {
   console.error("unrelated probe failure");
   process.exit(1);
@@ -24,6 +42,12 @@ const respond = (id, result) => {
   process.stdout.write(
     `${JSON.stringify({ jsonrpc: "2.0", id, ...response })}\n`,
   );
+};
+
+const pagination = (request) => {
+  if (mode !== `page-${request.method}`) return {};
+  const next = Number(request.params?.cursor ?? 0) + 1;
+  return next < 65 ? { nextCursor: String(next) } : {};
 };
 
 const input = createInterface({ input: process.stdin });
@@ -65,10 +89,10 @@ input.on("line", (line) => {
       };
       break;
     case "tools/list":
-      result = { tools: [] };
+      result = { tools: [], ...pagination(request) };
       break;
     case "prompts/list":
-      result = { prompts: [] };
+      result = { prompts: [], ...pagination(request) };
       break;
     case "ping":
       result = {};

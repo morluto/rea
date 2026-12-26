@@ -47,8 +47,19 @@ const admitPeHeaderEvidence = (
 ): number => {
   if (evidence.magic === "other")
     throw new BinaryFormatFailure("unrecognized", "Missing DOS MZ signature");
-  if (!evidence.declarations.ok)
-    throw new BinaryFormatFailure("malformed", evidence.declarations.error);
+  if (!evidence.declarations.ok) {
+    const truncation = evidence.headerTruncation;
+    throw truncation === undefined
+      ? new BinaryFormatFailure("malformed", evidence.declarations.error)
+      : new BinaryFormatFailure("truncated", evidence.declarations.error, {
+          offset: truncation.offset,
+          field: truncation.field,
+          extent: {
+            availableBytes: truncation.availableBytes,
+            requiredBytes: truncation.requiredBytes,
+          },
+        });
+  }
   const { windowsHeader } = evidence;
   if (windowsHeader.state === "candidate")
     throw new BinaryFormatFailure(

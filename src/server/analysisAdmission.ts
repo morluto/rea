@@ -1,10 +1,13 @@
+import type { ToolAvailabilityDeclaration } from "../contracts/toolAvailability.js";
+import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
 import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import {
-  admitDeclaredTool,
+  admitTool,
+  type SessionLane,
   type SessionRefusal,
 } from "../application/binary/sessionAdmission.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
@@ -21,6 +24,22 @@ export type ServerAnalysisSource =
 
 export type ToolAdmission = (tool: string) => SessionRefusal | undefined;
 
+const DECLARED_AVAILABILITY: ReadonlyMap<
+  string,
+  ToolAvailabilityDeclaration | undefined
+> = new Map(
+  TOOL_CONTRACTS.map((contract) => [
+    contract.name,
+    "availability" in contract ? contract.availability : undefined,
+  ]),
+);
+
+const admitDeclaredTool = (
+  tool: string,
+  lane: SessionLane,
+): SessionRefusal | undefined =>
+  admitTool(tool, DECLARED_AVAILABILITY.get(tool), lane);
+
 export const toolAdmission = (
   source: ServerAnalysisSource,
   noTargetRecovery?: string,
@@ -35,9 +54,7 @@ export const toolAdmission = (
       }
     : undefined;
 
-export const withAdmittedAnalysis = (
-  source: ServerAnalysisSource,
-): WithAdmittedAnalysis =>
+const runAdmission = (source: ServerAnalysisSource): WithAdmittedAnalysis =>
   source.kind === "session"
     ? (operationName, signal, operation) =>
         currentMcpToolRequest()?.admit(
@@ -51,3 +68,17 @@ export const withAdmittedAnalysis = (
         isAborted(signal)
           ? err(cancelledBy(operationName, signal))
           : ok(await operation(source.analysis));
+
+export const withAdmittedAnalysis = (
+  source: ServerAnalysisSource,
+): WithAdmittedAnalysis => {
+  const run = runAdmission(source);
+  return async (operationName, signal, operation) => {
+    try {
+      return await run(operationName, signal, operation);
+    } catch (cause: unknown) {
+      if (cause instanceof AnalysisError) return err(cause);
+      throw cause;
+    }
+  };
+};

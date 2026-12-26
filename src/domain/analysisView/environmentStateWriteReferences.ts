@@ -8,7 +8,7 @@ import {
   type JsonObject,
   type StateEntity,
 } from "./environmentStateRules.js";
-import { normalizedFieldName } from "./environmentStateWords.js";
+import { normalizedFieldName } from "../environment/environmentStateWords.js";
 import type { FieldRule, WriteBody } from "./environmentStateWriteRules.js";
 
 type ReferenceRule = Extract<FieldRule, { rule: "reference" }>;
@@ -145,7 +145,7 @@ export const referencedValue = (
   blank?: WriteBody["blank"],
 ): Result<JsonValue | undefined, string> => {
   if (!Object.hasOwn(body, rule.member)) return ok(undefined);
-  const sent = body[rule.member]!;
+  const sent = body[rule.member];
   if (
     sent === null &&
     blank?.some((entry) => entry.member === rule.member && entry.sent === null)

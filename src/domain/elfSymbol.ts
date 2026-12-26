@@ -1,5 +1,6 @@
 import { readUint16At, readUint32At, readUint64At } from "./binaryContainer.js";
-import { err, ok, type Result } from "./result.js";
+import { truncatedElfRecord } from "./elfRecord.js";
+import { ok } from "./result.js";
 
 export const elfSymbolSize = (bits: 32 | 64): 16 | 24 =>
   bits === 64 ? 24 : 16;
@@ -38,13 +39,6 @@ export const elfSymbolExportVisibility = (other: number) =>
   EXPORT_VISIBILITIES[other & 3];
 
 export const ELF_SYMBOL_TRUNCATED_MESSAGE = "ELF symbol record is truncated";
-
-const TRUNCATED_SYMBOL = Object.freeze(
-  err({
-    kind: "malformed" as const,
-    message: ELF_SYMBOL_TRUNCATED_MESSAGE,
-  }),
-);
 
 export const readElfSymbolFieldsAt = (
   bytes: Uint8Array,
@@ -101,10 +95,12 @@ export const readElfSymbol = (
   bytes: Uint8Array,
   bits: 32 | 64,
   littleEndian: boolean,
-): Result<
-  ElfSymbol,
-  { readonly kind: "malformed"; readonly message: string }
-> => {
+) => {
   const symbol = readElfSymbolAt(bytes, 0, bits, littleEndian);
-  return symbol === null ? TRUNCATED_SYMBOL : ok(symbol);
+  return symbol === null
+    ? truncatedElfRecord(ELF_SYMBOL_TRUNCATED_MESSAGE, {
+        availableBytes: bytes.byteLength,
+        requiredBytes: elfSymbolSize(bits),
+      })
+    : ok(symbol);
 };
