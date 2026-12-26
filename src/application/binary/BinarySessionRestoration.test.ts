@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { elf } from "../../domain/binaryTarget.fixture.js";
@@ -109,14 +109,6 @@ const identity = {
   name: "Restoration test",
   version: "1",
 };
-const switchFailure = new AnalysisOutputError(
-  "health",
-  "Selected target could not start",
-);
-const restorationFailure = new AnalysisOutputError(
-  "health",
-  "Previous target could not restart",
-);
 const closeFailure = (resource: string) =>
   new ProviderCleanupError(identity.id, [resource], { reason: "close failed" });
 
@@ -140,10 +132,21 @@ const restorationSession = async () => {
   const session = new BinarySession(
     SessionProviderRouter.selectable(new AnalysisProviderRegistry([]), []),
   );
+  onTestFinished(async () => {
+    await session.close();
+  });
   const target = await session.resolveTarget(process.execPath);
   if (!target.ok) throw target.error;
   return {
     session,
+    switchFailure: new AnalysisOutputError(
+      "health",
+      "Selected target could not start",
+    ),
+    restorationFailure: new AnalysisOutputError(
+      "health",
+      "Previous target could not restart",
+    ),
     target: target.value,
     open: (route: SessionProviderRoute, options?: { signal: AbortSignal }) =>
       session.openResolvedTarget({ target: target.value, route }, options),
@@ -151,7 +154,7 @@ const restorationSession = async () => {
 };
 
 it("reports the previous selection after a failed switch restores its provider", async () => {
-  const { session, open, target } = await restorationSession();
+  const { session, open, target, switchFailure } = await restorationSession();
   let previousStarts = 0;
   let previousCloses = 0;
   let failedCloses = 0;
@@ -165,31 +168,27 @@ it("reports the previous selection after a failed switch restores its provider",
       },
     };
   });
-  try {
-    expect((await open(route)).ok).toBe(true);
-    const result = await open(
-      routeTo("selected", () => ({
-        execute: async () => err(switchFailure),
-        close: async () => {
-          failedCloses += 1;
-          return ok(null);
-        },
-      })),
-    );
-    if (result.ok) throw new Error("Expected failed switch");
-    expect(result.error).toBe(switchFailure);
-    expect(result.targetAtCompletion).toEqual(binaryTargetSummary(target));
-    expect(session.activeTarget()).toEqual(target);
-    expect({ previousStarts, previousCloses, failedCloses }).toEqual({
-      previousStarts: 2,
-      previousCloses: 1,
-      failedCloses: 1,
-    });
-    expect((await session.close()).ok).toBe(true);
-    expect(result.targetAtCompletion).toEqual(binaryTargetSummary(target));
-  } finally {
-    await session.close();
-  }
+  expect((await open(route)).ok).toBe(true);
+  const result = await open(
+    routeTo("selected", () => ({
+      execute: async () => err(switchFailure),
+      close: async () => {
+        failedCloses += 1;
+        return ok(null);
+      },
+    })),
+  );
+  if (result.ok) throw new Error("Expected failed switch");
+  expect(result.error).toBe(switchFailure);
+  expect(result.targetAtCompletion).toEqual(binaryTargetSummary(target));
+  expect(session.activeTarget()).toEqual(target);
+  expect({ previousStarts, previousCloses, failedCloses }).toEqual({
+    previousStarts: 2,
+    previousCloses: 1,
+    failedCloses: 1,
+  });
+  expect((await session.close()).ok).toBe(true);
+  expect(result.targetAtCompletion).toEqual(binaryTargetSummary(target));
 });
 
 it.each([
@@ -200,7 +199,8 @@ it.each([
 ])(
   "retains failed restoration after switch cancellation=$cancelled, cleanup failure=$cleanupFails",
   async ({ cancelled, cleanupFails }) => {
-    const { session, open, target } = await restorationSession();
+    const { session, open, target, switchFailure, restorationFailure } =
+      await restorationSession();
     const controller = new AbortController();
     const cleanupFailure = closeFailure("restored-client");
     let created = 0;
@@ -225,65 +225,62 @@ it.each([
         },
       };
     });
-    try {
-      expect((await open(route)).ok).toBe(true);
-      expect(session.activeTarget()).toEqual(target);
-      const result = await open(
-        routeTo("selected", () => ({
-          execute: async () => err(switchFailure),
-          close: closed,
-        })),
-        { signal: controller.signal },
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(result.targetAtCompletion).toBeNull();
-      expect(result.providerIdAtCompletion).toBeNull();
-      expect(result.selection).toEqual({ kind: "none" });
-      expect(session.activeTarget()).toBeUndefined();
-      expect(await session.status()).toMatchObject({
-        open: false,
-        cleanup_pending: cleanupFails,
-      });
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: cleanupFails
-          ? "cleanup_incomplete"
-          : cancelled
-            ? "cancelled"
-            : "unreadable_output",
-      });
-      expect((await session.close()).ok).toBe(true);
-      expect(restorationCloseCalls).toBe(cleanupFails ? 2 : 1);
-      expect(result.targetAtCompletion).toBeNull();
-      expect(await session.status()).toMatchObject({
-        open: false,
-        cleanup_pending: false,
-      });
-      expect(projectAnalysisError(result.error).code).toBe(
-        cancelled ? "cancelled" : "unreadable_output",
-      );
-      expect(result.selection).toEqual({ kind: "none" });
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        details: {
-          diagnostics: {
-            restoration_error: projectAnalysisError(restorationFailure),
-          },
+    expect((await open(route)).ok).toBe(true);
+    expect(session.activeTarget()).toEqual(target);
+    const result = await open(
+      routeTo("selected", () => ({
+        execute: async () => err(switchFailure),
+        close: closed,
+      })),
+      { signal: controller.signal },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.targetAtCompletion).toBeNull();
+    expect(result.providerIdAtCompletion).toBeNull();
+    expect(result.selection).toEqual({ kind: "none" });
+    expect(session.activeTarget()).toBeUndefined();
+    expect(await session.status()).toMatchObject({
+      open: false,
+      cleanup_pending: cleanupFails,
+    });
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: cleanupFails
+        ? "cleanup_incomplete"
+        : cancelled
+          ? "cancelled"
+          : "unreadable_output",
+    });
+    expect((await session.close()).ok).toBe(true);
+    expect(restorationCloseCalls).toBe(cleanupFails ? 2 : 1);
+    expect(result.targetAtCompletion).toBeNull();
+    expect(await session.status()).toMatchObject({
+      open: false,
+      cleanup_pending: false,
+    });
+    expect(projectAnalysisError(result.error).code).toBe(
+      cancelled ? "cancelled" : "unreadable_output",
+    );
+    expect(result.selection).toEqual({ kind: "none" });
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      details: {
+        diagnostics: {
+          restoration_error: projectAnalysisError(restorationFailure),
         },
-      });
-      if (cancelled) {
-        const primary = result.error.cleanupPrimary ?? result.error;
-        expect(primary).toBeInstanceOf(AnalysisCancelledError);
-      } else {
-        expect(result.error.cleanupPrimary ?? result.error).toBe(switchFailure);
-      }
-    } finally {
-      await session.close();
+      },
+    });
+    if (cancelled) {
+      const primary = result.error.cleanupPrimary ?? result.error;
+      expect(primary).toBeInstanceOf(AnalysisCancelledError);
+    } else {
+      expect(result.error.cleanupPrimary ?? result.error).toBe(switchFailure);
     }
   },
 );
 
 it("opens another target after a failed switch cannot restore the previous one", async () => {
-  const { session, open, target } = await restorationSession();
+  const { session, open, target, switchFailure, restorationFailure } =
+    await restorationSession();
   let created = 0;
   const route = routeTo("original", () => {
     const restoring = created++ > 0;
@@ -295,27 +292,23 @@ it("opens another target after a failed switch cannot restore the previous one",
       close: closed,
     };
   });
-  try {
-    expect((await open(route)).ok).toBe(true);
-    const failed = await open(
-      routeTo("selected", () => ({
-        execute: async () => err(switchFailure),
-        close: closed,
-      })),
-    );
-    expect(failed.ok).toBe(false);
-    if (failed.ok) return;
-    expect(session.activeTarget()).toBeUndefined();
-    expect(failed.error.cleanupPrimary ?? failed.error).toBe(switchFailure);
-    const recovered = await open(routeTo("recovered", healthyClient));
-    expect(
-      recovered.ok ? "opened" : projectAnalysisError(recovered.error).code,
-    ).toBe("opened");
-    expect(session.activeTarget()).toEqual(target);
-    expect(session.analysisProfile()?.parameters.fixture).toBe("recovered");
-  } finally {
-    await session.close();
-  }
+  expect((await open(route)).ok).toBe(true);
+  const failed = await open(
+    routeTo("selected", () => ({
+      execute: async () => err(switchFailure),
+      close: closed,
+    })),
+  );
+  expect(failed.ok).toBe(false);
+  if (failed.ok) return;
+  expect(session.activeTarget()).toBeUndefined();
+  expect(failed.error.cleanupPrimary ?? failed.error).toBe(switchFailure);
+  const recovered = await open(routeTo("recovered", healthyClient));
+  expect(
+    recovered.ok ? "opened" : projectAnalysisError(recovered.error).code,
+  ).toBe("opened");
+  expect(session.activeTarget()).toEqual(target);
+  expect(session.analysisProfile()?.parameters.fixture).toBe("recovered");
 });
 
 it("keeps an imported snapshot when the first open fails and its cleanup fails", async () => {
@@ -332,63 +325,55 @@ it("keeps an imported snapshot when the first open fails and its cleanup fails",
       return ok(null);
     },
   }));
-  try {
-    expect(
-      session.importAnalysisSnapshot(
-        analysisSnapshotSchema.parse({
-          target: snapshotTarget(target),
-          binding: snapshotBinding(profile),
-          entries: [],
-          workflow_entries: [],
-          evidence_bundle: createEvidenceBundle([]),
-        }),
-      ).ok,
-    ).toBe(true);
-    const failed = await open(route);
-    expect(failed.ok).toBe(false);
-    if (failed.ok) return;
-    expect(session.activeTarget()).toBeUndefined();
-    const other = await open(routeTo("other", route.createClient));
-    expect(other.ok).toBe(false);
-    if (other.ok) return;
-    expect(other.error).toBeInstanceOf(AnalysisSnapshotMismatchError);
-  } finally {
-    await session.close();
-  }
+  expect(
+    session.importAnalysisSnapshot(
+      analysisSnapshotSchema.parse({
+        target: snapshotTarget(target),
+        binding: snapshotBinding(profile),
+        entries: [],
+        workflow_entries: [],
+        evidence_bundle: createEvidenceBundle([]),
+      }),
+    ).ok,
+  ).toBe(true);
+  const failed = await open(route);
+  expect(failed.ok).toBe(false);
+  if (failed.ok) return;
+  expect(session.activeTarget()).toBeUndefined();
+  const other = await open(routeTo("other", route.createClient));
+  expect(other.ok).toBe(false);
+  if (other.ok) return;
+  expect(other.error).toBeInstanceOf(AnalysisSnapshotMismatchError);
 });
 
 it("opens another profile after a failed switch whose cleanup later succeeds", async () => {
-  const { session, open } = await restorationSession();
+  const { session, open, switchFailure } = await restorationSession();
   const cleanupFailure = closeFailure("incoming-client");
   let incomingCloses = 0;
   const route = routeTo("original", healthyClient);
-  try {
-    expect((await open(route)).ok).toBe(true);
-    const failed = await open(
-      routeTo("selected", () => ({
-        execute: async () => err(switchFailure),
-        close: async () => {
-          incomingCloses += 1;
-          if (incomingCloses < 3) return err(cleanupFailure);
-          releaseOwnedCleanup(cleanupFailure);
-          return ok(null);
-        },
-      })),
-    );
-    expect(failed.ok).toBe(false);
-    if (failed.ok) return;
-    expect(session.activeTarget()).toBeUndefined();
-    const blocked = await open(routeTo("recovered", healthyClient));
-    expect(blocked.ok).toBe(false);
-    if (blocked.ok) return;
-    expect(projectAnalysisError(blocked.error).code).toBe("cleanup_incomplete");
-    expect(session.activeTarget()).toBeUndefined();
-    const recovered = await open(routeTo("recovered", healthyClient));
-    expect(
-      recovered.ok ? "opened" : projectAnalysisError(recovered.error).code,
-    ).toBe("opened");
-    expect(session.analysisProfile()?.parameters.fixture).toBe("recovered");
-  } finally {
-    await session.close();
-  }
+  expect((await open(route)).ok).toBe(true);
+  const failed = await open(
+    routeTo("selected", () => ({
+      execute: async () => err(switchFailure),
+      close: async () => {
+        incomingCloses += 1;
+        if (incomingCloses < 3) return err(cleanupFailure);
+        releaseOwnedCleanup(cleanupFailure);
+        return ok(null);
+      },
+    })),
+  );
+  expect(failed.ok).toBe(false);
+  if (failed.ok) return;
+  expect(session.activeTarget()).toBeUndefined();
+  const blocked = await open(routeTo("recovered", healthyClient));
+  expect(blocked.ok).toBe(false);
+  if (blocked.ok) return;
+  expect(projectAnalysisError(blocked.error).code).toBe("cleanup_incomplete");
+  expect(session.activeTarget()).toBeUndefined();
+  const recovered = await open(routeTo("recovered", healthyClient));
+  expect(
+    recovered.ok ? "opened" : projectAnalysisError(recovered.error).code,
+  ).toBe("opened");
+  expect(session.analysisProfile()?.parameters.fixture).toBe("recovered");
 });
