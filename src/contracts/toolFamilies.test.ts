@@ -53,7 +53,9 @@ describe("tool families", () => {
     for (const family of TOOL_FAMILY_IDS) {
       for (const selected of TOOL_FAMILY_IDS) {
         if (selected === family) continue;
-        const pack = toolPackForFamilies([family], new Set([selected]));
+        const pack = toolPackForFamilies([selected, family]);
+        if (pack === undefined) continue;
+        expect(pack).not.toBe("all");
         expect(toolPackFamilies(pack).split(",")).toEqual(
           expect.arrayContaining([selected, family]),
         );
@@ -66,8 +68,8 @@ describe("tool families", () => {
     ({ id, families }) => {
       for (const family of families) {
         const rest = families.filter((member) => member !== family);
-        expect(toolPackForFamilies(rest, new Set([family]))).toBe(id);
-        expect(toolPackForFamilies([family], new Set(rest))).toBe(id);
+        expect(toolPackForFamilies([family, ...rest])).toBe(id);
+        expect(toolPackForFamilies([...rest, family])).toBe(id);
       }
     },
   );

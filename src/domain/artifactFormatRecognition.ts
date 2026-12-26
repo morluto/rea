@@ -56,6 +56,8 @@ import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
 import { hasRenpyArchiveHeader } from "./renpyArchive.js";
 import { hasAnvilRegionHeader } from "./anvilRegion.js";
+import { hasExt4Superblock } from "./firmware/ext4Image.js";
+import { hasErofsSuperblock } from "./firmware/erofsImage.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnFilename } from "./artifactNameSelection.js";
@@ -71,6 +73,7 @@ import {
   hasNroMagic,
   hasNsoMagic,
   parseNroHeader,
+  parseNsoHeader,
 } from "./switchExecutable.js";
 import {
   hasUnityFsHeader,
@@ -121,6 +124,7 @@ import {
   hasTruncatedVulkanPipelineCacheMagic,
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
+import { jimageByteOrder } from "./jimageFormat.js";
 import { hasWxapkgEncryptedMagic, hasWxapkgMagic } from "./wxapkgFormat.js";
 import { swfSignature, truncatedSwfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
@@ -289,6 +293,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasWxapkgEncryptedMagic(prefix, fileSize) || hasWxapkgMagic(prefix)
       ? { state: "recognized", format: "wxapkg" }
       : undefined,
+  ({ prefix }) =>
+    jimageByteOrder(prefix) === undefined
+      ? undefined
+      : { state: "recognized", format: "jimage" },
   ({ prefix, fileSize }) =>
     hasImage4Prefix(prefix) ||
     image4TruncatedMagicPrefix(prefix, fileSize) !== undefined
@@ -351,10 +359,15 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "mcuboot" }
       : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
   },
-  ({ prefix, fileSize }) =>
-    hasNsoMagic(prefix, fileSize)
+  ({ prefix, fileSize }) => {
+    if (!hasNsoMagic(prefix, fileSize)) return undefined;
+    const header = parseNsoHeader(prefix, fileSize);
+    return header.ok &&
+      header.value.segments.some((segment) => segment.fileSize > 0) &&
+      header.value.segments.every((segment) => !segment.truncated)
       ? { state: "recognized", format: "nso" }
-      : undefined,
+      : { state: "signature", format: "nso" };
+  },
   ({ prefix, fileSize }) => {
     if (!hasNroMagic(prefix, fileSize)) return undefined;
     const header = parseNroHeader(prefix, fileSize);
@@ -544,6 +557,15 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasAndroidSuperGeometry(prefix, fileSize) &&
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "android-super-image" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasExt4Superblock(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "ext4" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasErofsSuperblock(prefix) && !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "erofs" }
       : undefined,
   when("game-boy-rom", hasGameBoyRomSignature),
   whenClaimed("gba-rom", gbaRomRecognition),

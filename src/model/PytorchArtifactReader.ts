@@ -517,14 +517,11 @@ export const readPytorchZip = async (
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
   const memberCount = operationZipMemberCount(process.env);
-  const reader = new ZipArtifactReader(
-    path,
-    "zip",
-    MODEL_REPORT_BYTES,
-    source,
-    undefined,
-    memberCount.value,
-  );
+  const reader = new ZipArtifactReader(path, "zip", {
+    maximumMetadataReadBytes: MODEL_REPORT_BYTES,
+    admitted: source,
+    memberCount: memberCount.value,
+  });
   try {
     return await readPytorchArchive(
       reader,

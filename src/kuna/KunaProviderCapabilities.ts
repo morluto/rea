@@ -29,6 +29,9 @@ export const KUNA_STRING_LIMITATION =
 export const KUNA_XREF_LIMITATION =
   "Kuna's static reference walk unifies forwarding aliases and omits references internal to that alias class. REA keeps only exact-address incoming edges; an empty result does not prove no reference exists.";
 
+export const KUNA_BYTES_LIMITATION =
+  "Bytes come from the file, with pointers the loader relocates already set to their targets; raw_result.bytes lists each such slot. A read stops where the file holds no bytes, such as .bss, and at the end of a segment.";
+
 export const KUNA_VALUE_FLOW_UNAVAILABLE =
   "REA's Kuna provider does not report native def-use observations.";
 
@@ -56,6 +59,8 @@ export const kunaLimitations = (
     case "list_strings":
     case "search_strings":
       return [KUNA_PROVENANCE, KUNA_STRING_LIMITATION];
+    case "read_bytes":
+      return [KUNA_PROVENANCE, KUNA_BYTES_LIMITATION];
     case "list_procedures":
     case "search_procedures":
     case "procedure_address":

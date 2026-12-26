@@ -325,7 +325,7 @@ const summaryRow = (
   native_dossier: nativeSummary(evidence, native),
 });
 
-const EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL = 256;
+export const EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL = 256;
 
 const inspectionCheckpoint = (cooperative: boolean) => {
   let remaining = EVIDENCE_INSPECTION_CHECKPOINT_INTERVAL;

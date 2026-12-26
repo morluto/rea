@@ -57,17 +57,38 @@ type ByteBoundedRowSelection<Source, Row> = {
     | undefined;
 };
 
+const completeRowSelection = <T>(steps: Generator<void, T>): T => {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
 export const selectByteBoundedViewRows = <Source, Row>(
   rows: ArrayLike<Source>,
   view: { readonly offset: number; readonly limit: number },
   selection: ByteBoundedRowSelection<Source, Row>,
   owner: ByteBoundedPageOwner,
-): Result<ByteBoundedRows<Row>, AnalysisResourceConstraintError> => {
-  const page = selectRowsWithinBudget(
+): Result<ByteBoundedRows<Row>, AnalysisResourceConstraintError> =>
+  completeRowSelection(
+    selectByteBoundedViewRowsSteps(rows, view, selection, owner),
+  );
+
+export function* selectByteBoundedViewRowsSteps<Source, Row>(
+  rows: ArrayLike<Source>,
+  view: { readonly offset: number; readonly limit: number },
+  selection: ByteBoundedRowSelection<Source, Row>,
+  owner: ByteBoundedPageOwner,
+  rowsPerStep = Infinity,
+): Generator<
+  void,
+  Result<ByteBoundedRows<Row>, AnalysisResourceConstraintError>
+> {
+  const page = yield* selectRowsWithinBudgetSteps(
     rows,
     view,
     selection,
     createRowByteBudget(owner.envelope, "reject"),
+    rowsPerStep,
   );
   if (page !== undefined) return ok(page);
   return analysisViewPageTooLarge(
@@ -75,14 +96,15 @@ export const selectByteBoundedViewRows = <Source, Row>(
     `One ${owner.facet} row exceeds the analysis-view page bytes on its own. Complete parent Evidence remains retained; select complete detail or export the Evidence bundle to read it.`,
     { facet: owner.facet },
   );
-};
+}
 
-const selectRowsWithinBudget = <Source, Row>(
+function* selectRowsWithinBudgetSteps<Source, Row>(
   rows: ArrayLike<Source>,
   view: { readonly offset: number; readonly limit: number },
   { matches, project, candidateIndices }: ByteBoundedRowSelection<Source, Row>,
   budget: RowByteBudget,
-): ByteBoundedRows<Row> | undefined => {
+  rowsPerStep = Infinity,
+): Generator<void, ByteBoundedRows<Row> | undefined> {
   if (!budget.envelopeFits) return undefined;
   const selected: Row[] = [];
   const admit = (row: Row): boolean => {
@@ -108,7 +130,12 @@ const selectRowsWithinBudget = <Source, Row>(
     }
   } else {
     total = 0;
+    let nextCheckpoint = rowsPerStep;
     for (let position = 0; position < count; position += 1) {
+      if (position === nextCheckpoint) {
+        nextCheckpoint += rowsPerStep;
+        yield;
+      }
       const index = candidates?.[position] ?? position;
       const row = rows[index]!;
       if (!matches(row, index)) continue;
@@ -123,7 +150,7 @@ const selectRowsWithinBudget = <Source, Row>(
     }
   }
   return { rows: selected, total, byte_limited: !budget.canAdmitMore() };
-};
+}
 
 export const selectByteBoundedViewRowsWithSingleRowFallback = <Source, Row>(
   rows: readonly Source[],
@@ -131,11 +158,13 @@ export const selectByteBoundedViewRowsWithSingleRowFallback = <Source, Row>(
   selection: ByteBoundedRowSelection<Source, Row>,
   owner: ByteBoundedPageOwner,
 ): ByteBoundedRows<Row> => {
-  const page = selectRowsWithinBudget(
-    rows,
-    view,
-    selection,
-    createRowByteBudget(owner.envelope, "retain"),
+  const page = completeRowSelection(
+    selectRowsWithinBudgetSteps(
+      rows,
+      view,
+      selection,
+      createRowByteBudget(owner.envelope, "retain"),
+    ),
   );
   if (page !== undefined) return page;
   return {

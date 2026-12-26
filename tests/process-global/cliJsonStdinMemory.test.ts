@@ -3,7 +3,10 @@ import { getHeapStatistics } from "node:v8";
 
 import { expect, it, vi } from "vitest";
 
-import { cliOutcomeFromResult } from "../../src/cliLogging.js";
+import {
+  cliOperationFailurePayload,
+  cliOutcomeFromResult,
+} from "../../src/cliLogging.js";
 import { parseCliJsonInput } from "../../src/cli/cliJsonInput.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 
@@ -24,6 +27,7 @@ it("refuses JSON stdin as measured exhaustion when its copies cannot fit", async
     expect(result).toMatchObject({
       ok: false,
       error: {
+        source: { path: "-", reason: "too-large" },
         analysis: {
           _tag: "AnalysisResourceConstraintError",
           recovery: { measuredExhaustion: true },
@@ -35,6 +39,7 @@ it("refuses JSON stdin as measured exhaustion when its copies cannot fit", async
       error: "Application workflow failed",
       code: "resource_constraint",
       input_path: "-",
+      input_reason: "too-large",
       details: {
         resource: "memory",
         reported_limits: { available_heap_bytes: 1 },
@@ -44,6 +49,9 @@ it("refuses JSON stdin as measured exhaustion when its copies cannot fit", async
       code: "resource_constraint",
       details: { input_path: "-", input_reason: "too-large" },
     });
+    expect(cliOperationFailurePayload(outcome.value)).toStrictEqual(
+      outcome.failurePayload,
+    );
     expect(projectAnalysisError).toHaveBeenCalledTimes(1);
     if (!result.ok)
       expect(vi.mocked(projectAnalysisError).mock.calls[0]?.[0]).toBe(

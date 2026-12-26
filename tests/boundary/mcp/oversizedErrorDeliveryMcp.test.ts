@@ -102,7 +102,19 @@ it.each(SUPPORTED_PROTOCOL_VERSIONS)(
           options,
         ),
       );
-    const encode = vi.spyOn(toolResultEncoding, "encodeToolResult");
+    const project = vi.spyOn(
+      toolResultEncoding,
+      "encodeToolResultCooperatively",
+    );
+    const transport = vi.spyOn(toolResultEncoding, "encodeToolResult");
+    const encodingCalls = () => [
+      ...project.mock.calls,
+      ...transport.mock.calls,
+    ];
+    const resetCalls = () => {
+      project.mockClear();
+      transport.mockClear();
+    };
     try {
       await server.connect(serverTransport);
       await client.connect(clientTransport);
@@ -112,12 +124,12 @@ it.each(SUPPORTED_PROTOCOL_VERSIONS)(
         ["export_evidence_bundle", 2],
         ["list_strings", 2],
       ] as const) {
-        encode.mockClear();
+        resetCalls();
         const result = await client.callTool({ name, arguments: {} });
         expect(parseMcpToolError(result)).toMatchObject({
           error: { code: "invalid_request" },
         });
-        expect(encode).toHaveBeenCalledTimes(encodings);
+        expect(encodingCalls()).toHaveLength(encodings);
         if (name === "list_strings")
           expect(result._meta).toEqual(UNTRUSTED_TARGET_CONTENT);
       }
@@ -128,21 +140,23 @@ it.each(SUPPORTED_PROTOCOL_VERSIONS)(
           [smaller.resultBudgetBytes, projectedDelivery.resultBudgetBytes],
         ],
       ] as const) {
-        encode.mockClear();
+        resetCalls();
         const result = await client.callTool({ name, arguments: {} });
         expect(parseMcpToolError(result)).toMatchObject({
           error: { code: "resource_constraint" },
         });
-        const initial = encode.mock.calls[0]![0];
+        const calls = encodingCalls();
+        const initial = calls[0]![0];
         expect(initial).toMatchObject({ error: { code: "invalid_request" } });
-        const original = encode.mock.calls.filter(([value]) =>
+        const original = calls.filter(([value]) =>
           isDeepStrictEqual(value, initial),
         );
         expect(original.map(([, budget]) => budget)).toEqual(budgets);
       }
     } finally {
       initialize.mockRestore();
-      encode.mockRestore();
+      project.mockRestore();
+      transport.mockRestore();
       await Promise.all([client.close(), server.close()]);
     }
   },

@@ -3,7 +3,10 @@ import { knownCoverage } from "../coverageAccumulator.js";
 import {
   FIRMWARE_DETECTOR_IDS,
   buildRawBinarySuggestion,
+  cortexMBaseRationale,
+  DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS,
   elfCpuDecoderWordSize,
+  MAX_FIRMWARE_ARCH_POINTER_COMPARISONS,
   type DetectorRunSummary,
   type FirmwareArchitectureCandidate,
   type FirmwareArchitectureCandidates,
@@ -190,7 +193,7 @@ const appendInferredCodeCandidates = (
     const tableCountNote =
       vectorScan.total === 1
         ? ""
-        : ` (${String(vectorScan.total)} matching aligned tables in prefix)`;
+        : `; ${String(vectorScan.total)} tables found, and file order does not say which one to open`;
     unranked.push({
       cpu_family: "arm",
       isa_mode: "thumb",
@@ -198,7 +201,7 @@ const appendInferredCodeCandidates = (
       byte_order: "little",
       detector: "cortex-m-vector-table",
       confidence: "inferred",
-      rationale: `128-byte aligned M-profile vector table at file offset 0x${firstVt.table_file_offset.toString(16)} with initial SP ${firstVt.initial_sp}, odd Thumb Reset ${firstVt.reset_vector}, and ${String(firstVt.valid_exception_vectors)} consistent exception vectors; candidate base ${firstVt.base_address}${tableCountNote}.`,
+      rationale: `M-profile vector table at file offset 0x${firstVt.table_file_offset.toString(16)} with initial SP ${firstVt.initial_sp}, odd Thumb Reset ${firstVt.reset_vector}, and ${String(firstVt.valid_exception_vectors)} consistent exception vectors; ${cortexMBaseRationale(firstVt)}${tableCountNote}.`,
       locations: vectorScan.items.map((v) => ({
         start: v.table_file_offset,
         end: v.table_file_offset + 64,
@@ -210,7 +213,7 @@ const appendInferredCodeCandidates = (
         byteOrder: "little",
         wordSize: 32,
         isaMode: "thumb",
-        topBaseCandidate: firstVt,
+        topBaseCandidate: vectorScan.total === 1 ? firstVt : "several",
       }),
     });
   }
@@ -309,7 +312,7 @@ const summarizeDetectors = (options: {
           detail:
             vectorScan.total > 0
               ? `Found ${String(vectorScan.total)} candidate ARM M-profile vector table(s)${vectorScan.omitted > 0 ? ` (${String(vectorScan.items.length)} retained, ${String(vectorScan.omitted)} omitted)` : ""}.`
-              : "No qualifying 128-byte aligned Cortex-M vector table found.",
+              : "No qualifying Cortex-M vector table found.",
         },
     census === undefined
       ? {
@@ -359,6 +362,7 @@ const EMPTY_VECTOR_SCAN: CortexMVectorScanResult = {
   total: 0,
   omitted: 0,
   items: [],
+  pointer_comparisons: { needed: 0, allowed: 0 },
 };
 
 const EMPTY_INSTRUCTION_CENSUS: InstructionCensusOutcome = {
@@ -368,6 +372,13 @@ const EMPTY_INSTRUCTION_CENSUS: InstructionCensusOutcome = {
   margin_hits: null,
   profiles: [],
 };
+
+const uncheckedPointersLimitation = (needed: number, allowed: number): string =>
+  `Checking every Cortex-M load address in the examined bytes needs ${String(needed)} pointer comparisons, and max_pointer_comparisons is ${String(allowed)}, so a Cortex-M program there can be missing here. ${
+    needed <= MAX_FIRMWARE_ARCH_POINTER_COMPARISONS
+      ? `Raise max_pointer_comparisons to ${String(needed)}`
+      : `That is above the maximum of ${String(MAX_FIRMWARE_ARCH_POINTER_COMPARISONS)}, so lower max_scan_bytes`
+  }, or confirm base_address from device or build information.`;
 
 const buildCandidateSnapshot = (options: {
   readonly artifact: ScanFirmwareCandidatesOptions["artifact"];
@@ -407,6 +418,11 @@ const buildCandidateSnapshot = (options: {
     examined,
   );
   const candidates = unranked.map((item, idx) => ({ rank: idx + 1, ...item }));
+  const { needed, allowed } = (vectorScan ?? EMPTY_VECTOR_SCAN)
+    .pointer_comparisons;
+  const pointersChecked = needed <= allowed;
+  if (!pointersChecked)
+    limitations.push(uncheckedPointersLimitation(needed, allowed));
   const allDetectorsCompleted =
     elf !== undefined &&
     vectorScan !== undefined &&
@@ -439,10 +455,12 @@ const buildCandidateSnapshot = (options: {
     status: candidates.length > 0 ? "candidates_found" : "unknown",
     coverage: {
       status: knownCoverage(
-        allDetectorsCompleted && examined === artifact.bytes,
-        allDetectorsCompleted
-          ? "unscanned trailing bytes"
-          : "cancelled detector stages",
+        allDetectorsCompleted && examined === artifact.bytes && pointersChecked,
+        !allDetectorsCompleted
+          ? "cancelled detector stages"
+          : examined < artifact.bytes
+            ? "unscanned trailing bytes"
+            : "unchecked function pointers",
       ),
       examined_bytes: examined,
       total_bytes: artifact.bytes,
@@ -486,6 +504,7 @@ export interface ScanFirmwareCandidatesOptions {
     readonly bytes: number;
   };
   readonly prefixBytes: Buffer;
+  readonly maxPointerComparisons?: number;
   readonly checkActive?: () => void;
   readonly onPartialReport?: (report: FirmwareArchitectureCandidates) => void;
 }
@@ -493,7 +512,13 @@ export interface ScanFirmwareCandidatesOptions {
 export const scanFirmwareArchitectureCandidates = async (
   options: ScanFirmwareCandidatesOptions,
 ): Promise<FirmwareArchitectureCandidates> => {
-  const { artifact, prefixBytes, checkActive, onPartialReport } = options;
+  const {
+    artifact,
+    prefixBytes,
+    maxPointerComparisons = DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS,
+    checkActive,
+    onPartialReport,
+  } = options;
   if (artifact.bytes === 0) return emptyCandidateReport(artifact);
 
   const examined = prefixBytes.length;
@@ -532,10 +557,11 @@ export const scanFirmwareArchitectureCandidates = async (
     }),
   );
   checkActive?.();
-  const vectorScan = scanCortexMVectorTableCandidates(
+  const vectorScan = await scanCortexMVectorTableCandidates(
     prefixBytes,
-    examined,
     artifact.bytes,
+    maxPointerComparisons,
+    checkActive,
   );
   onPartialReport?.(
     buildCandidateSnapshot({

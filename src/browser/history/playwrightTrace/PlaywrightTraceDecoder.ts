@@ -218,14 +218,11 @@ class TraceArchiveRead {
       this.settings,
     );
     this.memberCount = memberCount;
-    const reader = new ZipArtifactReader(
-      this.path,
-      "zip",
-      this.limits.metadata_bytes,
-      source,
-      undefined,
-      memberCount.value,
-    );
+    const reader = new ZipArtifactReader(this.path, "zip", {
+      maximumMetadataReadBytes: this.limits.metadata_bytes,
+      admitted: source,
+      memberCount: memberCount.value,
+    });
     let outcome:
       | { kind: "completed"; value: PlaywrightTrace }
       | { kind: "failed"; cause: unknown };

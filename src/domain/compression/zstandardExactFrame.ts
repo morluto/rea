@@ -8,6 +8,7 @@ import {
   zstdDecompressSync,
 } from "node:zlib";
 import { nodeCodecResult } from "../../kernel/nodeCodecResult.js";
+import { err, ok, type Result } from "../result.js";
 import { hostRangeErrorKind } from "../parseFailure.js";
 import type { ConfigurationError } from "../configurationErrors.js";
 import {
@@ -90,7 +91,6 @@ interface FrameSpan {
 }
 
 interface WalkSuccess {
-  readonly frames: readonly FrameSpan[];
   readonly consumed: number;
   readonly inputExhausted: boolean;
   readonly frameAllowanceReached?: ZstandardFrameAllowance;
@@ -151,50 +151,42 @@ function* frameAt(
 
 function* walkFrames(
   bytes: Uint8Array,
-  allowance: ZstandardFrameAllowance,
   mode: ZstandardFrameMode,
+  plan?: {
+    readonly allowance: ZstandardFrameAllowance;
+    readonly frames: FrameSpan[];
+  },
 ): Generator<void, WalkSuccess | ZstandardFrameFailure> {
-  const frames: FrameSpan[] = [];
   const progress = { reads: 0 };
   let offset = 0;
   let inputExhausted = false;
   while (offset < bytes.length) {
     const status = zstandardFrameMagicStatus(bytes, offset);
-    if (frames.length === allowance.maxFrames) {
-      if (status === "zstd" || status === "skippable")
-        return workLimit(allowance, offset);
+    if (status === "incomplete" || status === "none") {
+      if (offset === 0)
+        return bytes.length < ZSTANDARD_MAGIC_BYTES
+          ? failure("truncated_frame_header", offset)
+          : failure("malformed", offset, "magic");
       if (mode === "exact") return failure("trailing_bytes", offset);
       inputExhausted = status === "incomplete";
       break;
     }
-    if (status === "incomplete") {
-      if (frames.length === 0) return failure("truncated_frame_header", offset);
-      if (mode === "exact") return failure("trailing_bytes", offset);
-      inputExhausted = true;
-      break;
-    }
-    if (status === "none") {
-      if (frames.length === 0) {
-        if (offset + ZSTANDARD_MAGIC_BYTES > bytes.length)
-          return failure("truncated_frame_header", offset);
-        return failure("malformed", offset, "magic");
-      }
-      if (mode === "exact") return failure("trailing_bytes", offset);
-      break;
-    }
+    if (plan !== undefined && plan.frames.length === plan.allowance.maxFrames)
+      return workLimit(plan.allowance, offset);
     const next = yield* frameAt(bytes, offset, status, progress);
     if ("ok" in next) return next;
-    frames.push(next);
+    plan?.frames.push(next);
     offset += next.length;
   }
-  if (frames.length === 0) return failure("truncated_frame_header", 0);
+  if (offset === 0) return failure("truncated_frame_header", 0);
   if (offset === bytes.length) inputExhausted = true;
   const frameAllowanceReached =
-    inputExhausted && frames.length === allowance.maxFrames
-      ? allowance
+    inputExhausted &&
+    plan !== undefined &&
+    plan.frames.length === plan.allowance.maxFrames
+      ? plan.allowance
       : undefined;
   return {
-    frames,
     consumed: offset,
     inputExhausted,
     ...(frameAllowanceReached === undefined ? {} : { frameAllowanceReached }),
@@ -335,6 +327,7 @@ const decodeDataFrame = (
 };
 
 interface PreparedDecode extends WalkSuccess {
+  readonly frames: readonly FrameSpan[];
   readonly options: DecompressOptions;
 }
 
@@ -397,10 +390,15 @@ function* prepareDecode(
       configuration: resolved.error,
     };
   const mode = options.mode ?? "exact";
-  const walked = yield* walkFrames(bytes, resolved.value, mode);
+  const frames: FrameSpan[] = [];
+  const walked = yield* walkFrames(bytes, mode, {
+    allowance: resolved.value,
+    frames,
+  });
   if ("reason" in walked) return walked;
   return {
     ...walked,
+    frames,
     options: {
       maxOutputLength: options.maxOutputLength ?? bufferConstants.MAX_LENGTH,
       windowLogMax: options.windowLogMax ?? ZSTANDARD_WINDOW_LOG_MAX,
@@ -412,14 +410,31 @@ function* prepareDecode(
   };
 }
 
+const finishSteps = <T>(steps: Generator<void, T>): T => {
+  let next = steps.next();
+  while (!next.done) next = steps.next();
+  return next.value;
+};
+
+export const zstandardDecodedLength = (
+  bytes: Uint8Array,
+  consumedBytes: number,
+): Result<number, ZstandardFrameFailure> => {
+  if (consumedBytes !== bytes.length) return ok(consumedBytes);
+  const start = Math.max(0, bytes.length - ZSTANDARD_MAGIC_BYTES + 1);
+  for (let offset = start; offset < bytes.length; offset += 1) {
+    if (zstandardFrameMagicStatus(bytes, offset) !== "incomplete") continue;
+    const walked = finishSteps(walkFrames(bytes, "prefix"));
+    return "reason" in walked ? err(walked) : ok(walked.consumed);
+  }
+  return ok(consumedBytes);
+};
+
 export const decodeZstandardFrames = (
   bytes: Uint8Array,
   options: ZstandardDecodeOptions = {},
 ): ZstandardFrameResult => {
-  const steps = prepareDecode(bytes, options);
-  let next = steps.next();
-  while (!next.done) next = steps.next();
-  const prepared = next.value;
+  const prepared = finishSteps(prepareDecode(bytes, options));
   if ("reason" in prepared) return prepared;
   return decodeFrames(bytes, prepared);
 };
