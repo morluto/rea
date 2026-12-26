@@ -73,3 +73,51 @@ it.each([
     expect(callables.map(({ name }) => name)).toEqual([expected]);
   },
 );
+
+it.each([
+  ["let task; task = () => {};", [{ kind: "function", name: "task" }]],
+  [
+    "class Holder { task = () => {}; #privateTask = function () {}; }",
+    [
+      { kind: "class", name: "Holder" },
+      { kind: "function", name: "task" },
+      { kind: "function", name: "#privateTask" },
+    ],
+  ],
+  [
+    "class Holder { [''] = () => {}; [dynamic] = () => {}; }",
+    [
+      { kind: "class", name: "Holder" },
+      { kind: "function", name: "" },
+      { kind: "function", name: null },
+    ],
+  ],
+  [
+    "class Holder { #task; reset() { this.#task = () => {}; } }",
+    [
+      { kind: "class", name: "Holder" },
+      { kind: "method", name: "reset" },
+      { kind: "function", name: "#task" },
+    ],
+  ],
+  [
+    "let task; task = function explicit() {};",
+    [{ kind: "function", name: "explicit" }],
+  ],
+  [
+    "class Holder { task = function explicit() {}; }",
+    [
+      { kind: "class", name: "Holder" },
+      { kind: "function", name: "explicit" },
+    ],
+  ],
+  ["let task; task += function () {};", [{ kind: "function", name: null }]],
+] as const)(
+  "projects callable kind and the known name in %s",
+  (source, expected) => {
+    const { callables } = analyzeJavaScriptSemantics(source);
+    expect(callables.map(({ kind, name }) => ({ kind, name }))).toEqual(
+      expected,
+    );
+  },
+);
