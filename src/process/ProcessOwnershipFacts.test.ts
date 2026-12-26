@@ -256,11 +256,14 @@ it.each([
       [before, moved].map(
         (relation) =>
           new Map([
-            [staleRow.pid, identity("start:same", "non-zombie", relation)],
+            [
+              staleRow.pid,
+              identity("start:same", "non-zombie", { ...relation }),
+            ],
           ]),
       ),
     );
-    const [fact] = await readProcessOwnershipFacts([staleRow], host);
+    const [fact] = await readProcessOwnershipFacts([{ ...staleRow }], host);
     expect(fact?.state).toBe("same-generation");
     expect(fact?.process).toEqual(staleRow);
     expect(fact?.identityBefore).toMatchObject({ relation: before });
