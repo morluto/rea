@@ -47,7 +47,7 @@ import {
   type RecoveryAdmission,
 } from "../investigation/InvestigationRetention.js";
 
-const fixture = (
+const fixture = async (
   id: string,
   {
     shared = [],
@@ -130,6 +130,7 @@ const fixture = (
       close: async () => ok(null),
     }),
   };
+  const path = await sessionPath();
   const session = new BinarySession(
     createTestProviderRouter(provider),
     records,
@@ -141,11 +142,11 @@ const fixture = (
     if (!disposed.ok) throw disposed.error;
   });
   const open = async () => {
-    const opened = await session.open(await sessionPath(), { providerId: id });
+    const opened = await session.open(path, { providerId: id });
     if (!opened.ok) throw opened.error;
     return opened.value;
   };
-  return { session, calls, provider, open };
+  return { session, calls, provider, open, path };
 };
 
 const sessionPath = () =>
@@ -154,7 +155,7 @@ const sessionPath = () =>
 it.each(["hopper", "ghidra", "ida", "kuna"])(
   "attributes fresh %s materializations and preserves historical replay",
   async (id) => {
-    const { open, session, calls } = fixture(id);
+    const { open, session, calls } = await fixture(id);
     const target = await open();
     const unselectedSource = createEvidence(
       target,
@@ -233,7 +234,7 @@ it.each(["hopper", "ghidra", "ida", "kuna"])(
 );
 
 it("tags nonretainable native output only when it is materialized, without extra retention", async () => {
-  const { open, session } = fixture("ghidra");
+  const { open, session } = await fixture("ghidra");
   const target = await open();
   const parameters = { address: "0x1000" };
   const executed = await session.execute("read_bytes", parameters);
@@ -265,7 +266,7 @@ it.each([
 ])(
   "does not infer native selection for %s output or generic source retention",
   async (id) => {
-    const { open, session } = fixture(id);
+    const { open, session } = await fixture(id);
     await open();
     const executed = await session.execute("address_name", {
       address: "0x1000",
@@ -280,7 +281,7 @@ it.each([
 );
 
 it("carries native proof through function materialization but not arbitrary execution copies", async () => {
-  const { open, session, provider } = fixture("ghidra");
+  const { open, session, provider } = await fixture("ghidra");
   const target = await open();
   const route = await createTestProviderRouter(provider).resolve(
     target,
@@ -345,8 +346,7 @@ it("carries native proof through function materialization but not arbitrary exec
 });
 
 it("keeps native CLI materialization provenance and the exact caller path", async () => {
-  const path = await sessionPath();
-  const { session } = fixture("ghidra");
+  const { session, path } = await fixture("ghidra");
   const createSession = () => session;
   const result = await runDirectAnalysis(
     {
@@ -371,7 +371,7 @@ it("keeps native CLI materialization provenance and the exact caller path", asyn
 it.each(["ghidra", "managed-static"])(
   "preserves %s provenance when a workflow materializes a noncacheable source",
   async (id) => {
-    const { open, session } = fixture(id);
+    const { open, session } = await fixture(id);
     const target = await open();
     const parameters = { address: "0x1000", length: 1 };
     let issued: AnalysisExecution | undefined;
@@ -431,7 +431,7 @@ it.each(["ghidra", "managed-static"])(
 );
 
 it("preserves native selection when a named query is rebound without reusing the address record", async () => {
-  const { open, session } = fixture("ghidra");
+  const { open, session } = await fixture("ghidra");
   const target = await open();
   const parameters = { address: "entry", document: "fixture" };
   const executed = await executeWithNativeSymbolSelection(
@@ -481,7 +481,7 @@ it.each([
   "preserves %s dispatch provenance through %s session limitations",
   async (id, delivery) => {
     const historicalSources: Evidence[] = [];
-    const { open, session, provider } = fixture(id, {
+    const { open, session, provider } = await fixture(id, {
       shared: ["Shared provider limitation"],
       delivery,
       sources: historicalSources,
@@ -548,7 +548,7 @@ it.each(["ghidra", "artifact-graph"])(
   async (id) => {
     const records = new InvestigationRecords({ maximumRepresentationBytes: 0 });
     const sources: Evidence[] = [];
-    const { open, session, provider } = fixture(id, { sources, records });
+    const { open, session, provider } = await fixture(id, { sources, records });
     let charged: ReturnType<typeof estimateJsonStorage> | undefined;
     const admit = records.admitRecoveryObservation.bind(records);
     const admission = vi
@@ -608,7 +608,10 @@ it("omits recovery before materialization when authentication headroom is exhaus
     availableAuthenticationBytes: () => 0,
   });
   const sources: Evidence[] = [];
-  const { open, session, provider } = fixture("ghidra", { sources, records });
+  const { open, session, provider } = await fixture("ghidra", {
+    sources,
+    records,
+  });
   const target = await open();
   sources.push(
     createEvidence(
@@ -654,7 +657,7 @@ const admitPayloadOnly: RecoveryAdmission = (input, operation, additional) => {
 };
 
 it("admits historical selection bytes before replay copies, while legacy absence fits", async () => {
-  const { open, session } = fixture("ghidra");
+  const { open, session } = await fixture("ghidra");
   const target = await open();
   const parameters = { address: "0x1000", document: "fixture" };
   const issued = await session.execute("address_name", parameters);
@@ -737,7 +740,7 @@ it("includes native selection in the session's first retained-record admission",
   const admission = vi
     .spyOn(records, "admitRecoveryObservation")
     .mockImplementation(admitPayloadOnly);
-  const { open, session } = fixture("ghidra", { records });
+  const { open, session } = await fixture("ghidra", { records });
   try {
     await open();
     const refused = await session.execute("address_name", {
@@ -775,7 +778,7 @@ it.each(["recover", "omit", "normal"] as const)(
               additional,
             );
       });
-    const { open, session, calls } = fixture("ghidra", {
+    const { open, session, calls } = await fixture("ghidra", {
       shared: ["Shared provider limitation"],
       delivery: "reference",
       records,
