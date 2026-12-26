@@ -292,7 +292,7 @@ const classifyCommand = (
       reason: `load command ${command.index} ${command.kind} appears in a ${width}-bit image`,
     };
   const expectedSize = ENCRYPTION_COMMAND_SIZE[width];
-  const { cryptoff, cryptsize, cryptid } = command;
+  const { cryptoff, cryptsize, cryptid, pad } = command;
   if (
     command.cmdsize !== expectedSize ||
     cryptoff === null ||
@@ -303,10 +303,10 @@ const classifyCommand = (
       status: "malformed",
       reason: `load command ${command.index} ${command.kind} has cmdsize ${command.cmdsize}, expected ${expectedSize}`,
     };
-  if (command.kind === "LC_ENCRYPTION_INFO_64" && command.pad !== 0)
+  if (pad !== null && pad !== 0)
     return {
       status: "malformed",
-      reason: `load command ${command.index} ${command.kind} has nonzero reserved pad ${String(command.pad ?? 0)}`,
+      reason: `load command ${command.index} ${command.kind} has nonzero reserved pad ${String(pad)}`,
     };
   if (cryptoff + cryptsize > sliceSize)
     return {
