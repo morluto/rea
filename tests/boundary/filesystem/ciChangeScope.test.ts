@@ -1183,15 +1183,19 @@ it.for([
     "src/resources/AsarHeader.ts",
     ["tests/boundary/filesystem/zipDetection.test.ts"],
   ],
+  [
+    "src/domain/firmware/devicetreeParser.ts",
+    ["tests/acceptance/devicetreeCli.test.ts"],
+  ],
 ] as const)(
-  "keeps container inventory consumers selected when %s changes",
+  "keeps explicit runtime consumers selected when %s changes",
   async ([input, consumers]) => {
     const { directory } = await fixture();
-    const producer = "tests/boundary/filesystem/containerProducer.test.ts";
+    const producer = "tests/boundary/filesystem/explicitOwnerProducer.test.ts";
     const module = input.replace(/\.ts$/u, ".js");
     await change(directory, [producer], `import "../../../${module}";\n`);
     const base = await change(directory, [input, ...consumers]);
-    const head = await change(directory, [input], "Container reader update\n");
+    const head = await change(directory, [input], "Producer update\n");
     expect(await runPlanScript(directory, base, head)).toMatchObject({
       testSelection: {
         mode: "selected",
