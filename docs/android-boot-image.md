@@ -16,7 +16,11 @@ Versions 0 through 2 store a page size from 2048 through 65536, a power of
 two. The header occupies the first page. Kernel, ramdisk, and second stage
 follow, each padded up to the next page. Version 1 adds a recovery DTBO at
 a page-aligned file offset. Version 2 adds a DTB after that offset. The
-32-byte header digest is recorded and not checked.
+32-byte header digest covers each component and its size. REA recomputes it as
+SHA-1, or as SHA-256 when the last 12 bytes are not zero. A mismatch makes
+coverage `unknown` and adds a limitation with both values; the components stay
+listed and extractable. A digest of zeros is treated as not recorded. A match
+shows only that the components agree with the header, not who built the image.
 
 Versions 3 and 4 use a fixed 4096-byte page. The kernel and ramdisk follow
 the header page. Version 4 can append a signature. That signature is a
