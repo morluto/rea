@@ -62,6 +62,59 @@ it.each([
 );
 
 describe("v1 signature block (PKCS#7 SignedData)", () => {
+  it.each([0, 2, 6])(
+    "rejects SignedData version %i outside the CMS syntax versions",
+    (version) => {
+      expect(
+        errorOf(
+          signedDataBlock({
+            version,
+            certificates: [LEAF_CERTIFICATE],
+            signerInfos: [signerInfo({ names: LEAF_CERTIFICATE })],
+          }),
+        ),
+      ).toMatchObject({ kind: "malformed-pkcs7" });
+    },
+  );
+
+  it.each([0, 2, 4])("rejects SignerInfo version %i", (version) => {
+    expect(
+      errorOf(
+        signedDataBlock({
+          certificates: [LEAF_CERTIFICATE],
+          signerInfos: [signerInfo({ names: LEAF_CERTIFICATE, version })],
+        }),
+      ),
+    ).toMatchObject({ kind: "malformed-pkcs7" });
+  });
+
+  it("requires SignerInfo version to match its signer identifier", () => {
+    const keyId = Uint8Array.from(Array(20).fill(1));
+    const certificate = withSubjectKeyIdentifiers(LEAF_CERTIFICATE, keyId);
+    expect(
+      errorOf(
+        signedDataBlock({
+          certificates: [certificate],
+          signerInfos: [signerInfo({ names: LEAF_CERTIFICATE, version: 3 })],
+        }),
+      ),
+    ).toMatchObject({ kind: "malformed-pkcs7" });
+    expect(
+      errorOf(
+        signedDataBlock({
+          certificates: [certificate],
+          signerInfos: [
+            signerInfo({
+              names: LEAF_CERTIFICATE,
+              identifier: tlv(0x80, keyId),
+              version: 1,
+            }),
+          ],
+        }),
+      ),
+    ).toMatchObject({ kind: "malformed-pkcs7" });
+  });
+
   it("names the leaf an OpenSSL SignerInfo identifies by issuer and serial", () => {
     const block = decoded(OPENSSL_BLOCK_ISSUER_SERIAL);
     expect(block.certificates.map(sha256)).toEqual([LEAF_SHA256, ROOT_SHA256]);

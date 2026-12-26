@@ -248,6 +248,7 @@ export interface SignerInfoSpec {
   readonly signature?: Uint8Array;
   readonly serial?: Uint8Array;
   readonly digestAlgorithmOid?: Uint8Array;
+  readonly version?: number;
 }
 
 export const signerInfo = ({
@@ -256,10 +257,11 @@ export const signerInfo = ({
   signature,
   serial,
   digestAlgorithmOid,
+  version,
 }: SignerInfoSpec): Uint8Array =>
   tlv(
     0x30,
-    integer(identifier === undefined ? 1 : 3),
+    integer(version ?? (identifier === undefined ? 1 : 3)),
     identifier ??
       issuerAndSerial(
         names,
@@ -276,6 +278,7 @@ export const signedDataBlock = (options: {
   readonly contentType?: string;
   readonly encapsulatedContent?: Uint8Array;
   readonly digestAlgorithmOid?: Uint8Array;
+  readonly version?: number;
 }): Uint8Array =>
   tlv(
     0x30,
@@ -284,7 +287,7 @@ export const signedDataBlock = (options: {
       0xa0,
       tlv(
         0x30,
-        integer(1),
+        integer(options.version ?? 1),
         tlv(0x31, tlv(0x30, options.digestAlgorithmOid ?? oid(OID_SHA256))),
         tlv(
           0x30,
