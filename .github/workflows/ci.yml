@@ -1306,6 +1306,20 @@ jobs:
         run: >-
           npm run verify:windows-native -- .
           "${{ github.workspace }}\.cache\windows-process-boundary\process-boundary.exe"
+      - name: Verify private runtime access as the owner, SYSTEM and an unrelated user
+        if: matrix.suite == 'capabilities'
+        timeout-minutes: 5
+        shell: pwsh
+        run: node ./scripts/verify/windows/run-hosted-private-runtime.mjs
+      - name: Interrupt the private runtime verifier after SYSTEM admission
+        if: matrix.suite == 'capabilities'
+        timeout-minutes: 5
+        shell: pwsh
+        run: node ./scripts/verify/windows/run-hosted-private-runtime.mjs --interrupt-after-system-admission
+      - name: Confirm private runtime qualification account and task cleanup
+        if: always() && matrix.suite == 'capabilities'
+        shell: pwsh
+        run: ./scripts/verify/windows/cleanup-hosted-private-runtime.ps1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: matrix.suite == 'capabilities'
         with:

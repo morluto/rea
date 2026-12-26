@@ -179,6 +179,34 @@ describe("curated Windows test lane", () => {
   });
 });
 
+it("runs both private runtime cases before the always-run Windows cleanup", async () => {
+  const workflow = workflowSchema.parse(
+    parse(await readFile(WORKFLOW, "utf8")),
+  );
+  const steps = workflow.jobs["windows-curated"]?.steps ?? [];
+  const fixture = steps.findIndex(
+    (step) => step.with?.name === "windows-process-boundary-fixture",
+  );
+  const invocation =
+    "node ./scripts/verify/windows/run-hosted-private-runtime.mjs";
+  const proof = steps.findIndex((step) => step.run === invocation);
+  const interrupted = steps.findIndex(
+    (step) => step.run === invocation + " --interrupt-after-system-admission",
+  );
+  const cleanup = steps.findIndex(
+    (step) =>
+      step.run ===
+      "./scripts/verify/windows/cleanup-hosted-private-runtime.ps1",
+  );
+  expect(fixture).toBeGreaterThanOrEqual(0);
+  expect(proof).toBeGreaterThan(fixture);
+  expect(interrupted).toBeGreaterThan(proof);
+  expect(steps[proof]?.if).toBe("matrix.suite == 'capabilities'");
+  expect(steps[interrupted]?.if).toBe("matrix.suite == 'capabilities'");
+  expect(cleanup).toBeGreaterThan(interrupted);
+  expect(steps[cleanup]?.if).toBe("always() && matrix.suite == 'capabilities'");
+});
+
 it("keeps every explicit focused CI test path executable after file moves", async () => {
   const paths = await explicitPaths("focused");
   expect(paths.length).toBeGreaterThan(0);
