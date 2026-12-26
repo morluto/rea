@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
+import * as agentBudgetFailure from "../domain/agentBudgetFailure.js";
 import * as jsonSerialization from "../domain/jsonSerialization.js";
 import { createToolResultDelivery } from "./toolResult.js";
 import { analysisViewJavaScriptEvidence } from "../../tests/fixtures/analysisView.js";
@@ -902,6 +903,97 @@ it("reuses a completed link measurement only for the same immutable record", asy
     serialize.mockRestore();
   }
 });
+
+it.each(["before sizing", "during sizing", "before publication"] as const)(
+  "leaves an over-budget MCP failure unretained when cancelled %s",
+  async (when) => {
+    const ledger = new EvidenceLedger();
+    const request = new McpToolRequest(1, contract.name);
+    request.deliverySelection = {
+      detail: undefined,
+      pageable: true,
+      record: (value) => ledger.record(value),
+    };
+    const failure = new AnalysisResourceConstraintError(
+      contract.name,
+      "capacity",
+      "The fixture stopped with a large diagnostic.",
+      {
+        rows: Array.from({ length: 4000 }, (_, offset) => ({
+          offset,
+          name: `row-${String(offset)}`,
+        })),
+      },
+    );
+    const started = vi.fn();
+    const exhausted = vi.fn();
+    const closed = vi.fn();
+    const jsonParts = jsonSerialization.jsonParts;
+    const serialize = vi
+      .spyOn(jsonSerialization, "jsonParts")
+      .mockImplementation(function* (value, pretty) {
+        if (
+          value === null ||
+          typeof value !== "object" ||
+          !("error" in value)
+        ) {
+          yield* jsonParts(value, pretty);
+          return;
+        }
+        started();
+        try {
+          yield* jsonParts(value, pretty);
+          exhausted();
+        } finally {
+          closed();
+        }
+      });
+    const cancel = () => request.cancel(OwnerCancellation.ownerClosed);
+    const boundedFailureSummary = agentBudgetFailure.boundedFailureSummary;
+    const summarize = vi
+      .spyOn(agentBudgetFailure, "boundedFailureSummary")
+      .mockImplementation((...args) => {
+        if (when === "before publication") setImmediate(cancel);
+        return boundedFailureSummary(...args);
+      });
+    if (when === "before sizing") cancel();
+    const dispatched =
+      when === "during sizing"
+        ? new Promise<void>((resolve) => {
+            setImmediate(() => {
+              cancel();
+              resolve();
+            });
+          })
+        : Promise.resolve();
+    try {
+      const result = await runMcpToolRequest(request, () =>
+        createToolResultDelivery(64 * 1024 * 1024, {
+          [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
+            MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+          ),
+        }).toErrorToolResult(failure, false),
+      );
+      await dispatched;
+
+      expect(ledger.statistics().evidenceRecords).toBe(0);
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([]);
+      expect(started).toHaveBeenCalledTimes(when === "before sizing" ? 0 : 1);
+      expect(exhausted).toHaveBeenCalledTimes(
+        when === "before publication" ? 1 : 0,
+      );
+      expect(summarize).toHaveBeenCalledTimes(
+        when === "before publication" ? 1 : 0,
+      );
+      expect(closed).toHaveBeenCalledTimes(when === "before sizing" ? 0 : 1);
+    } finally {
+      await dispatched;
+      serialize.mockRestore();
+      summarize.mockRestore();
+    }
+  },
+);
 
 it("keeps an intact short remediation action when bounding an over-budget MCP failure message", async () => {
   const ledger = new EvidenceLedger();
