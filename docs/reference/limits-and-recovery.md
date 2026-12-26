@@ -92,6 +92,22 @@ ADB package, process, directory, feature, and service listings apply `limit`
 and `offset` after capturing the listing. The [ADB guide](../guides/android/adb-device-analysis.md#interpret-the-result)
 describes coverage and how to continue.
 
+The `api-surface`, `environment-manifest`, `environment-state` and
+`environment-coverage` views of `inspect_analysis_view` accept
+`view.max_projection_bytes`. `compare_static_and_observed_endpoints` and
+`export_environment_bundle` accept it as `max_projection_bytes`, and
+`environment-build` as `--max-projection-bytes`. It bounds the admitted capture,
+retained facts and temporary work of one
+[projection](../guides/web/web-network-captures.md): 96 MiB by default, 1 byte
+through 1 GiB. A refusal names it in `details.limit` and omits
+`required_value`, because projection stops at the first excess.
+
+[`inspect_android_class` and `inspect_android_method`](../guides/android/android-analysis.md#apply-an-r8-proguard-mapping)
+accept `mapping_limits` with `mapping_path`: `file_bytes` (default 64 MiB, at
+most 256 MiB), `index_bytes` (default 128 MiB, at most 1 GiB) and
+`projection_bytes` (default 8 MiB, at most 64 MiB). Only the file limit is
+measured before the read, so only it reports `required_value`.
+
 Frida process discovery applies `limit` and `offset` after enumerating the
 selected device. It reports `total_processes` and `truncated`. Moving to another
 page runs a fresh discovery on that device.
@@ -335,6 +351,7 @@ rejected.
 | `inspect_sqlite_database`                                    | `input_bytes` 2 GiB (the database and WAL copied to the private snapshot)                                                                                                                     |
 | `inspect_pcap_capture`                                       | `input_bytes` 2 GiB (the streamed capture snapshot), `output_bytes` 8 MiB of combined stdout and stderr per TShark JSON pass, at most 128 MiB (the fixed decoded-JSON allowance)              |
 | `decode_android_resources`                                   | `output_bytes` 4 MiB of retained `apktool d` stdout and stderr, at most the JavaScript string limit                                                                                           |
+| `decompile_jvm_artifact`                                     | `diagnostic_bytes` 4 MiB of retained Vineflower stdout and stderr, at most 64 MiB                                                                                                             |
 | `inspect_asset_catalog`                                      | `output_bytes` 64 MiB for each assetutil stream and the JSON retained across all catalogs, at most 128 MiB (the in-process decode bound)                                                      |
 
 #### Session default for producer output
@@ -1069,6 +1086,13 @@ range 1 to 1,048,576). A refusal reports `details.reader_limit` for that
 parameter; within its maximum (`can_increase: true`), raise it on the next
 call to retry without restarting REA. The static payload CRC budget
 remains derived from twice the admitted image length.
+
+`artifact_limits.auditd_log.file_bytes` and
+`artifact_limits.kubernetes_audit_log.file_bytes` set the largest audit log
+admitted. Both readers stream the file. The default is 4 GiB and the maximum
+is the largest safe integer. An `adjustable_budget` refusal names the control in
+`details.refusal.control` and reports the measured size in `required_value`.
+Set that control to the reported size to admit the file on the next call.
 
 `artifact_limits.kubernetes_audit_log.line_bytes` sets the largest audit JSON
 record inspected from the log (default 4 MiB, range 1 byte to 16 MiB). The
