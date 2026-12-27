@@ -5,9 +5,12 @@ import { inspectAbc } from "./swfAbc.js";
 
 const read = (bytes: Buffer) => inspectAbc(bytes, new Budget(4096));
 
-it("rejects an ABC method that sets the reserved 0x20 flag bit", () => {
+it("accepts the native 0x20 ABC method flag and lists the method without a body", () => {
   const bytes = traceAbc([0x47], { signature: [0, 0, 0, 0x20] });
-  expect(read(bytes)).toMatchObject({ status: "malformed" });
+  const abc = read(bytes);
+  if (abc.status !== "decoded") throw new Error(abc.status);
+  expect(abc.method_count).toBe(1);
+  expect(abc.methods_without_bodies?.[0]).toMatchObject({ method_index: 0 });
 });
 
 it("still decodes the same method when the reserved bit is clear", () => {
