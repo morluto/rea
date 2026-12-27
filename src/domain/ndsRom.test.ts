@@ -114,6 +114,23 @@ describe("DS cartridge header", () => {
     expect(metadata.header_crc.declared).toBe(metadata.header_crc.computed);
   });
 
+  it("reports nonzero reserved header bytes and marks coverage unknown", () => {
+    const rom = ndsRomFixture();
+    rom[0x15] = 0x42;
+    rom[0x1b] = 0x7f;
+    resealNdsHeader(rom);
+    const { limitations } = parseNdsHeader(rom);
+    expect(limitations).toEqual([
+      "DS header reserved bytes at 0x0015..0x001b contain 2 nonzero byte(s), the first at offset 0x15; they are not interpreted.",
+    ]);
+    expect(layoutOf(rom)).toMatchObject({
+      complete: false,
+      limitations: [
+        "DS header reserved bytes at 0x0015..0x001b contain 2 nonzero byte(s), the first at offset 0x15; they are not interpreted.",
+      ],
+    });
+  });
+
   it("reports a header CRC mismatch as a limitation, not a refusal", () => {
     const rom = ndsRomFixture();
     rom.writeUInt16LE(rom.readUInt16LE(0x15e) ^ 0xffff, 0x15e);

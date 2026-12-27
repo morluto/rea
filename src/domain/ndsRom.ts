@@ -252,6 +252,12 @@ export const parseNdsHeader = (header: Uint8Array): NdsHeader => {
     computed: ndsCrc16(header.subarray(0, HEADER_CRC_OFFSET)),
   };
   const limitations: string[] = [];
+  const reservedHeader = new NonzeroByteCounts();
+  reservedHeader.observe(header.subarray(0x15, 0x1c), 0x15);
+  if (reservedHeader.firstNonzero !== undefined)
+    limitations.push(
+      `DS header reserved bytes at ${hex16(0x15)}..${hex16(0x1b)} contain ${String(reservedHeader.nonzeroBytes)} nonzero byte(s), the first at offset 0x${reservedHeader.firstNonzero.toString(16)}; they are not interpreted.`,
+    );
   if (logoCrc.declared !== logoCrc.computed)
     limitations.push(
       `DS logo CRC does not match: declared ${hex16(logoCrc.declared)}, computed ${hex16(logoCrc.computed)}.`,
