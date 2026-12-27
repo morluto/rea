@@ -1,17 +1,17 @@
 import { expect, it } from "vitest";
 
-import { nodeSeaPe } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
-import { parseArtifactInventoryEvidence } from "../../src/domain/artifactInventoryEvidence.js";
-import type { Evidence } from "../../src/domain/evidence.js";
-import { historicalInventoryEvidence } from "../fixtures/artifactEvidence.js";
-import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
+import { nodeSeaPe } from "../../../src/artifacts/nodeSea/NodeSea.fixture.js";
+import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
+import { parseArtifactInventoryEvidence } from "../../../src/domain/artifactInventoryEvidence.js";
+import type { Evidence } from "../../../src/domain/evidence.js";
+import { historicalInventoryEvidence } from "../../fixtures/artifactEvidence.js";
+import { createArtifactFixtureComparison } from "../../fixtures/artifactComparison.js";
 
 it("compares raw SEA asset keys without interpreting serialization order as metadata", async () => {
   const nfc = "caf\u00e9.txt";
   const nfd = "cafe\u0301.txt";
   const body = "identical asset bytes";
-  const { inspect, compare } = await connectArtifactFixtureComparison(
+  const { inspect, compare } = await createArtifactFixtureComparison(
     "rea-sea-key-comparison-",
     (assets: readonly { name: string; body: string }[]) =>
       nodeSeaPe({ fuse: "set", assets }),

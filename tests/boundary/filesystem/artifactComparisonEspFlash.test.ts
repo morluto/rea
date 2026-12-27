@@ -6,19 +6,21 @@ import {
   ESP32C3_APP_SEGMENTS,
   ESP32C3_BOOTLOADER_SEGMENTS,
   espImage,
-} from "../fixtures/espImage.js";
+} from "../../fixtures/espImage.js";
 import {
   TWO_OTA_PARTITIONS,
   espFlashDump,
   flashImage,
   partitionTable,
-} from "../../src/domain/firmware/espFlash.fixture.js";
-import { artifactComparisonResultSchema } from "../../src/domain/artifactComparison.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
-import { parseEvidence, type Evidence } from "../../src/domain/evidence.js";
-import { occurrenceAt } from "../fixtures/artifactEvidence.js";
-import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+} from "../../../src/domain/firmware/espFlash.fixture.js";
+import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
+import type { Evidence } from "../../../src/domain/evidence.js";
+import { occurrenceAt } from "../../fixtures/artifactEvidence.js";
+import {
+  compareArtifactInventories,
+  observeArtifact,
+} from "../../fixtures/artifactComparison.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const BOOTLOADER = {
   at: 0,
@@ -36,23 +38,12 @@ const labelBytes = (bytes: readonly number[]): Buffer => {
 
 const comparisonSession = async () => {
   const root = await createTestTempDirectory("rea-esp-flash-comparison-");
-  const { call, inspect: inspectPath } = await connectArtifactComparisonMcp();
   const inspect = async (name: string, bytes: Buffer): Promise<Evidence> => {
     const path = join(root, name);
     await writeFile(path, bytes);
-    return inspectPath(path);
+    return observeArtifact(path);
   };
-  const compare = async (left: Evidence, right: Evidence) => {
-    const response = await call("compare_artifacts", {
-      left: { kind: "retained-evidence", evidence_id: left.evidence_id },
-      right: { kind: "retained-evidence", evidence_id: right.evidence_id },
-    });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    return artifactComparisonResultSchema.parse(
-      parseEvidence(response.structuredContent).normalized_result,
-    );
-  };
-  return { inspect, compare };
+  return { inspect, compare: compareArtifactInventories };
 };
 
 const changedPaths = (result: { changes: { logical_path: string }[] }) =>

@@ -19,7 +19,7 @@ import {
 } from "../../../src/domain/evidence.js";
 import { evidenceRecordSelectionSchema } from "../../../src/domain/evidenceRecordSummary.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { inventoryEvidence } from "../../fixtures/artifactComparisonMcp.js";
+import { inventoryEvidence } from "../../fixtures/inspectionInventoryEvidence.js";
 import {
   connectLocalToolsMcp,
   lazyLocalToolsMcp,
