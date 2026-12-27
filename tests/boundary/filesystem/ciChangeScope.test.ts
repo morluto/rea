@@ -1214,7 +1214,10 @@ it.for([
   ],
   [
     "src/artifacts/ArArtifactReader.ts",
-    ["tests/acceptance/arArchiveExtraction.test.ts"],
+    [
+      "tests/acceptance/arArchiveExtraction.test.ts",
+      "tests/boundary/filesystem/arArchiveExtraction.test.ts",
+    ],
   ],
   [
     "src/vsix/VsixPackageParser.ts",

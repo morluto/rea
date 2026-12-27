@@ -240,10 +240,10 @@ const EXPLICIT_TEST_OWNERS = [
     "src/domain/managed/managedMemberPointers.ts",
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
-  [
-    "src/artifacts/ArArtifactReader.ts",
+  ...[
     "tests/acceptance/arArchiveExtraction.test.ts",
-  ],
+    "tests/boundary/filesystem/arArchiveExtraction.test.ts",
+  ].map((owner) => ["src/artifacts/ArArtifactReader.ts", owner]),
   ...[
     "tests/acceptance/vsixPackageCli.test.ts",
     "tests/boundary/mcp/vsixPackageMcp.test.ts",
