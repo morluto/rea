@@ -1186,6 +1186,7 @@ const PATH_SCOPES = {
     "src/composition/android.ts",
     "src/contracts/android/**",
     "src/domain/android/**",
+    "src/platform/HostPlatform.ts",
     "scripts/verify/android/**",
     "scripts/rea-android-workspace-guardian.mjs",
     "scripts/lib/jadx-configuration-inspection.mjs",
