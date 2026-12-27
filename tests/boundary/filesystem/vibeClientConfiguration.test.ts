@@ -145,6 +145,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       "tilde",
       "trailing space",
       "missing directory",
+      "regular file",
       "missing after a symlink",
       "dangling relative symlink",
       "dangling absolute symlink",
@@ -159,6 +160,8 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       const other = join(home, "vibe");
       await mkdir(target, { recursive: true });
       await mkdir(other);
+      if (kind === "regular file")
+        await writeFile(join(home, "file"), "preserve");
       if (kind === "tilde" || kind === "missing after a symlink") {
         const child = join(home, "profiles", "child");
         await mkdir(child);
@@ -179,6 +182,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
         tilde: "~/via/../vibe",
         "trailing space": target,
         "missing directory": "~/missing/../profiles/vibe",
+        "regular file": "~/file/missing/../../profiles/vibe",
         "missing after a symlink": "~/via/missing/../../vibe",
         "dangling relative symlink": "~/via/../vibe",
         "dangling absolute symlink": "~/via/../vibe",
@@ -219,6 +223,8 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       ).rejects.toMatchObject({
         code: "ENOENT",
       });
+      if (kind === "regular file")
+        expect(await readFile(join(home, "file"), "utf8")).toBe("preserve");
     },
   );
 

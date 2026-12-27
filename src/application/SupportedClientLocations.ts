@@ -926,6 +926,14 @@ const resolveVibeParentTraversal = (
   )
     return ok(path);
 
+  const isLink = (component: string): boolean => {
+    try {
+      return lstatSync(component).isSymbolicLink();
+    } catch (cause: unknown) {
+      if (isMissingPathError(cause)) return false;
+      throw cause;
+    }
+  };
   const links = new Map<string, string | null>();
   const walk = (target: string, parent: string): string => {
     let directory = posix.isAbsolute(target) ? "/" : parent;
@@ -940,7 +948,7 @@ const resolveVibeParentTraversal = (
       if (resolved === null) throw new Error(`Symlink loop at ${next}`);
       if (resolved !== undefined) {
         directory = resolved;
-      } else if (lstatSync(next, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      } else if (isLink(next)) {
         links.set(next, null);
         directory = walk(readlinkSync(next), directory);
         links.set(next, directory);
