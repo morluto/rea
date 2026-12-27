@@ -29,6 +29,10 @@ that are neither `debian-binary`, `control.tar*`, nor `data.tar*` stay in
 with the same role is also listed in `extra_member_names`, is not decoded, and
 keeps coverage partial.
 
+Sparse files in either inner tar return `unsupported`. This includes GNU
+sparse entries and pax records with `SCHILY.realsize` or `SUN.holesdata`.
+The stored payload alone cannot establish the file's logical contents.
+
 If `coverage.status` is `partial` while `issues` and
 `ar.extra_member_names` are both empty, check `limitations` for bytes
 after the end marker inside `control.tar` or `data.tar`. For example,

@@ -217,6 +217,9 @@ const browserParameters = (
         ...(input.max_region_pixel_visits === undefined
           ? {}
           : { max_region_pixel_visits: input.max_region_pixel_visits }),
+        ...(input.max_working_memory_bytes === undefined
+          ? {}
+          : { max_working_memory_bytes: input.max_working_memory_bytes }),
       };
     throw new Error("Browser comparison input did not match a comparison type");
   }

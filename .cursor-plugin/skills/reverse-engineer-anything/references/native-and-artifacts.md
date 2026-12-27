@@ -235,16 +235,16 @@ mitigations carry `evidence_kind: "inferred"`; enforcement remains unobserved.
 See
 [PE TLS callbacks and load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md).
 
-## PE x64 exception-directory function ranges
+## PE exception-directory function ranges
 
-Use `inspect_pe_unwind_ranges` for an explicit local x64 PE32+ image when the
-question is where functions start and end without a PDB, or whether a
+Use `inspect_pe_unwind_ranges` for an explicit local x64 or ARM64 PE32+ image when
+the question is where functions start and end without a PDB, or whether a
 provider's procedure inventory agrees with the compiler's records. The CLI
 equivalent is `inspect-pe-unwind-ranges PATH`. Primary entries start functions;
-chained entries are fragments of the entry named by `primary_index`, not
-separate functions. Leaf functions have no entry, so a missing entry is not
+chained entries are fragments, not separate functions. On x64 `primary_index`
+names the entry they belong to; ARM64 does not record it. Leaf functions have no entry, so a missing entry is not
 absence. Compare provider addresses minus `image_base` with the RVAs. See
-[PE x64 exception-directory function ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-unwind-ranges.md).
+[PE exception-directory function ranges](https://github.com/morluto/rea/blob/main/docs/guides/native/pe-unwind-ranges.md).
 
 ## MFC classes and saved-file formats
 
@@ -1070,8 +1070,10 @@ For an IPA or a macOS `.app`, ZIP, or DMG, pass the inventory Evidence to
 bundles by path convention: app extensions, XPC services, frameworks, login
 items, system and driver extensions, and plug-ins. It also lists privileged
 helpers, launchd plists, symlinks, and each bundle's `info_plist_path` and
-executable candidates. Roles are path conventions, not parsed plists; read the
-listed plists with `inspect_plist`.
+executable candidates. Roles are path conventions. When the question is what a
+macOS app runs in the background or who may talk to its helpers, also pass
+`artifact_path` and read `relationships`. Read other plist values with
+`inspect_plist`.
 
 After `open_binary` on a `.app` or Mach-O, use `trace_dylib_resolution` to see
 which file each `@rpath`, `@loader_path` and `@executable_path` load reaches for

@@ -440,6 +440,10 @@ requested summary does not fit.
 
 The mapping path must be absolute. Mapping records accept optional spacing
 around `->` and spaces or tabs between a member type and its name.
+Method mappings also allow spacing before the opening parenthesis and
+around parameter types. For example, `void log (java.lang.String, int[])`
+matches the same descriptor as `void log(java.lang.String,int[])`.
+An empty argument between commas still makes the record malformed.
 Selectors still take the observed names, such as
 `a.b`, and observed rows are unchanged. The result adds one `mapping` block with
 the file's path, SHA-256 and size, the header values the file reports

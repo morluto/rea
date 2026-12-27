@@ -688,6 +688,91 @@ it("keeps complete coverage when nothing was left undecoded", () => {
   expect(report.limitations).toHaveLength(CAPABILITY_NOTES);
 });
 
+it.each([
+  ["interrupt-parent", cells(7, 8)],
+  ["remote-endpoint", Buffer.from([0, 7])],
+  ["interrupt-parent", Buffer.alloc(0)],
+])("reports partial coverage for an undecoded %s (%j)", (name, raw) => {
+  const report = parseTreeWithChildren([
+    { name: "provider", properties: { phandle: cells(7) } },
+    { name: "consumer", properties: { [name]: raw, "msi-parent": cells(7) } },
+  ]);
+  expect(propertyAt(report, "/consumer", name)).toMatchObject({
+    bytes: raw.length,
+    hex: raw.toString("hex"),
+    derived: { cells: null },
+  });
+  expect(report.references).toMatchObject([
+    { property: "msi-parent", phandle: 7, target: "/provider" },
+  ]);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContainEqual(
+    expect.stringContaining(`${name} at /consumer is not a single cell`),
+  );
+});
+
+it("keeps multi-cell MSI specifiers and alias paths out of single-phandle diagnostics", () => {
+  const report = parseTreeWithChildren([
+    {
+      name: "aliases",
+      properties: {
+        "interrupt-parent": dtString("/provider"),
+        "remote-endpoint": dtString("/ep"),
+      },
+    },
+    {
+      name: "provider",
+      properties: { phandle: cells(7), "#msi-cells": cells(1) },
+    },
+    { name: "ep" },
+    { name: "consumer", properties: { "msi-parent": cells(7, 8) } },
+  ]);
+  expect(report.summary.aliases).toEqual([
+    { name: "interrupt-parent", path: "/provider" },
+    { name: "remote-endpoint", path: "/ep" },
+  ]);
+  expect(propertyAt(report, "/aliases", "remote-endpoint")).toMatchObject({
+    hex: dtString("/ep").toString("hex"),
+    derived: { strings: ["/ep"], cells: null },
+  });
+  expect(report.references).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+  expect(report.limitations).toHaveLength(CAPABILITY_NOTES);
+});
+
+it("does not treat overlay metadata as references", () => {
+  const report = parseTreeWithChildren([
+    { name: "__symbols__", properties: { "remote-endpoint": dtString("/ep") } },
+    {
+      name: "__fixups__",
+      properties: {
+        "interrupt-parent": dtString("/consumer:interrupt-parent:0"),
+      },
+    },
+    {
+      name: "__local_fixups__",
+      children: [
+        {
+          name: "consumer",
+          properties: {
+            "interrupt-parent": cells(0),
+            "remote-endpoint": cells(0, 4),
+          },
+        },
+      ],
+    },
+  ]);
+  expect(propertyAt(report, "/__symbols__", "remote-endpoint")).toMatchObject({
+    hex: dtString("/ep").toString("hex"),
+    derived: { cells: null },
+  });
+  expect(
+    propertyAt(report, "/__local_fixups__/consumer", "interrupt-parent"),
+  ).toMatchObject({ hex: "00000000", derived: { cells: null } });
+  expect(report.references).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
+
 it("reports partial coverage when a phandle is not a single cell", () => {
   const report = coverageReport(1, () => ({
     reg: cells(0, 1),

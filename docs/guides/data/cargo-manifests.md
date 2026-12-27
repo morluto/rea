@@ -192,7 +192,10 @@ The row at `/workspace/dependencies/serde` has `source: "registry"` and
 
 `max_file_bytes` and `max_fact_bytes` each default to 32 MiB and accept values
 from 1 byte up to 256 MiB. Raising `max_file_bytes` allows reading a larger
-manifest without raising `max_fact_bytes`. Retained facts are charged separately
+manifest without raising `max_fact_bytes`. A virtual workspace with only
+`resolver = "3"` needs two fact bytes for that string. If the manifest also
+declares a package resolver, only the reported workspace value counts.
+Retained facts are charged separately
 before they are stored, so a manifest small enough to read can still be refused
 with `details.limit` for `max_fact_bytes` rather than silently truncated;
 because parsing stops at the first excess inventory step, that refusal omits

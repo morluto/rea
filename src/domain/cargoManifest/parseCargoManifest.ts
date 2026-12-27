@@ -467,7 +467,13 @@ export const parseCargoManifest = (
 
   const members = stringArray(workspace?.members) ?? [];
   const excludes = stringArray(workspace?.exclude) ?? [];
-  const workspaceAdmitted = inventory.retainSource(members, excludes);
+  const resolver =
+    typeof workspace?.resolver === "string"
+      ? workspace.resolver
+      : typeof packageTable?.resolver === "string"
+        ? packageTable.resolver
+        : null;
+  const workspaceAdmitted = inventory.retainSource(members, excludes, resolver);
   if (!workspaceAdmitted.ok) return workspaceAdmitted;
   for (const [field, present] of [
     ["members", workspace?.members],
@@ -719,12 +725,7 @@ export const parseCargoManifest = (
     workspace: {
       members,
       excludes,
-      resolver:
-        typeof workspace?.resolver === "string"
-          ? workspace.resolver
-          : typeof packageTable?.resolver === "string"
-            ? packageTable.resolver
-            : null,
+      resolver,
     },
     packages: inventory.packages,
     dependencies: inventory.dependencies,

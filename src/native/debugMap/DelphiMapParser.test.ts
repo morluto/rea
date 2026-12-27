@@ -39,6 +39,40 @@ it("keeps public symbols with spaces and counts rows with incomplete coordinates
   });
 });
 
+it("reads a MAP that contains only the linker segment summary", async () => {
+  const text = [
+    "Start Length Name Class",
+    "0001:00403000 0000080H .text CODE",
+  ].join("\n");
+  const path = resolve("summary.map");
+  const input = inspectDelphiMapInputSchema.parse({
+    path,
+    collection: "segment_summary",
+  });
+  const report = await parseDelphiMap(
+    text,
+    { path, sha256: "0".repeat(64), bytes: Buffer.byteLength(text) },
+    input,
+  );
+
+  expect(report).toMatchObject({
+    executable_association: "unverified",
+    tables: { segment_summary: { first_header_line: 1, malformed_rows: 0 } },
+    rows: [
+      {
+        kind: "segment_summary",
+        address: "0001:00403000",
+        length_hex: "0000080",
+        segment_name: ".text",
+        segment_class: "CODE",
+        map_line: 2,
+      },
+    ],
+    page: { status: "complete", table_present: true, observed_matches: 1 },
+  });
+  expect(report?.tables).not.toHaveProperty("segments");
+});
+
 it("cooperates with cancellation while scanning MAP records", async () => {
   const text =
     "Address Publics by Name\n" + "0001:00F0 Unit.Foo\n".repeat(4096);

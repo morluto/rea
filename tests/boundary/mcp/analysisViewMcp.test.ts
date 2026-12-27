@@ -1,6 +1,7 @@
 import { evidenceResult } from "../../support/mcp/toolResult.js";
 import * as evidenceInputResolver from "../../../src/application/EvidenceInputResolver.js";
 import * as byteBoundedViewRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { BUNDLE_COMPARISON_PROVIDER } from "../../../src/domain/investigationProviders.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { agentBudgetDelivery } from "../../../src/domain/agentResultBudget.js";
@@ -3112,6 +3113,55 @@ it("pages retained raw array rows without losing the parent and refuses an overs
   expect(oversized.code).toBe("resource_constraint");
   expect(oversized.remediation.action).toContain("1,048,576-byte");
   expect((await call(0, 1)).isError).not.toBe(true);
+});
+
+it("keeps recorded parameters until the first row actually exceeds the page allowance", async () => {
+  const { client, session } = await connect();
+  const parameters = { query: "q".repeat(1024) };
+  const read = async (row: string, limit = 1) => {
+    const parent = createEvidence(
+      {
+        path: "/fixtures/raw-native",
+        format: "mach-o",
+        sha256: "e".repeat(64),
+      },
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "xrefs",
+        parameters,
+        result: ["0x10"],
+        rawResult: { values: [row, "next"] },
+      },
+    );
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const response = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: { kind: "recorded-array", path: ["values"], offset: 0, limit },
+      },
+    });
+    expect(response.isError).not.toBe(true);
+    return toolContract("inspect_analysis_view").outputSchema.parse(
+      response.structuredContent,
+    ).normalized_result;
+  };
+  const overhead = Buffer.byteLength(JSON.stringify(await read("")));
+  const row = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES - overhead);
+  const exact = await read(row, 2);
+  expect(Buffer.byteLength(JSON.stringify(exact))).toBe(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  expect(exact).toMatchObject({
+    source_parameters: parameters,
+    rows: [row],
+    coverage: { examined: 1, total: 2, next_offset: 1 },
+  });
+  expect(await read(row + "x")).toMatchObject({
+    source_parameters: null,
+    rows: [row + "x"],
+    coverage: { examined: 1, total: 2, next_offset: 1 },
+  });
 });
 
 it("directs oversized inline Evidence to a usable file source", async () => {

@@ -460,7 +460,7 @@ cliTest(
   async () => {
     const root = await createTestTempDirectory("rea-cargo-budgets-");
     const path = join(root, "Cargo.toml");
-    const text = `[package]\nname = "demo"\nversion = "0.1.0"\n`;
+    const text = `[workspace]\nresolver = "3"\n`;
     await writeFile(path, text);
     const fileBytes = Buffer.byteLength(text);
     const { call } = await connectLocalToolsMcp({
@@ -517,13 +517,17 @@ cliTest(
     const recovered = await call("inspect_cargo_manifest", {
       path,
       max_file_bytes: fileBytes,
-      max_fact_bytes: 4096,
+      max_fact_bytes: 2,
     });
     expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(true);
-    expect(parseEvidence(recovered.structuredContent).parameters).toEqual({
+    const evidence = parseEvidence(recovered.structuredContent);
+    expect(evidence.normalized_result).toMatchObject({
+      workspace: { resolver: "3" },
+    });
+    expect(evidence.parameters).toEqual({
       path,
       max_file_bytes: fileBytes,
-      max_fact_bytes: 4096,
+      max_fact_bytes: 2,
     });
 
     const defaulted = await call("inspect_cargo_manifest", { path });
