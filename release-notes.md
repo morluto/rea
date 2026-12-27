@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **config:** Commands that passed different values for the same setting now fail. Supply a single value per setting. Identical repeats remain valid.
 * **mcp:** reject missing registration values before global flags ([#25517](https://github.com/morluto/rea/issues/25517))
 * **config:** prevent silent loss of duplicate settings during rea.json edits ([#25585](https://github.com/morluto/rea/issues/25585))
 * **cli:** reject token counts for unrenderable Markdown ([#25359](https://github.com/morluto/rea/issues/25359))
@@ -76,6 +77,7 @@
 * **comparison:** add opt-in address-normalized function text views ([#6970](https://github.com/morluto/rea/issues/6970)) ([26ca1f4](https://github.com/morluto/rea/commit/26ca1f4851d7a67f90778c1b77d9539cffccfc1b))
 * **darwin:** support packaged Swift helpers ([#19319](https://github.com/morluto/rea/issues/19319)) ([05613ee](https://github.com/morluto/rea/commit/05613ee30f7505a39dd893755f5b9173b03b5a35))
 * **delphi-map:** expose detailed segment rows ([#24690](https://github.com/morluto/rea/issues/24690)) ([e8cb0bd](https://github.com/morluto/rea/commit/e8cb0bde40fa2b2721d61938d308e09790cb411f))
+* **delphi-map:** read linker segment summaries ([#25620](https://github.com/morluto/rea/issues/25620)) ([65ca5b2](https://github.com/morluto/rea/commit/65ca5b2d2b460c78d440db307203f0960266eae5))
 * **delphi-map:** report recorded program entry point ([#25528](https://github.com/morluto/rea/issues/25528)) ([6f18e8c](https://github.com/morluto/rea/commit/6f18e8c149fc7cf72c29f045d4429eb60c73ac58))
 * **desktop:** name shipped crash-reporting, analytics and update services ([#16821](https://github.com/morluto/rea/issues/16821)) ([02262b9](https://github.com/morluto/rea/commit/02262b9aea884ec28d05c79cd908b3bd13d0054b))
 * **desktop:** parse .deps.json manifests for NuGet DLL package lookup ([#15793](https://github.com/morluto/rea/issues/15793)) ([f72c39f](https://github.com/morluto/rea/commit/f72c39f8748ae7a4bb7bb509d5aac533b9be2e40))
@@ -646,6 +648,7 @@
 * **capture:** refuse unsupported Linux PTY runtimes before loading ([#19420](https://github.com/morluto/rea/issues/19420)) ([28de447](https://github.com/morluto/rea/commit/28de447fa4e1f9fe4fc7bd96353ab949676c1d31))
 * **captures:** keep oversized complete capture records readable ([#19093](https://github.com/morluto/rea/issues/19093)) ([fdd40da](https://github.com/morluto/rea/commit/fdd40daa8c97ca43e0aba3e914561dba93ff6ddc))
 * **captures:** keep oversized retained facet rows readable ([#19099](https://github.com/morluto/rea/issues/19099)) ([34cfb6c](https://github.com/morluto/rea/commit/34cfb6c937747ad7fe30fd9a749448e95d5de0c3))
+* **cargo:** count the reported resolver against the retained fact budget ([#25616](https://github.com/morluto/rea/issues/25616)) ([0e4e2ed](https://github.com/morluto/rea/commit/0e4e2ed95089feb3cf2fa839931dd84927c99915))
 * **cargo:** diagnose optional development dependencies ([#25573](https://github.com/morluto/rea/issues/25573)) ([4e937a0](https://github.com/morluto/rea/commit/4e937a0111ffefa69b72dcb56664fc01414c76d7))
 * **cargo:** flag legacy dependency tables in edition 2024 ([#20516](https://github.com/morluto/rea/issues/20516)) ([4a76b53](https://github.com/morluto/rea/commit/4a76b534ffb101f71806de6bed6439d5efac7bc9))
 * **cargo:** flag malformed dependency sources in retained declarations ([#25312](https://github.com/morluto/rea/issues/25312)) ([7f8f415](https://github.com/morluto/rea/commit/7f8f4151741473ed6ecea821b09b2f86df57a51d))
@@ -1086,6 +1089,7 @@
 * **config:** prevent silent loss of duplicate settings during rea.json edits ([#25585](https://github.com/morluto/rea/issues/25585)) ([1e34141](https://github.com/morluto/rea/commit/1e3414198b1cfffe511c61a40f9bfe2260597af0))
 * **config:** read user settings saved with a UTF-8 byte order mark ([#21794](https://github.com/morluto/rea/issues/21794)) ([8bbf2a3](https://github.com/morluto/rea/commit/8bbf2a3fa6c6c0b485cb657f1dd9609f6a5a5baf))
 * **config:** refuse edits when the backup path is not a regular file ([#19401](https://github.com/morluto/rea/issues/19401)) ([e8edbef](https://github.com/morluto/rea/commit/e8edbefca2f98ed4a6973f2ae99bbfbeb834fe5a))
+* **config:** reject conflicting --set values before writing rea.json ([#25619](https://github.com/morluto/rea/issues/25619)) ([069d040](https://github.com/morluto/rea/commit/069d040c32e0a31cc1cccfb52e1766f72c456c97))
 * **config:** reject malformed Unicode provider paths before loading or saving defaults ([#22957](https://github.com/morluto/rea/issues/22957)) ([a917ee2](https://github.com/morluto/rea/commit/a917ee21648a7e7db03766ded01c935753410aa6))
 * **config:** reject MCP HTTP hosts with non-hostname characters ([#23210](https://github.com/morluto/rea/issues/23210)) ([e47d8b9](https://github.com/morluto/rea/commit/e47d8b968f7cd246e9a4ba77f6939081f658e0e6))
 * **config:** reject URLs and port-qualified MCP listener hosts before binding ([#22898](https://github.com/morluto/rea/issues/22898)) ([3d7c346](https://github.com/morluto/rea/commit/3d7c3464d22121ff7600c9e6e287d78726f397c3))
@@ -2368,6 +2372,7 @@
 * **vsix:** read JSONC default command titles ([67ea6dd](https://github.com/morluto/rea/commit/67ea6dd3b3a722e19bfdb114b4cddd1dd1804cf1))
 * **vsix:** report a VSIX cut inside its ZIP signature ([#21801](https://github.com/morluto/rea/issues/21801)) ([217952a](https://github.com/morluto/rea/commit/217952a7ae8072a0f24595407a4e26afe4111e74))
 * **vsix:** report case mismatches in directory entry points ([#20641](https://github.com/morluto/rea/issues/20641)) ([5f82d8e](https://github.com/morluto/rea/commit/5f82d8eddfed7ad4231a12ef7a964d5e9d5ac67c))
+* **vsix:** report duplicate keys in extension and directory package.json files ([#25618](https://github.com/morluto/rea/issues/25618)) ([d18db5b](https://github.com/morluto/rea/commit/d18db5b5a157e0e406cc1fa1b9b22fda39a321fc))
 * **vsix:** stop reading invalid JSONC catalogs ([118446f](https://github.com/morluto/rea/commit/118446f92a77125c30c445185b1713edfb1d7a20))
 * **wasm:** detect missing debug name-map counts ([#25478](https://github.com/morluto/rea/issues/25478)) ([a5354c2](https://github.com/morluto/rea/commit/a5354c22276e6915995e859e7c38f129fd48a367))
 * **wasm:** report measured input sizes and suppress impossible WABT retries ([#25544](https://github.com/morluto/rea/issues/25544)) ([b4683ce](https://github.com/morluto/rea/commit/b4683ce2acaed59e8005498d2f9128d02c3ff056))
@@ -5581,6 +5586,7 @@
 * **boundary:** close test resources with the shared helper ([#24878](https://github.com/morluto/rea/issues/24878)) ([e656bd5](https://github.com/morluto/rea/commit/e656bd50aa099cefce957bda693a9386fca91b75))
 * **boundary:** mark failure budget CLI and MCP suites as distinct adapters ([#20789](https://github.com/morluto/rea/issues/20789)) ([b35d50b](https://github.com/morluto/rea/commit/b35d50bc3a5c5dd7429c8b188e07a5fb088a2747))
 * **boundary:** mark process snapshot cleanup CLI and MCP suites as distinct adapters ([#20799](https://github.com/morluto/rea/issues/20799)) ([46b6de1](https://github.com/morluto/rea/commit/46b6de1f0263cd8f82d9a53553ad0feb9b7b3bde))
+* **browser:** check capture correspondence on the comparison function ([#25611](https://github.com/morluto/rea/issues/25611)) ([958f3ec](https://github.com/morluto/rea/commit/958f3ec60417902d3f6c241a8fe9d7fd05174946))
 * **browser:** compare web bundle timeout evidence across CLI and MCP ([#20092](https://github.com/morluto/rea/issues/20092)) ([605c196](https://github.com/morluto/rea/commit/605c1960040d33d0a3c9932a777700191e04d90c))
 * **browser:** control late launch settlement with the scenario clock ([#25320](https://github.com/morluto/rea/issues/25320)) ([f2a6869](https://github.com/morluto/rea/commit/f2a6869e9569a3777d9f5c87a5e5fadee453932a))
 * **browser:** import projectAnalysisError once in the web bundle worker test ([3b846cd](https://github.com/morluto/rea/commit/3b846cddfb7ba02906520b9c82f8713639c4331f))
