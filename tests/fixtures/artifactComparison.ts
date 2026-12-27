@@ -2,27 +2,21 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { compareArtifactEvidence } from "../../src/application/artifacts/ArtifactComparisonEvidence.js";
-import { artifactInventorySubject } from "../../src/domain/artifactInventoryEvidence.js";
-import { createEvidence, type Evidence } from "../../src/domain/evidence.js";
+import {
+  artifactInventorySubject,
+  createArtifactInventoryEvidence,
+} from "../../src/domain/artifactInventoryEvidence.js";
+import type { Evidence } from "../../src/domain/evidence.js";
 import { inventoryArtifact } from "./artifactInventory.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
-const PROVIDER = {
-  id: "rea-artifact-graph",
-  name: "REA artifact graph",
-  version: "1",
-} as const;
-
 export const observeArtifact = async (path: string): Promise<Evidence> => {
   const inventory = await inventoryArtifact(path);
-  return createEvidence(artifactInventorySubject(path, inventory), PROVIDER, {
-    operation: "inventory_artifact",
-    parameters: {},
-    result: inventory,
-    confidence: "observed",
-    authority: "shipped-artifact",
-    limitations: inventory.limitations,
-  });
+  return createArtifactInventoryEvidence(
+    artifactInventorySubject(path, inventory),
+    {},
+    inventory,
+  );
 };
 
 export const compareArtifactInventories = async (
