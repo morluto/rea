@@ -2803,6 +2803,8 @@
 
 - Report the source method when an R8 mapping wraps it in a frame marked `com.android.tools.r8.synthesized`. `inspect_android_class` and `inspect_android_method` showed an intermediate class or signature that is not in the source, or called the method ambiguous. Thanks @mvanhorn.
 
+- Read R8 method mappings with spaces around their arguments so class and method inspection can resolve the intended overload. [#25586](https://github.com/morluto/rea/pull/25586). Thanks @2SinceJuly.
+
 - Report the measured size of oversized R8 mapping files and omit parameter retries above the runtime maximum. [#25552](https://github.com/morluto/rea/pull/25552). Thanks @2SinceJuly.
 
 - Reuse the session lookup for retained Evidence link inspection.
