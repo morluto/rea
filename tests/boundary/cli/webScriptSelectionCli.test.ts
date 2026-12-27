@@ -142,63 +142,70 @@ cliTest(
   "refuses a non-regular capture through CLI and stdio MCP before publishing output",
   async ({ cli, processes }) => {
     const root = await createTestTempDirectory("rea-script-selection-");
-    const capturePath = join(root, "capture.json");
     const outputDirectory = join(root, "export");
-    const fifo = process.platform !== "win32";
-    if (fifo) {
-      const created = await processes.run("mkfifo", [capturePath]);
-      expect(created.exitCode).toBe(0);
-    } else await mkdir(capturePath);
-
-    const refusal = (parameter: string) => ({
-      code: "invalid_request",
-      details: {
-        operation: "export_web_scripts",
-        issues: [
-          {
-            path: [parameter],
-            reason: "invalid_value",
-            message: expect.stringContaining(
-              fifo
-                ? `regular file: ${capturePath}`
-                : `directory, not a file: ${capturePath}`,
-            ),
-          },
-        ],
-      },
-    });
-    const response = await cli.run({
-      arguments: ["export-web-scripts", capturePath, outputDirectory, "--json"],
-      environment: { REA_LOG_LEVEL: "silent" },
-    });
-    expect(response.exitCode).toBe(1);
-    expect(response.signal).toBeNull();
-    expect(response.json).toMatchObject({
-      error: "Script export failed",
-      ...refusal("capturePath"),
-    });
-    await expect(access(outputDirectory)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const request = () =>
-      call("export_web_scripts", {
-        capture_path: capturePath,
-        output_directory: outputDirectory,
+    const kinds =
+      process.platform === "win32" ? ["directory"] : ["directory", "fifo"];
+    for (const kind of kinds) {
+      const capturePath = join(root, kind);
+      if (kind === "fifo") {
+        const created = await processes.run("mkfifo", [capturePath]);
+        expect(created.exitCode).toBe(0);
+      } else await mkdir(capturePath);
+      const refusal = (parameter: string) => ({
+        code: "invalid_request",
+        details: {
+          operation: "export_web_scripts",
+          issues: [
+            {
+              path: [parameter],
+              reason: "invalid_value",
+              message: expect.stringContaining(
+                kind === "fifo"
+                  ? `regular file: ${capturePath}`
+                  : `directory, not a file: ${capturePath}`,
+              ),
+            },
+          ],
+        },
       });
-    const outcome = fifo
-      ? await readWithoutFifoWriter(capturePath, request)
-      : ({ state: "completed", result: await request() } as const);
-    if (outcome.state !== "completed")
-      throw new Error("MCP capture selection waited for a FIFO writer");
-    expect(parseMcpToolError(outcome.result).error).toMatchObject(
-      refusal("capture_path"),
-    );
-    await expect(access(outputDirectory)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+      const response = await cli.run({
+        arguments: [
+          "export-web-scripts",
+          capturePath,
+          outputDirectory,
+          "--json",
+        ],
+        environment: { REA_LOG_LEVEL: "silent" },
+      });
+      expect(response.exitCode).toBe(1);
+      expect(response.signal).toBeNull();
+      expect(response.json).toMatchObject({
+        error: "Script export failed",
+        ...refusal("capturePath"),
+      });
+      await expect(access(outputDirectory)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+
+      const request = async () => {
+        const result = await call("export_web_scripts", {
+          capture_path: capturePath,
+          output_directory: outputDirectory,
+        });
+        expect(parseMcpToolError(result).error).toMatchObject(
+          refusal("capture_path"),
+        );
+      };
+      if (kind === "fifo") {
+        const outcome = await readWithoutFifoWriter(capturePath, request);
+        expect(outcome.state).toBe("completed");
+      } else await request();
+      await expect(access(outputDirectory)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
   },
 );
 
