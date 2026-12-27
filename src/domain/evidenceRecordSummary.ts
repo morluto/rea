@@ -218,6 +218,9 @@ export interface EvidenceRecordLookup {
   ownsEvidenceMembership?(records: readonly Evidence[]): boolean;
   investigationStatistics(): InvestigationStatistics;
   evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords;
+  evidenceInspectionRecordsSteps(
+    checkpoint: () => boolean,
+  ): Generator<void, EvidenceInspectionRecords>;
   evidenceOperationInspectionSteps(
     operation: string,
     checkpoint: () => boolean,
@@ -274,25 +277,53 @@ const recordSource = (
   };
 };
 
+const rosterHasEvidence = (
+  records: readonly Evidence[],
+  link: string,
+): boolean => {
+  let start = 0;
+  let end = records.length;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    const id = records[middle]!.evidence_id;
+    if (id === link) return true;
+    if (compareUtf16Strings(id, link) < 0) start = middle + 1;
+    else end = middle;
+  }
+  return false;
+};
+
 function* recordPageSource(
   source: EvidenceRecordSource,
   filters: EvidenceRecordFilters,
   cooperative: boolean,
 ) {
   const { evidence_id: id, operation } = filters;
-  if (
-    cooperative &&
-    id === undefined &&
-    operation !== undefined &&
-    "evidenceForAnalysis" in source
-  )
+  if (cooperative && id === undefined && "evidenceForAnalysis" in source) {
+    const checkpoint = inspectionCheckpoint(true);
+    if (operation !== undefined)
+      return {
+        bundle: yield* source.evidenceOperationInspectionSteps(
+          operation,
+          checkpoint,
+        ),
+        membershipSource: undefined,
+      };
+    const { records, unknownRevisions } =
+      yield* source.evidenceInspectionRecordsSteps(checkpoint);
     return {
-      bundle: yield* source.evidenceOperationInspectionSteps(
-        operation,
-        inspectionCheckpoint(true),
-      ),
+      bundle: {
+        records,
+        total: records.length,
+        unknownRevisions,
+        hasEvidence: (link: string) =>
+          source.ownsEvidenceMembership?.(records) === true
+            ? source.hasEvidence(link)
+            : rosterHasEvidence(records, link),
+      },
       membershipSource: undefined,
     };
+  }
   return {
     bundle: recordSource(source, id, operation),
     membershipSource: cooperative ? source : undefined,
@@ -477,8 +508,12 @@ export function* summarizeEvidenceBundleSteps(
       if (checkpoint()) yield* pause();
       const native = matchEvidence(evidence, filters);
       if (native === false) continue;
-      for (const link of distinctSummaryLinks(evidence.evidence_links)) {
+      const links = evidence.evidence_links;
+      const seenLinks = links.length > 1 ? new Set<string>() : undefined;
+      for (const link of links) {
         if (checkpoint()) yield* pause();
+        if (seenLinks?.has(link)) continue;
+        seenLinks?.add(link);
         directLinks += 1;
         if (!hasEvidence(link)) missingDirectLinks += 1;
       }

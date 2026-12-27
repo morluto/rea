@@ -41,8 +41,16 @@ export const peResourceMetadataLimit = (effectiveValue: number) =>
     PE_RESOURCE_METADATA_BUDGET,
     effectiveValue,
   );
-export const peResourceEntryLimit = (effectiveValue: number) =>
-  parameterBudgetLimit("max_entries", PE_RESOURCE_ENTRY_BUDGET, effectiveValue);
+export const peResourceEntryLimit = (
+  effectiveValue: number,
+  required?: number | bigint,
+) =>
+  parameterBudgetLimit(
+    "max_entries",
+    PE_RESOURCE_ENTRY_BUDGET,
+    effectiveValue,
+    required,
+  );
 
 export const inspectPeResourcesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(

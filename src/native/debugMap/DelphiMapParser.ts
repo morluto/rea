@@ -13,7 +13,7 @@ import {
 
 const PUBLIC_SEPARATOR = /[ \t]+/u;
 const SYMBOL_LINE_BREAK = /[\r\n\u2028\u2029]/u;
-const SOURCE_PAIR = /^[0-9]+$/u;
+const SOURCE_LINE_NUMBER = /^[0-9]+$/u;
 const COORDINATE = /^[0-9a-f]+:[0-9a-f]+$/iu;
 const COORDINATE_FIELDS = /^[^:\s]+:[^:\s]+$/u;
 const SEGMENT_COLUMNS =
@@ -227,16 +227,20 @@ export const parseDelphiMap = async (
         if (++scanSteps % MAP_SCAN_YIELD_INTERVAL === 0)
           await yieldArtifactRead(signal);
         const address = fields.next().value?.[0];
-        const hasSourceLineAndAddress =
-          address !== undefined && SOURCE_PAIR.test(sourceLine);
-        const validPair = hasSourceLineAndAddress && COORDINATE.test(address);
-        malformedLine ||= !validPair;
-        if (
-          !hasSourceLineAndAddress ||
-          (!validPair && !COORDINATE_FIELDS.test(address))
-        )
+        if (address === undefined) {
+          malformedLine = true;
           break;
-        if (!validPair) continue;
+        }
+        const validLineNumber = SOURCE_LINE_NUMBER.test(sourceLine);
+        const validAddress = COORDINATE.test(address);
+        if (!validLineNumber || !validAddress) {
+          malformedLine = true;
+          const delimited =
+            validAddress ||
+            (validLineNumber && COORDINATE_FIELDS.test(address));
+          if (!delimited) break;
+          continue;
+        }
         if (
           input.collection === "lines" &&
           matchesAddress(addressKey(address)) &&
