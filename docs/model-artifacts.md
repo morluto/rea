@@ -631,7 +631,8 @@ arguments cannot be read has no row; `coverage.storage_sizes` and
 tensors, along with sparse, nested, meta, subclass and device tensors, remain
 unread, as does a `_rebuild_from_type_v2` call for another type or rebuild
 function. A limitation names the rebuild functions and counts their calls, and
-both coverage fields are `partial`. Tensors stored inside them, such as a
+both coverage fields are `partial`. Tensors stored in the attributes of a plain
+tensor also have rows, with a `null` pointer. Tensors stored inside unread ones, such as a
 sparse tensor's indices and values, keep their own rows. A protocol 0 integer longer than
 an exact 64-byte long is reported as unknown rather than converted. `pytorch.storages` lists every
 storage persistent ID in the data pickle, whether or not a tensor uses it, with

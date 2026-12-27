@@ -337,15 +337,17 @@ interface TensorCall {
   readonly dtype: string | null;
 }
 
-interface TensorReading {
-  readonly tensor: TensorCall | null;
-  readonly quantizer?: {
-    readonly owner: PickleCall;
-    readonly child: PickleNode;
-  };
+interface NestedPart {
+  readonly owner: PickleCall;
+  readonly child: PickleNode;
 }
 
-const UNINTERPRETABLE_TENSOR: TensorReading = { tensor: null };
+interface TensorReading {
+  readonly tensor: TensorCall | null;
+  readonly nested: readonly NestedPart[];
+}
+
+const UNINTERPRETABLE_TENSOR: TensorReading = { tensor: null, nested: [] };
 
 const readQuantizer = (
   args: readonly PickleNode[] | undefined,
@@ -374,12 +376,12 @@ const readsRebuilder = (name: string | null): name is string =>
   name !== null && (name === REBUILD_QTENSOR || TENSOR_REBUILDERS.has(name));
 
 const plainTensorRebuild = (args: PickleNode[] | undefined) => {
-  const [callable, type, rebuildArgs] = args ?? [];
+  const [callable, type, rebuildArgs, attributes] = args ?? [];
   const rebuilder = callable === undefined ? null : calleeName(callable);
   return type !== undefined &&
     calleeName(type) === "torch.Tensor" &&
     readsRebuilder(rebuilder)
-    ? { rebuilder, args: tupleItems(rebuildArgs) }
+    ? { rebuilder, args: tupleItems(rebuildArgs), attributes }
     : undefined;
 };
 
@@ -417,6 +419,7 @@ const readTensor = (
       current,
       plain === undefined ? args : plain.args,
       rebuilder,
+      plain?.attributes,
     );
     memo.set(current, reading);
     break;
@@ -435,6 +438,7 @@ const rebuildCall = (
   call: PickleCall,
   args: PickleNode[] | undefined,
   rebuilder: string,
+  attributes: PickleNode | undefined,
 ): TensorReading | undefined => {
   const storage =
     args?.[0] === undefined ? undefined : storageReference(args[0]);
@@ -461,12 +465,10 @@ const rebuildCall = (
     dtype === undefined
       ? null
       : { call, storage, storageOffset, shape, stride, dtype };
-  return {
-    tensor,
-    ...(quantizer === undefined
-      ? {}
-      : { quantizer: { owner: call, child: quantizer } }),
-  };
+  const nested = [quantizer, attributes].flatMap((child) =>
+    child === undefined ? [] : [{ owner: call, child }],
+  );
+  return { tensor, nested };
 };
 
 type Edge = { readonly parent: PickleNode; readonly label: string | null };
@@ -535,7 +537,7 @@ export const placeTensors = (
   let uninterpretable = 0;
   const unread = new Map<string, number>();
   const expanded = new Set<PickleNode>();
-  const quantizerOwners = new Set<PickleCall>();
+  const visitedParts = new Set<NestedPart>();
   const pending: PickleNode[] = [];
   const keyRoots = new Set<PickleNode>();
   const enqueue = (node: PickleNode): void => {
@@ -571,10 +573,11 @@ export const placeTensors = (
       const node = pending.pop()!;
       const reading = readTensor(node, readings);
       if (reading !== undefined) {
-        const { tensor, quantizer } = reading;
-        if (quantizer !== undefined && !quantizerOwners.has(quantizer.owner)) {
-          quantizerOwners.add(quantizer.owner);
-          visitChild(quantizer.owner, quantizer.child, null, recordPlacement);
+        const { tensor, nested } = reading;
+        for (const part of nested) {
+          if (visitedParts.has(part)) continue;
+          visitedParts.add(part);
+          visitChild(part.owner, part.child, null, recordPlacement);
         }
         if (tensor === null) uninterpretable++;
         else found.push(tensor);
