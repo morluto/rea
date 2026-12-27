@@ -3,8 +3,6 @@ import { describe, expect, it } from "vitest";
 import { createCli } from "../../../src/cli.js";
 import { serveInProcessCli as serve } from "../../support/cli/serveInProcessCli.js";
 
-const cli = createCli({});
-
 const singleDefaultOptions: readonly {
   readonly command: string;
   readonly options: readonly string[];
@@ -55,7 +53,10 @@ it("shows capture help even when the decoder heap setting is invalid", async () 
 });
 
 it("explains standalone Evidence import in command help", async () => {
-  const { stdout, exitCode } = await serve(cli, ["evidence-import", "--help"]);
+  const { stdout, exitCode } = await serve(createCli({}), [
+    "evidence-import",
+    "--help",
+  ]);
   expect(exitCode).toBe(0);
   const help = stdout.replace(/\s+/gu, " ");
   expect(help).toMatch(/validat.*bundle/iu);
@@ -65,6 +66,7 @@ it("explains standalone Evidence import in command help", async () => {
 
 describe("CLI help default annotations", () => {
   it("states each schema-owned option default exactly once", async () => {
+    const cli = createCli({});
     const repeated: string[] = [];
     for (const { command, options } of singleDefaultOptions) {
       const { stdout, exitCode } = await serve(cli, [command, "--help"]);

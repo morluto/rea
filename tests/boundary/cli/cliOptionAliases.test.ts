@@ -10,8 +10,6 @@ import {
   createCliInventory,
 } from "../../../scripts/lib/catalog-cli.mjs";
 
-const cli = createCli({});
-
 type CliInstance = ReturnType<typeof createCli>;
 
 const registeredAliases = (
@@ -32,6 +30,7 @@ describe("CLI option aliases", () => {
   });
 
   it("register only single-character short flags", async () => {
+    const cli = createCli({});
     const invalid: string[] = [];
     const undescribed: string[] = [];
     for (const command of createCliInventory(cliCommands(cli)).primary) {
@@ -64,6 +63,7 @@ describe("CLI option aliases", () => {
   });
 
   it("accepts kebab-case long options without registered aliases", async () => {
+    const cli = createCli({});
     const target = "/nonexistent/REA.app";
     const result = await serve(cli, [
       "inspect-plist",
@@ -79,7 +79,7 @@ describe("CLI option aliases", () => {
   });
 
   it("refuses the schema key spelling with the documented flag", async () => {
-    const result = await serve(cli, [
+    const result = await serve(createCli({}), [
       "inspect-plist",
       "/nonexistent/REA.app",
       "--relativePath",

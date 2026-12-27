@@ -28,10 +28,10 @@ const fileInspectionCommands = [
   "inspect-native-data-type",
 ] as const;
 
-const cli = createCli({});
 const nulFreePattern = "^[^\\x00]*$";
 
 const serveJson = async (
+  cli: ReturnType<typeof createCli>,
   argv: readonly string[],
 ): Promise<{ exitCode: number; json: Record<string, unknown> }> => {
   const result = await serveInProcessCli(cli, [...argv, "--json"]);
@@ -41,10 +41,10 @@ const serveJson = async (
   };
 };
 
-it.each(fileInspectionCommands)(
-  "%s advertises a NUL-free path and refuses a NUL-bearing target before analysis",
-  async (command) => {
-    const advertised = await serveJson([command, "--schema"]);
+it("advertises a NUL-free path and refuses a NUL-bearing target for every file inspection command", async () => {
+  const cli = createCli({});
+  for (const command of fileInspectionCommands) {
+    const advertised = await serveJson(cli, [command, "--schema"]);
     const args = advertised.json.args as Record<string, unknown>;
     const properties = args.properties as Record<string, unknown>;
     const path = properties.path as Record<string, unknown>;
@@ -54,7 +54,7 @@ it.each(fileInspectionCommands)(
       pattern: nulFreePattern,
     });
 
-    const rejected = await serveJson([command, "sample\x00.bin"]);
+    const rejected = await serveJson(cli, [command, "sample\x00.bin"]);
     expect(rejected.exitCode, command).toBe(1);
     expect(rejected.json, command).toMatchObject({
       code: "VALIDATION_ERROR",
@@ -63,12 +63,12 @@ it.each(fileInspectionCommands)(
       ]),
     });
 
-    const admitted = await serveJson([command, "missing-sample.bin"]);
+    const admitted = await serveJson(cli, [command, "missing-sample.bin"]);
     const fieldErrors = (admitted.json.fieldErrors ?? []) as {
       path?: string;
     }[];
     expect(fieldErrors, command).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ path: "path" })]),
     );
-  },
-);
+  }
+});

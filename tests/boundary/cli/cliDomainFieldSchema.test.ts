@@ -7,8 +7,6 @@ import { expect, it } from "vitest";
 import { createCli } from "../../../src/cli.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 
-const cli = createCli({});
-
 type CliInstance = ReturnType<typeof createCli>;
 
 const serve = async (cli: CliInstance, argv: readonly string[]) => {
@@ -28,6 +26,7 @@ const absoluteMapping =
   process.platform === "win32" ? "C:\\mapping.txt" : "/tmp/mapping.txt";
 
 it("advertises the domain constraints for android, adb settings, and browser selectors", async () => {
+  const cli = createCli({});
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   const validate = async (
     command: string,
@@ -153,6 +152,7 @@ it("advertises the domain constraints for android, adb settings, and browser sel
 });
 
 it("advertises selection dependencies after omittable-default projection", async () => {
+  const cli = createCli({});
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   for (const [command, invalid, valid] of [
     [
@@ -215,7 +215,7 @@ it("advertises selection dependencies after omittable-default projection", async
 });
 
 it("publishes the decoded JAR selector and its required fields in --schema", async () => {
-  const { options } = await serve(cli, [
+  const { options } = await serve(createCli({}), [
     "extract-artifact",
     "--schema",
     "--json",
@@ -252,6 +252,7 @@ it("publishes the decoded JAR selector and its required fields in --schema", asy
 });
 
 it("rejects invalid selected paths before inspecting a target", async () => {
+  const cli = createCli({});
   for (const [args, field, code] of [
     [
       ["inspect-apple-ips", "missing.ips", "--join-path="],

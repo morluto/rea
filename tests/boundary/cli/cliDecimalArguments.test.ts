@@ -9,8 +9,6 @@ import { createCli } from "../../../src/cli.js";
 import { cliCommands } from "../../../src/cli/commandRegistry.js";
 import { commandInputJsonSchema } from "../../../src/cli/commandManifests.js";
 
-const cli = createCli({});
-
 const NON_DECIMAL = ["0x10", "1e3"] as const;
 
 const numericBranches = (schema: unknown): boolean => {
@@ -131,6 +129,7 @@ const PROBE_TOKENS = ["0", "1"] as const;
 
 describe("decimal integer CLI admission", () => {
   it("rejects 0x10 and 1e3 for every numeric input and keeps an in-range decimal", () => {
+    const cli = createCli({});
     const ajv = new Ajv2020({ strict: false, allErrors: true });
     const failures: string[] = [];
     const checked: string[] = [];
@@ -254,7 +253,7 @@ describe("decimal integer CLI admission", () => {
 
 describe("decimal integer CLI advertisement", () => {
   const schemaOf = async (command: string): Promise<unknown> => {
-    const { stdout, exitCode } = await serveInProcessCli(cli, [
+    const { stdout, exitCode } = await serveInProcessCli(createCli({}), [
       command,
       "--schema",
       "--json",

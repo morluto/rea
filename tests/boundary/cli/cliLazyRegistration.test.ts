@@ -59,8 +59,6 @@ const createRegistrarCli = async (
   });
 };
 
-const complete = createCli(ENVIRONMENT);
-
 const help = async (cli: CliInstance, path: string) =>
   serveInProcessCli(cli, [...path.split(" "), "--help"]);
 
@@ -77,10 +75,12 @@ const recordedRegistrations = async (): Promise<Record<string, string>> =>
 
 describe("lazy CLI registration", () => {
   let recorded: Record<string, string> = {};
+  let complete!: CliInstance;
   const registrars = new Map<CliCommandRegistrationId, CliInstance>();
 
   beforeAll(async () => {
     recorded = await recordedRegistrations();
+    complete = createCli(ENVIRONMENT);
     for (const id of CLI_REGISTRATION_ORDER) {
       registrars.set(id, await createRegistrarCli(id));
     }
@@ -227,6 +227,7 @@ describe("lazy CLI execution", () => {
         [...CLI_REGISTRATION_ORDER].sort(),
       );
       const home = await createTestTempDirectory("rea-cli-lazy-fresh-");
+      const complete = createCli(ENVIRONMENT);
       const invocation = (name: string) => [
         name,
         "--rea-test-unknown-option",
@@ -601,7 +602,7 @@ describe("lazy CLI discovery", () => {
     "uses recorded rows for $label",
     async ({ arguments: args, assertOutput, exitCode = 0 }, { processes }) => {
       const home = await createTestTempDirectory("rea-root-help-");
-      const expected = await serveInProcessCli(complete, args);
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
       expect(expected.exitCode).toBe(exitCode);
       assertOutput(expected.stdout);
       const recorded = await runMonitoredDiscoveryCli(processes, args, {
@@ -623,7 +624,7 @@ describe("lazy CLI discovery", () => {
     "falls back to the full CLI for $label without recorded rows",
     async ({ args }, { processes }) => {
       const home = await createTestTempDirectory("rea-root-help-");
-      const expected = await serveInProcessCli(complete, args);
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
       const fallback = await runMonitoredDiscoveryCli(processes, args, {
         home,
         compileCache,
@@ -656,7 +657,7 @@ describe("lazy CLI discovery", () => {
         home,
         compileCache,
       });
-      const expected = await serveInProcessCli(complete, args);
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
       expect(recorded.exitCode, recorded.stderr).toBe(1);
       expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
       expect(expected.exitCode).toBe(1);

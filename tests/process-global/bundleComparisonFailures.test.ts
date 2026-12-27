@@ -35,8 +35,6 @@ import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
-const cli = createCli({});
-
 const unexpectedBundleFailure = new TypeError("bundle authentication failed");
 
 const injectBundleAuthenticationFailure = (failure: Error): void => {
@@ -283,7 +281,7 @@ it.each([
     process.exitCode = 0;
     let stdout = "";
     let exitCode = 0;
-    await cli.serve(["compare", path, path, "--json"], {
+    await createCli({}).serve(["compare", path, path, "--json"], {
       env: {},
       stdout: (chunk) => {
         stdout += chunk;
@@ -342,7 +340,7 @@ it.each([
     });
     process.exitCode = 0;
     let stdout = "";
-    await cli.serve(
+    await createCli({}).serve(
       [
         ...standaloneBundleArguments(command, "source.json", "out.json"),
         "--json",
@@ -391,7 +389,7 @@ it.each([
     let stdout = "";
     const previousExitCode = process.exitCode;
     try {
-      await cli.serve(
+      await createCli({}).serve(
         [...standaloneBundleArguments(command, path, output), "--json"],
         {
           stdout: (part) => {
@@ -443,7 +441,7 @@ it.each([
   let stdout = "";
   try {
     process.exitCode = undefined;
-    await cli.serve(
+    await createCli({}).serve(
       [...standaloneBundleArguments(command, path, output), "--json"],
       {
         stdout: (part) => {
@@ -498,7 +496,7 @@ it.each(["compare", "summary", "records", "links"] as const)(
     let stdout = "";
     try {
       process.exitCode = undefined;
-      await cli.serve(
+      await createCli({}).serve(
         [
           ...(projection === "compare"
             ? ["compare", path, path]
@@ -567,7 +565,7 @@ it.each(["before-commit", "after-commit", "cleanup-retry"])(
     let stdout = "";
     try {
       process.exitCode = undefined;
-      await cli.serve(["evidence-export", path, output, "--json"], {
+      await createCli({}).serve(["evidence-export", path, output, "--json"], {
         stdout: (part) => {
           stdout += part;
         },

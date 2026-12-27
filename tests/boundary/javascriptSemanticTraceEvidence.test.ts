@@ -25,8 +25,6 @@ import {
   completeApplicationAnalysis,
 } from "../support/completeDetail.js";
 
-const cli = createCli({});
-
 const SEMANTIC_GRAPH_ID = `jsrg_${"0".repeat(64)}`;
 
 afterAll(closeCliResources);
@@ -39,6 +37,7 @@ it("reports invalid nested semantic graph Evidence as caller input through CLI a
     "export function parse(value) { return JSON.parse(value); }\n",
   );
 
+  const cli = createCli({});
   const analyzed = await serveCli(cli, completeApplicationAnalysis(root));
   expect(analyzed.exitCode).toBe(0);
   const sourceEvidence = parseEvidence(JSON.parse(analyzed.stdout));
@@ -139,6 +138,7 @@ it("excludes local exports from writes-only traces through CLI and MCP", async (
     ].join("\n"),
   );
 
+  const cli = createCli({});
   const analyzed = await serveCli(cli, completeApplicationAnalysis(root));
   expect(analyzed.exitCode).toBe(0);
   const application = parseEvidence(JSON.parse(analyzed.stdout));
@@ -198,6 +198,7 @@ it("traces exact empty property names through CLI and MCP", async () => {
     join(root, "main.js"),
     "const routes = {'': 'HOME', x: 'NAMED'}; const root = routes['']; const named = routes.x;\n",
   );
+  const cli = createCli({});
   const analyzed = await serveCli(cli, completeApplicationAnalysis(root));
   expect(analyzed.exitCode).toBe(0);
   const application = parseEvidence(JSON.parse(analyzed.stdout));
@@ -265,6 +266,7 @@ it("traces transformed operands through CLI and advertised MCP output", async ()
     join(root, "main.js"),
     'const base = "https://example.test"; const url = base + "/x"; fetch(url); consume("only-direct"); const nested = "nested-token"; const box = { url: wrap(nested + "/x") };',
   );
+  const cli = createCli({});
   const analyzed = await serveCli(cli, completeApplicationAnalysis(root));
   expect(analyzed.exitCode, analyzed.stdout).toBe(0);
   const application = parseEvidence(JSON.parse(analyzed.stdout));
@@ -326,7 +328,7 @@ it("reports offered semantic capacity when a large template exceeds it", async (
     join(root, "main.js"),
     `const base = "token"; const value = \`${expressions}\`;`,
   );
-  const analyzed = await serveCli(cli, [
+  const analyzed = await serveCli(createCli({}), [
     "analyze-javascript-application",
     ...COMPLETE_DETAIL,
     root,
