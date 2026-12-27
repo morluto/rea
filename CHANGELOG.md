@@ -4177,6 +4177,8 @@
 
 - Report invalid granule positions on unfinished Ogg OpusTags pages while preserving the vendor and audio data. Thanks @mvanhorn.
 
+- Run real Chrome source-map verification when the browser endpoint discovery used to start its fixture changes. [#740](https://github.com/morluto/rea/issues/740).
+
 - Read binary property lists with the `bplist01` header that CoreFoundation accepts, so such an Info.plist decodes as binary instead of failing as XML. Thanks @mvanhorn.
 
 - Count the printed output, including the `--full-output` envelope, when `--token-count` reports an argument error. Thanks @mvanhorn.
