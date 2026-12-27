@@ -3304,6 +3304,7 @@
 * **build:** reuse loaded modules when recording CLI and MCP metadata ([#23379](https://github.com/morluto/rea/issues/23379)) ([fcd0f96](https://github.com/morluto/rea/commit/fcd0f9671e465a7591c76754a2cb4fd778783fff))
 * **build:** reuse matching module transforms across runtime bundles ([#24145](https://github.com/morluto/rea/issues/24145)) ([edb2ae5](https://github.com/morluto/rea/commit/edb2ae55be20fed547df2a3ea53471b72dbf4861))
 * **build:** reuse schema projections across metadata recorders ([#24680](https://github.com/morluto/rea/issues/24680)) ([c37d0f8](https://github.com/morluto/rea/commit/c37d0f825b31a48471bc5580716a6ce5d35d723a))
+* **build:** reuse the recorded tool count for skill metadata ([#25953](https://github.com/morluto/rea/issues/25953)) ([b0fd792](https://github.com/morluto/rea/commit/b0fd792b3eadb1959b45f6ff421a504db809b16b))
 * **build:** run dependency checks directly in build and check hooks ([#23910](https://github.com/morluto/rea/issues/23910)) ([77c6a75](https://github.com/morluto/rea/commit/77c6a75faee200cc5c1de2f69ea2dbf437be59b1))
 * **build:** share runtime emit across hosts and check types separately ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
 * **build:** skip duplicate type checking and reuse the Linux build on Windows ([#19311](https://github.com/morluto/rea/issues/19311)) ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
