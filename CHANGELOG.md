@@ -23,6 +23,8 @@
 
 - Run native MCP registration and JVM source verification when the Windows cross-compiler action changes. [#740](https://github.com/morluto/rea/issues/740).
 
+- Run hosted checks that use the checkout CLI when its launcher changes, including Go, browser and packet capture verification. [#2190](https://github.com/morluto/rea/issues/2190).
+
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
 
 - Run real JVM archive verification when the debug metadata CLI command or shared CLI and MCP service wiring changes. [#740](https://github.com/morluto/rea/issues/740).
@@ -60,6 +62,10 @@
 
 - Load only the managed commands needed for inspection or Evidence workflows. Schema requests and missing-input errors now skip unrelated output schemas. [#15080](https://github.com/morluto/rea/issues/15080).
 
+- Give IL2CPP metadata and companion binaries their own file-size ceilings. Report the observed size and offer an exact retry when the selected file fits within its ceiling. [#25492](https://github.com/morluto/rea/pull/25492). Thanks @2SinceJuly.
+
+- Run CLI input-limit checks when IL2CPP file-size budgets or their provider change. [#2190](https://github.com/morluto/rea/issues/2190).
+
 - Report a Windows event log without records as complete. REA called it `partial` because Windows writes `-1` as the record identifiers of an empty chunk. [#25283](https://github.com/morluto/rea/pull/25283). Thanks @Plastic-time.
 - Reject NRO segments that overlap only part of the header or claim it as data. Keep homebrew text that starts at offset zero and includes the complete header. Thanks @XiaoBinGan.
 
@@ -75,6 +81,7 @@
 
 - Reuse completed size checks when linking and reading the same immutable MCP Evidence. Each read still checks the session and its current response limits. [#1065](https://github.com/morluto/rea/issues/1065).
 - Honor MCP cancellation that arrives while sizing the final part of a retained Evidence read. The retained record stays available for another request. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop indexing retained Evidence when an operation-filtered MCP summary or record request is cancelled. A retry rebuilds the index and returns the complete counts. [#1065](https://github.com/morluto/rea/issues/1065).
 - Honor MCP cancellation queued during the last encoding chunk of an immutable tool reply or a typed error. Saved Evidence remains available on retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Report the file offset and command-local byte counts for incomplete Mach-O segment headers and section tables during Apple metadata selection.
@@ -121,6 +128,7 @@
 - Stop sizing resource links when an MCP caller cancels after the error Evidence is recorded. The complete error remains available in the session. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop ranking inline Evidence omissions in oversized MCP error replies when the caller cancels. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating retained bundle comparison and file strings pages when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop authenticating embedded Evidence records when opening a snapshot is cancelled. The prior target and investigation stay available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating bundle comparison summaries when an MCP caller cancels. The comparison stays available for a later read. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating file-string summaries when the MCP caller cancels. The completed string inventory remains available in the session. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop scanning filtered MCP inventory pages when the request is cancelled. The source Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -166,6 +174,8 @@
 - Name each instance of a CMSIS-SVD register array in `inspect_firmware_mmio` for split-immediate architectures, such as `CH0` and `CH1` for `CH%s`. Before, the first instance was named `CH%s` and the others had no register name. Thanks @keithdawson.
 
 - Keep CMSIS-SVD register expansion finite when a derived cluster refers to an ancestor, with ancestry storage proportional to nesting depth. [#23591](https://github.com/morluto/rea/pull/23591). Thanks @Unknown420-alt and @keithdawson.
+- Report the fixed input size ceilings for firmware architecture candidates, MMIO, and vector tables when the image exceeds the tool's largest accepted file budget. [#25498](https://github.com/morluto/rea/pull/25498). Thanks @2SinceJuly.
+
 - Keep the interrupt name in a firmware vector table when multiple CMSIS-SVD peripherals agree on it. Leave the peripheral unspecified and report conflicting names as ambiguous. [#24617](https://github.com/morluto/rea/issues/24617). Thanks @AryanGurav106.
 - Identify the PE signature and COFF header, section table or mapped section that exceeds the file, including its offset and byte counts.
 
@@ -415,6 +425,7 @@
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
 - Preserve long text selected with `--filter-output` in YAML exports. Line wrapping could turn a literal `---` or `...` into a document boundary.
 - Write shared values inline in CLI YAML exports so readers can load repeated rows without hitting alias limits. [#24366](https://github.com/morluto/rea/pull/24366).
+- Preserve path strings and distinct keys such as `yes` and `on` when CLI YAML output is read by YAML 1.1 or 1.2 readers. [#25486](https://github.com/morluto/rea/pull/25486). Thanks @ShuaixinHuang.
 
 - Inventory and extract the stored chunk payloads of Minecraft Anvil region files (`.mca`), with coordinates, timestamps and compression types. [#3702](https://github.com/morluto/rea/issues/3702).
 - Inventory and extract Ren'Py `.rpa` archives (versions 2.0 and 3.0) without executing their pickled index. [#3648](https://github.com/morluto/rea/issues/3648).
@@ -1751,6 +1762,7 @@
 - Run the device-tree CLI and MCP acceptance tests when the device-tree parser changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run real JavaScript recovery verification when the application analysis code that reads recovered sources changes. [#740](https://github.com/morluto/rea/issues/740).
+- Run JavaScript recovery verification when the shared verifier source loader changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
 - Run type-aware lint on changed website scripts during pull request checks and keep the full diagnostics.
 
@@ -1878,6 +1890,7 @@
 - Require the edited file to remain when a desktop task draft checks only for removed lines, settings or database rows.
 - Keep XML structure in desktop snapshots and exported Python checks when a document begins with comments or processing instructions. [#25258](https://github.com/morluto/rea/pull/25258). Thanks @ShuaixinHuang.
 - Require the expected number of matching SQLite rows when a desktop task adds identical rows without a usable primary key. [#25223](https://github.com/morluto/rea/pull/25223). Thanks @ShuaixinHuang.
+- Check that a desktop SQLite task adds a link to the expected existing row. Keep known parts of a composite key in the check while allowing newly generated IDs to vary. [#25479](https://github.com/morluto/rea/pull/25479). Thanks @ShuaixinHuang.
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
 - Keep a successful desktop export, task description or state inspection successful when its result contains a recorded error. The CLI still reports capture and cleanup failures with their original details. [#18940](https://github.com/morluto/rea/issues/18940)
 
@@ -2102,7 +2115,7 @@
 
 ### Fixes
 
-- Keep REA paused in Grok Build when refreshing its launcher with `rea mcp add`. Explicit setup can still enable it. [#25511](https://github.com/morluto/rea/pull/25511). Thanks @ShuaixinHuang.
+- Honor MCP cancellation while deduplicating and ordering the direct links on a retained Evidence record. A retry returns the same canonical page. [#1065](https://github.com/morluto/rea/issues/1065)
 
 - Describe the literal name filter in `get_objc_classes` and the exclusion rules recorded in `compare_source_to_bundle` without suggesting regular expressions. [#13302](https://github.com/morluto/rea/issues/13302)
 
@@ -2125,6 +2138,8 @@
 - Describe a PyTorch archive's missing byteorder record as an unknown checkpoint byte order.
 
 - Read Mega Drive region letters around leading and inner spaces in the 0x1F0 region field, so `" U"` and `"J U"` report `letters` (and `"  E"` reports `ambiguous`, like a bare `E`) instead of `other`. Thanks @mvanhorn.
+
+- Keep REA paused in Grok Build when refreshing its launcher with `rea mcp add`. Explicit setup can still enable it. [#25511](https://github.com/morluto/rea/pull/25511). Thanks @ShuaixinHuang.
 
 - Keep the explicitly selected Vineflower executable when setup creates or updates an MCP client registration.
 
@@ -2598,6 +2613,8 @@
 
 - Evaluate large OpenCode policy files during setup and doctor, and show which file denies access to REA. [#19788](https://github.com/morluto/rea/pull/19788). Thanks @ShuaixinHuang01.
 
+- Preserve JSONC comments and the exact spelling of untouched numeric values when setup migrates an existing OpenCode REA registration to its V2 location. [#25481](https://github.com/morluto/rea/pull/25481). Thanks @ShuaixinHuang.
+
 - Read the setup client list once and retry cleanup if an OpenCode configuration file fails to close. [#740](https://github.com/morluto/rea/issues/740).
 
 - Reduce read calls when inspecting Unix ar archives with closely spaced member headers.
@@ -2621,6 +2638,8 @@
 - Reduce ASAR inventory work for ordinary decimal member sizes while preserving size limitations for invalid declarations.
 
 - Avoid scanning the entire YAML mapping for each field when refreshing Goose and Hermes registrations. [#19960](https://github.com/morluto/rea/pull/19960). Thanks @Plastic-time.
+
+- Preserve the selected Zed and Goose configuration profiles when setup or uninstall follows a path through symlinked directories. [#25496](https://github.com/morluto/rea/pull/25496). Thanks @ShuaixinHuang.
 
 - Remove authorized duplicate client registrations in JSON files faster while preserving unrelated settings. [#20274](https://github.com/morluto/rea/pull/20274). Thanks @ShuaixinHuang.
 

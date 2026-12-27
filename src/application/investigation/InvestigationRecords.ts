@@ -1,6 +1,7 @@
 import type {
   EvidenceInspectionRecords,
   EvidenceMembershipSnapshot,
+  EvidenceOperationInspection,
 } from "../../domain/evidenceRecordSummary.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { Evidence } from "../../domain/evidence.js";
@@ -101,6 +102,16 @@ export class InvestigationRecords
 
   evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
     return this.#evidence.evidenceInspectionRecords(operation);
+  }
+
+  evidenceOperationInspectionSteps(
+    operation: string,
+    checkpoint: () => boolean,
+  ): Generator<void, EvidenceOperationInspection> {
+    return this.#evidence.evidenceOperationInspectionSteps(
+      operation,
+      checkpoint,
+    );
   }
 
   captureEvidenceMembership(): EvidenceMembershipSnapshot {

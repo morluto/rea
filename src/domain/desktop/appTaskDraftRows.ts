@@ -38,7 +38,7 @@ const tableViews = (version: Version) => {
 const rowWhere = (
   table: TableView,
   row: readonly JsonValue[],
-  keep: (column: string) => boolean,
+  keep: (column: string, value: JsonValue) => boolean,
   order?: readonly number[],
 ): Record<string, JsonValue> =>
   Object.fromEntries(
@@ -46,7 +46,9 @@ const rowWhere = (
       const index = order?.[position] ?? position;
       const column = table.columns[index]!;
       const value = row[index] ?? null;
-      return keep(column) && !isTimestamp(value) ? [[column, value]] : [];
+      return keep(column, value) && !isTimestamp(value)
+        ? [[column, value]]
+        : [];
     }),
   );
 
@@ -56,6 +58,23 @@ const columnPositions = (columns: readonly string[]) => {
   for (const [index, column] of columns.entries())
     if (!positions.has(column)) positions.set(column, index);
   return positions;
+};
+
+const priorColumnValues = (
+  table: TableView,
+  positions: ReadonlyMap<string, number>,
+) => {
+  const byColumn = new Map<string, Set<string>>();
+  return (column: string, value: JsonValue) => {
+    const index = positions.get(column);
+    if (index === undefined) return false;
+    let values = byColumn.get(column);
+    if (values === undefined) {
+      values = new Set(table.rows.map((row) => JSON.stringify(row[index])));
+      byColumn.set(column, values);
+    }
+    return values.has(JSON.stringify(value));
+  };
 };
 
 const indexRows = (table: TableView, order?: readonly number[]) => {
@@ -142,6 +161,37 @@ const appendRowCounts = (
   }
 };
 
+const insertedRowCounter = (
+  { suggestions, limit }: { suggestions: Suggestion[]; limit: number },
+  tableLocation: { file: string; table: string },
+  old: TableView,
+  table: TableView,
+) => {
+  const insertedConditions = new Set<string>();
+  const countInsert = (where: Record<string, JsonValue>, aggregate = false) => {
+    if (suggestions.length >= limit || Object.keys(where).length === 0) return;
+    const key = JSON.stringify(where);
+    if (insertedConditions.has(key)) return;
+    insertedConditions.add(key);
+    const previous = countTaskRows(old.columns, old.rows, where);
+    const count = countTaskRows(table.columns, table.rows, where);
+    if (aggregate && previous === 0 && count === 1) return;
+    appendCountChange(
+      suggestions,
+      { ...tableLocation, where },
+      previous,
+      count,
+    );
+  };
+  return (where: Record<string, JsonValue>, keys: ReadonlySet<string>) => {
+    countInsert(where);
+    const fields = Object.entries(where);
+    const payload = fields.filter(([column]) => !keys.has(column));
+    if (payload.length < fields.length)
+      countInsert(Object.fromEntries(payload), true);
+  };
+};
+
 export const rowSuggestions = (
   file: string,
   baseline: Version,
@@ -188,7 +238,13 @@ export const rowSuggestions = (
     const priorPositions = columnPositions(old.columns);
     const currentKeys = new Set(table.key);
     const priorKeys = new Set(old.key);
-    const insertedConditions = new Set<string>();
+    const seenBefore = priorColumnValues(old, priorPositions);
+    const countInserted = insertedRowCounter(
+      { suggestions, limit },
+      tableLocation,
+      old,
+      table,
+    );
     for (const [id, row] of newRows.keyed) {
       if (suggestions.length >= limit) return suggestions;
       const previous = oldRows.keyed.get(id);
@@ -196,18 +252,13 @@ export const rowSuggestions = (
         const where = rowWhere(
           table,
           row,
-          (column) => !currentKeys.has(column),
+          (column, value) =>
+            !currentKeys.has(column) ||
+            (currentKeys.size > 1 &&
+              priorKeys.has(column) &&
+              seenBefore(column, value)),
         );
-        if (Object.keys(where).length === 0) continue;
-        const key = JSON.stringify(where);
-        if (insertedConditions.has(key)) continue;
-        insertedConditions.add(key);
-        appendCountChange(
-          suggestions,
-          { ...tableLocation, where },
-          countTaskRows(old.columns, old.rows, where),
-          countTaskRows(table.columns, table.rows, where),
-        );
+        countInserted(where, currentKeys);
         continue;
       }
       const where = rowWhere(
