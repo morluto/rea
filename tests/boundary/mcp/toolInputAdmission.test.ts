@@ -131,6 +131,15 @@ mcpTest(
           arguments: { [given]: "entry" },
         });
         const { error } = parseMcpToolError(result);
+        if (name === "inspect_delphi_map" && given === "procedure") {
+          expect(error.details).toMatchObject({
+            issues: expect.arrayContaining([
+              { path: [given], reason: "unknown_argument" },
+            ]),
+          });
+          expect(error.remediation.action).not.toContain("Use 'address'");
+          continue;
+        }
         expect(error.details, name).toMatchObject({
           issues: expect.arrayContaining([
             expect.objectContaining({
