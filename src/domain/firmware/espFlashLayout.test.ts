@@ -163,6 +163,11 @@ describe("ESP partition tables", () => {
       encrypted: true,
       unknownFlags: 0x8000_0000,
     });
+    expect(
+      table(Buffer.concat([entry, Buffer.alloc(0xbe0, 0xff)])).limitations,
+    ).toEqual([
+      "Partition entry #0 sets undefined flag bits 0x80000000; they are reported in unknown_flags and were not interpreted.",
+    ]);
   });
 
   it("keeps the partitions the bootloader keeps: the last of each role", () => {

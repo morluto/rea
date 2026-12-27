@@ -246,6 +246,20 @@ it("keeps a zero-byte partition before the flash origin at a nonnegative offset"
 });
 
 describe("ESP flash layout coverage and selection", () => {
+  it("marks coverage unknown when partition entries set undefined flag bits", async () => {
+    const dump = espFlashDump({
+      bootloader: { at: 0, bytes: BOOTLOADER },
+      table: partitionTable([
+        { ...TWO_OTA_PARTITIONS[0]!, flags: 0x8000_0000 },
+      ]),
+    });
+    const snapshot = await scanCanonicalArtifactInventory(await writeDump(dump));
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations).toContain(
+      "Partition entry #0 sets undefined flag bits 0x80000000; they are reported in unknown_flags and were not interpreted.",
+    );
+  });
+
   it("keeps usable partitions beside a truncated and a missing one", async () => {
     const cut = DUMP.subarray(0, 0x2_8000);
     const snapshot = await scanCanonicalArtifactInventory(await writeDump(cut));

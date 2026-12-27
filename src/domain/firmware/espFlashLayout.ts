@@ -341,6 +341,9 @@ export const finishEspFlashLayout = (
   const bootloaderPlaced = plan.regions.some(
     ({ role }) => role === "bootloader",
   );
+  const hasUnknownFlags = plan.input.table.partitions.some(
+    (part) => part.unknownFlags !== 0,
+  );
   return {
     otadata,
     boot_selection: selectEspBootPartition(
@@ -356,7 +359,7 @@ export const finishEspFlashLayout = (
     ),
     undescribed,
     coverage:
-      undescribed.length > 0 || !bootloaderPlaced || unplaced
+      undescribed.length > 0 || !bootloaderPlaced || unplaced || hasUnknownFlags
         ? "unknown"
         : "complete",
     limitations,
