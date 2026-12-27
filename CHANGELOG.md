@@ -1952,6 +1952,7 @@
 - Run the device-tree CLI and MCP acceptance tests when the device-tree parser changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run real JavaScript recovery verification when the application analysis code that reads recovered sources changes. [#740](https://github.com/morluto/rea/issues/740).
+- Run real JavaScript recovery verification when the source analysis workers or their wiring change. [#740](https://github.com/morluto/rea/issues/740).
 - Run JavaScript recovery verification when the shared verifier source loader changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
 - Run type-aware lint on changed website scripts during pull request checks and keep the full diagnostics.
