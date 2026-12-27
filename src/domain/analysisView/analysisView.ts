@@ -144,7 +144,10 @@ import { projectAndroidSymbolSummary } from "./androidSymbolView.js";
 import { projectAndroidClassView } from "./androidClassView.js";
 import { projectAndroidJniView } from "./androidJniView.js";
 import { projectDartAotView } from "./dartAotView.js";
-import { projectIl2cppMetadataView } from "./il2cppMetadataView.js";
+import {
+  prepareIl2cppMetadataProjector,
+  projectIl2cppMetadataView,
+} from "./il2cppMetadataView.js";
 
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import type { AnalysisViewRequest } from "./analysisViewRequest.js";
@@ -216,6 +219,7 @@ export function* prepareReportArrayProjector(
     AnalysisViewRequest,
     {
       readonly kind:
+        | "il2cpp-metadata"
         | "artifact-comparison"
         | "artifact-extraction"
         | "bundle-comparison"
@@ -233,6 +237,11 @@ export function* prepareReportArrayProjector(
     const result = yield* projectBundleComparisonViewSteps(parent, view);
     return () => result;
   }
+  if (
+    view.kind === "il2cpp-metadata" ||
+    (view.kind === "summary" && parent.operation === "inspect_il2cpp_metadata")
+  )
+    return yield* prepareIl2cppMetadataProjector(parent, view);
   switch (view.kind) {
     case "artifact-comparison":
       return yield* prepareArtifactComparisonProjector(parent, view);
