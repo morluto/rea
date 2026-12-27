@@ -1636,7 +1636,7 @@ it.each([
   [
     `import * as express from "express"; const app = express(); app.head("/ping", handler);`,
     "/ping",
-    undefined,
+    "server.cjs",
   ],
   [
     `const express = require("express"); const app = express(); app.put("/users/:id", handler);`,
@@ -1740,6 +1740,85 @@ it("reports dynamic paths only when the Express verb receiver is proven", () => 
   const unproven = analyze(`app.get(pathValue, handler);`);
   expect(unproven.candidates).toEqual([]);
   expect(unproven.unresolved).toEqual([]);
+});
+
+it.each([["server.mjs"], ["server.ts"], [undefined]])(
+  "does not treat a namespace import as a callable app factory without CommonJS evidence: %s",
+  (sourcePath) => {
+    const facts = analyze(
+      `import * as express from "express"; const app = express(); app.head("/ping", handler);`,
+      undefined,
+      sourcePath,
+    );
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it("supports Router lookups and aliased factories on a namespace import in ESM", () => {
+  const facts = analyze(
+    `import * as express from "express"; const createRouter = express.Router; const r = createRouter(); r.get("/ns", h);`,
+    undefined,
+    "server.mjs",
+  );
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/ns"]);
+});
+
+it("supports namespace app factories in CommonJS TypeScript loaders", () => {
+  const facts = analyze(
+    `import * as express from "express"; const app = express(); app.head("/ping", handler);`,
+    undefined,
+    "server.cts",
+  );
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/ping"]);
+});
+
+it("emits repeated inline require Router factories", () => {
+  const facts = analyze(
+    `const a = require("express").Router(); const b = require("express").Router(); b.get("/second", h);`,
+    undefined,
+    "server.cjs",
+  );
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/second"]);
+});
+
+it.each([
+  `Object.defineProperty(require("express"), "Router", { value: fake }); const r = require("express").Router(); r.get("/fake", h);`,
+  `delete require("express").Router; const r = require("express").Router(); r.get("/fake", h);`,
+])(
+  "does not emit inline require Router routes when the module slot was rewritten: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.cjs");
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it("does not emit nested literal fragments of a dynamic Express path as route constants", () => {
+  const facts = analyze(
+    `import express from "express"; const app = express(); app.get((archived ? "/users/archive/" : "/users/") + id, h); app.get("/users", h);`,
+  );
+  expect(
+    facts.candidates.map(({ path, mechanism }) => [path, mechanism]),
+  ).toEqual([["/users", "router-call"]]);
+  expect(facts.unresolved).toEqual([
+    expect.objectContaining({
+      mechanism: "router-call",
+      reason: "The registered path is not a supported literal.",
+    }),
+  ]);
 });
 
 it.each([

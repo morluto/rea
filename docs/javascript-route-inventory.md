@@ -207,7 +207,9 @@ Express `app` and `Router` verb calls (`get`, `post`, `put`, `patch`, `delete`,
 initializers to an `express` factory (`express()` or `express.Router()` imported
 from `"express"` or loaded through an unmodified `require("express")`) and neither
 the receiver binding nor that method property can have been reassigned before the
-call. Factory provenance requires a single module or `require` origin: factories
+call. A namespace import (`import * as express from "express"`) supports
+`express.Router()` directly, but is treated as a callable `express()` app factory
+only when CommonJS loader evidence shows it is not a native ESM namespace object. Factory provenance requires a single module or `require` origin: factories
 whose `Router` export can have been rewritten before the factory call, or whose
 factory binding has local or conditional alternatives alongside a candidate
 `require`, remain unproven. Factories whose `Router` export can have been

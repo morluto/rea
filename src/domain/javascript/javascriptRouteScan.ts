@@ -18,10 +18,7 @@ import {
   range as sourceRange,
   STATIC_ROUTE_CALL_NAMES,
 } from "./javascriptStaticAnalysisHelpers.js";
-import {
-  traverseJavaScriptAst,
-  traverseJavaScriptValueAstSteps,
-} from "./javascriptSemanticTraversal.js";
+import { traverseJavaScriptValueAstSteps } from "./javascriptSemanticTraversal.js";
 import {
   semanticStableInitializer,
   type JavaScriptBindingIndex,
@@ -192,10 +189,20 @@ const expressFactoryImportedPath = (
     : origin.importedPath;
 const expressFactoryOriginKind = (
   origin: JavaScriptModuleOrigin,
+  index: JavaScriptBindingIndex,
 ): "app" | "router" | undefined => {
   if (origin.specifier !== "express") return undefined;
   const path = expressFactoryImportedPath(origin);
-  if (path.length === 0) return "app";
+  if (path.length === 0) {
+    if (
+      origin.importedPath.length === 0 &&
+      origin.resolutionMode !== "require" &&
+      javaScriptRuntimeContext(index.bindings.program) !== "commonjs" &&
+      index.bindings.staticImportResolutionMode !== "require"
+    )
+      return undefined;
+    return "app";
+  }
   if (path.length === 1 && path[0] === "Router") return "router";
   return undefined;
 };
@@ -269,7 +276,9 @@ const expressFactoryKind = (
   index: JavaScriptBindingIndex,
 ): "app" | "router" | undefined => {
   const origin = expressFactoryOrigin(node, index);
-  return origin === undefined ? undefined : expressFactoryOriginKind(origin);
+  return origin === undefined
+    ? undefined
+    : expressFactoryOriginKind(origin, index);
 };
 const isPropertyPathPrefix = (
   path: JavaScriptSemanticPropertyPath,
@@ -279,86 +288,6 @@ const isPropertyPathPrefix = (
   path.every((key, index) =>
     semanticPropertyPathKeyMatches(key, selected[index]!),
   );
-interface ModuleOriginWrite {
-  readonly node: t.Node;
-  readonly specifier: string;
-  readonly path: readonly string[];
-}
-const moduleOriginWriteCache = new WeakMap<
-  JavaScriptBindingIndex,
-  readonly ModuleOriginWrite[]
->();
-const moduleOriginWrites = (
-  index: JavaScriptBindingIndex,
-  from: t.Node,
-): readonly ModuleOriginWrite[] => {
-  const cached = moduleOriginWriteCache.get(index);
-  if (cached !== undefined) return cached;
-  let root: t.Node = from;
-  for (
-    let parent = index.bindings.parentsByNode.get(root);
-    parent !== undefined;
-    parent = index.bindings.parentsByNode.get(root)
-  )
-    root = parent;
-  const writes: ModuleOriginWrite[] = [];
-  const pushMemberTarget = (node: t.Node, target: t.Node): void => {
-    const unwrapped = unwrapJavaScriptExpression(target).node;
-    if (
-      !t.isMemberExpression(unwrapped) &&
-      !t.isOptionalMemberExpression(unwrapped)
-    )
-      return;
-    const origin = candidateRequireModuleOrigin(unwrapped, index, 0, new Set());
-    if (origin === undefined) return;
-    writes.push({
-      node,
-      specifier: origin.specifier,
-      path: expressFactoryImportedPath(origin),
-    });
-  };
-  traverseJavaScriptAst(root, {
-    enter: (node) => {
-      if (t.isAssignmentExpression(node)) pushMemberTarget(node, node.left);
-      else if (t.isUpdateExpression(node))
-        pushMemberTarget(node, node.argument);
-      else if (t.isUnaryExpression(node) && node.operator === "delete")
-        pushMemberTarget(node, node.argument);
-      else if (
-        t.isCallExpression(node) &&
-        t.isMemberExpression(node.callee) &&
-        t.isIdentifier(node.callee.object) &&
-        node.callee.object.name === "Object" &&
-        semanticStaticPropertyKey(
-          node.callee.property,
-          node.callee.computed,
-        ) === "defineProperty"
-      ) {
-        const target = node.arguments[0];
-        const prop = node.arguments[1];
-        if (target !== undefined && t.isExpression(target)) {
-          const origin = candidateRequireModuleOrigin(
-            target,
-            index,
-            0,
-            new Set(),
-          );
-          if (origin !== undefined) {
-            const key = t.isStringLiteral(prop) ? prop.value : undefined;
-            const base = expressFactoryImportedPath(origin);
-            writes.push({
-              node,
-              specifier: origin.specifier,
-              path: key === undefined ? base : [...base, key],
-            });
-          }
-        }
-      }
-    },
-  });
-  moduleOriginWriteCache.set(index, writes);
-  return writes;
-};
 const escapeEffectKey = (
   timing: string,
   path: JavaScriptSemanticPropertyPath | undefined,
@@ -418,12 +347,17 @@ const moduleSlotReferenceUnmodified = (
   site: t.Node,
   index: JavaScriptBindingIndex,
 ): boolean => {
+  const state = index.bindings;
+  if (!state.memberMutationFactsComplete) return false;
   const targetPath = expressFactoryImportedPath(origin);
-  const modified = moduleOriginWrites(index, current).some(
-    (write) =>
-      write.specifier === origin.specifier &&
-      isPropertyPathPrefix(write.path, targetPath) &&
-      semanticEffectTiming(site, write.node, index.bindings) !== "after",
+  const modified = (
+    state.requiredModuleEffects.get(origin.specifier) ?? []
+  ).some(
+    (effect) =>
+      isPropertyPathPrefix(effect.path, targetPath) &&
+      !(effect.kind === "escape" && effect.receiverEscape === true) &&
+      (effect.node === undefined ||
+        semanticEffectTiming(site, effect.node, state) !== "after"),
   );
   if (modified) return false;
   let rootNode: t.Node = current;
@@ -464,7 +398,7 @@ const expressFactoryReferenceUnmodified = (
   const current = unwrapJavaScriptExpression(node).node;
   const origin = expressFactoryOrigin(current, index);
   const factoryKind =
-    origin === undefined ? undefined : expressFactoryOriginKind(origin);
+    origin === undefined ? undefined : expressFactoryOriginKind(origin, index);
   if (origin === undefined || factoryKind === undefined) return false;
   if (!t.isIdentifier(current))
     return moduleSlotReferenceUnmodified(
@@ -507,7 +441,7 @@ const expressFactoryReferenceUnmodified = (
     ...baseOrigin,
     importedPath: [...baseOrigin.importedPath, ...initializer.projection],
   };
-  const slotKind = expressFactoryOriginKind(slotOrigin);
+  const slotKind = expressFactoryOriginKind(slotOrigin, index);
   if (slotKind === undefined || slotKind !== factoryKind) return false;
   return moduleSlotReferenceUnmodified(
     initializer.node,
