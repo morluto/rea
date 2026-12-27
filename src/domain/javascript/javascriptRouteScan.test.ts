@@ -1768,6 +1768,61 @@ it("keeps routes from a factory called before later rewrites to its exports", ()
 });
 
 it.each([
+  `import express from "express"; express.Router = () => ({ get() {} }); const makeRouter = express.Router; makeRouter().get("/fake", h);`,
+  `import express from "express"; express.Router = () => ({ get() {} }); const makeRouter = express.Router; const r = makeRouter(); r.get("/fake", h);`,
+  `const express = require("express"); express.Router = () => ({ get() {} }); const makeRouter = express.Router; const r = makeRouter(); r.get("/fake", h);`,
+  `import express from "express"; express.Router = () => ({ get() {} }); const a = express.Router; const b = a; const r = b(); r.get("/fake", h);`,
+])(
+  "does not emit Express routes from an alias captured after a factory export rewrite: %s",
+  (source) => {
+    const facts = analyze(
+      source,
+      undefined,
+      source.includes("require(") ? "server.cjs" : undefined,
+    );
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it("keeps routes from a factory alias captured before later factory export rewrites", () => {
+  const facts = analyze(
+    `import express from "express"; const makeRouter = express.Router; express.Router = () => ({ get() {} }); const r = makeRouter(); r.get("/real", h);`,
+  );
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/real"]);
+});
+
+it.each([
+  `const app = require("express")(); app.get("/health", h);`,
+  `const r = require("express").Router(); r.get("/health", h);`,
+])("emits Express routes from inline require factory calls: %s", (source) => {
+  for (const sourcePath of ["server.cjs", "server.ts"]) {
+    const facts = analyze(source, undefined, sourcePath);
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(["/health"]);
+    expect(facts.unresolved).toEqual([]);
+  }
+});
+
+it("keeps later routers and apps when multiple factories are called", () => {
+  const facts = analyze(
+    `import express from "express"; const first = express.Router(); const second = express.Router(); const a = express(); const b = express(); first.get("/one", h); second.get("/two", h); a.get("/three", h); b.get("/four", h);`,
+  );
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/one", "/two", "/three", "/four"]);
+});
+
+it.each([
   `const createApp = flag ? require("express") : () => ({ get() {} }); const app = createApp(); app.get("/fake", h);`,
   `const createApp = require("express") || (() => ({ get() {} })); const app = createApp(); app.get("/fake", h);`,
 ])(

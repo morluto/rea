@@ -253,6 +253,54 @@ const expressFactoryKind = (
       : candidateRequireModuleOrigin(node, index, 0, new Set());
   return origin === undefined ? undefined : expressFactoryOriginKind(origin);
 };
+const hasPriorFactoryWrite = (
+  index: JavaScriptBindingIndex,
+  site: t.Node,
+  target: t.Node,
+): boolean =>
+  index
+    .effectsForReferenceAt(site, target)
+    .effects.some(
+      (effect) =>
+        (effect.kind === "binding-write" || effect.kind === "member-write") &&
+        effect.timing !== "after",
+    );
+const expressFactoryReferenceUnmodified = (
+  node: t.Node,
+  site: t.Node,
+  index: JavaScriptBindingIndex,
+  depth: number,
+  seen: ReadonlySet<string>,
+): boolean => {
+  if (depth >= EXPRESS_PROVENANCE_MAX_DEPTH) return false;
+  const current = unwrapJavaScriptExpression(node).node;
+  if (!t.isIdentifier(current) && !t.isMemberExpression(current)) return true;
+  if (hasPriorFactoryWrite(index, site, current)) return false;
+  if (t.isMemberExpression(current))
+    return expressFactoryReferenceUnmodified(
+      current.object,
+      current,
+      index,
+      depth + 1,
+      seen,
+    );
+  const binding = index.bindingForReferenceAt(current);
+  if (binding === undefined || seen.has(binding.bindingId)) return false;
+  if (binding.definitions.some(({ kind }) => kind === "import")) return true;
+  const read = semanticBindingAtRead(binding, current, index.bindings);
+  if (!read.hasDefiniteInitializer) return false;
+  const initializer = semanticStableInitializer(read.binding, index.bindings);
+  if (initializer === undefined) return true;
+  const nextSeen = new Set(seen);
+  nextSeen.add(binding.bindingId);
+  return expressFactoryReferenceUnmodified(
+    initializer.node,
+    initializer.node,
+    index,
+    depth + 1,
+    nextSeen,
+  );
+};
 const isExpressRouteReceiver = (
   node: t.Node,
   index: JavaScriptBindingIndex,
@@ -265,7 +313,7 @@ const isExpressRouteReceiver = (
     const callee = unwrapJavaScriptExpression(value.callee).node;
     return (
       expressFactoryKind(callee, index) !== undefined &&
-      !index.mayObserve(value, callee)
+      expressFactoryReferenceUnmodified(callee, value, index, 0, new Set())
     );
   }
   if (!t.isIdentifier(value)) return false;
