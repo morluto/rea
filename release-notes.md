@@ -3476,6 +3476,7 @@
 * **ci:** reuse job-local bytecode for stdio MCP tests ([#23985](https://github.com/morluto/rea/issues/23985)) ([eb420fb](https://github.com/morluto/rea/commit/eb420fbb5d6b165508b668c5fdba3031f0e82ddf))
 * **ci:** reuse macOS install workers during package staging ([#23805](https://github.com/morluto/rea/issues/23805)) ([d395c5d](https://github.com/morluto/rea/commit/d395c5da698136d488222d207f18edbb74644f6b))
 * **ci:** reuse macOS install workers for package update checks ([#23725](https://github.com/morluto/rea/issues/23725)) ([96750cc](https://github.com/morluto/rea/commit/96750cc7638cf35199f3ab70fcf8bb50ab658cef))
+* **ci:** reuse macOS package cleanup workers on Intel ([#26000](https://github.com/morluto/rea/issues/26000)) ([dc99e13](https://github.com/morluto/rea/commit/dc99e137bdab0321033e55e505838a895afd3a58))
 * **ci:** reuse mergeability from verified PR head queries ([#20726](https://github.com/morluto/rea/issues/20726)) ([d93a9a4](https://github.com/morluto/rea/commit/d93a9a462b0c976f5762bda535d5fb7d2d5462dc))
 * **ci:** reuse merged file summaries for coverage thresholds ([#24895](https://github.com/morluto/rea/issues/24895)) ([171199f](https://github.com/morluto/rea/commit/171199fbf2a0c2af266a71fee84cdd2bba29ba93))
 * **ci:** reuse merged line coverage across read-only reports ([#24243](https://github.com/morluto/rea/issues/24243)) ([067091a](https://github.com/morluto/rea/commit/067091ab23a4ee02dd9572883e6b5d150e49b712))
