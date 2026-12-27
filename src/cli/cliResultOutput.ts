@@ -864,6 +864,47 @@ const resolveDelimitedRows = (
     : invalidSelection();
 };
 
+const delimitedPage = ({ ancestors, path }: DelimitedRowsSelection) => {
+  const owner = ancestors.at(-1);
+  if (!owner || !isRecord(owner.page)) return undefined;
+  const { page } = owner;
+  const rows = path.at(-1);
+  const bounds = { offset: page.offset, limit: page.limit };
+  if (
+    rows === "records" &&
+    (owner.kind === "evidence-bundle-summary" ||
+      owner.kind === "evidence-bundle-summary-compact")
+  )
+    return {
+      ...bounds,
+      next_offset: page.next_offset,
+      matching_records: owner.matching_records,
+    };
+  if (
+    path.length !== 2 ||
+    path[0] !== "normalized_result" ||
+    ancestors[0]?.operation !== "inspect_macho_function_starts"
+  )
+    return undefined;
+  if (rows === "starts")
+    return {
+      ...bounds,
+      kind: page.kind,
+      returned: page.returned_starts,
+      total: page.total_starts,
+      next_offset: page.next_starts_offset,
+    };
+  if (rows === "data_in_code_entries")
+    return {
+      ...bounds,
+      kind: page.kind,
+      returned: page.returned_data,
+      total: page.total_data,
+      next_offset: page.next_data_offset,
+    };
+  return undefined;
+};
+
 const delimitedMetadata = (
   selection: DelimitedRowsSelection,
   format: "csv" | "tsv",
@@ -889,19 +930,6 @@ const delimitedMetadata = (
         return value === undefined ? [] : [[key, value]];
       }),
     );
-  const owner = ancestors.at(-1);
-  const summaryPage =
-    path.at(-1) === "records" &&
-    (owner?.kind === "evidence-bundle-summary" ||
-      owner?.kind === "evidence-bundle-summary-compact") &&
-    isRecord(owner.page)
-      ? {
-          offset: owner.page.offset,
-          limit: owner.page.limit,
-          next_offset: owner.page.next_offset,
-          matching_records: owner.matching_records,
-        }
-      : undefined;
   const pagination = {
     ...projectOwnFields([
       "offset",
@@ -914,7 +942,7 @@ const delimitedMetadata = (
       "truncated",
       "pagination",
     ]),
-    ...summaryPage,
+    ...delimitedPage(selection),
   };
   const metadataValue = (key: string): unknown => field(key) ?? null;
   return {
