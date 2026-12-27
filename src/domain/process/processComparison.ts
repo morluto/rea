@@ -141,6 +141,20 @@ export const processCaptureComparisonSchema = z
         path: ["status"],
         params: { constraint: "status-matches-dimensions" },
       });
+    const divergence = comparison.first_divergence;
+    if (
+      divergence.status === "found" &&
+      divergence.dimension === "process_events" &&
+      (comparison.process_events === undefined ||
+        comparison.process_events === "unknown")
+    )
+      context.addIssue({
+        code: "custom",
+        message:
+          "A process-event divergence requires comparable event coverage",
+        path: ["first_divergence", "dimension"],
+        params: { constraint: "process-event-divergence-requires-coverage" },
+      });
   });
 export type ProcessCaptureComparison = z.infer<
   typeof processCaptureComparisonSchema
