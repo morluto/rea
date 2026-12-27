@@ -1187,6 +1187,10 @@ it.for([
     "src/domain/firmware/devicetreeParser.ts",
     ["tests/acceptance/devicetreeCli.test.ts"],
   ],
+  [
+    "src/native/debugMap/DelphiMapParser.ts",
+    ["tests/acceptance/delphiMapCliMcp.test.ts"],
+  ],
 ] as const)(
   "keeps explicit runtime consumers selected when %s changes",
   async ([input, consumers]) => {
