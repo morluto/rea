@@ -2789,6 +2789,15 @@ it.each([
     "src/browser/CdpProviderOperations.ts",
     "src/domain/browserObservation.ts",
   ),
+  [
+    "src/contracts/browserToolContracts.ts",
+    {
+      browser: true,
+      web_runtime: false,
+      web_source_map: true,
+      web_network: false,
+    },
+  ],
   ...scopeCases(
     { web_source_map: true, web_runtime: false, web_network: false },
     "src/domain/decodedSourceMap.ts",
