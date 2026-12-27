@@ -4,13 +4,12 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import type { JavaScriptApplicationGraph } from "../../../src/domain/javascript/javascriptApplicationGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const execute = promisify(execFile);
 
@@ -61,62 +60,58 @@ const expectResolution = (
   );
 };
 
-cliTest(
-  "preserves CommonJS directory requests before path normalization",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-cjs-directory-lookup-");
-    const requests = [
-      ["main.cjs", "./dep/.", "dep/index.js"],
-      ["main.cjs", "./dep/", "dep/index.js"],
-      ["main.cjs", "./parent/child/..", "parent/index.js"],
-      ["main.cjs", "./dep", "dep.js"],
-      ["main.cjs", "./entry/.", "entry/dep.js"],
-      ["main.cjs", "./missing/.", null],
-      ["main.cjs", "directory/", "node_modules/directory/index.js"],
-      ["main.cjs", "directory/.", "node_modules/directory/index.js"],
-      ["main.cjs", "package/dep/.", "node_modules/package/dep/index.js"],
-      ["parent/child/main.cjs", ".", "parent/child/index.js"],
-      ["parent/child/main.cjs", "..", "parent/index.js"],
-      ["typed.cts", "./typed.js/.", "typed.js/index.js"],
-    ] as const;
-    await writeFixtureFiles(root, {
-      "package.json": '{"type":"commonjs"}',
-      "dep.js": "module.exports = 'file';",
-      "dep/index.js": "module.exports = 'directory';",
-      "entry/package.json": '{"main":"./dep/."}',
-      "entry/dep.js": "module.exports = 'main file';",
-      "entry/dep/index.js": "module.exports = 'main directory decoy';",
-      "missing.js": "module.exports = 'missing directory decoy';",
-      "parent.js": "module.exports = 'parent file';",
-      "parent/index.js": "module.exports = 'parent directory';",
-      "parent/child.js": "module.exports = 'child file';",
-      "parent/child/index.js": "module.exports = 'child directory';",
-      "node_modules/directory.js": "module.exports = 'package file';",
-      "node_modules/directory/index.js":
-        "module.exports = 'package directory';",
-      "node_modules/package/dep.js": "module.exports = 'subpath file';",
-      "node_modules/package/dep/index.js":
-        "module.exports = 'subpath directory';",
-      "typed.ts": "module.exports = 'emitted source decoy';",
-      "typed.js/index.js": "module.exports = 'typed request directory';",
-      ...requireSources(requests),
-    });
-    for (const [source, specifier, expected] of requests) {
-      const require = createRequire(join(root, source));
-      if (expected === null)
-        expect(() => require.resolve(specifier)).toThrow(
-          expect.objectContaining({ code: "MODULE_NOT_FOUND" }),
-        );
-      else expect(logicalPath(root, require.resolve(specifier))).toBe(expected);
-    }
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    for (const [source, specifier, expected] of requests)
-      expectResolution(graph, source, specifier, "require", expected);
-    expect(graph.coverage.status).toBe("complete");
-  },
-);
+it("preserves CommonJS directory requests before path normalization", async () => {
+  const root = await createTestTempDirectory("rea-cjs-directory-lookup-");
+  const requests = [
+    ["main.cjs", "./dep/.", "dep/index.js"],
+    ["main.cjs", "./dep/", "dep/index.js"],
+    ["main.cjs", "./parent/child/..", "parent/index.js"],
+    ["main.cjs", "./dep", "dep.js"],
+    ["main.cjs", "./entry/.", "entry/dep.js"],
+    ["main.cjs", "./missing/.", null],
+    ["main.cjs", "directory/", "node_modules/directory/index.js"],
+    ["main.cjs", "directory/.", "node_modules/directory/index.js"],
+    ["main.cjs", "package/dep/.", "node_modules/package/dep/index.js"],
+    ["parent/child/main.cjs", ".", "parent/child/index.js"],
+    ["parent/child/main.cjs", "..", "parent/index.js"],
+    ["typed.cts", "./typed.js/.", "typed.js/index.js"],
+  ] as const;
+  await writeFixtureFiles(root, {
+    "package.json": '{"type":"commonjs"}',
+    "dep.js": "module.exports = 'file';",
+    "dep/index.js": "module.exports = 'directory';",
+    "entry/package.json": '{"main":"./dep/."}',
+    "entry/dep.js": "module.exports = 'main file';",
+    "entry/dep/index.js": "module.exports = 'main directory decoy';",
+    "missing.js": "module.exports = 'missing directory decoy';",
+    "parent.js": "module.exports = 'parent file';",
+    "parent/index.js": "module.exports = 'parent directory';",
+    "parent/child.js": "module.exports = 'child file';",
+    "parent/child/index.js": "module.exports = 'child directory';",
+    "node_modules/directory.js": "module.exports = 'package file';",
+    "node_modules/directory/index.js": "module.exports = 'package directory';",
+    "node_modules/package/dep.js": "module.exports = 'subpath file';",
+    "node_modules/package/dep/index.js":
+      "module.exports = 'subpath directory';",
+    "typed.ts": "module.exports = 'emitted source decoy';",
+    "typed.js/index.js": "module.exports = 'typed request directory';",
+    ...requireSources(requests),
+  });
+  for (const [source, specifier, expected] of requests) {
+    const require = createRequire(join(root, source));
+    if (expected === null)
+      expect(() => require.resolve(specifier)).toThrow(
+        expect.objectContaining({ code: "MODULE_NOT_FOUND" }),
+      );
+    else expect(logicalPath(root, require.resolve(specifier))).toBe(expected);
+  }
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  for (const [source, specifier, expected] of requests)
+    expectResolution(graph, source, specifier, "require", expected);
+  expect(graph.coverage.status).toBe("complete");
+});
 
-cliTest("preserves loader-specific node_modules ancestors", async ({ cli }) => {
+it("preserves loader-specific node_modules ancestors", async () => {
   const root = await createTestTempDirectory("rea-cjs-ancestor-lookup-");
   const requests = [
     ["node_modules/client/main.cjs", "shared", "node_modules/shared/index.js"],
@@ -173,7 +168,7 @@ cliTest("preserves loader-specific node_modules ancestors", async ({ cli }) => {
   expect(
     logicalPath(root, fileURLToPath(JSON.parse(control.stdout) as string)),
   ).toBe(esmTarget);
-  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
   for (const [source, specifier, expected] of requests)
     expectResolution(graph, source, specifier, "require", expected);
   expectResolution(graph, esmSource, "shared", "import", esmTarget);

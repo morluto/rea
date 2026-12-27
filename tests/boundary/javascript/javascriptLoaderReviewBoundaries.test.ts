@@ -1,15 +1,14 @@
 import { createPackageWithOptions } from "@electron/asar";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import type { JavaScriptApplicationGraph } from "../../../src/domain/javascript/javascriptApplicationGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import {
   findSourceModule,
   writeFixtureFiles,
 } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const windowSource =
   'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");';
@@ -327,77 +326,74 @@ const loaderCases = [
   },
 ] as const;
 
-cliTest.for(loaderCases)(
-  "preserves loader boundaries: $name",
-  async (testCase, { cli }) => {
-    const root = await createTestTempDirectory("rea-loader-review-");
-    await writeFixtureFiles(root, {
-      "a/package.json": JSON.stringify({ main: "main.cjs" }),
-      "a/main.cjs": 'require("../shared/window.cjs");',
-      "a/index.html": "first application page",
-      "b/package.json": JSON.stringify({
-        main: "main.cjs",
-        ...("imports" in testCase ? { imports: testCase.imports } : {}),
+it.for(loaderCases)("preserves loader boundaries: $name", async (testCase) => {
+  const root = await createTestTempDirectory("rea-loader-review-");
+  await writeFixtureFiles(root, {
+    "a/package.json": JSON.stringify({ main: "main.cjs" }),
+    "a/main.cjs": 'require("../shared/window.cjs");',
+    "a/index.html": "first application page",
+    "b/package.json": JSON.stringify({
+      main: "main.cjs",
+      ...("imports" in testCase ? { imports: testCase.imports } : {}),
+    }),
+    "b/main.cjs": testCase.source,
+    "b/local.cjs": "module.exports = {};",
+    "b/proxy/window.cjs": 'require("../../shared/window.cjs");',
+    "b/index.html": "second application page",
+    "shared/window.cjs": windowSource,
+    "shared/index.html": "source-directory decoy",
+    "index.html": "artifact-root decoy",
+  });
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  expectRendererTarget(graph, testCase.unknownOwner ? null : "a/index.html");
+  const unknownLoads = graph.edges.filter(
+    ({ relation, properties }) =>
+      relation === "imports" && properties.specifier === null,
+  );
+  expect(unknownLoads.length > 0).toBe(testCase.unknownLoad);
+  if ("requiredUnknownExpression" in testCase)
+    expect(unknownLoads).toContainEqual(
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          expression: testCase.requiredUnknownExpression,
+        }),
       }),
-      "b/main.cjs": testCase.source,
-      "b/local.cjs": "module.exports = {};",
-      "b/proxy/window.cjs": 'require("../../shared/window.cjs");',
-      "b/index.html": "second application page",
-      "shared/window.cjs": windowSource,
-      "shared/index.html": "source-directory decoy",
-      "index.html": "artifact-root decoy",
-    });
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    expectRendererTarget(graph, testCase.unknownOwner ? null : "a/index.html");
-    const unknownLoads = graph.edges.filter(
-      ({ relation, properties }) =>
-        relation === "imports" && properties.specifier === null,
     );
-    expect(unknownLoads.length > 0).toBe(testCase.unknownLoad);
-    if ("requiredUnknownExpression" in testCase)
-      expect(unknownLoads).toContainEqual(
+  if ("absentUnknownExpression" in testCase)
+    expect(
+      unknownLoads.filter(
+        ({ properties }) =>
+          properties.expression === testCase.absentUnknownExpression,
+      ),
+    ).toEqual([]);
+  if ("noProvenLoad" in testCase) {
+    const source = findSourceModule(graph, "b/main.cjs");
+    expect(source).toBeDefined();
+    expect(
+      graph.edges.filter(
+        ({ relation, source_node_id, properties }) =>
+          relation === "imports" &&
+          source_node_id === source?.node_id &&
+          properties.specifier === "../shared/window.cjs",
+      ),
+    ).toEqual([]);
+  }
+  if (testCase.name === "Windows relative require")
+    expect(graph.edges).toEqual(
+      expect.arrayContaining([
         expect.objectContaining({
+          relation: "imports",
           properties: expect.objectContaining({
-            expression: testCase.requiredUnknownExpression,
+            specifier: "..\\shared\\window.cjs",
+            resolution_status: "unavailable",
+            resolved_path: null,
           }),
         }),
-      );
-    if ("absentUnknownExpression" in testCase)
-      expect(
-        unknownLoads.filter(
-          ({ properties }) =>
-            properties.expression === testCase.absentUnknownExpression,
-        ),
-      ).toEqual([]);
-    if ("noProvenLoad" in testCase) {
-      const source = findSourceModule(graph, "b/main.cjs");
-      expect(source).toBeDefined();
-      expect(
-        graph.edges.filter(
-          ({ relation, source_node_id, properties }) =>
-            relation === "imports" &&
-            source_node_id === source?.node_id &&
-            properties.specifier === "../shared/window.cjs",
-        ),
-      ).toEqual([]);
-    }
-    if (testCase.name === "Windows relative require")
-      expect(graph.edges).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            relation: "imports",
-            properties: expect.objectContaining({
-              specifier: "..\\shared\\window.cjs",
-              resolution_status: "unavailable",
-              resolved_path: null,
-            }),
-          }),
-        ]),
-      );
-  },
-);
+      ]),
+    );
+});
 
-cliTest.for(
+it.for(
   (["app.asar", "APP.ASAR", "app.AsAr"] as const).flatMap((archive) =>
     (["inward", "outward"] as const).map((direction) => ({
       archive,
@@ -406,7 +402,7 @@ cliTest.for(
   ),
 )(
   "preserves $direction ASAR ownership for $archive",
-  async ({ archive, direction }, { cli }) => {
+  async ({ archive, direction }) => {
     const root = await createTestTempDirectory("rea-asar-case-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -436,11 +432,7 @@ cliTest.for(
       join(application, `resources/${archive}`),
       {},
     );
-    const { graph } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      application,
-    );
+    const { graph } = await analyzeJavaScriptFixtureResult(application);
     expectRendererTarget(
       graph,
       inward ? "a/index.html" : `resources/${archive}/index.html`,

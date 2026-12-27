@@ -1,12 +1,9 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import {
-  analyzeJavaScriptDirectory,
-  runNodeJsonControl,
-} from "../../support/cli/javascriptApplication.js";
+import { runNodeJsonControl } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const cases = [
   {
@@ -45,9 +42,9 @@ const cases = [
     nodeAllowed: false,
   },
 ] as const;
-cliTest.for(cases)(
+it.for(cases)(
   "retains $name dependency ownership",
-  async ({ exports, status, possibleOwner, nodeAllowed }, { cli }) => {
+  async ({ exports, status, possibleOwner, nodeAllowed }) => {
     const root = await createTestTempDirectory("rea-exports-pattern-owner-");
     await writeFixtureFiles(root, {
       "a/package.json": JSON.stringify({ main: "main.cjs" }),
@@ -71,8 +68,8 @@ cliTest.for(cases)(
         ? { path: expect.stringContaining("/node_modules/fixture/window.cjs") }
         : { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" },
     );
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
-      sourcePaths: [
+    const { graph } = await analyzeJavaScriptFixtureResult(root, {
+      source_paths: [
         "a/package.json",
         "a/main.cjs",
         "b/package.json",

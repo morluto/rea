@@ -1,12 +1,12 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createPackageWithOptions } from "@electron/asar";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 type Graph = Awaited<ReturnType<typeof analyzeJavaScriptDirectory>>["graph"];
 
@@ -21,7 +21,7 @@ const resolvedMappingPaths = (graph: Graph, sourceId: string | undefined) =>
     ({ properties }) => properties.resolved_path,
   );
 
-cliTest.for([
+it.for([
   "direct",
   "alias",
   "call",
@@ -32,7 +32,7 @@ cliTest.for([
   "local",
 ])(
   "keeps loadFile roots unknown after an Electron application path setter (%s)",
-  async (setter, { cli }) => {
+  async (setter) => {
     const root = await createTestTempDirectory("rea-app-path-setter-");
     const change =
       setter === "direct"
@@ -58,7 +58,7 @@ cliTest.for([
       "a/index.html": "package-root page",
       "index.html": "artifact-root decoy",
     });
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    const { graph } = await analyzeJavaScriptFixtureResult(root);
     const role = graph.nodes.find(({ kind }) => kind === "electron-renderer");
     const target = setter === "local" ? "a/index.html" : null;
     expect(role?.observations).toEqual(
@@ -77,64 +77,55 @@ cliTest.for([
   },
 );
 
-cliTest(
-  "propagates the application owner into an inventoried ASAR",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-asar-inward-");
-    const source = join(root, "source");
-    const application = join(root, "application");
-    await writeFixtureFiles(source, {
-      "window.cjs":
-        'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");',
-      "index.html": "archive-root decoy",
-    });
-    await writeFixtureFiles(application, {
-      "a/package.json": JSON.stringify({ main: "main.cjs" }),
-      "a/main.cjs": 'require("../resources/code.asar/window.cjs");',
-      "a/index.html": "proven application page",
-    });
-    await createPackageWithOptions(
-      source,
-      join(application, "resources/code.asar"),
-      {},
-    );
-    const { graph } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      application,
-    );
-    const role = graph.nodes.find(({ kind }) => kind === "electron-renderer");
-    expect(role?.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            resolution_status: "resolved",
-            resolved_path: "a/index.html",
-          }),
+it("propagates the application owner into an inventoried ASAR", async () => {
+  const root = await createTestTempDirectory("rea-asar-inward-");
+  const source = join(root, "source");
+  const application = join(root, "application");
+  await writeFixtureFiles(source, {
+    "window.cjs":
+      'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");',
+    "index.html": "archive-root decoy",
+  });
+  await writeFixtureFiles(application, {
+    "a/package.json": JSON.stringify({ main: "main.cjs" }),
+    "a/main.cjs": 'require("../resources/code.asar/window.cjs");',
+    "a/index.html": "proven application page",
+  });
+  await createPackageWithOptions(
+    source,
+    join(application, "resources/code.asar"),
+    {},
+  );
+  const { graph } = await analyzeJavaScriptFixtureResult(application);
+  const role = graph.nodes.find(({ kind }) => kind === "electron-renderer");
+  expect(role?.observations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          resolution_status: "resolved",
+          resolved_path: "a/index.html",
         }),
-      ]),
-    );
-    expect(graph.edges).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          relation: "imports",
-          properties: expect.objectContaining({
-            specifier: "../resources/code.asar/window.cjs",
-            resolution_status: "resolved",
-            resolved_path: "resources/code.asar/window.cjs",
-          }),
+      }),
+    ]),
+  );
+  expect(graph.edges).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        relation: "imports",
+        properties: expect.objectContaining({
+          specifier: "../resources/code.asar/window.cjs",
+          resolution_status: "resolved",
+          resolved_path: "resources/code.asar/window.cjs",
         }),
-      ]),
-    );
-    expect(resolvedMappingPaths(graph, role?.node_id)).toEqual([
-      "a/index.html",
-    ]);
-  },
-);
+      }),
+    ]),
+  );
+  expect(resolvedMappingPaths(graph, role?.node_id)).toEqual(["a/index.html"]);
+});
 
-cliTest.for([false, true].map((dynamic) => ({ dynamic })))(
+it.for([false, true].map((dynamic) => ({ dynamic })))(
   "retains possible owners for a module across a nested ASAR boundary (dynamic=$dynamic)",
-  async ({ dynamic }, { cli }) => {
+  async ({ dynamic }) => {
     const root = await createTestTempDirectory("rea-asar-module-gap-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -156,11 +147,7 @@ cliTest.for([false, true].map((dynamic) => ({ dynamic })))(
       join(application, "resources/app.asar"),
       {},
     );
-    const { graph } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      application,
-    );
+    const { graph } = await analyzeJavaScriptFixtureResult(application);
     const role = graph.nodes.find(({ kind }) => kind === "electron-renderer");
     expect(role?.observations).toEqual(
       expect.arrayContaining([
@@ -188,46 +175,39 @@ cliTest.for([false, true].map((dynamic) => ({ dynamic })))(
   },
 );
 
-cliTest(
-  "resolves a proven application page across a nested ASAR boundary",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-asar-outer-page-");
-    const source = join(root, "source");
-    const application = join(root, "application");
-    await writeFixtureFiles(source, {
-      "package.json": JSON.stringify({ main: "main.cjs" }),
-      "main.cjs":
-        'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("../page.html");',
-    });
-    await writeFixtureFiles(application, {
-      "resources/page.html": "owned outer page",
-    });
-    await createPackageWithOptions(
-      source,
-      join(application, "resources/app.asar"),
-      {},
-    );
-    const { graph } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      application,
-    );
-    const role = graph.nodes.find(({ kind }) => kind === "electron-renderer");
-    expect(role?.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            resolved_path: "resources/page.html",
-            resolution_status: "resolved",
-          }),
+it("resolves a proven application page across a nested ASAR boundary", async () => {
+  const root = await createTestTempDirectory("rea-asar-outer-page-");
+  const source = join(root, "source");
+  const application = join(root, "application");
+  await writeFixtureFiles(source, {
+    "package.json": JSON.stringify({ main: "main.cjs" }),
+    "main.cjs":
+      'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("../page.html");',
+  });
+  await writeFixtureFiles(application, {
+    "resources/page.html": "owned outer page",
+  });
+  await createPackageWithOptions(
+    source,
+    join(application, "resources/app.asar"),
+    {},
+  );
+  const { graph } = await analyzeJavaScriptFixtureResult(application);
+  const role = graph.nodes.find(({ kind }) => kind === "electron-renderer");
+  expect(role?.observations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          resolved_path: "resources/page.html",
+          resolution_status: "resolved",
         }),
-      ]),
-    );
-    expect(resolvedMappingPaths(graph, role?.node_id)).toEqual([
-      "resources/page.html",
-    ]);
-  },
-);
+      }),
+    ]),
+  );
+  expect(resolvedMappingPaths(graph, role?.node_id)).toEqual([
+    "resources/page.html",
+  ]);
+});
 
 const cases = [
   ...[
@@ -364,110 +344,100 @@ const writeRuntimeFixture = async (root: string): Promise<void> => {
   await copyFile(join(root, "a.asar"), join(root, "b.asar"));
 };
 
-cliTest(
-  "does not invent a nested default-entry owner without index.js",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-empty-default-owner-");
-    for (const [directory, metadata] of [
-      ["empty", { main: "" }],
-      ["absent", {}],
-    ] as const)
-      await writeFixtureFiles(root, {
-        [`${directory}/package.json`]: JSON.stringify(metadata),
-        [`${directory}/helper.cjs`]:
-          'const {BrowserWindow} = require("electron"); const w = new BrowserWindow(); w.loadFile("index.html");',
-        [`${directory}/index.html`]: "nested decoy without launch entry",
-        "index.html": "artifact-root page",
-      });
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(2);
-    for (const role of roles) {
-      expect(role.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              resolution_status: "resolved",
-              resolved_path: "index.html",
-            }),
+it("does not invent a nested default-entry owner without index.js", async () => {
+  const root = await createTestTempDirectory("rea-empty-default-owner-");
+  for (const [directory, metadata] of [
+    ["empty", { main: "" }],
+    ["absent", {}],
+  ] as const)
+    await writeFixtureFiles(root, {
+      [`${directory}/package.json`]: JSON.stringify(metadata),
+      [`${directory}/helper.cjs`]:
+        'const {BrowserWindow} = require("electron"); const w = new BrowserWindow(); w.loadFile("index.html");',
+      [`${directory}/index.html`]: "nested decoy without launch entry",
+      "index.html": "artifact-root page",
+    });
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  const roles = graph.nodes.filter(({ kind }) => kind === "electron-renderer");
+  expect(roles).toHaveLength(2);
+  for (const role of roles) {
+    expect(role.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            resolution_status: "resolved",
+            resolved_path: "index.html",
           }),
-        ]),
-      );
-      expect(resolvedMappingPaths(graph, role.node_id)).toEqual(["index.html"]);
-    }
-  },
-);
-
-cliTest(
-  "retains non-string main evidence while following Node index entries",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-invalid-main-owner-");
-    for (const [index, main] of [123, false, null, {}, []].entries()) {
-      await writeFixtureFiles(root, {
-        [`a${index}/package.json`]: JSON.stringify({
-          name: `invalid-${index}`,
-          main,
         }),
-        [`a${index}/index.js`]: `require("../shared/window${index}.cjs");`,
-        [`shared/window${index}.cjs`]:
-          'const { BrowserWindow } = require("electron"); const win = new BrowserWindow(); win.loadFile("index.html");',
-        [`a${index}/index.html`]: "package index launch page",
-        "index.html": "artifact root decoy",
-      });
-    }
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    const packages = graph.nodes.filter(({ kind }) => kind === "package");
-    expect(packages).toHaveLength(5);
-    for (const node of packages)
-      expect(node.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              main: null,
-              main_status: "invalid",
-              parse_status: "included",
-              name: expect.stringMatching(/^invalid-\d$/u),
-            }),
-          }),
-        ]),
-      );
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
+      ]),
     );
-    expect(roles).toHaveLength(5);
-    for (const role of roles) {
-      const location = role.observations[0]?.evidence.location;
-      const source =
-        location?.available && location.value.kind === "source-range"
-          ? location.value.source
-          : null;
-      const match = /^shared\/window(\d)\.cjs$/u.exec(source ?? "");
-      expect(match).not.toBeNull();
-      const target = `a${match?.[1]}/index.html`;
-      expect(role.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              resolved_path: target,
-              resolution_status: "resolved",
-            }),
-          }),
-        ]),
-      );
-      expect(resolvedMappingPaths(graph, role.node_id)).toEqual([target]);
-    }
-  },
-);
+    expect(resolvedMappingPaths(graph, role.node_id)).toEqual(["index.html"]);
+  }
+});
 
-cliTest.for([
+it("retains non-string main evidence while following Node index entries", async () => {
+  const root = await createTestTempDirectory("rea-invalid-main-owner-");
+  for (const [index, main] of [123, false, null, {}, []].entries()) {
+    await writeFixtureFiles(root, {
+      [`a${index}/package.json`]: JSON.stringify({
+        name: `invalid-${index}`,
+        main,
+      }),
+      [`a${index}/index.js`]: `require("../shared/window${index}.cjs");`,
+      [`shared/window${index}.cjs`]:
+        'const { BrowserWindow } = require("electron"); const win = new BrowserWindow(); win.loadFile("index.html");',
+      [`a${index}/index.html`]: "package index launch page",
+      "index.html": "artifact root decoy",
+    });
+  }
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  const packages = graph.nodes.filter(({ kind }) => kind === "package");
+  expect(packages).toHaveLength(5);
+  for (const node of packages)
+    expect(node.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            main: null,
+            main_status: "invalid",
+            parse_status: "included",
+            name: expect.stringMatching(/^invalid-\d$/u),
+          }),
+        }),
+      ]),
+    );
+  const roles = graph.nodes.filter(({ kind }) => kind === "electron-renderer");
+  expect(roles).toHaveLength(5);
+  for (const role of roles) {
+    const location = role.observations[0]?.evidence.location;
+    const source =
+      location?.available && location.value.kind === "source-range"
+        ? location.value.source
+        : null;
+    const match = /^shared\/window(\d)\.cjs$/u.exec(source ?? "");
+    expect(match).not.toBeNull();
+    const target = `a${match?.[1]}/index.html`;
+    expect(role.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            resolved_path: target,
+            resolution_status: "resolved",
+          }),
+        }),
+      ]),
+    );
+    expect(resolvedMappingPaths(graph, role.node_id)).toEqual([target]);
+  }
+});
+
+it.for([
   { source: "app/sub/main.cjs", selectedOwner: false },
   { source: "shared/main.cjs", selectedOwner: false },
   { source: "shared/main.cjs", selectedOwner: true },
 ])(
   "keeps unselected package ownership unknown for $source (selected owner: $selectedOwner)",
-  async ({ source, selectedOwner }, { cli }) => {
+  async ({ source, selectedOwner }) => {
     const root = await createTestTempDirectory("rea-selected-loadfile-");
     await writeRuntimeFixture(root);
     if (selectedOwner)
@@ -477,8 +447,8 @@ cliTest.for([
         }),
         "other-owner/dist%2Findex.html": "unselected competing page",
       });
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
-      sourcePaths: [
+    const { graph } = await analyzeJavaScriptFixtureResult(root, {
+      source_paths: [
         "package.json",
         ...(selectedOwner ? ["external-app/package.json"] : []),
         source,
@@ -509,104 +479,94 @@ cliTest.for([
   },
 );
 
-cliTest(
-  "keeps omitted launch owners unknown between identical ASAR occurrences",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-selected-asar-owner-");
-    await writeRuntimeFixture(root);
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
-      sourcePaths: [
-        "a.asar/package.json",
-        "a.asar/sub/package.json",
-        "a.asar/external-app/package.json",
-        "a.asar/sub/main.cjs",
-        "a.asar/shared/main.cjs",
-      ],
-    });
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(6);
-    for (const role of roles) {
-      expect(role.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            evidence: expect.objectContaining({
-              location: expect.objectContaining({
-                available: true,
-                value: expect.objectContaining({
-                  source: expect.stringMatching(/^a\.asar\//u),
-                }),
+it("keeps omitted launch owners unknown between identical ASAR occurrences", async () => {
+  const root = await createTestTempDirectory("rea-selected-asar-owner-");
+  await writeRuntimeFixture(root);
+  const { graph } = await analyzeJavaScriptFixtureResult(root, {
+    source_paths: [
+      "a.asar/package.json",
+      "a.asar/sub/package.json",
+      "a.asar/external-app/package.json",
+      "a.asar/sub/main.cjs",
+      "a.asar/shared/main.cjs",
+    ],
+  });
+  const roles = graph.nodes.filter(({ kind }) => kind === "electron-renderer");
+  expect(roles).toHaveLength(6);
+  for (const role of roles) {
+    expect(role.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          evidence: expect.objectContaining({
+            location: expect.objectContaining({
+              available: true,
+              value: expect.objectContaining({
+                source: expect.stringMatching(/^a\.asar\//u),
               }),
             }),
           }),
-        ]),
-      );
-      expect(role.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              resolved_path: null,
-              resolution_status: "unavailable",
-            }),
-          }),
-        ]),
-      );
-      expect(resolvedMappingPaths(graph, role.node_id)).toEqual([]);
-    }
-  },
-);
-
-cliTest(
-  "retains a selected entry owner and confines loadFile after applying its root",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-proven-partial-owner-");
-    await writeFixtureFiles(root, {
-      "app/package.json": JSON.stringify({ main: "main.cjs" }),
-      "app/main.cjs":
-        'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html"); new BrowserWindow().loadFile("../shared/index.html"); new BrowserWindow().loadFile("../../escape.html");',
-      "app/helper.cjs": 'module.exports = "unrelated omitted module";',
-      "index.html": "artifact-root decoy",
-      "app/index.html": "proven application page",
-      "shared/index.html": "valid sibling page",
-      "escape.html": "escape decoy",
-    });
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
-      sourcePaths: ["app/package.json", "app/main.cjs"],
-    });
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
+        }),
+      ]),
     );
-    expect(roles).toHaveLength(3);
-    for (const [declaration, target, status] of [
-      ["index.html", "app/index.html", "resolved"],
-      ["../shared/index.html", "shared/index.html", "resolved"],
-      ["../../escape.html", null, "rejected"],
-    ] as const) {
-      const role = roles.find(({ observations }) =>
-        observations.some(
-          ({ properties }) => properties.declared_path === declaration,
-        ),
-      );
-      expect(role).toBeDefined();
-      expect(role?.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              resolved_path: target,
-              resolution_status: status,
-            }),
+    expect(role.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            resolved_path: null,
+            resolution_status: "unavailable",
           }),
-        ]),
-      );
-      expect(resolvedMappingPaths(graph, role?.node_id)).toEqual(
-        target === null ? [] : [target],
-      );
-    }
-  },
-);
+        }),
+      ]),
+    );
+    expect(resolvedMappingPaths(graph, role.node_id)).toEqual([]);
+  }
+});
 
-cliTest("keeps absolute loadFile host paths unknown", async ({ cli }) => {
+it("retains a selected entry owner and confines loadFile after applying its root", async () => {
+  const root = await createTestTempDirectory("rea-proven-partial-owner-");
+  await writeFixtureFiles(root, {
+    "app/package.json": JSON.stringify({ main: "main.cjs" }),
+    "app/main.cjs":
+      'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html"); new BrowserWindow().loadFile("../shared/index.html"); new BrowserWindow().loadFile("../../escape.html");',
+    "app/helper.cjs": 'module.exports = "unrelated omitted module";',
+    "index.html": "artifact-root decoy",
+    "app/index.html": "proven application page",
+    "shared/index.html": "valid sibling page",
+    "escape.html": "escape decoy",
+  });
+  const { graph } = await analyzeJavaScriptFixtureResult(root, {
+    source_paths: ["app/package.json", "app/main.cjs"],
+  });
+  const roles = graph.nodes.filter(({ kind }) => kind === "electron-renderer");
+  expect(roles).toHaveLength(3);
+  for (const [declaration, target, status] of [
+    ["index.html", "app/index.html", "resolved"],
+    ["../shared/index.html", "shared/index.html", "resolved"],
+    ["../../escape.html", null, "rejected"],
+  ] as const) {
+    const role = roles.find(({ observations }) =>
+      observations.some(
+        ({ properties }) => properties.declared_path === declaration,
+      ),
+    );
+    expect(role).toBeDefined();
+    expect(role?.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            resolved_path: target,
+            resolution_status: status,
+          }),
+        }),
+      ]),
+    );
+    expect(resolvedMappingPaths(graph, role?.node_id)).toEqual(
+      target === null ? [] : [target],
+    );
+  }
+});
+
+it("keeps absolute loadFile host paths unknown", async () => {
   const root = await createTestTempDirectory("rea-loadfile-absolute-");
   await writeFixtureFiles(root, {
     "app/package.json": JSON.stringify({ main: "main.cjs" }),
@@ -615,7 +575,7 @@ cliTest("keeps absolute loadFile host paths unknown", async ({ cli }) => {
     "app/dist/index.html": "application-relative decoy",
     "dist/index.html": "artifact-root decoy",
   });
-  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
   const roles = graph.nodes.filter(({ kind }) => kind === "electron-renderer");
   expect(roles).toHaveLength(1);
   const role = roles[0];
@@ -634,111 +594,108 @@ cliTest("keeps absolute loadFile host paths unknown", async ({ cli }) => {
   expect(mappingEdges(graph, role.node_id)).toEqual([]);
 });
 
-cliTest(
-  "preserves literal-percent runtime paths without executing source",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-runtime-percent-");
-    await writeRuntimeFixture(root);
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    for (const [sourcePath, targetRoot, declared] of (
-      [
-        ["sub/main.cjs", ""],
-        ["app/sub/main.cjs", "app/"],
-        ["shared/main.cjs", "external-app/"],
-        ["default-app/index.js", "default-app/"],
-        ["default-app/nested/main.cjs", null],
-        ["ambiguous/sub/main.cjs", null],
-        ["competition/nested/main.cjs", null],
-        ["imported/child.cjs", "import-owner/"],
-        ["a.asar/sub/main.cjs", "a.asar/"],
-        ["b.asar/sub/main.cjs", "b.asar/"],
-        ["a.asar/shared/main.cjs", "a.asar/external-app/"],
-        ["b.asar/shared/main.cjs", "b.asar/external-app/"],
-      ] as const
-    ).flatMap(([sourcePath, targetRoot]) =>
-      ["dist%2Findex.html", "plain.html", "absent.html"].map(
-        (declared) => [sourcePath, targetRoot, declared] as const,
-      ),
-    )) {
-      const role = graph.nodes.find(
-        ({ kind, observations }) =>
-          kind === "electron-renderer" &&
+it("preserves literal-percent runtime paths without executing source", async () => {
+  const root = await createTestTempDirectory("rea-runtime-percent-");
+  await writeRuntimeFixture(root);
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  for (const [sourcePath, targetRoot, declared] of (
+    [
+      ["sub/main.cjs", ""],
+      ["app/sub/main.cjs", "app/"],
+      ["shared/main.cjs", "external-app/"],
+      ["default-app/index.js", "default-app/"],
+      ["default-app/nested/main.cjs", null],
+      ["ambiguous/sub/main.cjs", null],
+      ["competition/nested/main.cjs", null],
+      ["imported/child.cjs", "import-owner/"],
+      ["a.asar/sub/main.cjs", "a.asar/"],
+      ["b.asar/sub/main.cjs", "b.asar/"],
+      ["a.asar/shared/main.cjs", "a.asar/external-app/"],
+      ["b.asar/shared/main.cjs", "b.asar/external-app/"],
+    ] as const
+  ).flatMap(([sourcePath, targetRoot]) =>
+    ["dist%2Findex.html", "plain.html", "absent.html"].map(
+      (declared) => [sourcePath, targetRoot, declared] as const,
+    ),
+  )) {
+    const role = graph.nodes.find(
+      ({ kind, observations }) =>
+        kind === "electron-renderer" &&
+        observations.some(
+          ({ properties, evidence }) =>
+            properties.declared_path === declared &&
+            evidence.location.available &&
+            evidence.location.value.kind === "source-range" &&
+            evidence.location.value.source === sourcePath,
+        ),
+    );
+    expect(role).toBeDefined();
+    if (role === undefined) throw new Error(`Missing loadFile ${declared}`);
+    const expected =
+      declared === "absent.html" || targetRoot === null
+        ? null
+        : `${targetRoot}${declared}`;
+    expect(role.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            declared_path: declared,
+            runtime_path_base: "application-root",
+            resolved_path: expected,
+            resolution_status:
+              targetRoot === null
+                ? "unavailable"
+                : expected === null
+                  ? "not-found"
+                  : "resolved",
+          }),
+        }),
+      ]),
+    );
+    expect(resolvedMappingPaths(graph, role.node_id)).toEqual(
+      expected === null ? [] : [expected],
+    );
+  }
+  for (const { directory, target, status } of cases) {
+    for (const kind of ["electron-preload", "electron-utility"] as const) {
+      const nodes = graph.nodes.filter(
+        ({ kind: nodeKind, observations }) =>
+          nodeKind === kind &&
           observations.some(
-            ({ properties, evidence }) =>
-              properties.declared_path === declared &&
+            ({ evidence }) =>
               evidence.location.available &&
               evidence.location.value.kind === "source-range" &&
-              evidence.location.value.source === sourcePath,
+              evidence.location.value.source === `${directory}/main.mjs`,
           ),
       );
-      expect(role).toBeDefined();
-      if (role === undefined) throw new Error(`Missing loadFile ${declared}`);
-      const expected =
-        declared === "absent.html" || targetRoot === null
-          ? null
-          : `${targetRoot}${declared}`;
-      expect(role.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              declared_path: declared,
-              runtime_path_base: "application-root",
-              resolved_path: expected,
-              resolution_status:
-                targetRoot === null
-                  ? "unavailable"
-                  : expected === null
-                    ? "not-found"
-                    : "resolved",
-            }),
-          }),
-        ]),
+      expect(nodes).toHaveLength(1);
+      const node = nodes[0];
+      if (node === undefined) throw new Error(`Missing ${directory} ${kind}`);
+      const resolutions = node.observations.filter(
+        ({ properties }) => "resolution_status" in properties,
       );
-      expect(resolvedMappingPaths(graph, role.node_id)).toEqual(
-        expected === null ? [] : [expected],
-      );
-    }
-    for (const { directory, target, status } of cases) {
-      for (const kind of ["electron-preload", "electron-utility"] as const) {
-        const nodes = graph.nodes.filter(
-          ({ kind: nodeKind, observations }) =>
-            nodeKind === kind &&
-            observations.some(
-              ({ evidence }) =>
-                evidence.location.available &&
-                evidence.location.value.kind === "source-range" &&
-                evidence.location.value.source === `${directory}/main.mjs`,
-            ),
-        );
-        expect(nodes).toHaveLength(1);
-        const node = nodes[0];
-        if (node === undefined) throw new Error(`Missing ${directory} ${kind}`);
-        const resolutions = node.observations.filter(
-          ({ properties }) => "resolution_status" in properties,
-        );
-        expect(resolutions).not.toHaveLength(0);
-        for (const { properties } of resolutions) {
-          expect(properties).toMatchObject({
-            resolved_path: target === null ? null : `${directory}/${target}`,
-            resolution_status: status,
-          });
-        }
-        const mappedPaths = resolvedMappingPaths(graph, node.node_id);
-        expect([...new Set(mappedPaths)]).toEqual(
-          target === null ? [] : [`${directory}/${target}`],
-        );
+      expect(resolutions).not.toHaveLength(0);
+      for (const { properties } of resolutions) {
+        expect(properties).toMatchObject({
+          resolved_path: target === null ? null : `${directory}/${target}`,
+          resolution_status: status,
+        });
       }
+      const mappedPaths = resolvedMappingPaths(graph, node.node_id);
+      expect([...new Set(mappedPaths)]).toEqual(
+        target === null ? [] : [`${directory}/${target}`],
+      );
     }
-  },
-);
+  }
+});
 
-cliTest.for(
+it.for(
   ["unread", "included-inert", "included-competing"].map((owner) => ({
     owner,
   })),
 )(
   "retains unread competing launch owners across an ASAR boundary ($owner)",
-  async ({ owner }, { cli }) => {
+  async ({ owner }) => {
     const root = await createTestTempDirectory("rea-unread-asar-owner-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -763,23 +720,18 @@ cliTest.for(
       join(application, "resources/shared.asar"),
       {},
     );
-    const { graph } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      application,
-      {
-        sourcePaths: [
-          "a/package.json",
-          "a/main.cjs",
-          "a/index.html",
-          "resources/shared.asar/window.cjs",
-          "resources/shared.asar/index.html",
-          ...(owner === "unread"
-            ? []
-            : ["b/package.json", "b/main.cjs", "b/index.html"]),
-        ],
-      },
-    );
+    const { graph } = await analyzeJavaScriptFixtureResult(application, {
+      source_paths: [
+        "a/package.json",
+        "a/main.cjs",
+        "a/index.html",
+        "resources/shared.asar/window.cjs",
+        "resources/shared.asar/index.html",
+        ...(owner === "unread"
+          ? []
+          : ["b/package.json", "b/main.cjs", "b/index.html"]),
+      ],
+    });
     const roles = graph.nodes.filter(
       ({ kind }) => kind === "electron-renderer",
     );
@@ -814,52 +766,47 @@ cliTest.for(
   },
 );
 
-cliTest(
-  "keeps every application root unknown when three owners import one setter",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-shared-app-setter-");
-    await writeFixtureFiles(root, {
-      "shared/change.cjs":
-        'const { app } = require("electron"); app.setAppPath("/runtime/changed");',
-      ...Object.fromEntries(
-        ["a", "b", "c"].flatMap((owner) => [
-          [`${owner}/package.json`, JSON.stringify({ main: "main.cjs" })],
-          [
-            `${owner}/main.cjs`,
-            'require("../shared/change.cjs"); require("./window.cjs");',
-          ],
-          [
-            `${owner}/window.cjs`,
-            `// Application ${owner}\nconst { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");`,
-          ],
-          [`${owner}/index.html`, `application ${owner} page`],
-        ]),
-      ),
-    });
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(3);
-    for (const role of roles) {
-      expect(role.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              resolution_status: "unavailable",
-              resolved_path: null,
-            }),
+it("keeps every application root unknown when three owners import one setter", async () => {
+  const root = await createTestTempDirectory("rea-shared-app-setter-");
+  await writeFixtureFiles(root, {
+    "shared/change.cjs":
+      'const { app } = require("electron"); app.setAppPath("/runtime/changed");',
+    ...Object.fromEntries(
+      ["a", "b", "c"].flatMap((owner) => [
+        [`${owner}/package.json`, JSON.stringify({ main: "main.cjs" })],
+        [
+          `${owner}/main.cjs`,
+          'require("../shared/change.cjs"); require("./window.cjs");',
+        ],
+        [
+          `${owner}/window.cjs`,
+          `// Application ${owner}\nconst { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");`,
+        ],
+        [`${owner}/index.html`, `application ${owner} page`],
+      ]),
+    ),
+  });
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  const roles = graph.nodes.filter(({ kind }) => kind === "electron-renderer");
+  expect(roles).toHaveLength(3);
+  for (const role of roles) {
+    expect(role.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            resolution_status: "unavailable",
+            resolved_path: null,
           }),
-        ]),
-      );
-      expect(mappingEdges(graph, role.node_id)).toEqual([]);
-    }
-  },
-);
+        }),
+      ]),
+    );
+    expect(mappingEdges(graph, role.node_id)).toEqual([]);
+  }
+});
 
-cliTest.for(["relative", "bare"].map((request) => ({ request })))(
+it.for(["relative", "bare"].map((request) => ({ request })))(
   "retains package main ownership after an ASAR escape ($request)",
-  async ({ request }, { cli }) => {
+  async ({ request }) => {
     const root = await createTestTempDirectory("rea-asar-metadata-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -888,11 +835,7 @@ cliTest.for(["relative", "bare"].map((request) => ({ request })))(
       join(application, "resources/app.asar"),
       {},
     );
-    const { graph } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      application,
-    );
+    const { graph } = await analyzeJavaScriptFixtureResult(application);
     expect(graph.edges).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

@@ -2,17 +2,14 @@ import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import {
-  analyzeJavaScriptDirectory,
-  sourceEvidence,
-} from "../../support/cli/javascriptApplication.js";
+import { sourceEvidence } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const createPackageSubpathFixture = async () => {
   const root = await createTestTempDirectory("rea-package-subpaths-");
@@ -98,7 +95,7 @@ const createPackageSubpathFixture = async () => {
   return { root, source, selfSource, importSource };
 };
 
-cliTest("resolves package subpaths with source provenance", async ({ cli }) => {
+it("resolves package subpaths with source provenance", async () => {
   const { root, source, selfSource, importSource } =
     await createPackageSubpathFixture();
   const nativeRequire = createRequire(join(root, "src/main.cjs"));
@@ -141,7 +138,7 @@ cliTest("resolves package subpaths with source provenance", async ({ cli }) => {
     ).replaceAll("\\", "/"),
   ).toBe("node_modules/fi%xture/actual.cjs");
 
-  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
   expect(graph.coverage.status).toBe("complete");
   const imports = graph.edges.filter(
     ({ properties }) => properties.module_link_kind === "require",

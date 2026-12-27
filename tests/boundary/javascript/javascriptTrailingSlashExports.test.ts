@@ -1,14 +1,11 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import {
-  analyzeJavaScriptDirectory,
-  runNodeJsonControl,
-} from "../../support/cli/javascriptApplication.js";
+import { runNodeJsonControl } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-cliTest("matches Node trailing-slash exports", async ({ cli }) => {
+it("matches Node trailing-slash exports", async () => {
   const root = await createTestTempDirectory("rea-trailing-slash-exports-");
   const requests = ["dep/a", "dep/a/", "dep/exact", "dep/blocked/a/"];
   await writeFixtureFiles(root, {
@@ -54,8 +51,8 @@ console.log(JSON.stringify({
     import: targets,
     require: targets,
   });
-  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
-    sourcePaths: [
+  const { graph } = await analyzeJavaScriptFixtureResult(root, {
+    source_paths: [
       "consumer.mjs",
       "consumer.cjs",
       "node_modules/dep/package.json",
