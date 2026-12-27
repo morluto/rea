@@ -76,7 +76,10 @@ header before identifying the codec.
   limitation; OpusTags is read only from the OpusHead stream's serial, as
   opusfile does. Header fields are read only inside their own packet,
   as the page's lacing table delimits it, never from a later packet on the
-  same page. A vendor that is not UTF-8, an OpusHead page without the
+  same page. REA checks the UTF-8 of each OpusTags user comment across page
+  boundaries and reports the first invalid comment by number, starting at 1.
+  Bytes after the declared comments are excluded from that check.
+  A vendor that is not UTF-8, an OpusHead page without the
   beginning-of-stream flag or carrying another packet, and a page that ends
   OpusTags and starts another packet are reported as limitations. Each
   examined page's RFC 3533 CRC32 is verified; a mismatch is named in a
