@@ -83,9 +83,14 @@ const validReport = (
       entries.length === 0 &&
       (coverage.status === "complete") === (directory === "absent")
     );
+  const undefinedFlagLimitation = report.limitations.some((limitation) =>
+    limitation.includes("x64 UNWIND_INFO header"),
+  );
   if (
     (coverage.status === "complete") !==
-    (coverage.unknown_entries === 0 && coverage.trailing_bytes === 0)
+    (coverage.unknown_entries === 0 &&
+      coverage.trailing_bytes === 0 &&
+      !undefinedFlagLimitation)
   )
     return false;
   return entries.every(

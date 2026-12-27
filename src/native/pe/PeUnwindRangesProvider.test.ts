@@ -272,6 +272,30 @@ describe("x64 PE exception directory", () => {
     });
   });
 
+  it("accepts undefined x64 unwind flag bits through the service boundary", async () => {
+    const path = join(
+      await createTestTempDirectory("rea-pe-unwind-flags-"),
+      "image.exe",
+    );
+    await writeFile(
+      path,
+      peUnwindImage({
+        entries: [primary],
+        blobs: [{ rva: primary.unwind, bytes: unwindInfo(0x18, 0) }],
+      }),
+    );
+    const service = closedAfterTest(createPeUnwindRangesService());
+    const evidence = await service.inspect({ path });
+    if (!evidence.ok) throw evidence.error;
+    const normalized = evidence.value.normalized_result as PeUnwindRanges;
+    expect(normalized.coverage).toMatchObject({
+      status: "partial",
+      entries_with_issues: 0,
+      unknown_entries: 0,
+    });
+    expect(normalized.limitations.at(-1)).toContain("carries 0x18");
+  });
+
   it("marks coverage partial when trailing bytes remain undecoded, through the service boundary", async () => {
     const dir = await createTestTempDirectory("rea-pe-unwind-trailing-");
     const service = closedAfterTest(createPeUnwindRangesService());

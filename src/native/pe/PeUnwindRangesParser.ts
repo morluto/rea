@@ -102,8 +102,13 @@ interface UnwindContext extends UnwindSource {
   readonly table: Table;
 }
 
+type X64UnwindTable = Table & UnwindEntries;
+
+const isX64UnwindTable = (table: UnwindEntries): table is X64UnwindTable =>
+  "flags" in table && "version" in table && "unwind" in table;
+
 const undefinedFlagBits = (
-  table: Table,
+  table: X64UnwindTable,
 ): {
   readonly entries: number;
   readonly index: number;
@@ -495,8 +500,8 @@ export const parsePeUnwindRangesFromHandle = async (
     countAndPage(table, input);
   const trailingBytes = directory.size % layout.entryBytes;
   const undefinedFlags =
-    image.pe_machine === IMAGE_FILE_MACHINE_AMD64
-      ? undefinedFlagBits(table as unknown as Table)
+    image.pe_machine === IMAGE_FILE_MACHINE_AMD64 && isX64UnwindTable(table)
+      ? undefinedFlagBits(table)
       : { entries: 0, index: -1, bits: 0, unwindRva: 0 };
   const end = input.offset + entries.length;
   return {
