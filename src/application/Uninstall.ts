@@ -100,7 +100,7 @@ import {
 import {
   redirectedWriteBlocker,
   type MsixPackageView,
-} from "./MsixPackageStorage.js";
+} from "../filesystem/MsixPackageStorage.js";
 
 const systemFileSystem = (
   resources: ArtifactResourceScope,

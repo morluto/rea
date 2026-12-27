@@ -72,7 +72,7 @@ import {
   isEnoentError,
   resolveClientConfigTransactionPath,
 } from "./ClientConfigPath.js";
-import { packageReadTargetChanged } from "./MsixPackageStorage.js";
+import { packageReadTargetChanged } from "../filesystem/MsixPackageStorage.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import {
   readRegularFileText,

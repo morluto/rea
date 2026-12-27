@@ -15,7 +15,7 @@ import {
   redirectedWriteBlocker,
   type MsixPackageView,
   windowsAppDataRoots,
-} from "./MsixPackageStorage.js";
+} from "../filesystem/MsixPackageStorage.js";
 
 const home = join("/profile", "a");
 const env = {

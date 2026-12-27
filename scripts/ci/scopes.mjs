@@ -545,7 +545,7 @@ const PATH_SCOPES = {
     "src/application/SupportedClients.ts",
     "src/application/SupportedClientLocations.ts",
     "src/application/ClientConfigRoots.ts",
-    "src/application/MsixPackageStorage.ts",
+    "src/filesystem/MsixPackageStorage.ts",
     "src/application/Uninstall*.ts",
     "src/application/ClientConfiguration*.ts",
     "src/application/ClientRegistration*.ts",

@@ -23,7 +23,7 @@ import {
   registrationPersistenceDetail,
   type SetupClient,
 } from "./SupportedClients.js";
-import { redirectedWriteBlocker } from "./MsixPackageStorage.js";
+import { redirectedWriteBlocker } from "../filesystem/MsixPackageStorage.js";
 import type { DoctorReport } from "./Doctor.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { registrationEnvironmentProposal } from "./UserConfigurationLocation.js";

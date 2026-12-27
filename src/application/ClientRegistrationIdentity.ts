@@ -44,7 +44,7 @@ import {
 import {
   msixPackagesDirectory,
   packagePrivateLauncherBlocker,
-} from "./MsixPackageStorage.js";
+} from "../filesystem/MsixPackageStorage.js";
 import {
   installedReaPackageEvidence,
   nixRegistrationLauncher,

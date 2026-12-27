@@ -21,7 +21,7 @@ import {
   type SetupClient,
   type SupportedClientName,
 } from "./SupportedClients.js";
-import { redirectedWriteBlocker } from "./MsixPackageStorage.js";
+import { redirectedWriteBlocker } from "../filesystem/MsixPackageStorage.js";
 import type { ClientRegistrationProfile } from "./ClientRegistrationProfile.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import {

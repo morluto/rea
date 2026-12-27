@@ -38,7 +38,7 @@ import {
   kiloGlobalLocation,
   type KiloLocationContext,
 } from "./KiloClientLocation.js";
-import { windowsAppDataRoots } from "./MsixPackageStorage.js";
+import { windowsAppDataRoots } from "../filesystem/MsixPackageStorage.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 import type {
