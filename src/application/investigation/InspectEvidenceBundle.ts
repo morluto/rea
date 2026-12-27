@@ -1,6 +1,6 @@
 import {
   compactEvidencePageSteps,
-  type EvidenceMetadataPage,
+  type EvidenceInspectionPage,
 } from "../../domain/compactEvidencePage.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
 import {
@@ -25,7 +25,7 @@ import type { InvestigationRecordPort } from "./InvestigationRecordPort.js";
 type InspectionDetail = "complete" | "summary" | "records" | "links";
 
 const DELIVERY_FIELDS = [
-  ["compact", ["summary", "links"]],
+  ["compact", ["summary", "records", "links"]],
   ["offset", ["summary", "records", "links"]],
   ["limit", ["summary", "records", "links"]],
   ["traversal", ["links"]],
@@ -67,7 +67,7 @@ export const inspectEvidenceBundle = async (
   signal?: AbortSignal,
 ): Promise<
   Result<
-    EvidenceBundle | EvidenceMetadataPage | EvidenceRecordSelection,
+    EvidenceBundle | EvidenceInspectionPage,
     AnalysisInputError | AnalysisCancelledError
   >
 > => {
@@ -113,31 +113,30 @@ export const inspectEvidenceBundle = async (
       : ok(source);
   }
   const cooperative = signal !== undefined;
-  if (options.detail === "records")
-    return inspect(
-      selectEvidenceRecordSteps(source, options.filters, options, cooperative),
-      signal,
-    );
-  const page = await inspect<EvidenceBundleSummary | EvidenceLinkInspection>(
-    options.detail === "summary"
-      ? summarizeEvidenceBundleSteps(
-          source,
-          options.filters,
-          options,
-          cooperative,
-        )
-      : inspectEvidenceLinkSteps(
-          source,
-          options.filters,
-          {
-            traversal: options.traversal,
-            linkedEvidenceId: options.linked_evidence_id,
-            linkStatus: options.link_status,
-            offset: options.offset,
-            limit: options.limit,
-          },
-          cooperative,
-        ),
+  const page = await inspect<
+    EvidenceBundleSummary | EvidenceLinkInspection | EvidenceRecordSelection
+  >(
+    options.detail === "records"
+      ? selectEvidenceRecordSteps(source, options.filters, options, cooperative)
+      : options.detail === "summary"
+        ? summarizeEvidenceBundleSteps(
+            source,
+            options.filters,
+            options,
+            cooperative,
+          )
+        : inspectEvidenceLinkSteps(
+            source,
+            options.filters,
+            {
+              traversal: options.traversal,
+              linkedEvidenceId: options.linked_evidence_id,
+              linkStatus: options.link_status,
+              offset: options.offset,
+              limit: options.limit,
+            },
+            cooperative,
+          ),
     signal,
   );
   if (!page.ok || options.compact !== true) return page;

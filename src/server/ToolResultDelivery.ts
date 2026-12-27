@@ -63,7 +63,10 @@ import {
   PARTIAL_OBSERVATION_DELIVERY,
   type AgentBudgetDelivery,
 } from "../domain/agentResultBudget.js";
-import { currentMcpToolRequest } from "./McpToolRequest.js";
+import {
+  currentMcpToolRequest,
+  type McpToolRequest,
+} from "./McpToolRequest.js";
 import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOperations.js";
 import {
   canPageRetainedEvidence,
@@ -292,6 +295,38 @@ const structuredResult = (
   structuredContent: value,
   ...(targetContent ? { _meta: TARGET_CONTENT_RESULT_META } : {}),
 });
+
+const referenceKnownMetadata = (
+  payload: CallToolResult["structuredContent"],
+  tool: string,
+  { digest, retainedId }: NonNullable<McpToolRequest["knownMetadata"]>,
+): JsonValue | undefined => {
+  if (!isRecord(payload)) return undefined;
+  if (tool === "binary_session") {
+    if (!isRecord(payload.result)) return undefined;
+    const { capabilities, tool_availability, ...status } = payload.result;
+    if (
+      !Array.isArray(capabilities) ||
+      !isRecord(tool_availability) ||
+      digestCanonicalValue({ capabilities, tool_availability }) !== digest
+    )
+      return undefined;
+    return { ...payload, result: { ...status, session_metadata_ref: digest } };
+  }
+  if (retainedId === undefined || payload.evidence_id !== retainedId)
+    return undefined;
+  const { analysis_profile, provider_selection, limitations, ...observed } =
+    payload;
+  if (
+    digestCanonicalValue({
+      analysis_profile,
+      provider_selection,
+      limitations,
+    }) !== digest
+  )
+    return undefined;
+  return { ...observed, session_metadata_ref: digest };
+};
 
 export class ToolResultDelivery {
   readonly maximumResponseBytes: number;
@@ -609,29 +644,18 @@ export class ToolResultDelivery {
 
   async presentKnownMetadata(
     result: CallToolResult,
-    retainedId: string,
-    digest: string,
+    tool: string,
+    known: NonNullable<McpToolRequest["knownMetadata"]>,
     signal: AbortSignal | undefined,
   ): Promise<CallToolResult | undefined> {
     const [first, ...rest] = result.content;
-    const evidence = result.structuredContent;
-    if (
-      first?.type !== "text" ||
-      !isRecord(evidence) ||
-      evidence.evidence_id !== retainedId
-    )
-      return result;
-    const { analysis_profile, provider_selection, limitations, ...observed } =
-      evidence;
-    if (
-      digestCanonicalValue({
-        analysis_profile,
-        provider_selection,
-        limitations,
-      }) !== digest
-    )
-      return result;
-    const structuredContent = { ...observed, session_metadata_ref: digest };
+    if (first?.type !== "text") return result;
+    const structuredContent = referenceKnownMetadata(
+      result.structuredContent,
+      tool,
+      known,
+    );
+    if (structuredContent === undefined) return result;
     const encoded = await encodeToolResultCooperatively(
       structuredContent,
       rest.reduce(

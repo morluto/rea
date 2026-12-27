@@ -51,6 +51,7 @@ import { instructionSearchResultSchema } from "../domain/native/nativeInstructio
 import {
   compactEvidenceBundleSummarySchema,
   compactEvidenceLinkInspectionSchema,
+  compactEvidenceRecordSelectionSchema,
 } from "../domain/compactEvidencePage.js";
 import {
   evidenceBundleSummarySchema,
@@ -513,6 +514,7 @@ export const sessionOutputSchemas = {
       evidenceLinkInspectionSchema,
       compactEvidenceBundleSummarySchema,
       compactEvidenceLinkInspectionSchema,
+      compactEvidenceRecordSelectionSchema,
     ]),
   ),
   get_navigation_context: lifecycleResultOf(
