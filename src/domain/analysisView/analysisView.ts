@@ -107,7 +107,10 @@ import {
   parseOwnedJavaScriptApplicationAnalysisSteps,
   type JavaScriptApplicationAnalysisResult,
 } from "../javascript/javascriptApplicationAnalysis.js";
-import { projectBinaryLayoutView } from "./binaryLayoutView.js";
+import {
+  projectBinaryLayoutView,
+  projectBinaryLayoutViewSteps,
+} from "./binaryLayoutView.js";
 import {
   projectJavaScriptApplicationView,
   projectJavaScriptApplicationViewSteps,
@@ -321,15 +324,35 @@ const parsed = <Value>(
   };
 };
 
+const readBinaryLayout = createAnalysisViewResultReader({
+  safeParse: safeParseOwnedBinaryLayout,
+});
+
+export function* prepareBinaryLayoutItemProjector(
+  parent: AnalysisViewParent,
+  view: Extract<AnalysisViewRequest, { readonly kind: "item" }>,
+): Generator<void, AnalysisViewProjection["project"]> {
+  const layout = readBinaryLayout(parent);
+  if (!layout.ok) return () => layout;
+  const result = yield* projectBinaryLayoutViewSteps(
+    parent,
+    layout.value,
+    view,
+  );
+  return () => result;
+}
+
 const retainedViewProjectors: {
   readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
 } = {
   inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
   inspect_file_strings: projectFileStringsView,
-  inspect_binary_layout: parsed(
-    { safeParse: safeParseOwnedBinaryLayout },
-    projectBinaryLayoutView,
-  ),
+  inspect_binary_layout(parent, view) {
+    const layout = readBinaryLayout(parent);
+    return layout.ok
+      ? projectBinaryLayoutView(parent, layout.value, view)
+      : layout;
+  },
   analyze_javascript_application(parent, view) {
     const analysis = readJavaScriptParent(parent);
     return analysis.ok
