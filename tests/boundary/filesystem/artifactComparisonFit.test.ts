@@ -1,23 +1,21 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { fitFixture } from "../../src/artifacts/fit/FitImage.fixture.js";
+import { fitFixture } from "../../../src/artifacts/fit/FitImage.fixture.js";
 import {
   cells,
   dtString,
-} from "../../src/domain/firmware/devicetree.fixture.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
-import { parseEvidence, type Evidence } from "../../src/domain/evidence.js";
-import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+} from "../../../src/domain/firmware/devicetree.fixture.js";
+import type { Evidence } from "../../../src/domain/evidence.js";
+import {
+  compareArtifactInventories as compare,
+  observeArtifact,
+} from "../../fixtures/artifactComparison.js";
+import { occurrenceAt } from "../../fixtures/artifactEvidence.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it("compares FIT declarations while preserving layout independence and unknowns", async () => {
   const root = await createTestTempDirectory("rea-fit-comparison-");
-  const { call, compare } = await connectArtifactComparisonMcp({
-    REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
-    REA_MCP_TOOL_FAMILIES: "artifact,application,session",
-  });
   const properties = {
     type: dtString("kernel"),
     arch: dtString("arm64"),
@@ -73,22 +71,10 @@ it("compares FIT declarations while preserving layout independence and unknowns"
         mode: options.mode ?? "embedded",
       }),
     );
-    const opened = await call("open_binary", { path });
-    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    const response = await call("inspect_artifact", {});
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    return parseEvidence(response.structuredContent);
+    return observeArtifact(path);
   };
-  const occurrence = (evidence: Evidence) => {
-    const inspection = artifactInspectionResultSchema.parse(
-      evidence.normalized_result,
-    );
-    const row = artifactInventoryResultSchema
-      .parse(inspection.substeps[0]?.evidence.normalized_result)
-      .occurrences.find((row) => row.logical_path === "images/kernel.bin");
-    if (row === undefined) throw new Error("Missing kernel occurrence");
-    return row;
-  };
+  const occurrence = (evidence: Evidence) =>
+    occurrenceAt(evidence, "images/kernel.bin");
   const left = await inspect("base.itb");
   for (const field of ["load", "entry"] as const) {
     const right = await inspect(field + ".itb", { [field]: cells(0x500000) });

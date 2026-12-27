@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
 
-import { occurrenceAt } from "../fixtures/artifactEvidence.js";
-import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
-import { buildUnityFs, type UnityFsMember } from "../fixtures/unityfs.js";
+import { occurrenceAt } from "../../fixtures/artifactEvidence.js";
+import { createArtifactFixtureComparison } from "../../fixtures/artifactComparison.js";
+import { buildUnityFs, type UnityFsMember } from "../../fixtures/unityfs.js";
 
 it("compares UnityFS member declarations without their layout", async () => {
-  const { inspect, memberChanges } = await connectArtifactFixtureComparison(
+  const { inspect, memberChanges } = await createArtifactFixtureComparison(
     "rea-unityfs-comparison-",
     (members: readonly UnityFsMember[]) => buildUnityFs(members),
   );

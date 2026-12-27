@@ -11,6 +11,7 @@ import { engineLibrary } from "../../fixtures/uniffiLibrary.js";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
@@ -813,6 +814,69 @@ it("keeps a completed directory report and exact cleanup authority until retry c
   denied = false;
   await service.close();
   expect(result.error.cleanupIncomplete).toBe(false);
+});
+
+it("cancels a desktop inspection while the previous directory reader is closing", async () => {
+  const root = await createTestTempDirectory(
+    "rea-desktop-retained-close-wait-",
+  );
+  await put(root, "notes.txt", "observed");
+  const retry = phaseGate();
+  let readers = 0;
+  const service = new DesktopApplicationService(
+    new DesktopApplicationReader((path) => {
+      const reader = new DirectoryArtifactReader(path);
+      readers += 1;
+      if (readers === 1) {
+        const close = reader.close.bind(reader);
+        vi.spyOn(reader, "close")
+          .mockRejectedValueOnce(new Error("owned directory close denied"))
+          .mockImplementationOnce(async () => {
+            await retry.hold();
+            await close();
+          });
+      }
+      return reader;
+    }),
+  );
+  const input = { path: root };
+  try {
+    const first = await service.inspect(input);
+    if (first.ok) throw new Error("Expected retained directory reader");
+    expect(first.error.cleanupResources).toEqual([root]);
+
+    const controller = new AbortController();
+    const reason = { phase: "waiting for retained directory cleanup" };
+    const waiting = service.inspect(input, { signal: controller.signal });
+    try {
+      await retry.reached(waiting, "retained directory close retry");
+      controller.abort(reason);
+      const cancelled = await Promise.race([waiting, nextTurn()]);
+      if (cancelled === undefined)
+        throw new Error(
+          "Cancellation stayed queued behind the directory close",
+        );
+      if (cancelled.ok) throw new Error("Expected cancellation");
+      expect(cancelled.error).toMatchObject({ reason: "cancelled" });
+      expect(cancelled.error.cause).toBe(reason);
+      expect(first.error.cleanupResources).toEqual([root]);
+      expect(readers).toBe(1);
+    } finally {
+      retry.release();
+      await waiting;
+    }
+
+    const recovered = await service.inspect(input);
+    if (!recovered.ok) throw recovered.error;
+    expect(
+      desktopApplicationSchema.parse(recovered.value.normalized_result).files,
+    ).toMatchObject([{ path: "notes.txt" }]);
+    expect(first.error.cleanupResources).toEqual([]);
+    expect(readers).toBe(2);
+  } finally {
+    retry.release();
+    await service.close();
+  }
 });
 
 it("bounds simultaneous directory scans without cancelling the admitted caller", async () => {
