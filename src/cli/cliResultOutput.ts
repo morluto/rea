@@ -889,6 +889,33 @@ const delimitedMetadata = (
         return value === undefined ? [] : [[key, value]];
       }),
     );
+  const owner = ancestors.at(-1);
+  const summaryPage =
+    path.at(-1) === "records" &&
+    (owner?.kind === "evidence-bundle-summary" ||
+      owner?.kind === "evidence-bundle-summary-compact") &&
+    isRecord(owner.page)
+      ? {
+          offset: owner.page.offset,
+          limit: owner.page.limit,
+          next_offset: owner.page.next_offset,
+          matching_records: owner.matching_records,
+        }
+      : undefined;
+  const pagination = {
+    ...projectOwnFields([
+      "offset",
+      "limit",
+      "total",
+      "total_matches",
+      "has_more",
+      "next_cursor",
+      "next_offset",
+      "truncated",
+      "pagination",
+    ]),
+    ...summaryPage,
+  };
   const metadataValue = (key: string): unknown => field(key) ?? null;
   return {
     version: 1,
@@ -908,17 +935,7 @@ const delimitedMetadata = (
       "parent_digest",
       "inventory_evidence_ids",
     ]),
-    pagination: projectOwnFields([
-      "offset",
-      "limit",
-      "total",
-      "total_matches",
-      "has_more",
-      "next_cursor",
-      "next_offset",
-      "truncated",
-      "pagination",
-    ]),
+    pagination,
   };
 };
 
