@@ -1167,7 +1167,10 @@ and [`DefineBitsLossless2`](https://open-flash.github.io/mirrors/swf-spec-19.pdf
 REA skips padding at the end of each row and keeps the original tag
 if a pixel refers outside the palette. The older `DefineBitsLossless`
 also supports `bitmap_format: 4` (RGB555). REA scales each five-bit
-channel to the nearest eight-bit value and omits row padding.
+channel to the nearest eight-bit value and omits row padding. Flash
+Professional sets the reserved byte of each opaque 24-bit pixel to 255
+where the specification asks for zero. REA ignores the reserved bits in
+both opaque formats.
 
 All three formats produce an RGB or RGBA PNG in the same definition
 order as embedded images. For RGBA pixels, REA reverses
