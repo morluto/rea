@@ -139,15 +139,3 @@ it.each([
     `setup --client <id> ${option}.`,
   );
 });
-
-it("recommends application once for a mixed request for views and settings", () => {
-  const view = excluded("managed", "application", "views");
-  const settings = excluded("managed", "application");
-  for (const [first, other] of [
-    [view, settings],
-    [settings, view],
-  ] as const)
-    expect(excludedFamilyRecovery(first, [other])).toContain(
-      "--tool-families managed,application.",
-    );
-});

@@ -557,3 +557,28 @@ it.each([1, 4, 5])(
     else expect(action).toContain("evidence-file");
   },
 );
+
+it("recommends views alone, or application once when settings are also excluded", async () => {
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "managed,session",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  for (const [names, families] of [
+    [["inspect_analysis_view"], "managed,session,views"],
+    [
+      ["inspect_analysis_view", "inspect_analysis_settings"],
+      "managed,session,application",
+    ],
+    [
+      ["inspect_analysis_settings", "inspect_analysis_view"],
+      "managed,session,application",
+    ],
+  ] as const) {
+    const { remediation } = parseMcpToolError(
+      await call("discover_tools", { names }),
+    ).error;
+    expect(remediation.action).toContain(`--tool-families ${families}.`);
+    if (names.length === 1)
+      await expect(call(names[0], {})).rejects.toThrow(remediation.action);
+  }
+});
