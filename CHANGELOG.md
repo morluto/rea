@@ -80,6 +80,7 @@
 
 - Keep CMSIS-SVD register expansion finite when a derived cluster refers to an ancestor, with ancestry storage proportional to nesting depth. [#23591](https://github.com/morluto/rea/pull/23591). Thanks @Unknown420-alt and @keithdawson.
 - Keep the interrupt name in a firmware vector table when multiple CMSIS-SVD peripherals agree on it. Leave the peripheral unspecified and report conflicting names as ambiguous. [#24617](https://github.com/morluto/rea/issues/24617). Thanks @AryanGurav106.
+- Read CMSIS-SVD peripheral base addresses, address block offsets and sizes, and register offsets written with `0X` hex, a leading `+`, binary `#` digits or `k`/`m`/`g`/`t` suffixes. `inspect-firmware-mmio` skipped those peripherals or refused the SVD. [#25290](https://github.com/morluto/rea/issues/25290).
 - Identify the PE signature and COFF header, section table or mapped section that exceeds the file, including its offset and byte counts.
 
 - Report unknown inventory coverage when a PS-X EXE has nonzero reserved header bytes. Available header and text members remain readable. [#24719](https://github.com/morluto/rea/pull/24719). Thanks @XiaoBinGan.

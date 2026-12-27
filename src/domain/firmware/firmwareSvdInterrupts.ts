@@ -4,7 +4,6 @@ import { err, ok, type Result } from "../result.js";
 import { xmlChildrenNamed, xmlFirstChildTrimmedText } from "../xmlDocument.js";
 import {
   createSvdExpansionCharge,
-  parseSvdInteger,
   readSvdPeripherals,
   type SvdParseOptions,
 } from "./firmwareSvdXml.js";
@@ -31,12 +30,17 @@ export type SvdInterruptParseError =
   | ParseFailureError<"unsupported">
   | ParseFailureError<"limit">;
 
-const MAX_IRQ_NUMBER = BigInt(Number.MAX_SAFE_INTEGER);
+const HEX_IRQ_VALUE = /^0[xX][0-9a-fA-F]+$/u;
+const DECIMAL_IRQ_VALUE = /^\+?[0-9]+$/u;
 
 const parseIrqNumber = (value: string | null): number | null => {
   if (value === null) return null;
-  const parsed = parseSvdInteger(value, MAX_IRQ_NUMBER);
-  return parsed === null ? null : Number(parsed);
+  const parsed = HEX_IRQ_VALUE.test(value)
+    ? Number.parseInt(value.slice(2), 16)
+    : DECIMAL_IRQ_VALUE.test(value)
+      ? Number.parseInt(value, 10)
+      : Number.NaN;
+  return Number.isSafeInteger(parsed) ? parsed : null;
 };
 
 const unboundInterrupt = (
