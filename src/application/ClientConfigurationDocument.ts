@@ -1,6 +1,7 @@
 import { appendAll } from "../domain/appendAll.js";
 import { CordisDocumentError } from "./DshCordisYaml.js";
 import {
+  GROK_DISABLED_SERVERS_KEY,
   parseClientToml,
   serializeCodexConfiguration,
   serializeGrokConfiguration,
@@ -683,8 +684,8 @@ const grokServerListedDisabled = (
   document: Record<string, unknown>,
   serverKey: string,
 ): boolean =>
-  Array.isArray(document.disabled_mcp_servers) &&
-  document.disabled_mcp_servers.includes(serverKey);
+  Array.isArray(document[GROK_DISABLED_SERVERS_KEY]) &&
+  document[GROK_DISABLED_SERVERS_KEY].includes(serverKey);
 
 export const OMP_DISABLED_SERVERS_KEY = "disabledServers";
 
@@ -1147,7 +1148,7 @@ const editClientDocument = (
   if (format === "toml")
     return ok(serializeCodexConfiguration(document, originalText));
   if (format === "grok")
-    return ok(serializeGrokConfiguration(document, originalText));
+    return ok(serializeGrokConfiguration(document, originalText, editedPaths));
   if (format === "vibe")
     return ok(serializeVibeConfiguration(document, originalText));
   if (format === "hermes")
