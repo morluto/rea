@@ -863,6 +863,8 @@
 
 - Suggest static WebAssembly inspection for regular `.wasm` files in a directory. [#22056](https://github.com/morluto/rea/issues/22056).
 
+- Report the measured size of oversized WebAssembly inputs and omit parameter retries when the file exceeds the runtime maximum. [#25544](https://github.com/morluto/rea/pull/25544). Thanks @2SinceJuly.
+
 - Stop sizing a retained WebAssembly text page when its MCP request is cancelled. The original Evidence stays available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Read Mach-O files with zero-size virtual segments, including macOS kernels with a file-backed `__CTF` segment, without assigning unmapped bytes a virtual address. [#23488](https://github.com/morluto/rea/issues/23488).
