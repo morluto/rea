@@ -125,12 +125,14 @@ page runs a fresh discovery on that device.
 
 [`inspect_cargo_manifest`](../guides/data/cargo-manifests.md) accepts
 `max_file_bytes` and `max_fact_bytes` per call. Each defaults to 32 MiB and
-accepts 1 byte through 256 MiB. On refusal, read `details.limit` and adjust
-the named parameter for the next call. The file limit reports the observed
-length as `required_value` when it is a safe integer. Fact collection stops
-at the first excess, so it omits `required_value`.
+accepts 1 byte through 256 MiB. Adjustable refusals name the parameter in
+`details.limit`. The file limit reports the observed length as `required_value`
+when it fits within the accepted range. Larger files report `fixed_ceiling`
+without a retry parameter. Fact collection stops at the first excess, so its
+refusals omit `required_value`.
 
-`inspect_api_contract` accepts `max_fact_bytes` for the estimated facts
+`inspect_api_contract` reports a fixed file-size ceiling above 32 MiB. It
+also accepts `max_fact_bytes` for the estimated facts
 retained by its OpenAPI or GraphQL inventory. It defaults to 32 MiB and
 accepts 1 byte through 128 MiB. On refusal, adjust `max_fact_bytes` for the next
 call. The full total is unknown because collection stops at the first excess.

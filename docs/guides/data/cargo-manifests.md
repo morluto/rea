@@ -187,8 +187,9 @@ manifest without raising `max_fact_bytes`. Retained facts are charged separately
 before they are stored, so a manifest small enough to read can still be refused
 with `details.limit` for `max_fact_bytes` rather than silently truncated;
 because parsing stops at the first excess inventory step, that refusal omits
-`required_value`. A file-size refusal reports `details.limit` for
-`max_file_bytes` with the observed file size as `required_value` when known.
+`required_value`. When an observed file size fits within 256 MiB, a file-size
+refusal reports it as `details.limit.required_value` for `max_file_bytes`. A
+larger file reports `details.refusal.kind: "fixed_ceiling"` and its observed size.
 
 The manifest must be UTF-8 TOML. Bytes that are not TOML text at all (a NUL
 byte, invalid UTF-8) are typed `invalid_format` input failures. A file that is
