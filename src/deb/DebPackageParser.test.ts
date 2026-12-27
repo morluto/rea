@@ -1443,6 +1443,48 @@ it("summarizes a saved report that lists the triggers file as a maintainer scrip
   });
 });
 
+it("checks relationship versions like Version and keeps valid alternatives", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText: [
+        "Package: hello",
+        "Version: 1:2.0~rc1-3",
+        "Architecture: all",
+        "Depends: libold (>= 1:) | libnew:any (>= 1:2.0~rc1-3), libbad (= 1.0-)",
+        "Breaks: broken (<< 2147483648:2.0)",
+      ].join("\n"),
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control?.relationships.depends).toMatchObject([
+    [
+      {
+        name: "libnew",
+        arch_qualifier: "any",
+        operator: ">=",
+        version: "1:2.0~rc1-3",
+      },
+    ],
+  ]);
+  expect(report.control?.relationships.breaks).toEqual([]);
+  expect(report.issues).toMatchObject([
+    {
+      kind: "malformed",
+      field: "Depends",
+      detail: unreadableRelationshipsDetail("Depends", 2, "libold (>= 1:)"),
+    },
+    {
+      kind: "malformed",
+      field: "Breaks",
+      detail: unreadableRelationshipsDetail(
+        "Breaks",
+        1,
+        "broken (<< 2147483648:2.0)",
+      ),
+    },
+  ]);
+});
+
 it("keeps an unreadable dependency alternative as an issue and reports partial coverage", async () => {
   const report = await parse(
     debPackageFixture({

@@ -305,7 +305,7 @@ export const parseDebianDependency = (
     if (op?.[1] === undefined) return null;
     operator = op[1] as DebVersionOperator;
     version = inner.slice(op[0].length).trim();
-    if (version.length === 0) return null;
+    if (parseDebianVersion(version).issue !== null) return null;
     rest = rest.slice(close + 1).trim();
   }
   let arch_restriction: ParsedDebianDependency["arch_restriction"] = null;
