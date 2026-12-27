@@ -671,6 +671,32 @@ it("retains the exact empty source observation without claiming a decoded invent
   });
 });
 
+it("reads an older version 24 layout and refuses to link a binary to it", async () => {
+  const { path, binary_path } = await linkedPair(
+    createIl2cppMetadataFixture({ earlyLayout: "24.0" }).bytes,
+    createIl2cppBinaryFixture(),
+  );
+  const read = await metadataProvider().inspect({ path });
+  if (!read.ok) throw read.error;
+  expect(il2cppMetadataSchema.parse(read.value)).toMatchObject({
+    metadata_version: 24,
+    version_layout: "24.0",
+    binary: null,
+  });
+  const linked = await metadataProvider().inspect({ path, binary_path });
+  if (linked.ok) throw new Error("Expected the binary to be refused");
+  expect(linked.error).toMatchObject({
+    _tag: "AnalysisInputError",
+    issues: [
+      {
+        path: ["binary_path"],
+        message: expect.stringContaining("Omit binary_path"),
+      },
+    ],
+    partialObservation: { normalized_result: { artifact: { path } } },
+  });
+});
+
 it("retains the exact source when recognized magic has no complete version", async () => {
   const bytes = Buffer.alloc(7);
   bytes.writeUInt32LE(0xfab11baf, 0);
