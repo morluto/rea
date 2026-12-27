@@ -571,6 +571,8 @@
 
 - Stop projecting Apple IPS crash report images, threads, frames, and registers when an MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Honor cancellation while an Apple IPS inspection waits for an earlier report file handle to close. The existing cleanup continues. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Keep the parsed Apple IPS report and flag incomplete Mach-O reads as integrity failures instead of reporting an unreadable image.
 
 - Report a capacity limit when declared artifact member sizes exceed the expansion allowance. Keep memory limits for decoded copies and inflation. [#16518](https://github.com/morluto/rea/issues/16518).
