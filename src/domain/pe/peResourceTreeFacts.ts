@@ -1,3 +1,4 @@
+import { decodeLimit } from "../parseFailure.js";
 import { BinaryReader } from "../binaryContainer.js";
 
 export const PE_RESOURCE_DIRECTORY_BYTES = 16;
@@ -6,6 +7,21 @@ export const PE_RESOURCE_DATA_ENTRY_BYTES = 16;
 export const PE_RESOURCE_NAME_PREFIX_BYTES = 2;
 export const PE_RESOURCE_ENTRY_LIMIT = "max_entries";
 export const PE_RESOURCE_TYPE_RCDATA = 10;
+
+export const peResourceEntryFailure = (
+  required: number,
+  maximum: number,
+  measurement: "exact" | "minimum",
+) =>
+  decodeLimit(
+    "pe",
+    `PE resource directory needs at least ${required} entries; the inspection allowance is ${maximum}.`,
+    {
+      name: PE_RESOURCE_ENTRY_LIMIT,
+      maximum,
+      ...(measurement === "exact" ? { required } : { lowerBound: required }),
+    },
+  );
 
 export const peResourceRangeFits = (
   offset: number,

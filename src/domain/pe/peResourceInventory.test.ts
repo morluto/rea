@@ -1011,7 +1011,7 @@ it("distinguishes a backed directory beyond the budget from a truncated director
     payloadsOf(fixture.bytes, "NODE_SEA_BLOB", 2),
   ).rejects.toMatchObject({
     kind: "limit",
-    failure: { limit: { name: "max_entries", maximum: 2, required: 3 } },
+    failure: { limit: { name: "max_entries", maximum: 2, lowerBound: 3 } },
   });
 
   const [root, , languages] = fixture.directoryOffsets;
@@ -1021,6 +1021,26 @@ it("distinguishes a backed directory beyond the budget from a truncated director
   await expect(
     payloadsOf(fixture.bytes, "NODE_SEA_BLOB", 3),
   ).resolves.toHaveLength(1);
+});
+
+it("reports a lower bound when named resource lookup stops before a sibling", async () => {
+  const fixture = peResourceFixture(false, [
+    seaResource(1, "a"),
+    { ...seaResource(2, "b"), type: 11 },
+  ]);
+  const [root] = fixture.directoryOffsets;
+  if (root === undefined) throw new Error("Missing resource fixture root");
+  fixture.bytes.writeUInt32LE(10, root + 16 + 8);
+
+  const stopped = payloadsOf(fixture.bytes, "NODE_SEA_BLOB", 3);
+  await expect(stopped).rejects.toMatchObject({
+    kind: "limit",
+    failure: { limit: { name: "max_entries", maximum: 3, lowerBound: 4 } },
+  });
+  await expect(stopped).rejects.not.toHaveProperty("failure.limit.required");
+  await expect(
+    payloadsOf(fixture.bytes, "NODE_SEA_BLOB", 6),
+  ).resolves.toHaveLength(2);
 });
 
 it("keeps an out-of-interval name unresolved beside a confirmed resource", async () => {

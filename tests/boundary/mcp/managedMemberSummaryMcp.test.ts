@@ -6,7 +6,10 @@ import {
 import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { settledCause } from "../../support/lifecycleHarness.js";
+import * as mapLists from "../../../src/domain/appendToMapList.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import {
@@ -305,6 +308,119 @@ const SUMMARY_METHOD_BODY = Buffer.from([
   0x26,
   0x2a,
 ]);
+
+it.each(["substring", "exact"] as const)(
+  "stops a retained managed method %s search on cancellation and preserves the page for retry",
+  async (filter) => {
+    const directory = await createTestTempDirectory(
+      "rea-managed-method-cancellation-",
+    );
+    const path = join(directory, "fixture.dll");
+    const methodName = "ReaCancelMarker";
+    const search = "CancelMarker";
+    const methodCount = 520;
+    await writeFile(
+      path,
+      buildManagedPeFixture({
+        methodName,
+        methodRowCount: methodCount,
+      }),
+    );
+    const { client, session } = await createHarness();
+    const summary = await client.callTool({
+      name: "inspect_managed_members",
+      arguments: { path, detail: "summary" },
+    });
+    expect(summary.isError).not.toBe(true);
+    const receipt = managedMemberSummaryViewResultSchema.parse(
+      parseEvidence(summary.structuredContent).normalized_result,
+    );
+    expect(receipt.summary.reported_counts.methods).toBe(methodCount);
+    const parent = session.evidenceById(receipt.parent_evidence_id);
+    expect(parent).toBeDefined();
+    const before = session.recordsForAnalysis();
+    const request = {
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: receipt.parent_evidence_id,
+        },
+        view: {
+          kind: "managed-members",
+          collection: "methods",
+          ...(filter === "substring"
+            ? { name_contains: search }
+            : { names: [methodName] }),
+          fields: ["name"],
+          limit: 1,
+        },
+      },
+    };
+    const controller = new AbortController();
+    const reason = new Error("cancel during retained method filtering");
+    const observed = observeToolCall(request.name, { kind: "none" });
+    const includes = String.prototype.includes;
+    const append = mapLists.appendToMapList;
+    let examined = 0;
+    const visited = () => {
+      if (++examined === 1) setImmediate(() => controller.abort(reason));
+    };
+    const instrument =
+      filter === "substring"
+        ? vi.spyOn(String.prototype, "includes").mockImplementation(function (
+            this: string,
+            value,
+            position,
+          ) {
+            if (this === methodName && value === search) visited();
+            return includes.call(this, value, position);
+          })
+        : vi
+            .spyOn(mapLists, "appendToMapList")
+            .mockImplementation((map, key, item) => {
+              if (key === methodName) visited();
+              return append(map, key, item);
+            });
+    const call = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    try {
+      expect(await call).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      await observed.settled(
+        new Promise<never>(() => undefined),
+        "managed method cancellation",
+      );
+      expect(examined).toBeGreaterThan(0);
+      expect(examined).toBeLessThan(methodCount / 2);
+      expect(observed.replies).toEqual([]);
+      expect(session.recordsForAnalysis()).toEqual(before);
+      expect(session.evidenceById(receipt.parent_evidence_id)).toEqual(parent);
+    } finally {
+      controller.abort();
+      await call;
+      instrument.mockRestore();
+      observed.restore();
+    }
+
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    expect(parseEvidence(retry.structuredContent)).toMatchObject({
+      evidence_links: [receipt.parent_evidence_id],
+      normalized_result: {
+        page: {
+          rows: [{ name: methodName, source_index: 0 }],
+          source_count: methodCount,
+          unresolved_filter_rows: 0,
+        },
+        coverage: { total: methodCount, next_offset: 1, exhausted: false },
+      },
+    });
+  },
+);
 
 it("summarizes selected members and pages every original collection after the file disappears", async () => {
   const directory = await createTestTempDirectory("rea-member-summary-");
