@@ -39,6 +39,8 @@
 
 - Preserve existing YAML prompt values when setting up or uninstalling REA in Hermes, Goose, and DeepSeek Harness. [#25391](https://github.com/morluto/rea/pull/25391). Thanks @ShuaixinHuang.
 
+- Stop LM Studio setup and uninstall when the home pointer is unreadable or its link has no target. Repair the pointer to select the intended profile before retrying. [#25610](https://github.com/morluto/rea/pull/25610). Thanks @ShuaixinHuang.
+
 - Distinguish Python framework availability from other Hopper script failures in macOS startup timeout guidance. [#7954](https://github.com/morluto/rea/issues/7954).
 
 - Read POSIX archives whose GNU tar folder lists (`tar -g`), volume label (`-V`) or volume file name (`-M`) are not UTF-8. REA stopped at the first such record. [#25281](https://github.com/morluto/rea/pull/25281). Thanks @Plastic-time.

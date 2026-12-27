@@ -131,6 +131,40 @@ describe("LM Studio home resolution", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "preserves both fallback profiles when the home pointer link is dangling",
+    async () => {
+      const { home, directory: cache } = await installedHome("cache");
+      const fallback = join(home, ".lmstudio");
+      await mkdir(fallback);
+      const original = JSON.stringify({
+        mcpServers: {
+          rea: expectedRegistration(),
+          peer: { command: "fixture" },
+        },
+      });
+      for (const directory of [cache, fallback])
+        await writeFile(join(directory, "mcp.json"), original);
+      const pointer = join(home, ".lmstudio-home-pointer");
+      await symlink("absent-location", pointer);
+      const client = lmStudioClient(home);
+      if (client === undefined) throw new Error("missing LM Studio client");
+      const file = clientConfigurationFile(home, client, command);
+      expect.soft(client.configPath).toBe(pointer);
+      expect.soft(await file.status()).toMatchObject({ state: "unknown" });
+      expect
+        .soft(await file.setup({ REA_MCP_INPUT_SCHEMA_PROFILE: "compact" }))
+        .toEqual({ status: "failed", reason: "path" });
+      expect.soft((await file.uninstall()).status).toBe("failed");
+      for (const directory of [cache, fallback]) {
+        expect
+          .soft(await readFile(join(directory, "mcp.json"), "utf8"))
+          .toBe(original);
+        expect(await readdir(directory)).toEqual(["mcp.json"]);
+      }
+    },
+  );
+
   it("reports a relative home pointer instead of guessing a home", async () => {
     const home = await createTestTempDirectory("rea-lm-studio-relative-");
     await writeFile(join(home, ".lmstudio-home-pointer"), "lmstudio\n");
