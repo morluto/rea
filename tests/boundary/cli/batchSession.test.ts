@@ -33,41 +33,17 @@ const lines = (output: string) =>
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 
-cliTest(
-  "retains typed tool failures and prevents implicit-open collisions",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-batch-preflight-");
-    const failed = await cli.run({
-      arguments: ["batch", "-", "--continue"],
-      input: JSON.stringify([
-        {
-          id: "missing",
-          tool: "inspect_pe_resources",
-          arguments: { path: join(root, "missing.exe") },
-        },
-        list,
-      ]),
-    });
-    expect(failed.exitCode).toBe(1);
-    const responses = lines(failed.stdout);
-    expect(responses).toHaveLength(2);
-    expect(JSON.parse(responses[0].result.content[0].text)).toMatchObject({
-      error: {
-        code: "invalid_request",
-        category: "invalid_input",
-        details: { operation: "inspect_pe_resources" },
-      },
-    });
-    const implicit = await cli.run({
-      arguments: ["batch", "-", "--target", join(root, "absent.exe")],
-      input: JSON.stringify([{ ...list, id: "batch-open" }]),
-    });
-    expect(implicit.exitCode).toBe(1);
-    expect(lines(implicit.stdout)[0].error.message).toContain(
-      "IDs must be unique",
-    );
-  },
-);
+cliTest("prevents collisions with the implicit open", async ({ cli }) => {
+  const root = await createTestTempDirectory("rea-batch-preflight-");
+  const implicit = await cli.run({
+    arguments: ["batch", "-", "--target", join(root, "absent.exe")],
+    input: JSON.stringify([{ ...list, id: "batch-open" }]),
+  });
+  expect(implicit.exitCode).toBe(1);
+  expect(lines(implicit.stdout)[0].error.message).toContain(
+    "IDs must be unique",
+  );
+});
 
 cliTest(
   "validates the batch inputs before dispatching individual tool calls",
@@ -98,21 +74,6 @@ cliTest(
         },
       });
     }
-    const valid = await cli.run({
-      arguments: [
-        "batch",
-        "-",
-        "--timeout-ms",
-        "2147483647",
-        "--provider",
-        "auto",
-      ],
-      input: JSON.stringify([list]),
-    });
-    expect(valid.exitCode).toBe(0);
-    expect(lines(valid.stdout)).toMatchObject([
-      { id: list.id, tool: list.tool, status: "ok" },
-    ]);
   },
 );
 
@@ -260,15 +221,26 @@ cliTest(
   "preserves caller order and session records for file and stdin input",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-batch-session-");
-    const path = join(root, "calls.json");
     const text = JSON.stringify([record, list]);
-    await writeFile(path, text);
+    await writeFile(join(root, "42"), text);
     for (const arguments_ of [
-      ["batch", path],
-      ["batch", "-", "--jsonl"],
-      ["--format", "jsonl", "batch", "-"],
+      ["batch", "42"],
+      [
+        "--format",
+        "jsonl",
+        "batch",
+        "-",
+        "--timeout-ms",
+        "2147483647",
+        "--provider",
+        "auto",
+      ],
     ]) {
-      const result = await cli.run({ arguments: arguments_, input: text });
+      const result = await cli.run({
+        cwd: root,
+        arguments: arguments_,
+        input: arguments_.includes("-") ? text : "not JSON",
+      });
       expect(result.exitCode).toBe(0);
       expect(result.stderr).toBe("");
       const responses = lines(result.stdout);
@@ -281,55 +253,80 @@ cliTest(
       });
       expect(responses.every(({ duration_ms }) => duration_ms >= 0)).toBe(true);
     }
+    const missing = await cli.run({
+      cwd: root,
+      arguments: ["batch", "[missing"],
+    });
+    expect(missing.exitCode).toBe(1);
+    expect(lines(missing.stdout)).toMatchObject([
+      {
+        id: null,
+        error: {
+          details: { input_path: "[missing", input_reason: "read-failed" },
+        },
+      },
+    ]);
   },
 );
 
 cliTest(
   "retains exact tool error documents and distinguishes stop from continue",
   async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-batch-errors-");
     const bad = { id: "bad", tool: "record_unknown", arguments: {} };
-    const calls = JSON.stringify([record, bad, list]);
-    for (const policy of [[], ["--stop-on-error"], ["--continue"]]) {
-      const result = await cli.run({
+    const refusal = {
+      status: "error",
+      result: { isError: true },
+    };
+    const documentOf = (response: ReturnType<typeof lines>[number]) =>
+      JSON.parse(response.result.content[0].text);
+    for (const policy of [[], ["--stop-on-error"]]) {
+      const stopped = await cli.run({
         arguments: ["batch", "-", ...policy],
-        input: calls,
+        input: JSON.stringify([record, bad, list]),
       });
-      expect(result.exitCode).toBe(1);
-      const responses = lines(result.stdout);
-      expect(responses.map(({ id }) => id)).toEqual(
-        policy.includes("--continue")
-          ? ["record", "bad", "list"]
-          : ["record", "bad"],
-      );
-      expect(responses[1]).toMatchObject({
-        status: "error",
-        result: { isError: true },
-      });
-      expect(JSON.parse(responses[1].result.content[0].text)).toMatchObject({
-        error: {
-          code: "invalid_request",
-          details: { operation: "record_unknown" },
-        },
-      });
+      expect(stopped.exitCode).toBe(1);
+      const responses = lines(stopped.stdout);
+      expect(responses.map(({ id }) => id)).toEqual(["record", "bad"]);
+      expect(responses[1]).toMatchObject(refusal);
     }
-  },
-);
-
-cliTest(
-  "continues after a protocol-level unknown tool failure",
-  async ({ cli }) => {
-    const result = await cli.run({
-      arguments: ["batch", "-", "--continue"],
+    const continued = await cli.run({
+      arguments: ["batch", "-", "--continue", "--jsonl"],
       input: JSON.stringify([
+        record,
+        bad,
+        {
+          id: "missing",
+          tool: "inspect_pe_resources",
+          arguments: { path: join(root, "missing.exe") },
+        },
         { id: 1, tool: "no_such_tool", arguments: {} },
         list,
       ]),
     });
-    expect(result.exitCode).toBe(1);
-    const responses = lines(result.stdout);
-    expect(responses).toHaveLength(2);
-    expect(responses[0].status).toBe("error");
-    expect(responses[1].status).toBe("ok");
+    expect(continued.exitCode).toBe(1);
+    const responses = lines(continued.stdout);
+    expect(responses.map(({ id, status }) => [id, status])).toEqual([
+      ["record", "ok"],
+      ["bad", "error"],
+      ["missing", "error"],
+      [1, "error"],
+      ["list", "ok"],
+    ]);
+    expect(responses[1]).toMatchObject(refusal);
+    expect(documentOf(responses[1])).toMatchObject({
+      error: {
+        code: "invalid_request",
+        details: { operation: "record_unknown" },
+      },
+    });
+    expect(documentOf(responses[2])).toMatchObject({
+      error: {
+        code: "invalid_request",
+        category: "invalid_input",
+        details: { operation: "inspect_pe_resources" },
+      },
+    });
   },
 );
 
@@ -475,30 +472,6 @@ cliTest(
     expect(empty.stdout).toBe("");
   },
 );
-cliTest(
-  "treats a JSON-shaped filename as a file and preserves its spelling on failure",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-batch-names-");
-    await writeFile(join(root, "42"), JSON.stringify([list]));
-    const file = await cli.run({ cwd: root, arguments: ["batch", "42"] });
-    expect(file.exitCode).toBe(0);
-    expect(lines(file.stdout)).toMatchObject([{ id: "list", status: "ok" }]);
-    const missing = await cli.run({
-      cwd: root,
-      arguments: ["batch", "[missing"],
-    });
-    expect(missing.exitCode).toBe(1);
-    expect(lines(missing.stdout)).toMatchObject([
-      {
-        id: null,
-        error: {
-          details: { input_path: "[missing", input_reason: "read-failed" },
-        },
-      },
-    ]);
-  },
-);
-
 cliTest(
   "reports a retained input handle and retries the same descriptor without dispatch",
   async ({ cli }) => {

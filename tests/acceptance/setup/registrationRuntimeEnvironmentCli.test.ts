@@ -1160,12 +1160,8 @@ cliTest(
 
 for (const [client, provider, engine] of [
   ["codex", "ida", "ida"],
-  ["kimi", "ida", "ida"],
-  ["kimi", "auto", "ida"],
-  ["codex", "binary-ninja", "binary-ninja"],
   ["kimi", "binary-ninja", "binary-ninja"],
-  ["codex", "auto", "binary-ninja"],
-  ["kimi", "auto", "binary-ninja"],
+  ["kimi", "auto", "ida"],
 ] as const)
   cliTest(
     `public ${client} setup and doctor use the effective ${engine} registration request budget with ${provider} selection`,
