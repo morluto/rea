@@ -210,9 +210,13 @@ the receiver binding, that method property, nor the corresponding inherited
 method slot on the exported prototype (`express.application` for apps, and
 `express.Router` or `Router.prototype` for routers) can have been reassigned or
 exposed to unknown code before the call. Reassigning an export property such as
-`express.Router` itself after the receiver was created, or changing an unrelated
-prototype method or method slot after the route call, does not disqualify the
-call. A namespace import (`import * as express from "express"`) supports
+`express.Router` itself after the receiver was created, replacing a prototype
+container such as `express.application` after the instance was created, changing
+an unrelated prototype method or method slot, or calling an unchanged Express
+middleware helper such as `express.json()` does not disqualify the call.
+CommonJS-lowered imports (such as `import { Router } from "express"` in `.cts`)
+must still resolve to an unchanged `require("express")` slot at the factory call
+site. A namespace import (`import * as express from "express"`) supports
 `express.Router()` directly, but is treated as a callable `express()` app factory
 only when CommonJS loader evidence shows it is not a native ESM namespace object. Factory provenance requires a single module or `require` origin: factories
 whose `Router` export can have been rewritten before the factory call, or whose

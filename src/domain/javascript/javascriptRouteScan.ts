@@ -292,15 +292,12 @@ const escapeEffectKey = (
   timing: string,
   path: JavaScriptSemanticPropertyPath | undefined,
 ): string => `${timing}:${JSON.stringify(path ?? [])}`;
-const bindingEffectsUnmodifiedForPaths = (
+const bindingEffectsUnmodifiedAt = (
   id: t.Identifier,
   binding: JavaScriptSemanticBindingState,
   site: t.Node,
-  affectsEffect: (
-    kind: string,
-    path: JavaScriptSemanticPropertyPath,
-  ) => boolean,
-  allowEscape: (calleeKind: "app" | "router" | undefined) => boolean,
+  propertyPath: readonly string[],
+  factoryKind: "app" | "router",
   index: JavaScriptBindingIndex,
 ): boolean => {
   const state = index.bindings;
@@ -311,7 +308,7 @@ const bindingEffectsUnmodifiedForPaths = (
     if (
       timing === "after" ||
       entry.receiverEscape !== true ||
-      !affectsEffect("escape", entry.path) ||
+      !isPropertyPathPrefix(entry.path, propertyPath) ||
       entry.node === undefined ||
       (!t.isCallExpression(entry.node) &&
         !t.isOptionalCallExpression(entry.node))
@@ -319,7 +316,11 @@ const bindingEffectsUnmodifiedForPaths = (
       continue;
     const callee = unwrapJavaScriptExpression(entry.node.callee).node;
     const calleeKind = expressFactoryKind(callee, index);
-    if (!allowEscape(calleeKind)) continue;
+    if (
+      calleeKind === undefined ||
+      (propertyPath.length > 0 && calleeKind !== factoryKind)
+    )
+      continue;
     const key = escapeEffectKey(timing, entry.path);
     allowedEscapes.set(key, (allowedEscapes.get(key) ?? 0) + 1);
   }
@@ -333,30 +334,12 @@ const bindingEffectsUnmodifiedForPaths = (
       continue;
     }
     if (effect.kind === "member-write" && effect.path !== undefined) {
-      if (!affectsEffect("member-write", effect.path)) continue;
+      if (!isPropertyPathPrefix(effect.path, propertyPath)) continue;
     }
     return false;
   }
   return true;
 };
-const bindingEffectsUnmodifiedAt = (
-  id: t.Identifier,
-  binding: JavaScriptSemanticBindingState,
-  site: t.Node,
-  propertyPath: readonly string[],
-  factoryKind: "app" | "router",
-  index: JavaScriptBindingIndex,
-): boolean =>
-  bindingEffectsUnmodifiedForPaths(
-    id,
-    binding,
-    site,
-    (_kind, path) => isPropertyPathPrefix(path, propertyPath),
-    (calleeKind) =>
-      calleeKind !== undefined &&
-      (propertyPath.length === 0 || calleeKind === factoryKind),
-    index,
-  );
 const modulePathsUnmodified = (
   specifier: string,
   targetPaths: readonly (readonly string[])[],
@@ -441,7 +424,19 @@ const expressFactoryReferenceUnmodified = (
     !bindingEffectsUnmodifiedAt(current, binding, site, [], factoryKind, index)
   )
     return false;
-  if (binding.definitions.some(({ kind }) => kind === "import")) return true;
+  if (binding.definitions.some(({ kind }) => kind === "import")) {
+    const commonJsImport =
+      javaScriptRuntimeContext(index.bindings.program) === "commonjs" ||
+      index.bindings.staticImportResolutionMode === "require";
+    if (!commonJsImport) return true;
+    return moduleSlotReferenceUnmodified(
+      current,
+      origin,
+      factoryKind,
+      site,
+      index,
+    );
+  }
   const read = semanticBindingAtRead(binding, current, index.bindings);
   if (!read.hasDefiniteInitializer) return false;
   const initializer = semanticStableInitializer(read.binding, index.bindings);
@@ -556,6 +551,107 @@ const prototypeSlotEffectAffects = (
   }
   return false;
 };
+const EXPRESS_MODULE_HELPERS: ReadonlySet<string> = new Set([
+  "json",
+  "raw",
+  "static",
+  "text",
+  "urlencoded",
+]);
+const isUnmodifiedExpressHelperCall = (
+  entryNode: t.Node,
+  index: JavaScriptBindingIndex,
+): boolean => {
+  if (!t.isCallExpression(entryNode) && !t.isOptionalCallExpression(entryNode))
+    return false;
+  const callee = unwrapJavaScriptExpression(entryNode.callee).node;
+  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee))
+    return false;
+  const method = semanticStaticPropertyKey(callee.property, callee.computed);
+  if (method === null || !EXPRESS_MODULE_HELPERS.has(method)) return false;
+  const object = unwrapJavaScriptExpression(callee.object).node;
+  const origin = expressFactoryOrigin(object, index);
+  if (
+    origin === undefined ||
+    origin.specifier !== "express" ||
+    expressFactoryImportedPath(origin).length !== 0 ||
+    !modulePathsUnmodified(origin.specifier, [[method]], entryNode, index)
+  )
+    return false;
+  if (!t.isIdentifier(object)) return true;
+  for (const effect of index.effectsForReferenceAt(entryNode, object).effects) {
+    if (effect.timing === "after" || effect.kind === "escape") continue;
+    if (effect.kind === "member-write" && effect.path !== undefined) {
+      if (!isPropertyPathPrefix(effect.path, [method])) continue;
+    }
+    return false;
+  }
+  return true;
+};
+const bindingPrototypeSlotsUnmodified = (
+  id: t.Identifier,
+  binding: JavaScriptSemanticBindingState,
+  site: t.Node,
+  relativeSlotPaths: readonly (readonly string[])[],
+  creationNode: t.Node,
+  index: JavaScriptBindingIndex,
+): boolean => {
+  const state = index.bindings;
+  if (!state.memberMutationFactsComplete) return false;
+  for (const write of binding.memberWrites) {
+    if (
+      write.node !== undefined &&
+      semanticEffectTiming(site, write.node, state) === "after"
+    )
+      continue;
+    if (
+      prototypeSlotEffectAffects(
+        "member-write",
+        write.path,
+        write.node,
+        relativeSlotPaths,
+        creationNode,
+        index,
+      )
+    )
+      return false;
+  }
+  const allowedEscapes = new Map<string, number>();
+  for (const entry of binding.escapedPaths) {
+    const timing = semanticEffectTiming(site, entry.node, state);
+    if (
+      timing === "after" ||
+      entry.receiverEscape !== true ||
+      entry.node === undefined ||
+      (!t.isCallExpression(entry.node) &&
+        !t.isOptionalCallExpression(entry.node)) ||
+      !relativeSlotPaths.some((slotPath) =>
+        isPropertyPathPrefix(entry.path, slotPath),
+      )
+    )
+      continue;
+    const callee = unwrapJavaScriptExpression(entry.node.callee).node;
+    if (
+      expressFactoryKind(callee, index) === undefined &&
+      !isUnmodifiedExpressHelperCall(entry.node, index)
+    )
+      continue;
+    const key = escapeEffectKey(timing, entry.path);
+    allowedEscapes.set(key, (allowedEscapes.get(key) ?? 0) + 1);
+  }
+  for (const effect of index.effectsForReferenceAt(site, id).effects) {
+    if (effect.timing === "after" || effect.kind === "member-write") continue;
+    if (effect.kind === "escape") {
+      const key = escapeEffectKey(effect.timing, effect.path);
+      const count = allowedEscapes.get(key) ?? 0;
+      if (count === 0) return false;
+      allowedEscapes.set(key, count - 1);
+      continue;
+    }
+    return false;
+  }
+  return true;
+};
 const expressPrototypeMethodUnmodified = (
   receiver: ExpressRouteReceiverSource,
   method: string,
@@ -606,20 +702,12 @@ const expressPrototypeMethodUnmodified = (
       .map((slotPath) => slotPath.slice(rootModulePath.length));
     if (
       relativeSlotPaths.length > 0 &&
-      !bindingEffectsUnmodifiedForPaths(
+      !bindingPrototypeSlotsUnmodified(
         current,
         binding,
         site,
-        (kind, path) =>
-          prototypeSlotEffectAffects(
-            kind,
-            path,
-            undefined,
-            relativeSlotPaths,
-            receiver.creationNode,
-            index,
-          ),
-        (calleeKind) => calleeKind !== undefined,
+        relativeSlotPaths,
+        receiver.creationNode,
         index,
       )
     )

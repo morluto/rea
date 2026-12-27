@@ -1919,6 +1919,92 @@ it.each([
 );
 
 it.each([
+  `import { Router } from "express"; require("express").Router = custom; const r = Router(); r.get("/fake", h);`,
+  `import { Router } from "express"; const e = require("express"); e.Router = custom; const r = Router(); r.get("/fake", h);`,
+])(
+  "does not emit CommonJS-lowered named import routes after the export slot is replaced: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.cts");
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it("does not treat a replaced Express middleware helper as an unchanged helper", () => {
+  const facts = analyze(
+    `const e = require("express"); e.json = customMiddleware; const app = e(); const json = e.json(); app.get("/fake", h);`,
+    undefined,
+    "server.cjs",
+  );
+  expect(facts.candidates).toEqual([]);
+  expect(facts.unresolved).toEqual([]);
+});
+
+it("keeps routes when application is replaced before the app is created", () => {
+  const facts = analyze(
+    `const e = require("express"); e.application = { get: fake }; const app = e(); app.get("/fake", h);`,
+    undefined,
+    "server.cjs",
+  );
+  expect(
+    facts.candidates.filter(({ mechanism }) => mechanism === "router-call"),
+  ).toEqual([]);
+});
+
+it.each([
+  [
+    `const e = require("express"); const app = e(); const json = e.json(); app.get("/health", h);`,
+    "server.cjs",
+    ["/health"],
+  ],
+  [
+    `const e = require("express"); const app = e(); app.use(e.json(), e.raw(), e.text(), e.urlencoded({ extended: false }), e.static("public")); app.post("/submit", h);`,
+    "server.cjs",
+    ["/submit"],
+  ],
+  [
+    `const app = require("express")(); const json = require("express").json(); app.get("/health", h);`,
+    "server.cjs",
+    ["/health"],
+  ],
+  [
+    `const e = require("express"); const app = e(); e.json = custom; app.get("/health", h);`,
+    "server.cjs",
+    ["/health"],
+  ],
+  [
+    `const e = require("express"); const app = e(); e.application = { get: custom }; app.get("/real", h);`,
+    "server.cjs",
+    ["/real"],
+  ],
+  [
+    `import express from "express"; const app = express(); app.use(express.json()); const j = express.urlencoded(); app.get("/health", h);`,
+    "server.mjs",
+    ["/health"],
+  ],
+  [
+    `import express from "express"; const app = express(); express.application = { get: custom }; app.get("/real", h);`,
+    "server.mjs",
+    ["/real"],
+  ],
+  [
+    `import { Router } from "express"; const r = Router(); r.get("/named", h);`,
+    "server.cts",
+    ["/named"],
+  ],
+])(
+  "keeps Express routes across unchanged middleware setup or post-creation container replacement: %s",
+  (source, sourcePath, expected) => {
+    const facts = analyze(source, undefined, sourcePath as string);
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(expected);
+  },
+);
+
+it.each([
   `const express = require("express"); express.application.get = () => {}; const app = express(); app.get("/fake", h);`,
   `const express = require("express"); express.application.get = fake; express().get("/fake", h);`,
   `require("express").application.get = fake; require("express")().get("/fake", h);`,
