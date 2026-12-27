@@ -157,7 +157,7 @@ describe("non-Turborepo direct source build", () => {
     const buildDirect = packageJson.scripts["build:direct"];
     const buildDirectRun = packageJson.scripts["build:direct:run"];
     expect(buildDirect).toBe(
-      "node scripts/run-exclusive.mjs --check-deps artifacts npm run build:direct:run",
+      "node scripts/run-exclusive.mjs --check-deps artifacts node --run build:direct:run",
     );
     expect(buildDirectRun).toBeDefined();
     expect(buildDirectRun).not.toMatch(/\bturbo\b|run-turbo\.mjs/u);
@@ -171,8 +171,13 @@ describe("non-Turborepo direct source build", () => {
     visit("artifacts:skills");
     expect(chain).toEqual(["metadata:check", "compile", "artifacts:skills"]);
     expect(buildDirectRun).toBe(
-      chain.map((task) => `npm run ${task}`).join(" && "),
+      chain.map((task) => `node --run ${task}`).join(" && "),
     );
+    for (const task of ["build:direct:run", ...chain]) {
+      expect(packageJson.scripts[task]).toBeTruthy();
+      expect(packageJson.scripts[`pre${task}`]).toBeUndefined();
+      expect(packageJson.scripts[`post${task}`]).toBeUndefined();
+    }
   });
 
   processTest(
