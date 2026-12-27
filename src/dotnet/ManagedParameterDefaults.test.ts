@@ -165,6 +165,15 @@ it("keeps readable sibling defaults when one Param name is unreadable", () => {
   ]);
 });
 
+it.each([0, 1, 9])(
+  "reports no defaults for ParamList %i when the assembly has no Param rows",
+  (paramList) => {
+    const result = inspect({ methods: [{ name: "Main", paramList }] });
+    expect(result.methods[0]?.parameter_defaults).toEqual([]);
+    expect(result.coverage).toEqual({ state: "complete", issues: [] });
+  },
+);
+
 describe("unavailable parameter defaults retain independent facts", () => {
   it.each([
     { label: "HasDefault without a Constant row", flags: 0x1000, count: 0 },

@@ -127,7 +127,7 @@ it("retains lossless field and parameter constants in MCP Evidence and pages the
   ).toBe(true);
   const methodPage = await client.callTool(
     { name: viewTool.name, arguments: methodRequest },
-    { toolDefinition: viewTool },
+    { toolDefinition: withCanonicalOutputSchema(viewTool) },
   );
   expect(methodPage.isError).not.toBe(true);
   expect(

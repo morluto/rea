@@ -58,6 +58,9 @@ Each selected method's `parameter_defaults` lists, in `ParamList` order, the
 token, row offset, `sequence` (`0` is the return value), name, flags and the
 same `constant` record. Parameters without a default are omitted, so an empty
 list means the method's Param rows were examined and none declares one.
+When the assembly has no `Param` rows, no parameter can declare a default, so
+the list is empty whatever the method's `ParamList` value is.
+
 `parameter_defaults: null` means the method's `ParamList` run could not be
 attributed: an out-of-range coordinate, a run that ends before it starts or is
 out of order with another method's run, or an invalid `ParamPtr` table. It is
