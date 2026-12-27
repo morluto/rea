@@ -106,6 +106,8 @@
 
 - Open MIPS32 debug files in `inspect-artifact` when `objcopy --only-keep-debug` removed the bytes of their ABI flags record. The flags stay unknown. [#25284](https://github.com/morluto/rea/pull/25284). Thanks @Plastic-time.
 
+- Analyze more MIPS router and camera programs with Ghidra: executables and shared libraries that declare the o32 ABI for MIPS-I, MIPS-II or MIPS32 Release 1. For these ISAs and Release 2, also open files that don't say how they pass floating-point values. [#25526](https://github.com/morluto/rea/pull/25526). Thanks @Entrpi.
+
 - Load only the managed commands needed for inspection or Evidence workflows. Schema requests and missing-input errors now skip unrelated output schemas. [#15080](https://github.com/morluto/rea/issues/15080).
 
 - Give IL2CPP metadata and companion binaries their own file-size ceilings. Report the observed size and offer an exact retry when the selected file fits within its ceiling. [#25492](https://github.com/morluto/rea/pull/25492). Thanks @2SinceJuly.

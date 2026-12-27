@@ -72,9 +72,9 @@ import { isGhidraArmSoftFloatTarget } from "./GhidraArmProfile.js";
 import {
   ghidraMipsProfileMismatchReason,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
-  ghidraMips1Limitations,
+  ghidraMipsEarlierIsaLimitations,
   ghidraMipsAnalysisThreads,
-  ghidraMipsGnuFloatLimitations,
+  ghidraMipsRecordlessO32Limitations,
   ghidraMipsSoftFloatFailure,
   ghidraMipsElfImageBase,
   ghidraMipsElfImageBaseCommitment,
@@ -640,6 +640,15 @@ export const createGhidraProviderClient = (input: {
         `The committed profile pins its import language, ${pinnedLanguage.languageId}; REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID cannot be combined with it. Reopen the target without the override.`,
       ),
     );
+  const mipsProfileMismatch = ghidraMipsProfileMismatchReason(
+    target,
+    committedProfile.parameters,
+    project !== undefined &&
+      committedProfile.parameters.import_mode ===
+        "existing-project-private-copy",
+  );
+  if (mipsProfileMismatch !== null)
+    return err(ghidraProfileConflict("open_binary", mipsProfileMismatch));
   if (
     !sameGhidraLanguageOverride(
       parameterLanguage,
@@ -653,18 +662,9 @@ export const createGhidraProviderClient = (input: {
     return err(
       ghidraProfileConflict(
         "open_binary",
-        "The committed analysis profile and REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID differ; reopen the target to resolve a new profile.",
+        "The committed analysis profile and REA_GHIDRA_LANGUAGE_ID/REA_GHIDRA_COMPILER_SPEC_ID differ, or another REA version resolved the profile; reopen the target to resolve a new profile.",
       ),
     );
-  const mipsProfileMismatch = ghidraMipsProfileMismatchReason(
-    target,
-    committedProfile.parameters,
-    project !== undefined &&
-      committedProfile.parameters.import_mode ===
-        "existing-project-private-copy",
-  );
-  if (mipsProfileMismatch !== null)
-    return err(ghidraProfileConflict("open_binary", mipsProfileMismatch));
   const importLanguage = parameterLanguage;
   const disabledAnalyzers = ghidraProfileDisabledAnalyzers(
     committedProfile.parameters,
@@ -782,14 +782,8 @@ export const createGhidraProviderClient = (input: {
           "Floating-point ABI semantics are unverified for this recordless legacy admission.",
         ]
       : []),
-    ...ghidraMipsGnuFloatLimitations(target),
-    ...(committedProfile.parameters.mips_abi_basis === "declared-o32-header" &&
-    committedProfile.parameters.mips_fp_abi_basis === undefined
-      ? [
-          "The ELF header declares o32. No ABI flags record was found; the default compiler specification does not verify floating-point argument or return storage.",
-        ]
-      : []),
-    ...ghidraMips1Limitations(
+    ...ghidraMipsRecordlessO32Limitations(target),
+    ...ghidraMipsEarlierIsaLimitations(
       target,
       importLanguage,
       pinnedLanguage !== undefined,
