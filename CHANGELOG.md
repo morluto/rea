@@ -8,7 +8,9 @@
 
 - Distinguish Go string literals omitted by an output limit from incomplete string discovery in retained Evidence views.
 
-- Recognize sparse TAR members marked by `SCHILY.realsize` or `SUN.holesdata` so archive and Debian package inspection avoid reporting their stored bytes as complete files.
+- Avoid reporting a possible continuation in `inspect-file-strings` when the visible byte of a split UTF-16 code unit rules out a printable character.
+
+- Recognize sparse TAR members marked by `SCHILY.realsize` or `SUN.holesdata` so archive and Debian package inspection avoid reporting their stored bytes as complete files. [#25613](https://github.com/morluto/rea/pull/25613). Thanks @ShuaixinHuang.
 
 - Honor cancellation while Go binary and PE resource inspections wait for an earlier file handle to close. The existing cleanup continues.
 
@@ -28,6 +30,8 @@
 - Run real Chrome source-map verification when a source-map parser changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run native MCP registration and JVM source verification when the Windows cross-compiler action changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run CLI and MCP acceptance tests for saved Kubernetes audit logs when their reader changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
 - Run hosted checks that use the checkout CLI when its launcher changes, including Go, browser and packet capture verification. [#2190](https://github.com/morluto/rea/issues/2190).
 
@@ -817,6 +821,8 @@
 
 - Stop OCI image inspection when `oci-layout` declares an unsupported version. Keep the file size and hash so callers can identify the rejected layout. [#24927](https://github.com/morluto/rea/pull/24927) Thanks @XiaoBinGan.
 
+- Preserve the author recorded for each OCI image history entry in inspection results and saved Evidence. [#25595](https://github.com/morluto/rea/pull/25595). Thanks @2SinceJuly.
+
 - Report an unsupported OCI root filesystem type and omit its layer diff IDs while keeping other image facts. [#25023](https://github.com/morluto/rea/pull/25023). Thanks @XiaoBinGan.
 
 - Report the artifact type and subject that an OCI manifest or index declares, so an attached signature or SBOM names its content and the image it belongs to. [#23528](https://github.com/morluto/rea/pull/23528). Thanks @Plastic-time.
@@ -928,6 +934,8 @@
 - Compare Python wheel compatibility tags without regard to case while preserving their original spelling. [#23308](https://github.com/morluto/rea/pull/23308). Thanks @2SinceJuly.
 
 - Explain when Python wheel inspection cannot compare compatibility tags because the decoded WHEEL file has no nonempty Tag field. [#23424](https://github.com/morluto/rea/pull/23424). Thanks @2SinceJuly.
+
+- Report a limitation when the distribution in a Python wheel filename disagrees with the name in METADATA. Coverage stays unchanged. Equivalent spellings still match. [#25594](https://github.com/morluto/rea/pull/25594). Thanks @ShuaixinHuang.
 
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
 
@@ -1277,6 +1285,8 @@
 - Report unexplained bytes around ZIP end records as unknown coverage in ZIP, VSIX, NuGet and Python wheel listings. [#19758](https://github.com/morluto/rea/issues/19758). Thanks @PCTEJA.
 
 - Keep NuGet package members ending in `.rels` in their folder role unless they sit directly in a `_rels/` folder or under `package/`. Thanks @mvanhorn.
+
+- Stop counting retained NuGet dependency groups when an MCP summary is cancelled. A retry returns the full counts for the same Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Check titled and reference-style Markdown links in installed skills and ignore link examples in code. [#22271](https://github.com/morluto/rea/pull/22271). Thanks @Plastic-time.
 
@@ -1806,6 +1816,7 @@
 - Audit external asset links in published CSS files. [#21397](https://github.com/morluto/rea/pull/21397). Thanks @2SinceJuly.
 
 - Report nonzero bytes after a UF2 block payload as unknown coverage. Thanks @Plastic-time.
+- Report nonzero UF2 padding between the two metadata locations without dropping the declared firmware payload. [#25599](https://github.com/morluto/rea/pull/25599). Thanks @2SinceJuly.
 
 - Report in setup and doctor when `gemini mcp disable` has turned REA off in Gemini CLI, and name the command that turns it back on. Thanks @mvanhorn.
 
