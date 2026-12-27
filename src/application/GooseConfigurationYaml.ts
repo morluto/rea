@@ -1,3 +1,4 @@
+import { yamlStringTag } from "../domain/yamlString.js";
 import {
   Document,
   isAlias,
@@ -18,7 +19,6 @@ import {
   editYamlConfigurationMember,
   initializeEmptyYamlMapping,
   yamlConfigurationStringOptions,
-  yamlConfigurationStringTag,
   yamlConfigurationValue,
   retainYamlScalarSource,
 } from "./YamlConfigurationSource.js";
@@ -105,7 +105,7 @@ const gooseScalarTags = (tags: Tags): Tags => {
           typeof tag === "string" ||
           (tag.tag !== integer.tag && tag.tag !== float.tag),
       )
-      .map(yamlConfigurationStringTag),
+      .map(yamlStringTag),
     retainYamlScalarSource({
       ...integer,
       test: nativeIntegerSyntax,

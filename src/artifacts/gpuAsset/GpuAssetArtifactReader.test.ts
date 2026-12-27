@@ -617,6 +617,40 @@ describe("declared-extent edge cases", () => {
     },
   );
 
+  it("omits GLB images with competing sources while preserving unambiguous siblings", async () => {
+    const embedded = { bufferView: 0, mimeType: "image/png" };
+    const json = JSON.stringify({
+      asset: { version: "2.0" },
+      buffers: [{ byteLength: GLB_IMAGE.length }],
+      bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
+      images: [
+        { ...embedded, uri: "other.png" },
+        { ...embedded, uri: "data:image/png;base64,AA==" },
+        embedded,
+        { uri: "external.png" },
+      ],
+    });
+    const result = await read("glb", glbWithJson(json));
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "chunks/0.json",
+      "chunks/1.bin",
+      "images/2.png",
+    ]);
+    expect(result.contents.get("images/2.png")).toEqual(GLB_IMAGE);
+    expect(result.metadata).toMatchObject({
+      counts: { images: 4 },
+      external_images: 1,
+    });
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "2 GLB image(s) declare both uri and bufferView. Their sources are ambiguous and were not listed.",
+        ],
+      },
+    ]);
+  });
+
   it("keeps coverage unknown when a GLB image does not resolve", async () => {
     const bytes = glbFixture();
     const at = bytes.indexOf('"bufferView":1');
@@ -777,6 +811,78 @@ describe("KTX headers", () => {
       ]);
     },
   );
+
+  it.each([
+    { format: "ktx", fixture: ktxFixture, at: 52, start: 76, faces: 2 },
+    { format: "ktx2", fixture: ktx2Fixture, at: 36, start: 148, faces: 0 },
+  ] as const)(
+    "keeps the stored $format level with an invalid face count",
+    async ({ format, fixture, at, start, faces }) => {
+      const bytes = fixture();
+      bytes.writeUInt32LE(faces, at);
+      const result = await read(format, bytes);
+      expect(result.coverage[0]).toMatchObject({
+        status: "unknown",
+        limitations: [expect.stringContaining("face count")],
+      });
+      expect(result.metadata).toMatchObject({
+        [format === "ktx" ? "faces" : "face_count"]: faces,
+        extent_check: "consistent",
+      });
+      expect(
+        result.contents.get("levels/0.bin")?.equals(bytes.subarray(start)),
+      ).toBe(true);
+    },
+  );
+
+  it("keeps six complete KTX faces together and flags an invalid cube depth", async () => {
+    const base = ktxFixture();
+    base.writeUInt32LE(6, 52);
+    const level = Buffer.concat(
+      Array.from({ length: 6 }, () => base.subarray(76)),
+    );
+    const bytes = Buffer.concat([base.subarray(0, 76), level]);
+    const cube = await read("ktx", bytes);
+    expect(cube.coverage[0]?.status).toBe("complete");
+    expect(cube.contents.get("levels/0.bin")?.equals(level)).toBe(true);
+    bytes.writeUInt32LE(1, 44);
+    const volume = await read("ktx", bytes);
+    expect(volume.coverage[0]?.status).toBe("unknown");
+    expect(volume.contents.get("levels/0.bin")?.equals(level)).toBe(true);
+  });
+
+  it("keeps KTX2 cube array levels while reporting non-square faces", async () => {
+    const bytes = ktx2Fixture();
+    bytes.writeUInt32LE(2, 32);
+    bytes.writeUInt32LE(6, 36);
+    bytes.writeBigUInt64LE(768n, 96);
+    expect((await read("ktx2", bytes)).coverage[0]?.status).toBe("complete");
+    bytes.writeUInt32LE(2, 24);
+    const result = await read("ktx2", bytes);
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect(
+      result.contents.get("levels/0.bin")?.equals(bytes.subarray(148)),
+    ).toBe(true);
+  });
+
+  it("keeps the readable level of a paletted KTX declaring six faces", async () => {
+    const bytes = ktxPalettedFixture(0x8b91, false);
+    bytes.writeUInt32BE(6, 52);
+    const result = await read("ktx", bytes);
+    expect(result.contents.get("levels/0.bin")).toEqual(
+      bytes.subarray(68, 68 + bytes.readUInt32BE(64)),
+    );
+    expect(result.coverage[0]).toMatchObject({
+      status: "unknown",
+      limitations: [expect.stringContaining("paletted")],
+    });
+    expect(result.metadata).toMatchObject({
+      array_elements: 0,
+      faces: 6,
+      levels_read: 1,
+      extent_check: "consistent",
+    });
+  });
 
   it("reads KTX 1.1 fields, key/value data and mip levels", async () => {
     const result = await read("ktx", ktxFixture());

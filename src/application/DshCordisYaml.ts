@@ -1,9 +1,6 @@
+import { preserveYamlString, yamlStringTag } from "../domain/yamlString.js";
 import { stringifyString } from "yaml/util";
-import {
-  preserveYamlString,
-  yamlConfigurationStringOptions,
-  yamlConfigurationStringTag,
-} from "./YamlConfigurationSource.js";
+import { yamlConfigurationStringOptions } from "./YamlConfigurationSource.js";
 import { retainYamlSequenceAnnotations } from "./YamlSequenceAnnotations.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -37,7 +34,7 @@ export class DshCordisYaml {
     this.document = parseDocument(text, {
       toStringDefaults: yamlConfigurationStringOptions,
       customTags: (tags) => [
-        ...tags.map(yamlConfigurationStringTag),
+        ...tags.map(yamlStringTag),
         {
           tag: "tag:yaml.org,2002:js",
           resolve: (source: string) => source,
