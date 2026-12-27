@@ -1098,9 +1098,9 @@ REA joins each image to the movie's single `JPEGTables` record.
 marker in the movie. The media allowance counts the full size of every
 assembled JPEG, including the reused tables. Flash Professional can write
 an empty `JPEGTables` record and store complete JPEG files instead. When
-the shared record is empty or missing, REA saves an image that has its own
-quantization and Huffman table segments as `conversion: "embedded"`. An image that
-relies on empty or missing tables stays in `.bin`, as does every image
+the shared record is empty or missing, REA saves an image that defines every
+quantization and Huffman table its first scan uses as `conversion: "embedded"`.
+Other images that need shared tables stay in `.bin`, as does every image
 when the shared tables are duplicate or invalid. Every 8-bit or 16-bit
 [quantization value](https://www.w3.org/Graphics/JPEG/itu-t81.pdf#page=44)
 must be nonzero. A

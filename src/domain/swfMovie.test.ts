@@ -1087,6 +1087,68 @@ describe("DefineBits images that carry their own tables", () => {
     });
   });
 
+  const patched = (
+    ...changes: (readonly [offset: number, value: number])[]
+  ) => {
+    const image = Buffer.from(jpeg);
+    for (const [offset, value] of changes) image[offset] = value;
+    return image;
+  };
+  const markerAt = (marker: number, from = 0) =>
+    jpeg.indexOf(Buffer.of(0xff, marker), from);
+  const dqtId = markerAt(0xdb) + 4;
+  const dcId = markerAt(0xc4) + 4;
+  const acId = markerAt(0xc4, dcId) + 4;
+  const frameAt = markerAt(0xc0);
+  const frameTable = frameAt + 12;
+  const scanAt = markerAt(0xda);
+  const scanTables = scanAt + 6;
+
+  it.each([
+    [
+      "matching table numbers",
+      patched(
+        [dqtId, 1],
+        [frameTable, 1],
+        [dcId, 1],
+        [acId, 0x11],
+        [scanTables, 0x11],
+      ),
+    ],
+    [
+      "a progressive DC scan without its AC table",
+      patched([frameAt + 1, 0xc2], [acId, 0x11]),
+    ],
+    [
+      "a progressive AC scan without its DC table",
+      patched([frameAt + 1, 0xc2], [scanAt + 7, 1], [dcId, 1]),
+    ],
+  ])("saves the original JPEG with %s", (_, image) => {
+    const entry = firstImage(swfMovie([empty, swfTag(6, sharedPhoto(image))]));
+    expect(entry.metadata).toMatchObject({ conversion: "embedded" });
+    expect(entry.bytes.equals(image)).toBe(true);
+  });
+
+  it.each([
+    ["quantization table", patched([dqtId, 1])],
+    ["DC table", patched([dcId, 1])],
+    ["AC table", patched([acId, 0x11])],
+    ["frame component", patched([scanAt + 5, 9])],
+    ["DC table of a progressive scan", patched([frameAt + 1, 0xc2], [dcId, 1])],
+    [
+      "AC table of a progressive scan",
+      patched([frameAt + 1, 0xc2], [scanAt + 7, 1], [acId, 0x11]),
+    ],
+  ])("keeps the tag payload when a scan has no matching %s", (_, image) => {
+    const raw = sharedPhoto(image);
+    const entry = firstImage(swfMovie([empty, swfTag(6, raw)]));
+    expect(entry.metadata).toMatchObject({
+      conversion: "malformed",
+      image_format: null,
+    });
+    expect(entry.bytes.equals(raw)).toBe(true);
+  });
+
   it.each([
     ["no tables of its own", sharedPhoto(scans), [empty], "malformed"],
     ["no quantization table", withoutTables(0xdb), [empty], "malformed"],

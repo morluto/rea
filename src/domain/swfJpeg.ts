@@ -24,34 +24,75 @@ const segment = (reader: BinaryReader, offset: number) => {
   return { marker, at, size };
 };
 
-const completeTables = (bytes: Buffer, marker: number) => {
+const tableSelectors = (
+  bytes: Buffer,
+  marker: number,
+): number[] | undefined => {
+  const selectors: number[] = [];
   let at = 0;
   while (at < bytes.length) {
     const info = bytes[at++]!;
-    if ((info & 15) > 3 || info > 0x13) return false;
+    if ((info & 15) > 3 || info > 0x13) return;
+    selectors.push(marker === 0xdb ? info & 15 : info);
     if (marker === 0xdb) {
       const width = info < 0x10 ? 1 : 2;
       const end = at + 64 * width;
-      if (end > bytes.length) return false;
+      if (end > bytes.length) return;
       for (; at < end; at += width) {
-        if (bytes[at] === 0 && (width === 1 || bytes[at + 1] === 0))
-          return false;
+        if (bytes[at] === 0 && (width === 1 || bytes[at + 1] === 0)) return;
       }
     } else {
-      if (at + 16 > bytes.length) return false;
+      if (at + 16 > bytes.length) return;
       let symbols = 0;
       let available = 1;
       for (let i = 0; i < 16; i++) {
         const count = bytes[at++]!;
         available = 2 * available - count;
-        if (available <= 0) return false;
+        if (available <= 0) return;
         symbols += count;
       }
-      if (!symbols || symbols > 256) return false;
+      if (!symbols || symbols > 256) return;
       at += symbols;
     }
   }
-  return at !== 0 && at === bytes.length;
+  return selectors.length > 0 && at === bytes.length ? selectors : undefined;
+};
+
+interface JpegFrame {
+  readonly marker: number;
+  readonly quantization: ReadonlyMap<number, number>;
+}
+
+const readFrame = (marker: number, segment: Buffer): JpegFrame => {
+  const quantization = new Map<number, number>();
+  for (let at = 8; at < segment.length; at += 3)
+    quantization.set(segment[at]!, segment[at + 2]!);
+  return { marker, quantization };
+};
+
+const scanTablesDefined = (
+  { marker, quantization }: JpegFrame,
+  scan: Buffer,
+  defined: { quantization: ReadonlySet<number>; huffman: ReadonlySet<number> },
+): boolean => {
+  if (marker > 0xc2) return false;
+  const components = scan[2]!;
+  const progressive = marker === 0xc2;
+  const startsAtDc = scan[3 + 2 * components] === 0;
+  const usesDc = !progressive || startsAtDc;
+  const usesAc = !progressive || !startsAtDc;
+  for (let at = 3; at < 3 + 2 * components; at += 2) {
+    const table = quantization.get(scan[at]!);
+    const selectors = scan[at + 1]!;
+    if (
+      table === undefined ||
+      !defined.quantization.has(table) ||
+      (usesDc && !defined.huffman.has(selectors >> 4)) ||
+      (usesAc && !defined.huffman.has(0x10 | (selectors & 15)))
+    )
+      return false;
+  }
+  return true;
 };
 
 export const readJpegTables = (input: Buffer, version: number) => {
@@ -67,7 +108,7 @@ export const readJpegTables = (input: Buffer, version: number) => {
     if (!part) return null;
     const { marker, at, size } = part;
     if (marker === 0xdb || marker === 0xc4) {
-      if (!completeTables(bytes.subarray(at + 2, at + size), marker))
+      if (!tableSelectors(bytes.subarray(at + 2, at + size), marker))
         return null;
       found = true;
     } else if (marker === 0xdd) {
@@ -82,10 +123,12 @@ export const jpegDimensions = (bytes: Buffer) => {
   const reader = new BinaryReader(bytes, false, "swf");
   if (bytes.length < 4 || reader.u16(bytes.length - 2) !== 0xffd9) return;
   let at = 2;
-  let frame: { width: number; height: number } | undefined;
+  let frame: (JpegFrame & { width: number; height: number }) | undefined;
   let strayMarkersAt: number | undefined;
-  let quantization = false;
-  let huffman = false;
+  const defined = {
+    quantization: new Set<number>(),
+    huffman: new Set<number>(),
+  };
   let incompleteTables = false;
   while (at < bytes.length - 2) {
     const part = segment(reader, at);
@@ -96,13 +139,15 @@ export const jpegDimensions = (bytes: Buffer) => {
       if (frame || strayMarkersAt !== undefined) return;
       strayMarkersAt = at - 2;
     }
-    if (marker === 0xdb) quantization = true;
-    if (marker === 0xc4) huffman = true;
-    if (
-      (marker === 0xdb || marker === 0xc4) &&
-      !completeTables(bytes.subarray(at + 2, at + size), marker)
-    )
-      incompleteTables = true;
+    if (marker === 0xdb || marker === 0xc4) {
+      const selectors = tableSelectors(
+        bytes.subarray(at + 2, at + size),
+        marker,
+      );
+      if (!selectors) incompleteTables = true;
+      const tables = marker === 0xdb ? defined.quantization : defined.huffman;
+      selectors?.forEach((selector) => tables.add(selector));
+    }
     if (marker === 0xda) {
       if (
         size < 8 ||
@@ -112,8 +157,11 @@ export const jpegDimensions = (bytes: Buffer) => {
         return;
       return (
         frame && {
-          ...frame,
-          hasTables: quantization && huffman && !incompleteTables,
+          width: frame.width,
+          height: frame.height,
+          hasTables:
+            !incompleteTables &&
+            scanTablesDefined(frame, bytes.subarray(at, at + size), defined),
           ...(strayMarkersAt === undefined ? {} : { strayMarkersAt }),
         }
       );
@@ -129,7 +177,11 @@ export const jpegDimensions = (bytes: Buffer) => {
       const height = reader.u16(at + 3);
       const width = reader.u16(at + 5);
       if (!width || !height) return;
-      frame = { width, height };
+      frame = {
+        ...readFrame(marker, bytes.subarray(at, at + size)),
+        width,
+        height,
+      };
     }
     at += size;
   }
