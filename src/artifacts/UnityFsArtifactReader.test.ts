@@ -132,8 +132,16 @@ describe("UnityFsArtifactReader", () => {
         buildUnityFs(members, { engineVersion, flags }),
         async (reader) => {
           const entries = await collectEntries(reader);
-          expect(entries.map(({ path }) => path)).toEqual(
-            status === "available" ? members.map(({ path }) => path) : [],
+          const contents = [];
+          for (const entry of entries)
+            contents.push({
+              path: entry.path,
+              data: await text(await reader.open(entry)),
+            });
+          expect(contents).toEqual(
+            status === "available"
+              ? members.map(({ path, data }) => ({ path, data }))
+              : [],
           );
           expect(reader.formatMetadata()).toMatchObject({
             engine_version: engineVersion,
