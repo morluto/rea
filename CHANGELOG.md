@@ -1032,6 +1032,8 @@
 
 - Keep a matching word visible in long guidance search excerpts. [#23125](https://github.com/morluto/rea/pull/23125). Thanks @Plastic-time.
 
+- Stop waiting for earlier guide-file cleanup when an MCP guidance request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Stop ranking bundled guidance sections when an MCP client cancels a search. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Deny microphone and camera consent requests during active Electron capture on macOS. [#20587](https://github.com/morluto/rea/pull/20587). Thanks @pedrocormann.
