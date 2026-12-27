@@ -398,6 +398,14 @@ export const parsePythonWheel = async (
         limitations.push(WHEEL_LIMITATIONS.repeatedFields(path, names));
     };
 
+    const noteMissingRequired = (
+      path: string,
+      names: readonly string[],
+    ): void => {
+      if (names.length > 0)
+        limitations.push(WHEEL_LIMITATIONS.missingRequiredFields(path, names));
+    };
+
     let metadata: PythonWheel["metadata"] = null;
     const metadataText = await readText("METADATA", true);
     if (metadataText?.text !== undefined) {
@@ -424,10 +432,7 @@ export const parsePythonWheel = async (
         provides_extra: pythonWheelHeaderValues(fields, "provides-extra"),
       };
       noteRepeated(metadataText.path, repeated);
-      if (missing.length > 0)
-        limitations.push(
-          WHEEL_LIMITATIONS.missingRequiredFields(metadataText.path, missing),
-        );
+      noteMissingRequired(metadataText.path, missing);
       if (
         filename !== null &&
         metadata.name !== null &&
@@ -443,18 +448,25 @@ export const parsePythonWheel = async (
       const { fields, unparsedLines } = parsePythonWheelHeaders(wheelText.text);
       noteUnparsed(wheelText.path, unparsedLines);
       const repeated: string[] = [];
+      const missing: string[] = [];
       const single = (name: string) =>
         pythonWheelHeaderValue(fields, name, repeated);
       const purelib = single("root-is-purelib")?.toLowerCase();
       wheel = {
         source: { path: wheelText.path, bytes: wheelText.bytes },
-        wheel_version: single("wheel-version"),
+        wheel_version: pythonWheelHeaderValue(
+          fields,
+          "wheel-version",
+          repeated,
+          missing,
+        ),
         generator: single("generator"),
         root_is_purelib:
           purelib === "true" ? true : purelib === "false" ? false : null,
         build: single("build"),
         tags: pythonWheelHeaderValues(fields, "tag"),
       };
+      noteMissingRequired(wheelText.path, missing);
       noteRepeated(wheelText.path, repeated);
       if (wheel.tags.length === 0) limitations.push(WHEEL_LIMITATIONS.noTags);
       else if (filename !== null) {

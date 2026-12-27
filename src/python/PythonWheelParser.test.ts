@@ -349,11 +349,34 @@ it("reports absent and blank required headers even when METADATA matches RECORD"
   );
 });
 
+it.each(["", "Wheel-Version: \t\n"])(
+  "reports missing Wheel-Version with %j despite matching tags and RECORD",
+  async (header) => {
+    const path = `${DIST_INFO}/WHEEL`;
+    const tag = "cp312-cp312-manylinux_2_17_x86_64";
+    const report = await parse(
+      await pythonWheelFixture({
+        members: {
+          [path]: `${header}Root-Is-Purelib: false\nTag: ${tag}\n\nWheel-Version: 1.0\n`,
+        },
+      }),
+    );
+    expect(stateOf(report, path)).toBe("verified");
+    expect(report.wheel).toMatchObject({ wheel_version: null, tags: [tag] });
+    expect(report.limitations).toContain(
+      `"${path}" lacks a nonempty value for required field(s) wheel-version.`,
+    );
+  },
+);
+
 it("distinguishes repeated required headers from missing ones", async () => {
   const path = `${DIST_INFO}/METADATA`;
   const report = await parse(
     await pythonWheelFixture({
-      members: { [path]: "Metadata-Version: 2.1\nName: first\nnAME: second\n" },
+      members: {
+        [path]: "Metadata-Version: 2.1\nName: first\nnAME: second\n",
+        [`${DIST_INFO}/WHEEL`]: "Wheel-Version: 1.0\nwheel-version: 1.1\n",
+      },
     }),
   );
   expect(report.limitations).toContain(
@@ -361,6 +384,13 @@ it("distinguishes repeated required headers from missing ones", async () => {
   );
   expect(report.limitations).toContain(
     WHEEL_LIMITATIONS.missingRequiredFields(path, ["version"]),
+  );
+  const wheel = `${DIST_INFO}/WHEEL`;
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.repeatedFields(wheel, ["wheel-version"]),
+  );
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.missingRequiredFields(wheel, ["wheel-version"]),
   );
 });
 
