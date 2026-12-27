@@ -57,6 +57,9 @@ const DXGI_NAMES = new Map<number, string>([
   [100, "AYUV"],
   [101, "Y410"],
   [102, "Y416"],
+  [103, "NV12"],
+  [104, "P010"],
+  [105, "P016"],
 ]);
 const DDPF_FOURCC = 0x4;
 const DDPF_UNCOMPRESSED = 0x2 | 0x40 | 0x200 | 0x20000;
@@ -64,12 +67,14 @@ const DDSCAPS2_CUBEMAP = 0x200;
 const DDSD_PITCH = 0x8;
 const DDSCAPS2_VOLUME = 0x200000;
 const DDS_RESOURCE_MISC_TEXTURECUBE = 0x4;
+const D3D10_RESOURCE_DIMENSION_TEXTURE2D = 3;
 const D3D10_RESOURCE_DIMENSION_TEXTURE3D = 4;
 
 interface DdsStorageUnit {
   readonly width: number;
   readonly height: number;
   readonly bytes: number;
+  readonly planar420?: true;
 }
 
 const dxgiRange = (first: number, last: number): number[] =>
@@ -117,6 +122,9 @@ const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits([...dxgiRange(48, 59), 85, 86, 115, 191], 1, 1, 2),
   ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
+  [103, { width: 1, height: 1, bytes: 1, planar420: true }],
+  [104, { width: 1, height: 1, bytes: 2, planar420: true }],
+  [105, { width: 1, height: 1, bytes: 2, planar420: true }],
   ...storageUnits([68, 69, 107, "RGBG", "GRGB", "UYVY", "YUY2"], 2, 1, 4),
   ...storageUnits([108, 109], 2, 1, 8),
   ...storageUnits(numericLegacyFourCcs(116), 1, 1, 16),
@@ -151,7 +159,8 @@ const ddsExpectedBytes = (
     const w = Math.max(1, width >>> level);
     const h = Math.max(1, height >>> level);
     const d = Math.max(1, depth >>> level);
-    total += ddsRowBytes(w, unit) * Math.ceil(h / unit.height) * d;
+    const rows = unit.planar420 ? h + h / 2 : Math.ceil(h / unit.height);
+    total += ddsRowBytes(w, unit) * rows * d;
   }
   total *= layers;
   return Number.isSafeInteger(total) ? total : null;
@@ -219,8 +228,18 @@ export const ddsLayout = (
     unit.height > 1 ||
     !pitchDeclared ||
     u32(20) === ddsRowBytes(width, unit);
+  const supportedShape =
+    !unit?.planar420 ||
+    (dx10?.resource_dimension === D3D10_RESOURCE_DIMENSION_TEXTURE2D &&
+      dx10.array_size > 0 &&
+      faces === 1 &&
+      mips === 1 &&
+      width > 0 &&
+      width % 2 === 0 &&
+      height > 0 &&
+      height % 2 === 0);
   const expected =
-    mips === undefined || !rowsUnpadded
+    mips === undefined || !rowsUnpadded || !supportedShape
       ? null
       : ddsExpectedBytes(width, height, depth, mips, layers, unit);
   const payloadOffset = hasDx10 ? 148 : 128;

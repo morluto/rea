@@ -246,27 +246,48 @@ describe("DDS headers", () => {
     { dxgiFormat: 100, width: 3, pitch: 12, mips: 1, layers: 1, expected: 36 },
     { dxgiFormat: 101, width: 3, pitch: 12, mips: 1, layers: 2, expected: 72 },
     { dxgiFormat: 102, width: 3, pitch: 24, mips: 1, layers: 2, expected: 144 },
+    {
+      dxgiFormat: 103,
+      width: 6,
+      height: 4,
+      pitch: 6,
+      layers: 2,
+      expected: 72,
+    },
+    {
+      dxgiFormat: 104,
+      width: 6,
+      height: 4,
+      pitch: 12,
+      layers: 1,
+      expected: 72,
+    },
+    {
+      dxgiFormat: 105,
+      width: 6,
+      height: 4,
+      pitch: 12,
+      layers: 2,
+      expected: 144,
+    },
     { dxgiFormat: 107, width: 6, pitch: 12, mips: 1, layers: 1, expected: 36 },
     { dxgiFormat: 108, width: 6, pitch: 24, mips: 1, layers: 1, expected: 72 },
     { dxgiFormat: 109, width: 6, pitch: 24, mips: 1, layers: 1, expected: 72 },
   ])(
-    "sizes packed DXGI format $dxgiFormat by row, mip and layer",
-    async ({ dxgiFormat, width, pitch, mips, layers, expected }) => {
+    "sizes DXGI format $dxgiFormat by row, mip and layer",
+    async ({ dxgiFormat, expected, ...layout }) => {
       for (const [delta, extent] of [
         [-1, "truncated"],
         [0, "consistent"],
         [1, "trailing-bytes"],
       ] as const) {
         const bytes = ddsDx10Fixture(dxgiFormat, expected + delta, {
-          width,
           height: 3,
-          pitch,
-          mips,
-          layers,
+          ...layout,
         });
         const result = await read("dds", bytes);
         expect(result.metadata).toMatchObject({
-          dx10: { dxgi_format: dxgiFormat, array_size: layers },
+          dx10: { dxgi_format: dxgiFormat, array_size: layout.layers },
           expected_payload_bytes: expected,
           payload_bytes: expected + delta,
           extent_check: extent,
@@ -388,14 +409,15 @@ describe("DDS headers", () => {
   it.each([
     { dxgiFormat: 66, width: 9, pitch: 4, payload: 12 },
     { dxgiFormat: 100, width: 3, pitch: 16, payload: 48 },
+    { dxgiFormat: 103, width: 6, height: 4, pitch: 8, payload: 48 },
+    { dxgiFormat: 104, width: 6, height: 4, pitch: 16, payload: 96 },
     { dxgiFormat: 108, width: 6, pitch: 32, payload: 96 },
   ])(
-    "leaves a padded pitch for packed DXGI format $dxgiFormat unresolved",
-    async ({ dxgiFormat, width, pitch, payload }) => {
+    "leaves a padded pitch for DXGI format $dxgiFormat unresolved",
+    async ({ dxgiFormat, payload, ...layout }) => {
       const bytes = ddsDx10Fixture(dxgiFormat, payload, {
-        width,
         height: 3,
-        pitch,
+        ...layout,
       });
       const result = await read("dds", bytes);
       expect(result.metadata).toMatchObject({
@@ -410,9 +432,9 @@ describe("DDS headers", () => {
   );
 
   it.each([
-    [103, 17, "consistent"],
+    [106, 17, "consistent"],
     [114, 17, "consistent"],
-    [103, 0, "truncated"],
+    [106, 0, "truncated"],
   ] as const)(
     "does not derive a payload size for DXGI format %i with %i payload bytes",
     async (dxgiFormat, payloadBytes, extent) => {
@@ -424,6 +446,34 @@ describe("DDS headers", () => {
       });
     },
   );
+
+  it.each([0, 24])(
+    "reports a missing NV12 chroma plane with %i stored bytes and no pitch",
+    async (stored) => {
+      const bytes = ddsDx10Fixture(103, stored, { width: 6, height: 4 });
+      const result = await read("dds", bytes);
+      expect(result.metadata).toMatchObject({
+        dx10: { dxgi_format_name: "NV12" },
+        expected_payload_bytes: 36,
+        payload_bytes: stored,
+        extent_check: "truncated",
+      });
+      expect(result.coverage[0]?.status).toBe("unknown");
+      expect(result.contents.has("payload.bin")).toBe(stored > 0);
+    },
+  );
+
+  it.each([
+    { width: 5, height: 4, mips: 1 },
+    { width: 6, height: 3, mips: 1 },
+    { width: 6, height: 4, mips: 2 },
+  ])("leaves unsupported NV12 geometry %j unresolved", async (layout) => {
+    const result = await read("dds", ddsDx10Fixture(103, 17, layout));
+    expect(result.metadata).toMatchObject({
+      expected_payload_bytes: null,
+      extent_check: "consistent",
+    });
+  });
 
   it("reports DX10 facts and a payload matching the derived size", async () => {
     const result = await read("dds", ddsBc7Fixture());
