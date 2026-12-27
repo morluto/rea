@@ -41,6 +41,7 @@ import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.
 import {
   bindingHasEscapesMatching,
   bindingHasMemberWrites,
+  bindingHasMemberWritesAtOrBefore,
   bindingHasMemberWritesMatching,
   opaqueCodeMayRebindBinding,
   semanticBindingEscapesMayPrecede,
@@ -348,6 +349,28 @@ const bindingEffectsUnmodifiedAt = (
   }
   return true;
 };
+const someBucketedExpressEffect = (
+  helpers: ExpressHelperContext,
+  targetPaths: readonly (readonly string[])[],
+  matches: (effect: JavaScriptSemanticRequiredModuleEffect) => boolean,
+): boolean => {
+  const keys: string[] = [""];
+  for (const targetPath of targetPaths) {
+    const first = targetPath[0];
+    if (
+      targetPath.length > 0 &&
+      typeof first === "string" &&
+      !keys.includes(first)
+    )
+      keys.push(first);
+  }
+  for (const key of keys) {
+    for (const effect of helpers.effectBuckets.get(key) ?? []) {
+      if (matches(effect)) return true;
+    }
+  }
+  return false;
+};
 const modulePathsUnmodified = (
   specifier: string,
   targetPaths: readonly (readonly string[])[],
@@ -356,14 +379,19 @@ const modulePathsUnmodified = (
 ): boolean => {
   const state = index.bindings;
   if (!state.memberMutationFactsComplete) return false;
-  return !(state.requiredModuleEffects.get(specifier) ?? []).some(
-    (effect) =>
-      targetPaths.some((targetPath) =>
-        isPropertyPathPrefix(effect.path, targetPath),
-      ) &&
-      !isProvenExpressReceiverEscape(effect, index) &&
-      semanticEffectMayPrecede(state, site, effect.node),
-  );
+  const matches = (effect: JavaScriptSemanticRequiredModuleEffect): boolean =>
+    targetPaths.some((targetPath) =>
+      isPropertyPathPrefix(effect.path, targetPath),
+    ) &&
+    !isProvenExpressReceiverEscape(effect, index) &&
+    semanticEffectMayPrecede(state, site, effect.node);
+  if (specifier === "express")
+    return !someBucketedExpressEffect(
+      expressHelperContextFor(index),
+      targetPaths,
+      matches,
+    );
+  return !(state.requiredModuleEffects.get(specifier) ?? []).some(matches);
 };
 const siblingSlotRelevantBindings = (
   helpers: ExpressHelperContext,
@@ -898,9 +926,44 @@ const bindingPrototypeSlotsUnmodified = (
     )
       continue;
     const callee = unwrapJavaScriptExpression(entry.node.callee).node;
+    const calleeKind = expressFactoryKind(callee, index);
+    const calleeKeys: string[] = [];
+    let calleeRoot: t.Node = callee;
+    while (
+      t.isMemberExpression(calleeRoot) ||
+      t.isOptionalMemberExpression(calleeRoot)
+    ) {
+      const key = semanticStaticPropertyKey(
+        calleeRoot.property,
+        calleeRoot.computed,
+      );
+      if (key === null) {
+        calleeKeys.length = 0;
+        break;
+      }
+      calleeKeys.unshift(key);
+      calleeRoot = unwrapJavaScriptExpression(calleeRoot.object).node;
+    }
+    const calleeBinding = t.isIdentifier(calleeRoot)
+      ? index.bindingForReferenceAt(calleeRoot)
+      : undefined;
+    let calleeSlotModified = calleeBinding === undefined;
+    if (calleeBinding !== undefined) {
+      for (const write of semanticBindingMemberWritesMayPrecede(
+        state,
+        calleeBinding,
+        entry.node,
+      )) {
+        if (isPropertyPathPrefix(write.path, calleeKeys)) {
+          calleeSlotModified = true;
+          break;
+        }
+      }
+    }
     if (
-      expressFactoryKind(callee, index) === undefined &&
-      !isUnmodifiedExpressHelperCall(entry.node, index, helpers)
+      calleeSlotModified ||
+      (calleeKind === undefined &&
+        !isUnmodifiedExpressHelperCall(entry.node, index, helpers))
     )
       continue;
     const key = escapeEffectKey(entry.timing, entry.path);
@@ -950,7 +1013,22 @@ const moduleBindingsPrototypeSlotsUnmodified = (
 ): boolean => {
   const state = index.bindings;
   const relevantBindings = slotRelevantModuleBindings(helpers, slotPaths);
+  const namespaceQueryPaths = slotPaths.flatMap((slotPath) => [
+    slotPath,
+    ["default", ...slotPath],
+  ]);
   for (const { binding: moduleBinding, objectKind } of relevantBindings) {
+    const objectQueryPaths =
+      objectKind === "namespace" ? namespaceQueryPaths : slotPaths;
+    if (
+      !bindingHasMemberWritesAtOrBefore(
+        state,
+        moduleBinding,
+        site,
+        objectQueryPaths,
+      )
+    )
+      continue;
     const { binding: observed } = semanticBindingAtRead(
       moduleBinding,
       site,
@@ -1003,21 +1081,25 @@ const expressPrototypeMethodUnmodified = (
   const state = index.bindings;
   if (!state.memberMutationFactsComplete) return false;
   const slotPaths = expressPrototypeSlotPaths(receiver.kind, method);
-  const moduleModified = (
-    state.requiredModuleEffects.get(receiver.origin.specifier) ?? []
-  ).some(
-    (effect) =>
-      !isProvenExpressReceiverEscape(effect, index) &&
-      semanticEffectMayPrecede(state, site, effect.node) &&
-      prototypeSlotEffectAffects(
-        effect.kind,
-        effect.path,
-        effect.node,
-        slotPaths,
-        receiver.creationNode,
-        index,
-      ),
-  );
+  const moduleModifiedMatches = (
+    effect: JavaScriptSemanticRequiredModuleEffect,
+  ): boolean =>
+    !isProvenExpressReceiverEscape(effect, index) &&
+    semanticEffectMayPrecede(state, site, effect.node) &&
+    prototypeSlotEffectAffects(
+      effect.kind,
+      effect.path,
+      effect.node,
+      slotPaths,
+      receiver.creationNode,
+      index,
+    );
+  const moduleModified =
+    receiver.origin.specifier === "express"
+      ? someBucketedExpressEffect(helpers, slotPaths, moduleModifiedMatches)
+      : (state.requiredModuleEffects.get(receiver.origin.specifier) ?? []).some(
+          moduleModifiedMatches,
+        );
   if (moduleModified) return false;
   if (
     !moduleBindingsPrototypeSlotsUnmodified(

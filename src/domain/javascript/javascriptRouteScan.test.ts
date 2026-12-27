@@ -2904,15 +2904,11 @@ it.each([
     expected: ["/health"],
   },
   {
-    source: `import * as ns from "express"; const app = ns.default(); app.get("/health", h);`,
-    expected: ["/health"],
-  },
-  {
     source: `import * as ns from "express"; const r = ns.Router(); r.get("/ns-health", h);`,
     expected: ["/ns-health"],
   },
 ])(
-  "still emits routes on direct namespace default and named Router/app calls: %s",
+  "still emits routes on direct namespace default and named Router calls: %s",
   ({ source, expected }) => {
     const facts = analyze(source, undefined, "server.mjs");
     expect(
@@ -2922,6 +2918,135 @@ it.each([
     ).toEqual(expected);
   },
 );
+
+it.each([
+  `import * as ns from "express"; import custom from "./plugin.js"; const app = ns.default(); ns.default.Router = custom; ns.default.Router(); app.get("/fake", h);`,
+  `import e from "express"; import custom from "./plugin.js"; const app = e(); e.Router = custom; e.Router(); app.get("/fake", h);`,
+])(
+  "does not treat a call to a replaced factory slot as a safe escape before the route: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([]);
+  },
+);
+
+it.each([
+  {
+    source: `import * as ns from "express"; const app = ns.default(); ns.default.Router(); app.get("/ok", h);`,
+    expected: "/ok",
+  },
+  {
+    source: `import * as ns from "express"; const app = ns.default(); ns.default.json(); app.get("/ok2", h);`,
+    expected: "/ok2",
+  },
+])(
+  "still emits routes when unmodified namespace factory or helper calls follow app creation: %s",
+  ({ source, expected }) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([expected]);
+  },
+);
+
+it("does not run cross-binding slot queries for prototype writes made only after all routes", () => {
+  const count = 12;
+  const imports = Array.from(
+    { length: count },
+    (_, index) => `import e${index} from "express";`,
+  ).join(" ");
+  const routes = Array.from(
+    { length: count },
+    (_, index) =>
+      `const app${index} = e${index}(); app${index}.get("/r${index}", h);`,
+  ).join(" ");
+  const writes = Array.from(
+    { length: count },
+    (_, index) => `e${index}.application.get = custom;`,
+  ).join(" ");
+  const source = `${imports} ${routes} ${writes}`;
+  const expectedPaths = new Set(
+    Array.from({ length: count }, (_, index) => `/r${index}`),
+  );
+  const importNames = new Set(
+    Array.from({ length: count }, (_, index) => `e${index}`),
+  );
+  const spy = vi.spyOn(effectLog, "semanticBindingMemberWritesObservedAt");
+  try {
+    const facts = analyze(source, undefined, "server.mjs");
+    const paths = facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path);
+    expect(new Set(paths)).toEqual(expectedPaths);
+    expect(paths.length).toBe(count);
+    const crossBindingCalls = spy.mock.calls.filter(
+      ([, binding, , read]) =>
+        importNames.has(binding.name) &&
+        read.capturedAt !== undefined &&
+        binding.definitions.some(({ kind }) => kind === "import"),
+    );
+    expect(crossBindingCalls.length).toBe(0);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("does not re-scan all module effects for unrelated CJS export writes per route", () => {
+  const count = 64;
+  const writes = Array.from(
+    { length: count },
+    (_, i) => `require('express').extra${i} = value${i};`,
+  ).join(" ");
+  const routes = Array.from(
+    { length: count },
+    (_, i) =>
+      `const r${i} = require('express').Router(); r${i}.get("/r${i}", h);`,
+  ).join(" ");
+  const source = `${writes} ${routes}`;
+  const file = parseJavaScriptSource(source, "server.cjs");
+  if (file === null) throw new Error("fixture must parse");
+  const index = complete(
+    indexJavaScriptBindingsWithReceiversSteps(file.program),
+  );
+  complete(index.indexAmbientWritesSteps());
+  const rawEffects = index.bindings.requiredModuleEffects.get("express") ?? [];
+  let fullArrayIndexReads = 0;
+  const proxiedEffects = new Proxy(rawEffects, {
+    get(target, prop, receiver) {
+      if (
+        typeof prop === "string" &&
+        prop.length > 0 &&
+        String(Number(prop)) === prop
+      ) {
+        fullArrayIndexReads += 1;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  index.bindings.requiredModuleEffects.set("express", proxiedEffects);
+  const scan = complete(
+    JavaScriptRouteScan.createSteps(file, index, undefined, undefined),
+  );
+  traverseJavaScriptAst(file, {
+    enter: (node, parent) => {
+      scan.inspect(node, parent);
+    },
+  });
+  const facts = complete(scan.finishSteps());
+  const paths = facts.candidates
+    .filter(({ mechanism }) => mechanism === "router-call")
+    .map(({ path }) => path);
+  expect(new Set(paths)).toEqual(
+    new Set(Array.from({ length: count }, (_, i) => `/r${i}`)),
+  );
+  expect(fullArrayIndexReads).toBeLessThan(rawEffects.length * 2);
+});
 
 it.each([
   `import e from "express"; import other from "express"; unknown(other); const r = e.Router(); r.get("/fake", h);`,

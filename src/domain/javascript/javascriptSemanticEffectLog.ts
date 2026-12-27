@@ -738,6 +738,18 @@ export const bindingHasMemberWritesMatching = (
   matches: (effectPath: JavaScriptSemanticPropertyPath) => boolean,
 ): boolean => binding.memberWrites.some((effect) => matches(effect.path));
 
+export const bindingHasMemberWritesAtOrBefore = (
+  state: JavaScriptSemanticAnalysisState,
+  binding: JavaScriptSemanticBindingState,
+  site: t.Node,
+  paths: readonly (readonly string[])[],
+): boolean =>
+  binding.memberWrites.some(
+    (effect) =>
+      semanticEffectTiming(site, effect.node, state) !== "after" &&
+      paths.some((path) => semanticEffectPathMatches(effect.path, path)),
+  );
+
 export const bindingHasEscapesMatching = (
   binding: JavaScriptSemanticBindingState,
   matches: (effectPath: JavaScriptSemanticPropertyPath) => boolean,
