@@ -782,7 +782,7 @@
 
 - [Extract embedded SWF images](docs/guides/artifacts/swf-artifacts.md#extract-embedded-images) as JPEG, PNG or GIF without re-encoding the pixels. Save JPEG3 and JPEG4 opacity data in its original form and as a grayscale PNG mask. Convert indexed, RGB555 and direct-color lossless bitmaps to RGB or RGBA PNG.
 
-- Save opaque 24-bit SWF bitmaps from Flash Professional as PNG. It sets their reserved byte to 255. The reserved bit of RGB555 bitmaps is ignored too. Thanks @Plastic-time.
+- Save opaque 24-bit SWF bitmaps from Flash Professional as PNG. It sets their reserved byte to 255. The reserved bit of RGB555 bitmaps is ignored too. [#25760](https://github.com/morluto/rea/pull/25760). Thanks @Plastic-time.
 
 - Keep [SWF JPEG2, JPEG3 and JPEG4 image tags](docs/guides/artifacts/swf-artifacts.md#extract-embedded-images) as raw bytes when the movie version predates the tag. [#24727](https://github.com/morluto/rea/pull/24727). Thanks @XiaoBinGan.
 
