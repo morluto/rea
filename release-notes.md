@@ -5823,6 +5823,7 @@
 * **ci:** wait for Kuna probe exit before aborting the profile request ([#25935](https://github.com/morluto/rea/issues/25935)) ([2b62a14](https://github.com/morluto/rea/commit/2b62a1453955de765ddd458d733fb91f7827c592))
 * **ci:** wait for Kuna probe exit before cancelling retained cleanup ([2b62a14](https://github.com/morluto/rea/commit/2b62a1453955de765ddd458d733fb91f7827c592))
 * **cli:** build the CLI once for definition and path checks ([#25921](https://github.com/morluto/rea/issues/25921)) ([580fd7d](https://github.com/morluto/rea/commit/580fd7d342a0d84c902f4ea53ef599b088c7c1bf))
+* **cli:** build the CLI once in cases that repeat refused input ([#25943](https://github.com/morluto/rea/issues/25943)) ([0ca3b35](https://github.com/morluto/rea/commit/0ca3b35f68ddad2852a526e364d830f50185d7a5))
 * **cli:** check batch refusals without starting the CLI ([#25938](https://github.com/morluto/rea/issues/25938)) ([0f9e93f](https://github.com/morluto/rea/commit/0f9e93fef516be0f7daa3a8a61f2372c8797a565))
 * **cli:** check both root help flags defer artifact commands ([#23463](https://github.com/morluto/rea/issues/23463)) ([d67fc86](https://github.com/morluto/rea/commit/d67fc8614471c05dfcd7c92de81e6903d2391798))
 * **cli:** check decimal schemas without repeating bound arithmetic ([#24787](https://github.com/morluto/rea/issues/24787)) ([50ad986](https://github.com/morluto/rea/commit/50ad9869b5ed92fb662a1fff98cbe2a5783fba43))
