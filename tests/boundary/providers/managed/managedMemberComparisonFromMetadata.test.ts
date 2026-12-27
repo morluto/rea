@@ -2215,7 +2215,13 @@ const contestedSide = (
       ...(kind === "methods" ? method : field).signature,
       raw_sha256: (row.raw ?? row.signature ?? "a").repeat(64),
       resolved_sha256: (row.signature ?? "a").repeat(64),
-      ...(row.undecoded ? { parse_status: "unsupported" as const } : {}),
+      ...(row.undecoded
+        ? {
+            parse_status: "unsupported" as const,
+            kind: "unknown" as const,
+            resolved_sha256: null,
+          }
+        : {}),
     },
   });
   return {
@@ -2502,6 +2508,17 @@ it.each<{
         },
       );
       expect(rows.sort()).toEqual(expected);
+      const added = rows.filter((row) => row.startsWith("added")).length;
+      expect(result.matching.ambiguous).toBe(
+        rows.filter((row) => row.startsWith("ambiguous")).length,
+      );
+      expect(result.summary).toEqual({
+        added: reversed ? 0 : added,
+        removed: reversed ? added : 0,
+        changed: 0,
+        unchanged: 0,
+        unknown: rows.length - added,
+      });
     }
   },
 );
