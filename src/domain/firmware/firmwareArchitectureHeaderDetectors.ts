@@ -245,17 +245,19 @@ export const scanUImageHeaders = async (
     },
   });
   const bounded = collector.toList();
-  const archGroups: UImageArchGroup[] = [...archMap.values()].map((acc) => {
-    const locs = acc.locations.toList();
-    return {
-      ih_arch_name: acc.ih_arch_name,
-      mapped: acc.mapped,
-      first: acc.first,
-      count: acc.count,
-      sample_locations: [...locs.items],
-      omitted_locations: locs.omitted,
-    };
-  });
+  const archGroups: UImageArchGroup[] = [...archMap.values()]
+    .map((acc) => {
+      const locs = acc.locations.toList();
+      return {
+        ih_arch_name: acc.ih_arch_name,
+        mapped: acc.mapped,
+        first: acc.first,
+        count: acc.count,
+        sample_locations: [...locs.items],
+        omitted_locations: locs.omitted,
+      };
+    })
+    .sort((a, b) => b.count - a.count);
   return {
     report: { total, omitted: bounded.omitted, items: [...bounded.items] },
     archGroups,

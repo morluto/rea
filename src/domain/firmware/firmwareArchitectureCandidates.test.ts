@@ -137,6 +137,47 @@ describe("scanFirmwareArchitectureCandidates", () => {
     });
   });
 
+  it("ranks the uImage architecture with more CRC-verified headers ahead of one that only appears first", async () => {
+    const mipsUImage = buildUImage({ arch: 5, payload: Buffer.alloc(0) });
+    const armUImage = buildUImage({ arch: 2, payload: Buffer.alloc(0) });
+    const uimageFamiliesOf = (
+      report: Awaited<ReturnType<typeof scanFixture>>,
+    ) =>
+      report.candidates
+        .filter((c) => c.detector === "uimage-header")
+        .map((c) => c.cpu_family);
+
+    const mipsFirst = await scanFixture(
+      "/tmp/mips-first.uimages",
+      "b",
+      Buffer.concat([mipsUImage, armUImage, armUImage, armUImage, armUImage]),
+    );
+    expect(mipsFirst.uimage_headers.total).toBe(5);
+    expect(mipsFirst.uimage_headers.items[0]?.ih_arch_name).toBe("mips");
+    expect(uimageFamiliesOf(mipsFirst)).toEqual(["arm", "mips"]);
+    const armCandidate = mipsFirst.candidates.find(
+      (c) => c.detector === "uimage-header" && c.cpu_family === "arm",
+    );
+    expect(armCandidate?.rank).toBe(1);
+    expect(armCandidate?.rationale).toContain(
+      "4 CRC-verified U-Boot uImage headers",
+    );
+
+    const armFirst = await scanFixture(
+      "/tmp/arm-first.uimages",
+      "c",
+      Buffer.concat([armUImage, armUImage, armUImage, armUImage, mipsUImage]),
+    );
+    expect(uimageFamiliesOf(armFirst)).toEqual(["arm", "mips"]);
+
+    const tied = await scanFixture(
+      "/tmp/tied.uimages",
+      "d",
+      Buffer.concat([armUImage, mipsUImage]),
+    );
+    expect(uimageFamiliesOf(tied)).toEqual(["arm", "mips"]);
+  });
+
   it("tallies embedded ELF headers and reports mixed rather than a false winner when tied", async () => {
     const mipsBe1 = buildMinimalElfHeader({
       elfClass: 32,
