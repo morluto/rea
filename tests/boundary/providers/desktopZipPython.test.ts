@@ -133,10 +133,16 @@ it("keeps metadata and nested record selectors independent of duplicate entry na
       check("metadata", `${entry}/format`, "json"),
       check("indexed", `/entries/0${field}`, 2),
       check("named", `${entry}${field}`, 2),
+      check("equivalent", `${entry}[name=${name}]${field}`, 2),
     ],
     saved([archive]),
   );
-  expect(results?.map(({ passed }) => passed)).toEqual([true, true, false]);
+  expect(results?.map(({ passed }) => passed)).toEqual([
+    true,
+    true,
+    false,
+    false,
+  ]);
 });
 
 const pythonPeak = async (archive: Buffer) =>

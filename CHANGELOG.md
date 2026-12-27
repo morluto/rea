@@ -1928,7 +1928,7 @@
 
 - Allow generated record IDs to change when replaying desktop tasks that use JSON or ZIP state. Keep checks for independent values. [#25490](https://github.com/morluto/rea/pull/25490). Thanks @ShuaixinHuang.
 - Keep XML structure in desktop snapshots and exported Python checks when a document begins with comments or processing instructions. [#25258](https://github.com/morluto/rea/pull/25258). Thanks @ShuaixinHuang.
-- Require the saved entry format in new desktop task checks for structured ZIP members so interrupted saves cannot pass field checks. [#25577](https://github.com/morluto/rea/pull/25577). Thanks @ShuaixinHuang.
+- Require the saved entry format in new desktop task checks for structured ZIP members. A check selecting a member's view by name and format also requires a unique name, including in exported Python verifiers. [#25577](https://github.com/morluto/rea/pull/25577). Thanks @ShuaixinHuang.
 - Require the expected number of matching SQLite rows when a desktop task adds identical rows without a usable primary key. [#25223](https://github.com/morluto/rea/pull/25223). Thanks @ShuaixinHuang.
 - Check that a desktop SQLite task adds a link to the expected existing row. Keep known parts of a composite key in the check while allowing newly generated IDs to vary. [#25479](https://github.com/morluto/rea/pull/25479). Thanks @ShuaixinHuang.
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.

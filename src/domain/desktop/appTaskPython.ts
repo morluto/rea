@@ -72,8 +72,6 @@ def _entry_leaves_out(entry) -> bool:
 
 
 def _viewless_entry(view, pointer: str):
-    """The name of the entry whose view a pointer goes into when it has none, so its null is no JSON value, and
-    why: binary, unread, or of a format without a view; None when it has one."""
     parts = pointer[1:].split("/")
     if len(parts) < 3 or parts[0] != "entries" or parts[2] != "view":
         return None
@@ -81,7 +79,8 @@ def _viewless_entry(view, pointer: str):
     if kind != "value" or not isinstance(item, dict):
         return None
     conditions = _selector(parts[1].replace("~1", "/").replace("~0", "~")) or []
-    if (len(conditions) == 2 and {(prefix, key) for prefix, key, _ in conditions} == {("", "name"), ("", "format")}
+    keys = {(prefix, key) for prefix, key, _ in conditions}
+    if ({("", "name"), ("", "format")} <= keys
             and isinstance(view.get("entries"), list)
             and any(other is not item and isinstance(other, dict) and other.get("name") == item.get("name")
                     for other in view["entries"])):

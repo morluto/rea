@@ -149,7 +149,6 @@ export const entryWithoutView = (
 const byNameAndFormat = (segment: string) => {
   const conditions = lastSelectorOf(segment);
   return (
-    conditions.length === 2 &&
     conditions.some(({ prefix, key }) => prefix === "" && key === "name") &&
     conditions.some(({ prefix, key }) => prefix === "" && key === "format")
   );
