@@ -1235,6 +1235,10 @@ it.for([
     ["tests/boundary/filesystem/zipDetection.test.ts"],
   ],
   [
+    "src/artifacts/KubernetesAuditLogArtifactReader.ts",
+    ["tests/acceptance/kubernetesAuditLogCli.test.ts"],
+  ],
+  [
     "src/domain/firmware/devicetreeParser.ts",
     ["tests/acceptance/devicetreeCli.test.ts"],
   ],
