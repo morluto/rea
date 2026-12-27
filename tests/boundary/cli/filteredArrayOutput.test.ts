@@ -132,6 +132,19 @@ it.each([" \n", "  \n \n", " \t\n", " \n\t\n"])(
   },
 );
 
+it("keeps YAML path spellings and distinct keys in readers with implicit scalar types", async () => {
+  const rows = ["on", "off", "2026-02-23", "12:33", "1_000"].map(
+    (logical_path) => ({ logical_path, enabled: false, count: 2 }),
+  );
+  const names = { yes: "first", on: "second", no: "third", off: "fourth" };
+  const output = await runFilteredCli({ rows, names }, "yaml", "rows,names");
+  for (const version of ["1.1", "1.2"] as const) {
+    const documents = parseAllDocuments(output, { version });
+    expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+    expect(documents.map((doc) => doc.toJSON())).toEqual([{ rows, names }]);
+  }
+});
+
 it("round-trips YAML rows that share the same coverage object", async () => {
   const coverage = Object.freeze({ complete: true });
   const rows = Array.from({ length: 128 }, (_, id) => ({ id, coverage }));
