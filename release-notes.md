@@ -6246,6 +6246,7 @@
 * **mcp:** share provider selection wiring ([#24203](https://github.com/morluto/rea/issues/24203)) ([773ff53](https://github.com/morluto/rea/commit/773ff53ab5674a90e640f7ffdaa3ab4a5006b28f))
 * **mcp:** share scoped servers within a file ([#24104](https://github.com/morluto/rea/issues/24104)) ([5926ffc](https://github.com/morluto/rea/commit/5926ffc6aa0cf6bd312ff4b92063228b01c53f54))
 * **mcp:** share the Electron server connection ([#25898](https://github.com/morluto/rea/issues/25898)) ([c1f70d3](https://github.com/morluto/rea/commit/c1f70d350abbd31f6e13380892c1b4a3b0b954b8))
+* **mcp:** share the retained view page reader ([#25984](https://github.com/morluto/rea/issues/25984)) ([5321fa2](https://github.com/morluto/rea/commit/5321fa2b50a52a338e0bfc0d5c7fccf035aee59b))
 * **mcp:** stabilize doctor JSON formatting checks ([#20577](https://github.com/morluto/rea/issues/20577)) ([fecaa9c](https://github.com/morluto/rea/commit/fecaa9ce9c39c487c423784bf1e1888b3309f453))
 * **mcp:** synchronize stdio drain checks with stream events ([#24789](https://github.com/morluto/rea/issues/24789)) ([0cb481e](https://github.com/morluto/rea/commit/0cb481e9de73421eb590f14b609090530f6afb04))
 * **mcp:** traverse only schema-valued JSON Schema positions ([#10458](https://github.com/morluto/rea/issues/10458)) ([20edead](https://github.com/morluto/rea/commit/20edeadb3776710d022bbfec73b42d9abde814dd))
