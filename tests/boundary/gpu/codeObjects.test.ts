@@ -2143,7 +2143,7 @@ it("distinguishes impossible Clang bundle counts from a framed over-capacity dir
       reported_limits: {
         boundary: "hip-bundle-entries",
         maximum: 65_536,
-        required: 65537,
+        lower_bound: 65537,
       },
       refusal: { kind: "fixed_ceiling", limit: 65536, unit: "count" },
     },
@@ -2278,6 +2278,40 @@ it.each([256, 257])(
   },
 );
 
+it.each([
+  ["max_parser_entries", 1, 2, 3],
+  ["max_token_bytes", 25, 31, 51],
+] as const)(
+  "keeps %s open to larger requirements in the next Clang bundle",
+  async (parameter, initial, first, second) => {
+    const bytes = Buffer.concat([
+      hipFixture(Buffer.alloc(0)),
+      hipFixture(Buffer.alloc(0), undefined, [
+        { id: "host-" + "x".repeat(46), bytes: Buffer.alloc(0) },
+      ]),
+    ]);
+    const run = (budget: number) =>
+      inspect(bytes, { analysis: "inventory", [parameter]: budget });
+    const limited = await run(initial);
+    if (limited.ok) throw new Error("Expected a first bundle refusal");
+    const { details } = projectAnalysisError(limited.error);
+    expect(details?.reported_limits).toMatchObject({ lower_bound: first });
+    expect(details?.limit).not.toHaveProperty("required_value");
+    const next = await run(first);
+    if (next.ok) throw new Error("Expected a second bundle refusal");
+    expect(
+      projectAnalysisError(next.error).details?.reported_limits,
+    ).toMatchObject(
+      parameter === "max_parser_entries"
+        ? { lower_bound: second }
+        : { required: second },
+    );
+    const recovered = await run(second);
+    if (!recovered.ok) throw recovered.error;
+    expect(recovered.value.objects).toHaveLength(5);
+  },
+);
+
 it("enforces per-call GPU budgets and recovers when raised", async () => {
   const limitedReport = await inspect(Buffer.from(ptxFixture), {
     analysis: "kernels",
@@ -2373,14 +2407,16 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
     max_parser_entries: 1,
   });
   if (limitedEntries.ok) throw new Error("Expected max_parser_entries refusal");
-  expect(projectAnalysisError(limitedEntries.error)).toMatchObject({
+  const projectedEntries = projectAnalysisError(limitedEntries.error);
+  expect(projectedEntries.details?.limit).not.toHaveProperty("required_value");
+  expect(projectedEntries).toMatchObject({
     code: "resource_constraint",
     details: {
+      reported_limits: { lower_bound: 2 },
       limit: {
         control_kind: "parameter",
         parameter: "max_parser_entries",
         effective_value: 1,
-        required_value: 2,
         maximum: 65_536,
         unit: "count",
       },

@@ -82,7 +82,7 @@ export const readClangBundleDirectory = async (
       "HIP bundle entry count exceeds the inventory budget",
       "hip-bundle-entries",
       "entries",
-      count,
+      { lowerBound: count },
     );
   const declarations: {
     object: GpuObject;
@@ -123,15 +123,19 @@ export const readClangBundleDirectory = async (
     if (minimumDirectoryEnd > firstPayload)
       rejectGpu("HIP entry overlaps its bundle directory");
     const nameSize = Number(rawNameSize);
-    if (nameSize > maxIdBytes)
+    if (nameSize > maxIdBytes) {
+      const lastId =
+        remainingEntries === 0 &&
+        (minimumDirectoryEnd === sourceEnd || lastPayloadEnd === source.size);
       throw new BinaryResourceFailure(
         "structure",
         maxIdBytes,
         `HIP bundle ID exceeds ${String(maxIdBytes)} bytes`,
         "hip-bundle-id-bytes",
         "bytes",
-        remainingEntries === 0 ? nameSize : { lowerBound: nameSize },
+        lastId ? nameSize : { lowerBound: nameSize },
       );
+    }
     const minimumDirectoryBytes = Number(minimumDirectoryEnd) - base;
     if (minimumDirectoryBytes > maxDirectoryBytes)
       throw new BinaryResourceFailure(
