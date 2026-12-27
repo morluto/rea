@@ -18,8 +18,10 @@ export const withMemberCounts = (
 ): Suggestion[] => {
   const checks = [...details, ...counts];
   if (checks.length <= limit) return checks;
-  const totals = checks.filter((check) => check.kind === "member_count");
-  const others = checks.filter((check) => check.kind !== "member_count");
+  const isTotal = (check: Suggestion) =>
+    check.kind === "member_count" && check.equals !== undefined;
+  const totals = checks.filter(isTotal);
+  const others = checks.filter((check) => !isTotal(check));
   return [
     ...boundedList(others, limit - totals.length).items,
     ...boundedList(totals, limit).items,
