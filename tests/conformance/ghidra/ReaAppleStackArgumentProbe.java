@@ -12,6 +12,7 @@ import ghidra.program.model.data.DoubleComplexDataType;
 import ghidra.program.model.data.FloatComplexDataType;
 import ghidra.program.model.data.FloatDataType;
 import ghidra.program.model.data.FunctionDefinitionDataType;
+import ghidra.program.model.data.Integer16DataType;
 import ghidra.program.model.data.IntegerDataType;
 import ghidra.program.model.data.LongDataType;
 import ghidra.program.model.data.ParameterDefinition;
@@ -23,16 +24,18 @@ import ghidra.program.model.data.UnionDataType;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Parameter;
 import ghidra.program.model.listing.VariableStorage;
+import ghidra.program.model.pcode.Varnode;
 import java.io.File;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class ReaAppleStackArgumentProbe extends GhidraScript {
     private static final DataType INT = IntegerDataType.dataType, LONG = LongDataType.dataType,
         BOOL = BooleanDataType.dataType, SHORT = ShortDataType.dataType, CHAR = CharDataType.dataType,
-        FLOAT = FloatDataType.dataType;
+        FLOAT = FloatDataType.dataType, WIDE = Integer16DataType.dataType;
     private static final DataType[] FLOAT_REGISTERS = {FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT};
     private GhidraScript bridge;
     private Method apply;
@@ -53,7 +56,7 @@ public class ReaAppleStackArgumentProbe extends GhidraScript {
         Address base = currentProgram.getMemory().getMinAddress();
         Function scalars = function(base, "scalars"), floats = function(base.add(0x34), "floats"),
             whole = function(base.add(0x4c), "whole"), mixed = function(base.add(0x60), "mixed"),
-            calls = function(base.add(0x88), "calls");
+            calls = function(base.add(0x88), "calls"), oddPair = function(base.add(0xc8), "oddPair");
         DataType vec3 = structure("vec3", FLOAT, FLOAT, FLOAT), pair = structure("pair", LONG, LONG),
             triple = structure("triple", INT, INT, INT);
 
@@ -89,6 +92,22 @@ public class ReaAppleStackArgumentProbe extends GhidraScript {
         place(calls, union("paddedOrFloats", padded, floatPair), "0:1 8:8 16:1");
         place(calls, structure("paddedAndFloats", padded, floatPair), "0:1 8:16 24:1");
         place(calls, structure("paddedElement", new ArrayDataType(padded, 1)), "0:1 8:8 16:1");
+        DataType wideStructure = aligned("wideStructure", 16, LONG, LONG);
+        for (DataType wide : List.of(WIDE, wideStructure)) {
+            storage(oddPair, repeat(LONG, 1, wide, CHAR, CHAR), "x1+x2 w3 w4");
+            storage(oddPair, repeat(LONG, 3, wide, CHAR, CHAR), "x3+x4 w5 w6");
+            storage(oddPair, repeat(LONG, 6, wide, CHAR, CHAR), "x6+x7 0:1 1:1");
+            storage(oddPair, repeat(LONG, 7, wide, CHAR, CHAR), "0:16 16:1 17:1");
+            storage(oddPair, repeat(LONG, 5, wide, CHAR, CHAR), "x5+x6 w7 0:1");
+        }
+        storage(calls, repeat(FLOAT, 6, vec3, CHAR, FLOAT), "0:12 w0 12:4");
+        storage(calls, repeat(FLOAT, 6, padded, CHAR, FLOAT), "x0 w1 s6");
+        storage(calls, repeat(FLOAT, 6, union("paddedOrFloats", padded, floatPair), CHAR, FLOAT), "x0 w1 s6");
+        storage(calls, repeat(FLOAT, 1, structure("paddedAndFloats", padded, floatPair), CHAR, FLOAT), "x0+x1 w2 s1");
+        storage(calls, repeat(FLOAT, 6, complexFloat, CHAR, FLOAT), "s6+s7 w0 0:4");
+        storage(calls, repeat(FLOAT, 6, complexDouble, CHAR, FLOAT), "d6+d7 w0 0:4");
+        storage(calls, repeat(FLOAT, 7, complexDouble, CHAR, FLOAT), "0:16 w0 16:4");
+        storage(oddPair, repeat(LONG, 5, WIDE, CHAR, CHAR), "x5+x6 w7 0:1");
         DataType shared = FLOAT;
         for (int level = 0; level < 16; level++) {
             Union union = (Union) currentProgram.getDataTypeManager().addDataType(
@@ -106,24 +125,34 @@ public class ReaAppleStackArgumentProbe extends GhidraScript {
         DecompInterface decompiler = new DecompInterface();
         try {
             decompiler.openProgram(currentProgram);
-            for (Function function : List.of(scalars, floats, whole, mixed, calls)) {
+            for (Function function : List.of(scalars, floats, whole, mixed, calls, oddPair)) {
                 String text = decompiler.decompileFunction(function, 60, monitor).getDecompiledFunction().getC();
                 println("REA_APPLE_STACK " + text);
                 require(!text.contains("in_stack_") && !text.contains("unaff_") && !text.contains("CONCAT"),
                     "Unresolved stack arguments in " + function.getName());
             }
+            String odd = decompiler.decompileFunction(oddPair, 60, monitor).getDecompiledFunction().getC();
+            String oddBody = odd.substring(odd.indexOf('{'));
+            require(List.of("p0", "p4", "p5", "p6", "p7").stream().allMatch(oddBody::contains) &&
+                !oddBody.contains("p1") && !oddBody.contains("p2") && !oddBody.contains("p3"), "Odd pair: " + odd);
             String caller = decompiler.decompileFunction(calls, 60, monitor).getDecompiledFunction().getC()
                 .replaceAll("\\s", "");
             require(caller.contains(",p0,p0+1,p1,!p1,9,10);"), "Caller arguments: " + caller);
         } finally {
             decompiler.dispose();
         }
-        println("REA_APPLE_STACK_ARGUMENTS_OK scalars=packed floats=packed composites=slots registers=unchanged variadic=unchanged");
+        println("REA_APPLE_STACK_ARGUMENTS_OK scalars=packed floats=packed composites=slots registers=packed variadic=unchanged");
     }
 
     private static DataType[] types(int integers, DataType... rest) {
         List<DataType> all = new ArrayList<>();
         for (int index = 0; index < integers; index++) all.add(INT);
+        all.addAll(List.of(rest));
+        return all.toArray(DataType[]::new);
+    }
+
+    private static DataType[] repeat(DataType type, int count, DataType... rest) {
+        List<DataType> all = new ArrayList<>(Collections.nCopies(count, type));
         all.addAll(List.of(rest));
         return all.toArray(DataType[]::new);
     }
@@ -179,6 +208,21 @@ public class ReaAppleStackArgumentProbe extends GhidraScript {
         } catch (InvocationTargetException exception) {
             throw new IllegalStateException("Signature refused for " + function.getName(), exception.getCause());
         }
+    }
+
+    private void storage(Function function, DataType[] types, String expected) throws Exception {
+        sign(function, LONG, false, types);
+        List<String> observed = new ArrayList<>();
+        for (int index = types.length - 3; index < types.length; index++) {
+            VariableStorage storage = function.getParameter(index).getVariableStorage();
+            List<String> pieces = new ArrayList<>();
+            for (Varnode piece : storage.getVarnodes())
+                pieces.add(0, piece.getAddress().isStackAddress() ? piece.getOffset() + ":" + piece.getSize() :
+                    currentProgram.getRegister(piece.getAddress(), piece.getSize()).getName());
+            observed.add(String.join("+", pieces));
+        }
+        require(String.join(" ", observed).equals(expected),
+            function.getName() + " arguments: expected " + expected + ", observed " + observed);
     }
 
     private static void stack(Function function, String expected) {

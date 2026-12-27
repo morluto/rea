@@ -213,7 +213,7 @@ jobs:
             > "${probe_root}/output.log" 2>&1 || { cat "${probe_root}/output.log"; exit 1; }
           cat "${probe_root}/output.log"
           grep -F 'REA_PARAMETER_LIST_OK default=recovered void=signature varargs=variadic one=signature used=recovered one_varargs=variadic' "${probe_root}/output.log"
-      - name: Place Apple arm64 stack arguments for authored signatures
+      - name: Place Apple arm64 arguments for authored signatures
         shell: bash
         run: |
           probe_root="${RUNNER_TEMP}/rea-apple-stack"
@@ -234,8 +234,11 @@ jobs:
             printf '\051\000\000\122\112\001\200\122\352\013\000\371\052\001\200\122'
             printf '\352\027\000\171\351\047\000\071\341\043\000\071\340\043\000\051'
             printf '\322\377\377\227\375\173\102\251\377\303\000\221\300\003\137\326'
+            printf '\350\003\300\071\311\004\006\213\377\000\000\161\352\003\204\232' # 0x10c8: oddPair
+            printf '\013\000\005\313\151\001\011\213\051\001\012\213\040\301\050\313'
+            printf '\300\003\137\326'
           } > "${probe_root}/apple-stack.bin"
-          test "$(wc -c < "${probe_root}/apple-stack.bin")" -eq 200
+          test "$(wc -c < "${probe_root}/apple-stack.bin")" -eq 236
           timeout 180s "${GHIDRA_INSTALL_DIR}/support/analyzeHeadless" "${probe_root}/project" AppleStack \
             -import "${probe_root}/apple-stack.bin" -loader BinaryLoader -loader-baseAddr 0x1000 \
             -processor AARCH64:LE:64:AppleSilicon -noanalysis -readOnly -deleteProject \
@@ -243,4 +246,4 @@ jobs:
             -postScript ReaAppleStackArgumentProbe.java "${GITHUB_WORKSPACE}/bridge/ghidra" \
             > "${probe_root}/output.log" 2>&1 || { cat "${probe_root}/output.log"; exit 1; }
           cat "${probe_root}/output.log"
-          grep -F 'REA_APPLE_STACK_ARGUMENTS_OK scalars=packed floats=packed composites=slots registers=unchanged variadic=unchanged' "${probe_root}/output.log"
+          grep -F 'REA_APPLE_STACK_ARGUMENTS_OK scalars=packed floats=packed composites=slots registers=packed variadic=unchanged' "${probe_root}/output.log"

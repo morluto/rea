@@ -3416,35 +3416,47 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (!matches)
             throw new RequestFailure(code, "Ghidra applied a different prototype at " + entry + " than requested: " +
                 applied.getPrototypeString(false) + "; requested " + prototype.getPrototypeString(false));
-        placeAppleStackArguments(function);
+        placeAppleArguments(function);
     }
 
-    private void placeAppleStackArguments(Function function) throws Exception {
+    private void placeAppleArguments(Function function) throws Exception {
         if (!currentProgram.getLanguageID().getIdAsString().equals("AARCH64:LE:64:AppleSilicon") ||
             !currentProgram.getCompilerSpec().getDefaultCallingConvention().getName().equals(
                 function.getCallingConventionName()) || function.hasVarArgs()) return;
+        if (function.getReturn().getVariableStorage().isForcedIndirect()) return;
         Parameter[] parameters = function.getParameters();
         VariableStorage[] storage = new VariableStorage[parameters.length];
         Map<DataType, Optional<FloatMembers>> floatMembers = new HashMap<>();
+        int general = 0;
+        int vector = 0;
         long next = 0;
         boolean moved = false;
         for (int index = 0; index < parameters.length; index++) {
-            storage[index] = parameters[index].getVariableStorage();
-            if (storage[index].isAutoStorage() || storage[index].isForcedIndirect()) return;
-            if (!storage[index].hasStackStorage()) continue;
+            VariableStorage assigned = parameters[index].getVariableStorage();
+            if (!assigned.isValid() || assigned.isAutoStorage() || assigned.isForcedIndirect()) return;
             DataType type = parameters[index].getDataType();
             int size = parameters[index].getLength();
             FloatMembers members = floatMembers(type, floatMembers);
-            boolean slots = isAggregate(type) && members == null;
-            long alignment = slots ? Math.max(8, type.getAlignment()) :
-                Math.max(1, members == null ? untypedef(type).getLength() : members.size());
-            long offset = Math.ceilDiv(next, alignment) * alignment;
-            next = offset + (slots ? Math.ceilDiv(size, 8) * 8L : size);
-            if (storage[index].isStackStorage() && storage[index].getStackOffset() == offset) continue;
-            storage[index] = new VariableStorage(currentProgram, Math.toIntExact(offset), size);
-            moved = true;
+            int words = Math.ceilDiv(size, 8);
+            if (members != null && vector + members.count() <= 8) {
+                storage[index] = argumentRegisters("q", vector, members.count(), members.size(), size);
+                vector += members.count();
+            } else if (members == null && general + words <= 8) {
+                storage[index] = argumentRegisters("x", general, words, 8, size);
+                general += words;
+            } else {
+                if (members == null) general = 8;
+                else vector = 8;
+                boolean slots = isAggregate(type) && members == null;
+                long alignment = slots ? Math.max(8, type.getAlignment()) :
+                    Math.max(1, members == null ? untypedef(type).getLength() : members.size());
+                long offset = Math.ceilDiv(next, alignment) * alignment;
+                next = offset + (slots ? words * 8L : size);
+                storage[index] = new VariableStorage(currentProgram, Math.toIntExact(offset), size);
+            }
+            moved |= !storage[index].equals(assigned);
         }
-        if (!moved || function.getReturn().getVariableStorage().isForcedIndirect()) return;
+        if (!moved) return;
         List<Variable> placed = new ArrayList<>();
         for (int index = 0; index < parameters.length; index++)
             placed.add(new ParameterImpl(parameters[index].getName(), parameters[index].getDataType(),
@@ -3455,8 +3467,16 @@ public final class ReaGhidraBridge extends HeadlessScript {
         Parameter[] observed = function.getParameters();
         for (int index = 0; index < storage.length; index++)
             if (observed.length != storage.length || !observed[index].getVariableStorage().equals(storage[index]))
-                throw new RequestFailure("invalid_function_signature", "Ghidra did not keep the stack argument storage at " +
+                throw new RequestFailure("invalid_function_signature", "Ghidra did not keep the argument storage at " +
                     canonicalAddress(function.getEntryPoint()));
+    }
+
+    private VariableStorage argumentRegisters(String bank, int first, int count, int width, int size) throws Exception {
+        Varnode[] pieces = new Varnode[count];
+        for (int index = 0; index < count; index++)
+            pieces[count - 1 - index] = new Varnode(currentProgram.getRegister(bank + (first + index)).getAddress(),
+                Math.min(width, size - index * width));
+        return new VariableStorage(currentProgram, pieces);
     }
 
     private static DataType untypedef(DataType type) {
@@ -3468,7 +3488,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return base instanceof Composite || base instanceof Array;
     }
 
-    private record FloatMembers(int size, long count) {}
+    private record FloatMembers(int size, int count) {}
 
     private static FloatMembers floatMembers(DataType type, Map<DataType, Optional<FloatMembers>> known) {
         DataType base = untypedef(type);
@@ -3487,11 +3507,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (base instanceof AbstractComplexDataType) return new FloatMembers(base.getLength() / 2, 2);
         if (base instanceof Array array) {
             FloatMembers members = floatMembers(array.getDataType(), known);
-            return members == null ? null : new FloatMembers(members.size(), members.count() * array.getNumElements());
+            return members == null || array.getNumElements() > 4 ? null :
+                new FloatMembers(members.size(), members.count() * array.getNumElements());
         }
         if (!(base instanceof Composite composite)) return null;
         int size = 0;
-        long count = 0;
+        int count = 0;
         for (DataTypeComponent component : composite.getDefinedComponents()) {
             FloatMembers members = floatMembers(component.getDataType(), known);
             if (members == null || size != 0 && size != members.size()) return null;

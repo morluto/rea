@@ -85,15 +85,17 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   `-arch arm64 -O1`. Expected offsets are the ones those instructions load:
   packed `int`, `int`, `_Bool`, `_Bool`, `short`, `long`; a `float` directly
   after a three-`float` structure; a 16-byte structure kept whole when one
-  integer register is left; and a 12-byte integer structure in whole 8-byte
-  slots. Storage-only cases use offsets measured from the same compiler for a
-  padded one-`float` structure, which takes whole slots, a 16-byte-aligned
-  four-`float` structure, which stays packed, `_Complex` values, alone and as
-  members, which count as two floating-point members, aggregates with a padded
-  member, which take whole slots, and unions that share member types. It also
-  checks the stack arguments a caller passes, that reapplying a
-  signature replaces the earlier storage, and that variadic and register-only
-  prototypes keep Ghidra's storage. The `ghidra-bridge-sources` CI job runs it.
+  integer register is left; a 12-byte integer structure in whole 8-byte slots;
+  and an `__int128` after five `long` parameters in `x5` and `x6`, with the next
+  two `signed char` parameters in `w7` and at stack offset 0. Storage-only cases
+  use registers and offsets measured from the same compiler: 16-byte-aligned
+  values after one, three, six and seven `long` parameters, padded and
+  over-aligned structures, `_Complex` values, alone and as members, aggregates
+  with a padded member, a three-`float` structure that does not fit the
+  remaining registers, and unions that share member types. It also checks the
+  stack arguments a caller passes, that reapplying a signature replaces the
+  earlier storage, and that variadic and register-only prototypes keep Ghidra's
+  storage. The `ghidra-bridge-sources` CI job runs it.
   It does not cover signatures Ghidra recovers itself or imports from DWARF; the
   bytes are never executed.
 - `inventory.c` produces separate x86-64 debug and stripped ELF executables.

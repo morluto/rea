@@ -1895,12 +1895,12 @@ await call("annotate_native_function", {
 function name is a placeholder; `name` renames the function. The prototype is
 applied in the same transaction as the name and comments with Ghidra's
 `USER_DEFINED` source and Ghidra-assigned parameter storage. On AArch64 Mach-O
-images Ghidra gives every stack argument an 8-byte slot, so REA replaces those
-stack positions with the ones Apple's arm64 ABI uses: scalars and homogeneous
-floating-point aggregates at their natural alignment, other aggregates in whole
-8-byte slots, and no aggregate split between registers and the stack. Variadic
-prototypes, and prototypes that pass or return a value by reference, keep
-Ghidra's positions.
+images Ghidra's convention differs from Apple's arm64 ABI: every stack argument
+gets an 8-byte slot, 16-byte-aligned pairs skip an odd register, and some
+composite and complex values use the wrong registers. REA assigns the parameter
+registers and stack positions by Apple's rules instead. Variadic prototypes, and
+prototypes that pass or return a value by reference, keep Ghidra's storage, as
+do return values.
 `annotations.signature` is the applied prototype, which `signature` accepts
 back when its function and type names are C identifiers,
 `annotations.signature_source` is `user_defined` for a caller-authored
