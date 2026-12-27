@@ -419,7 +419,8 @@ const projectInterruptibleResolvedView = async (
     view.kind === "summary" && parent.operation === "inspect_file_strings";
   const reportArraySummary =
     view.kind === "summary" &&
-    (parent.operation === "compare_bundles" ||
+    (parent.operation === "inspect_android_package" ||
+      parent.operation === "compare_bundles" ||
       parent.operation === "inspect_nuget_nupkg" ||
       parent.operation === "inspect_deb_package" ||
       parent.operation === "inspect_oci_image_layout" ||
