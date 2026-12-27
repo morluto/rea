@@ -76,21 +76,40 @@ const revisionBundle = () => {
 };
 
 cliTest(
-  "exports continuation and final offsets with delimited Evidence summaries",
+  "exports continuation and final offsets with ordinary and compact delimited Evidence summaries",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-delimited-summary-");
     const path = join(root, "bundle.json");
-    const bundle = revisionBundle();
+    const bundle = createEvidenceBundle(
+      Array.from({ length: 4 }, (_, index) =>
+        createEvidence(
+          unknownTarget("not-observed"),
+          { id: "fixture", name: "Fixture", version: "1" },
+          { operation: "read", parameters: { index }, result: { index } },
+        ),
+      ),
+    );
     await writeFile(path, JSON.stringify(bundle));
 
-    for (const [format, offset, next_offset] of [
-      ["csv", 0, 1],
-      ["tsv", 1, null],
+    for (const [format, compact, offset, next_offset] of [
+      ["csv", false, 0, 2],
+      ["tsv", false, 2, null],
+      ["tsv", true, 0, 2],
+      ["csv", true, 2, null],
     ] as const) {
+      const args = [
+        "inspect-evidence-bundle",
+        JSON.stringify({ path, detail: "summary", compact, offset, limit: 2 }),
+      ];
+      const summary = await cli.run({ arguments: [...args, "--json"] });
+      expect(summary.json).toMatchObject({
+        kind: compact
+          ? "evidence-bundle-summary-compact"
+          : "evidence-bundle-summary",
+      });
       const result = await cli.run({
         arguments: [
-          "inspect-evidence-bundle",
-          JSON.stringify({ path, detail: "summary", offset, limit: 1 }),
+          ...args,
           "--format",
           format,
           "--filter-output",
@@ -103,10 +122,12 @@ cliTest(
       const [metadata, ...rows] = result.stdout.trimEnd().split(/\r?\n/u);
       expect(
         JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)).pagination,
-      ).toEqual({ offset, limit: 1, next_offset, matching_records: 2 });
+      ).toEqual({ offset, limit: 2, next_offset, matching_records: 4 });
       expect(rows).toEqual([
         "evidence_id",
-        bundle.records[offset]!.evidence_id,
+        ...bundle.records
+          .slice(offset, offset + 2)
+          .map((row) => row.evidence_id),
       ]);
     }
   },
