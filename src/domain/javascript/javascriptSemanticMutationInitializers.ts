@@ -263,6 +263,16 @@ const scopeEffectOwners = new WeakMap<
   }
 >();
 
+export const semanticPlainTopLevelStatementPosition = (
+  node: t.Node | undefined,
+  state: JavaScriptSemanticAnalysisState,
+): { readonly owner: t.Node; readonly index: number } | null => {
+  if (node === undefined || scopeEffectOwners.has(node)) return null;
+  const position = topLevelStatementPosition(node, state.parentsByNode);
+  if (position === null || position.owner !== state.program) return null;
+  return { owner: position.owner, index: position.index };
+};
+
 const semanticScopeEffect = (
   scope: t.Node,
   positionOwner: t.Node,

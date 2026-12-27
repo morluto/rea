@@ -750,6 +750,12 @@ export const bindingHasMemberWritesAtOrBefore = (
       paths.some((path) => semanticEffectPathMatches(effect.path, path)),
   );
 
+export const bindingMemberWritesMatching = (
+  binding: JavaScriptSemanticBindingState,
+  matches: (effectPath: JavaScriptSemanticPropertyPath) => boolean,
+): readonly JavaScriptSemanticMemberEffect[] =>
+  binding.memberWrites.filter((effect) => matches(effect.path));
+
 export const bindingHasEscapesMatching = (
   binding: JavaScriptSemanticBindingState,
   matches: (effectPath: JavaScriptSemanticPropertyPath) => boolean,

@@ -37,12 +37,16 @@ import {
   hasFreshProjectedReceiver,
   semanticProjectedSourcesAtRead,
 } from "./javascriptSemanticProjectedSources.js";
-import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
+import {
+  semanticBindingAtRead,
+  semanticPlainTopLevelStatementPosition,
+} from "./javascriptSemanticMutationInitializers.js";
 import {
   bindingHasEscapesMatching,
   bindingHasMemberWrites,
   bindingHasMemberWritesAtOrBefore,
   bindingHasMemberWritesMatching,
+  bindingMemberWritesMatching,
   opaqueCodeMayRebindBinding,
   semanticBindingEscapesMayPrecede,
   semanticBindingMemberWritesMayPrecede,
@@ -720,6 +724,17 @@ interface ExpressModuleBindingRef {
   readonly binding: JavaScriptSemanticBindingState;
   readonly objectKind: "namespace" | "exports";
 }
+interface IndexedModuleSlotWrite {
+  readonly binding: JavaScriptSemanticBindingState;
+  readonly objectKind: "namespace" | "exports";
+  readonly index: number;
+}
+
+interface SlotWritePositionIndex {
+  readonly topLevelByIndex: readonly IndexedModuleSlotWrite[];
+  readonly unindexed: readonly Omit<IndexedModuleSlotWrite, "index">[];
+}
+
 interface ExpressHelperContext {
   readonly cache: Map<t.Node, boolean>;
   readonly moduleBindings: readonly ExpressModuleBindingRef[];
@@ -728,6 +743,7 @@ interface ExpressHelperContext {
     string,
     readonly ExpressModuleBindingRef[]
   >;
+  readonly slotWriteIndexCache: Map<string, SlotWritePositionIndex>;
   readonly siblingSlotBindingsCache: Map<
     string,
     {
@@ -777,6 +793,7 @@ const createExpressHelperContext = (
       bindingHasMemberWrites(binding),
     ),
     slotRelevantBindingsCache: new Map(),
+    slotWriteIndexCache: new Map(),
     siblingSlotBindingsCache: new Map(),
     effectBuckets,
   };
@@ -804,6 +821,45 @@ const isUnmodifiedExpressHelperCall = (
   const verdict = computeUnmodifiedExpressHelperCall(entryNode, index, helpers);
   helpers.cache.set(entryNode, verdict);
   return verdict;
+};
+const expressFactoryCalleeSlotUnmodified = (
+  entryNode: t.CallExpression | t.OptionalCallExpression,
+  index: JavaScriptBindingIndex,
+): boolean => {
+  const callee = unwrapJavaScriptExpression(entryNode.callee).node;
+  const calleeKeys: string[] = [];
+  let calleeRoot: t.Node = callee;
+  while (
+    t.isMemberExpression(calleeRoot) ||
+    t.isOptionalMemberExpression(calleeRoot)
+  ) {
+    const key = semanticStaticPropertyKey(
+      calleeRoot.property,
+      calleeRoot.computed,
+    );
+    if (key === null) return true;
+    calleeKeys.unshift(key);
+    let objectNode = unwrapJavaScriptExpression(calleeRoot.object).node;
+    while (
+      t.isSequenceExpression(objectNode) &&
+      objectNode.expressions.length > 0
+    )
+      objectNode = unwrapJavaScriptExpression(
+        objectNode.expressions.at(-1)!,
+      ).node;
+    calleeRoot = objectNode;
+  }
+  if (!t.isIdentifier(calleeRoot)) return true;
+  const calleeBinding = index.bindingForReferenceAt(calleeRoot);
+  if (calleeBinding === undefined) return false;
+  for (const write of semanticBindingMemberWritesMayPrecede(
+    index.bindings,
+    calleeBinding,
+    entryNode,
+  )) {
+    if (isPropertyPathPrefix(write.path, calleeKeys)) return false;
+  }
+  return true;
 };
 const isProvenExpressReceiverEscape = (
   effect: Pick<
@@ -926,44 +982,10 @@ const bindingPrototypeSlotsUnmodified = (
     )
       continue;
     const callee = unwrapJavaScriptExpression(entry.node.callee).node;
-    const calleeKind = expressFactoryKind(callee, index);
-    const calleeKeys: string[] = [];
-    let calleeRoot: t.Node = callee;
-    while (
-      t.isMemberExpression(calleeRoot) ||
-      t.isOptionalMemberExpression(calleeRoot)
-    ) {
-      const key = semanticStaticPropertyKey(
-        calleeRoot.property,
-        calleeRoot.computed,
-      );
-      if (key === null) {
-        calleeKeys.length = 0;
-        break;
-      }
-      calleeKeys.unshift(key);
-      calleeRoot = unwrapJavaScriptExpression(calleeRoot.object).node;
-    }
-    const calleeBinding = t.isIdentifier(calleeRoot)
-      ? index.bindingForReferenceAt(calleeRoot)
-      : undefined;
-    let calleeSlotModified = calleeBinding === undefined;
-    if (calleeBinding !== undefined) {
-      for (const write of semanticBindingMemberWritesMayPrecede(
-        state,
-        calleeBinding,
-        entry.node,
-      )) {
-        if (isPropertyPathPrefix(write.path, calleeKeys)) {
-          calleeSlotModified = true;
-          break;
-        }
-      }
-    }
     if (
-      calleeSlotModified ||
-      (calleeKind === undefined &&
-        !isUnmodifiedExpressHelperCall(entry.node, index, helpers))
+      expressFactoryKind(callee, index) === undefined
+        ? !isUnmodifiedExpressHelperCall(entry.node, index, helpers)
+        : !expressFactoryCalleeSlotUnmodified(entry.node, index)
     )
       continue;
     const key = escapeEffectKey(entry.timing, entry.path);
@@ -1004,6 +1026,45 @@ const slotRelevantModuleBindings = (
   helpers.slotRelevantBindingsCache.set(cacheKey, relevant);
   return relevant;
 };
+const slotWritePositionIndex = (
+  helpers: ExpressHelperContext,
+  slotPaths: readonly (readonly string[])[],
+  state: JavaScriptBindingIndex["bindings"],
+): SlotWritePositionIndex => {
+  const cacheKey = JSON.stringify(slotPaths);
+  const cached = helpers.slotWriteIndexCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const topLevelByIndex: IndexedModuleSlotWrite[] = [];
+  const unindexed: SlotWritePositionIndex["unindexed"][number][] = [];
+  for (const { binding, objectKind } of helpers.writtenModuleBindings) {
+    const matchingWrites = bindingMemberWritesMatching(binding, (writePath) =>
+      slotPaths.some((slotPath) => {
+        const defaultSlotPath = ["default", ...slotPath];
+        return objectKind === "namespace"
+          ? isPropertyPathPrefix(writePath, slotPath) ||
+              isPropertyPathPrefix(writePath, defaultSlotPath)
+          : isPropertyPathPrefix(writePath, slotPath);
+      }),
+    );
+    for (const write of matchingWrites) {
+      const position = semanticPlainTopLevelStatementPosition(
+        write.node,
+        state,
+      );
+      if (position === null) unindexed.push({ binding, objectKind });
+      else
+        topLevelByIndex.push({
+          binding,
+          objectKind,
+          index: position.index,
+        });
+    }
+  }
+  topLevelByIndex.sort((left, right) => left.index - right.index);
+  const computed = { topLevelByIndex, unindexed };
+  helpers.slotWriteIndexCache.set(cacheKey, computed);
+  return computed;
+};
 const moduleBindingsPrototypeSlotsUnmodified = (
   helpers: ExpressHelperContext,
   slotPaths: readonly (readonly string[])[],
@@ -1012,12 +1073,42 @@ const moduleBindingsPrototypeSlotsUnmodified = (
   index: JavaScriptBindingIndex,
 ): boolean => {
   const state = index.bindings;
-  const relevantBindings = slotRelevantModuleBindings(helpers, slotPaths);
+  const candidateBindings = new Map<
+    JavaScriptSemanticBindingState,
+    "namespace" | "exports"
+  >();
+  const sitePosition = semanticPlainTopLevelStatementPosition(site, state);
+  if (sitePosition === null) {
+    for (const { binding, objectKind } of slotRelevantModuleBindings(
+      helpers,
+      slotPaths,
+    ))
+      if (!candidateBindings.has(binding))
+        candidateBindings.set(binding, objectKind);
+  } else {
+    const writeIndex = slotWritePositionIndex(helpers, slotPaths, state);
+    for (const { binding, objectKind } of writeIndex.unindexed)
+      if (!candidateBindings.has(binding))
+        candidateBindings.set(binding, objectKind);
+    const entries = writeIndex.topLevelByIndex;
+    let low = 0;
+    let high = entries.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (entries[mid]!.index <= sitePosition.index) low = mid + 1;
+      else high = mid;
+    }
+    for (let i = 0; i < low; i++) {
+      const entry = entries[i]!;
+      if (!candidateBindings.has(entry.binding))
+        candidateBindings.set(entry.binding, entry.objectKind);
+    }
+  }
   const namespaceQueryPaths = slotPaths.flatMap((slotPath) => [
     slotPath,
     ["default", ...slotPath],
   ]);
-  for (const { binding: moduleBinding, objectKind } of relevantBindings) {
+  for (const [moduleBinding, objectKind] of candidateBindings) {
     const objectQueryPaths =
       objectKind === "namespace" ? namespaceQueryPaths : slotPaths;
     if (

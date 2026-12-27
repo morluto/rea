@@ -2955,6 +2955,59 @@ it.each([
   },
 );
 
+it.each([
+  {
+    source: `import e from "express"; const app = e(); (0, e).json(); app.get("/health", h);`,
+    sourcePath: "server.mjs",
+    expected: "/health",
+  },
+  {
+    source: `const e = require("express"); const app = e(); (0, e).json(); app.get("/health", h);`,
+    sourcePath: "server.cjs",
+    expected: "/health",
+  },
+  {
+    source: `import e from "express"; const app = e(); (0, e).Router(); app.get("/health", h);`,
+    sourcePath: "server.mjs",
+    expected: "/health",
+  },
+])(
+  "still emits routes after wrapped or sequence-composed unchanged Express calls: %s",
+  ({ source, sourcePath, expected }) => {
+    const facts = analyze(source, undefined, sourcePath);
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([expected]);
+  },
+);
+
+it.each([
+  {
+    source: `const e = require("express"); const app = e(); e.Router = custom; e.Router(); app.get("/fake", h);`,
+    sourcePath: "server.cjs",
+  },
+  {
+    source: `import e from "express"; const app = e(); e.Router = custom; (0, e).Router(); app.get("/fake", h);`,
+    sourcePath: "server.mjs",
+  },
+  {
+    source: `import e from "express"; const app = e(); e.json = custom; (0, e).json(); app.get("/fake", h);`,
+    sourcePath: "server.mjs",
+  },
+])(
+  "does not treat replaced factory or helper slots behind wrappers or CJS bindings as safe escapes: %s",
+  ({ source, sourcePath }) => {
+    const facts = analyze(source, undefined, sourcePath);
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([]);
+  },
+);
+
 it("does not run cross-binding slot queries for prototype writes made only after all routes", () => {
   const count = 12;
   const imports = Array.from(
@@ -2978,6 +3031,7 @@ it("does not run cross-binding slot queries for prototype writes made only after
     Array.from({ length: count }, (_, index) => `e${index}`),
   );
   const spy = vi.spyOn(effectLog, "semanticBindingMemberWritesObservedAt");
+  const prefilterSpy = vi.spyOn(effectLog, "bindingHasMemberWritesAtOrBefore");
   try {
     const facts = analyze(source, undefined, "server.mjs");
     const paths = facts.candidates
@@ -2992,8 +3046,16 @@ it("does not run cross-binding slot queries for prototype writes made only after
         binding.definitions.some(({ kind }) => kind === "import"),
     );
     expect(crossBindingCalls.length).toBe(0);
+    const prefilterCalls = prefilterSpy.mock.calls.filter(
+      ([, binding, , paths]) =>
+        importNames.has(binding.name) &&
+        binding.definitions.some(({ kind }) => kind === "import") &&
+        paths.some((path) => path.includes("get")),
+    );
+    expect(prefilterCalls.length).toBe(0);
   } finally {
     spy.mockRestore();
+    prefilterSpy.mockRestore();
   }
 });
 
