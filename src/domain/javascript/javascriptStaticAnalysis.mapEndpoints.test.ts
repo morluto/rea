@@ -135,6 +135,7 @@ it.each([
   'const listeners = new Map(); const on = (channel, listener) => { listeners.set(channel, listener); }; on("app:ready", handler); listeners.get("app:ready"); listeners.delete("app:ready")',
   'const seen = new Set(); seen.add("key"); seen.delete("/accounts"); const cache = new WeakMap(); cache.set(key, value); cache.get("/accounts"); const refs = new WeakSet(); refs.add(key); refs.delete("/accounts")',
   'const records = new Map(); records.set("a", 1), flag && records.set("b", 2), flag ? records.set("c", 3) : records.set("d", 4); records.set("e", 5) || done(); records.set("f", 6) ? a() : b(); records.get("/accounts")',
+  'const used = new Map(), records = new Map(); const kept = flag && (records.set("a", 1) || done(), other || used.set("b", 2)); records.set("c", 3) || done(); records.get("/accounts")',
 ])("omits a proven keyed-collection lookup: %s", (source) => {
   expect(
     analyzeJavaScriptStaticSource(`${source}; fetch("/network");`).endpoints,
@@ -154,6 +155,7 @@ it.each([
   'const seen = new Set(); seen.add("k").delete = fetch; seen.delete("/accounts")',
   'const records = new Map(); const alias = records.set("k", 1); alias.get = fetch; records.get("/accounts")',
   'const records = new Map(); const alias = (records.set("a", 1), flag && records.set("k", 1)); alias.get = fetch; records.get("/accounts")',
+  'const records = new Map(), other = new Map(); const alias = flag && (other.set("a", 1) || done(), records.set("k", 1)); alias.get = fetch; other.get("/other"); records.get("/accounts")',
   'const records = new Map(); const add = (key) => records.set(key, 1); add("k").get = fetch; records.get("/accounts")',
   'const records = new Map(); patch(records.set("k", 1)); records.get("/accounts")',
   'Map.prototype.set = function () { this.get = fetch; return this; }; const records = new Map(); records.set("k", 1); records.get("/accounts")',

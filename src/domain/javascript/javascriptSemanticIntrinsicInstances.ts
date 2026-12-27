@@ -138,30 +138,46 @@ const KEYED_COLLECTION_LOOKUPS = KEYED_COLLECTION_ENTRY_CALLS.map(
   }),
 );
 
-const KEYED_COLLECTION_DISCARDED_ENTRY_CALLS = KEYED_COLLECTION_ENTRY_CALLS.map(
-  (intrinsic) => ({
+const KEYED_COLLECTION_RECEIVER_RETURNING_CALLS =
+  KEYED_COLLECTION_ENTRY_CALLS.map((intrinsic) => ({
     ...intrinsic,
-    methods: [
-      ...intrinsic.methods,
-      ...(intrinsic.receiverReturningMethods ?? []),
-    ],
-  }),
-);
+    methods: intrinsic.receiverReturningMethods ?? [],
+  }));
+
+const discardedResults = new WeakMap<
+  JavaScriptSemanticAnalysisState,
+  WeakMap<t.Node, boolean>
+>();
 
 const semanticResultDiscarded = (
   node: t.Node,
   bindings: JavaScriptSemanticAnalysisState,
 ): boolean => {
-  const parent = bindings.parentsByNode.get(node);
-  if (t.isSequenceExpression(parent) && parent.expressions.at(-1) !== node)
-    return true;
-  return (
-    t.isExpressionStatement(parent) ||
-    ((t.isSequenceExpression(parent) ||
+  const known =
+    discardedResults.get(bindings) ?? new WeakMap<t.Node, boolean>();
+  discardedResults.set(bindings, known);
+  const visited: t.Node[] = [];
+  let child = node;
+  let discarded = known.get(child);
+  while (discarded === undefined) {
+    visited.push(child);
+    const parent = bindings.parentsByNode.get(child);
+    if (
+      t.isExpressionStatement(parent) ||
+      (t.isSequenceExpression(parent) && parent.expressions.at(-1) !== child)
+    )
+      discarded = true;
+    else if (
+      t.isSequenceExpression(parent) ||
       t.isLogicalExpression(parent) ||
-      t.isConditionalExpression(parent)) &&
-      semanticResultDiscarded(parent, bindings))
-  );
+      t.isConditionalExpression(parent)
+    ) {
+      discarded = known.get(parent);
+      child = parent;
+    } else discarded = false;
+  }
+  for (const item of visited) known.set(item, discarded);
+  return discarded;
 };
 
 const intrinsicKeyedCollectionCall = (
@@ -193,12 +209,21 @@ export const isIntrinsicKeyedCollectionEntryCall = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   bindings: JavaScriptSemanticAnalysisState,
   index?: Pick<JavaScriptBindingIndex, "mayObserve">,
-): boolean | undefined =>
-  intrinsicKeyedCollectionCall(
-    semanticResultDiscarded(node, bindings)
-      ? KEYED_COLLECTION_DISCARDED_ENTRY_CALLS
-      : KEYED_COLLECTION_ENTRY_CALLS,
+): boolean | undefined => {
+  const proof = intrinsicKeyedCollectionCall(
+    KEYED_COLLECTION_ENTRY_CALLS,
     node,
     bindings,
     index,
   );
+  if (proof !== false) return proof;
+  const receiverProof = intrinsicKeyedCollectionCall(
+    KEYED_COLLECTION_RECEIVER_RETURNING_CALLS,
+    node,
+    bindings,
+    index,
+  );
+  return receiverProof !== false && semanticResultDiscarded(node, bindings)
+    ? receiverProof
+    : false;
+};
