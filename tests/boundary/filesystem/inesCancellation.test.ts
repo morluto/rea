@@ -46,9 +46,12 @@ const openInesReader = async (
     options.owned === true ? new OwnedFileHandle(handle) : undefined,
   );
   onTestFinished(async () => {
-    vi.restoreAllMocks();
-    await reader.close();
-    if (handle.fd >= 0) await handle.close();
+    try {
+      await reader.close();
+    } finally {
+      vi.restoreAllMocks();
+      if (handle.fd >= 0) await handle.close();
+    }
   });
   return { handle, reader };
 };
