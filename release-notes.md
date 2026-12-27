@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **setup:** prevent duplicate Copilot registrations in mixed project files ([#25635](https://github.com/morluto/rea/issues/25635))
 * **config:** Commands that passed different values for the same setting now fail. Supply a single value per setting. Identical repeats remain valid.
 * **mcp:** reject missing registration values before global flags ([#25517](https://github.com/morluto/rea/issues/25517))
 * **config:** prevent silent loss of duplicate settings during rea.json edits ([#25585](https://github.com/morluto/rea/issues/25585))
@@ -1136,6 +1137,7 @@
 * **deb:** reject empty architecture restriction tokens and empty ar member names ([#20253](https://github.com/morluto/rea/issues/20253)) ([47b4f80](https://github.com/morluto/rea/commit/47b4f8085a0a1b759764e883af6d0e660f6d5244))
 * **deb:** report an ar magic cut before its last byte as truncated ([#21837](https://github.com/morluto/rea/issues/21837)) ([1051abb](https://github.com/morluto/rea/commit/1051abbb7e7f8def7f7a3792970531a6c03e7ba5))
 * **deb:** report partial coverage for bytes after the tar end marker ([#19322](https://github.com/morluto/rea/issues/19322)) ([0133bb3](https://github.com/morluto/rea/commit/0133bb3aff8d44cf20e199fa88cdc9bf0a0d3893))
+* **deb:** report partial coverage for missing package identity fields ([#25665](https://github.com/morluto/rea/issues/25665)) ([a445f7d](https://github.com/morluto/rea/commit/a445f7d74c4fd040e68e72493c14cf77a678641d))
 * **deb:** report partial coverage for unreadable conffiles ([#20801](https://github.com/morluto/rea/issues/20801)) ([4029713](https://github.com/morluto/rea/commit/40297133bef4b3c83f923735b82cb34816a6f45b))
 * **deb:** report partial coverage for unreadable md5sums ([#20828](https://github.com/morluto/rea/issues/20828)) ([80b0766](https://github.com/morluto/rea/commit/80b076697f8792849913b30f1937e2818446c46f))
 * **deb:** report truncated gzip and zstd members as truncated ([#20947](https://github.com/morluto/rea/issues/20947)) ([e7ef919](https://github.com/morluto/rea/commit/e7ef91948be66b05eb2d2146fcf7dc38aac03cd8))
@@ -2225,6 +2227,7 @@
 * **setup:** preserve the explicitly selected Vineflower launcher ([#22027](https://github.com/morluto/rea/issues/22027)) ([bb20c96](https://github.com/morluto/rea/commit/bb20c96149eef667a6cafedc5bcbd1cbf1c8e7cd))
 * **setup:** preserve YAML prompts and escapes in Hermes, Goose and DeepSeek Harness ([#25391](https://github.com/morluto/rea/issues/25391)) ([a9acf51](https://github.com/morluto/rea/commit/a9acf51d7d7eccccf553d8cef3a5546dcf3888a4))
 * **setup:** prevent duplicate cleanup during synchronous child shutdown ([#19839](https://github.com/morluto/rea/issues/19839)) ([9470d1f](https://github.com/morluto/rea/commit/9470d1f9379846f3945454cc602a5c526424bf3b))
+* **setup:** prevent duplicate Copilot registrations in mixed project files ([#25635](https://github.com/morluto/rea/issues/25635)) ([4d79cbc](https://github.com/morluto/rea/commit/4d79cbcbe6f39dda5abbd4b11ef6a51b7992a42a))
 * **setup:** register Claude Desktop in its Claude-Data configuration ([#19245](https://github.com/morluto/rea/issues/19245)) ([96623cf](https://github.com/morluto/rea/commit/96623cfdb1fcf4fa72675515351e7c886f86f76a))
 * **setup:** repair pruned rea-agents npx launchers ([#24238](https://github.com/morluto/rea/issues/24238)) ([f2d6e32](https://github.com/morluto/rea/commit/f2d6e3236003ed5d60b2a47b83f8058ffd179909))
 * **setup:** repair registrations from pruned Bunx caches ([#24577](https://github.com/morluto/rea/issues/24577)) ([07a514d](https://github.com/morluto/rea/commit/07a514d3d3498980a9c68eb7a1864abe310f9f6b))
@@ -2330,6 +2333,7 @@
 * **tar:** read archives that start with a GNU volume label ([#24678](https://github.com/morluto/rea/issues/24678)) ([8ae28ac](https://github.com/morluto/rea/commit/8ae28acba13fa2d9dd437b93d20e7466b1d38a16))
 * **tar:** read GNU tar archives with non-UTF-8 folder lists or labels ([#25281](https://github.com/morluto/rea/issues/25281)) ([160ffbd](https://github.com/morluto/rea/commit/160ffbd7d96c069a82cea3df350ef69f0ef1d75f))
 * **tar:** read the folders of GNU incremental backups ([#25086](https://github.com/morluto/rea/issues/25086)) ([87758d0](https://github.com/morluto/rea/commit/87758d011f397024910ba77b63741d9a5802db8c))
+* **tar:** read zero-padded decimal PAX record lengths ([#25657](https://github.com/morluto/rea/issues/25657)) ([cd9f813](https://github.com/morluto/rea/commit/cd9f813686a69d33d329a144c4baf782ee905085))
 * **tar:** recognize SCHILY and Solaris sparse PAX members ([#25613](https://github.com/morluto/rea/issues/25613)) ([8a27ec8](https://github.com/morluto/rea/commit/8a27ec82d03b4f910db3d69b30c49ff09a4c03ab))
 * **tar:** report a first header cut after ustar magic as truncated ([#21277](https://github.com/morluto/rea/issues/21277)) ([a3a8d7f](https://github.com/morluto/rea/commit/a3a8d7f4e6cb830b8407c492f1c5b885ea7dbfa7))
 * **tar:** report nonzero block padding outside declared member data ([#23553](https://github.com/morluto/rea/issues/23553)) ([6544250](https://github.com/morluto/rea/commit/654425047314952c17b12f6e0e29170979ce1666))
@@ -5550,6 +5554,7 @@
 * **apk:** encode full Zip64 counts and derive fixture lengths ([#19959](https://github.com/morluto/rea/issues/19959)) ([f8d7a2f](https://github.com/morluto/rea/commit/f8d7a2f79324504a9128b86f4d24dcbb308c26be))
 * **apktool:** coordinate launcher and workspace lifecycle checks ([#24820](https://github.com/morluto/rea/issues/24820)) ([c9c50bc](https://github.com/morluto/rea/commit/c9c50bcf8e2efd46dbb83029f473cf3f6823ba74))
 * **apktool:** mark the CLI and MCP boundary suites as distinct adapters ([#20634](https://github.com/morluto/rea/issues/20634)) ([fa0d283](https://github.com/morluto/rea/commit/fa0d283d42e0026cad52c5bcb2062a9804da6d5b))
+* **apple:** check IPS key rules on the parser ([#25653](https://github.com/morluto/rea/issues/25653)) ([1696d6e](https://github.com/morluto/rea/commit/1696d6e87699639ad430a2f36a05a81b7a0a246a))
 * **apple:** check NIB identities on the decoder ([#25582](https://github.com/morluto/rea/issues/25582)) ([dab5156](https://github.com/morluto/rea/commit/dab5156f136628bd675e18d2bef4a903136d145c))
 * **apple:** compare IPS crash reports and integer limits across CLI and MCP ([#20482](https://github.com/morluto/rea/issues/20482)) ([dcbff18](https://github.com/morluto/rea/commit/dcbff18aa2e656d2a6ab9435ed7d43aa173713d8))
 * **apple:** compare keyed XML archive inspection across CLI and MCP ([#19914](https://github.com/morluto/rea/issues/19914)) ([4ecf25e](https://github.com/morluto/rea/commit/4ecf25ea164f1566e7faae0df5ed5e057d41b9e3))
@@ -6340,6 +6345,7 @@
 * **uefi:** share the provider fixture across extraction cases ([#24834](https://github.com/morluto/rea/issues/24834)) ([9422a63](https://github.com/morluto/rea/commit/9422a6386a1fdcb3d04b2a7cea5854b20ca2992e))
 * **uefi:** share worker startup interruption checks and bound commit waits ([#24829](https://github.com/morluto/rea/issues/24829)) ([06be7a2](https://github.com/morluto/rea/commit/06be7a2dc577504716e9af826d37bed16c057924))
 * **uninstall:** run project uninstall rules on the function ([#25557](https://github.com/morluto/rea/issues/25557)) ([5480edf](https://github.com/morluto/rea/commit/5480edf66d841d9a40672c04b22e192e398b5129))
+* **unityfs:** reuse a known LZMA fixture in the CLI suite ([#25682](https://github.com/morluto/rea/issues/25682)) ([b21696b](https://github.com/morluto/rea/commit/b21696b0a2f815455262f334c663fc9657cee58e))
 * **v8:** match cache headers and budget refusals across CLI and MCP ([#20484](https://github.com/morluto/rea/issues/20484)) ([0fb3db4](https://github.com/morluto/rea/commit/0fb3db4ed4f447c76eac14d255861281606d3b23))
 * validate browser comparison policies in the catalog ([#22658](https://github.com/morluto/rea/issues/22658)) ([1e8594d](https://github.com/morluto/rea/commit/1e8594d04db41c4f3a84f7ba9d7d34afe7e71c4f))
 * **verification:** force out-of-order file reads without timing assumptions ([#19307](https://github.com/morluto/rea/issues/19307)) ([5cd4789](https://github.com/morluto/rea/commit/5cd4789a9b7897a2a1e7d98c5433f0f10af45a7a))
