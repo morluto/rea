@@ -1227,6 +1227,10 @@ it.for([
     "src/domain/firmware/devicetreeParser.ts",
     ["tests/acceptance/devicetreeCli.test.ts"],
   ],
+  [
+    "src/application/wasm/WasmInterfaceComparisonService.ts",
+    ["tests/acceptance/wasmInterfaceComparison.test.ts"],
+  ],
 ] as const)(
   "keeps explicit runtime consumers selected when %s changes",
   async ([input, consumers]) => {
