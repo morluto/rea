@@ -33,7 +33,7 @@ export const readViewPages = async <
   Row,
 >(
   client: Client,
-  parent: Evidence,
+  parent: Pick<Evidence, "evidence_id">,
   view: Readonly<Record<string, unknown>> & { readonly kind: Kind },
   rowsOf: (page: ViewPage<Kind>) => readonly Row[],
 ): Promise<Row[]> => {
