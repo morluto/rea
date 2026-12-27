@@ -67,7 +67,9 @@ header before identifying the codec.
   even when another packet follows it on the same page. The reader also
   reports the OpusTags vendor when the
   comment packet is complete and the vendor string fits the fixed 4096-byte
-  root-fact bound. Regions are each examined page and, after a finished
+  root-fact bound. Longer vendor strings still receive a UTF-8 check across
+  page boundaries, with their bytes available in the page regions.
+  Regions are each examined page and, after a finished
   comment packet, `audio.bin` for the remaining bytes. OpusTags continuation
   pages must carry the continued-packet flag and the next sequence number in
   the Opus stream. A break preserves the pages already examined, reports
