@@ -63,6 +63,7 @@ import {
   PE_IMPORTS_PROVIDER,
   PE_LOAD_CONFIG_PROVIDER,
   PE_UNWIND_RANGES_PROVIDER,
+  KERNEL_SYMBOLS_PROVIDER,
   MFC_CLASSES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
@@ -554,6 +555,10 @@ export const CAPABILITY_DECLARATIONS = {
   peUnwindRanges: singleOperation(
     PE_UNWIND_RANGES_PROVIDER,
     "inspect_pe_unwind_ranges",
+  ),
+  kernelSymbols: singleOperation(
+    KERNEL_SYMBOLS_PROVIDER,
+    "inspect_kernel_symbols",
   ),
   peOverlay: singleOperation(PE_OVERLAY_PROVIDER, "inspect_pe_overlay"),
   binaryHardening: singleOperation(

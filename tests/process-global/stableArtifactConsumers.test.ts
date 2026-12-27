@@ -6,6 +6,8 @@ import { inspectMavenGradleMetadataInputSchema } from "../../src/domain/java/mav
 import { mavenPomFixture } from "../../src/java/MavenGradleMetadata.fixture.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { PeLoadConfigProvider } from "../../src/native/pe/PeLoadConfigProvider.js";
+import { KernelSymbolsProvider } from "../../src/native/kernel/KernelSymbolsProvider.js";
+import { inspectKernelSymbolsInputSchema } from "../../src/domain/native/kernelSymbols.js";
 import { PeOverlayProvider } from "../../src/native/pe/PeOverlayProvider.js";
 import { createArtifactAnalysisResources } from "../../src/providers/artifactResourceFailure.js";
 import { ReleaseExposureReader } from "../../src/artifacts/ReleaseExposureReader.js";
@@ -1443,6 +1445,7 @@ const stableArtifactProviders = [
   ["PE certificates", () => new PeCertificatesProvider()],
   ["PE load configuration", () => new PeLoadConfigProvider()],
   ["PE overlay", () => new PeOverlayProvider()],
+  ["kernel symbols", () => new KernelSymbolsProvider()],
   ["release exposure", () => new ReleaseExposureReader()],
   ["binary hardening", () => new BinaryHardeningProvider()],
   ["PE imports", () => new PeImportsProvider()],
@@ -1549,6 +1552,11 @@ const inspectFileFailure = (
   if (provider instanceof PeLoadConfigProvider)
     return provider.inspect(
       inspectPeLoadConfigInputSchema.parse({ path }),
+      options,
+    );
+  if (provider instanceof KernelSymbolsProvider)
+    return provider.inspect(
+      inspectKernelSymbolsInputSchema.parse({ path }),
       options,
     );
   if (provider instanceof PeOverlayProvider)

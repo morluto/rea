@@ -250,6 +250,12 @@ export const PE_UNWIND_RANGES_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const KERNEL_SYMBOLS_PROVIDER = Object.freeze({
+  id: "rea-kernel-symbols",
+  name: "REA kernel kallsyms table parser",
+  version: "1",
+} as const);
+
 export const MACHO_FUNCTION_STARTS_PROVIDER = Object.freeze({
   id: "rea-macho-function-starts",
   name: "REA Mach-O function-start parser",

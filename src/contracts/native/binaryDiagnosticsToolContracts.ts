@@ -34,6 +34,10 @@ import {
   inspectPeLoadConfigInputSchema,
 } from "../../domain/native/peLoadConfig.js";
 import {
+  inspectKernelSymbolsInputSchema,
+  kernelSymbolsSchema,
+} from "../../domain/native/kernelSymbols.js";
+import {
   peUnwindRangesSchema,
   inspectPeUnwindRangesInputSchema,
 } from "../../domain/native/peUnwindRanges.js";
@@ -408,6 +412,27 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Find the classes that a program can save to a file",
         input: { path: "/artifacts/program.exe", kind: "serializable" },
+      },
+    ],
+  },
+  {
+    name: "inspect_kernel_symbols",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_kernel_symbols", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Locate the kallsyms symbol-name tables (kallsyms_num_syms, names, markers, token table and token index) inside one local uncompressed Linux kernel image (a vmlinux or a raw Image) and page the symbol type letters and names. The byte order and pointer width are reported with the evidence for each. Addresses are not decoded: the address table is not read, so symbols carry no addresses. A file with no recognisable token table returns status not_found, which is an observation about those bytes and not proof of no symbols; compressed bzImage payloads are not decompressed (use inspect_kernel_build_config for the payload formats it reads). Tables that disagree with each other fail without partial success. Only the layout written since Linux 5.10 is recognised.",
+    inputSchema: inspectKernelSymbolsInputSchema,
+    outputSchema: evidenceResultOf(kernelSymbolsSchema),
+    examples: [
+      {
+        title: "Check whether a kernel carries kallsyms",
+        input: { path: "/artifacts/vmlinux", limit: 0 },
+      },
+      {
+        title: "Page the symbol names",
+        input: { path: "/artifacts/vmlinux", offset: 0, limit: 200 },
       },
     ],
   },
