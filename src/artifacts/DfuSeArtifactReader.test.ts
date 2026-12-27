@@ -306,6 +306,35 @@ it.each([27, 30, 100, 280])(
   },
 );
 
+it("preserves the offending DfuSe element size offset through extraction", async () => {
+  const directory = await createTestTempDirectory("rea-dfuse-malformed-");
+  const inputPath = join(directory, "firmware.dfu");
+  await writeFile(
+    inputPath,
+    dfuseFile({
+      targets: [
+        {
+          alternateSetting: 0,
+          elements: [{ address: 0, data: [1, 2], declaredSize: 3 }],
+        },
+      ],
+    }),
+  );
+  await expect(
+    extractArtifact({
+      inputPath,
+      inputFormat: "dfuse",
+      outputRoot: join(directory, "out"),
+      environment: process.env,
+      integrityPolicy: "record-and-continue",
+      resourceScope: closedAfterTest(new ArtifactResourceScope()),
+    }),
+  ).rejects.toMatchObject({
+    reason: "malformed",
+    parseFailure: { kind: "malformed", format: "dfuse", offset: 289 },
+  });
+});
+
 it("keeps a short DfuSe file with a wrong version outside automatic recognition", async () => {
   const path = await writeImage(
     "invalid.dfu",
@@ -317,7 +346,7 @@ it("keeps a short DfuSe file with a wrong version outside automatic recognition"
     readArtifactEntries(new DfuSeArtifactReader(path)),
   ).rejects.toMatchObject({
     reason: "malformed",
-    parseFailure: { kind: "malformed", format: "dfuse" },
+    parseFailure: { kind: "malformed", format: "dfuse", offset: 0 },
   });
 });
 it("locates bytes after a DfuSe target name without changing the name or CRC", async () => {
