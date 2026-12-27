@@ -1,5 +1,5 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, posix } from "node:path";
 
 import { describe, expect, it } from "vitest";
 import { inspectNativeAnalysisConfiguration } from "../config/parseConfig.js";
@@ -527,7 +527,7 @@ describe("doctor configured scope edge cases", () => {
     "keeps Linux launcher presence separate from %s readiness",
     async (state) => {
       const home = await createTestTempDirectory("rea-doctor-linker-");
-      const launcher = join(home, ".local/share/rea/hopper/bin/Hopper");
+      const launcher = posix.join(home, ".local/share/rea/hopper/bin/Hopper");
       if (state !== "missing") {
         await mkdir(dirname(launcher), { recursive: true });
         await writeFile(launcher, "#!/bin/sh\nexit 99\n", { mode: 0o700 });

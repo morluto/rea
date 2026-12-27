@@ -195,6 +195,21 @@ If more than one engine can open a native target, choose one with
 `--provider` on the CLI or `provider_id` in `open_binary`. See
 [provider selection](cli.md#choose-a-provider).
 
+### Prepare a support report
+
+Run `npx rea-agents support-report --json` or ask your agent to run it and
+show you the result. By default it shows only REA, SDK, runtime and system
+versions and platform information. It never opens a target or sends the report.
+
+Add `--client codex`, `--provider ghidra` or `--skill` to include the checks
+you need. Repeat `--client` or `--provider` to check more than one. The report
+leaves out paths, usernames, credentials, environment variables and detailed
+diagnostic messages. Unrecognized version text appears as `[redacted]`.
+
+To save a copy, add `--out support.json`. Review the preview before approving
+the write. If your terminal cannot prompt, add `--yes` to approve saving.
+Choose a new filename each time. Review the file before sharing it.
+
 ### Linux owned-process prerequisite
 
 On Linux, REA's shared process supervisor requires a procps-compatible `ps`

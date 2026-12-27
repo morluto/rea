@@ -1,4 +1,6 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { confirm } from "@clack/prompts";
+import { writeFile } from "node:fs/promises";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { z } from "zod";
 
@@ -38,10 +40,13 @@ import {
   renderSetupProgress,
 } from "./interactiveSetup.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
-import { logCliCommand } from "../cliLogging.js";
+import { CliOutcome, logCliCommand, logCliOutcome } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import type { Logger } from "pino";
-import { CLI_REPORT_WITH_TABLES_FORMATS } from "./cliOutput.js";
+import {
+  CLI_REPORT_WITH_TABLES_FORMATS,
+  CLI_SINGLE_REPORT_FORMATS,
+} from "./cliOutput.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import { cliInvocation } from "../application/ClientRegistrationIdentity.js";
 import { doctorSummary } from "./doctorSummary.js";
@@ -58,6 +63,7 @@ export const registerSetupCommands = (
 ): void => {
   registerSetupCommand(cli, logger, environment, savedDefaults);
   registerDoctorCommand(cli, logger, environment, savedDefaults);
+  registerSupportReportCommand(cli, logger, environment, savedDefaults);
   registerMaintenanceCommands(
     cli,
     logger,
@@ -233,6 +239,102 @@ const registerDoctorCommand = (
           },
           (report) => (report.healthy ? false : "completedReport"),
         ),
+      ),
+  });
+};
+
+const registerSupportReportCommand = (
+  cli: CliInstance,
+  logger: Logger,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  savedDefaults: ReadonlySet<string> | undefined,
+): void => {
+  registerCliCommand(cli, CLI_COMMANDS.supportReport, {
+    description:
+      "Preview a redacted support report with only the checks you select",
+    options: z.object({
+      client: z
+        .array(supportedClientSchema)
+        .default([])
+        .describe("Check this agent registration (repeatable)"),
+      provider: z
+        .array(z.enum(DOCTOR_PROVIDER_IDS))
+        .default([])
+        .describe("Check this provider's readiness (repeatable)"),
+      skill: z
+        .boolean()
+        .default(false)
+        .describe("Check the installed REA skill"),
+      out: localPathStringSchema
+        .optional()
+        .describe("Save the preview to a new JSON file after approval"),
+      yes: z
+        .boolean()
+        .default(false)
+        .describe("Approve saving the report without prompting"),
+    }),
+    alias: { yes: "y" },
+    reportFormats: CLI_SINGLE_REPORT_FORMATS,
+    run: ({ options, stdoutIsTerminal, preview }) =>
+      withCommandCancellation((signal) =>
+        logCliOutcome(logger, CLI_COMMANDS.supportReport, async () => {
+          const [{ collectSupportReportOwned }, { createSystemDoctorHost }] =
+            await Promise.all([
+              import("../application/SupportReport.js"),
+              import("../doctorRuntime.js"),
+            ]);
+          const host = createSystemDoctorHost(
+            environment,
+            signal,
+            HOST_PLATFORM,
+            savedDefaults,
+          );
+          const report = await collectSupportReportOwned(
+            host,
+            {
+              clients: options.client,
+              providers: options.provider,
+              skill: options.skill,
+            },
+            environment,
+          );
+          const { out, yes } = options;
+          if (out === undefined) return new CliOutcome(report);
+          const refuse = (message: string) => {
+            process.stderr.write(message + "\n");
+            return new CliOutcome(report, { kind: "command" });
+          };
+          if (!(await preview?.(report)))
+            return refuse(
+              "Report not saved. Show the full preview without filters or token controls to save it.",
+            );
+          if (!yes) {
+            if (!hasInteractiveTerminal(stdoutIsTerminal))
+              return refuse(
+                "Preview only. Run the same command with --yes to save the report.",
+              );
+            const approved = await confirm({
+              input: process.stdin,
+              output: process.stderr,
+              message: "Save this report to the new JSON file?",
+              initialValue: false,
+              signal,
+            });
+            if (approved !== true) return new CliOutcome(report);
+          }
+          signal.throwIfAborted();
+          try {
+            await writeFile(out, JSON.stringify(report, null, 2) + "\n", {
+              flag: "wx",
+              mode: 0o600,
+            });
+          } catch {
+            return refuse(
+              "Could not save the report. Choose a new filename in a folder you can write to.",
+            );
+          }
+          return new CliOutcome(report);
+        }),
       ),
   });
 };
