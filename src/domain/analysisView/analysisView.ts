@@ -56,7 +56,10 @@ import {
 } from "./fileStringsView.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
-import { projectDebPackageView } from "./debPackageView.js";
+import {
+  projectDebPackageView,
+  projectDebPackageViewSteps,
+} from "./debPackageView.js";
 import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
 import {
@@ -286,6 +289,10 @@ export function* prepareReportArrayProjector(
   }
   if (view.kind === "summary" && parent.operation === "inspect_nuget_nupkg") {
     const result = yield* projectNugetNupkgView.steps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_deb_package") {
+    const result = yield* projectDebPackageViewSteps(parent, view);
     return () => result;
   }
   if (
