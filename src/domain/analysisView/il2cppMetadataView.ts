@@ -237,6 +237,7 @@ export const il2cppMetadataViewItemsSchema = z.union(
 
 export const il2cppMetadataViewContextSchema = z.strictObject({
   metadata_version: il2cppMetadataObjectSchema.shape.metadata_version,
+  version_layout: il2cppMetadataObjectSchema.shape.version_layout,
   counts: countsSchema,
   binary_source: il2cppBinaryLinkSchema
     .pick({
@@ -596,6 +597,9 @@ function* projectIl2cppMetadataViewSteps(
     view,
     ...shared,
     metadata_version: report.metadata_version,
+    ...(report.version_layout === undefined
+      ? {}
+      : { version_layout: report.version_layout }),
     ...(report.binary == null
       ? {}
       : {
