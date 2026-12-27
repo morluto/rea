@@ -88,7 +88,7 @@ export class PdbProvider implements PdbPort {
             ),
           ),
         );
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(pdbFailure(cause, input, selection));
     }

@@ -58,14 +58,10 @@ export const PDB_LIMITATIONS = {
 } as const;
 
 export const inspectPdbInputSchema = z.strictObject({
-  path: absoluteLocalPathStringSchema.describe(
-    "Absolute filesystem path to an MSF 7.00 PDB file",
-  ),
+  path: absoluteLocalPathStringSchema.describe("Absolute path to a PDB"),
   pe_path: absoluteLocalPathStringSchema
     .optional()
-    .describe(
-      "Optional absolute path of one PE image whose CodeView GUID and age are compared with the PDB's",
-    ),
+    .describe("Optional PE image to compare CodeView GUID and age with"),
   max_file_bytes: z
     .number()
     .int()
@@ -73,17 +69,15 @@ export const inspectPdbInputSchema = z.strictObject({
     .max(MAX_INSPECT_PDB_READ_BYTES)
     .default(DEFAULT_STATIC_READ_BYTES)
     .describe(
-      "Maximum bytes this reader reads from each selected file: headers, directories and the streams it decodes (default 64 MiB). A file may be larger; its one hashing pass is not counted",
+      "Maximum bytes read from each selected file (default 64 MiB); the hashing pass is not counted",
     ),
   max_text_bytes: parameterBudgetSchema(PDB_NAME_TEXT_BUDGET).describe(
-    "Maximum module and object-file name bytes decoded for one returned page (default 16 MiB)",
+    "Maximum name bytes per page (default 16 MiB)",
   ),
   view: z
     .enum(["modules", "streams"])
     .default("modules")
-    .describe(
-      "List the linked modules, or the container's streams with their sizes; counts always cover both",
-    ),
+    .describe("Which list to page"),
   offset: z
     .number()
     .int()
