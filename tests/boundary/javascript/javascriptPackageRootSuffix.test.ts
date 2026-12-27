@@ -3,11 +3,10 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const requests = [
   { specifier: "legacy?x", plainName: "legacy", exports: false },
@@ -16,9 +15,9 @@ const requests = [
   { specifier: "@scope#entry/pkg", plainName: "@scope/pkg", exports: true },
 ] as const;
 
-cliTest.skipIf(process.platform === "win32")(
+it.skipIf(process.platform === "win32")(
   "keeps ESM root URL suffixes out of dependency filesystem lookup",
-  async ({ cli }) => {
+  async () => {
     const root = await createTestTempDirectory("rea-package-root-suffix-");
     const sources = {
       "main.mjs": requests
@@ -64,7 +63,7 @@ console.log(JSON.stringify(results));`,
       })),
     );
 
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    const { graph } = await analyzeJavaScriptFixtureResult(root);
     for (const { specifier } of requests)
       for (const [moduleKind, sourcePath] of [
         ["import", "main.mjs"],

@@ -1,11 +1,10 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-cliTest.for([
+it.for([
   {
     request: "../../rea-artifact/shared/window.cjs",
     status: "rejected",
@@ -13,7 +12,7 @@ cliTest.for([
   { request: "../shared/window.cjs", status: "resolved" },
 ])(
   "keeps ESM request $request within its real artifact boundary",
-  async ({ request, status }, { cli }) => {
+  async ({ request, status }) => {
     const root = await createTestTempDirectory("rea-esm-artifact-escape-");
     await writeFixtureFiles(root, {
       "a/package.json": '{"main":"main.mjs"}',
@@ -28,11 +27,7 @@ cliTest.for([
       "shared/index.html": "source-relative decoy",
       "index.html": "artifact-root decoy",
     });
-    const { graph, statistics } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      root,
-    );
+    const { graph, statistics } = await analyzeJavaScriptFixtureResult(root);
     expect(statistics.parse_failures).toBe(0);
     const imports = graph.edges.filter(
       ({ relation, properties }) =>

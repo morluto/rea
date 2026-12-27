@@ -2,12 +2,11 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 type PackageSpecifierCase = {
   readonly specifier: string;
@@ -219,7 +218,7 @@ const createPackageSpecifierFixture = async (): Promise<{
   return { root, source };
 };
 
-cliTest("resolves package self references and suffix keys", async ({ cli }) => {
+it("resolves package self references and suffix keys", async () => {
   const { root, source } = await createPackageSpecifierFixture();
   const native = await promisify(execFile)(
     process.execPath,
@@ -243,7 +242,7 @@ cliTest("resolves package self references and suffix keys", async ({ cli }) => {
     requests.map(({ value, error }) => ({ value, error })),
   );
 
-  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
   for (const { specifier, target, status } of requests)
     expect(graph.edges).toContainEqual(
       expect.objectContaining({
@@ -280,61 +279,58 @@ cliTest("resolves package self references and suffix keys", async ({ cli }) => {
     );
 });
 
-cliTest(
-  "confines legacy package traversal before URL normalization",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-package-root-traversal-");
-    const cases = [
-      { specifier: "legacy/../../outside.js", status: "resolved" },
-      {
-        specifier: "legacy/../../outside.js?cache=/../../rea-artifact/#/..",
-        status: "resolved",
-      },
-      { specifier: "legacy//../../../outside.js", status: "resolved" },
-      {
-        specifier: "legacy/../../../rea-artifact/outside.js",
-        status: "rejected",
-      },
-      {
-        specifier: "legacy/../../../../rea-artifact/outside.js",
-        status: "rejected",
-      },
-      {
-        specifier: "legacy/../.\t./.\n./rea-artifact/outside.js?cache=1#entry",
-        status: "rejected",
-      },
-    ] as const;
-    const source = cases
-      .map(({ specifier }) => `import ${JSON.stringify(specifier)};`)
-      .join("\n");
-    await writeFixtureFiles(root, {
-      "main.mjs": source,
-      "outside.js": "export default 1;",
-      "node_modules/legacy/package.json": "{}",
-    });
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    for (const { specifier, status } of cases)
-      expect(graph.edges).toContainEqual(
-        expect.objectContaining({
-          relation: "imports",
-          properties: expect.objectContaining({
-            specifier,
-            resolution_status: status,
-            resolved_path: status === "resolved" ? "outside.js" : null,
-          }),
-          evidence: expect.objectContaining({
-            ...(status === "rejected"
-              ? {
-                  limitations: expect.arrayContaining([
-                    expect.stringMatching(/escapes.*artifact root/iu),
-                  ]),
-                }
-              : {}),
-            artifact: expect.objectContaining({
-              sha256: createHash("sha256").update(source).digest("hex"),
-            }),
+it("confines legacy package traversal before URL normalization", async () => {
+  const root = await createTestTempDirectory("rea-package-root-traversal-");
+  const cases = [
+    { specifier: "legacy/../../outside.js", status: "resolved" },
+    {
+      specifier: "legacy/../../outside.js?cache=/../../rea-artifact/#/..",
+      status: "resolved",
+    },
+    { specifier: "legacy//../../../outside.js", status: "resolved" },
+    {
+      specifier: "legacy/../../../rea-artifact/outside.js",
+      status: "rejected",
+    },
+    {
+      specifier: "legacy/../../../../rea-artifact/outside.js",
+      status: "rejected",
+    },
+    {
+      specifier: "legacy/../.\t./.\n./rea-artifact/outside.js?cache=1#entry",
+      status: "rejected",
+    },
+  ] as const;
+  const source = cases
+    .map(({ specifier }) => `import ${JSON.stringify(specifier)};`)
+    .join("\n");
+  await writeFixtureFiles(root, {
+    "main.mjs": source,
+    "outside.js": "export default 1;",
+    "node_modules/legacy/package.json": "{}",
+  });
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  for (const { specifier, status } of cases)
+    expect(graph.edges).toContainEqual(
+      expect.objectContaining({
+        relation: "imports",
+        properties: expect.objectContaining({
+          specifier,
+          resolution_status: status,
+          resolved_path: status === "resolved" ? "outside.js" : null,
+        }),
+        evidence: expect.objectContaining({
+          ...(status === "rejected"
+            ? {
+                limitations: expect.arrayContaining([
+                  expect.stringMatching(/escapes.*artifact root/iu),
+                ]),
+              }
+            : {}),
+          artifact: expect.objectContaining({
+            sha256: createHash("sha256").update(source).digest("hex"),
           }),
         }),
-      );
-  },
-);
+      }),
+    );
+});

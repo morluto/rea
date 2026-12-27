@@ -4,11 +4,10 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 type SelfNameCase = {
   readonly directory: string;
@@ -153,47 +152,44 @@ console.log(JSON.stringify({ esm, require }));`;
   return root;
 };
 
-cliTest(
-  "matches self references by parsed ESM name and preserves CommonJS prefix matching",
-  async ({ cli }) => {
-    const root = await createSelfNameFixture();
-    const native = await promisify(execFile)(
-      process.execPath,
-      [join(root, "node-control.mjs")],
-      { cwd: root, timeout: 5_000 },
-    );
-    expect(JSON.parse(native.stdout)).toEqual({
-      esm: cases.map(({ esmValue }) => esmValue),
-      require: cases.map(({ requireValue }) => requireValue),
-    });
+it("matches self references by parsed ESM name and preserves CommonJS prefix matching", async () => {
+  const root = await createSelfNameFixture();
+  const native = await promisify(execFile)(
+    process.execPath,
+    [join(root, "node-control.mjs")],
+    { cwd: root, timeout: 5_000 },
+  );
+  expect(JSON.parse(native.stdout)).toEqual({
+    esm: cases.map(({ esmValue }) => esmValue),
+    require: cases.map(({ requireValue }) => requireValue),
+  });
 
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    for (const item of cases)
-      for (const [moduleKind, target] of [
-        ["import", item.esmTarget],
-        ["require", item.requireTarget],
-      ] as const) {
-        const sourcePath = `${item.directory}/main.${moduleKind === "import" ? "mjs" : "cjs"}`;
-        const source = sourceFor(item.specifier, moduleKind);
-        expect(graph.edges).toContainEqual(
-          expect.objectContaining({
-            relation: "imports",
-            properties: expect.objectContaining({
-              module_link_kind: moduleKind,
-              specifier: item.specifier,
-              resolved_path: target,
-              resolution_status: "resolved",
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  for (const item of cases)
+    for (const [moduleKind, target] of [
+      ["import", item.esmTarget],
+      ["require", item.requireTarget],
+    ] as const) {
+      const sourcePath = `${item.directory}/main.${moduleKind === "import" ? "mjs" : "cjs"}`;
+      const source = sourceFor(item.specifier, moduleKind);
+      expect(graph.edges).toContainEqual(
+        expect.objectContaining({
+          relation: "imports",
+          properties: expect.objectContaining({
+            module_link_kind: moduleKind,
+            specifier: item.specifier,
+            resolved_path: target,
+            resolution_status: "resolved",
+          }),
+          evidence: expect.objectContaining({
+            artifact: expect.objectContaining({
+              sha256: createHash("sha256").update(source).digest("hex"),
             }),
-            evidence: expect.objectContaining({
-              artifact: expect.objectContaining({
-                sha256: createHash("sha256").update(source).digest("hex"),
-              }),
-              location: expect.objectContaining({
-                value: expect.objectContaining({ source: sourcePath }),
-              }),
+            location: expect.objectContaining({
+              value: expect.objectContaining({ source: sourcePath }),
             }),
           }),
-        );
-      }
-  },
-);
+        }),
+      );
+    }
+});

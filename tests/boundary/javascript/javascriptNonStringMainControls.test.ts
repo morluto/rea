@@ -1,13 +1,12 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-cliTest.for([false, true].map((invalidJson) => ({ invalidJson })))(
+it.for([false, true].map((invalidJson) => ({ invalidJson })))(
   "separates an absent default main from malformed package JSON (invalidJson=$invalidJson)",
-  async ({ invalidJson }, { cli }) => {
+  async ({ invalidJson }) => {
     const root = await createTestTempDirectory("rea-nonstring-main-controls-");
     await writeFixtureFiles(root, {
       "a/package.json": JSON.stringify({ main: "main.cjs" }),
@@ -20,7 +19,7 @@ cliTest.for([false, true].map((invalidJson) => ({ invalidJson })))(
       ...(invalidJson ? { "b/index.js": "module.exports={};" } : {}),
       "index.html": "artifact-root decoy",
     });
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    const { graph } = await analyzeJavaScriptFixtureResult(root);
     const packages = graph.nodes.filter(({ kind }) => kind === "package");
     expect(packages).toContainEqual(
       expect.objectContaining({

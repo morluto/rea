@@ -1,12 +1,11 @@
 import { createPackageWithOptions } from "@electron/asar";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import type { JavaScriptApplicationGraph } from "../../../src/domain/javascript/javascriptApplicationGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const windowSource =
   'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");';
@@ -72,45 +71,42 @@ const launchCases = [
   },
 ] as const;
 
-cliTest.for(launchCases)(
-  "keeps launch ownership for $name",
-  async (testCase, { cli }) => {
-    const root = await createTestTempDirectory("rea-package-launch-");
-    await writeFixtureFiles(root, {
-      "a/package.json": JSON.stringify({ main: "main.cjs" }),
-      "a/main.cjs": 'require("../shared/window.cjs");',
-      "a/index.html": "first application page",
-      "b/package.json": JSON.stringify({ main: testCase.main }),
-      "b/index.html": "second application page",
-      "shared/window.cjs": windowSource,
-      "shared/index.html": "source-directory decoy",
-      ...testCase.files,
-    });
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    expectRendererOwner(graph, testCase.competing);
-    if ("entry" in testCase)
-      expect(graph.edges).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            relation: "loads",
-            properties: expect.objectContaining({
-              declared_path: testCase.main,
-              resolved_path: testCase.entry,
-              resolution_status: "resolved",
-            }),
+it.for(launchCases)("keeps launch ownership for $name", async (testCase) => {
+  const root = await createTestTempDirectory("rea-package-launch-");
+  await writeFixtureFiles(root, {
+    "a/package.json": JSON.stringify({ main: "main.cjs" }),
+    "a/main.cjs": 'require("../shared/window.cjs");',
+    "a/index.html": "first application page",
+    "b/package.json": JSON.stringify({ main: testCase.main }),
+    "b/index.html": "second application page",
+    "shared/window.cjs": windowSource,
+    "shared/index.html": "source-directory decoy",
+    ...testCase.files,
+  });
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  expectRendererOwner(graph, testCase.competing);
+  if ("entry" in testCase)
+    expect(graph.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          relation: "loads",
+          properties: expect.objectContaining({
+            declared_path: testCase.main,
+            resolved_path: testCase.entry,
+            resolution_status: "resolved",
           }),
-        ]),
-      );
-  },
-);
+        }),
+      ]),
+    );
+});
 
-cliTest.for(
+it.for(
   ["code.asar", "APP.ASAR", "app.AsAr"].map((archive) => ({
     archive,
   })),
 )(
   "keeps competing package launch owners across $archive",
-  async ({ archive }, { cli }) => {
+  async ({ archive }) => {
     const root = await createTestTempDirectory("rea-package-archive-main-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -132,11 +128,7 @@ cliTest.for(
       join(application, `resources/${archive}`),
       {},
     );
-    const { graph } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      application,
-    );
+    const { graph } = await analyzeJavaScriptFixtureResult(application);
     expectRendererOwner(graph, true);
     expect(graph.edges).toEqual(
       expect.arrayContaining([
