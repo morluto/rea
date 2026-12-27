@@ -92,7 +92,10 @@ import { z } from "zod";
 import { projectBrowserScenarioView } from "./browserScenarioView.js";
 import { projectNativeUiScenarioView } from "./nativeUiScenarioView.js";
 import { projectNativeLoadImageView } from "./nativeLoadImageView.js";
-import { projectDesktopApplicationView } from "./desktopApplicationView.js";
+import {
+  projectDesktopApplicationView,
+  projectDesktopApplicationViewSteps,
+} from "./desktopApplicationView.js";
 
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "./analysisViewErrors.js";
@@ -104,7 +107,10 @@ import {
   parseOwnedJavaScriptApplicationAnalysisSteps,
   type JavaScriptApplicationAnalysisResult,
 } from "../javascript/javascriptApplicationAnalysis.js";
-import { projectBinaryLayoutView } from "./binaryLayoutView.js";
+import {
+  projectBinaryLayoutView,
+  projectBinaryLayoutViewSteps,
+} from "./binaryLayoutView.js";
 import {
   projectJavaScriptApplicationView,
   projectJavaScriptApplicationViewSteps,
@@ -264,6 +270,13 @@ export function* prepareReportArrayProjector(
     case "summary": {
       if (
         view.kind === "summary" &&
+        parent.operation === "inspect_desktop_application"
+      ) {
+        const result = yield* projectDesktopApplicationViewSteps(parent, view);
+        return () => result;
+      }
+      if (
+        view.kind === "summary" &&
         parent.operation === EXTRACT_ARTIFACT_OPERATION
       ) {
         const result = yield* projectArtifactExtractionViewSteps(parent, view);
@@ -311,15 +324,35 @@ const parsed = <Value>(
   };
 };
 
+const readBinaryLayout = createAnalysisViewResultReader({
+  safeParse: safeParseOwnedBinaryLayout,
+});
+
+export function* prepareBinaryLayoutItemProjector(
+  parent: AnalysisViewParent,
+  view: Extract<AnalysisViewRequest, { readonly kind: "item" }>,
+): Generator<void, AnalysisViewProjection["project"]> {
+  const layout = readBinaryLayout(parent);
+  if (!layout.ok) return () => layout;
+  const result = yield* projectBinaryLayoutViewSteps(
+    parent,
+    layout.value,
+    view,
+  );
+  return () => result;
+}
+
 const retainedViewProjectors: {
   readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
 } = {
   inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
   inspect_file_strings: projectFileStringsView,
-  inspect_binary_layout: parsed(
-    { safeParse: safeParseOwnedBinaryLayout },
-    projectBinaryLayoutView,
-  ),
+  inspect_binary_layout(parent, view) {
+    const layout = readBinaryLayout(parent);
+    return layout.ok
+      ? projectBinaryLayoutView(parent, layout.value, view)
+      : layout;
+  },
   analyze_javascript_application(parent, view) {
     const analysis = readJavaScriptParent(parent);
     return analysis.ok
