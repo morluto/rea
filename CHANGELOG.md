@@ -4103,6 +4103,8 @@
 
 - Keep JavaScript member-mutation analysis working when a stored value has many possible sources. [#20033](https://github.com/morluto/rea/pull/20033). Thanks @ShuaixinHuang01.
 
+- Report conflicting main closure and prototype upvalue counts in Lua 5.3 and 5.4 bytecode while preserving both counts and the code regions. [#25649](https://github.com/morluto/rea/pull/25649). Thanks @2SinceJuly.
+
 - Attribute UniFFI metadata to the crate named by its scaffolding, while preserving namespace-scoped metadata from older libraries. [#19760](https://github.com/morluto/rea/pull/19760). Thanks @mvanhorn.
 
 - Reuse numbered attribute checks within each desktop draft sibling pairing to speed up large lists of renamed rows. [#20445](https://github.com/morluto/rea/pull/20445). Thanks @2SinceJuly.
@@ -4129,8 +4131,6 @@
 - Read a pickle whose STOP runs with a MARK still open, as Python and `torch.load` do, returning the value above the mark instead of reporting the checkpoint as malformed and hiding its callables. Thanks @mvanhorn.
 
 - Roll back shared HTML changes if page replacement fails, and report interrupted cleanup with its recovery path. [#22256](https://github.com/morluto/rea/pull/22256). Thanks @ShuaixinHuang.
-
-- Report conflicting main closure and prototype upvalue counts in Lua 5.3 and 5.4 bytecode while preserving both counts and the code regions. [#25649](https://github.com/morluto/rea/pull/25649). Thanks @2SinceJuly.
 
 - Infer a P/Invoke match for 32-bit x86 PE exports decorated as `_Name@N` with any argument size, for `stdcall` and default (`winapi`) imports. When several decorated names match, `verify_managed_native_boundaries` says so. Thanks @mvanhorn.
 
