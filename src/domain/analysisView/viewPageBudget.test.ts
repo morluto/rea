@@ -34,7 +34,10 @@ interface PagedView {
   };
   readonly rowsAt: string;
   readonly expected: readonly unknown[];
-  readonly compactFields?: readonly string[];
+  readonly compact?: {
+    readonly fields: readonly string[];
+    readonly rows: readonly unknown[];
+  };
 }
 
 const digest = "a".repeat(64);
@@ -356,7 +359,10 @@ const nativeRelocations = (): PagedView => {
       source_index: index + 1,
       record: { symbol, values: [index + 1] },
     })),
-    compactFields: [],
+    compact: {
+      fields: [],
+      rows: sourceRows.map((row) => ({ ...row, record: {} })),
+    },
   };
 };
 
@@ -397,7 +403,16 @@ const beamImports = (): PagedView => {
     expected: imports
       .slice(1, -1)
       .map((row, index) => ({ ...row, source_index: index + 1 })),
-    compactFields: ["module", "arity"],
+    compact: {
+      fields: ["module", "arity"],
+      rows: imports
+        .slice(1, -1)
+        .map(({ module, arity }, index) => ({
+          module,
+          arity,
+          source_index: index + 1,
+        })),
+    },
   };
 };
 
@@ -721,7 +736,10 @@ const desktopFiles = (): PagedView => {
     },
     rowsAt: "items",
     expected: files.slice(1),
-    compactFields: ["path"],
+    compact: {
+      fields: ["path"],
+      rows: files.slice(1).map(({ file_id, path }) => ({ file_id, path })),
+    },
   };
 };
 
@@ -830,7 +848,13 @@ const goLiterals = (): PagedView => {
     expected: items
       .slice(1)
       .map(({ value }, index) => ({ index: index + 1, value })),
-    compactFields: ["reference_count"],
+    compact: {
+      fields: ["reference_count"],
+      rows: sourceRows.map(({ source_index }) => ({
+        index: source_index,
+        reference_count: 1,
+      })),
+    },
   };
 };
 
@@ -888,7 +912,13 @@ const rustPackages = (): PagedView => {
       name,
       features: [`é${name}`],
     })),
-    compactFields: ["version"],
+    compact: {
+      fields: ["version"],
+      rows: sourceRows.map(({ source_index }) => ({
+        index: source_index,
+        version: "1.0.0",
+      })),
+    },
   };
 };
 
@@ -951,7 +981,7 @@ it.each([
 ] satisfies readonly PagedView[])(
   "keeps every selected $name row across byte-bounded pages",
   ({ operation, report, view, rowsAt, expected, ...options }: PagedView) => {
-    const { artifact, subject, sealed = false, compactFields } = options;
+    const { artifact, subject, sealed = false, compact } = options;
     const parent = {
       evidenceId: `ev_${digest}`,
       operation,
@@ -966,15 +996,18 @@ it.each([
     };
     expect(readProjectedPages(parent, view, rowsAt)).toMatchObject(expected);
 
-    if (compactFields === undefined) return;
-    const compact = projectView(parent, {
+    if (compact === undefined) return;
+    const page = projectView(parent, {
       ...view,
-      fields: compactFields,
+      fields: compact.fields,
       offset: 0,
       limit: 64,
     });
-    expect(viewPageRows(compact, rowsAt)).toHaveLength(expected.length);
-    expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThanOrEqual(
+    expect(viewPageRows(page, rowsAt)).toEqual(compact.rows);
+    expect(page).toMatchObject({
+      coverage: { total: expected.length, next_offset: null },
+    });
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
       ANALYSIS_VIEW_PAGE_BYTES,
     );
   },
