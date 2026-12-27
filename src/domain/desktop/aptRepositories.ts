@@ -452,6 +452,7 @@ const trimDeb822Line = (value: string): string =>
 export const deb822Paragraphs = (
   text: string | Buffer,
   limit = Number.POSITIVE_INFINITY,
+  onDuplicate?: (name: string) => void,
 ): ReadonlyMap<string, string>[] => {
   if (limit <= 0) return [];
   const found: Map<string, string>[] = [];
@@ -494,6 +495,7 @@ export const deb822Paragraphs = (
       const colon = line.indexOf(":");
       if (colon <= 0) continue;
       last = trimDeb822Line(line.slice(0, colon)).toLowerCase();
+      if (onDuplicate !== undefined && current.has(last)) onDuplicate(last);
       current.set(last, trimDeb822Line(line.slice(colon + 1)));
     }
   }
