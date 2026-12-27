@@ -408,6 +408,7 @@ function createCoverageMerger(coverage, reportCount) {
 
 const readOnlyReporters = new Set([
   "text",
+  "text-summary",
   fileURLToPath(new URL("./coverage-files-reporter.mjs", import.meta.url)),
 ]);
 

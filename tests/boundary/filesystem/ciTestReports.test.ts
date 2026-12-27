@@ -2618,7 +2618,9 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   await expect(
     run([
       ...merge,
+      "--coverage.reporter=text",
       `--coverage.reporter=${coverageFiles}`,
+      "--coverage.reporter=text-summary",
       "--coverage.thresholds.functions=100",
     ]),
   ).rejects.toMatchObject({
