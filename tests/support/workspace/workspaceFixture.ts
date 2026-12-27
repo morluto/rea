@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-/** An isolated filesystem and environment projection owned by one test. */
+import { normalizeTestTemporaryPrefix } from "../../../scripts/lib/test-temporary-ownership.mjs";
+
 export interface TestWorkspace {
   readonly root: string;
   readonly home: string;
@@ -12,7 +13,6 @@ export interface TestWorkspace {
   write(relativePath: string, contents: string | Uint8Array): Promise<string>;
 }
 
-/** Remove a workspace previously returned by createTestWorkspace. */
 export const removeTestWorkspace = async (root: string): Promise<void> => {
   await rm(root, {
     recursive: true,
@@ -22,13 +22,14 @@ export const removeTestWorkspace = async (root: string): Promise<void> => {
   });
 };
 
-/** Create one isolated workspace for a fixture composition root. */
 export const createTestWorkspace = async (
   prefix = "rea-test-workspace-",
 ): Promise<TestWorkspace> => {
   const canonicalTemporaryRoot = await realpath(tmpdir());
   const root = await realpath(
-    await mkdtemp(join(canonicalTemporaryRoot, prefix)),
+    await mkdtemp(
+      join(canonicalTemporaryRoot, normalizeTestTemporaryPrefix(prefix)),
+    ),
   );
   const home = join(root, "home");
   const xdgConfigHome = join(root, "xdg", "config");

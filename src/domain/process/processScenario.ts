@@ -1,35 +1,51 @@
-import { createHash } from "node:crypto";
-import canonicalize from "canonicalize";
+import { canonicalJsonSerializer } from "../canonicalDigest.js";
 import { z } from "zod";
+import { jsonRecordSchema } from "../jsonRecord.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
+import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
-const positiveBudget = z.number().int().safe().positive();
-/** Read the explicitly committed output budget without applying scenario defaults. */
+const positiveBudget = z.int().safe().positive();
+export const DEFAULT_PROCESS_OUTPUT_BYTES = 1_000_000;
+
+export const processOutputBytesLimit = (
+  effectiveValue: number,
+): AnalysisParameterLimit => ({
+  control_kind: "parameter",
+  parameter: "limits.output_bytes",
+  effective_value: effectiveValue,
+  unit: "bytes",
+  minimum: 1,
+  maximum: Number.MAX_SAFE_INTEGER,
+  default_value: DEFAULT_PROCESS_OUTPUT_BYTES,
+  applies_at: "next_call",
+});
 export const processScenarioOutputBudgetProjectionSchema = z
   .object({ output_bytes: positiveBudget })
   .passthrough();
-/**
- * Maximum xterm backing cells for one visible-plus-scrollback buffer. Each
- * xterm BufferLine stores three Uint32 words per cell (12 MB at this cap),
- * before row objects, serialization strings, and retained frame copies.
- */
 export const PROCESS_TERMINAL_CELL_BUDGET = 1_000_000;
-const timedEventBase = { at_ms: z.number().int().safe().nonnegative() };
+export const PROCESS_TERMINAL_MIN_COLUMNS = 2;
+const timedEventBase = { at_ms: z.int().safe().nonnegative() };
+const timedControlEventSchemas = () =>
+  [
+    z.strictObject({
+      ...timedEventBase,
+      type: z.literal("resize"),
+      columns: z.int().min(PROCESS_TERMINAL_MIN_COLUMNS).max(65_535),
+      rows: z.int().min(1).max(65_535),
+    }),
+    z.strictObject({
+      ...timedEventBase,
+      type: z.literal("signal"),
+      signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
+    }),
+  ] as const;
 const reservedRunIdEnvironmentName = "REA_PROCESS_RUN_ID";
 const ENVIRONMENT_NAME_CHARACTER = "[^=\\x00]";
 
-/**
- * Nonempty environment names other than the reserved run identifier. The
- * exclusion is spelled as a complement instead of a negative look-ahead,
- * because RE2 and Rust schema validators reject look-around and would refuse
- * every tool in the advertised catalog.
- */
 const environmentNamePattern = (reserved: string): RegExp => {
-  // After the complete reserved name, at least one more character is needed.
   let rest = `${ENVIRONMENT_NAME_CHARACTER}+`;
   for (let index = reserved.length - 1; index >= 0; index -= 1) {
     const character = reserved[index] ?? "";
-    // Diverge here, match the next reserved character, or (after a nonempty
-    // prefix) end the name early.
     const choice = `[^=\\x00${character}]${ENVIRONMENT_NAME_CHARACTER}*|${character}${rest}`;
     rest = index === 0 ? choice : `(?:${choice})?`;
   }
@@ -45,12 +61,24 @@ const environmentName = z
         ? `${reservedRunIdEnvironmentName} is reserved by the process adapter`
         : "Environment names cannot contain '=' or NUL",
   });
+const unsupportedPtyEnvironmentName = "__proto__";
+const ptyEnvironmentName = environmentName.regex(
+  environmentNamePattern(unsupportedPtyEnvironmentName),
+  {
+    error:
+      "The installed PTY backend cannot preserve the __proto__ environment name; pass it through /usr/bin/env instead.",
+  },
+);
 const childProcessString = z
   .string()
   .regex(
     /^[^\x00]*$/u,
     "Values passed to operating-system APIs cannot contain NUL",
   );
+const processEnvironmentSchema = jsonRecordSchema(
+  childProcessString,
+  ptyEnvironmentName,
+);
 
 const fitsProcessTerminalCellBudget = (
   columns: number,
@@ -72,37 +100,43 @@ export const normalizationSchema = z.object({
   ),
 });
 
-/** Compute a canonical SHA-256 commitment independent of object key order. */
-export const digestProcessCommitment = (value: unknown): string => {
-  const serialized = canonicalize(value);
-  if (serialized === undefined)
-    throw new TypeError("Process capture commitment is not canonical JSON");
-  return createHash("sha256").update(serialized).digest("hex");
-};
+const serializeCommitment = canonicalJsonSerializer(
+  "Process capture commitment is not canonical JSON",
+);
+
+export const digestProcessCommitment = (value: unknown): string =>
+  sha256Hex(serializeCommitment(value));
+
+export const sensitiveProcessInputProjection = (data: string) => ({
+  data: "",
+  sensitive: true as const,
+  input_bytes: Buffer.byteLength(data),
+});
 
 const committedScenarioEvents = (
   events: ProcessScenario["events"],
   includeSensitiveInputLength: boolean,
-): ProcessScenario["events"] =>
+) =>
   events.map((event) =>
     event.type === "input" && event.sensitive
       ? {
           ...event,
-          data: includeSensitiveInputLength
-            ? `<redacted-input:${String(Buffer.byteLength(event.data))}-bytes>`
-            : "<redacted-input>",
+          ...(includeSensitiveInputLength
+            ? sensitiveProcessInputProjection(event.data)
+            : { data: "" }),
         }
       : event,
   );
 
-/** Build the caller-selected scenario projection committed by process-capture Evidence. */
 export const processScenarioCommitment = (
   scenario: ProcessScenario,
   executableSha256?: string,
 ): Readonly<Record<string, unknown>> => {
-  // A zero interval is today's immediate kill; leaving it out keeps the
-  // committed identity of every scenario that predates the field unchanged.
-  const { finalization_ms: finalizationMs, ...committed } = scenario;
+  const {
+    dry_run: _dryRun,
+    finalization_ms: finalizationMs,
+    ...committed
+  } = scenario;
   return {
     ...committed,
     ...(finalizationMs > 0 ? { finalization_ms: finalizationMs } : {}),
@@ -111,7 +145,6 @@ export const processScenarioCommitment = (
   };
 };
 
-/** Project observation settings shared by capture and reconstruction. */
 export const processComparisonContract = (
   scenario: ProcessScenario,
 ): Readonly<Record<string, unknown>> => ({
@@ -120,9 +153,6 @@ export const processComparisonContract = (
   ambient_environment: "unknown",
   filesystem_observation_paths: scenario.filesystem_observation_paths,
   terminal: scenario.terminal,
-  // Input bytes are intentionally absent from compatibility identity. Their
-  // redacted observations remain unknown, so equal commitments never imply
-  // that two secret values were the same.
   events: committedScenarioEvents(scenario.events, false),
   timeout_ms: scenario.timeout_ms,
   idle_timeout_ms: scenario.idle_timeout_ms,
@@ -132,11 +162,18 @@ export const processComparisonContract = (
     : {}),
   limits: scenario.limits,
   normalization: scenario.normalization,
+  terminal_observation_version: "deferred-rendered-journal-v1",
+  ...(scenario.events.some((event) => event.type === "input" && event.sensitive)
+    ? { sensitive_input_redaction_version: "literal-terminal-input-v1" }
+    : {}),
+  ...(scenario.normalization.pids
+    ? { pid_normalization_version: "sampled-identifiers-v2" }
+    : {}),
   ...(scenario.normalization.paths
-    ? { path_normalization_version: "longest-original-paths-v1" }
+    ? { path_normalization_version: "path-component-boundaries-v4" }
     : {}),
   ...(scenario.normalization.ports
-    ? { port_normalization_version: "contextual-endpoints-v2" }
+    ? { port_normalization_version: "contextual-endpoints-v4" }
     : {}),
   ...(scenario.normalization.patterns.length > 0
     ? { pattern_normalization_version: "literal-replacements-v1" }
@@ -144,27 +181,33 @@ export const processComparisonContract = (
   rendered_line_format: "trailing-spaces-trimmed-v1",
 });
 
-/**
- * Boundary schema for one bounded process experiment.
- * Defaults are part of the evidence contract and must remain deterministic.
- */
 export const processScenarioSchema = z
   .strictObject({
     executable: childProcessString.min(1),
     arguments: z.array(childProcessString).default([]),
+    dry_run: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Validate and return the resolved scenario without launching it. A planned result is not capture Evidence and records no process observation.",
+      ),
     working_directory: childProcessString.default("."),
-    environment: z.record(environmentName, childProcessString).default({}),
+    environment: processEnvironmentSchema.default({}),
     filesystem_observation_paths: z
       .array(childProcessString.min(1))
       .default([]),
     terminal: z
       .strictObject({
-        columns: z.number().int().min(1).max(65_535).default(80),
-        rows: z.number().int().min(1).max(65_535).default(24),
-        scrollback: z.number().int().safe().nonnegative().default(1_000),
+        columns: z
+          .int()
+          .min(PROCESS_TERMINAL_MIN_COLUMNS)
+          .max(65_535)
+          .default(80),
+        rows: z.int().min(1).max(65_535).default(24),
+        scrollback: z.int().safe().nonnegative().default(1_000),
       })
       .describe(
-        "The visible terminal and scrollback together must use at most 1,000,000 xterm renderer cells: columns × (rows + scrollback). Resize events use the same scrollback and limit.",
+        "The renderer requires at least 2 columns. The visible terminal and scrollback together must use at most 1,000,000 xterm renderer cells: columns × (rows + scrollback). Resize events use the same minimum width, scrollback and limit. This release has no runtime override.",
       )
       .default({ columns: 80, rows: 24, scrollback: 1_000 }),
     events: z
@@ -176,25 +219,14 @@ export const processScenarioSchema = z
             data: z.string(),
             sensitive: z.boolean().default(false),
           }),
-          z.strictObject({
-            ...timedEventBase,
-            type: z.literal("resize"),
-            columns: z.number().int().min(1).max(65_535),
-            rows: z.number().int().min(1).max(65_535),
-          }),
-          z.strictObject({
-            ...timedEventBase,
-            type: z.literal("signal"),
-            signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
-          }),
+          ...timedControlEventSchemas(),
         ]),
       )
       .default([]),
     timeout_ms: positiveBudget.default(30_000),
     idle_timeout_ms: positiveBudget.default(30_000),
-    settle_ms: z.number().int().safe().nonnegative().default(100),
+    settle_ms: z.int().safe().nonnegative().default(100),
     finalization_ms: z
-      .number()
       .int()
       .safe()
       .nonnegative()
@@ -204,15 +236,15 @@ export const processScenarioSchema = z
       ),
     limits: z
       .strictObject({
-        output_bytes: positiveBudget.default(1_000_000),
+        output_bytes: positiveBudget.default(DEFAULT_PROCESS_OUTPUT_BYTES),
         files: positiveBudget.default(10_000),
         file_bytes: positiveBudget.default(10_000_000),
         processes: positiveBudget.default(1_000),
-        filesystem_depth: z.number().int().safe().nonnegative().default(16),
+        filesystem_depth: z.int().safe().nonnegative().default(16),
       })
       .strict()
       .default({
-        output_bytes: 1_000_000,
+        output_bytes: DEFAULT_PROCESS_OUTPUT_BYTES,
         files: 10_000,
         file_bytes: 10_000_000,
         processes: 1_000,
@@ -246,64 +278,74 @@ export const processScenarioSchema = z
       }),
   })
   .superRefine((scenario, context) => {
-    // Each budget is a safe integer, but their sum is not checked anywhere
-    // else. BigInt keeps the comparison exact beyond the representable range.
-    const lifecycleBudget =
-      BigInt(scenario.timeout_ms) +
-      BigInt(scenario.finalization_ms) +
-      BigInt(scenario.settle_ms);
-    if (lifecycleBudget > BigInt(Number.MAX_SAFE_INTEGER))
+    scenarioRefinements(scenario, context);
+  });
+
+type ScenarioRefinementTarget = Pick<
+  ProcessScenario,
+  "timeout_ms" | "finalization_ms" | "settle_ms" | "terminal" | "events"
+>;
+
+const scenarioRefinements = (
+  scenario: ScenarioRefinementTarget,
+  context: z.RefinementCtx,
+): void => {
+  const lifecycleBudget =
+    BigInt(scenario.timeout_ms) +
+    BigInt(scenario.finalization_ms) +
+    BigInt(scenario.settle_ms);
+  if (lifecycleBudget > BigInt(Number.MAX_SAFE_INTEGER))
+    context.addIssue({
+      code: "custom",
+      message: `timeout_ms + finalization_ms + settle_ms must stay at or below ${String(Number.MAX_SAFE_INTEGER)} ms, the largest total exactly representable as a JavaScript number`,
+      path: ["timeout_ms"],
+    });
+  if (
+    !fitsProcessTerminalCellBudget(
+      scenario.terminal.columns,
+      scenario.terminal.rows,
+      scenario.terminal.scrollback,
+    )
+  )
+    context.addIssue({
+      code: "custom",
+      path: ["terminal"],
+      message: `terminal columns × (rows + scrollback) must not exceed ${String(PROCESS_TERMINAL_CELL_BUDGET)} renderer cells. This release has no runtime override.`,
+    });
+  for (let index = 1; index < scenario.events.length; index += 1) {
+    const event = scenario.events[index];
+    const previous = scenario.events[index - 1];
+    if (eventsOutOfOrder(event, previous)) {
       context.addIssue({
         code: "custom",
-        message: `timeout_ms + finalization_ms + settle_ms must stay at or below ${String(Number.MAX_SAFE_INTEGER)} ms, the largest total exactly representable as a JavaScript number`,
-        path: ["timeout_ms"],
+        message: "events must be ordered by at_ms",
+        path: ["events", index],
       });
+    }
+  }
+  for (const [index, event] of scenario.events.entries()) {
     if (
+      event.type === "resize" &&
       !fitsProcessTerminalCellBudget(
-        scenario.terminal.columns,
-        scenario.terminal.rows,
+        event.columns,
+        event.rows,
         scenario.terminal.scrollback,
       )
     )
       context.addIssue({
         code: "custom",
-        path: ["terminal"],
-        message: `terminal columns × (rows + scrollback) must not exceed ${String(PROCESS_TERMINAL_CELL_BUDGET)} renderer cells`,
+        path: ["events", index],
+        message: `resize event at ${String(event.at_ms)} ms exceeds the ${String(PROCESS_TERMINAL_CELL_BUDGET)}-cell renderer budget with the selected scrollback. This release has no runtime override.`,
       });
-    for (let index = 1; index < scenario.events.length; index += 1) {
-      const event = scenario.events[index];
-      const previous = scenario.events[index - 1];
-      if (eventsOutOfOrder(event, previous)) {
-        context.addIssue({
-          code: "custom",
-          message: "events must be ordered by at_ms",
-          path: ["events", index],
-        });
-      }
+    if (event.at_ms > scenario.timeout_ms) {
+      context.addIssue({
+        code: "custom",
+        message: `event at ${String(event.at_ms)} ms occurs after the ${String(scenario.timeout_ms)} ms scenario timeout`,
+        path: ["events", index],
+      });
     }
-    for (const [index, event] of scenario.events.entries()) {
-      if (
-        event.type === "resize" &&
-        !fitsProcessTerminalCellBudget(
-          event.columns,
-          event.rows,
-          scenario.terminal.scrollback,
-        )
-      )
-        context.addIssue({
-          code: "custom",
-          path: ["events", index],
-          message: `resize event at ${String(event.at_ms)} ms exceeds the ${String(PROCESS_TERMINAL_CELL_BUDGET)}-cell renderer budget with the selected scrollback`,
-        });
-      if (event.at_ms > scenario.timeout_ms) {
-        context.addIssue({
-          code: "custom",
-          message: "event occurs after the scenario timeout",
-          path: ["events"],
-        });
-      }
-    }
-  });
+  }
+};
 
 const eventsOutOfOrder = (
   event: { readonly at_ms: number } | undefined,
@@ -311,9 +353,49 @@ const eventsOutOfOrder = (
 ): boolean =>
   event !== undefined && previous !== undefined && event.at_ms < previous.at_ms;
 
-/** Parsed instructions and resource bounds for one process experiment. */
+export const processScenarioPlanProjection = (
+  scenario: ProcessScenario | Omit<ProcessScenario, "dry_run">,
+) => {
+  const { dry_run: _dryRun, ...rest } = scenario as ProcessScenario;
+  return {
+    ...rest,
+    events: committedScenarioEvents(rest.events, true),
+  };
+};
+
 export type ProcessScenario = z.infer<typeof processScenarioSchema>;
 
-/** Parse untrusted process scenario input and apply safe default budgets. */
-export const parseProcessScenario = (input: unknown): ProcessScenario =>
-  processScenarioSchema.parse(input);
+const processScenarioPlanEventSchema = z.union([
+  z.strictObject({
+    ...timedEventBase,
+    type: z.literal("input"),
+    data: z.string(),
+    sensitive: z.literal(false).default(false),
+    input_bytes: z.never().optional(),
+  }),
+  z.strictObject({
+    ...timedEventBase,
+    type: z.literal("input"),
+    data: z.literal(""),
+    sensitive: z.literal(true),
+    input_bytes: z.int().safe().nonnegative(),
+  }),
+  ...timedControlEventSchemas(),
+]);
+
+const {
+  dry_run: _dryRun,
+  events: _events,
+  ...processScenarioPlanShape
+} = processScenarioSchema.shape;
+
+export const processScenarioPlanSchema = z.strictObject({
+  status: z.literal("planned"),
+  scenario: z
+    .strictObject({
+      ...processScenarioPlanShape,
+      events: z.array(processScenarioPlanEventSchema).default([]),
+    })
+    .superRefine(scenarioRefinements),
+  ambient_environment: z.literal("inherited-at-run"),
+});

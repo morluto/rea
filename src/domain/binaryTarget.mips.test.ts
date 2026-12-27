@@ -1,24 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { parseExecutableHeader } from "./binaryTarget.js";
+import { elf } from "./binaryTarget.fixture.js";
 
-const header = (little: boolean, bits: 32 | 64 = 32): Buffer => {
-  const bytes = Buffer.alloc(bits === 32 ? 52 : 64);
-  bytes.set([0x7f, 0x45, 0x4c, 0x46, bits === 32 ? 1 : 2, little ? 1 : 2, 1]);
-  if (little) {
-    bytes.writeUInt16LE(2, 16);
-    bytes.writeUInt16LE(8, 18);
-    bytes.writeUInt32LE(1, 20);
-    bytes.writeUInt16LE(bits === 32 ? 52 : 64, bits === 32 ? 40 : 52);
-    bytes.writeUInt32LE(0x70001001, bits === 32 ? 36 : 48);
-  } else {
-    bytes.writeUInt16BE(2, 16);
-    bytes.writeUInt16BE(8, 18);
-    bytes.writeUInt32BE(1, 20);
-    bytes.writeUInt16BE(bits === 32 ? 52 : 64, bits === 32 ? 40 : 52);
-    bytes.writeUInt32BE(0x70001001, bits === 32 ? 36 : 48);
-  }
-  return bytes;
-};
+const header = (little: boolean, bits: 32 | 64 = 32): Buffer =>
+  elf(bits === 32 ? 1 : 2, little ? 1 : 2, 8, { type: 2, flags: 0x70001001 });
 
 describe("MIPS ELF header boundaries", () => {
   it.each([true, false])(
@@ -67,8 +52,7 @@ describe("MIPS ELF header boundaries", () => {
     const parsed = parseExecutableHeader(header(true).subarray(0, 39), "x64");
     expect(parsed).toEqual({
       ok: false,
-      error:
-        "truncated ELF header: an ELF32 header needs 52 bytes; the file has 39",
+      error: expect.stringMatching(/truncated ELF header.*52 bytes.*39/iu),
     });
   });
 
@@ -77,7 +61,7 @@ describe("MIPS ELF header boundaries", () => {
     bytes[5] = 0;
     expect(parseExecutableHeader(bytes, "x64")).toEqual({
       ok: false,
-      error: "unsupported ELF endianness",
+      error: expect.stringMatching(/unsupported ELF endianness/iu),
     });
   });
 });

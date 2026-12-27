@@ -1,0 +1,74 @@
+#!/usr/bin/env node
+
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { availableParallelism } from "node:os";
+import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export const selectTypeScriptCompiler = (
+  platform,
+  arch,
+  optionalDependencies,
+) => {
+  if (platform === "win32") return "typescript";
+  const prefix = `@tsrs/${platform}-${arch}`;
+  return Object.keys(optionalDependencies).some(
+    (name) => name === prefix || name.startsWith(`${prefix}-`),
+  )
+    ? "tsrs"
+    : "typescript";
+};
+
+export const resolveTypeScriptCompiler = () => {
+  const require = createRequire(import.meta.url);
+  const rustPackagePath = require.resolve("tsrs/package.json");
+  const rustPackage = JSON.parse(readFileSync(rustPackagePath, "utf8"));
+  const compiler = selectTypeScriptCompiler(
+    process.platform,
+    process.arch,
+    rustPackage.optionalDependencies,
+  );
+  const packagePath =
+    compiler === "tsrs"
+      ? rustPackagePath
+      : require.resolve("typescript/package.json");
+  const metadata =
+    compiler === "tsrs"
+      ? rustPackage
+      : JSON.parse(readFileSync(packagePath, "utf8"));
+  const command = compiler === "tsrs" ? "tsrs" : "tsc";
+  return {
+    name: compiler,
+    identity: `${compiler}@${metadata.version}`,
+    launcher: resolve(dirname(packagePath), metadata.bin[command]),
+  };
+};
+
+const main = async () => {
+  const compiler = resolveTypeScriptCompiler();
+  if (
+    process.env.TURBO_HASH !== undefined &&
+    process.env.REA_TYPESCRIPT_COMPILER !== compiler.identity
+  )
+    throw new Error(
+      "Compiler identity is missing or stale. Run Turbo through scripts/run-turbo.mjs.",
+    );
+  if (process.argv[2] === "--application-typecheck") {
+    process.argv.splice(2, 1);
+    const limit = process.env.REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS;
+    if (process.platform === "win32" && limit) process.env.GOMAXPROCS = limit;
+  }
+  const args = process.argv.slice(2);
+  const buildMode = /^(?:--build|-b)$/iu.test(args[0] ?? "");
+  const defaults = [
+    ["--checkers", String(Math.min(2, availableParallelism()))],
+    ...(compiler.name === "tsrs" && !buildMode ? [["--maxMemory", "3G"]] : []),
+  ].flatMap(([option, value]) =>
+    args.includes(option) ? [] : [option, value],
+  );
+  process.argv.splice(buildMode ? 3 : 2, 0, ...defaults);
+  await import(pathToFileURL(compiler.launcher).href);
+};
+
+if (import.meta.main) await main();

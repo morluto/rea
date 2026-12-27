@@ -1,69 +1,319 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { addToMapSet } from "../addToMapSet.js";
+import { appendToMapList } from "../appendToMapList.js";
+import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { isJavaScriptModuleUnit } from "../javascript/javascriptModuleUnits.js";
 import {
-  AnalysisInputError,
-  type AnalysisInputIssue,
-} from "../analysisErrorCore.js";
+  analysisViewInputError,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { jsonObjectSchema, type JsonValue } from "../jsonValue.js";
 import type { JavaScriptApplicationAnalysisResult } from "../javascript/javascriptApplicationAnalysis.js";
 import type { ApplicationNode } from "../javascript/javascriptApplicationGraphSchemas.js";
 import { err, ok, type Result } from "../result.js";
+import { z } from "zod";
+import type { JavaScriptModuleReference } from "./javascriptModuleReferences.js";
 import {
+  javascriptFactBasis,
+  javascriptModuleReferencesRequestSchema,
+} from "./javascriptModuleReferences.js";
+import {
+  javascriptApplicationSourceCoverageSteps,
+  javascriptStaticSourceCoverageSummarySteps,
+  type JavaScriptApplicationSourceCoverage,
+} from "./javascriptApplicationCoverage.js";
+import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
+import { createRowByteBudget } from "./analysisViewPageBudget.js";
+import {
+  projectJavaScriptFactGroupSteps,
+  projectJavaScriptFactSteps,
+  javascriptFactGroupsViewRequestSchema,
+  javascriptFactsViewRequestSchema,
+} from "./javascriptFactsView.js";
+import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
   pageViewCoverage as pageCoverage,
 } from "./analysisViewCoverage.js";
-import type {
-  AnalysisViewParent,
-  AnalysisViewRequest,
-  UnsignedAnalysisView,
-} from "./analysisView.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type ItemAnalysisView,
+  type PageAnalysisView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 
-const OPERATION = "inspect_analysis_view";
-
-const inputError = (
-  issues: readonly AnalysisInputIssue[],
-): AnalysisInputError => new AnalysisInputError(OPERATION, undefined, issues);
-
-const jsIncompatible = (detail: string): AnalysisError =>
-  inputError([
-    {
-      path: ["view"],
-      reason: "invalid_value",
-      message: detail,
-    },
-  ]);
-
-/** Exact module path or original source-map reference, when available. */
-export const javascriptModulePath = (node: ApplicationNode): string | null => {
-  if (node.identity.strategy === "canonical-path") return node.identity.path;
+function* javascriptModulePaths(
+  node: ApplicationNode,
+  checkpoint: () => boolean,
+): Generator<undefined, readonly string[]> {
+  if (node.identity.strategy === "canonical-path") return [node.identity.path];
   if (node.identity.strategy === "source-map-original")
-    return node.identity.original_source;
+    return [node.identity.original_source];
+  const paths = new Set<string>();
   for (const observation of node.observations) {
+    if (checkpoint()) yield;
     const path = observation.properties.path;
-    if (typeof path === "string") return path;
+    if (typeof path === "string") {
+      paths.add(path);
+      continue;
+    }
     const location = observation.evidence.location;
     if (location.available && location.value.kind === "artifact-path")
-      return location.value.path;
+      paths.add(location.value.path);
     if (location.available && location.value.kind === "source-range")
-      return location.value.source;
+      paths.add(location.value.source);
   }
-  return null;
+  return [...paths];
+}
+
+interface ModuleEntry {
+  readonly node: ApplicationNode & {
+    readonly kind: JavaScriptModuleReference["kind"];
+  };
+  readonly path: string | null;
+  readonly paths: readonly string[];
+}
+
+function* moduleEntry(
+  node: ModuleEntry["node"],
+  checkpoint: () => boolean,
+): Generator<undefined, ModuleEntry> {
+  const paths = yield* javascriptModulePaths(node, checkpoint);
+  return { node, path: paths[0] ?? null, paths };
+}
+
+function* moduleEntries(
+  nodes: readonly ApplicationNode[],
+  cooperative: boolean,
+): Generator<ModuleEntry | undefined> {
+  const checkpoint = moduleScanCheckpoint(cooperative);
+  for (const node of nodes) {
+    if (checkpoint()) yield;
+    if (isJavaScriptModuleUnit(node)) {
+      const entry = yield* moduleEntry(node, checkpoint);
+      yield entry;
+    }
+  }
+}
+
+const MODULE_SCAN_BATCH_SIZE = 128;
+
+const moduleScanCheckpoint = (cooperative: boolean) => {
+  let visited = 0;
+  return () => cooperative && ++visited % MODULE_SCAN_BATCH_SIZE === 0;
 };
 
-const moduleEntries = (
-  nodes: readonly ApplicationNode[],
-): readonly {
-  readonly node: ApplicationNode;
-  readonly path: string | null;
-}[] =>
-  nodes
-    .filter(
-      (node) =>
-        node.kind === "javascript-asset" ||
-        node.kind === "javascript-module" ||
-        node.kind === "source-module",
+interface ModuleIndex {
+  readonly moduleEntries: readonly ModuleEntry[];
+  readonly byNodeId: ReadonlyMap<string, ModuleEntry | null>;
+  readonly importersOf: (
+    targetId: string,
+    cooperative: boolean,
+  ) => Generator<void, readonly ModuleEntry[]>;
+  readonly nodesByPath: ReadonlyMap<string | null, readonly ModuleEntry[]>;
+  readonly nodesByKind: ReadonlyMap<
+    JavaScriptModuleReference["kind"],
+    readonly ModuleEntry[]
+  >;
+}
+
+const moduleIndexes = new WeakMap<
+  JavaScriptApplicationAnalysisResult,
+  ModuleIndex
+>();
+
+function* indexModuleImporters(
+  edges: JavaScriptApplicationAnalysisResult["graph"]["edges"],
+  entries: readonly ModuleEntry[],
+  cooperative: boolean,
+): Generator<void, ReadonlyMap<string, readonly ModuleEntry[]>> {
+  const checkpoint = moduleScanCheckpoint(cooperative);
+  const targetsBySource = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    if (checkpoint()) yield;
+    if (edge.relation === "imports")
+      addToMapSet(targetsBySource, edge.source_node_id, edge.target_node_id);
+  }
+  const importersByTarget = new Map<string, ModuleEntry[]>();
+  // Walk module order rather than edge order, keeping each source-target pair once.
+  for (const entry of entries) {
+    if (checkpoint()) yield;
+    const targets = targetsBySource.get(entry.node.node_id);
+    if (targets === undefined) continue;
+    for (const target of targets) {
+      if (checkpoint()) yield;
+      appendToMapList(importersByTarget, target, entry);
+    }
+  }
+  return importersByTarget;
+}
+
+function* buildModuleIndex(
+  { nodes, edges }: JavaScriptApplicationAnalysisResult["graph"],
+  cooperative: boolean,
+): Generator<void, ModuleIndex> {
+  const checkpoint = moduleScanCheckpoint(cooperative);
+  const entries: ModuleEntry[] = [];
+  const byNodeId = new Map<string, ModuleEntry | null>();
+  const nodesByPath = new Map<string | null, ModuleEntry[]>();
+  const nodesByKind = new Map<
+    JavaScriptModuleReference["kind"],
+    ModuleEntry[]
+  >();
+  for (const entry of moduleEntries(nodes, cooperative)) {
+    if (entry === undefined) {
+      yield;
+      continue;
+    }
+    entries.push(entry);
+    byNodeId.set(
+      entry.node.node_id,
+      byNodeId.has(entry.node.node_id) ? null : entry,
+    );
+    if (entry.paths.length === 0) {
+      appendToMapList(nodesByPath, null, entry);
+    } else {
+      for (const path of entry.paths) {
+        if (checkpoint()) yield;
+        appendToMapList(nodesByPath, path, entry);
+      }
+    }
+    appendToMapList(nodesByKind, entry.node.kind, entry);
+  }
+  let importersByTarget:
+    | ReadonlyMap<string, readonly ModuleEntry[]>
+    | undefined;
+  return {
+    moduleEntries: entries,
+    byNodeId,
+    nodesByPath,
+    nodesByKind,
+    *importersOf(targetId, cooperative) {
+      importersByTarget ??= yield* indexModuleImporters(
+        edges,
+        entries,
+        cooperative,
+      );
+      return importersByTarget.get(targetId) ?? [];
+    },
+  };
+}
+
+function* getModuleIndex(
+  analysis: JavaScriptApplicationAnalysisResult,
+  cooperative: boolean,
+): Generator<void, ModuleIndex | undefined> {
+  if (!isImmutableJsonSnapshot(analysis)) return undefined;
+  let index = moduleIndexes.get(analysis);
+  if (index === undefined) {
+    index = yield* buildModuleIndex(analysis.graph, cooperative);
+    moduleIndexes.set(analysis, index);
+  }
+  return index;
+}
+
+type ModulePageRequest = {
+  readonly offset: number;
+  readonly limit: number;
+  readonly where?: z.output<
+    typeof javascriptModuleReferencesRequestSchema
+  >["where"];
+};
+
+function* paginateModuleEntries(
+  iterable: Iterable<ModuleEntry | undefined>,
+  view: ModulePageRequest,
+  cooperative: boolean,
+  sources?: ReadonlySet<string>,
+): Generator<void, { entries: readonly ModuleEntry[]; total: number }> {
+  const checkpoint = moduleScanCheckpoint(cooperative);
+  const entries: ModuleEntry[] = [];
+  let total = 0;
+  for (const entry of iterable) {
+    if (entry === undefined) {
+      yield;
+      continue;
+    }
+    if (checkpoint()) yield;
+    if (sources !== undefined && !sources.has(entry.node.node_id)) continue;
+    if (view.where?.kind !== undefined && entry.node.kind !== view.where.kind)
+      continue;
+    const selectedPath = view.where?.path;
+    if (
+      selectedPath !== undefined &&
+      (selectedPath === null
+        ? entry.path !== null
+        : !entry.paths.includes(selectedPath))
     )
-    .map((node) => ({ node, path: javascriptModulePath(node) }));
+      continue;
+    if (total >= view.offset && entries.length < view.limit)
+      entries.push(
+        selectedPath !== undefined && selectedPath !== null
+          ? { ...entry, path: selectedPath }
+          : entry,
+      );
+    total += 1;
+  }
+  return { entries, total };
+}
+
+function* modulePage(
+  analysis: JavaScriptApplicationAnalysisResult,
+  view: ModulePageRequest,
+  cooperative: boolean,
+): Generator<void, { entries: readonly ModuleEntry[]; total: number }> {
+  const index = yield* getModuleIndex(analysis, cooperative);
+  const target = view.where?.imports_node_id;
+  if (target !== undefined) {
+    if (index !== undefined) {
+      const importers = yield* index.importersOf(target, cooperative);
+      return yield* paginateModuleEntries(importers, view, cooperative);
+    }
+    // Mutable inputs need a fresh scan; retained direct edges alone count.
+    const checkpoint = moduleScanCheckpoint(cooperative);
+    const sources = new Set<string>();
+    for (const edge of analysis.graph.edges) {
+      if (checkpoint()) yield;
+      if (edge.relation === "imports" && edge.target_node_id === target)
+        sources.add(edge.source_node_id);
+    }
+    return yield* paginateModuleEntries(
+      moduleEntries(analysis.graph.nodes, cooperative),
+      view,
+      cooperative,
+      sources,
+    );
+  }
+  if (index === undefined)
+    return yield* paginateModuleEntries(
+      moduleEntries(analysis.graph.nodes, cooperative),
+      view,
+      cooperative,
+    );
+  const selectedKind = view.where?.kind;
+  const selectedPath = view.where?.path;
+  const candidates =
+    selectedPath !== undefined
+      ? (index.nodesByPath.get(selectedPath) ?? [])
+      : selectedKind === undefined
+        ? index.moduleEntries
+        : (index.nodesByKind.get(selectedKind) ?? []);
+  if (selectedPath !== undefined && selectedKind !== undefined)
+    return yield* paginateModuleEntries(candidates, view, cooperative);
+
+  const entries = candidates.slice(view.offset, view.offset + view.limit);
+  return {
+    entries:
+      selectedPath == null
+        ? entries
+        : entries.map((entry) => ({ ...entry, path: selectedPath })),
+    total: candidates.length,
+  };
+}
 
 const exportNames = (node: ApplicationNode): readonly string[] => {
   const names = new Set<string>();
@@ -109,51 +359,58 @@ const sourceRanges = (node: ApplicationNode): readonly JsonValue[] =>
       : [];
   });
 
-const moduleItem = (node: ApplicationNode): JsonValue => ({
+const moduleItem = (node: ApplicationNode, path: string | null): JsonValue => ({
   node_id: node.node_id,
   kind: node.kind,
-  path: javascriptModulePath(node),
+  path,
   identity: node.identity,
   hashes: [...nodeHashes(node)],
   exports: [...exportNames(node)],
   source_ranges: [...sourceRanges(node)],
-  observations: node.observations.map((observation) => ({
-    observation_id: observation.observation_id,
-    label: observation.label,
-    properties: observation.properties,
-    evidence: {
-      ...observation.evidence,
-      location: observation.evidence.location,
-    },
-  })),
+  observations: node.observations,
 });
 
-const applicationUnknownCount = (
-  analysis: JavaScriptApplicationAnalysisResult,
-): number =>
-  analysis.graph.nodes.reduce(
-    (count, node) => count + Number(node.kind === "unknown"),
-    0,
-  );
+const moduleReference = ({
+  node,
+  path,
+}: ModuleEntry): JavaScriptModuleReference => {
+  let ranges = 0;
+  for (const { evidence } of node.observations)
+    if (
+      evidence.location.available &&
+      evidence.location.value.kind === "source-range"
+    )
+      ranges += 1;
+  return {
+    node_id: node.node_id,
+    kind: node.kind,
+    path,
+    identity: node.identity,
+    retained_source_range_count: ranges,
+    basis: javascriptFactBasis(
+      node.observations.map(({ evidence }) => evidence),
+    ),
+  };
+};
 
 const javascriptCoverageUnknowns = (
-  analysis: JavaScriptApplicationAnalysisResult,
+  coverage: JavaScriptApplicationSourceCoverage,
 ): readonly string[] => {
   const unknowns: string[] = [];
-  if (analysis.graph.coverage.status !== "complete")
-    unknowns.push(`graph.coverage.status is ${analysis.graph.coverage.status}`);
-  if (analysis.semantic_graph.coverage.status !== "complete")
+  if (coverage.application.status !== "complete")
+    unknowns.push(`graph.coverage.status is ${coverage.application.status}`);
+  if (coverage.semantic.status !== "complete")
     unknowns.push(
-      `semantic_graph.coverage.status is ${analysis.semantic_graph.coverage.status}`,
+      `semantic_graph.coverage.status is ${coverage.semantic.status}`,
     );
-  const applicationUnknowns = applicationUnknownCount(analysis);
+  const applicationUnknowns = coverage.application_unknown_count;
   if (applicationUnknowns > 0)
     unknowns.push(
       `${String(applicationUnknowns)} application graph unknowns remain in the parent Evidence.`,
     );
-  if (analysis.semantic_graph.unknowns.length > 0)
+  if (coverage.semantic_unknown_count > 0)
     unknowns.push(
-      `${String(analysis.semantic_graph.unknowns.length)} semantic graph unknowns remain in the parent Evidence.`,
+      `${String(coverage.semantic_unknown_count)} semantic graph unknowns remain in the parent Evidence.`,
     );
   return unknowns;
 };
@@ -161,6 +418,7 @@ const javascriptCoverageUnknowns = (
 const parentFields = (
   parent: AnalysisViewParent,
   analysis: JavaScriptApplicationAnalysisResult,
+  sourceCoverage: JavaScriptApplicationSourceCoverage,
 ) => {
   const limitations = [
     ...analysis.limitations,
@@ -168,67 +426,99 @@ const parentFields = (
     ...analysis.semantic_graph.limitations,
   ];
   return {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "analyze_javascript_application" as const,
-    parent_digest: parent.evidenceId.slice(3),
-    artifact: {
-      path: analysis.input_path,
-      sha256: analysis.root_artifact_sha256,
+    limitations,
+    fields: {
+      ...viewParentIdentity(parent, "analyze_javascript_application"),
+      artifact: {
+        path: analysis.input_path,
+        sha256: analysis.root_artifact_sha256,
+      },
+      limitations: boundedViewLimitations(parent, limitations),
+      unknowns: boundedViewMessages(
+        limitations,
+        parent.evidenceId,
+        "unknowns",
+        javascriptCoverageUnknowns(sourceCoverage),
+      ),
     },
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
-    unknowns: boundedViewMessages(
-      limitations,
-      parent.evidenceId,
-      "unknowns",
-      javascriptCoverageUnknowns(analysis),
-    ),
   };
 };
 
-const selectModule = (
-  modules: ReturnType<typeof moduleEntries>,
-  selector: Extract<AnalysisViewRequest, { readonly kind: "item" }>["selector"],
-): Result<ApplicationNode, AnalysisError> => {
+function* findSingleNodeById(
+  nodes: readonly ApplicationNode[],
+  nodeId: string,
+  cooperative: boolean,
+): Generator<void, ModuleEntry | undefined> {
+  const checkpoint = moduleScanCheckpoint(cooperative);
+  let matched: ModuleEntry["node"] | undefined;
+  for (const node of nodes) {
+    if (checkpoint()) yield;
+    if (!isJavaScriptModuleUnit(node) || node.node_id !== nodeId) continue;
+    if (matched !== undefined) return undefined;
+    matched = node;
+  }
+  return matched === undefined
+    ? undefined
+    : yield* moduleEntry(matched, checkpoint);
+}
+
+function* selectModule(
+  analysis: JavaScriptApplicationAnalysisResult,
+  selector: ItemAnalysisView["selector"],
+  cooperative: boolean,
+): Generator<void, Result<ModuleEntry, AnalysisError>> {
+  const index = yield* getModuleIndex(analysis, cooperative);
   if ("node_id" in selector) {
-    const matches = modules.filter(
-      ({ node }) => node.node_id === selector.node_id,
-    );
-    if (matches.length === 1) {
-      const selected = matches[0];
-      if (selected !== undefined) return ok(selected.node);
-    }
-    return err(
-      inputError([
-        {
-          path: ["view", "selector", "node_id"],
-          reason: "invalid_value",
-          message: `No module has node_id ${JSON.stringify(selector.node_id)}. Page the modules collection to inspect available identities.`,
-        },
-      ]),
+    const selected =
+      index !== undefined
+        ? index.byNodeId.get(selector.node_id)
+        : yield* findSingleNodeById(
+            analysis.graph.nodes,
+            selector.node_id,
+            cooperative,
+          );
+    if (selected !== undefined && selected !== null) return ok(selected);
+    return invalidAnalysisView(
+      `No module has node_id ${JSON.stringify(selector.node_id)}. Page the modules collection to inspect available identities.`,
+      "selector",
+      "node_id",
     );
   }
   if ("path" in selector) {
-    const matches = modules.filter((entry) => entry.path === selector.path);
+    let matches: readonly ModuleEntry[];
+    if (index !== undefined) {
+      matches = index.nodesByPath.get(selector.path) ?? [];
+    } else {
+      const matching: ModuleEntry[] = [];
+      const checkpoint = moduleScanCheckpoint(cooperative);
+      for (const entry of moduleEntries(analysis.graph.nodes, cooperative)) {
+        if (entry === undefined) {
+          yield;
+          continue;
+        }
+        if (checkpoint()) yield;
+        if (
+          selector.path === null
+            ? entry.path === null
+            : entry.paths.includes(selector.path)
+        )
+          matching.push(entry);
+      }
+      matches = matching;
+    }
     if (matches.length === 1) {
       const selected = matches[0];
-      if (selected !== undefined) return ok(selected.node);
+      if (selected !== undefined)
+        return ok({ ...selected, path: selector.path });
     }
     if (matches.length === 0)
-      return err(
-        inputError([
-          {
-            path: ["view", "selector", "path"],
-            reason: "invalid_value",
-            message: `No module has path ${JSON.stringify(selector.path)}. Page the modules collection to inspect exact paths and node_id values.`,
-          },
-        ]),
+      return invalidAnalysisView(
+        `No module has path ${JSON.stringify(selector.path)}. Page the modules collection to inspect exact paths and node_id values.`,
+        "selector",
+        "path",
       );
     return err(
-      inputError([
+      analysisViewInputError([
         {
           path: ["view", "selector", "path"],
           reason: "invalid_value",
@@ -238,28 +528,154 @@ const selectModule = (
       ]),
     );
   }
-  return err(
-    jsIncompatible("Module items are selected by exact path or node_id."),
+  return invalidAnalysisView(
+    "Module items are selected by exact path or node_id.",
   );
+}
+
+const selectBoundedRows = <Source, Row>(
+  entries: readonly Source[],
+  project: (entry: Source) => Row,
+  envelope: JsonValue,
+): Row[] => {
+  const budget = createRowByteBudget(envelope, "retain");
+  const rows: Row[] = [];
+  for (const entry of entries) {
+    if (!budget.canAdmitMore()) break;
+    const row = project(entry);
+    if (budget.admit(row as unknown as JsonValue)) rows.push(row);
+  }
+  return rows;
 };
 
-/** Project one JavaScript application view without re-running reconstruction. */
 export const projectJavaScriptApplicationView = (
   parent: AnalysisViewParent,
   analysis: JavaScriptApplicationAnalysisResult,
-  view: Exclude<AnalysisViewRequest, { kind: "api-surface" }>,
-): Result<UnsignedAnalysisView, AnalysisError> => {
-  if (view.kind !== "summary" && view.kind !== "item" && view.kind !== "page")
-    return err(
-      jsIncompatible(
-        "JavaScript application Evidence supports summary, module item or module page views.",
-      ),
+  admitted: AdmittedView,
+) => {
+  const steps = projectJavaScriptApplicationViewSteps(
+    parent,
+    analysis,
+    admitted,
+  );
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+export function* projectJavaScriptApplicationViewSteps(
+  parent: AnalysisViewParent,
+  analysis: JavaScriptApplicationAnalysisResult,
+  admitted: AdmittedView,
+  cooperative = false,
+) {
+  const view = ownedView<
+    | SummaryAnalysisView
+    | ItemAnalysisView
+    | PageAnalysisView
+    | z.output<typeof javascriptModuleReferencesRequestSchema>
+    | z.output<typeof javascriptFactsViewRequestSchema>
+    | z.output<typeof javascriptFactGroupsViewRequestSchema>
+  >(
+    admitted,
+    "summary",
+    "item",
+    "page",
+    "javascript",
+    "javascript-facts",
+    "javascript-fact-groups",
+  );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "JavaScript application Evidence supports summary, module item/page, typed module references, selected JavaScript facts or JavaScript fact groups.",
     );
-  const shared = parentFields(parent, analysis);
-  const modules = moduleEntries(analysis.graph.nodes);
-  if (view.kind === "summary")
+  const coverageCheckpoint = moduleScanCheckpoint(cooperative);
+  const sourceCoverage = yield* javascriptApplicationSourceCoverageSteps(
+    analysis,
+    coverageCheckpoint,
+  );
+  const { fields: shared, limitations } = parentFields(
+    parent,
+    analysis,
+    sourceCoverage,
+  );
+  const page = <
+    View extends { readonly kind: string; readonly offset: number },
+    Rows extends readonly unknown[],
+  >(
+    view: View,
+    { rows, total }: { readonly rows: Rows; readonly total: number },
+  ) =>
+    ok({
+      ...shared,
+      kind: view.kind as View["kind"],
+      view,
+      rows,
+      source_coverage: sourceCoverage,
+      coverage: pageCoverage(view.offset, rows.length, total),
+    });
+  if (
+    view.kind === "javascript-fact-groups" ||
+    view.kind === "javascript-facts"
+  ) {
+    const cacheKey = isImmutableJsonSnapshot(analysis) ? analysis : undefined;
+    const envelope = {
+      ...shared,
+      kind: view.kind,
+      view,
+      rows: [],
+      source_coverage: sourceCoverage,
+      coverage: PLACEHOLDER_COVERAGE,
+    } as unknown as JsonValue;
+    return view.kind === "javascript-fact-groups"
+      ? page(
+          view,
+          yield* projectJavaScriptFactGroupSteps(
+            analysis.graph.nodes,
+            view,
+            cacheKey,
+            envelope,
+            cooperative,
+          ),
+        )
+      : page(
+          view,
+          yield* projectJavaScriptFactSteps(
+            analysis.graph.nodes,
+            view,
+            cacheKey,
+            envelope,
+            cooperative,
+          ),
+        );
+  }
+  if (view.kind === "javascript") {
+    const { entries, total } = yield* modulePage(analysis, view, cooperative);
+    const envelope = {
+      ...shared,
+      kind: view.kind,
+      view,
+      rows: [],
+      source_coverage: sourceCoverage,
+      coverage: PLACEHOLDER_COVERAGE,
+    } as unknown as JsonValue;
+    return page(view, {
+      rows: selectBoundedRows(entries, moduleReference, envelope),
+      total,
+    });
+  }
+  if (view.kind === "summary") {
+    const cachedIndex = isImmutableJsonSnapshot(analysis)
+      ? moduleIndexes.get(analysis)
+      : undefined;
+    const { moduleCount, staticSources } =
+      yield* javascriptStaticSourceCoverageSummarySteps(
+        analysis,
+        cachedIndex?.moduleEntries.length,
+        coverageCheckpoint,
+      );
     return ok({
-      kind: "summary",
+      kind: "summary" as const,
       view,
       summary: {
         input_path: analysis.input_path,
@@ -273,6 +689,7 @@ export const projectJavaScriptApplicationView = (
         statistics: jsonObjectSchema.parse(analysis.statistics),
         electron: jsonObjectSchema.parse(analysis.summary),
         coverage: jsonObjectSchema.parse({
+          static_sources: staticSources,
           application: analysis.graph.coverage,
           semantic: {
             ...analysis.semantic_graph.coverage,
@@ -283,49 +700,56 @@ export const projectJavaScriptApplicationView = (
               }),
             ),
           },
-          application_unknowns: applicationUnknownCount(analysis),
-          semantic_unknowns: analysis.semantic_graph.unknowns.length,
+          application_unknowns: sourceCoverage.application_unknown_count,
+          semantic_unknowns: sourceCoverage.semantic_unknown_count,
         }),
-        limitation_count: analysis.limitations.length,
+        limitation_count: new Set([...parent.limitations, ...limitations]).size,
       },
-      coverage: completeCoverage(modules.length, analysis.graph.nodes.length),
+      coverage: completeCoverage(moduleCount),
       ...shared,
     });
+  }
   if (view.kind === "item") {
     if (view.collection !== "modules")
-      return err(
-        jsIncompatible(
-          "Section and symbol collections apply to inspect_binary_layout Evidence.",
-        ),
+      return invalidAnalysisView(
+        "Section and symbol collections apply to inspect_binary_layout Evidence.",
       );
-    const selected = selectModule(modules, view.selector);
+    const selected = yield* selectModule(analysis, view.selector, cooperative);
     if (!selected.ok) return selected;
     return ok({
-      kind: "item",
+      kind: "item" as const,
       view,
-      item: moduleItem(selected.value),
-      coverage: completeCoverage(1, modules.length),
+      item: moduleItem(selected.value.node, selected.value.path),
+      coverage: completeCoverage(1),
       ...shared,
     });
   }
   if (view.kind !== "page" || view.collection !== "modules")
-    return err(
-      jsIncompatible(
-        "Section and symbol collections apply to inspect_binary_layout Evidence.",
-      ),
+    return invalidAnalysisView(
+      "Section and symbol collections apply to inspect_binary_layout Evidence.",
     );
-  const items = modules
-    .slice(view.offset, view.offset + view.limit)
-    .map(({ node, path }) => ({
+  const { entries, total } = yield* modulePage(analysis, view, cooperative);
+  const envelope = {
+    kind: "page" as const,
+    view,
+    items: [],
+    coverage: PLACEHOLDER_COVERAGE,
+    ...shared,
+  } as unknown as JsonValue;
+  const items = selectBoundedRows(
+    entries,
+    ({ node, path }) => ({
       node_id: node.node_id,
       kind: node.kind,
       path,
-    }));
+    }),
+    envelope,
+  );
   return ok({
-    kind: "page",
+    kind: "page" as const,
     view,
     items,
-    coverage: pageCoverage(view.offset, items.length, modules.length),
+    coverage: pageCoverage(view.offset, items.length, total),
     ...shared,
   });
-};
+}

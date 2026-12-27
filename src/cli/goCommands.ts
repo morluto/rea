@@ -1,50 +1,38 @@
-import { z } from "incur";
-import { resolve } from "node:path";
-import { createGoBinaryService } from "../composition/go.js";
-import { CLI_COMMANDS } from "../cliCommandNames.js";
-import { logCliCommand } from "../cliLogging.js";
 import type { Logger } from "pino";
-import type { CliInstance } from "./types.js";
-import { withCommandCancellation } from "./commandCancellation.js";
-import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 
-/** Resolve caller paths and inspect static build metadata through the shared workflow. */
+import { createGoBinaryService } from "../composition/go.js";
+import { GO_TOOL_CONTRACTS } from "../contracts/go/goToolContracts.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
+import { registerContractCommand } from "./contractCommand.js";
+import { deliverWithService } from "./contractCommandRunners.js";
+import type { CliInstance } from "./types.js";
+import { UNIVERSAL_SLICE_ARCHITECTURE_FIELD } from "./universalSliceOption.js";
+
 export const registerGoCommands = (cli: CliInstance, logger: Logger): void => {
-  cli.command(CLI_COMMANDS.inspectGoBinary, {
-    description:
-      "Inspect Go build metadata and supported function entries without target execution",
-    args: z.object({
-      path: z.string().describe("Local ELF, PE or thin Mach-O image"),
-    }),
-    options: z.object({
-      functions: z
-        .boolean()
-        .optional()
-        .describe("Read supported Go function names and entry coordinates"),
-    }),
-    run: ({ args, options }) =>
-      withCommandCancellation(async (signal) => {
-        const service = createGoBinaryService();
-        return await logCliCommand(
-          logger,
-          CLI_COMMANDS.inspectGoBinary,
-          async () =>
-            finishAnalysisCommand(
-              () =>
-                service.inspect(
-                  {
-                    path: resolve(args.path),
-                    ...(options.functions === undefined
-                      ? {}
-                      : { functions: options.functions }),
-                  },
-                  { signal },
-                ),
-              service,
-              "go-build-info",
-              "inspect_go_binary",
-            ),
-        );
-      }),
-  });
+  const contract = contractNamed(GO_TOOL_CONTRACTS, "inspect_go_binary");
+  registerContractCommand(
+    cli,
+    logger,
+    contract,
+    {
+      description:
+        "Inspect Go build metadata, optional function entries and static string literals without target execution",
+      ...pathWithEvidence,
+      fields: {
+        path: {
+          description: "Local ELF, PE, thin Mach-O or universal Mach-O image",
+        },
+        architecture: UNIVERSAL_SLICE_ARCHITECTURE_FIELD,
+        functions: {
+          description:
+            "Also read function names and entries from supported Go ELF executables",
+        },
+        include_string_literals: {
+          description:
+            "Also recover bounded inferred Go UTF-8 string literals from static (ptr, len) headers",
+        },
+      },
+    },
+    deliverWithService(createGoBinaryService, "go-build-info"),
+  );
 };

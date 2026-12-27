@@ -1,12 +1,18 @@
+import { assertArtifactCommandPath } from "../../process/ArtifactCommandPath.js";
 import { join } from "node:path";
+import { admitLinuxLimiter } from "../../process/LinuxLimiterAdmission.js";
+import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import {
   createAnalysisExecution,
   type ExecutionOptions,
-} from "../../application/AnalysisProvider.js";
-import type { SafeOutputTree } from "../../artifacts/SafeOutputTree.js";
+} from "../../ports/AnalysisProvider.js";
+import type {
+  SafeOutputTree,
+  ArtifactResourceScope,
+} from "../../resources/index.js";
 import {
+  AnalysisArtifactChangedError,
   AnalysisCapabilityUnavailableError,
-  AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
 import type { JavaScriptRecoveryInput } from "../../domain/javascript/javascriptRecovery.js";
 import { jsonValueSchema } from "../../domain/jsonValue.js";
@@ -23,7 +29,8 @@ import {
 } from "./WakaruCommand.js";
 import { parseWakaruReports } from "./WakaruReport.js";
 import { publishWakaruArtifacts } from "./WakaruPublication.js";
-import { RECOVERY_LIMITS, WAKARU_PROVIDER_IDENTITY } from "./WakaruRelease.js";
+import { RECOVERY_LIMITS } from "./WakaruRelease.js";
+import { WAKARU_PROVIDER_IDENTITY } from "./WakaruProviderIdentity.js";
 import { admitWakaruVersion } from "./WakaruVersion.js";
 
 const OPERATION = "recover_javascript_sources";
@@ -43,22 +50,86 @@ type RecoveryWorkspace = {
   launcher: WakaruLauncher | undefined;
   options: ExecutionOptions | undefined;
   deadline: number;
+  resources: ArtifactResourceScope;
 };
 
-/** Consume the pinned producer representation in a private workspace. */
 const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
-  const { root, input, sources, engine, environment, launcher, options } =
-    context;
+  const {
+    root,
+    input,
+    sources,
+    engine,
+    environment,
+    launcher,
+    options,
+    resources,
+  } = context;
   const staging = join(root, "modules");
-  const commandContext = {
-    ...engine,
+  const sharedContext = {
+    command: engine.command.invocationPath,
     cwd: root,
     deadline: context.deadline,
     environment: environment,
     ...(options?.signal === undefined ? {} : { signal: options.signal }),
     ...(launcher === undefined ? {} : { launcher: launcher }),
+    resources,
   };
-  const version = await runWakaruCommand({
+  const { command: limiter } = await admitLinuxLimiter({
+    environment,
+    configurationKey: "REA_JAVASCRIPT_PRLIMIT_COMMAND",
+    subject: "running Wakaru",
+    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+    operation: OPERATION,
+    provider: "wakaru",
+    probe: async (selected, arguments_) => {
+      const output = await runWakaruCommand({
+        ...sharedContext,
+        command: selected.invocationPath,
+        limiter: selected.invocationPath,
+        arguments: arguments_,
+        limiterProbe: true,
+      });
+      const capturedOutput = {
+        stdout: output.stdout,
+        stderr: output.stderr,
+        exit_code: output.exit_code,
+        signal: output.signal,
+        truncated: false,
+      };
+      if (output.exit_code !== 0)
+        throw new ProviderAdapterError("wakaru", OPERATION, {
+          capturedOutput,
+          diagnostics: {
+            reason: "The selected limiter exited unsuccessfully",
+            exit_code: output.exit_code,
+          },
+        });
+      return { stdout: output.stdout, capturedOutput };
+    },
+  });
+  const commandContext = {
+    ...sharedContext,
+    limiter: limiter.invocationPath,
+  };
+  const run = async (execution: Parameters<typeof runWakaruCommand>[0]) => {
+    for (const selected of [engine.command, limiter])
+      await assertArtifactCommandPath(selected, OPERATION, {
+        signal: options?.signal,
+      });
+    const output = await runWakaruCommand(execution);
+    for (const selected of [engine.command, limiter])
+      await assertArtifactCommandPath(selected, OPERATION, {
+        capturedOutput: {
+          stdout: output.stdout,
+          stderr: output.stderr,
+          exit_code: output.exit_code,
+          signal: output.signal,
+          truncated: false,
+        },
+      });
+    return output;
+  };
+  const version = await run({
     ...commandContext,
     arguments: ["--version"],
   });
@@ -67,7 +138,6 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
       ? admitWakaruVersion(version.stdout.trim())
       : undefined;
   if (admitted === undefined || admitted.status === "unsupported") {
-    // The message names the mismatch; the reason also keeps the tool's stderr.
     const mismatch = `${admitted?.message ?? `Wakaru --version failed; reported version: ${version.stdout.trim()}`}; exit: ${String(version.exit_code)}`;
     throw new AnalysisCapabilityUnavailableError(
       "wakaru",
@@ -76,7 +146,7 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
       { userMessage: `${mismatch}.` },
     );
   }
-  const run = await runWakaruCommand({
+  const execution = await run({
     ...commandContext,
     staging,
     arguments: [
@@ -90,7 +160,11 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
       staging,
     ],
   });
-  const files = await inventoryRecoveryFiles(staging, options?.signal);
+  const files = await inventoryRecoveryFiles(
+    staging,
+    options?.signal,
+    resources,
+  );
   const snapshots = new Map<string, Buffer>();
   for (const source of sources)
     snapshots.set(
@@ -99,20 +173,22 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
         source.snapshot_path,
         source.bytes,
         options?.signal,
+        resources,
       ),
     );
   const parsed = await parseWakaruReports({
-    execution: run,
+    execution,
     provenancePath: join(staging, "provenance.json"),
     snapshots,
     files,
+    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+    resources,
   });
-  return { version, admitted, run, parsed };
+  return { version, admitted, run: execution, parsed };
 };
 
-/** Publish validated recovery and retain exact source and engine bindings. */
 export const prepareWakaruExecution = async (context: RecoveryWorkspace) => {
-  const { root, tree, input, sources, engine, options } = context;
+  const { root, tree, input, sources, engine, options, resources } = context;
   const [source] = sources;
   const staging = join(root, "modules");
   const { version, admitted, run, parsed } =
@@ -127,31 +203,47 @@ export const prepareWakaruExecution = async (context: RecoveryWorkspace) => {
     parsed,
     execution: run,
     ...(options?.signal === undefined ? {} : { signal: options.signal }),
+    resources,
   });
   for (const selected of sources) {
     const current = await fingerprintRecoveryFile(
       selected.path,
       RECOVERY_LIMITS.inputBytes,
       options?.signal,
+      resources,
     );
     if (current.sha256 !== selected.sha256 || current.bytes !== selected.bytes)
-      throw new AnalysisOutputError(
+      throw new AnalysisArtifactChangedError(
         OPERATION,
+        selected.path,
         `Original input changed during recovery: ${selected.path}`,
+        {
+          diagnostics: {
+            expected_sha256: selected.sha256,
+            observed_sha256: current.sha256,
+            expected_bytes: selected.bytes,
+            observed_bytes: current.bytes,
+          },
+        },
       );
   }
-  if (
-    (
-      await fingerprintRecoveryFile(
-        engine.command,
-        RECOVERY_LIMITS.outputBytes,
-        options?.signal,
-      )
-    ).sha256 !== engine.sha256
-  )
-    throw new AnalysisOutputError(
+  const currentEngine = await fingerprintRecoveryFile(
+    engine.command.resolvedPath,
+    RECOVERY_LIMITS.outputBytes,
+    options?.signal,
+    resources,
+  );
+  if (currentEngine.sha256 !== engine.sha256)
+    throw new AnalysisArtifactChangedError(
       OPERATION,
+      engine.command.invocationPath,
       "Configured engine bytes changed during recovery",
+      {
+        diagnostics: {
+          expected_sha256: engine.sha256,
+          observed_sha256: currentEngine.sha256,
+        },
+      },
     );
   return createAnalysisExecution(
     result,

@@ -1,31 +1,71 @@
+import { unknownTarget } from "./targetIdentity.js";
+import { createHash } from "node:crypto";
+
+import canonicalize from "canonicalize";
+import type { z } from "zod";
+
 import { createEvidence } from "./evidence.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import {
-  createReconstructionCoverageData,
-  createReconstructionVerifierContract,
+  evaluateParsedReconstructionClosure,
+  readReconstructionCoverageData,
+  reconstructionCoverageDataSchema,
+  type ReconstructionCoverageData,
+  type ReconstructionVerifierContract,
 } from "./reconstructionCoverage.js";
+
+const verifierContractInputSchema =
+  reconstructionCoverageDataSchema.shape.verifier_contracts.element.omit({
+    contract_sha256: true,
+  });
+
+export const reconstructionCoverageDataFixture = (
+  input: unknown,
+): ReconstructionCoverageData => {
+  const parsed = readReconstructionCoverageData(input);
+  if (!parsed.ok) throw parsed.error;
+  return parsed.value.coverage;
+};
+
+export const reconstructionVerifierContractFixture = (
+  input: z.input<typeof verifierContractInputSchema>,
+): ReconstructionVerifierContract => {
+  const contract = verifierContractInputSchema.parse(input);
+  const encoded = canonicalize(contract);
+  if (encoded === undefined)
+    throw new TypeError("Unserializable fixture verifier contract");
+  return {
+    ...contract,
+    contract_sha256: createHash("sha256").update(encoded).digest("hex"),
+  };
+};
 
 const digest = (character: string): string => character.repeat(64);
 
 const EVIDENCE_RECORDS = ["1", "2", "3", "4", "5"].map((character) =>
   createEvidence(
-    undefined,
+    unknownTarget("derived-from-linked-evidence"),
     { id: "fixture", name: "Fixture", version: "1" },
     {
       predicateType: "rea.coverage-fixture",
       operation: `fixture-${character}`,
       parameters: {},
       result: { character },
+      confidence: "observed",
+      authority:
+        character === "3" || character === "4"
+          ? "controlled-replay"
+          : "shipped-artifact",
     },
   ),
 );
 
-/** Fixed evaluation time used by reconstruction-coverage tests. */
+const DEFAULT_BOUNDARY_ID = "replacement.cli";
+
 export const RECONSTRUCTION_COVERAGE_NOW = Date.parse(
   "2026-07-16T12:00:00.000Z",
 );
 
-/** Resolve the stable Evidence identifier for one fixture record. */
 export const reconstructionCoverageEvidenceId = (character: string): string => {
   const record = EVIDENCE_RECORDS.find(
     ({ operation }) => operation === `fixture-${character}`,
@@ -34,9 +74,8 @@ export const reconstructionCoverageEvidenceId = (character: string): string => {
   return record.evidence_id;
 };
 
-/** Build one fully closed reconstruction-coverage workspace. */
 export const completeReconstructionCoverageData = () => {
-  const contract = createReconstructionVerifierContract({
+  const contract = reconstructionVerifierContractFixture({
     verifier_id: "verify.cli.help",
     claim_ids: ["claim.cli.help"],
     dimensions: ["output", "exit"],
@@ -46,7 +85,7 @@ export const completeReconstructionCoverageData = () => {
     normalization_sha256: digest("4"),
     normalization_removes_dimensions: false,
   });
-  return createReconstructionCoverageData({
+  return reconstructionCoverageDataFixture({
     evidence_bundle: createEvidenceBundle(EVIDENCE_RECORDS),
     artifacts: [
       {
@@ -129,7 +168,7 @@ export const completeReconstructionCoverageData = () => {
     ],
     boundaries: [
       {
-        boundary_id: "replacement.cli",
+        boundary_id: DEFAULT_BOUNDARY_ID,
         title: "CLI replacement",
         required_surface_ids: ["cli.help"],
         required_claim_ids: ["claim.cli.help"],
@@ -144,7 +183,22 @@ export const completeReconstructionCoverageData = () => {
   });
 };
 
-/** Complete workspace with its first verifier result and boundary narrowed once. */
+export const assertReconstructionCoverageEvaluation = (
+  input: unknown,
+  boundaryId = DEFAULT_BOUNDARY_ID,
+  nowEpochMs = RECONSTRUCTION_COVERAGE_NOW,
+) => {
+  const parsed = readReconstructionCoverageData(input, ["coverage"]);
+  if (!parsed.ok) throw parsed.error;
+  const result = evaluateParsedReconstructionClosure(
+    parsed.value,
+    boundaryId,
+    nowEpochMs,
+  );
+  if (!result.ok) throw result.error;
+  return result.value;
+};
+
 export const completeReconstructionCoverageFixture = () => {
   const workspace = completeReconstructionCoverageData();
   const result = workspace.verifier_results[0];

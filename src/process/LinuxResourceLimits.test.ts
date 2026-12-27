@@ -1,9 +1,62 @@
-import { expect, it } from "vitest";
+import { BOUNDED_PRODUCER_LIMITS } from "../domain/producerResourceLimits.js";
+import { createArtifactAnalysisResources } from "../providers/artifactResourceFailure.js";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { writeFile, type FileHandle } from "node:fs/promises";
+import { join } from "node:path";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { ArtifactFileCleanupFailure } from "../resources/ArtifactFileOperation.js";
+import { readStableArtifact } from "../resources/readStableArtifact.js";
+import { ok } from "../domain/result.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import {
-  BOUNDED_PRODUCER_LIMITS,
   clampLinuxResourceLimits,
   prlimitArgumentVector,
+  prlimitCeilingArguments,
+  readLinuxResourceLimits,
 } from "./LinuxResourceLimits.js";
+
+const kernel = vi.hoisted(() => ({
+  path: "",
+  denied: false,
+  maximumRead: Number.POSITIVE_INFINITY,
+  readFailure: undefined as Error | undefined,
+  failAt: Number.POSITIVE_INFINITY,
+  reads: [] as { position: number; length: number }[],
+  handles: [] as FileHandle[],
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const filesystem = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...filesystem,
+    open: async (...args: Parameters<typeof filesystem.open>) => {
+      if (args[0] !== "/proc/self/limits" || kernel.path === "")
+        return filesystem.open(...args);
+      const file = await filesystem.open(kernel.path, args[1], args[2]);
+      kernel.handles.push(file);
+      const read = file.read.bind(file);
+      file.read = (async (...readArgs: unknown[]) => {
+        const [buffer, offset, length, position] = readArgs;
+        if (typeof length !== "number" || typeof position !== "number")
+          throw new Error("Expected positional limits report read");
+        kernel.reads.push({ position, length });
+        if (position >= kernel.failAt) throw kernel.readFailure;
+        return Reflect.apply(read, file, [
+          buffer,
+          offset,
+          Math.min(length, kernel.maximumRead),
+          position,
+        ]);
+      }) as FileHandle["read"];
+      const close = file.close.bind(file);
+      onTestFinished(close);
+      file.close = async () => {
+        if (kernel.denied) throw new Error("Kernel descriptor close denied");
+        await close();
+      };
+      return file;
+    },
+  };
+});
 const configured = {
   address_space_bytes: 1073741824,
   file_bytes: 67108864,
@@ -33,17 +86,49 @@ it("preserves stricter soft limits and lower hard ceilings, including zero", () 
       report("268435456 2147483648", "0 1048576", "10 20"),
     ),
   ).toEqual({ address_space_bytes: 268435456, file_bytes: 0, cpu_seconds: 10 });
-  expect(
-    clampLinuxResourceLimits(configured, report("268435456 536870912")),
-  ).toMatchObject({ address_space_bytes: 268435456 });
 });
-it("refuses missing, ambiguous or malformed kernel limits before launch", () => {
-  for (const value of [
-    "",
-    report("invalid unlimited"),
+it.each([
+  ["missing", "", "limit_unreadable", "address_space_bytes"],
+  [
+    "duplicate",
     report("unlimited unlimited") + "Max address space 1 2 bytes\n",
-  ])
-    expect(() => clampLinuxResourceLimits(configured, value)).toThrow();
+    "limit_unreadable",
+    "address_space_bytes",
+  ],
+  [
+    "non-decimal",
+    report("invalid unlimited"),
+    "limit_invalid",
+    "address_space_bytes",
+  ],
+  [
+    "wrong unit",
+    report("unlimited unlimited").replace(
+      "file size unlimited unlimited bytes",
+      "file size unlimited unlimited seconds",
+    ),
+    "limit_invalid",
+    "file_bytes",
+  ],
+  [
+    "inverted bounds",
+    report("unlimited unlimited", "unlimited unlimited", "3 2"),
+    "limit_invalid",
+    "cpu_seconds",
+  ],
+  [
+    "unlimited soft with finite hard bound",
+    report("unlimited 2147483648"),
+    "limit_invalid",
+    "address_space_bytes",
+  ],
+])("refuses a %s kernel limit before launch", (_case, value, code, limit) => {
+  expect(() => clampLinuxResourceLimits(configured, value)).toThrow(
+    expect.objectContaining({
+      code,
+      detail: expect.objectContaining({ limit }),
+    }),
+  );
 });
 it("pins the shared producer budget in one place", () => {
   expect(BOUNDED_PRODUCER_LIMITS).toEqual({
@@ -66,17 +151,181 @@ it("pairs each effective ceiling with itself before the producer argv", () => {
     "--",
     "/bin/producer",
   ]);
-  expect(
-    prlimitArgumentVector(
-      clampLinuxResourceLimits(BOUNDED_PRODUCER_LIMITS, report("10 20")),
-      "/bin/producer",
-    ),
-  ).toEqual([
+  const effective = clampLinuxResourceLimits(
+    BOUNDED_PRODUCER_LIMITS,
+    report("10 20", "0 1048576", "5 10"),
+  );
+  const ceilings = [
     "--as=10:10",
-    "--fsize=67108864:67108864",
-    "--cpu=30:30",
+    "--fsize=0:0",
+    "--cpu=5:5",
     "--core=0:0",
     "--",
+  ];
+  expect(prlimitCeilingArguments(effective)).toEqual(ceilings);
+  expect(prlimitArgumentVector(effective, "/bin/producer")).toEqual([
+    ...ceilings,
     "/bin/producer",
   ]);
+});
+
+const kernelReportFixture = async (text: string): Promise<void> => {
+  const directory = await createTestTempDirectory("rea-kernel-limits-");
+  kernel.path = join(directory, "limits");
+  kernel.reads = [];
+  kernel.handles = [];
+  onTestFinished(() => {
+    kernel.path = "";
+    kernel.denied = false;
+    kernel.maximumRead = Number.POSITIVE_INFINITY;
+    kernel.readFailure = undefined;
+    kernel.failAt = Number.POSITIVE_INFINITY;
+    kernel.reads = [];
+    kernel.handles = [];
+  });
+  await writeFile(kernel.path, text);
+};
+
+it.each([
+  ["completed", true],
+  ["failed", true],
+  ["completed", false],
+  ["failed", false],
+] as const)(
+  "retains exact cleanup ownership after a %s read (scoped=%s)",
+  async (outcome, scoped) => {
+    await kernelReportFixture(
+      outcome === "completed" ? report("unlimited unlimited") : "invalid",
+    );
+    kernel.denied = true;
+    const scope = new ArtifactResourceScope();
+    onTestFinished(async () => {
+      kernel.denied = false;
+      await scope.close();
+    });
+    const failure: unknown = await readLinuxResourceLimits(
+      configured,
+      scoped ? scope : undefined,
+    ).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(ArtifactFileCleanupFailure);
+    if (!(failure instanceof ArtifactFileCleanupFailure))
+      throw new Error("Expected exact descriptor cleanup ownership");
+    const physical = failure.fileCleanupFailure;
+    expect(physical.outcome.kind).toBe(outcome);
+    if (physical.outcome.kind === "completed")
+      expect(physical.outcome.value).toEqual(configured);
+    else
+      expect(physical.outcome.cause).toMatchObject({
+        _tag: "ProcessAdmissionError",
+        code: "limit_unreadable",
+        detail: { limit: "address_space_bytes" },
+      });
+    expect(physical.owner.handle.fd).toBeGreaterThanOrEqual(0);
+    if (scoped)
+      await expect(scope.retryCleanup()).rejects.toMatchObject({
+        cleanupLeases: [failure.cleanupLease],
+      });
+    else
+      await expect(failure.cleanupLease.release()).rejects.toThrow(
+        "Kernel descriptor close denied",
+      );
+    kernel.denied = false;
+    if (scoped) await scope.retryCleanup();
+    else await failure.cleanupLease.release();
+    expect(failure.cleanupLease.released).toBe(true);
+    expect(physical.owner.handle.fd).toBe(-1);
+    expect(scope.hasPending).toBe(false);
+    expect(failure.fileCleanupFailure).toBe(physical);
+  },
+);
+
+it("readmits analysis and resolves the original cleanup error after kernel descriptor recovery", async () => {
+  await kernelReportFixture(report("unlimited unlimited"));
+  kernel.denied = true;
+  const resources = createArtifactAnalysisResources(
+    "kernel-test",
+    "read-limits",
+    readStableArtifact,
+    readLinuxResourceLimits,
+    { message: "busy", details: {} },
+  );
+  onTestFinished(async () => {
+    kernel.denied = false;
+    await resources.close();
+  });
+  const read = () =>
+    resources.run(async () => ok(await resources.readLimits(configured)));
+  const first = await read();
+  if (first.ok) throw new Error("Expected denied descriptor cleanup");
+  expect(first.error.cleanupIncomplete).toBe(true);
+  const opened = kernel.handles.length;
+  const blocked = await read();
+  expect(blocked.ok).toBe(false);
+  expect(kernel.handles.length).toBe(opened);
+  kernel.denied = false;
+  const recovered = await read();
+  expect(recovered).toEqual(ok(configured));
+  expect(kernel.handles.length).toBe(opened + 1);
+  expect(first.error.cleanupIncomplete).toBe(false);
+  if (!blocked.ok) expect(blocked.error.cleanupIncomplete).toBe(false);
+});
+
+it("clamps all inherited ceilings after positive short report reads", async () => {
+  const text = report("268435456 536870912", "0 1048576", "10 20");
+  await kernelReportFixture(text);
+  kernel.maximumRead = 7;
+  expect(await readLinuxResourceLimits(configured)).toEqual({
+    address_space_bytes: 268435456,
+    file_bytes: 0,
+    cpu_seconds: 10,
+  });
+  expect(kernel.reads.at(-1)?.position).toBe(Buffer.byteLength(text));
+  expect(kernel.reads.length).toBeGreaterThan(2);
+  expect(kernel.handles.length).toBeGreaterThan(0);
+  expect(kernel.handles.every((handle) => handle.fd === -1)).toBe(true);
+});
+
+it.each([16 * 1024, 16 * 1024 + 1])(
+  "rejects a %i-byte report even when its initial short prefix contains all required limits",
+  async (bytes) => {
+    const prefix = report("unlimited unlimited");
+    await kernelReportFixture(prefix.padEnd(bytes, " "));
+    kernel.maximumRead = 4096;
+    await expect(readLinuxResourceLimits(configured)).rejects.toMatchObject({
+      _tag: "ProcessAdmissionError",
+      code: "report_exceeds_budget",
+      detail: { budget_bytes: 16 * 1024 },
+    });
+    expect(kernel.reads.length).toBeGreaterThan(1);
+    expect(
+      kernel.reads.every(
+        ({ position, length }) => position + length <= 16 * 1024,
+      ),
+    ).toBe(true);
+    expect(kernel.handles.every((handle) => handle.fd === -1)).toBe(true);
+  },
+);
+
+it("accepts a report below the fixed budget after reading through explicit EOF", async () => {
+  await kernelReportFixture(
+    report("unlimited unlimited").padEnd(16 * 1024 - 1, " "),
+  );
+  kernel.maximumRead = 4096;
+  expect(await readLinuxResourceLimits(configured)).toEqual(configured);
+  expect(kernel.reads.at(-1)).toEqual({ position: 16 * 1024 - 1, length: 1 });
+  expect(kernel.handles.every((handle) => handle.fd === -1)).toBe(true);
+});
+
+it("preserves a later I/O failure instead of accepting a complete-looking short prefix", async () => {
+  const prefix = report("unlimited unlimited");
+  await kernelReportFixture(prefix + "unexamined suffix");
+  kernel.maximumRead = Buffer.byteLength(prefix);
+  kernel.failAt = Buffer.byteLength(prefix);
+  const cause = Object.assign(new Error("kernel report read failed"), {
+    code: "EIO",
+  });
+  kernel.readFailure = cause;
+  await expect(readLinuxResourceLimits(configured)).rejects.toBe(cause);
+  expect(kernel.reads).toHaveLength(2);
+  expect(kernel.handles.every((handle) => handle.fd === -1)).toBe(true);
 });

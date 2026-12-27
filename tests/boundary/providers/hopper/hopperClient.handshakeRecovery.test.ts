@@ -1,3 +1,7 @@
+import {
+  transportReplyContracts,
+  HopperFixtureLauncher,
+} from "./hopperClient.fixture.js";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { access, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -7,23 +11,17 @@ import { expect, it, onTestFinished, vi } from "vitest";
 
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { ok } from "../../../../src/domain/result.js";
+import { ConfigurationError } from "../../../../src/domain/configurationErrors.js";
+import type { BridgeMaxReplyBytes } from "../../../../src/config/bridgeMaxReplyBytes.js";
 import type {
   BridgeLauncher,
   BridgeSession,
 } from "../../../../src/hopper/BridgeLauncher.js";
+import * as connection from "../../../../src/hopper/HopperSocketConnection.js";
 import { HopperClient } from "../../../../src/hopper/HopperClient.js";
-import { HopperFixtureLauncher } from "./hopperClient.fixture.js";
+import { waitFor } from "../../../support/testWait.js";
+import { stopProviderProcessFixture } from "../../../fixtures/providerProcess.js";
 
-const stop = async (child: ChildProcess): Promise<void> => {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) =>
-    child.once("exit", () => resolve()),
-  );
-  child.kill("SIGKILL");
-  await exited;
-};
-
-// The GUI is a sibling owned by the test, never a descendant owned by REA's helper.
 class ExternalBridgeLauncher implements BridgeLauncher {
   readonly fixture: HopperFixtureLauncher;
   readonly sessions: BridgeSession[] = [];
@@ -32,11 +30,13 @@ class ExternalBridgeLauncher implements BridgeLauncher {
   constructor(
     readonly identity: "matching" | "wrong-run" | "wrong-token" = "matching",
     healthMode: "ready" | "gated" = "ready",
+    shutdownMode: "acknowledge" | "exit-without-ack" = "acknowledge",
   ) {
     this.fixture = new HopperFixtureLauncher(
       identity === "wrong-token" ? "foreign-token" : undefined,
       "quiet",
       healthMode,
+      shutdownMode,
     );
   }
 
@@ -62,22 +62,71 @@ class ExternalBridgeLauncher implements BridgeLauncher {
 const setup = (
   identity?: "matching" | "wrong-run" | "wrong-token",
   healthMode?: "ready" | "gated",
+  shutdownMode?: "acknowledge" | "exit-without-ack",
+  bridgeMaxReplyBytes?: BridgeMaxReplyBytes,
 ) => {
-  const launcher = new ExternalBridgeLauncher(identity, healthMode);
-  const client = new HopperClient({ launcher, startupTimeoutMs: 2_000 });
+  const launcher = new ExternalBridgeLauncher(
+    identity,
+    healthMode,
+    shutdownMode,
+  );
+  const client = new HopperClient({
+    replyContracts: transportReplyContracts,
+    launcher,
+    startupTimeoutMs: 2_000,
+    ...(bridgeMaxReplyBytes === undefined ? {} : { bridgeMaxReplyBytes }),
+  });
   onTestFinished(async () => {
     await client.close();
     await Promise.all(
-      [...launcher.helpers, ...launcher.fixture.processes].map(stop),
+      [...launcher.helpers, ...launcher.fixture.processes].map(
+        stopProviderProcessFixture,
+      ),
     );
     await Promise.all(
       launcher.sessions.map(({ directory }) =>
         rm(directory, { recursive: true, force: true }),
       ),
     );
-  }, 45_000);
+  });
   return { client, launcher };
 };
+
+it("detaches a destroyed socket before retrying external document cleanup", async () => {
+  const { client, launcher } = setup();
+  const connect = vi.spyOn(connection, "connectHopperSocketOnce");
+  onTestFinished(() => {
+    connect.mockRestore();
+  });
+  const started = await client.start();
+  if (!started.ok) throw started.error;
+  const connected = await connect.mock.results.at(-1)?.value;
+  if (!connected?.ok) throw new Error("Missing bridge socket");
+  const socket = connected.value;
+  const other = vi.fn();
+  socket.on("data", other);
+  expect(socket.listenerCount("data")).toBeGreaterThan(1);
+
+  const closed = await client.close({
+    progress: {
+      report({ completed }) {
+        if (completed === 0) socket.destroy();
+        return Promise.resolve();
+      },
+    },
+  });
+  if (closed.ok) throw new Error("Expected unconfirmed shutdown");
+  expect(projectAnalysisError(closed.error).code).toBe("cleanup_incomplete");
+  expect(socket.listeners("data")).toEqual([other]);
+
+  const retried = await client.close();
+  if (!retried.ok) throw retried.error;
+  expect(launcher.fixture.requests.map(({ method }) => method)).toEqual([
+    "health",
+    "health",
+    "shutdown_document",
+  ]);
+});
 
 it.each(["missing", "not-listening"] as const)(
   "waits for a matching bridge published during close after a %s socket failure",
@@ -86,6 +135,7 @@ it.each(["missing", "not-listening"] as const)(
     let session: BridgeSession | undefined;
     let helper: ChildProcess | undefined;
     const client = new HopperClient({
+      replyContracts: transportReplyContracts,
       startupTimeoutMs: 2_000,
       launcher: {
         launch(value) {
@@ -107,7 +157,7 @@ it.each(["missing", "not-listening"] as const)(
     onTestFinished(async () => {
       await Promise.all(
         [...(helper === undefined ? [] : [helper]), ...fixture.processes].map(
-          stop,
+          stopProviderProcessFixture,
         ),
       );
       if (session !== undefined)
@@ -127,8 +177,6 @@ it.each(["missing", "not-listening"] as const)(
         session.socketPath,
       ]);
     const closing = client.close();
-    // Publish after close has encountered an unavailable endpoint, within its
-    // cleanup window rather than before the caller requests cleanup.
     await delay(150);
     await rm(session.socketPath, { force: true });
     await fixture.launch(session);
@@ -138,7 +186,7 @@ it.each(["missing", "not-listening"] as const)(
       "health",
       "shutdown_document",
     ]);
-    await vi.waitFor(() => expect(fixture.processes[0]?.exitCode).toBe(0));
+    await waitFor(() => expect(fixture.processes[0]?.exitCode).toBe(0));
     await expect(access(session.directory)).rejects.toMatchObject({
       code: "ENOENT",
     });
@@ -178,32 +226,44 @@ it.each(["wrong-run", "wrong-token"] as const)(
   },
 );
 
-it("reconnects for authenticated cleanup after a previously valid bridge transport fails", async () => {
-  const { client, launcher } = setup();
-  const started = await client.start();
-  if (!started.ok) throw started.error;
-  const malformed = await client.callTool("malformed");
-  expect(malformed).toMatchObject({
-    ok: false,
-    error: { _tag: "HopperProtocolError" },
-  });
-  const closed = await client.close();
-  if (!closed.ok) throw closed.error;
-  expect(launcher.fixture.requests.map(({ method }) => method)).toEqual([
-    "health",
-    "malformed",
-    "health",
-    "shutdown_document",
-  ]);
-  await vi.waitFor(() =>
-    expect(launcher.fixture.processes[0]?.exitCode).toBe(0),
-  );
-  const session = launcher.sessions[0];
-  if (session === undefined) throw new Error("Fixture did not launch");
-  await expect(access(session.directory)).rejects.toMatchObject({
-    code: "ENOENT",
-  });
-});
+it.each([false, true])(
+  "reconnects for authenticated cleanup after a previously valid bridge transport fails (seed refused after start: %s)",
+  async (refuseSeed) => {
+    let seedRefused = false;
+    const { client, launcher } = setup(undefined, undefined, undefined, {
+      get maximumBytes(): number {
+        if (seedRefused)
+          throw new ConfigurationError("invalid reply ceiling seed");
+        return 4 * 1024 * 1024;
+      },
+      source: "runtime",
+    });
+    const started = await client.start();
+    if (!started.ok) throw started.error;
+    const malformed = await client.callTool("malformed");
+    expect(malformed).toMatchObject({
+      ok: false,
+      error: { _tag: "HopperProtocolError" },
+    });
+    seedRefused = refuseSeed;
+    const closed = await client.close();
+    if (!closed.ok) throw closed.error;
+    expect(launcher.fixture.requests.map(({ method }) => method)).toEqual([
+      "health",
+      "malformed",
+      "health",
+      "shutdown_document",
+    ]);
+    await waitFor(() =>
+      expect(launcher.fixture.processes[0]?.exitCode).toBe(0),
+    );
+    const session = launcher.sessions[0];
+    if (session === undefined) throw new Error("Fixture did not launch");
+    await expect(access(session.directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
 
 it("preserves launcher diagnostics after a health deadline and reauthenticates for cleanup", async () => {
   const { client, launcher } = setup("matching", "gated");
@@ -228,7 +288,7 @@ it("preserves launcher diagnostics after a health deadline and reauthenticates f
   });
   expect(client.requestActivity()).toBeNull();
   const closing = client.close();
-  const next = await vi.waitFor(() => {
+  const next = await waitFor(() => {
     const request = launcher.fixture.requests.find(
       ({ method, id }) => method === "health" && id !== first.id,
     );
@@ -244,4 +304,89 @@ it("preserves launcher diagnostics after a health deadline and reauthenticates f
     "health",
     "shutdown_document",
   ]);
+});
+
+it("recovers an application exit after the first valid handshake occurs during cleanup", async () => {
+  const { client, launcher } = setup("matching", "gated", "exit-without-ack");
+  const finishClose = async (
+    closed: Awaited<ReturnType<typeof client.close>>,
+    index: number,
+  ) => {
+    if (!closed.ok) {
+      expect(projectAnalysisError(closed.error)).toMatchObject({
+        code: "cleanup_incomplete",
+        details: {
+          resources: expect.arrayContaining(["hopper-document"]),
+          diagnostics: {
+            authenticated_application: "readable",
+          },
+        },
+      });
+      const application = launcher.fixture.processes[index];
+      if (application === undefined) throw new Error("Fixture did not launch");
+      await waitFor(() => expect(application.exitCode).toBe(0));
+      closed = await client.close();
+    }
+    expect(closed.ok ? null : projectAnalysisError(closed.error)).toBeNull();
+  };
+  const starting = client.start();
+  const first = await launcher.fixture.waitForRequest("health");
+  const started = await starting;
+  if (started.ok) throw new Error("Expected the first handshake to time out");
+  expect(projectAnalysisError(started.error)).toMatchObject({
+    code: "cleanup_incomplete",
+    remediation: {
+      action: expect.stringContaining("restart the MCP connection"),
+    },
+    details: {
+      diagnostics: {
+        primary_error: { code: "provider_timeout" },
+        cleanup_error: {
+          details: {
+            diagnostics: { authenticated_application: "not_observed" },
+          },
+        },
+      },
+    },
+  });
+
+  const closing = client.close();
+  const next = await waitFor(() => {
+    const request = launcher.fixture.requests.find(
+      ({ method, id }) => method === "health" && id !== first.id,
+    );
+    if (request === undefined)
+      throw new Error("Waiting for cleanup authentication");
+    return request;
+  });
+  await launcher.fixture.release(next);
+  const closed = await closing;
+  await finishClose(closed, 0);
+  expect(launcher.fixture.requests.map(({ method }) => method)).toEqual([
+    "health",
+    "health",
+    "shutdown_document",
+  ]);
+  const session = launcher.sessions[0];
+  if (session === undefined) throw new Error("Fixture did not launch");
+  await expect(access(session.directory)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  const restarted = client.start();
+  const health = await waitFor(() => {
+    const request = launcher.fixture.requests.find(
+      ({ method, id }) => method === "health" && id > next.id,
+    );
+    if (request === undefined)
+      throw new Error("Waiting for restarted authentication");
+    return request;
+  });
+  await launcher.fixture.release(health);
+  const ready = await restarted;
+  if (!ready.ok) throw ready.error;
+  const observed = await client.callTool("current_document");
+  if (!observed.ok) throw observed.error;
+  expect(observed.value).toBe("fixture");
+  const reclosed = await client.close();
+  await finishClose(reclosed, 1);
 });

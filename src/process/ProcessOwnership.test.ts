@@ -1,12 +1,43 @@
-import { describe, expect, it, vi } from "vitest";
+import { performance } from "node:perf_hooks";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  cleanupFailureFollowedSignal,
   cleanupOwnedProcessGroup,
+  verifyNoTokenOwnedProcesses,
+  type ProcessIdentityObservation,
   type ProcessOwnershipHost,
+  type ProcessTableEntry,
 } from "./ProcessOwnership.js";
+import { PROCESS_CLEANUP_VERIFICATION_GRACE_MS } from "./ProcessLifecycle.js";
+import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancellation.js";
 import { parseProcessEnvironment } from "./ProcessOwnershipObservation.js";
 import { selectCapturedProcessGroupIds } from "./ProcessOwnershipProcessTree.js";
 import { matchesOwnedProcessCommand } from "./ProcessCommandIdentity.js";
-import { host, ownership } from "./ProcessOwnership.fixture.js";
+import {
+  byPid,
+  createOwnership,
+  host,
+  processRow,
+  tableHost,
+} from "./ProcessOwnership.fixture.js";
+
+let ownership = createOwnership();
+beforeEach(() => {
+  ownership = createOwnership();
+});
+
+const identitiesWithRelations = (
+  processes: readonly ProcessTableEntry[],
+): ReadonlyMap<number, ProcessIdentityObservation> =>
+  byPid(processes, (entry) => ({
+    state: "readable" as const,
+    identity: `start-${String(entry.pid)}`,
+    relation: {
+      state: "observed" as const,
+      parentPid: entry.parentPid,
+      processGroupId: entry.processGroupId,
+    },
+  }));
 describe("owned process-group cleanup discovery", () => {
   it("excludes sampled groups whose leader was outside the captured tree", () => {
     expect(
@@ -19,38 +50,34 @@ describe("owned process-group cleanup discovery", () => {
       ]),
     ).toEqual([100, 102]);
   });
-  it("drops nameless Linux environment entries", () => {
-    expect(
-      parseProcessEnvironment("=ignored\0REA_PROCESS_RUN_ID=owned\0EMPTY=\0"),
-    ).toEqual({ REA_PROCESS_RUN_ID: "owned", EMPTY: "" });
+  it("preserves only named source entries in the Linux environment", () => {
+    const environment = parseProcessEnvironment(
+      "=ignored\0REA_PROCESS_RUN_ID=earlier\0EMPTY=\0REA_PROCESS_RUN_ID=owned\0constructor=source\0__proto__=retained\0VALUE=a=b\0",
+    );
+    expect(environment).toEqual({
+      REA_PROCESS_RUN_ID: "owned",
+      EMPTY: "",
+      constructor: "source",
+      ["__proto__"]: "retained",
+      VALUE: "a=b",
+    });
+    expect(environment["toString"]).toBeUndefined();
   });
-  it("matches macOS executable names after process-table normalization", () => {
-    expect(
-      matchesOwnedProcessCommand(
-        "node /tmp/fake-launcher.mjs",
-        "/opt/node/bin/node",
-        "darwin",
-      ),
-    ).toBe(true);
-    expect(
-      matchesOwnedProcessCommand("(node)", "/opt/node/bin/node", "darwin"),
-    ).toBe(true);
+  it("uses basename normalization only for Darwin process displays", () => {
+    for (const display of ["node /tmp/fake-launcher.mjs", "(node)"]) {
+      expect(
+        matchesOwnedProcessCommand(display, "/opt/node/bin/node", "darwin"),
+      ).toBe(true);
+      expect(
+        matchesOwnedProcessCommand(display, "/opt/node/bin/node", "linux"),
+      ).toBe(false);
+    }
     expect(
       matchesOwnedProcessCommand(
         "node /tmp/fake-launcher.mjs",
         "/opt/python/bin/python3",
         "darwin",
       ),
-    ).toBe(false);
-    expect(
-      matchesOwnedProcessCommand(
-        "node /tmp/fake-launcher.mjs",
-        "/opt/node/bin/node",
-        "linux",
-      ),
-    ).toBe(false);
-    expect(
-      matchesOwnedProcessCommand("(node)", "/opt/node/bin/node", "linux"),
     ).toBe(false);
   });
   it("signals only a group whose every member carries the run token", async () => {
@@ -64,190 +91,112 @@ describe("owned process-group cleanup discovery", () => {
     });
     expect(signalGroup).toHaveBeenCalledWith(100, "SIGKILL");
   });
+  it("does not signal a group when a member only inherits its matching token", async () => {
+    const inherited: Record<string, string> = Object.create({
+      REA_PROCESS_RUN_ID: ownership.runId,
+    });
+    const { adapter, signalGroup } = host({
+      100: { REA_PROCESS_RUN_ID: ownership.runId },
+      101: inherited,
+    });
+    expect(await cleanupOwnedProcessGroup(ownership, adapter)).toMatchObject({
+      cleaned: false,
+    });
+    expect(signalGroup).not.toHaveBeenCalled();
+  });
 });
 
 describe("opaque process neighbors during cleanup", () => {
   it.each([
     "platform_binary_environment_withheld",
     "restricted_process_environment_withheld",
+    "environment_unavailable",
   ])(
-    "cleans verified run-owned groups and records an unrelated %s neighbor",
+    "distinguishes an unrelated %s neighbor from the owned groups",
     async (diagnostic) => {
-      const processes = [
-        { pid: 100, parentPid: 1, processGroupId: 100, command: "capture" },
-        {
-          pid: 200,
-          parentPid: 1,
-          processGroupId: 200,
-          command: "detached-child",
-        },
-        {
-          pid: 900,
-          parentPid: 1,
-          processGroupId: 900,
-          command: "/usr/bin/opaque-neighbor",
-        },
-      ].map((process) => ({ ...process, state: "S" }));
-      const signalGroup = vi.fn();
-      const identities = new Map(
-        processes.map(({ pid }) => [
-          pid,
-          { state: "readable" as const, identity: `start-${String(pid)}` },
-        ]),
-      );
+      const withheld = diagnostic !== "environment_unavailable";
+      let processes = [
+        processRow(100, 1, 100, "capture"),
+        ...(withheld ? [processRow(200, 1, 200, "detached-child")] : []),
+        processRow(900, 1, 900, "/usr/bin/opaque-neighbor"),
+      ];
+      const signalGroup = vi.fn((group: number) => {
+        if (withheld)
+          processes = processes.filter(
+            (entry) => entry.processGroupId !== group,
+          );
+      });
       const adapter: ProcessOwnershipHost = {
         platform: "darwin",
-        listProcesses: () => Promise.resolve(processes),
-        environment: (pid) =>
-          Promise.resolve({
-            REA_PROCESS_RUN_ID: pid === 900 ? "unowned" : "run-token",
-          }),
-        processIdentities: () => Promise.resolve(identities),
-        runTokens: (members) =>
-          Promise.resolve(
-            new Map(
-              members.map(({ pid }) => [
-                pid,
-                pid === 900
-                  ? {
-                      state: "unavailable" as const,
-                      reason: diagnostic,
-                    }
-                  : { state: "readable" as const, runId: "run-token" },
-              ]),
-            ),
+        listProcesses: async () => processes,
+        environment: async (pid) => ({
+          REA_PROCESS_RUN_ID: pid === 900 ? "unowned" : "run-token",
+        }),
+        processIdentities: async (entries) => {
+          const live = identitiesWithRelations(processes);
+          return byPid(
+            entries,
+            ({ pid }) =>
+              live.get(pid) ?? {
+                state: "absent" as const,
+                reason: "not-in-snapshot" as const,
+              },
+          );
+        },
+        runTokens: async (members) =>
+          byPid(members, ({ pid }) =>
+            pid === 900
+              ? { state: "unavailable" as const, reason: diagnostic }
+              : { state: "readable" as const, runId: "run-token" },
           ),
         signalGroup,
       };
-
       const result = await cleanupOwnedProcessGroup(
-        {
-          ...ownership,
-          sweepTokenOwnedProcesses: true,
-          captureBaseline: [],
-        },
+        { ...ownership, sweepTokenOwnedProcesses: true, captureBaseline: [] },
         adapter,
       );
-
-      expect(result).toMatchObject({
-        cleaned: true,
-        signaled: true,
-        unverified: [{ pid: 900, diagnostic }],
-      });
-      expect(signalGroup.mock.calls).toEqual([
-        [100, "SIGKILL"],
-        [200, "SIGKILL"],
-      ]);
-      expect(signalGroup).not.toHaveBeenCalledWith(900, "SIGKILL");
+      if (withheld) {
+        expect(result).toMatchObject({
+          cleaned: true,
+          signaled: true,
+          unverified: [{ pid: 900, diagnostic }],
+        });
+        expect(signalGroup.mock.calls).toEqual([
+          [100, "SIGKILL"],
+          [200, "SIGKILL"],
+        ]);
+      } else {
+        if (result.cleaned)
+          throw new Error("Expected unknown ownership to fail closed");
+        expect(result.reason).toContain(`${diagnostic}=1`);
+        expect(result.reason).toContain(`live candidates 900=${diagnostic}`);
+        expect(result.reason).not.toContain("unowned");
+        expect(result.reason).not.toContain("run-token");
+        expect(signalGroup.mock.calls).toEqual([[100, "SIGKILL"]]);
+      }
     },
   );
-
-  it("fails closed for an unrelated candidate with an ordinary unavailable environment", async () => {
-    const diagnostic = "environment_unavailable";
-    const processes = [
-      { pid: 100, parentPid: 1, processGroupId: 100, command: "capture" },
-      {
-        pid: 900,
-        parentPid: 1,
-        processGroupId: 900,
-        command: "opaque-neighbor",
-      },
-    ].map((process) => ({ ...process, state: "S" }));
-    const signalGroup = vi.fn();
-    const identities = new Map(
-      processes.map(({ pid }) => [
-        pid,
-        { state: "readable" as const, identity: `start-${String(pid)}` },
-      ]),
-    );
-    const adapter: ProcessOwnershipHost = {
-      platform: "darwin",
-      listProcesses: () => Promise.resolve(processes),
-      environment: (pid) =>
-        Promise.resolve({
-          REA_PROCESS_RUN_ID: pid === 900 ? "unowned" : "run-token",
-        }),
-      processIdentities: () => Promise.resolve(identities),
-      runTokens: (members) =>
-        Promise.resolve(
-          new Map(
-            members.map(({ pid }) => [
-              pid,
-              pid === 900
-                ? {
-                    state: "unavailable" as const,
-                    reason: diagnostic,
-                  }
-                : { state: "readable" as const, runId: "run-token" },
-            ]),
-          ),
-        ),
-      signalGroup,
-    };
-
-    const result = await cleanupOwnedProcessGroup(
-      {
-        ...ownership,
-        sweepTokenOwnedProcesses: true,
-        captureBaseline: [],
-      },
-      adapter,
-    );
-
-    expect(result).toMatchObject({
-      cleaned: false,
-      reason: expect.stringContaining(`${diagnostic}=1`),
-    });
-    if (result.cleaned)
-      throw new Error("Expected unknown ownership to fail closed");
-    expect(result.reason).toContain(`live candidates 900=${diagnostic}`);
-    expect(result.reason).not.toContain("unowned");
-    expect(result.reason).not.toContain("run-token");
-    expect(signalGroup.mock.calls).toEqual([[100, "SIGKILL"]]);
-    expect(signalGroup).not.toHaveBeenCalledWith(900, "SIGKILL");
-  });
 });
 
 describe("related sweep candidates during cleanup", () => {
   it("counts each unreadable live member once", async () => {
     const processes = [
-      {
-        pid: 100,
-        parentPid: 1,
-        processGroupId: 100,
-        state: "S",
-        command: "capture",
-      },
-      {
-        pid: 101,
-        parentPid: 100,
-        processGroupId: 100,
-        state: "S",
-        command: "child-a",
-      },
-      {
-        pid: 102,
-        parentPid: 100,
-        processGroupId: 100,
-        state: "S",
-        command: "child-b",
-      },
+      processRow(100, 1, 100, "capture"),
+      processRow(101, 100, 100, "child-a"),
+      processRow(102, 100, 100, "child-b"),
     ];
     const signalGroup = vi.fn();
     const adapter: ProcessOwnershipHost = {
       listProcesses: async () => processes,
       environment: async () => ({}),
       runTokens: async (members) =>
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            pid === 100
-              ? { state: "readable" as const, runId: ownership.runId }
-              : {
-                  state: "unavailable" as const,
-                  reason: "environment_unavailable",
-                },
-          ]),
+        byPid(members, ({ pid }) =>
+          pid === 100
+            ? { state: "readable" as const, runId: ownership.runId }
+            : {
+                state: "unavailable" as const,
+                reason: "environment_unavailable",
+              },
         ),
       signalGroup,
     };
@@ -263,56 +212,53 @@ describe("related sweep candidates during cleanup", () => {
 
   it("upgrades unreadable evidence when later group validation finds a foreign token", async () => {
     const processes = [
-      {
-        pid: 100,
-        parentPid: 1,
-        processGroupId: 100,
-        state: "S",
-        command: "capture",
-      },
-      {
-        pid: 200,
-        parentPid: 100,
-        processGroupId: 200,
-        state: "S",
-        command: "detached-child",
-      },
+      processRow(100, 1, 100, "capture"),
+      processRow(200, 100, 200, "detached-child"),
     ];
     const signalGroup = vi.fn();
+    let elapsed = 0;
     let childReads = 0;
     const adapter: ProcessOwnershipHost = {
-      listProcesses: async () => processes,
+      listProcesses: async () => {
+        if (signalGroup.mock.calls.length > 0)
+          elapsed = PROCESS_CLEANUP_VERIFICATION_GRACE_MS;
+        return processes;
+      },
       processIdentities: async (members) =>
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "readable" as const, identity: `start-${String(pid)}` },
-          ]),
+        identitiesWithRelations(
+          processes.filter(({ pid }) =>
+            members.some((member) => member.pid === pid),
+          ),
         ),
       environment: async () => ({}),
       runTokens: async (members) =>
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            pid === 100
-              ? { state: "readable" as const, runId: ownership.runId }
-              : ++childReads <= 4
-                ? {
-                    state: "unavailable" as const,
-                    reason: "environment_unavailable",
-                  }
-                : { state: "readable" as const, runId: "foreign-token" },
-          ]),
+        byPid(members, ({ pid }) =>
+          pid === 100
+            ? { state: "readable" as const, runId: ownership.runId }
+            : ++childReads <= 4
+              ? {
+                  state: "unavailable" as const,
+                  reason: "environment_unavailable",
+                }
+              : { state: "readable" as const, runId: "foreign-token" },
         ),
       signalGroup,
     };
-    const result = await cleanupOwnedProcessGroup(
-      { ...ownership, sweepTokenOwnedProcesses: true, captureBaseline: [] },
-      adapter,
-    );
+    const clock = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => elapsed);
+    let result;
+    try {
+      result = await cleanupOwnedProcessGroup(
+        { ...ownership, sweepTokenOwnedProcesses: true, captureBaseline: [] },
+        adapter,
+      );
+    } finally {
+      clock.mockRestore();
+    }
     expect(result).toMatchObject({
       cleaned: false,
-      reason: "process ownership token mismatch for PID(s): 200",
+      reason: expect.stringMatching(/ownership token mismatch.*\b200\b/i),
       failures: [{ pid: 200, reason: "run-token-mismatch" }],
     });
     expect(signalGroup).not.toHaveBeenCalledWith(200, "SIGKILL");
@@ -324,20 +270,8 @@ describe("withheld process evidence during cleanup", () => {
     "retains withheld-process evidence after %s failure",
     async (mode) => {
       const processes = [
-        {
-          pid: 100,
-          parentPid: 1,
-          processGroupId: 100,
-          state: "S",
-          command: "fixture",
-        },
-        {
-          pid: 900,
-          parentPid: 1,
-          processGroupId: 900,
-          state: "S",
-          command: "opaque",
-        },
+        processRow(100, 1, 100, "fixture"),
+        processRow(900, 1, 900, "opaque"),
       ];
       let rootReads = 0;
       const signalGroup = vi.fn(() => {
@@ -348,22 +282,19 @@ describe("withheld process evidence during cleanup", () => {
         listProcesses: async () => processes,
         environment: async () => ({}),
         runTokens: async (members) =>
-          new Map(
-            members.map(({ pid }) => [
-              pid,
-              pid === 900
-                ? {
-                    state: "unavailable" as const,
-                    reason: "platform_binary_environment_withheld",
-                  }
-                : {
-                    state: "readable" as const,
-                    runId:
-                      mode === "revalidation" && ++rootReads > 2
-                        ? "other-run"
-                        : "run-token",
-                  },
-            ]),
+          byPid(members, ({ pid }) =>
+            pid === 900
+              ? {
+                  state: "unavailable" as const,
+                  reason: "platform_binary_environment_withheld",
+                }
+              : {
+                  state: "readable" as const,
+                  runId:
+                    mode === "revalidation" && ++rootReads > 2
+                      ? "other-run"
+                      : "run-token",
+                },
           ),
         signalGroup,
       };
@@ -385,6 +316,7 @@ describe("withheld process evidence during cleanup", () => {
         expect(result.reason).toBe(
           "owned process group signal failed: signal denied",
         );
+      if (mode === "signal-error") expect(result.signaled).not.toBe(true);
     },
   );
 
@@ -394,13 +326,7 @@ describe("withheld process evidence during cleanup", () => {
     "restricted_process_environment_withheld",
   ])("fails closed for a related candidate with %s", async (diagnostic) => {
     const processes = [
-      {
-        pid: 100,
-        parentPid: 1,
-        processGroupId: 100,
-        state: "S",
-        command: "capture",
-      },
+      processRow(100, 1, 100, "capture"),
       {
         pid: 101,
         parentPid: 100,
@@ -416,12 +342,7 @@ describe("withheld process evidence during cleanup", () => {
       },
     ];
     const signalGroup = vi.fn();
-    const identities = new Map(
-      processes.map(({ pid }) => [
-        pid,
-        { state: "readable" as const, identity: `start-${String(pid)}` },
-      ]),
-    );
+    const identities = identitiesWithRelations(processes);
     const adapter: ProcessOwnershipHost = {
       listProcesses: () => Promise.resolve(processes),
       environment: (pid) =>
@@ -431,16 +352,13 @@ describe("withheld process evidence during cleanup", () => {
       processIdentities: () => Promise.resolve(identities),
       runTokens: (members) =>
         Promise.resolve(
-          new Map(
-            members.map(({ pid }) => [
-              pid,
-              pid === 100
-                ? { state: "readable" as const, runId: "run-token" }
-                : {
-                    state: "unavailable" as const,
-                    reason: diagnostic,
-                  },
-            ]),
+          byPid(members, ({ pid }) =>
+            pid === 100
+              ? { state: "readable" as const, runId: "run-token" }
+              : {
+                  state: "unavailable" as const,
+                  reason: diagnostic,
+                },
           ),
         ),
       signalGroup,
@@ -465,76 +383,147 @@ describe("withheld process evidence during cleanup", () => {
   });
 });
 
-describe("sampled detached process groups during cleanup", () => {
-  it("signals only token-authenticated sampled groups and reports an unowned sample", async () => {
-    const processes = [
-      {
-        pid: 100,
-        parentPid: 1,
-        processGroupId: 100,
-        state: "S",
-        command: "capture",
-      },
-      {
-        pid: 200,
-        parentPid: 1,
-        processGroupId: 200,
-        state: "S",
-        command: "sanitized-detached-child",
-      },
-    ];
-    const signalGroup = vi.fn();
-    const identities = new Map([
-      [100, { state: "readable" as const, identity: "start-100" }],
-      [200, { state: "readable" as const, identity: "start-200" }],
-    ]);
-    const adapter: ProcessOwnershipHost = {
-      listProcesses: () => Promise.resolve(processes),
-      environment: (pid) =>
-        Promise.resolve(pid === 100 ? { REA_PROCESS_RUN_ID: "run-token" } : {}),
-      processIdentities: () => Promise.resolve(identities),
-      runTokens: (members) =>
-        Promise.resolve(
-          new Map(
-            members.map(({ pid }) => [
-              pid,
-              {
-                state: "readable" as const,
-                runId: pid === 100 ? "run-token" : undefined,
-              },
-            ]),
-          ),
-        ),
-      signalGroup,
-    };
-
-    const result = await cleanupOwnedProcessGroup(
-      {
-        ...ownership,
-        sweepTokenOwnedProcesses: true,
-        sampledProcessGroupIds: [200],
-      },
-      adapter,
-    );
-
-    expect(result).toMatchObject({
-      cleaned: false,
-      reason: "process ownership token mismatch for PID(s): 200",
-      failures: [{ pid: 200, reason: "run-token-mismatch" }],
-    });
-    expect(signalGroup).toHaveBeenCalledTimes(1);
-    expect(signalGroup).toHaveBeenCalledWith(100, "SIGKILL");
-    expect(signalGroup).not.toHaveBeenCalledWith(200, "SIGKILL");
+it("retains a missing group until a fresh listing confirms its membership", async () => {
+  const worker = processRow(200, 1, 200, "detached");
+  const unrelated = processRow(300, 1, 300, "unrelated");
+  const identities = identitiesWithRelations([worker, unrelated]);
+  let listed = true;
+  let exited = false;
+  const signalGroup = vi.fn(() => {
+    exited = true;
   });
+  const adapter: ProcessOwnershipHost = {
+    listProcesses: async () =>
+      listed && !exited ? [worker, unrelated] : [unrelated],
+    processIdentities: async (rows) =>
+      byPid(rows, ({ pid }) =>
+        exited && pid === worker.pid
+          ? { state: "absent" as const, reason: "not-in-snapshot" as const }
+          : identities.get(pid)!,
+      ),
+    environment: async (pid) => ({
+      REA_PROCESS_RUN_ID: pid === worker.pid ? ownership.runId : "foreign",
+    }),
+    signalGroup,
+  };
+  const owner = {
+    ...ownership,
+    sweepTokenOwnedProcesses: true as const,
+    sampledProcessGroupIds: [worker.processGroupId],
+  };
+  await expect(
+    verifyNoTokenOwnedProcesses(owner.runId, adapter, undefined, owner),
+  ).resolves.toMatchObject({ cleaned: false });
+  expect(owner.evidenceOwner.candidates).toContainEqual(
+    expect.objectContaining({
+      pid: worker.pid,
+      applicability: "token-verified",
+    }),
+  );
+
+  listed = false;
+  await expect(cleanupOwnedProcessGroup(owner, adapter)).resolves.toMatchObject(
+    {
+      cleaned: false,
+      failures: [
+        expect.objectContaining({
+          pid: worker.pid,
+          reason: "process-identity-unavailable",
+          diagnostic:
+            "retained process was omitted from the current process table",
+        }),
+      ],
+    },
+  );
+  expect(signalGroup).not.toHaveBeenCalled();
+
+  listed = true;
+  await expect(cleanupOwnedProcessGroup(owner, adapter)).resolves.toEqual({
+    cleaned: true,
+    signaled: true,
+  });
+  expect(signalGroup.mock.calls).toEqual([[worker.processGroupId, "SIGKILL"]]);
+});
+
+describe("sampled detached process groups during cleanup", () => {
+  it.each(["still live", "omitted by ps", "native exit"] as const)(
+    "signals only the owned group while a nested generation is %s",
+    async (outcome) => {
+      const launcher = processRow(100, 1, 100, "capture");
+      const worker = {
+        ...launcher,
+        pid: 200,
+        processGroupId: 200,
+        command: "nested-worker",
+      };
+      let signaled = false;
+      let verificationSnapshots = 0;
+      let elapsed = 0;
+      const signalGroup = vi.fn(() => {
+        signaled = true;
+      });
+      const identities = identitiesWithRelations([launcher, worker]);
+      const adapter: ProcessOwnershipHost = {
+        listProcesses: async () => {
+          if (!signaled) return [launcher, worker];
+          verificationSnapshots += 1;
+          if (verificationSnapshots > 1)
+            elapsed = PROCESS_CLEANUP_VERIFICATION_GRACE_MS;
+          return verificationSnapshots === 1 || outcome === "still live"
+            ? [worker]
+            : [];
+        },
+        environment: async (pid) => ({
+          REA_PROCESS_RUN_ID:
+            pid === launcher.pid ? ownership.runId : "nested-token",
+        }),
+        processIdentities: async (members) =>
+          byPid(members, ({ pid }) =>
+            (signaled && pid === launcher.pid) ||
+            (verificationSnapshots > 1 && outcome === "native exit")
+              ? {
+                  state: "absent" as const,
+                  reason: "not-in-snapshot" as const,
+                }
+              : identities.get(pid)!,
+          ),
+        signalGroup,
+      };
+
+      const clock = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => elapsed);
+      try {
+        const result = await cleanupOwnedProcessGroup(
+          {
+            ...ownership,
+            sweepTokenOwnedProcesses: true,
+            sampledProcessGroupIds: [worker.processGroupId],
+          },
+          adapter,
+        );
+
+        expect(signalGroup.mock.calls).toEqual([
+          [launcher.processGroupId, "SIGKILL"],
+        ]);
+        if (outcome === "native exit") {
+          expect(result).toEqual({ cleaned: true, signaled: true });
+          expect(verificationSnapshots).toBeGreaterThan(1);
+        } else {
+          expect(result).toMatchObject({
+            cleaned: false,
+            signaled: true,
+            failures: [{ pid: worker.pid, reason: "run-token-mismatch" }],
+          });
+        }
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
 
   it("reports a live sampled group after the launcher has exited without signaling it", async () => {
-    const process = {
-      pid: 200,
-      parentPid: 1,
-      processGroupId: 200,
-      state: "S",
-      command: "sanitized-detached-child",
-    };
+    const process = processRow(200, 1, 200, "sanitized-detached-child");
     const signalGroup = vi.fn();
     const adapter: ProcessOwnershipHost = {
       listProcesses: () => Promise.resolve([process]),
@@ -557,32 +546,106 @@ describe("sampled detached process groups during cleanup", () => {
 
     expect(result).toMatchObject({
       cleaned: false,
-      reason: "process ownership token mismatch for PID(s): 200",
-      failures: [{ pid: 200, reason: "run-token-mismatch" }],
+      reason: expect.stringMatching(
+        /REA_PROCESS_RUN_ID was absent from the readable environment.*\b200\b/i,
+      ),
+      failures: [{ pid: 200, reason: "run-token-mismatch", tokenAbsent: true }],
     });
     expect(signalGroup).not.toHaveBeenCalled();
   });
 });
 
 describe("rooted process-group cleanup", () => {
-  it("validates and signals rooted descendant groups once, root first", async () => {
+  it("retains an earlier signal when a later owned group cannot be signaled", async () => {
     const processes = [
       { pid: 100, parentPid: 1, processGroupId: 100 },
-      { pid: 110, parentPid: 100, processGroupId: 100 },
       { pid: 101, parentPid: 100, processGroupId: 101 },
-      { pid: 102, parentPid: 101, processGroupId: 102 },
-      { pid: 103, parentPid: 102, processGroupId: 102 },
-    ].map((process) => ({
-      ...process,
-      state: "S",
-      command: "fixture",
-    }));
-    const signalGroup = vi.fn();
-    const adapter: ProcessOwnershipHost = {
-      listProcesses: () => Promise.resolve(processes),
-      environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: "run-token" }),
+      { pid: 900, parentPid: 1, processGroupId: 900 },
+    ].map((entry) => ({ ...entry, state: "S", command: "fixture" }));
+    const signalGroup = vi.fn((group: number) => {
+      if (group === 101)
+        throw Object.assign(new Error("second group denied"), {
+          code: "EACCES",
+        });
+    });
+    const result = await cleanupOwnedProcessGroup(ownership, {
+      listProcesses: async () => processes,
+      environment: async (pid) => ({
+        REA_PROCESS_RUN_ID: pid === 900 ? "foreign" : "run-token",
+      }),
       signalGroup,
-    };
+    });
+    expect(signalGroup.mock.calls).toEqual([
+      [100, "SIGKILL"],
+      [101, "SIGKILL"],
+    ]);
+    expect(result).toMatchObject({ cleaned: false, signaled: true });
+    if (result.cleaned) throw new Error("Expected failed cleanup");
+    expect(result.reason).toContain("second group denied");
+  });
+
+  it.each([
+    new Error("post-signal inspection unavailable"),
+    new ProcessOwnershipInspectionCancelled("stopped"),
+  ])("retains an earlier intervention across %s", async (failure) => {
+    const fixture = host({ 100: { REA_PROCESS_RUN_ID: "run-token" } });
+    const attempt = cleanupOwnedProcessGroup(
+      { ...ownership, sweepTokenOwnedProcesses: true, captureBaseline: [] },
+      {
+        ...fixture.adapter,
+        listProcesses: async () => {
+          if (fixture.signalGroup.mock.calls.length > 0) throw failure;
+          return fixture.adapter.listProcesses();
+        },
+      },
+    );
+    if (failure instanceof ProcessOwnershipInspectionCancelled) {
+      await expect(attempt).rejects.toBe(failure);
+      expect(cleanupFailureFollowedSignal(failure)).toBe(true);
+    } else {
+      await expect(attempt).resolves.toMatchObject({
+        cleaned: false,
+        signaled: true,
+        reason: expect.stringContaining(failure.message),
+      });
+    }
+    expect(fixture.signalGroup).toHaveBeenCalledExactlyOnceWith(100, "SIGKILL");
+  });
+  it("does not mark an inspection failure thrown before any signal", async () => {
+    const cancelled = new ProcessOwnershipInspectionCancelled("stopped");
+    const signalGroup = vi.fn();
+    await expect(
+      cleanupOwnedProcessGroup(ownership, {
+        listProcesses: async () => {
+          throw cancelled;
+        },
+        environment: async () => ({}),
+        signalGroup,
+      }),
+    ).rejects.toBe(cancelled);
+    expect(signalGroup).not.toHaveBeenCalled();
+    expect(cleanupFailureFollowedSignal(cancelled)).toBe(false);
+  });
+
+  it("signals each rooted group once in root-first order without inspecting unrelated Hopper", async () => {
+    const { adapter, signalGroup, reads } = tableHost(
+      [
+        [
+          processRow(100, 1, 100, "rea-hopper"),
+          processRow(110, 100, 100),
+          processRow(101, 100, 101, "owned-child"),
+          processRow(102, 101, 102),
+          processRow(103, 102, 102),
+          processRow(
+            900,
+            1,
+            900,
+            "/Applications/Hopper Disassembler.app/Contents/MacOS/Hopper Disassembler",
+          ),
+        ],
+      ],
+      (pid) => (pid === 900 ? "unrelated-run" : "run-token"),
+    );
     await expect(cleanupOwnedProcessGroup(ownership, adapter)).resolves.toEqual(
       { cleaned: true, signaled: true },
     );
@@ -591,37 +654,6 @@ describe("rooted process-group cleanup", () => {
       [101, "SIGKILL"],
       [102, "SIGKILL"],
     ]);
-  });
-  it("leaves an unrelated Hopper process group outside the rooted tree untouched", async () => {
-    const processes = [
-      { pid: 100, parentPid: 1, processGroupId: 100, command: "rea-hopper" },
-      { pid: 101, parentPid: 100, processGroupId: 101, command: "owned-child" },
-      {
-        pid: 900,
-        parentPid: 1,
-        processGroupId: 900,
-        command:
-          "/Applications/Hopper Disassembler.app/Contents/MacOS/Hopper Disassembler",
-      },
-    ].map((process) => ({ ...process, state: "S" }));
-    const environment = vi.fn((pid: number) =>
-      Promise.resolve({
-        REA_PROCESS_RUN_ID: pid === 900 ? "unrelated-run" : "run-token",
-      }),
-    );
-    const signalGroup = vi.fn();
-    const adapter: ProcessOwnershipHost = {
-      listProcesses: () => Promise.resolve(processes),
-      environment,
-      signalGroup,
-    };
-    await expect(cleanupOwnedProcessGroup(ownership, adapter)).resolves.toEqual(
-      { cleaned: true, signaled: true },
-    );
-    expect(signalGroup.mock.calls).toEqual([
-      [100, "SIGKILL"],
-      [101, "SIGKILL"],
-    ]);
-    expect(environment.mock.calls.some(([pid]) => pid === 900)).toBe(false);
+    expect(reads.has(900)).toBe(false);
   });
 });

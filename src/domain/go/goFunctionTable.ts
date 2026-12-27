@@ -4,9 +4,8 @@ const range = z.strictObject({
   offset: z.number().int().nonnegative(),
   bytes: z.number().int().positive(),
 });
-const address = z.string().regex(/^0x[0-9a-f]{1,16}$/u);
+const address = z.string().regex(/^0x[0-9a-f]{1,16}$/u, { abort: true });
 
-/** Compiler-declared function names and entry coordinates, not recovered source or behavior. */
 export const goFunctionEntrySchema = z.strictObject({
   name: z.string().min(1),
   entry_address: address,
@@ -16,12 +15,7 @@ export const goFunctionEntrySchema = z.strictObject({
   name_location: range,
 });
 
-/** Unknown coverage is explicit; an unavailable table never asserts that no functions exist. */
 export const goFunctionTableSchema = z.discriminatedUnion("state", [
-  z.strictObject({
-    state: z.literal("not-requested"),
-    entries: z.array(goFunctionEntrySchema).max(0),
-  }),
   z.strictObject({
     state: z.literal("complete"),
     layout: z.literal("go1.20-pclntab"),

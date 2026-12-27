@@ -14,17 +14,30 @@ import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../dist/domain/evidence.js";
-import {
-  createGhidraVerifierMcpOperations,
-  resolveGhidraVerifierTimeouts,
-} from "./ghidra-verifier-timeouts.mjs";
+import { createGhidraVerifierMcpOperations } from "./ghidra-verifier-mcp.mjs";
+import { resolveGhidraVerifierTimeouts } from "./ghidra-verifier-timeouts.mjs";
 import {
   requireMcpOperationResult,
   requireMcpToolError,
   mcpTextValue,
 } from "./mcp-verifier-results.mjs";
+import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-/** Exercise file coordinates through public CLI/MCP using the source-owned PE fixture. */
+export async function assertGhidraMappedBytes(call, targetPath, address) {
+  const mapping = await call("address_to_file_offset", { address });
+  const length = 16;
+  const memory = await call("read_bytes", { address, length });
+  const sourceBytes = await readFile(targetPath);
+  assert.equal(memory.returned_bytes, length);
+  assert.equal(
+    memory.bytes_hex,
+    sourceBytes
+      .subarray(mapping.file_offset, mapping.file_offset + length)
+      .toString("hex"),
+  );
+  return sourceBytes;
+}
+
 export async function verifyGhidraFileOffsets(
   targetPath,
   entrypoint,
@@ -47,7 +60,9 @@ export async function verifyGhidraFileOffsets(
     TMP: runtime,
     TMPDIR: runtime,
   };
-  const client = new Client({ name: "rea-file-offsets", version: "1" });
+  const client = completeEvidenceClient(
+    new Client({ name: "rea-file-offsets", version: "1" }),
+  );
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [entrypoint, "mcp"],
@@ -76,15 +91,19 @@ export async function verifyGhidraFileOffsets(
     const offset = mapping.normalized_result.file_offset;
     const coordinate = `0x${offset.toString(16)}`;
     const expected = parseEvidence(
-      await call("procedure_pseudo_code", { procedure }),
+      await call("procedure_pseudo_code", { detail: "complete", procedure }),
     );
     const explicit = parseEvidence(
       await call("procedure_pseudo_code", {
+        detail: "complete",
         procedure: `file-offset:${coordinate}`,
       }),
     );
     const automatic = parseEvidence(
-      await call("procedure_pseudo_code", { procedure: coordinate }),
+      await call("procedure_pseudo_code", {
+        detail: "complete",
+        procedure: coordinate,
+      }),
     );
     for (const actual of [explicit, automatic]) {
       assert.equal(actual.normalized_result, expected.normalized_result);
@@ -99,12 +118,15 @@ export async function verifyGhidraFileOffsets(
     }
     const invalid = await mcp.callTool({
       name: "procedure_pseudo_code",
-      arguments: { procedure: "file-offset:0x20000000000000" },
+      arguments: {
+        detail: "complete",
+        procedure: "file-offset:0x20000000000000",
+      },
     });
     assert.equal(requireMcpToolError(invalid).code, "invalid_request");
     const unmapped = await mcp.callTool({
       name: "procedure_pseudo_code",
-      arguments: { procedure: "file-offset:0x100000" },
+      arguments: { detail: "complete", procedure: "file-offset:0x100000" },
     });
     assert.ok(
       JSON.stringify(requireMcpToolError(unmapped)).includes(
@@ -131,7 +153,7 @@ export async function verifyGhidraFileOffsets(
       const missing = requireMcpToolError(
         await mcp.callTool({
           name: "procedure_pseudo_code",
-          arguments: { procedure: selector },
+          arguments: { detail: "complete", procedure: selector },
         }),
       );
       assertMissingMappedProcedure(missing, headerMapping.start);
@@ -148,6 +170,8 @@ export async function verifyGhidraFileOffsets(
           [
             entrypoint,
             "decompile",
+            "--detail",
+            "complete",
             targetPath,
             `--file-offset=${coordinate}`,
             "--provider",
@@ -165,6 +189,8 @@ export async function verifyGhidraFileOffsets(
       [
         entrypoint,
         "decompile",
+        "--detail",
+        "complete",
         targetPath,
         "--file-offset=0x0",
         "--provider",
@@ -185,14 +211,16 @@ export async function verifyGhidraFileOffsets(
     const pe = alias.readUInt32LE(0x3c);
     if (alias.readUInt16LE(pe + 6) >= 2) {
       const secondSection = pe + 24 + alias.readUInt16LE(pe + 20) + 40;
-      // Both sections now carry the same original bytes at distinct virtual addresses.
       alias.writeUInt32LE(0x200, secondSection + 20);
       const ambiguousPath = join(workspace, "ambiguous.exe");
       await writeFile(ambiguousPath, alias);
       await call("open_binary", { path: ambiguousPath, provider_id: "ghidra" });
       const ambiguous = await mcp.callTool({
         name: "procedure_pseudo_code",
-        arguments: { procedure: `file-offset:${coordinate}` },
+        arguments: {
+          detail: "complete",
+          procedure: `file-offset:${coordinate}`,
+        },
       });
       assert.ok(
         JSON.stringify(requireMcpToolError(ambiguous)).includes(

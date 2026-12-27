@@ -1,12 +1,23 @@
 import { createHash } from "node:crypto";
-import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
-import type { EvmInterfaceExecution } from "../../../src/application/evm/EvmInterfacePort.js";
+import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
+import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
+import type { EvmInterfaceExecution } from "../../../src/ports/evm/EvmInterfacePort.js";
 import type { EvmInterface } from "../../../src/domain/evm/evmInterface.js";
 
-/** Source-owned transport seam, independent of real engine verification. */
+type ConcreteEvmFixture = Omit<
+  EvmInterface,
+  "bytecode" | "compiler_artifact" | "inference_status"
+> & {
+  bytecode: Omit<EvmInterface["bytecode"], "sha256" | "bytes" | "hex"> & {
+    sha256: string;
+    bytes: number;
+    hex: string;
+  };
+};
+
 export const evmInterfaceFixture = (
   path = "/artifacts/source-owned.hex",
-): EvmInterface => ({
+): ConcreteEvmFixture => ({
   artifact: { path, sha256: "a".repeat(64), bytes: 10, encoding: "hex" },
   bytecode: {
     sha256: createHash("sha256")
@@ -28,9 +39,8 @@ export const evmInterfaceFixture = (
   limitations: ["Interface completeness remains unknown."],
 });
 
-/** Bind a fixture to its explicit producing seam and carrier identity. */
 export const evmInterfaceExecution = (
-  value = evmInterfaceFixture(),
+  value: EvmInterface = evmInterfaceFixture(),
 ): EvmInterfaceExecution => {
   return createAnalysisExecution(
     value,
@@ -46,4 +56,18 @@ export const evmInterfaceExecution = (
       locations: [{ kind: "artifact-path", path: value.artifact.path }],
     },
   );
+};
+
+export const emptyEvmoleReplyJson = () => {
+  const bytes = Buffer.from("60006000f3", "hex");
+  return JSON.stringify({
+    ok: true,
+    version: EVMOLE_VERSION,
+    bytecode: {
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes: bytes.length,
+      hex: bytes.toString("hex"),
+    },
+    raw: { functions: [] },
+  });
 };

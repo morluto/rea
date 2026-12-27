@@ -13,7 +13,6 @@ export interface VerifierObservation {
   readonly instant: OffsetDateTimeInstant;
 }
 
-/** Index each verifier's latest timestamp group without relying on array order. */
 export const latestVerifierObservationsByVerifier = (
   results: readonly VerifierResult[],
 ): ReadonlyMap<string, readonly VerifierObservation[]> => {
@@ -36,7 +35,6 @@ export const latestVerifierObservationsByVerifier = (
   return latestByVerifier;
 };
 
-/** Compare assessment content while excluding timestamp spelling and provenance. */
 export const sameVerifierAssessment = (
   left: VerifierResult,
   right: VerifierResult,

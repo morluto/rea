@@ -1,6 +1,5 @@
 import { SOURCE_TEST_PROJECTS, projectForTest } from "./test-projects.mjs";
 
-/** Parse explicit test paths and an optional branch-comparison base. */
 export const parseDevelopmentTestRequest = (mode, arguments_) => {
   if (!["local", "changed", "focused"].includes(mode))
     throw new Error("Expected local, changed, or focused test mode");
@@ -35,12 +34,10 @@ export const parseDevelopmentTestRequest = (mode, arguments_) => {
   return { mode, paths: [...new Set(paths)], base, dryRun };
 };
 
-// Test-only outputs are declared beside the test planner rather than becoming
-// runtime or typecheck prerequisites. Add a consumer here when it reads one.
 const artifactConsumers = {
-  "artifacts:mcp-catalog": [
-    "tests/boundary/mcp/contractPresentation.test.ts",
-    "tests/boundary/mcp/toolSchemaValidity.test.ts",
+  "artifacts:skills": [
+    "tests/boundary/mcp/guidanceMcp.test.ts",
+    "tests/boundary/guidanceSearch.test.ts",
   ],
   "artifacts:product-catalog": [
     "tests/boundary/filesystem/documentationFacts.test.ts",
@@ -51,8 +48,11 @@ const artifactConsumers = {
   ],
 };
 
-/** Plan source feedback or explicit tests with their runtime/artifact prerequisites. */
-export const developmentTestPlan = (request, baseCommit) => {
+export const developmentTestPlan = (
+  request,
+  baseCommit,
+  resolvedPaths = request.paths,
+) => {
   const explicit = request.paths.length > 0;
   if (
     request.mode === "changed" &&
@@ -64,12 +64,12 @@ export const developmentTestPlan = (request, baseCommit) => {
       ? []
       : SOURCE_TEST_PROJECTS.map(({ name }) => name);
   return {
-    needsBuild: request.paths.some(
+    needsBuild: resolvedPaths.some(
       (path) => projectForTest(path).group === "built",
     ),
     artifactTasks: Object.entries(artifactConsumers).flatMap(
       ([task, consumers]) =>
-        request.paths.some((path) => consumers.includes(path)) ? [task] : [],
+        resolvedPaths.some((path) => consumers.includes(path)) ? [task] : [],
     ),
     vitestArguments: [
       "run",

@@ -1,20 +1,36 @@
+import { EventEmitter } from "node:events";
+import { ProviderProcessSupervisor } from "../../src/process/ProviderProcess.js";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import type { BinaryTarget } from "../../src/domain/binaryTargetTypes.js";
+import type {
+  BinaryTarget,
+  HeaderArchitecture,
+} from "../../src/domain/binaryTargetTypes.js";
+import type { InspectSignature } from "../../src/domain/native/nativeInspection.js";
 import { ok } from "../../src/domain/result.js";
 import type {
   NativeCommandCapture,
+  NativeCommandOptions,
   NativeCommandRunner,
-} from "../../src/native/CommandRunner.js";
+  ResolvedTool,
+} from "../../src/providers/NativeCommandRunner.js";
 
-/** Replay captured native command outputs through the production runner seam. */
+export const nativeResolvedToolFixture = (
+  path: string,
+  sha256: string,
+): ResolvedTool => ({ invocationPath: path, resolvedPath: path, sha256 });
+
 export class NativeFixtureRunner implements NativeCommandRunner {
   constructor(
     private readonly overrides: Readonly<Record<string, string>> = {},
     private readonly exitCode = 0,
   ) {}
 
-  async run(tool: string, arguments_: readonly string[]) {
+  async run(
+    tool: string,
+    arguments_: readonly string[],
+    _options?: NativeCommandOptions,
+  ) {
     const output =
       this.overrides[`${tool}:${arguments_[0] ?? ""}`] ??
       this.overrides[tool] ??
@@ -31,7 +47,6 @@ const outputFor = async (
   arguments_: readonly string[],
 ): Promise<string> => {
   if (tool === "lipo") return nativeFixture("lipo-fat.txt");
-  if (tool === "otool") return nativeFixture("otool-load.txt");
   if (tool === "nm") return "_main\n_$s4Test3fooyyF\n";
   if (tool === "dyld_info")
     return nativeFixture(
@@ -56,10 +71,6 @@ const outputFor = async (
   throw new Error(`Unexpected fixture tool ${tool}`);
 };
 
-/**
- * codesign prints display diagnostics to stderr and requirements or
- * entitlements to stdout.
- */
 const fixtureStreams = (
   tool: string,
   arguments_: readonly string[],
@@ -93,13 +104,13 @@ const capture = (
   signal: null,
 });
 
-/** Build the Mach-O target identity used by native boundary fixtures. */
 export const nativeMachoTarget = (
   path: string,
   sourcePath?: string,
 ): BinaryTarget & {
   readonly kind: "executable";
   readonly format: "mach-o";
+  readonly architecture: HeaderArchitecture;
 } => ({
   path,
   ...(sourcePath === undefined ? {} : { sourcePath }),
@@ -110,7 +121,6 @@ export const nativeMachoTarget = (
   availableArchitectures: ["x86_64", "arm64"],
 });
 
-/** Register the actual bytes of a filesystem-backed native test target. */
 export const nativeMachoTargetForFile = async (
   path: string,
   sourcePath?: string,
@@ -121,23 +131,53 @@ export const nativeMachoTargetForFile = async (
     .digest("hex"),
 });
 
-/** Load one captured native tool output. */
 export const nativeFixture = (name: string): Promise<string> =>
   readFile(new URL(`./native-macos/${name}`, import.meta.url), "utf8");
 
-/** Add consistent Mach command-count metadata to a command-only test capture. */
-export const withOtoolMachHeader = (output: string): string => {
-  const count = [...output.matchAll(/^Load command (\d+)$/gmu)].length;
-  const sizes = [...output.matchAll(/^\s*cmdsize\s+(\d+)\s*$/gmu)].map(
-    ([, size]) => Number(size),
-  );
-  if (sizes.length !== count)
-    throw new TypeError("command-only fixture must provide every cmdsize");
-  const bytes = sizes.reduce((sum, size) => sum + size, 0);
-  return [
-    "Mach header",
-    "      magic cputype cpusubtype caps filetype ncmds sizeofcmds flags",
-    ` 0xfeedfacf 16777228 0 0x00 2 ${count} ${bytes} 0x00000000`,
-    output,
-  ].join("\n");
+export const signatureInspectionFixture = (): InspectSignature => ({
+  signed: true,
+  identifier: "rea.lifecycle-fixture",
+  team_identifier: null,
+  format: "Mach-O thin (arm64)",
+  cdhashes: ["0123456789abcdef"],
+  hash_algorithms: ["sha256"],
+  authorities: [],
+  designated_requirement: null,
+  entitlements: null,
+  timestamp: null,
+  hardened_runtime: null,
+  slices: {
+    described: "arm64",
+    architectures: [],
+    unmapped: false,
+    checked: [],
+    unsigned: [],
+  },
+  provenance: [],
+  limitations: ["Controlled parsed facts; no native signing tool invoked."],
+});
+
+export const exitedNativeCommandCleanupFixture = (reason: string) => {
+  const process = Object.assign(new EventEmitter(), {
+    exitCode: 1,
+    signalCode: null,
+    stdout: null,
+    stderr: null,
+    kill: () => {
+      throw new Error("Exited fixture must not be signalled");
+    },
+  });
+  const cleanup = { allowed: false, attempts: 0 };
+  const owner = new ProviderProcessSupervisor({
+    process,
+    ownsProcessLifetime: true,
+    cleanup: async () => {
+      cleanup.attempts++;
+      return cleanup.allowed
+        ? { cleaned: true, signaled: false }
+        : { cleaned: false, reason };
+    },
+  });
+  process.emit("close", 1, null);
+  return { owner, cleanup };
 };

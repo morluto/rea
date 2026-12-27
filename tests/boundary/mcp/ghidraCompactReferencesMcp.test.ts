@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { ok } from "../../../src/domain/result.js";
 import {
   compactReference,
@@ -31,75 +33,112 @@ describe("compact Ghidra reference MCP evidence", () => {
       },
       resolve_native_call_targets: compactCallTargets([compactReference()]),
     };
-    const harness = await connectGhidraMcp(
-      "ghidra-compact-provenance",
-      (operation) => {
+    const harness = closedAfterTest(
+      await connectGhidraMcp("ghidra-compact-provenance", (operation) => {
         if (
           operation !== "inspect_native_instruction" &&
           operation !== "resolve_native_call_targets"
         )
           throw new TypeError(`Unexpected operation: ${operation}`);
         return Promise.resolve(ok(outputs[operation]));
-      },
+      }),
     );
-    try {
-      for (const name of [
-        "inspect_native_instruction",
-        "resolve_native_call_targets",
-      ] as const) {
-        const result = await harness.mcp.callTool({
-          name,
-          arguments: { address: "0x401000" },
-        });
-        expect(result.isError).not.toBe(true);
-        const evidence = sessionEvidence(
-          harness.session,
-          result.structuredContent,
-        );
-        expect(evidence.normalized_result).toEqual(outputs[name]);
-      }
-    } finally {
-      await harness.close();
+    for (const name of [
+      "inspect_native_instruction",
+      "resolve_native_call_targets",
+    ] as const) {
+      const result = await harness.mcp.callTool({
+        name,
+        arguments: { address: "0x401000" },
+      });
+      expect(result.isError).not.toBe(true);
+      const evidence = sessionEvidence(
+        harness.session,
+        result.structuredContent,
+      );
+      expect(evidence.normalized_result).toEqual(outputs[name]);
     }
-  }, 30_000);
+  });
 
   it("preserves empty references and unresolved targets without manufacturing provenance", async () => {
     const outputs = {
       inspect_native_instruction: {
         ...compactInstruction(),
         status: "data",
+        containing_data: {
+          address: "0x401000",
+          length: 4,
+          type_id: "/dword",
+          provenance: "ghidra-listing",
+        },
         incoming_references: [],
       },
       resolve_native_call_targets: compactCallTargets(),
     };
-    const harness = await connectGhidraMcp(
-      "ghidra-compact-unknown",
-      (operation) => {
+    const harness = closedAfterTest(
+      await connectGhidraMcp("ghidra-compact-unknown", (operation) => {
         if (
           operation !== "inspect_native_instruction" &&
           operation !== "resolve_native_call_targets"
         )
           throw new TypeError(`Unexpected operation: ${operation}`);
         return Promise.resolve(ok(outputs[operation]));
-      },
+      }),
     );
-    try {
-      for (const name of [
-        "inspect_native_instruction",
-        "resolve_native_call_targets",
-      ] as const) {
+    for (const name of [
+      "inspect_native_instruction",
+      "resolve_native_call_targets",
+    ] as const) {
+      const result = await harness.mcp.callTool({
+        name,
+        arguments: { address: "0x401000" },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(
+        sessionEvidence(harness.session, result.structuredContent)
+          .normalized_result,
+      ).toEqual(outputs[name]);
+    }
+  });
+
+  it("preserves ARM TMode and Thumb decoder context across the MCP boundary", async () => {
+    const instructionWithContext = (value: string | null) => ({
+      ...compactInstruction(),
+      architecture: "ARM:LE:32:v7",
+      decoder_context: [
+        {
+          register: "TMode",
+          value,
+          source: "ghidra-program-context",
+        },
+      ],
+    });
+
+    for (const tmodeValue of ["0", "1", null]) {
+      const outputs = {
+        inspect_native_instruction: instructionWithContext(tmodeValue),
+      };
+      const harness = await connectGhidraMcp(
+        `ghidra-arm-tmode-${String(tmodeValue)}`,
+        (operation) => {
+          if (operation !== "inspect_native_instruction")
+            throw new TypeError(`Unexpected operation: ${operation}`);
+          return Promise.resolve(ok(outputs[operation]));
+        },
+      );
+      try {
         const result = await harness.mcp.callTool({
-          name,
-          arguments: { address: "0x401000" },
+          name: "inspect_native_instruction",
+          arguments: { address: "0x08000000" },
         });
         expect(result.isError).not.toBe(true);
         expect(
           sessionEvidence(harness.session, result.structuredContent)
             .normalized_result,
-        ).toEqual(outputs[name]);
+        ).toEqual(outputs.inspect_native_instruction);
+      } finally {
+        await harness.close();
       }
-    } finally {
-      await harness.close();
     }
-  }, 30_000);
+  });
 });

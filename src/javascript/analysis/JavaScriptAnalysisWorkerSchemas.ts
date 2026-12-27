@@ -1,28 +1,103 @@
-import { z } from "zod";
-import { digestSchema } from "../../domain/digests.js";
-import type { JavaScriptStaticAnalysis } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
-import { JAVASCRIPT_AST_FINGERPRINT_ALGORITHM } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
-import type {
-  JavaScriptSemanticProperty,
-  JavaScriptSemanticValue,
-} from "../../domain/javascript/javascriptSemanticValueTypes.js";
 import {
+  resolveJavaScriptSemanticPrecision,
+  javaScriptSemanticPrecisionSchema,
+} from "../../domain/javascript/javascriptSemanticPrecision.js";
+import {
+  javaScriptSemanticUnknownOmissionsSchema,
   javaScriptSemanticNodeSchema,
   javaScriptSemanticRelationSchema,
   javaScriptSemanticUnknownSchema,
   javaScriptSemanticFingerprintSchema,
   javaScriptSemanticEvidenceContextSchema,
 } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
+import { z } from "zod";
+import { knownCoverageStatusSchema } from "../../domain/coverage.js";
+import { digestSchema } from "../../domain/digests.js";
+import type { JavaScriptStaticAnalysis } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
+import { javaScriptRouteSourceFactsSchema } from "../../domain/javascript/javascriptRouteFacts.js";
+import { javaScriptStaticCoverageSchema } from "../../domain/javascript/javascriptStaticCoverage.js";
+import { JAVASCRIPT_AST_FINGERPRINT_ALGORITHM } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
+import type {
+  JavaScriptSemanticProperty,
+  JavaScriptSemanticValue,
+} from "../../domain/javascript/javascriptSemanticValueTypes.js";
+import { javaScriptSemanticResourceLimitSchema } from "../../domain/javascript/javascriptSemanticValueTypes.js";
 
 const range =
   javaScriptSemanticNodeSchema.shape.identity.shape.source_range.unwrap();
-const count = z.number().int().nonnegative();
+const count = z.int().nonnegative();
 const strings = z.array(z.string());
 const pathContext = z.enum(["module-specifier", "filesystem-expression"]);
 const findingContext = {
   module_key: z.string().nullable(),
   module_runtime: z.string().optional(),
   location: range,
+};
+const sdkHttpMethodSchema = z.enum([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]);
+const sdkBindingEvidenceSchema = z.strictObject({
+  state: z.enum(["observed", "inferred"]),
+  basis: z.enum([
+    "client-factory-binding",
+    "imported-client-binding",
+    "sdk-call-shape",
+    "bundle-corroborated-receiver",
+  ]),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+  resolved_source: z.string().exactOptional(),
+  origin_source: z.enum(["literal-factory", "bundle-literal", "unknown"]),
+});
+const sdkClientSummarySchema = z.strictObject({
+  profile: z.string(),
+  origins: strings,
+  exported_clients: z.array(
+    z.strictObject({
+      export_name: z.string(),
+      binding_id: z.string().exactOptional(),
+      origin: z.string().nullable(),
+      base_url: z.string().nullable().exactOptional(),
+    }),
+  ),
+  reexported_clients: z
+    .array(
+      z.strictObject({
+        export_name: z.string(),
+        source_specifier: z.string(),
+        source_name: z.string(),
+      }),
+    )
+    .exactOptional(),
+  local_exports: strings.exactOptional(),
+  marker_export_candidates: strings.exactOptional(),
+  wildcard_reexports: strings.exactOptional(),
+  has_sdk_marker: z.boolean(),
+});
+const sdkDeferredCallSchema = z.strictObject({
+  module_key: z.string().nullable(),
+  module_runtime: z.string().exactOptional(),
+  location: range,
+  profile: z.string(),
+  value: z.string(),
+  mechanism: z.string(),
+  method: sdkHttpMethodSchema.exactOptional(),
+  target_name: z.string(),
+  argument_keys: strings.exactOptional(),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+});
+const electronFindingContext = {
+  ...findingContext,
+  loader_authority: z.literal("candidate").exactOptional(),
 };
 const withRuntime = <
   Value extends {
@@ -64,21 +139,33 @@ const locatedHandler = {
     "dynamic-expression",
   ]),
   handler_location: range,
+  handler_source_sha256: digestSchema.exactOptional(),
 };
+const ipcReceiver = z
+  .strictObject({
+    kind: z.enum(["web-contents", "main-frame"]),
+    owner_location: range,
+  })
+  .exactOptional();
 const ipcChannel = <Shape extends z.ZodRawShape>(shape: Shape) =>
   z.union([
     z.strictObject({
-      ...findingContext,
+      ...electronFindingContext,
+      receiver: ipcReceiver,
       invocation_location: range.optional(),
       resolution_basis: z.literal("wrapper-substitution").optional(),
       ...shape,
       channel: z.string(),
       channel_expression: z.null(),
+      channel_basis: z.literal("static-value").exactOptional(),
     }),
     z.strictObject({
-      ...findingContext,
+      ...electronFindingContext,
+      receiver: ipcReceiver,
       invocation_location: range.optional(),
       resolution_basis: z.literal("wrapper-substitution").optional(),
+      invocation_channels: z.literal("literal").exactOptional(),
+      guarded_invocation_channels: strings.exactOptional(),
       ...shape,
       channel: z.null(),
       channel_expression: z.string(),
@@ -134,31 +221,42 @@ const ipc = z
     };
   });
 const windowShape = {
-  ...findingContext,
+  ...electronFindingContext,
+  window_constructor: z
+    .enum(["BaseWindow", "BrowserView", "WebContentsView"])
+    .exactOptional(),
   options_status: z.enum(["object-literal", "dynamic", "missing"]),
   web_preferences_status: z.enum(["object-literal", "dynamic", "missing"]),
   web_preferences: z.array(
     z.strictObject({ name: z.string(), value: staticValue }),
   ),
+  resolution_sources: z.array(range).exactOptional(),
 };
 const bridgeShape = {
   resolution_basis: z.literal("wrapper-substitution").optional(),
-  ...findingContext,
+  ...electronFindingContext,
   world: z.enum(["main", "isolated"]),
   world_id: staticValue.nullable(),
   api_status: z.enum(["object-literal", "dynamic", "missing"]),
   members: strings,
   unknown_members: count,
 };
-const utilityShape = { ...findingContext, service_name: z.string().nullable() };
+const utilityShape = {
+  ...electronFindingContext,
+  service_name: z.string().nullable(),
+};
 const electron = z
   .strictObject({
+    app_path_changes: z
+      .array(z.strictObject(electronFindingContext).transform(withRuntime))
+      .optional(),
     call_paths: z
       .array(
         z.strictObject({
+          loader_authority: z.literal("candidate").exactOptional(),
           entry_kind: z.enum(["bridge-member", "ipc-handler"]),
           entry: z.string(),
-          entry_path: strings.optional(),
+          entry_path: strings.exactOptional(),
           channel: z.string().nullable(),
           terminal: z.string(),
           resolution: z.literal("candidate"),
@@ -182,13 +280,6 @@ const electron = z
             z.strictObject({ expression: z.string(), location: range }),
           ),
         }),
-      )
-      .transform((paths) =>
-        paths.map(({ entry_kind, entry, entry_path, ...rest }) =>
-          entry_path === undefined
-            ? { entry_kind, entry, ...rest }
-            : { entry_kind, entry, entry_path, ...rest },
-        ),
       )
       .optional(),
     browser_windows: z.array(
@@ -237,7 +328,7 @@ const electron = z
     ipc: z.array(ipc),
     sender_validations: z.array(
       z.strictObject({
-        ...findingContext,
+        ...electronFindingContext,
         subject: z.enum([
           "sender-url",
           "sender-origin",
@@ -273,7 +364,7 @@ const electron = z
     ),
     native_addon_bindings: z.array(
       z.strictObject({
-        ...findingContext,
+        ...electronFindingContext,
         specifier: z.string(),
         binding_kind: z.enum(["import", "require", "re-export"]),
         module_kind: z.enum(["import", "require"]),
@@ -282,26 +373,84 @@ const electron = z
         dynamic_member_access: z.boolean().optional(),
       }),
     ),
+    dynamic_code: z
+      .array(
+        z
+          .strictObject({
+            ...findingContext,
+            api: z.enum(["vm.Script", "vm.compileFunction"]),
+            cached_data_status: z.enum(["declared", "absent", "unknown"]),
+            cached_data: z.union([
+              z.strictObject({
+                source_path: z.string(),
+                source_path_base: z
+                  .enum(["source-directory", "literal-path"])
+                  .optional(),
+                source_resolution_context: z.enum([
+                  "filesystem-expression",
+                  "module-specifier",
+                ]),
+                source_expression: z.null(),
+              }),
+              z.strictObject({
+                source_path: z.null(),
+                source_resolution_context: z.null(),
+                source_expression: z.string(),
+              }),
+            ]),
+            source_text: staticValue,
+          })
+          .transform(withRuntime),
+      )
+      .optional(),
+    protocols: z.array(
+      z
+        .strictObject({
+          ...electronFindingContext,
+          api: z.string(),
+          role: z.enum([
+            "os-default-client",
+            "privileged-scheme",
+            "handler",
+            "interceptor",
+          ]),
+          scheme: staticValue,
+          session: z.enum(["default-protocol", "default-session"]),
+          enabled_privileges: strings.nullable(),
+        })
+        .transform(withRuntime),
+    ),
   })
-  .transform(({ call_paths, ...rest }) => ({
+  .transform(({ call_paths, app_path_changes, dynamic_code, ...rest }) => ({
     ...rest,
+    ...(app_path_changes === undefined ? {} : { app_path_changes }),
     ...(call_paths === undefined ? {} : { call_paths }),
+    ...(dynamic_code === undefined ? {} : { dynamic_code }),
   }));
 const referenceShape = {
   ...findingContext,
+  operation: z.enum(["load", "resolve"]),
+  resolution_base_path: z.string().exactOptional(),
+  loader_authority: z.literal("candidate").exactOptional(),
+  loader: z
+    .enum(["commonjs-loader", "factory-loader", "create-require"])
+    .exactOptional(),
+  path_base: z.literal("source-directory").exactOptional(),
   kind: z.enum([
     "static-import",
     "dynamic-import",
     "require",
     "worker",
     "service-worker",
+    "worklet",
   ]),
 };
 
-/** Exact producer facts recoverable before a later semantic worker failure. */
 export const javaScriptWorkerStaticAnalysisSchema = z
   .strictObject({
-    parse_status: z.enum(["complete", "partial", "failed"]),
+    parse_status: z.enum([...knownCoverageStatusSchema.options, "failed"]),
+    analysis_coverage: javaScriptStaticCoverageSchema,
+    routes: javaScriptRouteSourceFactsSchema.exactOptional(),
     parse_error_count: count,
     visited_ast_nodes: count,
     references: z.array(
@@ -329,6 +478,12 @@ export const javaScriptWorkerStaticAnalysisSchema = z
         value: z.string(),
         mechanism: z.string(),
         interpretation: z.literal("candidate").exactOptional(),
+        resolution: z.literal("partial").exactOptional(),
+        method: sdkHttpMethodSchema.exactOptional(),
+        sdk_profile: z.string().exactOptional(),
+        target_name: z.string().exactOptional(),
+        argument_keys: strings.exactOptional(),
+        binding_evidence: sdkBindingEvidenceSchema.exactOptional(),
       }),
     ),
     storage: z.array(
@@ -341,6 +496,7 @@ export const javaScriptWorkerStaticAnalysisSchema = z
           "cache-storage",
           "sqlite",
         ]),
+        interpretation: z.literal("candidate").exactOptional(),
         name: z.string().nullable(),
         mechanism: z.string(),
       }),
@@ -377,7 +533,9 @@ export const javaScriptWorkerStaticAnalysisSchema = z
       z.strictObject({
         ...findingContext,
         role: z.enum(["preload", "renderer"]),
+        loader_authority: z.literal("candidate").exactOptional(),
         path: z.string(),
+        path_base: z.literal("source-directory").exactOptional(),
         resolution_context: pathContext,
         mechanism: z.string(),
       }),
@@ -386,7 +544,10 @@ export const javaScriptWorkerStaticAnalysisSchema = z
       z.strictObject({ declared_url: z.string(), location: range }),
     ),
     vendors: strings,
+    sdk_clients: z.array(sdkClientSummarySchema).exactOptional(),
+    deferred_sdk_calls: z.array(sdkDeferredCallSchema).exactOptional(),
     electron,
+    loaderCondition: z.string().min(1).exactOptional(),
     limitations: strings,
   })
   .transform((analysis) => ({
@@ -413,11 +574,6 @@ export const javaScriptWorkerStaticAnalysisSchema = z
     },
   })) satisfies z.ZodType<JavaScriptStaticAnalysis>;
 
-const resourceLimit = z.enum([
-  "primitive-candidates",
-  "primitive-bytes",
-  "expression-depth",
-]);
 const primitive = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 const property: z.ZodType<JavaScriptSemanticProperty> = z.lazy(() =>
   z.strictObject({
@@ -465,7 +621,7 @@ const semanticValue: z.ZodType<JavaScriptSemanticValue> = z.lazy(() =>
       z.strictObject({
         status: z.enum(["unknown", "ambiguous", "cycle"]),
         reason: z.string(),
-        resourceLimit: resourceLimit.optional(),
+        resourceLimit: javaScriptSemanticResourceLimitSchema.optional(),
       }),
     ])
     .transform((value) => {
@@ -485,20 +641,26 @@ const semanticValue: z.ZodType<JavaScriptSemanticValue> = z.lazy(() =>
 );
 const origin = z
   .strictObject({
+    loaderAuthority: z.literal("candidate").optional(),
     specifier: z.string(),
     importedPath: strings,
     resolutionMode: z
       .enum(["import", "require", "compiler-dependent"])
       .optional(),
   })
-  .transform(({ resolutionMode, ...rest }) => ({
+  .transform(({ resolutionMode, loaderAuthority, ...rest }) => ({
     ...rest,
     ...(resolutionMode === undefined ? {} : { resolutionMode }),
+    ...(loaderAuthority === undefined ? {} : { loaderAuthority }),
   }));
+const provenOrigin = origin.refine(
+  (value) => value.loaderAuthority !== "candidate",
+  "Candidate loader authority cannot establish exact module provenance.",
+);
 const provenance = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("module"),
-    origins: z.tuple([origin]),
+    origins: z.tuple([provenOrigin]),
     reason: z.null(),
   }),
   z.strictObject({
@@ -522,28 +684,44 @@ const coverage = z
     z.strictObject({
       status: z.literal("complete"),
       omittedCount: z.literal(0),
-      resourceLimits: z.array(resourceLimit).optional(),
+      resourceLimits: z.array(javaScriptSemanticResourceLimitSchema).optional(),
+      precision: javaScriptSemanticPrecisionSchema
+        .transform((value) => resolveJavaScriptSemanticPrecision(value))
+        .exactOptional(),
+      widenedReturnedReferences: z.array(range).optional(),
     }),
     z.strictObject({
       status: z.literal("partial"),
       omittedCount: z.union([z.literal(0), z.null()]),
-      resourceLimits: z.array(resourceLimit).optional(),
+      resourceLimits: z.array(javaScriptSemanticResourceLimitSchema).optional(),
+      precision: javaScriptSemanticPrecisionSchema
+        .transform((value) => resolveJavaScriptSemanticPrecision(value))
+        .exactOptional(),
+      widenedReturnedReferences: z.array(range).optional(),
     }),
     z.strictObject({
       status: z.literal("failed"),
       omittedCount: z.null(),
-      resourceLimits: z.array(resourceLimit).optional(),
+      resourceLimits: z.array(javaScriptSemanticResourceLimitSchema).optional(),
+      precision: javaScriptSemanticPrecisionSchema
+        .transform((value) => resolveJavaScriptSemanticPrecision(value))
+        .exactOptional(),
+      widenedReturnedReferences: z.array(range).optional(),
     }),
   ])
   .transform((value) => {
-    const { resourceLimits, ...rest } = value;
+    const { resourceLimits, widenedReturnedReferences, ...rest } = value;
     return {
       ...rest,
       ...(resourceLimits === undefined ? {} : { resourceLimits }),
+      ...(widenedReturnedReferences === undefined
+        ? {}
+        : { widenedReturnedReferences }),
     };
   });
 const moduleLink = z
   .strictObject({
+    loaderAuthority: z.literal("candidate").optional(),
     resolutionMode: z
       .enum(["import", "require", "compiler-dependent"])
       .optional(),
@@ -562,9 +740,10 @@ const moduleLink = z
     callableId: z.string().nullable(),
     location: range,
   })
-  .transform(({ resolutionMode, ...rest }) => ({
+  .transform(({ resolutionMode, loaderAuthority, ...rest }) => ({
     ...rest,
     ...(resolutionMode === undefined ? {} : { resolutionMode }),
+    ...(loaderAuthority === undefined ? {} : { loaderAuthority }),
   }));
 const definitionKind = z.enum([
   "import",
@@ -575,33 +754,46 @@ const definitionKind = z.enum([
   "catch",
   "assignment",
 ]);
-const scope = z.strictObject({
-  scopeId: z.string(),
-  parentScopeId: z.string().nullable(),
-  kind: z.enum([
-    "program",
-    "function",
-    "block",
-    "static-block",
-    "class",
-    "catch",
-  ]),
-  location: range,
-  bindingsComplete: z.boolean(),
-  bindingIds: strings,
-});
-const binding = z.strictObject({
-  bindingId: z.string(),
-  scopeId: z.string(),
-  name: z.string(),
-  kind: definitionKind,
-  mutable: z.boolean(),
-  definitions: z.array(
-    z.strictObject({ kind: definitionKind, location: range }),
-  ),
-  value: semanticValue,
-  provenance,
-});
+const scope = z
+  .strictObject({
+    scopeId: z.string(),
+    parentScopeId: z.string().nullable(),
+    namespaceExportScopeId: z.string().optional(),
+    kind: z.enum([
+      "program",
+      "function",
+      "block",
+      "static-block",
+      "class",
+      "catch",
+      "namespace",
+    ]),
+    location: range,
+    bindingsComplete: z.boolean(),
+    bindingIds: strings,
+  })
+  .transform(({ namespaceExportScopeId, ...rest }) => ({
+    ...rest,
+    ...(namespaceExportScopeId === undefined ? {} : { namespaceExportScopeId }),
+  }));
+const binding = z
+  .strictObject({
+    bindingId: z.string(),
+    scopeId: z.string(),
+    name: z.string(),
+    kind: definitionKind,
+    mutable: z.boolean(),
+    definitions: z.array(
+      z.strictObject({ kind: definitionKind, location: range }),
+    ),
+    value: semanticValue,
+    initializerValue: semanticValue.optional(),
+    provenance,
+  })
+  .transform(({ initializerValue, ...rest }) => ({
+    ...rest,
+    ...(initializerValue === undefined ? {} : { initializerValue }),
+  }));
 const callable = z.strictObject({
   callableId: z.string(),
   kind: z.enum(["function", "class", "method"]),
@@ -609,22 +801,23 @@ const callable = z.strictObject({
   containerScopeId: z.string(),
   bodyScopeId: z.string().nullable(),
   location: range,
+  computedKeyLocation: range.nullable(),
   returnSites: z.array(
     z.strictObject({
       returnSiteId: z.string(),
       location: range,
       identityReferenceLocation: range.nullable(),
+      valueExpressionLocation: range.nullable(),
       value: semanticValue,
     }),
   ),
   returnCoverage: z.strictObject({
     retainedCount: count,
-    status: z.enum(["complete", "partial"]),
+    status: knownCoverageStatusSchema,
     omittedCount: z.union([z.literal(0), z.null()]),
   }),
 });
 
-/** Validate each transferred graph fact independently of its emitting realm. */
 export const javaScriptWorkerGraphRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("evidence-context"),
@@ -641,6 +834,7 @@ export const javaScriptWorkerGraphRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("unknown"),
     value: javaScriptSemanticUnknownSchema,
+    occurrences: z.int().min(2).exactOptional(),
   }),
   z.strictObject({
     kind: z.literal("fingerprint"),
@@ -648,13 +842,13 @@ export const javaScriptWorkerGraphRecordSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** Portable per-file header, before any graph binding or immutable proof. */
 export const javaScriptWorkerProjectionHeaderSchema = z.strictObject({
+  omittedUnknownOccurrences:
+    javaScriptSemanticUnknownOmissionsSchema.exactOptional(),
   roots: z.array(javaScriptSemanticNodeSchema.shape.node_id),
-  truncated: z.boolean(),
+  nodesTruncated: z.boolean(),
 });
 
-/** Module facts are transferred individually to avoid a whole-IR JSON string. */
 export const javaScriptWorkerModuleRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("scope"), value: scope }),
   z.strictObject({ kind: z.literal("binding"), value: binding }),
@@ -662,7 +856,6 @@ export const javaScriptWorkerModuleRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("module-link"), value: moduleLink }),
 ]);
 
-/** Coverage and limitations are independent of module collection sizes. */
 export const javaScriptWorkerModuleHeaderSchema = z.strictObject({
   coverage,
   limitations: strings,

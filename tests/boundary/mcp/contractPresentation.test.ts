@@ -1,23 +1,60 @@
-import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { isCallToolResult } from "@modelcontextprotocol/server";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
-import { GENERATED_MCP_TOOL_CATALOG } from "../../fixtures/mcpToolCatalog.js";
+import { BROWSER_TOOL_CONTRACTS } from "../../../src/contracts/browserToolContracts.js";
+import { BROWSER_SCENARIO_TOOL_CONTRACTS } from "../../../src/contracts/browserScenarioToolContracts.js";
+import { ELECTRON_TOOL_CONTRACTS } from "../../../src/contracts/javascript/electronToolContracts.js";
+import { JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS } from "../../../src/contracts/javascript/javascriptRuntimeObservationToolContracts.js";
+import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  prepareOwnedCommand,
+  runOwnedCommand,
+} from "../../../src/process/OwnedCommand.js";
+import { resolveSwiftcCompileTimeoutMs } from "../../../src/process/DarwinProcessRunTokenReader.js";
 
-const execute = promisify(execFile);
+beforeAll(
+  () => prepareOwnedCommand(),
+  Math.min(2_147_483_647, resolveSwiftcCompileTimeoutMs() + 30_000),
+);
+
 const fixture = fileURLToPath(
   new URL("../../fixtures/contractPresentation.mjs", import.meta.url),
 );
+
+it.skipIf(process.platform === "win32")(
+  "cleans up a child that ignores its deadline signal",
+  async () => {
+    await expect(
+      runOwnedCommand(
+        {
+          command: process.execPath,
+          arguments: [
+            "-e",
+            'process.on("SIGTERM", () => {}); console.log("ready"); setInterval(() => {}, 1000);',
+          ],
+          runId: randomUUID(),
+          sweepTokenOwnedProcesses: true,
+        },
+        { timeoutMs: 1_000, diagnosticBytes: 1024 },
+      ),
+    ).rejects.toMatchObject({
+      reason: "timeout",
+      cleanupFailure: null,
+      snapshot: { stdout: { text: "ready\n" } },
+    });
+  },
+);
 const resultSchema = z.object({
+  presentationOrder: z.array(z.string()),
   catalog: z.array(
-    z.object({
+    z.looseObject({
       name: z.string(),
       inputSchema: z.record(z.string(), z.unknown()),
-      outputSchema: z.record(z.string(), z.unknown()),
+      outputSchema: z.record(z.string(), z.unknown()).optional(),
     }),
   ),
   responses: z.array(
@@ -25,27 +62,75 @@ const resultSchema = z.object({
   ),
 });
 
-it("preserves advertised schemas and handler meaning when presentation order changes", async () => {
-  const { stdout } = await execute(process.execPath, [fixture, "reversed"], {
-    timeout: 20_000,
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  const result = resultSchema.parse(JSON.parse(stdout));
-  expect(result.catalog).toHaveLength(GENERATED_MCP_TOOL_CATALOG.length);
-  expect(new Set(result.catalog.map(({ name }) => name))).toEqual(
-    new Set(GENERATED_MCP_TOOL_CATALOG.map(({ name }) => name)),
+const runPresentationFixture = async (order: "ordinary" | "reversed") => {
+  const cancellation = new AbortController();
+  const command = runOwnedCommand(
+    {
+      command: process.execPath,
+      arguments: [fixture, order],
+      runId: randomUUID(),
+      env: {
+        ...process.env,
+      },
+      sweepTokenOwnedProcesses: true,
+    },
+    {
+      timeoutMs: 60_000,
+      diagnosticBytes: 16 * 1024 * 1024,
+    },
+    { signal: cancellation.signal },
   );
-  for (const advertised of result.catalog) {
-    const canonical = GENERATED_MCP_TOOL_CATALOG.find(
-      ({ name }) => name === advertised.name,
-    );
-    expect(advertised.inputSchema).toEqual(canonical?.inputSchema);
-    expect(advertised.outputSchema).toEqual(canonical?.outputSchema);
-  }
+  onTestFinished(async () => {
+    cancellation.abort();
+    await command;
+  });
+  const snapshot = await command;
+  return resultSchema.parse(JSON.parse(snapshot.stdout.text));
+};
+
+it("preserves advertised schemas and handler meaning when presentation order changes", async () => {
+  const [ordinary, result] = await Promise.all([
+    runPresentationFixture("ordinary"),
+    runPresentationFixture("reversed"),
+  ]);
+  const byName = <Tool extends { readonly name: string }>(
+    tools: readonly Tool[],
+  ) =>
+    tools.toSorted((left, right) => left.name.localeCompare(right.name, "en"));
+  const reversed = byName(result.catalog);
+  expect(ordinary.presentationOrder).toEqual(
+    TOOL_CONTRACTS.map(({ name }) => name),
+  );
+  expect(result.presentationOrder).toEqual(
+    TOOL_CONTRACTS.toReversed().map(({ name }) => name),
+  );
+  expect(reversed.map(({ name }) => name)).toEqual(
+    byName(TOOL_CONTRACTS).map(({ name }) => name),
+  );
+  expect(reversed).toEqual(byName(ordinary.catalog));
+  expect(
+    reversed.filter(({ outputSchema }) => outputSchema !== undefined),
+  ).toEqual([]);
+  expect(result.responses.map(({ name }) => name).sort()).toEqual(
+    [
+      ...BROWSER_TOOL_CONTRACTS,
+      ...BROWSER_SCENARIO_TOOL_CONTRACTS,
+      ...ELECTRON_TOOL_CONTRACTS.filter(
+        ({ name }) => name !== "analyze_javascript_application",
+      ),
+      ...JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS,
+    ]
+      .map(({ name }) => name)
+      .sort(),
+  );
   for (const { name, response } of result.responses) {
     if (!isCallToolResult(response))
       throw new Error(`Invalid tools/call fixture result for ${name}`);
-    if (name === "reconcile_javascript_runtime") {
+    if (
+      name === "reconcile_javascript_runtime" ||
+      name === "compare_web_captures" ||
+      name === "compare_web_screenshots"
+    ) {
       expect(response.isError).not.toBe(true);
       expect(response.structuredContent).toMatchObject({
         operation: name,

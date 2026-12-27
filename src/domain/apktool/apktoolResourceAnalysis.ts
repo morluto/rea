@@ -1,8 +1,24 @@
+import { constants as bufferConstants } from "node:buffer";
+import { timerDurationMsSchema } from "../analysisResourceLimits.js";
 import { z } from "zod";
+import {
+  coverageStatusSchema,
+  knownCoverageStatusSchema,
+} from "../coverage.js";
 import { localPathStringSchema } from "../localPath.js";
 import { digestSchema } from "../digests.js";
 
-const MAX_STRINGS = 2_000;
+export const DEFAULT_APKTOOL_STRING_LIMIT = 2_000;
+export const DEFAULT_APKTOOL_RESOURCE_ID_TABLE_BYTES = 512 * 1024;
+export const MAX_SELECTED_LOCALES = 20;
+export const DEFAULT_APKTOOL_TOTAL_STRINGS = 10_000;
+export const DEFAULT_APKTOOL_STRING_TABLE_BYTES = 8 * 1024 * 1024;
+export const DEFAULT_APKTOOL_TOTAL_STRING_TABLE_BYTES = 32 * 1024 * 1024;
+export const DEFAULT_APKTOOL_DECODE_TIMEOUT_MS = 600_000;
+export const DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES = 4 * 1024 * 1024;
+export const MAX_APKTOOL_DECODE_OUTPUT_BYTES =
+  bufferConstants.MAX_STRING_LENGTH;
+
 const ANDROID_NON_LOCALE_QUALIFIERS = new Set([
   "car",
   "desk",
@@ -14,27 +30,37 @@ const ANDROID_NON_LOCALE_QUALIFIERS = new Set([
   "notnight",
 ]);
 
-const localeQualifierSchema = z
+const MAX_ANDROID_LOCALE_SUFFIX = 2 + 3 + (1 + 4) + (1 + 3) + (1 + 8);
+
+const androidLocaleQualifierSchema = z
   .string()
   .min(2)
-  .max(16)
+  .max(MAX_ANDROID_LOCALE_SUFFIX)
   .regex(
-    /^(?:[a-z]{2,3}(?:-(?:r?[A-Z]{2}|r?[0-9]{3}))?|b\+[a-z]{2,3}(?:\+[A-Za-z0-9]{2,8})*)$/u,
-    "Locale must look like de, pt-BR, pt-rBR, or b+zh+Hans+CN",
+    /^(?:[a-z]{2,3}(?:-(?:r?[A-Z]{2}|[0-9]{3}))?|b\+[a-z]{2,3}(?:\+[A-Za-z0-9]{2,8})*)$/u,
+    "Locale must look like de, pt-BR, pt-rBR, es-419, or b+zh+Hans+CN",
   )
   .refine(
     (value) => !ANDROID_NON_LOCALE_QUALIFIERS.has(value.toLowerCase()),
     "Android resource configuration qualifiers are not locales",
   );
 
-/** Locale language tags admitted by Android resource table selection. */
-export const androidLocaleQualifierSchema = localeQualifierSchema;
+export const androidLocaleDirectorySuffix = (locale: string): string =>
+  locale
+    .replace(/^([a-z]{2,3})-([A-Z]{2})$/u, "$1-r$2")
+    .replace(/^([a-z]{2,3})-([0-9]{3})$/u, "b+$1+$2");
 
-/**
- * Caller intent for Apktool-backed resource decoding. Apktool is
- * bring-your-own: REA never installs it, and decoding happens in a
- * provider-owned workspace that is removed after the facts are projected.
- */
+export const classifyAndroidStringsTable = (
+  suffix: string,
+):
+  | { readonly kind: "locale"; readonly locale: string }
+  | { readonly kind: "other"; readonly suffix: string } => {
+  const parsed = androidLocaleQualifierSchema.safeParse(suffix);
+  return parsed.success && androidLocaleDirectorySuffix(parsed.data) === suffix
+    ? { kind: "locale", locale: parsed.data }
+    : { kind: "other", suffix };
+};
+
 export const apktoolInputSchemas = {
   inspect_apktool_client: z.strictObject({}),
   decode_android_resources: z.strictObject({
@@ -43,19 +69,97 @@ export const apktoolInputSchemas = {
       .boolean()
       .default(true)
       .describe(
-        `Project res/values/strings.xml entries (bounded to ${String(MAX_STRINGS)} entries)`,
+        "Project res/values/strings.xml entries using the selected string page and read budgets",
+      ),
+    include_resource_ids: z
+      .boolean()
+      .optional()
+      .describe(
+        "Include the ID declarations from Apktool's decoded res/values/public.xml",
+      ),
+    max_resource_id_table_bytes: z
+      .int()
+      .positive()
+      .max(bufferConstants.MAX_STRING_LENGTH)
+      .optional()
+      .describe(
+        `UTF-8 source byte budget for res/values/public.xml when include_resource_ids is true, default ${String(DEFAULT_APKTOOL_RESOURCE_ID_TABLE_BYTES)}. Raise it to retry a truncated table. Applies on the next decode.`,
+      ),
+    string_offset: z
+      .int()
+      .nonnegative()
+      .optional()
+      .describe(
+        "Zero-based offset into valid parsed strings in each selected table, default 0. Retry the same APK and locale with the returned page.next_offset to retrieve later strings; verify target.sha256 across calls.",
+      ),
+    string_limit: z
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        `Maximum strings returned per selected table, default ${String(DEFAULT_APKTOOL_STRING_LIMIT)}. Applies on this decode; no restart. Independent of XML read and aggregate output budgets.`,
+      ),
+    max_total_strings: z
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        `Aggregate returned string copies, default ${String(DEFAULT_APKTOOL_TOTAL_STRINGS)}. The legacy multi-locale shape charges the primary strings twice; string_tables_only avoids that copy. Raise this or select fewer locales when exhausted.`,
+      ),
+    max_string_table_bytes: z
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        `UTF-8 source byte admission for each strings.xml, default ${String(DEFAULT_APKTOOL_STRING_TABLE_BYTES)}. Raise this and, when necessary, max_total_string_table_bytes to retry an oversized table. Applies on the next decode; no restart.`,
+      ),
+    max_total_string_table_bytes: z
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        `Aggregate XML bytes read across distinct physical string tables, default ${String(DEFAULT_APKTOOL_TOTAL_STRING_TABLE_BYTES)}. Raise this or select fewer locales. Does not raise per-table admission or string output budgets.`,
+      ),
+    string_tables_only: z
+      .boolean()
+      .optional()
+      .describe(
+        "Return selected strings only in string_tables, leaving top-level strings empty. Omit to preserve the primary strings field.",
       ),
     locale: androidLocaleQualifierSchema
       .optional()
       .describe(
         "Project strings from res/values-<locale>/strings.xml instead of the default table",
       ),
+    locales: z
+      .array(androidLocaleQualifierSchema)
+      .min(1)
+      .max(MAX_SELECTED_LOCALES)
+      .optional()
+      .describe(
+        `Project multiple localized string tables from res/values-<locale>/strings.xml alongside the default table (up to ${String(MAX_SELECTED_LOCALES)} locales per call; split larger selections into separate calls and verify target.sha256)`,
+      ),
+    decode_timeout_ms: timerDurationMsSchema
+      .exactOptional()
+      .describe(
+        `Decode wall-clock budget in milliseconds (default ${String(DEFAULT_APKTOOL_DECODE_TIMEOUT_MS)}), from apktool d start through process exit. Omitted means ${String(DEFAULT_APKTOOL_DECODE_TIMEOUT_MS)}. Applies on the next decode. Does not raise producer_limits.output_bytes or the version probe.`,
+      ),
+    producer_limits: z
+      .strictObject({
+        output_bytes: z
+          .int()
+          .positive()
+          .max(MAX_APKTOOL_DECODE_OUTPUT_BYTES)
+          .optional(),
+      })
+      .optional()
+      .describe(
+        `Per-call producer limits in bytes. output_bytes bounds the stdout and stderr retained from apktool d (default ${String(DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES)}, at most ${String(MAX_APKTOOL_DECODE_OUTPUT_BYTES)}); decoded files are read under their own budgets. Applies on the next decode; no restart. Does not raise decode_timeout_ms or the version probe.`,
+      ),
   }),
 } as const;
 
-/** Supported Apktool-backed operations. */
 export type ApktoolOperation = keyof typeof apktoolInputSchemas;
-/** Validated Apktool requests carry their selected operation. */
 export type ApktoolRequest = {
   [Name in ApktoolOperation]: {
     operation: Name;
@@ -63,7 +167,26 @@ export type ApktoolRequest = {
   };
 }[ApktoolOperation];
 
-/** Validate operation and input together so their types remain correlated. */
+export const apktoolStringTablesRequested = (
+  input: Pick<
+    Extract<ApktoolRequest, { operation: "decode_android_resources" }>["input"],
+    | "locales"
+    | "string_tables_only"
+    | "string_offset"
+    | "string_limit"
+    | "max_total_strings"
+    | "max_string_table_bytes"
+    | "max_total_string_table_bytes"
+  >,
+): boolean =>
+  input.locales !== undefined ||
+  input.string_tables_only === true ||
+  input.string_offset !== undefined ||
+  input.string_limit !== undefined ||
+  input.max_total_strings !== undefined ||
+  input.max_string_table_bytes !== undefined ||
+  input.max_total_string_table_bytes !== undefined;
+
 export const apktoolRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("inspect_apktool_client"),
@@ -81,7 +204,76 @@ const client = z.strictObject({
   apktool_version: z.string().min(1).nullable(),
 });
 
-/** Portable Apktool observations with explicit coverage limitations. */
+export const stringTableSchema = z.strictObject({
+  locale: z
+    .string()
+    .nullable()
+    .describe(
+      "null for default res/values/strings.xml, or the locale qualifier",
+    ),
+  status: z
+    .enum(["present", "missing", "oversized", "malformed", "skipped"])
+    .describe(
+      "Table availability in the decoded workspace: present, missing at the selected path, oversized, malformed XML, or skipped due to limits",
+    ),
+  strings: z.array(
+    z.strictObject({
+      name: z.string().min(1),
+      value: z.string(),
+    }),
+  ),
+  total_count: z
+    .int()
+    .nonnegative()
+    .nullable()
+    .describe(
+      "Total valid string entries before output limits, or null if the table was not examined or was malformed",
+    ),
+  unparsed_count: z
+    .int()
+    .nonnegative()
+    .nullable()
+    .describe(
+      "Entries skipped due to nested markup or missing attributes, or null if the table was not examined or was malformed",
+    ),
+  page: z
+    .strictObject({
+      offset: z.int().nonnegative(),
+      limit: z.int().positive(),
+      returned_count: z.int().nonnegative(),
+      next_offset: z.int().nonnegative().nullable(),
+    })
+    .optional()
+    .describe(
+      "Selected valid-entry page, present for explicit string selection/budgets when the table was examined. next_offset is null at the end; otherwise retry that offset against the same APK digest and locale. If next_offset equals offset, raise max_total_strings or use string_tables_only before retrying. Table coverage still describes the entire table.",
+    ),
+  coverage: knownCoverageStatusSchema,
+});
+
+export type StringTable = z.infer<typeof stringTableSchema>;
+
+export const APKTOOL_PUBLIC_RESOURCES_PATH = "res/values/public.xml";
+
+export const apktoolResourceIdSchema = z.strictObject({
+  type: z.string().min(1),
+  name: z.string().min(1),
+  id: z.string().regex(/^0[xX][0-9A-Fa-f]{8}$/u),
+});
+
+export type ApktoolResourceId = z.infer<typeof apktoolResourceIdSchema>;
+
+export const apktoolResourceIdTableSchema = z.strictObject({
+  source_path: z.literal(APKTOOL_PUBLIC_RESOURCES_PATH),
+  status: z.enum(["present", "missing", "truncated", "malformed"]),
+  coverage: coverageStatusSchema,
+  unparsed_count: z.int().nonnegative().nullable(),
+  entries: z.array(apktoolResourceIdSchema),
+});
+
+export type ApktoolResourceIdTable = z.infer<
+  typeof apktoolResourceIdTableSchema
+>;
+
 export const apktoolResultSchemas = {
   inspect_apktool_client: z.strictObject({
     client,
@@ -90,7 +282,7 @@ export const apktoolResultSchemas = {
     client,
     target: z.strictObject({
       path: localPathStringSchema,
-      bytes: z.number().int().nonnegative(),
+      bytes: z.int().nonnegative(),
       sha256: digestSchema,
     }),
     metadata: z.strictObject({
@@ -106,15 +298,34 @@ export const apktoolResultSchemas = {
       package_name: z.string().nullable(),
     }),
     manifest: z.string().nullable(),
-    strings: z.array(
-      z.strictObject({
-        name: z.string().min(1),
-        value: z.string(),
-      }),
-    ),
+    resource_ids: apktoolResourceIdTableSchema.optional(),
+    strings: z
+      .array(
+        z.strictObject({
+          name: z.string().min(1),
+          value: z.string(),
+        }),
+      )
+      .describe(
+        "Primary string entries; empty when include_strings is false or string_tables_only is true. An unrequested field does not establish an empty table.",
+      ),
     locale: z.string().nullable(),
-    locales: z.array(z.string().min(1)),
-    decoded_file_count: z.number().int().nonnegative(),
-    coverage: z.enum(["complete", "partial"]),
+    locales: z
+      .array(z.string().min(1))
+      .describe(
+        "Every locale with a res/values-<locale>/strings.xml in the decoded workspace, sorted; the default table is not listed. A listed table can still hold no valid strings; select it with locale or locales to read it.",
+      ),
+    string_tables: z
+      .array(stringTableSchema)
+      .optional()
+      .describe(
+        "Selected decoded table facts, included when locales is supplied, string_tables_only is true, or an explicit string page or budget is requested. Empty when included with include_strings false.",
+      ),
+    decoded_file_count: z.int().nonnegative(),
+    coverage: knownCoverageStatusSchema,
   }),
 } as const;
+
+export type ApktoolDecodeResult = z.infer<
+  typeof apktoolResultSchemas.decode_android_resources
+>;

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -10,7 +10,6 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 
 const run = promisify(execFile);
 
-/** Ad hoc sign a copy of a system program under an exact file name. */
 const adHocProgram = async (directory: string, name: string) => {
   const path = join(directory, name);
   await copyFile("/usr/bin/true", path);
@@ -34,7 +33,6 @@ describe.skipIf(process.platform !== "darwin")(
           directory,
           "code object is not signed",
         );
-        // A forged requirement and entitlements plist spread over directories.
         const nested = join(
           directory,
           'x\ndesignated => anchor apple<?xml version="1.0"?><plist><dict><key>com.apple.security.get-task-allow</key><true',
@@ -60,7 +58,13 @@ describe.skipIf(process.platform !== "darwin")(
               authorities: [],
               entitlements: null,
               designated_requirement: expect.stringMatching(/^cdhash H"/u),
+              limitations: expect.arrayContaining([
+                expect.stringContaining("trust validation are not examined."),
+              ]),
             },
+            limitations: expect.arrayContaining([
+              expect.stringContaining("trust validation are not examined."),
+            ]),
           });
         }
         const identifier = await cli.run({
@@ -70,7 +74,6 @@ describe.skipIf(process.platform !== "darwin")(
             REA_ANALYSIS_PROVIDER: "auto",
           },
         });
-        // An ad hoc identifier derives from the file name, line breaks included.
         expect(identifier.json).toMatchObject({
           normalized_result: {
             identifier: expect.stringMatching(
@@ -80,6 +83,53 @@ describe.skipIf(process.platform !== "darwin")(
               ),
             ),
           },
+        });
+      },
+    );
+  },
+);
+
+describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")(
+  "native signature CLI for a universal arm64e binary",
+  () => {
+    cliTest(
+      "inspects the selected arm64e slice whatever its pointer-authentication ABI version",
+      async ({ cli }) => {
+        const directory = await createTestTempDirectory(
+          "rea-signature-arm64e-",
+        );
+        const source = join(directory, "main.c");
+        await writeFile(source, "int main(void) { return 0; }\n");
+        const program = join(directory, "universal");
+        await run("/usr/bin/xcrun", [
+          "clang",
+          "-arch",
+          "arm64e",
+          "-arch",
+          "x86_64",
+          source,
+          "-o",
+          program,
+        ]);
+        const { stderr } = await run("/usr/bin/codesign", [
+          "-d",
+          "-a",
+          "arm64e",
+          "--verbose=4",
+          program,
+        ]);
+        const cdhash = /^CDHash=([0-9a-f]+)$/mu.exec(stderr)?.[1];
+        expect(cdhash).toBeDefined();
+        const result = await cli.run({
+          arguments: ["inspect-signature", program, "--json"],
+          environment: {
+            REA_LOG_LEVEL: "silent",
+            REA_ANALYSIS_PROVIDER: "auto",
+          },
+        });
+        expect(result.exitCode, result.stdout).toBe(0);
+        expect(result.json).toMatchObject({
+          normalized_result: { signed: true, cdhashes: [cdhash] },
         });
       },
     );

@@ -1,0 +1,271 @@
+import { createHash } from "node:crypto";
+import { readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect } from "vitest";
+import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
+import { cliTest } from "../support/cli/cliFixture.js";
+import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { buildAliasedGodotPck, buildGodotPck } from "../fixtures/godotPck.js";
+import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
+import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { parseEvidence } from "../../src/domain/evidence.js";
+import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
+
+const members = [
+  { path: "res://scripts/main.gd", data: "extends Node\n" },
+  { path: "res://data/玩家.txt", data: "玩家数据\n" },
+];
+const graphFrom = (reply: unknown) => {
+  const evidence = parseEvidence(reply);
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  return artifactInventoryResultSchema.parse(
+    inspection.substeps[0]?.evidence.normalized_result,
+  );
+};
+
+cliTest(
+  "inspects and safely extracts a PCK through the compiled CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pck-cli-");
+    const source = join(root, "game.pck");
+    await writeFile(source, buildGodotPck(4, members));
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const graph = graphFrom(inspected.json);
+    expect(graph.coverage).toEqual({
+      scope: "container-entries",
+      status: "complete",
+    });
+    const rootRow = graph.occurrences.find((row) => row.logical_path === ".");
+    expect(rootRow?.format_metadata).toMatchObject({
+      kind: "godot-pck",
+      format_version: 4,
+      declared_file_count: 2,
+    });
+    for (const [index, member] of members.entries()) {
+      const row = graph.occurrences.find(
+        (row) => row.logical_path === member.path.slice(6),
+      );
+      expect(row?.declared_integrity).toEqual({
+        algorithm: "md5",
+        digest: createHash("md5").update(member.data).digest("hex"),
+      });
+      expect(row?.format_metadata).toMatchObject({
+        index,
+        source_path: member.path,
+        flags: 0,
+      });
+      expect(row?.source_path).toBe(member.path);
+      expect(row?.hash_status).toBe("verified");
+    }
+    const outputRoot = join(root, "extracted");
+    const extracted = await cli.run({
+      arguments: [
+        "extract-artifact",
+        source,
+        "--output-root",
+        outputRoot,
+        "--json",
+      ],
+    });
+    const result = readArtifactExtraction(extracted);
+    expect(result.output_root).toBe(outputRoot);
+    expect(result.containment_verified).toBe(true);
+    for (const member of members)
+      expect(
+        await readFile(join(result.output_root, member.path.slice(6)), "utf8"),
+      ).toBe(member.data);
+  },
+);
+
+cliTest(
+  "applies strict and record-and-continue MD5 integrity to inspection and extraction",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pck-integrity-cli-");
+    const source = join(root, "contradiction.pck");
+    await writeFile(
+      source,
+      buildGodotPck(4, [
+        { path: "res://main.gd", data: "real", md5: Buffer.alloc(16, 1) },
+      ]),
+    );
+    const rejected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.json).toMatchObject({
+      code: "artifact_integrity_mismatch",
+      details: {
+        algorithm: "md5",
+        logical_path: "main.gd",
+        declared_md5: "01".repeat(16),
+        calculated_md5: createHash("md5").update("real").digest("hex"),
+      },
+    });
+    const inspected = await cli.run({
+      arguments: [
+        "inspect-artifact",
+        source,
+        "--integrity-policy",
+        "record-and-continue",
+        "--json",
+      ],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const graph = graphFrom(inspected.json);
+    expect(graph.integrity_contradictions).toEqual([
+      expect.objectContaining({
+        algorithm: "md5",
+        logical_path: "main.gd",
+        declared_md5: "01".repeat(16),
+        observed_md5: createHash("md5").update("real").digest("hex"),
+        trust: "observed-untrusted",
+      }),
+    ]);
+    expect(
+      graph.occurrences.find((row) => row.logical_path === "main.gd")
+        ?.hash_status,
+    ).toBe("mismatched");
+    const extracted = await cli.run({
+      arguments: [
+        "extract-artifact",
+        source,
+        "--integrity-policy",
+        "record-and-continue",
+        "--output-root",
+        join(root, "extracted"),
+        "--json",
+      ],
+    });
+    const result = readArtifactExtraction(extracted);
+    expect(result.integrity_contradictions).toHaveLength(1);
+    expect(await readFile(join(result.output_root, "main.gd"), "utf8")).toBe(
+      "real",
+    );
+  },
+);
+
+cliTest(
+  "exports compact CLI delivery and queries its retained complete Evidence after unlink",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pck-export-");
+    const source = join(root, "game.pck");
+    const bundle = join(root, "evidence.json");
+    const refused = await cli.run({
+      arguments: ["inspect-artifact", source, "--detail", "summary", "--json"],
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "invalid_request",
+      details: { issues: [{ path: ["evidence_output"] }] },
+    });
+    await writeFile(source, buildGodotPck(4, members));
+    const args = [
+      "inspect-artifact",
+      source,
+      "--detail",
+      "summary",
+      "--evidence_output",
+      bundle,
+      "--json",
+    ];
+    const reply = await cli.run({ arguments: args });
+    expect(reply.exitCode, reply.stdout + reply.stderr).toBe(0);
+    expect(reply.json).toMatchObject({
+      evidence_bundle: { path: bundle, bytes: expect.any(Number) },
+      summary: {
+        normalized_result: {
+          kind: "summary",
+          summary: { root_format_metadata: { format_version: 4 } },
+        },
+      },
+    });
+    const saved = await readEvidenceBundle(bundle);
+    if (!saved.ok) throw saved.error;
+    const evidence = saved.value.records.find(
+      (record) => record.operation === "inspect_artifact",
+    );
+    if (evidence === undefined) throw new Error("Missing complete inspection");
+    expect(graphFrom(evidence).occurrences).toHaveLength(3);
+    const inspection = artifactInspectionResultSchema.parse(
+      evidence.normalized_result,
+    );
+    expect(saved.value.records).toContainEqual(
+      inspection.substeps[0]?.evidence,
+    );
+    const before = await readFile(bundle);
+    expect((await cli.run({ arguments: args })).exitCode).toBe(1);
+    expect(Buffer.compare(await readFile(bundle), before)).toBe(0);
+    await unlink(source);
+    const query = join(root, "query.json");
+    await writeFile(
+      query,
+      JSON.stringify({
+        source: { kind: "inline", evidence },
+        view: {
+          kind: "inventory",
+          collection: "occurrences",
+          logical_paths: ["scripts/main.gd"],
+          fields: ["logical_path"],
+        },
+      }),
+    );
+    const selected = await cli.run({
+      arguments: ["inspect-analysis-view", query, "--json"],
+    });
+    expect(selected.exitCode, selected.stdout + selected.stderr).toBe(0);
+    const view = analysisViewResultSchema.parse(
+      parseEvidence(selected.json).normalized_result,
+    );
+    if (view.kind !== "inventory") throw new Error("Expected inventory view");
+    expect(view.parent_evidence_id).toBe(evidence.evidence_id);
+    expect(view.items).toEqual([
+      expect.objectContaining({
+        logical_path: "scripts/main.gd",
+        occurrence_id: expect.any(String),
+        artifact_id: expect.any(String),
+        parent_occurrence_id: expect.any(String),
+      }),
+    ]);
+  },
+);
+
+cliTest(
+  "rejects repeated-range expansion without creating extraction output",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pck-expansion-");
+    const source = join(root, "aliased.pck");
+    await writeFile(source, buildAliasedGodotPck(4, 1100));
+    for (const [operation, policy] of [
+      ["inspect-artifact", "fail"],
+      ["extract-artifact", "record-and-continue"],
+    ] as const) {
+      const reply = await cli.run({
+        arguments: [operation, source, "--integrity-policy", policy, "--json"],
+        environment: { TMPDIR: root, TMP: root, TEMP: root },
+      });
+      expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
+      expect(reply.json).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          reason: "limit",
+          truncated: true,
+          reader_limit: {
+            parameter: "artifact_limits.expanded_bytes",
+            effective_value: 268_435_456,
+            required_value: 288_358_400,
+            unit: "bytes",
+            can_increase: true,
+          },
+        },
+      });
+      expect(await readdir(root)).toEqual(["aliased.pck"]);
+    }
+  },
+);

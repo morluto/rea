@@ -2,9 +2,9 @@ import type { JsonValue } from "./jsonValue.js";
 import {
   AnalysisError,
   type AnalysisCapturedOutput,
+  type AnalysisErrorOptions,
 } from "./analysisErrorBase.js";
 
-/** Stable failure classes for target-bound deep-provider selection. */
 export type ProviderSelectionFailureReason =
   | "unknown_provider"
   | "provider_unavailable"
@@ -12,26 +12,32 @@ export type ProviderSelectionFailureReason =
   | "ambiguous"
   | "invalid_options";
 
-/** One actionable candidate rejection retained in caller diagnostics. */
+export type ProviderRejectionOrigin = "availability" | "target";
+
 export interface ProviderSelectionRejection {
   readonly providerId: string;
+  readonly origin: ProviderRejectionOrigin;
   readonly code: string;
   readonly reason: string;
+  readonly remediation?: string;
   readonly diagnostics: Readonly<Record<string, JsonValue>>;
 }
 
-/** Complete typed context for one failed deep-provider selection. */
-export interface ProviderSelectionErrorOptions {
-  readonly capturedOutput?: AnalysisCapturedOutput;
+export interface ProviderSelectionErrorOptions extends Pick<
+  AnalysisErrorOptions,
+  "cause" | "diagnostics" | "partialObservation"
+> {
+  readonly capturedOutput?: AnalysisCapturedOutput | undefined;
   readonly userMessage?: string;
+  readonly remediationAction?: string;
   readonly operation?: string;
   readonly reason: ProviderSelectionFailureReason;
   readonly requestedProviderId: string;
   readonly candidateIds: readonly string[];
+  readonly offeredProviderIds?: readonly string[];
   readonly rejections?: readonly ProviderSelectionRejection[];
 }
 
-/** No configured provider can satisfy a requested operation or target binding. */
 export class ProviderSelectionError extends AnalysisError {
   readonly _tag = "ProviderSelectionError";
   readonly operation: string;
@@ -39,16 +45,17 @@ export class ProviderSelectionError extends AnalysisError {
   readonly requestedProviderId: string;
   readonly candidateIds: readonly string[];
   readonly rejections: readonly ProviderSelectionRejection[];
+  readonly remediationAction: string | undefined;
   override readonly userMessage: string;
 
   constructor(options: ProviderSelectionErrorOptions) {
     const operation = options.operation ?? "open_binary";
-    super(
-      providerSelectionDiagnostic(options),
-      options.capturedOutput === undefined
-        ? undefined
-        : { capturedOutput: options.capturedOutput },
-    );
+    super(providerSelectionDiagnostic(options), {
+      capturedOutput: options.capturedOutput,
+      diagnostics: options.diagnostics,
+      partialObservation: options.partialObservation,
+      ...(options.cause === undefined ? {} : { cause: options.cause }),
+    });
     this.operation = operation;
     this.reason = options.reason;
     this.requestedProviderId = options.requestedProviderId;
@@ -57,8 +64,18 @@ export class ProviderSelectionError extends AnalysisError {
       ...rejection,
       diagnostics: structuredClone(rejection.diagnostics),
     }));
+    const offered =
+      options.reason === "target_unsupported"
+        ? options.offeredProviderIds
+        : undefined;
+    this.remediationAction =
+      options.remediationAction === undefined
+        ? (requestedProviderRepair(options) ?? noReadyProviderRecovery(options))
+        : withTargetRecovery(options.remediationAction, offered);
     this.userMessage =
-      options.userMessage ?? providerSelectionUserMessage(options);
+      options.userMessage === undefined
+        ? providerSelectionUserMessage(options)
+        : withTargetRecovery(options.userMessage, offered);
   }
 }
 
@@ -72,6 +89,64 @@ const providerSelectionDiagnostic = (
   return `Analysis provider selection failed (${options.reason}) for ${options.requestedProviderId}; candidates: ${candidates}`;
 };
 
+const requestedProviderRepair = (
+  options: ProviderSelectionErrorOptions,
+): string | undefined =>
+  options.reason === "provider_unavailable"
+    ? options.rejections?.find(
+        ({ providerId, origin }) =>
+          providerId === options.requestedProviderId &&
+          origin === "availability",
+      )?.remediation
+    : undefined;
+
+const noReadyProviderRecovery = (
+  options: ProviderSelectionErrorOptions,
+): string | undefined => {
+  if (
+    options.reason !== "provider_unavailable" ||
+    options.requestedProviderId !== "auto"
+  )
+    return undefined;
+  const unavailable = (options.rejections ?? []).filter(
+    ({ origin }) => origin === "availability",
+  );
+  if (unavailable.length === 0) return undefined;
+  const refusedTarget = new Set(
+    (options.rejections ?? [])
+      .filter(({ origin }) => origin === "target")
+      .map(({ providerId }) => providerId),
+  );
+  const settable = unavailable.filter(
+    ({ providerId, code, remediation }) =>
+      code !== "unsupported_host" &&
+      remediation !== undefined &&
+      !refusedTarget.has(providerId),
+  );
+  const choices =
+    settable.length === 0
+      ? "No analysis provider for this target can run on this host."
+      : `Providers that can run on this host: ${settable
+          .map(
+            ({ providerId, remediation }) =>
+              `${providerId}: ${remediation ?? ""}`,
+          )
+          .join(
+            " ",
+          )} Ask the person which one, if any, they want set up. If they agree, set it up, rerun \`rea setup\` so the client registration records its location, restart the client, and retry.`;
+  return `${choices} ${WITHOUT_PROVIDER}`;
+};
+
+const WITHOUT_PROVIDER =
+  "Without a provider, open_binary and inspect_artifact still identify the file and inspect packaged applications (Electron, .NET, Python, Bun, Deno).";
+
+const providerAvailabilityOnly = (
+  rejections: readonly ProviderSelectionRejection[] | undefined,
+): boolean =>
+  rejections !== undefined &&
+  rejections.length > 0 &&
+  rejections.every(({ origin }) => origin === "availability");
+
 const providerSelectionUserMessage = (
   options: ProviderSelectionErrorOptions,
 ): string => {
@@ -81,10 +156,29 @@ const providerSelectionUserMessage = (
     case "unknown_provider":
       return `The requested analysis provider is unknown. Choose one of: ${options.candidateIds.join(", ") || "no configured providers"}.`;
     case "provider_unavailable":
-      return "The selected analysis provider is unavailable. Review the reported local diagnostics or run `rea doctor`, then retry.";
+      if (!providerAvailabilityOnly(options.rejections))
+        return "The selected analysis provider is unavailable. Review the reported local diagnostics or run `rea doctor`, then retry.";
+      return options.requestedProviderId === "auto"
+        ? "No analysis tool that can open this file is set up on this computer yet."
+        : "Provider selection failed local readiness checks. No target-support refusal was reported. Review the local provider diagnostics or run `rea doctor`, then retry.";
     case "target_unsupported":
-      return "The selected analysis provider does not support this target. Choose another provider or open a supported extracted binary.";
+      return withTargetRecovery(
+        "The selected analysis provider does not support this target.",
+        options.offeredProviderIds ?? [],
+      );
     case "invalid_options":
       return "The analysis provider selection or open options are invalid. Correct them and try again.";
   }
+};
+
+const withTargetRecovery = (
+  text: string,
+  offeredProviderIds: readonly string[] | undefined,
+): string => {
+  if (offeredProviderIds === undefined) return text;
+  const nextStep =
+    offeredProviderIds.length > 0
+      ? `Choose another provider (${offeredProviderIds.join(", ")}) or open a supported extracted binary.`
+      : "No other available provider has confirmed support for it. Open a supported extracted binary.";
+  return `${text} ${nextStep}`;
 };

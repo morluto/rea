@@ -1,21 +1,24 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { isUtf8 } from "node:buffer";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { goBinarySchema } from "../dist/domain/go/goBinary.js";
-import { PrivateRuntimeRoot } from "../dist/process/PrivateRuntimeRoot.js";
-import { mcpTextValue } from "./lib/mcp-verifier-results.mjs";
+import { AnalysisCleanupLease } from "../dist/resources/AnalysisCleanupLease.js";
+import { artifactMcpCall } from "./lib/artifact-e2e.mjs";
+import { requireMcpOutput } from "./lib/mcp-verifier-results.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
+import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
+import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
-const execute = promisify(execFile);
+const commands = await createVerifierCommands();
 const compiler = process.env.REA_VERIFY_GO_COMMAND ?? "go";
 if (process.env.REA_VERIFY_GO_COMMAND !== undefined && !isAbsolute(compiler))
   throw new Error(
@@ -23,8 +26,7 @@ if (process.env.REA_VERIFY_GO_COMMAND !== undefined && !isAbsolute(compiler))
   );
 let compilerVersion = null;
 const run = createVerifierRun();
-const root = await PrivateRuntimeRoot.create({ prefix: "rea-go-verifier-" });
-// Keep Go's directory enumeration below the private root's Windows ownership lease.
+const root = await VerifierFixture.open({ prefix: "rea-go-verifier-" });
 const sourceRoot = join(root.path, "source");
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const environment = Object.fromEntries(
@@ -47,16 +49,18 @@ const goEnvironment = {
   GOCACHE: join(root.path, "cache"),
   GOMODCACHE: join(root.path, "modules"),
   GOTMPDIR: join(root.path, "tmp"),
-  // Go's own verifier seam isolates telemetry; no global configuration is changed.
   TEST_TELEMETRY_DIR: join(root.path, "telemetry"),
 };
-const client = new Client({ name: "go-binary-verifier", version: "1" });
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  env: environment,
-  stderr: "pipe",
-});
+let client;
+let transport;
+const cleanup = new AnalysisCleanupLease(async () => {
+  await closeVerifierResources([
+    () => client?.close(),
+    () => transport?.close(),
+    () => commands.close(),
+  ]);
+  await root.release();
+}, [root.path]);
 const targets = [
   ["linux", "amd64", "elf", 64, "little"],
   ["linux", "386", "elf", 32, "little"],
@@ -72,10 +76,21 @@ const verified = [];
 const omittedCoverage = [];
 const failures = [];
 try {
+  client = completeEvidenceClient(
+    new Client({ name: "go-binary-verifier", version: "1" }),
+  );
+  transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: environment,
+    cwd: process.cwd(),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
   await prepareFixture();
   try {
     compilerVersion = (
-      await execute(compiler, ["version"], {
+      await commands.exec(compiler, ["version"], {
         cwd: root.path,
         env: goEnvironment,
         timeout: 10_000,
@@ -122,7 +137,7 @@ try {
       const sectionless = join(root.path, "linux-amd64-sectionless");
       const bytes = Buffer.from(await readFile(path));
       bytes.fill(0, 40, 48); // ELF64 e_shoff.
-      bytes.fill(0, 58, 64); // e_shentsize, e_shnum and e_shstrndx.
+      bytes.fill(0, 58, 64);
       await writeFile(sectionless, bytes);
       const sectionlessInfo = await verify(
         sectionless,
@@ -154,8 +169,6 @@ try {
       pieBytes.fill(0, 58, 64);
       const pieSectionless = `${pie}-sectionless`;
       await writeFile(pieSectionless, pieBytes);
-      // Keep the producer image as the independent oracle. Removing section
-      // headers must preserve every metadata field and original source span.
       const retainedInfo = await verify(
         pieSectionless,
         target,
@@ -184,7 +197,7 @@ try {
     const path = join(root.path, "linux-amd64-byte-strings");
     const expected = JSON.parse(
       (
-        await execute(oracle, ["--build-byte-fixture", compiler, path], {
+        await commands.exec(oracle, ["--build-byte-fixture", compiler, path], {
           cwd: sourceRoot,
           env: { ...goEnvironment, GOOS: "linux", GOARCH: "amd64" },
           timeout: 120_000,
@@ -197,21 +210,16 @@ try {
 } catch (cause) {
   failures.push(cause);
 } finally {
-  for (const close of [
-    () => client.close(),
-    () => transport.close(),
-    () => root.close(),
-  ]) {
-    try {
-      await close();
-    } catch (cause) {
-      failures.push(cause);
-    }
+  try {
+    await cleanup.release();
+  } catch (cause) {
+    failures.push(cause);
   }
 }
 const verifier = await completeVerifierRun(run);
 try {
-  await assert.rejects(lstat(root.path), { code: "ENOENT" });
+  if (cleanup.released)
+    await assert.rejects(lstat(root.path), { code: "ENOENT" });
   if (verifier.process_lineage.status === "verified")
     assert.deepEqual(verifier.process_lineage.descendants, []);
 } catch (cause) {
@@ -225,15 +233,21 @@ if (failures.length > 0) {
         compiler: compilerVersion,
         verified,
         omitted_coverage: omittedCoverage,
+        retained_root: cleanup.released ? null : root.path,
         verifier,
       },
       null,
       2,
     ),
   );
-  throw new AggregateError(
-    failures,
-    "Real Go metadata verification failed; cleanup failures are retained.",
+  throw Object.assign(
+    new AggregateError(
+      failures,
+      cleanup.released
+        ? "Real Go metadata verification failed; cleanup failures are retained."
+        : `Real Go metadata verification failed; cleanup is incomplete at ${root.path}.`,
+    ),
+    { cleanupLeases: cleanup.released ? [] : [cleanup] },
   );
 }
 console.log(
@@ -255,7 +269,7 @@ console.log(
 );
 
 async function go(args, overrides = {}) {
-  return execute(compiler, args, {
+  return commands.exec(compiler, args, {
     cwd: sourceRoot,
     env: { ...goEnvironment, ...overrides },
     timeout: 120_000,
@@ -280,7 +294,7 @@ async function prepareFixture() {
   );
   await writeFile(
     join(sourceRoot, "dependency", "dependency.go"),
-    'package dependency\nfunc Value() string { return "REA fixture" }\n',
+    'package dependency\nvar Endpoints = []string{"ListResourceProviders", "genai", "https://example.invalid/v1"}\nfunc Value() string { return "REA fixture:" + Endpoints[0] + Endpoints[1] + Endpoints[2] }\n',
   );
   await writeFile(
     join(sourceRoot, "main.go"),
@@ -306,29 +320,7 @@ import (
 
 func main() {
   if len(os.Args) == 3 && os.Args[1] == "--functions" {
-    file, err := elf.Open(os.Args[2])
-    if err != nil { panic(err) }
-    defer file.Close()
-    table, text := file.Section(".gopclntab"), file.Section(".text")
-    if table == nil || text == nil { panic("missing Go function sections") }
-    data, err := table.Data()
-    if err != nil { panic(err) }
-    symbols, err := gosym.NewTable(nil, gosym.NewLineTable(data, text.Addr))
-    if err != nil { panic(err) }
-    entries := make([]map[string]interface{}, 0, len(symbols.Funcs))
-    for _, function := range symbols.Funcs {
-      var offset uint64
-      found := false
-      for _, segment := range file.Progs {
-        if segment.Type != elf.PT_LOAD || function.Entry < segment.Vaddr || function.Entry-segment.Vaddr >= segment.Filesz { continue }
-        candidate := segment.Off + function.Entry-segment.Vaddr
-        if found && offset != candidate { panic("ambiguous function mapping") }
-        found, offset = true, candidate
-      }
-      if !found { panic("unmapped function entry") }
-      entries = append(entries, map[string]interface{}{"name": function.Name, "entry_address": fmt.Sprintf("0x%x", function.Entry), "file_offset": offset})
-    }
-    if err := json.NewEncoder(os.Stdout).Encode(map[string]interface{}{"table": map[string]uint64{"offset": table.Offset, "bytes": table.Size}, "text_start": fmt.Sprintf("0x%x", text.Addr), "entries": entries}); err != nil { panic(err) }
+    if err := json.NewEncoder(os.Stdout).Encode(readFunctions(os.Args[2])); err != nil { panic(err) }
     return
   }
   byteFixture := len(os.Args) == 4 && os.Args[1] == "--build-byte-fixture"
@@ -370,32 +362,164 @@ func main() {
   }
   if err := json.NewEncoder(os.Stdout).Encode(result); err != nil { panic(err) }
 }
+
+func readFunctions(path string) map[string]interface{} {
+  file, err := elf.Open(path)
+  if err != nil { panic(err) }
+  defer file.Close()
+
+  table, text := file.Section(".gopclntab"), file.Section(".text")
+  if table == nil || text == nil { panic("missing Go function sections") }
+  data, err := table.Data()
+  if err != nil { panic(err) }
+  symbols, err := gosym.NewTable(nil, gosym.NewLineTable(data, text.Addr))
+  if err != nil { panic(err) }
+  entries := make([]map[string]interface{}, 0, len(symbols.Funcs))
+  for _, function := range symbols.Funcs {
+    var offset uint64
+    found := false
+    for _, segment := range file.Progs {
+      if segment.Type != elf.PT_LOAD || function.Entry < segment.Vaddr ||
+        function.Entry-segment.Vaddr >= segment.Filesz {
+        continue
+      }
+      candidate := segment.Off + function.Entry-segment.Vaddr
+      if found && offset != candidate { panic("ambiguous function mapping") }
+      found, offset = true, candidate
+    }
+    if !found { panic("unmapped function entry") }
+    entries = append(entries, map[string]interface{}{
+      "name": function.Name, "entry_address": fmt.Sprintf("0x%x", function.Entry), "file_offset": offset,
+    })
+  }
+  return map[string]interface{}{
+    "table": map[string]uint64{"offset": table.Offset, "bytes": table.Size},
+    "text_start": fmt.Sprintf("0x%x", text.Addr),
+    "entries": entries,
+  }
+}
 `,
   );
 }
 
-async function inspect(mode, path) {
+async function inspect(
+  mode,
+  path,
+  { includeStringLiterals = false, functions = false } = {},
+) {
   let envelope;
   if (mode === "cli") {
-    const { stdout } = await execute(
-      process.execPath,
-      [entrypoint, "inspect-go-binary", path, "--functions", "--json"],
-      { env: environment, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 },
-    );
+    const args = [
+      entrypoint,
+      "inspect-go-binary",
+      path,
+      ...(includeStringLiterals ? ["--include-string-literals"] : []),
+      ...(functions ? ["--functions"] : []),
+      "--detail",
+      "complete",
+      "--json",
+    ];
+    const { stdout } = await commands.exec(process.execPath, args, {
+      env: environment,
+      timeout: 30_000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
     envelope = JSON.parse(stdout);
   } else {
-    const response = await client.callTool(
-      { name: "inspect_go_binary", arguments: { path, functions: true } },
+    const response = await artifactMcpCall(
+      client,
+      {
+        name: "inspect_go_binary",
+        arguments: {
+          path,
+          ...(includeStringLiterals ? { include_string_literals: true } : {}),
+          ...(functions ? { functions: true } : {}),
+          detail: "complete",
+        },
+      },
       { timeout: 30_000 },
     );
-    assert.notEqual(response.isError, true, mcpTextValue(response));
-    envelope = JSON.parse(mcpTextValue(response));
+    envelope = requireMcpOutput(response, "inspect_go_binary");
   }
   const evidence = parseEvidence(envelope);
   assert.equal(evidence.subject.local_path, path);
   const report = goBinarySchema.parse(evidence.normalized_result);
-  assert.equal(evidence.subject.digest.sha256, report.artifact.sha256);
+  assert.equal(evidence.subject.identity.sha256, report.artifact.sha256);
   return { evidence, report };
+}
+
+async function verifyStringLiterals(path, bytes) {
+  const cliResult = await inspect("cli", path, { includeStringLiterals: true });
+  const mcpResult = await inspect("mcp", path, { includeStringLiterals: true });
+  assert.deepEqual(
+    cliResult.report,
+    mcpResult.report,
+    "CLI and MCP string_literals projections disagree",
+  );
+  assert.equal(cliResult.report.functions, undefined);
+  const literals = cliResult.report.string_literals;
+  assert.notEqual(literals, undefined);
+  assert.equal(literals.evidence_kind, "inferred");
+  for (const item of literals.items) {
+    const slice = bytes.subarray(
+      item.location.offset,
+      item.location.offset + item.location.bytes,
+    );
+    assert.equal(slice.toString("utf8"), item.value);
+  }
+  const values = new Set(literals.items.map((item) => item.value));
+  for (const expected of [
+    "ListResourceProviders",
+    "genai",
+    "https://example.invalid/v1",
+  ])
+    assert.equal(
+      values.has(expected),
+      true,
+      `Missing expected Go string literal ${expected} in ${path}`,
+    );
+}
+
+async function verifyFunctions(path, oracle, bytes, buildInfo, expectedState) {
+  const cliResult = await inspect("cli", path, { functions: true });
+  const mcpResult = await inspect("mcp", path, { functions: true });
+  assert.deepEqual(
+    cliResult.report,
+    mcpResult.report,
+    "CLI and MCP function table projections disagree",
+  );
+  assert.deepEqual(cliResult.report.build_info, buildInfo);
+  assert.equal(cliResult.report.string_literals, undefined);
+  assert.deepEqual(
+    await readFile(path),
+    bytes,
+    "Function inspection changed source bytes",
+  );
+  const functions = cliResult.report.functions;
+  assert.ok(functions, "Requested Go function observations are missing");
+  assert.equal(functions.state, expectedState);
+  if (functions.state === "complete") {
+    const { stdout } = await commands.exec(oracle, ["--functions", path], {
+      timeout: 10_000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    const expected = JSON.parse(stdout);
+    assert.deepEqual(functions.table, expected.table);
+    assert.equal(functions.text_start, expected.text_start);
+    assert.deepEqual(
+      functions.entries.map(({ name, entry_address, file_offset }) => ({
+        name,
+        entry_address,
+        file_offset,
+      })),
+      expected.entries,
+    );
+    assert.ok(functions.entries.some(({ name }) => name === "main.输出"));
+  } else {
+    assert.equal(functions.reason, "unsupported");
+    assert.deepEqual(functions.entries, []);
+  }
+  return { state: functions.state, count: functions.entries.length };
 }
 
 async function verify(
@@ -411,7 +535,7 @@ async function verify(
     byteExpected ??
     JSON.parse(
       (
-        await execute(oracle, [oraclePath], {
+        await commands.exec(oracle, [oraclePath], {
           timeout: 10_000,
           maxBuffer: 1024 * 1024,
         })
@@ -423,7 +547,7 @@ async function verify(
     assert.equal(report.format, target[2]);
     assert.equal(report.architecture, target[1]);
     assert.equal(
-      evidence.subject.architecture,
+      evidence.subject.identity.architecture,
       { amd64: "x86_64", 386: "x86", arm64: "arm64", mips: "mips" }[
         target[1]
       ] ?? null,
@@ -436,6 +560,8 @@ async function verify(
       report.artifact.sha256,
       createHash("sha256").update(bytes).digest("hex"),
     );
+    assert.equal(report.string_literals, undefined);
+    assert.equal(report.functions, undefined);
     const info = report.build_info;
     assert.notEqual(info, null);
     assert.equal(info.go_version, expected.GoVersion);
@@ -473,41 +599,25 @@ async function verify(
     reports[1],
     "Public CLI and MCP projections disagree",
   );
-  const functions = reports[0].functions;
-  if (
+  if (byteExpected === null) await verifyStringLiterals(path, bytes);
+  const functions =
+    byteExpected === null &&
     target[0] === "linux" &&
     target[1] === "amd64" &&
-    !fileKind.includes("sectionless") &&
-    !fileKind.includes("pie")
-  ) {
-    assert.equal(functions.state, "complete", JSON.stringify(functions));
-    const expectedFunctions = JSON.parse(
-      (
-        await execute(oracle, ["--functions", path], {
-          timeout: 10_000,
-          maxBuffer: 8 * 1024 * 1024,
-        })
-      ).stdout,
-    );
-    assert.deepEqual(functions.table, expectedFunctions.table);
-    assert.equal(functions.text_start, expectedFunctions.text_start);
-    assert.deepEqual(
-      functions.entries.map(({ name, entry_address, file_offset }) => ({
-        name,
-        entry_address,
-        file_offset,
-      })),
-      expectedFunctions.entries,
-    );
-    assert.ok(functions.entries.some((entry) => entry.name === "main.输出"));
-  } else {
-    assert.equal(functions.state, "unavailable");
-  }
+    (fileKind === "stripped" || fileKind === "pie")
+      ? await verifyFunctions(
+          path,
+          oracle,
+          bytes,
+          reports[0].build_info,
+          fileKind === "stripped" ? "complete" : "unavailable",
+        )
+      : undefined;
   verified.push({
     target: `${target[0]}/${target[1]}`,
     file: byteExpected === null ? fileKind : "byte-valued-strings",
     go_version: expected.GoVersion,
-    functions: { state: functions.state, count: functions.entries.length },
+    ...(functions === undefined ? {} : { functions }),
     ...(byteExpected === null
       ? {}
       : { go_version_bytes_base64: expected.GoVersionBytesBase64 }),
@@ -557,7 +667,6 @@ function normalizeModule(module) {
 }
 
 function normalizeObservedModule(module) {
-  // debug/buildinfo JSON represents both absent and explicitly empty sums as "".
   const identity = (value) => ({
     ...value,
     sum: value.sum === "" ? null : value.sum,

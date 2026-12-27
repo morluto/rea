@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-export const WINDOWS_GHIDRA_BYTE_SEARCH_FIXTURE = Object.freeze({
+const WINDOWS_GHIDRA_BYTE_SEARCH_FIXTURE = Object.freeze({
   pattern: "a0 ?? c0",
   mask: "f0 ff f0",
   startFileOffset: 0x380,
@@ -8,23 +8,20 @@ export const WINDOWS_GHIDRA_BYTE_SEARCH_FIXTURE = Object.freeze({
   markerOffsets: Object.freeze([0x380, 0x390]),
 });
 
-/** Put two masked, wildcarded signatures in loaded, source-owned PE bytes. */
 export function writeWindowsGhidraByteSearchFixture(bytes) {
   bytes.set([0xa1, 0xb2, 0xc3], 0x380);
   bytes.set([0xa4, 0xb5, 0xc6], 0x390);
 }
 
-/** Verify real Ghidra search pages against the immutable source fixture. */
 export async function verifyWindowsGhidraByteSearch({
   invoke,
   sourceBytes,
-  architecture,
+  imageBase,
   sourceOwnedFixture = true,
   fallbackAddress,
   fallbackFileOffset,
   runCliPage,
 }) {
-  const imageBase = architecture === "x86" ? 0x400000n : 0x140000000n;
   const query = sourceOwnedFixture
     ? {
         pattern: WINDOWS_GHIDRA_BYTE_SEARCH_FIXTURE.pattern,

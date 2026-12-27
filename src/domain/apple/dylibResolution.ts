@@ -1,8 +1,14 @@
+import { compareUtf16Strings as compare } from "../canonicalOrdering.js";
+import { parentPath } from "../inventoryParentPath.js";
 import { z } from "zod";
+import type { MachoReadFailure } from "./machoContainer.js";
+import { knownCoverageStatusSchema } from "../coverage.js";
+import { CoverageAccumulator } from "../coverageAccumulator.js";
+import { machoArchitectureFamily } from "./machoCpuIdentity.js";
+import { cancelledBy } from "../analysisErrorCore.js";
 
 import {
   compatibleSlice,
-  directoryOf,
   expandPrefix,
   resolveTreePath,
   type Expansion,
@@ -16,14 +22,11 @@ import {
 import {
   DYLIB_RESOLUTION_LIMITATIONS,
   deriveFindings,
+  isLazyLoadCommand,
   type TracedRootSlice,
 } from "./dylibResolutionFindings.js";
+import { appendAll } from "../appendAll.js";
 
-/**
- * Normalized path below the analyzed root: nonempty segments joined by single
- * `/`, none of them `.` or `..`, without backslash or NUL. Advertised schema
- * patterns avoid look-around, which RE2 and Rust validators reject.
- */
 const ROOT_RELATIVE_PATH =
   /^(?:[^\x2f\\\x00.][^\x2f\\\x00]*|\.[^\x2f\\\x00.][^\x2f\\\x00]*|\.\.[^\x2f\\\x00]+)(?:\x2f(?:[^\x2f\\\x00.][^\x2f\\\x00]*|\.[^\x2f\\\x00.][^\x2f\\\x00]*|\.\.[^\x2f\\\x00]+))*$/u;
 const rootRelativePathSchema = z
@@ -34,7 +37,6 @@ const rootRelativePathSchema = z
     "Use a normalized path relative to the analyzed root, without a leading or trailing '/', '//', or '.' and '..' segments",
   );
 
-/** Caller selection of process roots and one CPU slice. */
 export const dylibResolutionInputSchema = z.strictObject({
   roots: z.array(rootRelativePathSchema).min(1).optional(),
   architecture: z.enum(["arm64", "arm64e", "x86_64"]).optional(),
@@ -45,38 +47,47 @@ const dependencyCommandSchema = z.enum([
   "LC_LOAD_WEAK_DYLIB",
   "LC_REEXPORT_DYLIB",
   "LC_LAZY_LOAD_DYLIB",
+  "LC_LAZY_LOAD_DYLIB_INFO",
   "LC_LOAD_UPWARD_DYLIB",
+]);
+
+const IMPLICIT_MACOS_PLATFORM = 1;
+const MACOS_DYLD_IMPLICIT_PLATFORM_CPU_TYPES = new Set([
+  7, // CPU_TYPE_I386
+  0x01000007, // CPU_TYPE_X86_64
+  0x0100000c,
 ]);
 
 const dependencySchema = z.strictObject({
   command: dependencyCommandSchema,
-  encoding: z.enum(["dylib_command", "dylib_use_command"]),
+  encoding: z.enum([
+    "dylib_command",
+    "dylib_use_command",
+    "lazy_load_dylib_info",
+  ]),
   install_name: z.string(),
   weak: z.boolean(),
   upward: z.boolean(),
   reexport: z.boolean(),
   delayed_init: z.boolean(),
-  current_version: z.string(),
-  compatibility_version: z.string(),
+  current_version: z.string().nullable(),
+  compatibility_version: z.string().nullable(),
 });
 
-/** Observed dylib-loading facts of one Mach-O slice. */
 export const machoSliceSchema = z.strictObject({
   architecture: z.string().min(1),
-  /** Physical identity observed in the thin header and, for FAT, its table. */
-  slice_offset: z.number().int().nonnegative(),
-  slice_size: z.number().int().positive(),
-  cpu_type: z.number().int().nonnegative(),
-  cpu_subtype: z.number().int().nonnegative(),
-  fat_cpu_type: z.number().int().nonnegative().nullable(),
-  fat_cpu_subtype: z.number().int().nonnegative().nullable(),
-  fat_alignment_exponent: z.number().int().nonnegative().nullable(),
+  hidden: z.boolean().exactOptional(),
+  slice_offset: z.int().nonnegative(),
+  slice_size: z.int().positive(),
+  cpu_type: z.int().nonnegative(),
+  cpu_subtype: z.int().nonnegative(),
+  fat_cpu_type: z.int().nonnegative().nullable(),
+  fat_cpu_subtype: z.int().nonnegative().nullable(),
+  fat_alignment_exponent: z.int().nonnegative().nullable(),
   file_type: z.enum(["execute", "dylib", "bundle", "other"]),
-  file_type_code: z.number().int().nonnegative(),
-  /** Raw LC_BUILD_VERSION platform number; null means no such command was observed. */
-  platform: z.number().int().nonnegative().nullable(),
-  /** Every distinct build platform declared by LC_BUILD_VERSION/version-min commands. */
-  platforms: z.array(z.number().int().nonnegative()),
+  file_type_code: z.int().nonnegative(),
+  platform: z.int().nonnegative().nullable(),
+  platforms: z.array(z.int().nonnegative()),
   install_name: z.string().nullable(),
   dependencies: z.array(dependencySchema),
   rpaths: z.array(z.string()),
@@ -87,22 +98,36 @@ export const machoSliceSchema = z.strictObject({
 export type MachoDependency = z.infer<typeof dependencySchema>;
 export type MachoSlice = z.infer<typeof machoSliceSchema>;
 
-/** Header parse of one file; malformed and unsupported images keep their reason. */
-export type MachoImageFacts =
-  | { readonly status: "parsed"; readonly slices: readonly MachoSlice[] }
+export type MachoImageFacts = {
+  readonly fatTableEnd?: number;
+} & (
   | {
-      readonly status: "malformed" | "unsupported";
-      readonly reason: string;
+      readonly status: "parsed";
+      readonly slices: readonly MachoSlice[];
+      readonly hiddenSlices?: readonly MachoSlice[];
     }
-  | { readonly status: "not-mach-o" };
+  | { readonly status: "failed"; readonly failure: MachoReadFailure }
+  | { readonly status: "not-mach-o" }
+);
 
-/** One observed path below the analyzed root. Symlink targets are not followed by the view. */
+export const machoImageSlices = (
+  facts: Extract<MachoImageFacts, { readonly status: "parsed" }>,
+): readonly MachoSlice[] =>
+  facts.hiddenSlices === undefined
+    ? facts.slices
+    : [...facts.slices, ...facts.hiddenSlices];
+
 export type DylibTreeEntry =
   | { readonly kind: "file" | "directory" }
-  | { readonly kind: "symlink"; readonly target: string };
+  | { readonly kind: "symlink"; readonly target: string }
+  | {
+      readonly kind: "symlink";
+      readonly target: null;
+      readonly targetHex: string;
+    };
 
-/** Read-only, lazily probed view of the analyzed root. Paths are root-relative. */
 export interface DylibTreeView {
+  rootRelativePath(absolutePath: string): string | undefined;
   entry(path: string): Promise<DylibTreeEntry | undefined>;
   image(path: string): Promise<MachoImageFacts>;
 }
@@ -132,6 +157,7 @@ const candidateSchema = z.strictObject({
     "undetermined",
   ]),
   resolved_path: z.string().nullable(),
+  platform_basis: z.enum(["macos-dyld-implicit"]).optional(),
 });
 
 const edgeSchema = z.strictObject({
@@ -146,10 +172,6 @@ const edgeSchema = z.strictObject({
     image: z.string().nullable(),
   }),
   install_name_matches: z.boolean().nullable(),
-  /**
-   * The loader was reached through a conditional edge, so it might not load;
-   * this edge describes what happens only if it does.
-   */
   loader_conditional: z.boolean(),
 });
 
@@ -161,7 +183,7 @@ const findingSchema = z.strictObject({
     "earlier-rpath-candidate-absent",
     "dyld-environment-present",
   ]),
-  edge_index: z.number().int().nonnegative().nullable(),
+  edge_index: z.int().nonnegative().nullable(),
   image: z.string().nullable(),
   basis: z.literal("derived"),
   explanation: z.string().min(1),
@@ -175,7 +197,6 @@ const imageSchema = z.strictObject({
   slices: z.array(machoSliceSchema.omit({ dependencies: true })),
 });
 
-/** Static dyld load-path resolution for every selected process root. */
 export const dylibResolutionResultSchema = z.strictObject({
   root_path: z.string(),
   target_sha256: digestSchema,
@@ -186,7 +207,7 @@ export const dylibResolutionResultSchema = z.strictObject({
   edges: z.array(edgeSchema),
   findings: z.array(findingSchema),
   coverage: z.strictObject({
-    status: z.enum(["complete", "partial"]),
+    status: knownCoverageStatusSchema,
     unparsed_images: z.array(z.string()),
     roots_without_architecture: z.array(z.string()),
   }),
@@ -199,7 +220,6 @@ export type DylibEdge = z.infer<typeof edgeSchema>;
 export type DylibFinding = z.infer<typeof findingSchema>;
 type Edge = DylibEdge;
 
-/** Result before the adapter adds file digests and the analyzed root. */
 export type DylibTrace = Omit<
   DylibResolutionResult,
   "root_path" | "target_sha256" | "images"
@@ -212,9 +232,12 @@ export type DylibTrace = Omit<
 
 interface LoadedImage {
   readonly slice: MachoSlice;
-  /** Images from the process root to this image; the rpath stack, outermost first. */
+  readonly conditional: boolean;
+}
+
+interface DependencyExpansion {
+  readonly image: string;
   readonly chain: readonly string[];
-  /** Some edge on the chain was conditional: an unknown earlier candidate may load instead. */
   readonly conditional: boolean;
 }
 
@@ -223,10 +246,14 @@ interface ProcessContext {
   readonly root: string;
   readonly processIdentity: Pick<
     MachoSlice,
-    "architecture" | "cpu_type" | "cpu_subtype"
+    "architecture" | "cpu_type" | "cpu_subtype" | "platforms"
   >;
   readonly searchOverrides: readonly DyldSearchOverride[];
   readonly environmentRoots: Set<string>;
+  readonly unknownArchitectureCandidates: Set<string>;
+  readonly unknownPlatformCandidates: Set<string>;
+  readonly undecodableSymlinkTargets: Map<string, string>;
+  readonly implicitMacOSPlatformCandidates: Set<string>;
   readonly platforms: readonly number[];
   readonly executable: string | null;
   readonly loaded: Map<string, LoadedImage>;
@@ -241,44 +268,57 @@ interface CandidateTemplate {
   readonly rpathOwner: string | null;
 }
 
+const expandCandidatePath = (
+  raw: string,
+  ownerDirectory: string,
+  context: ProcessContext,
+): Expansion =>
+  expandPrefix(raw, {
+    ownerDirectory,
+    executable: context.executable,
+    rootRelativePath: (absolutePath) =>
+      context.view.rootRelativePath(absolutePath),
+  });
+
+const appendRpath = (base: string, rest: string): string => {
+  if (base === "") return rest;
+  if (base === "/") return `/${rest}`;
+  return `${base.replace(/\/+$/u, "")}/${rest}`;
+};
+
 const candidateTemplates = (
   dependency: MachoDependency,
   loader: string,
   context: ProcessContext,
+  chain: readonly string[],
 ): CandidateTemplate[] => {
   const name = dependency.install_name;
   if (!name.startsWith("@rpath/")) {
-    const source = name.startsWith("@executable_path")
-      ? "executable_path"
-      : name.startsWith("@loader_path")
-        ? "loader_path"
-        : "literal";
+    const expansion = expandCandidatePath(name, parentPath(loader), context);
     return [
       {
-        expansion: expandPrefix(name, {
-          ownerDirectory: directoryOf(loader),
-          executable: context.executable,
-        }),
-        source,
+        expansion,
+        source: expansion.prefix ?? "literal",
         rpath: null,
         rpathOwner: null,
       },
     ];
   }
   const rest = name.slice("@rpath/".length);
-  const owners = [...(context.loaded.get(loader)?.chain ?? [loader])].reverse();
+  const owners = [...chain].reverse();
   return owners.flatMap((owner) =>
     (context.loaded.get(owner)?.slice.rpaths ?? []).map((rpath) => {
-      const base = expandPrefix(rpath, {
-        ownerDirectory: directoryOf(owner),
-        executable: context.executable,
-      });
+      const base = expandCandidatePath(rpath, parentPath(owner), context);
+      const lookupPath = base.scope === "target" ? base.lookupPath : undefined;
       const expansion: Expansion = {
         scope: base.scope,
         path:
-          base.scope === "outside"
-            ? `${base.path.replace(/\/+$/u, "")}/${rest}`
+          base.scope === "outside" || lookupPath !== undefined
+            ? appendRpath(base.path, rest)
             : `${base.path}${base.path === "" ? "" : "/"}${rest}`,
+        ...(lookupPath === undefined
+          ? {}
+          : { lookupPath: appendRpath(lookupPath, rest) }),
       };
       return { expansion, source: "rpath" as const, rpath, rpathOwner: owner };
     }),
@@ -299,62 +339,95 @@ const evaluateCandidate = async (
     return { ...base, outcome: "outside-target", resolved_path: null };
   if (template.expansion.scope === "undetermined")
     return { ...base, outcome: "undetermined", resolved_path: null };
-  const lookup = await resolveTreePath(context.view, template.expansion.path);
+  const lookup = await resolveTreePath(
+    context.view,
+    template.expansion.lookupPath ?? template.expansion.path,
+  );
   if (lookup.kind === "escapes")
     return { ...base, outcome: "escapes-target", resolved_path: null };
+  if (lookup.kind === "undetermined") {
+    context.undecodableSymlinkTargets.set(lookup.path, lookup.targetHex);
+    return { ...base, outcome: "undetermined", resolved_path: null };
+  }
   if (lookup.kind !== "file")
     return { ...base, outcome: "absent", resolved_path: null };
   const facts = await imageFacts(context, lookup.path);
   let outcome: Candidate["outcome"];
-  if (facts.status !== "parsed") outcome = facts.status;
+  if (facts.status === "not-mach-o") outcome = facts.status;
+  else if (facts.status === "failed")
+    outcome =
+      facts.failure.kind === "unsupported" ? "unsupported" : "malformed";
   else {
-    const slice = compatibleSlice(facts.slices, context.processIdentity);
-    if (slice === undefined) outcome = "architecture-missing";
-    // Dependency commands require a dylib; generic dyld image loadability
-    // also admits main executables and bundles for different operations.
-    else if (slice.file_type_code !== 6) outcome = "not-loadable";
+    const selection = compatibleSlice(
+      machoImageSlices(facts),
+      context.processIdentity,
+    );
+    if (selection.kind === "unknown") {
+      outcome = "undetermined";
+      context.unknownArchitectureCandidates.add(lookup.path);
+    } else if (selection.kind === "missing") outcome = "architecture-missing";
+    else if (selection.slice.file_type_code !== 6) outcome = "not-loadable";
     else {
-      const platformResult = platformLoadability(
-        context.platforms,
-        slice.platforms,
-        slice.file_type_code,
-        context.processIdentity.architecture,
-      );
+      const { slice } = selection;
+      const platformResult = platformLoadability(context, slice);
       outcome =
-        platformResult === "compatible"
+        platformResult.outcome === "compatible"
           ? "resolved"
-          : platformResult === "incompatible"
+          : platformResult.outcome === "incompatible"
             ? "platform-mismatch"
             : "undetermined";
+      if (outcome === "undetermined")
+        context.unknownPlatformCandidates.add(lookup.path);
+      if (platformResult.basis !== undefined) {
+        context.implicitMacOSPlatformCandidates.add(lookup.path);
+        return {
+          ...base,
+          outcome,
+          resolved_path: lookup.path,
+          platform_basis: platformResult.basis,
+        };
+      }
     }
   }
   return { ...base, outcome, resolved_path: lookup.path };
 };
 
 type PlatformLoadability = "compatible" | "incompatible" | "unknown";
+type PlatformLoadabilityResult = {
+  readonly outcome: PlatformLoadability;
+  readonly basis?: Candidate["platform_basis"];
+};
 
-/** Apply dyld's documented cross-platform load cases and retain uncertain host cases. */
 const platformLoadability = (
-  processPlatforms: readonly number[],
-  imagePlatforms: readonly number[],
-  fileType: number,
-  architecture: string,
-): PlatformLoadability => {
-  if (processPlatforms.length === 0 || imagePlatforms.length === 0)
-    return "unknown";
+  context: Pick<ProcessContext, "platforms" | "executable">,
+  image: MachoSlice,
+): PlatformLoadabilityResult => {
+  const { platforms: processPlatforms } = context;
+  const { file_type_code: fileType, platforms: imagePlatforms } = image;
+  if (imagePlatforms.length === 0) {
+    if (
+      context.executable !== null &&
+      processPlatforms.length === 1 &&
+      processPlatforms[0] === IMPLICIT_MACOS_PLATFORM &&
+      MACOS_DYLD_IMPLICIT_PLATFORM_CPU_TYPES.has(image.cpu_type)
+    )
+      return { outcome: "compatible", basis: "macos-dyld-implicit" };
+    return { outcome: "unknown" };
+  }
+  if (processPlatforms.length === 0) return { outcome: "unknown" };
   const outcomes = processPlatforms.map((processPlatform) =>
     imageLoadabilityForPlatform(
       processPlatform,
       imagePlatforms,
       fileType,
-      architecture,
+      image.architecture,
     ),
   );
   if (outcomes.every((outcome) => outcome === "compatible"))
-    return "compatible";
+    return { outcome: "compatible" };
   if (outcomes.every((outcome) => outcome === "incompatible"))
-    return "incompatible";
-  return "unknown";
+    return { outcome: "incompatible" };
+  return { outcome: "unknown" };
 };
 
 const imageLoadabilityForPlatform = (
@@ -365,15 +438,13 @@ const imageLoadabilityForPlatform = (
 ): PlatformLoadability => {
   if (imagePlatforms.includes(processPlatform)) return "compatible";
 
-  // These are explicit dyld loadableIntoProcess cross-platform cases.
-  if (processPlatform === 6 && imagePlatforms.includes(1)) return "compatible"; // macOS dylibs in Mac Catalyst processes
-  if (processPlatform === 2 && imagePlatforms.includes(6)) return "compatible"; // Catalyst dylibs in iOS processes
-  if (processPlatform === 2 && imagePlatforms.includes(11)) return "compatible"; // visionOS dylibs in iOS processes
-  if (processPlatform === 7 && imagePlatforms.includes(12)) return "compatible"; // visionOS simulator dylibs in iOS simulator processes
+  if (processPlatform === 6 && imagePlatforms.includes(1)) return "compatible";
+  if (processPlatform === 2 && imagePlatforms.includes(6)) return "compatible";
+  if (processPlatform === 2 && imagePlatforms.includes(11)) return "compatible";
+  if (processPlatform === 7 && imagePlatforms.includes(12)) return "compatible";
   if (processPlatform === 1 && fileType === 2 && imagePlatforms.includes(6))
-    return "compatible"; // Catalyst main executables run on macOS
+    return "compatible";
 
-  // dyld's remaining exceptions depend on host architecture or a special path.
   if (
     (processPlatform === 2 &&
       imagePlatforms.includes(1) &&
@@ -409,7 +480,6 @@ const resolution = (candidates: readonly Candidate[]): Edge["resolution"] => {
         status: external ? "conditional" : "resolved",
         image: candidate.resolved_path,
       };
-    // dyld might load these; REA cannot decide them from the analyzed root.
     if (
       candidate.outcome === "outside-target" ||
       candidate.outcome === "escapes-target" ||
@@ -423,11 +493,10 @@ const resolution = (candidates: readonly Candidate[]): Edge["resolution"] => {
 
 const resolveDependency = async (
   dependency: MachoDependency,
-  loader: string,
+  expansion: DependencyExpansion,
   context: ProcessContext,
 ): Promise<Edge> => {
-  const current = context.loaded.get(loader);
-  const chain = current?.chain ?? [loader];
+  const { image: loader, chain, conditional: loaderConditional } = expansion;
   const loaded = dependency.install_name.startsWith("@rpath/")
     ? context.byInstallName.get(dependency.install_name)
     : undefined;
@@ -442,10 +511,14 @@ const resolveDependency = async (
       resolved_path: loaded,
     });
   else
-    for (const template of candidateTemplates(dependency, loader, context)) {
+    for (const template of candidateTemplates(
+      dependency,
+      loader,
+      context,
+      chain,
+    )) {
       const candidate = await evaluateCandidate(template, context);
       candidates.push(candidate);
-      // dyld stops at the first loadable candidate.
       if (candidate.outcome === "resolved") break;
     }
   const modeled = resolution(candidates);
@@ -457,15 +530,12 @@ const resolveDependency = async (
       modeled.image !== null,
     );
   if (searchUnknown) context.environmentRoots.add(context.root);
-  // Fallbacks cannot preempt a modeled hit, and framework paths do not
-  // override ordinary dylibs. Reuse inherits uncertainty from the first load.
   const searched: Edge["resolution"] = searchUnknown
     ? {
         ...modeled,
         status: modeled.image === null ? "undetermined" : "conditional",
       }
     : modeled;
-  // Reusing an image that itself loads only conditionally is conditional too.
   const resolved: Edge["resolution"] =
     loaded !== undefined &&
     context.loaded.get(loaded)?.conditional === true &&
@@ -474,10 +544,11 @@ const resolveDependency = async (
       : searched;
   const image =
     resolved.image === null ? undefined : context.images.get(resolved.image);
-  const slice =
+  const selection =
     image?.status === "parsed"
-      ? compatibleSlice(image.slices, context.processIdentity)
+      ? compatibleSlice(machoImageSlices(image), context.processIdentity)
       : undefined;
+  const slice = selection?.kind === "selected" ? selection.slice : undefined;
   return {
     root: context.root,
     architecture: context.processIdentity.architecture,
@@ -490,14 +561,10 @@ const resolveDependency = async (
       slice === undefined || slice.install_name === null
         ? null
         : slice.install_name === dependency.install_name,
-    loader_conditional: current?.conditional ?? false,
+    loader_conditional: loaderConditional,
   };
 };
 
-/**
- * Follow dyld4's dependents-first order: resolve every dependency of one
- * image, then recurse into the images it newly loaded, in load-command order.
- */
 const traceProcess = async (
   context: ProcessContext,
   rootSlice: MachoSlice,
@@ -506,7 +573,6 @@ const traceProcess = async (
   const edges: Edge[] = [];
   context.loaded.set(context.root, {
     slice: rootSlice,
-    chain: [context.root],
     conditional: false,
   });
   if (
@@ -514,32 +580,47 @@ const traceProcess = async (
     rootSlice.install_name.startsWith("@rpath/")
   )
     context.byInstallName.set(rootSlice.install_name, context.root);
-  const pending = [context.root];
+  const expanded = new Set<string>();
+  const pending: DependencyExpansion[] = [
+    { image: context.root, chain: [context.root], conditional: false },
+  ];
   while (pending.length > 0) {
-    signal?.throwIfAborted();
-    const loader = pending.pop() ?? "";
-    const current = context.loaded.get(loader);
-    if (current === undefined) continue;
-    const created: string[] = [];
-    for (const dependency of current.slice.dependencies) {
-      const edge = await resolveDependency(dependency, loader, context);
+    if (signal?.aborted) throw cancelledBy("trace_dylib_resolution", signal);
+    const next = pending.pop();
+    if (next === undefined || expanded.has(next.image)) continue;
+    const loader = next.image;
+    const loaded = context.loaded.get(loader);
+    if (loaded === undefined) continue;
+    expanded.add(loader);
+    const current = {
+      ...next,
+      conditional: loaded.conditional || next.conditional,
+    };
+    const dependents: DependencyExpansion[] = [];
+    for (const dependency of loaded.slice.dependencies) {
+      const edge = await resolveDependency(dependency, current, context);
       edges.push(edge);
-      // dyld loads LC_LAZY_LOAD_DYLIB images on first use, not at launch.
-      if (dependency.command === "LC_LAZY_LOAD_DYLIB") continue;
+      if (isLazyLoadCommand(dependency.command)) continue;
       const image = edge.resolution.image;
-      if (image === null || context.loaded.has(image)) continue;
+      if (image === null || expanded.has(image)) continue;
+      const conditional =
+        current.conditional || edge.resolution.status === "conditional";
+      dependents.push({
+        image,
+        chain: [...next.chain, image],
+        conditional,
+      });
+      if (context.loaded.has(image)) continue;
       const facts = context.images.get(image);
-      const slice =
+      const selection =
         facts?.status === "parsed"
-          ? compatibleSlice(facts.slices, context.processIdentity)
+          ? compatibleSlice(machoImageSlices(facts), context.processIdentity)
           : undefined;
-      if (slice === undefined) continue;
+      if (selection?.kind !== "selected") continue;
+      const { slice } = selection;
       context.loaded.set(image, {
         slice,
-        chain: [...current.chain, image],
-        // dyld may load an unknown earlier candidate instead of this fallback.
-        conditional:
-          current.conditional || edge.resolution.status === "conditional",
+        conditional,
       });
       if (
         slice.install_name !== null &&
@@ -547,20 +628,114 @@ const traceProcess = async (
         !context.byInstallName.has(slice.install_name)
       )
         context.byInstallName.set(slice.install_name, image);
-      created.push(image);
     }
-    pending.push(...created.reverse());
+    for (const dependent of dependents.reverse()) pending.push(dependent);
   }
   return edges;
 };
 
-/** Trace dyld load paths from each process root through the analyzed root. */
+export interface DylibRootEnumeration {
+  readonly status: "complete" | "unknown";
+  readonly limitations: readonly string[];
+}
+
+const projectTraceResult = (input: {
+  readonly images: ReadonlyMap<string, MachoImageFacts>;
+  readonly roots: DylibTrace["roots"];
+  readonly rootSlices: readonly TracedRootSlice[];
+  readonly edges: readonly Edge[];
+  readonly withoutArchitecture: readonly string[];
+  readonly environmentRoots: ReadonlySet<string>;
+  readonly unknownArchitectureCandidates: ReadonlySet<string>;
+  readonly unknownPlatformCandidates: ReadonlySet<string>;
+  readonly undecodableSymlinkTargets: ReadonlyMap<string, string>;
+  readonly implicitMacOSPlatformCandidates: ReadonlySet<string>;
+  readonly rootEnumeration: DylibRootEnumeration | undefined;
+}): DylibTrace => {
+  const reported = [...input.images.entries()]
+    .filter(([, facts]) => facts.status !== "not-mach-o")
+    .sort(([left], [right]) => compare(left, right));
+  const unparsed = reported
+    .filter(([, facts]) => facts.status !== "parsed")
+    .map(([path]) => path);
+  return {
+    roots: input.roots,
+    images: reported.map(([path, facts]) => ({
+      path,
+      parse_status:
+        facts.status === "parsed"
+          ? "parsed"
+          : facts.status === "not-mach-o" ||
+              facts.failure.kind === "unsupported"
+            ? "unsupported"
+            : "malformed",
+      reason: facts.status === "failed" ? facts.failure.detail : null,
+      slices:
+        facts.status === "parsed"
+          ? machoImageSlices(facts).map(withoutDependencies)
+          : [],
+    })),
+    edges: [...input.edges],
+    findings: deriveFindings(input.edges, input.rootSlices),
+    coverage: {
+      status: (() => {
+        const acc = new CoverageAccumulator().recordComplete();
+        if (unparsed.length > 0) acc.recordOmission("unparsed images");
+        if (input.withoutArchitecture.length > 0)
+          acc.recordOmission("roots without architecture");
+        if (input.environmentRoots.size > 0)
+          acc.recordOmission("environment roots");
+        if (input.unknownArchitectureCandidates.size > 0)
+          acc.recordOmission("unknown architecture candidates");
+        if (input.unknownPlatformCandidates.size > 0)
+          acc.recordOmission("unknown platform candidates");
+        if (input.undecodableSymlinkTargets.size > 0)
+          acc.recordOmission("undecodable symlink targets");
+        if (input.rootEnumeration?.status === "unknown")
+          acc.recordOmission("root enumeration unknown");
+        return acc.finalizeKnown();
+      })(),
+      unparsed_images: unparsed,
+      roots_without_architecture: [...input.withoutArchitecture],
+    },
+    limitations: [
+      ...DYLIB_RESOLUTION_LIMITATIONS,
+      ...(input.rootEnumeration?.limitations ?? []),
+      ...(input.undecodableSymlinkTargets.size === 0
+        ? []
+        : [
+            `Symlink targets cannot be represented as UTF-8; their paths and stored target bytes (hex) are ${JSON.stringify(Object.fromEntries(input.undecodableSymlinkTargets))}. Affected dependency resolution remains undetermined.`,
+          ]),
+      ...(input.environmentRoots.size === 0
+        ? []
+        : [
+            `Roots ${[...input.environmentRoots].join(", ")} request applicable image-selection inputs through LC_DYLD_ENVIRONMENT that are not modeled; affected dependencies or inserted images remain uncertain.`,
+          ]),
+      ...(input.unknownArchitectureCandidates.size === 0
+        ? []
+        : [
+            `In-root dylib candidates ${[...input.unknownArchitectureCandidates].sort(compare).join(", ")} have unknown architecture compatibility and are not treated as incompatible. Their dependent graphs may be incomplete.`,
+          ]),
+      ...(input.unknownPlatformCandidates.size === 0
+        ? []
+        : [
+            `In-root dylib candidates ${[...input.unknownPlatformCandidates].sort(compare).join(", ")} have unknown platform compatibility and are not treated as incompatible. Their dependent graphs may be incomplete.`,
+          ]),
+      ...(input.implicitMacOSPlatformCandidates.size === 0
+        ? []
+        : [
+            `In-root dylib candidates ${[...input.implicitMacOSPlatformCandidates].sort(compare).join(", ")} have no observed platform load command; macOS compatibility was derived from dyld's implicit-platform rule for an executable root with explicit macOS platform and a supported CPU type. Reported platform facts remain unchanged.`,
+          ]),
+    ],
+  };
+};
+
 export const traceDylibLoading = async (
   view: DylibTreeView,
   request: {
     readonly roots: readonly string[];
-    /** Mach-O files whose root role could not be classified because they did not parse. */
     readonly unclassified?: readonly string[];
+    readonly rootEnumeration?: DylibRootEnumeration;
     readonly architecture?: string;
     readonly signal?: AbortSignal;
   },
@@ -573,24 +748,26 @@ export const traceDylibLoading = async (
   const edges: Edge[] = [];
   const withoutArchitecture: string[] = [];
   const environmentRoots = new Set<string>();
+  const unknownArchitectureCandidates = new Set<string>();
+  const unknownPlatformCandidates = new Set<string>();
+  const undecodableSymlinkTargets = new Map<string, string>();
+  const implicitMacOSPlatformCandidates = new Set<string>();
   for (const root of request.roots) {
     const facts = await view.image(root);
     images.set(root, facts);
     if (facts.status !== "parsed") continue;
-    const slices = facts.slices.filter(
+    const slices = machoImageSlices(facts).filter(
       ({ architecture }) =>
         request.architecture === undefined ||
-        architecture === request.architecture,
+        machoArchitectureFamily(architecture) === request.architecture,
     );
     if (slices.length === 0) withoutArchitecture.push(root);
     for (const slice of slices) {
       const executable = slice.file_type === "execute" ? root : null;
-      // Only the main executable supplies the process's embedded environment.
       const searchOverrides =
         executable === null
           ? []
           : embeddedDyldOverrides(slice.dyld_environment, slice.platforms);
-      // Inserted libraries introduce unexamined images even without dependencies.
       if (
         searchOverrides.some(
           ({ variable, value }) =>
@@ -600,8 +777,9 @@ export const traceDylibLoading = async (
         environmentRoots.add(root);
       roots.push({ image: root, architecture: slice.architecture });
       rootSlices.push({ image: root, slice });
-      edges.push(
-        ...(await traceProcess(
+      appendAll(
+        edges,
+        await traceProcess(
           {
             view,
             root,
@@ -609,9 +787,14 @@ export const traceDylibLoading = async (
               architecture: slice.architecture,
               cpu_type: slice.cpu_type,
               cpu_subtype: slice.cpu_subtype,
+              platforms: slice.platforms,
             },
             searchOverrides,
             environmentRoots,
+            unknownArchitectureCandidates,
+            unknownPlatformCandidates,
+            undecodableSymlinkTargets,
+            implicitMacOSPlatformCandidates,
             platforms: slice.platforms,
             executable,
             loaded: new Map(),
@@ -620,56 +803,30 @@ export const traceDylibLoading = async (
           },
           slice,
           request.signal,
-        )),
+        ),
       );
     }
   }
-  const reported = [...images.entries()]
-    .filter(([, facts]) => facts.status !== "not-mach-o")
-    .sort(([left], [right]) => compare(left, right));
-  const unparsed = reported
-    .filter(([, facts]) => facts.status !== "parsed")
-    .map(([path]) => path);
-  return {
+  return projectTraceResult({
+    images,
     roots,
-    images: reported.map(([path, facts]) => ({
-      path,
-      parse_status:
-        facts.status === "not-mach-o" ? "unsupported" : facts.status,
-      reason:
-        facts.status === "parsed" || facts.status === "not-mach-o"
-          ? null
-          : facts.reason,
-      slices:
-        facts.status === "parsed" ? facts.slices.map(withoutDependencies) : [],
-    })),
+    rootSlices,
     edges,
-    findings: deriveFindings(edges, rootSlices),
-    coverage: {
-      status:
-        unparsed.length === 0 &&
-        withoutArchitecture.length === 0 &&
-        environmentRoots.size === 0
-          ? "complete"
-          : "partial",
-      unparsed_images: unparsed,
-      roots_without_architecture: withoutArchitecture,
-    },
-    limitations: [
-      ...DYLIB_RESOLUTION_LIMITATIONS,
-      ...(environmentRoots.size === 0
-        ? []
-        : [
-            `Roots ${[...environmentRoots].join(", ")} request applicable image-selection inputs through LC_DYLD_ENVIRONMENT that are not modeled; affected dependencies or inserted images remain uncertain.`,
-          ]),
-    ],
-  };
+    withoutArchitecture,
+    environmentRoots,
+    unknownArchitectureCandidates,
+    unknownPlatformCandidates,
+    undecodableSymlinkTargets,
+    implicitMacOSPlatformCandidates,
+    rootEnumeration: request.rootEnumeration,
+  });
 };
 
 const withoutDependencies = (
   slice: MachoSlice,
 ): Omit<MachoSlice, "dependencies"> => ({
   architecture: slice.architecture,
+  ...(slice.hidden === undefined ? {} : { hidden: slice.hidden }),
   slice_offset: slice.slice_offset,
   slice_size: slice.slice_size,
   cpu_type: slice.cpu_type,
@@ -686,6 +843,3 @@ const withoutDependencies = (
   dyld_environment: slice.dyld_environment,
   code_signature_present: slice.code_signature_present,
 });
-
-const compare = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;

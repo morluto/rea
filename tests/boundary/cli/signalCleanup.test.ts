@@ -1,4 +1,6 @@
-import { Cli } from "incur";
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
+import { createCommandCli } from "../../support/cli/commandCli.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { expect, it } from "vitest";
 import { registerSignalCommands } from "../../../src/cli/signalCommands.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -23,7 +25,7 @@ it.each([
 ])(
   "rejects invalid selections before invoking the CLI service: $message",
   async ({ flags, message }) => {
-    const cli = Cli.create("signal-selection-test", { sync: false });
+    const cli = createCommandCli();
     let called = false;
     registerSignalCommands(
       cli,
@@ -40,22 +42,13 @@ it.each([
         close: async () => {},
       },
     );
-    let stdout = "";
-    await cli.serve(
-      [
-        "decode-signal-recording",
-        "recording.vcd",
-        ...flags,
-        "--format",
-        "json",
-      ],
-      {
-        stdout: (text) => {
-          stdout += text;
-        },
-        exit: () => {},
-      },
-    );
+    const { stdout } = await serveInProcessCli(cli, [
+      "decode-signal-recording",
+      "recording.vcd",
+      ...flags,
+      "--format",
+      "json",
+    ]);
     expect(called).toBe(false);
     expect(stdout).toContain(message);
   },
@@ -65,7 +58,7 @@ it.each([false, true])(
   "awaits cleanup retry and preserves completed output when retry failure is %s",
   async (failAgain) => {
     const evidence = createEvidence(
-      undefined,
+      unknownTarget("not-observed"),
       { id: "fixture", name: "Completed decoder fixture", version: "1" },
       {
         operation: "decode_signal_recording",
@@ -81,7 +74,7 @@ it.each([false, true])(
       { operation: "decode_signal_recording", partialObservation: evidence },
     );
     let closed = false;
-    const cli = Cli.create("signal-cleanup-test", { sync: false });
+    const cli = createCommandCli();
     registerSignalCommands(
       cli,
       silentLogger,

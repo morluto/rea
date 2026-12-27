@@ -1,0 +1,566 @@
+import { expectedFileSnapshot } from "../../../tests/support/expectedFileSnapshot.js";
+import { readFile, symlink, truncate, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
+import {
+  API_CONTRACT_FACT_BYTES,
+  API_CONTRACT_MAX_FILE_BYTES,
+  apiContractSchema,
+} from "../../domain/apiContract/apiContract.js";
+import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import { parseEvidence } from "../../domain/evidence.js";
+import { projectAnalysisView } from "../../domain/analysisView/analysisView.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../domain/analysisView/analysisViewErrors.js";
+import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import * as json from "../Utf8JsonInput.js";
+import { inspectApiContractEvidence } from "./ApiContractService.js";
+import * as readOwner from "./ApiContractRead.js";
+import * as parser from "../../domain/apiContract/parseApiContract.js";
+
+const fixture = new URL(
+  "../../../tests/fixtures/openapi/petstore.json.txt",
+  import.meta.url,
+);
+const inputFile = async (bytes: Uint8Array | string) => {
+  const root = await createTestTempDirectory("rea-api-contract-");
+  const path = join(root, "contract.json");
+  await writeFile(path, bytes);
+  return { root, path };
+};
+
+it("fits filtered OpenAPI operations to the page budget and resumes at the first omitted row", async () => {
+  const paths = Object.fromEntries(
+    Array.from({ length: 3200 }, (_, index) => [
+      `/v1/regions/region-00/catalogs/catalog-00/collections/${index}/inventory/status`,
+      {
+        get: { operationId: `getInventoryStatus${index}` },
+        ...(index % 10 === 0 ? { post: {} } : {}),
+      },
+    ]),
+  );
+  const { path } = await inputFile(
+    JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Generated inventory API", version: "1" },
+      paths,
+    }),
+  );
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const imported = await inspectApiContractEvidence({ path }, resources);
+  if (!imported.ok) throw imported.error;
+  const evidence = imported.value;
+  const report = apiContractSchema.parse(evidence.normalized_result);
+  const expected = report.operations.filter((row) => row.method === "GET");
+  expect(expected).toHaveLength(3200);
+  const parent = {
+    evidenceId: evidence.evidence_id,
+    operation: evidence.operation,
+    predicateType: evidence.predicate_type,
+    normalizedResult: evidence.normalized_result,
+    subject: evidence.subject,
+    limitations: evidence.limitations,
+  };
+  const page = (offset: number) => {
+    const result = projectAnalysisView(parent, {
+      kind: "api-contract",
+      collection: "operations",
+      methods: ["GET"],
+      fields: ["path"],
+      offset,
+      limit: expected.length,
+    });
+    if (!result.ok) throw result.error;
+    if (result.value.kind !== "api-contract")
+      throw new Error("Expected an OpenAPI page");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return result.value;
+  };
+  const first = page(0);
+  const nextOffset = first.coverage.next_offset;
+  expect(first.coverage.total).toBe(expected.length);
+  if (nextOffset === null) throw new Error("Expected a continuation offset");
+  expect(nextOffset).toBe(first.items.length);
+  const second = page(nextOffset);
+  expect(second.coverage).toMatchObject({
+    total: expected.length,
+    exhausted: true,
+    next_offset: null,
+  });
+  expect([...first.items, ...second.items]).toEqual(
+    expected.map(
+      ({ method: _method, declared_id: _declaredId, ...row }) => row,
+    ),
+  );
+});
+
+it("binds the published source bytes to complete Evidence independently of reply selection", async () => {
+  const bytes = await readFile(fixture);
+  const { path } = await inputFile(bytes);
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const results = await Promise.all([
+    inspectApiContractEvidence({ path }, resources),
+    inspectApiContractEvidence({ path, detail: "complete" }, resources),
+    inspectApiContractEvidence(
+      {
+        path,
+        view: {
+          kind: "api-contract",
+          collection: "operations",
+          fields: [],
+          limit: 1,
+        },
+      },
+      resources,
+    ),
+  ]);
+  const [summary, complete, page] = results;
+  if (!summary?.ok || !complete?.ok || !page?.ok)
+    throw new Error("Expected verified imports");
+  expect(summary.value.evidence_id).toBe(complete.value.evidence_id);
+  expect(page.value.evidence_id).toBe(complete.value.evidence_id);
+  const value = apiContractSchema.parse(complete.value.normalized_result);
+  expect(value.artifact).toEqual(expectedFileSnapshot(path, bytes));
+  expect(value.summary.declared).toBe(19);
+  expect(complete.value.operation).toBe("inspect_api_contract");
+  expect(complete.value.parameters).not.toHaveProperty("detail");
+  expect(complete.value.parameters).not.toHaveProperty("view");
+  expect((await readFile(path)).equals(bytes)).toBe(true);
+});
+
+it.each([
+  [Buffer.from([255]), "not valid UTF-8"],
+  [Buffer.from("{broken"), "JSON"],
+  [Buffer.from("\uFEFF{}"), "byte-order mark"],
+])(
+  "reports malformed UTF-8/JSON without rewriting source %#",
+  async (bytes, reason) => {
+    const { path } = await inputFile(bytes);
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const result = await inspectApiContractEvidence({ path }, resources);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error._tag).toBe("AnalysisInputError");
+      expect(JSON.stringify(result.error)).toContain(reason);
+      expect(result.error.partialObservation).toEqual({
+        kind: "file-snapshot-hash",
+        ...expectedFileSnapshot(path, bytes),
+      });
+    }
+    expect((await readFile(path)).equals(bytes)).toBe(true);
+  },
+);
+
+it("rejects the selected physical byte budget before parsing", async () => {
+  const { path } = await inputFile("{bad json}");
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const result = await inspectApiContractEvidence(
+    { path, max_file_bytes: 4 },
+    resources,
+  );
+  expect(result.ok).toBe(false);
+  if (!result.ok) {
+    expect(result.error._tag).toBe("AnalysisResourceConstraintError");
+    if (result.error instanceof AnalysisResourceConstraintError) {
+      expect(result.error.operation).toBe("inspect_api_contract");
+      expect(result.error.remediationAction).toBeUndefined();
+      expect(result.error.limit).toEqual({
+        control_kind: "parameter",
+        parameter: "max_file_bytes",
+        effective_value: 4,
+        unit: "bytes",
+        minimum: 1,
+        maximum: API_CONTRACT_MAX_FILE_BYTES,
+        default_value: API_CONTRACT_MAX_FILE_BYTES,
+        applies_at: "next_call",
+        required_value: 10,
+      });
+      const projected = projectAnalysisError(result.error);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          limit: result.error.limit,
+          refusal: {
+            kind: "adjustable_budget",
+            operation: "inspect_api_contract",
+            control: "max_file_bytes",
+            effective_value: 4,
+            unit: "bytes",
+            range: { minimum: 1, maximum: API_CONTRACT_MAX_FILE_BYTES },
+            default_value: API_CONTRACT_MAX_FILE_BYTES,
+            required_value: 10,
+          },
+        },
+      });
+      expect(projected.remediation?.action).toContain("max_file_bytes");
+      expect(projected.remediation?.action).toContain("at least 10 bytes");
+    }
+  }
+});
+
+it("refuses an API document above the 32 MiB max_file_bytes ceiling without suggesting a higher value", async () => {
+  const { path } = await inputFile(Buffer.alloc(0));
+  const oversize = API_CONTRACT_MAX_FILE_BYTES + 1;
+  await truncate(path, oversize);
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const result = await inspectApiContractEvidence({ path }, resources);
+  if (result.ok) throw new Error("Expected max_file_bytes ceiling refusal");
+  const projected = projectAnalysisError(result.error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      resource: "file-size",
+      operation: "inspect_api_contract",
+      reported_limits: {
+        max_file_bytes: API_CONTRACT_MAX_FILE_BYTES,
+        observed_file_bytes: oversize,
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        limit: API_CONTRACT_MAX_FILE_BYTES,
+        unit: "bytes",
+      },
+    },
+  });
+  expect(projected.remediation?.action).toContain("max_file_bytes");
+  expect(projected.remediation?.action).not.toContain(
+    "Pass a larger max_file_bytes",
+  );
+});
+
+it("bounds nesting even in schema regions omitted from the inventory", async () => {
+  let nested: unknown = {};
+  for (let depth = 0; depth < 1001; depth++) nested = { child: nested };
+  const { path } = await inputFile(
+    JSON.stringify({
+      openapi: "3.1.2",
+      info: { title: "Nested", version: "1" },
+      paths: {},
+      components: nested,
+    }),
+  );
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const result = await inspectApiContractEvidence({ path }, resources);
+  expect(result.ok).toBe(false);
+  if (!result.ok) {
+    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(JSON.stringify(result.error)).toContain("maximum nesting depth");
+    expect(result.error.partialObservation).toMatchObject({
+      kind: "file-snapshot-hash",
+      path,
+    });
+  }
+});
+
+it("rejects relative, missing and non-regular selections at the input owner", async () => {
+  const directory = await createTestTempDirectory("rea-api-contract-");
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  for (const path of [
+    "relative.json",
+    join(directory, "missing.json"),
+    directory,
+  ]) {
+    const result = await inspectApiContractEvidence({ path }, resources);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error._tag).toBe("AnalysisInputError");
+  }
+});
+
+it.skipIf(process.platform === "win32")(
+  "preserves an actionable regular-file retry for a selected symlink",
+  async () => {
+    const { root, path } = await inputFile("{}");
+    const link = join(root, "linked.json");
+    await symlink(path, link);
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const result = await inspectApiContractEvidence({ path: link }, resources);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error._tag).toBe("AnalysisInputError");
+      expect(JSON.stringify(result.error)).toContain(path);
+    }
+  },
+);
+
+it("honors pre-cancellation with an opaque caller reason", async () => {
+  const controller = new AbortController();
+  const reason = { _tag: "ArtifactReaderFailure", reason: "integrity" };
+  controller.abort(reason);
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const result = await inspectApiContractEvidence(
+    { path: "/unused.json" },
+    resources,
+    { signal: controller.signal },
+  );
+  expect(result.ok).toBe(false);
+  if (!result.ok) {
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.cause).toBe(reason);
+    expect(result.error.partialObservation).toBeUndefined();
+  }
+});
+
+it("keeps native JSON source excerpts internal while preserving the failure cause", async () => {
+  const bytes = '{"$ref":"https://u:p@h","":NaN}';
+  const { path } = await inputFile(bytes);
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const result = await inspectApiContractEvidence({ path }, resources);
+  if (result.ok) throw new Error("Expected a syntax refusal");
+  expect(result.error.cause).toBeInstanceOf(SyntaxError);
+  expect(JSON.stringify(result.error)).not.toContain("u:p@h");
+  expect(result.error.partialObservation).toEqual({
+    kind: "file-snapshot-hash",
+    ...expectedFileSnapshot(path, bytes),
+  });
+});
+
+it.each([
+  ["openapi-yaml", "openapi: 3.1.0\ninfo: { title: Notes, version: '1' }\n"],
+  ["graphql-sdl", "type Query { hello: String }\n"],
+])(
+  "names the %s format when the default JSON reader refuses that document",
+  async (format, text) => {
+    const { path } = await inputFile(text);
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const result = await inspectApiContractEvidence({ path }, resources);
+    if (result.ok) throw new Error("Expected a syntax refusal");
+    const refusal = projectAnalysisError(result.error);
+    expect(refusal).toMatchObject({
+      code: "invalid_request",
+      category: "invalid_input",
+      details: { issues: [{ path: ["path"], reason: "invalid_format" }] },
+    });
+    expect(refusal.remediation.action).toContain(format);
+    expect(refusal.details?.related_parameters).toEqual(["format"]);
+  },
+);
+
+it.each([
+  [{ openapi: "2.0" }, "AnalysisTargetFailureError"],
+  [
+    {
+      openapi: "3.1.2",
+      info: { title: "a".repeat(3 * 1024 * 1024), version: "1" },
+    },
+    "AnalysisResourceConstraintError",
+  ],
+])(
+  "keeps a completed parser failure ahead of queued cancellation %#",
+  async (document, tag) => {
+    const bytes = JSON.stringify(document);
+    const { path } = await inputFile(bytes);
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const controller = new AbortController();
+    const realParse = parser.parseApiContractSteps;
+    const scheduled = vi
+      .spyOn(parser, "parseApiContractSteps")
+      .mockImplementationOnce(function* (...args) {
+        const result = yield* realParse(...args);
+        expect(result.ok).toBe(false);
+        setImmediate(() => controller.abort("after-parser-failure"));
+        return result;
+      });
+    try {
+      const result = await inspectApiContractEvidence({ path }, resources, {
+        signal: controller.signal,
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(controller.signal.aborted).toBe(true);
+      if (result.ok) throw new Error("Expected the parser failure");
+      expect(result.error._tag).toBe(tag);
+      expect(result.error.partialObservation).toEqual({
+        kind: "file-snapshot-hash",
+        ...expectedFileSnapshot(path, bytes),
+      });
+    } finally {
+      scheduled.mockRestore();
+    }
+  },
+);
+
+it("retains the snapshot and opaque reason when already cancelled before decoding", async () => {
+  const bytes = JSON.stringify({
+    openapi: "3.1.2",
+    info: { title: "Cancellation", version: "1" },
+    paths: { "/items": { get: { operationId: "listItems" } } },
+  });
+  const { path } = await inputFile(bytes);
+  const controller = new AbortController();
+  const reason = { stage: "after-source-read" };
+  const decode = vi.spyOn(json, "parseUtf8Json");
+  const realRead = readOwner.readApiContract;
+  const scheduled = vi
+    .spyOn(readOwner, "readApiContract")
+    .mockImplementationOnce(async (...args) => {
+      const loaded = await realRead(...args);
+      expect(loaded.ok).toBe(true);
+      controller.abort(reason);
+      return loaded;
+    });
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  try {
+    const result = await inspectApiContractEvidence({ path }, resources, {
+      signal: controller.signal,
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe(reason);
+      expect(result.error.partialObservation).toEqual({
+        kind: "file-snapshot-hash",
+        ...expectedFileSnapshot(path, bytes),
+      });
+    }
+    expect(decode).not.toHaveBeenCalled();
+    expect(await readFile(path, "utf8")).toBe(bytes);
+  } finally {
+    decode.mockRestore();
+    scheduled.mockRestore();
+  }
+});
+
+it.each(["between-paths", "after-projection"] as const)(
+  "preserves authenticated OpenAPI facts on cancellation %s",
+  async (stage) => {
+    const bytes = JSON.stringify({
+      openapi: "3.1.2",
+      info: { title: "Cancellation", version: "1" },
+      paths: { "/first": { get: {} }, "/second": { post: {} } },
+    });
+    const { path } = await inputFile(bytes);
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const controller = new AbortController();
+    const realParse = parser.parseApiContractSteps;
+    const baseline = await inspectApiContractEvidence({ path }, resources);
+    if (!baseline.ok) throw baseline.error;
+    const complete = apiContractSchema.parse(baseline.value.normalized_result);
+    const scheduled = vi
+      .spyOn(parser, "parseApiContractSteps")
+      .mockImplementationOnce(function* (...args) {
+        const steps = realParse(...args);
+        if (stage === "between-paths") {
+          expect(steps.next().done).toBe(false);
+          expect(steps.next().done).toBe(false);
+          setImmediate(() => controller.abort(stage));
+          return yield* steps;
+        }
+        const result = yield* steps;
+        setImmediate(() => controller.abort(stage));
+        return result;
+      });
+    try {
+      const result = await inspectApiContractEvidence({ path }, resources, {
+        signal: controller.signal,
+      });
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe(stage);
+      const evidence = parseEvidence(result.error.partialObservation);
+      const retained = apiContractSchema.parse(evidence.normalized_result);
+      expect(evidence.subject).toEqual(baseline.value.subject);
+      expect(evidence.parameters).toEqual(baseline.value.parameters);
+      expect(retained.artifact).toEqual(complete.artifact);
+      expect(retained.contract_id).toBe(complete.contract_id);
+      if (stage === "between-paths") {
+        expect(retained.operations).toEqual(complete.operations.slice(0, 1));
+        expect(retained.source_coverage.status).toBe("partial");
+        expect(evidence.evidence_id).not.toBe(baseline.value.evidence_id);
+        const page = projectAnalysisView(
+          {
+            evidenceId: evidence.evidence_id,
+            operation: evidence.operation,
+            predicateType: evidence.predicate_type,
+            normalizedResult: evidence.normalized_result,
+            limitations: evidence.limitations,
+          },
+          {
+            kind: "api-contract",
+            collection: "operations",
+            offset: 0,
+            limit: 1,
+          },
+        );
+        expect(page).toMatchObject({
+          ok: true,
+          value: {
+            parent_evidence_id: evidence.evidence_id,
+            items: [{ path: "/first", state: "declared" }],
+            coverage: { exhausted: true },
+            source_coverage: { status: "partial" },
+          },
+        });
+      } else {
+        expect(retained).toEqual(complete);
+        expect(evidence.evidence_id).toBe(baseline.value.evidence_id);
+      }
+    } finally {
+      scheduled.mockRestore();
+    }
+  },
+);
+
+it.each(["path-admission", "invalid-paths"] as const)(
+  "retains authenticated partial facts when %s exhausts the facts allowance",
+  async (stage) => {
+    const { path } = await inputFile("{}");
+    const titleLength = Math.floor(
+      (API_CONTRACT_FACT_BYTES -
+        "3.0.4".length * 12 -
+        4096 -
+        path.length * 12 -
+        (1024 + "/info".length * 12) -
+        500) /
+        12,
+    );
+    const document =
+      stage === "invalid-paths"
+        ? {
+            openapi: "3.0.4",
+            info: { title: "a".repeat(titleLength) },
+            paths: null,
+          }
+        : {
+            openapi: "3.0.4",
+            info: { title: "Capacity", version: "1" },
+            paths: {
+              "/retained": { get: {} },
+              [`/${"a".repeat(Math.ceil(API_CONTRACT_FACT_BYTES / 16))}`]: {},
+            },
+          };
+    const bytes = JSON.stringify(document);
+    await writeFile(path, bytes);
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const result = await inspectApiContractEvidence({ path }, resources);
+    if (result.ok) throw new Error("Expected a retained-facts refusal");
+    expect(result.error._tag).toBe("AnalysisResourceConstraintError");
+    const evidence = parseEvidence(result.error.partialObservation);
+    const retained = apiContractSchema.parse(evidence.normalized_result);
+    expect(retained.artifact).toEqual(expectedFileSnapshot(path, bytes));
+    expect(retained.source_coverage).toMatchObject({
+      status: "partial",
+      paths_state: stage === "invalid-paths" ? "malformed" : "object",
+      path_entries_examined: stage === "invalid-paths" ? 0 : 1,
+    });
+    if (stage === "invalid-paths") {
+      expect(retained.info).toEqual({
+        title: document.info.title,
+        version: null,
+      });
+      expect(retained.diagnostics.map((row) => row.code)).toEqual([
+        "invalid-info",
+      ]);
+      expect(retained.operations).toEqual([]);
+    } else {
+      expect(retained.operations.map((row) => row.path)).toEqual(["/retained"]);
+      expect(retained.diagnostics).toEqual([]);
+    }
+    expect(await readFile(path, "utf8")).toBe(bytes);
+  },
+);

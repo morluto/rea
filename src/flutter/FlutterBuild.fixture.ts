@@ -1,15 +1,17 @@
 import { Buffer } from "node:buffer";
 
-/** The reference Gallery snapshot hash for synthetic fixtures. */
 export const REFERENCE_HASH = "65817c30a78bb44c3dc3771876b6010a";
 
-/** A synthetic AOT image with four symbols, two data sections, and a pool. */
-export const aotFixtureImage = (hash: string = REFERENCE_HASH): Buffer => {
+export const aotFixtureImage = (
+  hash: string = REFERENCE_HASH,
+  additionalSymbols: Parameters<typeof buildElf64Image>[0] = [],
+): Buffer => {
   const elf = buildElf64Image([
     { name: "_kDartVmSnapshotData", value: 0x1000, size: 52 },
     { name: "_kDartVmSnapshotInstructions", value: 0x1800, size: 16 },
     { name: "_kDartIsolateSnapshotData", value: 0x2000, size: 0x600 },
     { name: "_kDartIsolateSnapshotInstructions", value: 0x2600, size: 16 },
+    ...additionalSymbols,
   ]);
   const pool = Buffer.concat([
     Buffer.from(
@@ -38,8 +40,16 @@ export const aotFixtureImage = (hash: string = REFERENCE_HASH): Buffer => {
   ]);
 };
 
+interface FixtureElfSymbol {
+  readonly name: string;
+  readonly value: number;
+  readonly size: number;
+  readonly binding?: number;
+  readonly other?: number;
+}
+
 export const buildElf64Image = (
-  symbols: ReadonlyArray<{ name: string; value: number; size: number }>,
+  symbols: readonly FixtureElfSymbol[],
 ): Buffer => {
   const ELF_HEADER = 64;
   const PHENT = 56;
@@ -47,30 +57,27 @@ export const buildElf64Image = (
   const SHENT = 64;
   const phoff = ELF_HEADER;
   const shoffAligned = phoff + PHENT * PHNUM;
-  // Place payload data after the three section headers so nothing overlaps.
   const dynsymOff = shoffAligned + 3 * SHENT + 16;
   const dynstrOff = dynsymOff + symbols.length * 24;
   const image = Buffer.alloc(dynstrOff + 256);
-  // ELF header
   image.writeUInt32LE(0x464c457f, 0);
   image[4] = 2; // ELFCLASS64
-  image[5] = 1; // little-endian
+  image[5] = 1;
   image[6] = 1; // ELF identification version
   image.writeUInt16LE(3, 0x10);
-  image.writeUInt16LE(0x003e, 0x12); // e_machine x86_64
-  image.writeUInt32LE(1, 0x14); // e_version
+  image.writeUInt16LE(0x003e, 0x12);
+  image.writeUInt32LE(1, 0x14);
   image.writeUInt16LE(ELF_HEADER, 0x34);
   image.writeBigUInt64LE(BigInt(phoff), 0x20);
   image.writeBigUInt64LE(BigInt(shoffAligned), 0x28);
   image.writeUInt16LE(PHENT, 0x36);
   image.writeUInt16LE(PHNUM, 0x38);
   image.writeUInt16LE(SHENT, 0x3a);
-  image.writeUInt16LE(2, 0x3c); // e_shnum: null + dynsym
-  // Program header: one PT_LOAD mapping identity
+  image.writeUInt16LE(2, 0x3c);
   const ph = phoff;
   image.writeUInt32LE(1, ph); // PT_LOAD
-  image.writeBigUInt64LE(BigInt(0), ph + 8); // offset
-  image.writeBigUInt64LE(BigInt(0), ph + 0x10); // vaddr
+  image.writeBigUInt64LE(BigInt(0), ph + 8);
+  image.writeBigUInt64LE(BigInt(0), ph + 0x10);
   image.writeBigUInt64LE(
     BigInt(
       Math.max(
@@ -79,23 +86,19 @@ export const buildElf64Image = (
       ),
     ),
     ph + 0x20,
-  ); // p_filesz covers the materialized payload
-  // Section headers
+  );
   const sh = shoffAligned;
-  // null section stays zero
   const dyn = sh + SHENT;
   image.writeUInt32LE(11, dyn + 4); // SHT_DYNSYM
   image.writeBigUInt64LE(BigInt(dynsymOff), dyn + 0x18);
   image.writeBigUInt64LE(BigInt(symbols.length * 24), dyn + 0x20);
   image.writeBigUInt64LE(BigInt(24), dyn + 0x38);
-  image.writeUInt32LE(2, dyn + 0x28); // sh_link -> strtab section index
-  // dynstr section header
+  image.writeUInt32LE(2, dyn + 0x28);
   const str = dyn + SHENT;
   image.writeUInt32LE(3, str + 4); // SHT_STRTAB
   image.writeBigUInt64LE(BigInt(dynstrOff), str + 0x18);
   image.writeBigUInt64LE(BigInt(256), str + 0x20);
-  image.writeUInt16LE(3, 0x3c); // e_shnum includes strtab
-  // dynstr: leading NUL then names
+  image.writeUInt16LE(3, 0x3c);
   let strCursor = dynstrOff + 1;
   const nameOffsets = symbols.map((symbol) => {
     image.write(symbol.name, strCursor, "latin1");
@@ -103,21 +106,20 @@ export const buildElf64Image = (
     strCursor += symbol.name.length + 1;
     return at;
   });
-  // dynsym entries
   symbols.forEach((symbol, index) => {
     const base = dynsymOff + index * 24;
     image.writeUInt32LE(nameOffsets[index]!, base);
     image.writeBigUInt64LE(BigInt(symbol.value), base + 8);
     image.writeBigUInt64LE(BigInt(symbol.size), base + 16);
-    image.writeUInt16LE(1, base + 6); // Defined export (not SHN_UNDEF).
-    image[base + 4] = 0x10; // GLOBAL FUNC
+    image.writeUInt16LE(1, base + 6);
+    image[base + 4] = (symbol.binding ?? 1) << 4;
+    image[base + 5] = symbol.other ?? 0;
   });
   return image;
 };
 
-/** The ELF32 (ARM) counterpart of {@link buildElf64Image}, with the same layout roles. */
 export const buildElf32Image = (
-  symbols: ReadonlyArray<{ name: string; value: number; size: number }>,
+  symbols: readonly FixtureElfSymbol[],
 ): Buffer => {
   const ELF_HEADER = 52;
   const PHENT = 32;
@@ -130,10 +132,10 @@ export const buildElf32Image = (
   const image = Buffer.alloc(dynstrOff + 256);
   image.writeUInt32LE(0x464c457f, 0);
   image[4] = 1; // ELFCLASS32
-  image[5] = 1; // little-endian
+  image[5] = 1;
   image[6] = 1;
   image.writeUInt16LE(3, 0x10);
-  image.writeUInt16LE(0x0028, 0x12); // e_machine ARM
+  image.writeUInt16LE(0x0028, 0x12);
   image.writeUInt32LE(1, 0x14);
   image.writeUInt32LE(phoff, 0x1c);
   image.writeUInt32LE(shoff, 0x20);
@@ -141,8 +143,7 @@ export const buildElf32Image = (
   image.writeUInt16LE(PHENT, 0x2a);
   image.writeUInt16LE(1, 0x2c);
   image.writeUInt16LE(SHENT, 0x2e);
-  image.writeUInt16LE(3, 0x30); // null, dynsym, dynstr
-  // One identity PT_LOAD covering the materialized payload.
+  image.writeUInt16LE(3, 0x30);
   image.writeUInt32LE(1, phoff);
   image.writeUInt32LE(
     Math.max(image.length, ...symbols.map(({ value, size }) => value + size)),
@@ -152,7 +153,7 @@ export const buildElf32Image = (
   image.writeUInt32LE(11, dyn + 4); // SHT_DYNSYM
   image.writeUInt32LE(dynsymOff, dyn + 0x10);
   image.writeUInt32LE(symbols.length * SYMENT, dyn + 0x14);
-  image.writeUInt32LE(2, dyn + 0x18); // sh_link -> strtab
+  image.writeUInt32LE(2, dyn + 0x18);
   image.writeUInt32LE(SYMENT, dyn + 0x24);
   const str = dyn + SHENT;
   image.writeUInt32LE(3, str + 4); // SHT_STRTAB
@@ -165,27 +166,23 @@ export const buildElf32Image = (
     image.writeUInt32LE(strCursor - dynstrOff, base);
     image.writeUInt32LE(symbol.value, base + 4);
     image.writeUInt32LE(symbol.size, base + 8);
-    image[base + 0xc] = 0x10; // GLOBAL
-    image.writeUInt16LE(1, base + 0xe); // Defined export.
+    image[base + 0xc] = (symbol.binding ?? 1) << 4;
+    image[base + 0xd] = symbol.other ?? 0;
+    image.writeUInt16LE(1, base + 0xe);
     strCursor += symbol.name.length + 1;
   });
   return image;
 };
 
-/**
- * Build a section-stripped ELF64 image (e_shnum 0, ET_DYN) whose exported
- * symbols are reachable only through the PT_DYNAMIC tag-value pairs, the
- * way release toolchains ship `libapp.so`.
- */
 export const buildStrippedElf64Image = (
-  symbols: ReadonlyArray<{ name: string; value: number; size: number }>,
+  symbols: readonly FixtureElfSymbol[],
+  extraDynamicEntries: ReadonlyArray<readonly [number, bigint]> = [],
 ): Buffer => {
   const ELF_HEADER = 64;
   const PHENT = 56;
   const PHNUM = 2;
   const dynamicEntry = 16;
-  // DT_SYMTAB, DT_STRTAB, DT_STRSZ, DT_SYMENT, DT_HASH, DT_NULL.
-  const DYNAMIC_ENTRIES = 6;
+  const DYNAMIC_ENTRIES = 6 + extraDynamicEntries.length;
   const phoff = ELF_HEADER;
   const dynamicOff = phoff + PHENT * PHNUM;
   const dynsymOff = dynamicOff + DYNAMIC_ENTRIES * dynamicEntry;
@@ -195,20 +192,17 @@ export const buildStrippedElf64Image = (
   const image = Buffer.alloc(hashOff + 8 + 4 * (1 + symbols.length));
   image.writeUInt32LE(1, hashOff);
   image.writeUInt32LE(symbols.length, hashOff + 4);
-  // ELF header
   image.writeUInt32LE(0x464c457f, 0);
   image[4] = 2; // ELFCLASS64
-  image[5] = 1; // little-endian
+  image[5] = 1;
   image[6] = 1;
   image.writeUInt16LE(3, 0x10);
-  image.writeUInt16LE(0x003e, 0x12); // e_machine x86_64
+  image.writeUInt16LE(0x003e, 0x12);
   image.writeUInt32LE(1, 0x14);
   image.writeUInt16LE(ELF_HEADER, 0x34);
   image.writeBigUInt64LE(BigInt(phoff), 0x20);
   image.writeUInt16LE(PHENT, 0x36);
   image.writeUInt16LE(PHNUM, 0x38);
-  // e_shoff, e_shentsize, and e_shnum stay zero: no section headers exist.
-  // PT_LOAD identity-maps the file so symbol vaddrs resolve to offsets.
   const load = phoff;
   image.writeUInt32LE(1, load);
   image.writeBigUInt64LE(BigInt(0), load + 8);
@@ -221,27 +215,25 @@ export const buildStrippedElf64Image = (
       ),
     ),
     load + 0x20,
-  ); // p_filesz covers fixture symbols
-  // PT_DYNAMIC locates the symbol table for stripped images.
+  );
   const dyn = phoff + PHENT;
   image.writeUInt32LE(2, dyn);
-  image.writeBigUInt64LE(BigInt(dynamicOff), dyn + 8); // p_offset
-  image.writeBigUInt64LE(BigInt(dynamicOff), dyn + 0x10); // p_vaddr
+  image.writeBigUInt64LE(BigInt(dynamicOff), dyn + 8);
+  image.writeBigUInt64LE(BigInt(dynamicOff), dyn + 0x10);
   image.writeBigUInt64LE(BigInt(DYNAMIC_ENTRIES * dynamicEntry), dyn + 0x20);
-  const pairs: ReadonlyArray<readonly [number, number]> = [
+  const pairs: ReadonlyArray<readonly [number, number | bigint]> = [
     [6, dynsymOff],
     [5, dynstrOff],
     [10, strtabBytes],
     [11, 24],
     [4, hashOff],
+    ...extraDynamicEntries,
   ];
   pairs.forEach(([tag, value], index) => {
     const base = dynamicOff + index * dynamicEntry;
     image.writeBigUInt64LE(BigInt(tag), base);
     image.writeBigUInt64LE(BigInt(value), base + 8);
   });
-  // The final entry stays zero: DT_NULL terminates the walk.
-  // dynstr: leading NUL then names
   let strCursor = dynstrOff + 1;
   const nameOffsets = symbols.map((symbol) => {
     image.write(symbol.name, strCursor, "latin1");
@@ -254,21 +246,102 @@ export const buildStrippedElf64Image = (
     image.writeUInt32LE(nameOffsets[index]!, base);
     image.writeBigUInt64LE(BigInt(symbol.value), base + 8);
     image.writeBigUInt64LE(BigInt(symbol.size), base + 16);
-    image.writeUInt16LE(1, base + 6); // Defined even when section headers are stripped.
+    image[base + 4] = (symbol.binding ?? 1) << 4;
+    image[base + 5] = symbol.other ?? 0;
+    image.writeUInt16LE(1, base + 6);
   });
   return image;
 };
 
-/** A minimal Dart snapshot data section carrying a 32-hex hash. */
-export const snapshotSection = (hash: string): Buffer =>
-  Buffer.concat([
-    Buffer.from([
-      0xf5, 0xf5, 0xdc, 0xdc, 48, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
-    ]),
-    Buffer.from(hash, "latin1"),
+export const strippedAotFixtureImage = (
+  extraDynamicEntries: ReadonlyArray<readonly [number, bigint]> = [],
+): Buffer => {
+  const symbols = buildStrippedElf64Image(
+    [
+      { name: "_kDartVmSnapshotData", value: 0x1000, size: 52 },
+      { name: "_kDartVmSnapshotInstructions", value: 0x1800, size: 16 },
+      { name: "_kDartIsolateSnapshotData", value: 0x2000, size: 0x600 },
+      { name: "_kDartIsolateSnapshotInstructions", value: 0x2600, size: 16 },
+    ],
+    extraDynamicEntries,
+  );
+  const vmSection = snapshotSection(REFERENCE_HASH);
+  const isolateSection = Buffer.concat([
+    snapshotSection(REFERENCE_HASH),
+    Buffer.from([0]),
+    Buffer.from("package:example/main.dart\0dart:core\0Example\0"),
   ]);
+  return Buffer.concat([
+    symbols,
+    Buffer.alloc(0x1000 - symbols.length),
+    vmSection,
+    Buffer.alloc(0x1800 - 0x1000 - vmSection.length),
+    Buffer.alloc(16),
+    Buffer.alloc(0x2000 - 0x1800 - 16),
+    isolateSection,
+    Buffer.alloc(0x600 - isolateSection.length),
+    Buffer.alloc(16),
+  ]);
+};
 
-/** A real ELF container declaring GNU note ownership, with an unrelated payload prefix. */
+export const snapshotSection = (hash: string, kind = 3): Buffer => {
+  const header = Buffer.alloc(20);
+  header.writeUInt32LE(0xdcdcf5f5, 0);
+  header.writeBigUInt64LE(48n, 4);
+  header.writeBigUInt64LE(BigInt(kind), 12);
+  return Buffer.concat([header, Buffer.from(hash, "latin1")]);
+};
+
+export const unifiedAotFixtureImage = ({
+  includeText = true,
+  aliases = false,
+  kind = 2,
+}: {
+  includeText?: boolean;
+  aliases?: boolean;
+  kind?: number;
+} = {}): Buffer => {
+  const data = { value: 0x1000, size: 0x100 };
+  const text = { value: 0x1100, size: 16 };
+  const image = Buffer.alloc(text.value + text.size);
+  buildElf64Image([
+    { name: "_kDartSnapshotData", ...data },
+    ...(includeText ? [{ name: "_kDartSnapshotText", ...text }] : []),
+    ...(aliases
+      ? [
+          { name: "_kDartVmSnapshotData", ...data },
+          { name: "_kDartIsolateSnapshotData", ...data },
+          { name: "_kDartVmSnapshotInstructions", ...text },
+          { name: "_kDartIsolateSnapshotInstructions", ...text },
+        ]
+      : []),
+  ]).copy(image);
+  snapshotSection(REFERENCE_HASH, kind).copy(image, data.value);
+  image.write("\0package:app/unified.dart\0dart:core\0", data.value + 52);
+  return image;
+};
+
+export const mixedAotFixtureImage = (
+  malformed?: "legacy-split" | "unified",
+): Buffer => {
+  const image = Buffer.alloc(0x2810);
+  aotFixtureImage(REFERENCE_HASH, [
+    {
+      name: "_kDartSnapshotData",
+      value: 0x2700,
+      size: malformed === "unified" ? 4 : 0x100,
+    },
+    { name: "_kDartSnapshotText", value: 0x2800, size: 16 },
+  ]).copy(image);
+  snapshotSection("a".repeat(32), 2).copy(image, 0x2700);
+  image.write("\0package:app/mixed.dart\0", 0x2700 + 52);
+  if (malformed === "legacy-split") {
+    image.writeUInt32LE(0, 0x1000);
+    image.writeUInt32LE(0, 0x2000);
+  }
+  return image;
+};
+
 export const engineFixtureImage = (options: {
   readonly notes: Buffer;
   readonly prefix?: Buffer;
@@ -323,7 +396,6 @@ export const engineFixtureImage = (options: {
   return image;
 };
 
-/** Relocate one table and append declarations without disturbing payload bytes. */
 export const appendElfRanges = (
   image: Buffer,
   table: "program" | "section",
@@ -345,7 +417,7 @@ export const appendElfRanges = (
   const oldWidth = image.readUInt16LE(widthAt);
   const oldCount = image.readUInt16LE(countAt);
   const width = oldWidth || (is64 ? 64 : 40);
-  const count = oldCount || 1; // A section table starts with its null entry.
+  const count = oldCount || 1;
   const offset = Math.ceil(image.length / 8) * 8;
   const result = Buffer.alloc(offset + (count + ranges.length) * width);
   image.copy(result);

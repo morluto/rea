@@ -2,20 +2,36 @@ import {
   inspectSqliteDatabaseInputSchema,
   sqliteDatabaseSchema,
 } from "../../domain/sqlite/sqliteDatabase.js";
+import { sqliteDatabaseSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/sqliteDatabaseSummarySchema.js";
+import {
+  analysisDetailOutputSchemaOf,
+  analysisDetailSchema,
+} from "../analysisDetail.js";
 import type { ToolContract } from "../toolContractTypes.js";
-import { toolContractMetadata } from "../toolEffects.js";
-import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
+import { toolContractMetadata, toolEffects } from "../toolEffects.js";
 
-/** Snapshot inspection is independent of any active native-analysis target. */
 export const SQLITE_TOOL_CONTRACTS = [
   {
     name: "inspect_sqlite_database",
-    ...toolContractMetadata("inspect_sqlite_database"),
+    cli: true,
+    ...toolContractMetadata(
+      "inspect_sqlite_database",
+      toolEffects({
+        mutatesSession: true,
+        writesFilesystem: true,
+        launchesProcess: true,
+      }),
+    ),
     kind: "artifact-provider",
     description:
-      "Inspect an explicit local SQLite database snapshot and its existing sibling WAL without modifying source files or opening a native analysis provider. Requires Node.js 24.x >=24.15 or 26+ with native DatabaseSync.limits support, checked by the worker. Returns observed Evidence with database/WAL SHA-256 and a compact schema inventory. Selecting an exact ordinary table expands only its schema and samples rows (default 20, subject to byte and worker resource limits). Select exact columns in the requested order to avoid unrelated or large values; schema_scope=database explicitly expands the whole schema; returned rows retain 64-bit integers, text bytes and blobs with explicit truncation. No arbitrary SQL, view or virtual-table execution, extension loading, database repair, encryption support or live-snapshot atomicity claim. At most two inspections per provider are admitted; occupied capacity is retryable. An isolated temporary copy and owned worker enforce input, value/record, SQL-statement, JSON-reply, JavaScript-heap and deadline limits; overall native heap is not capped. Supply a quiescent snapshot for coherent database/WAL evidence.",
-    inputSchema: inspectSqliteDatabaseInputSchema,
-    outputSchema: evidenceResultOf(sqliteDatabaseSchema),
+      "Inspect a quiescent SQLite snapshot and sibling WAL read-only with DatabaseSync.limits (unavailable on Node.js 22.x). Returns SHA-256 and schema. Use schema_scope database for expanded schema or exact table/columns for rows (default 20). row_offset pages by rowid or primary key while digests match. Supports declared aliases for shadowed rowid, 64-bit integers, text bytes and blobs with explicit truncation. No live atomicity, custom SQL, views, virtual tables, extensions, repair or encryption. Two inspections per provider. Retry when busy. worker_timeout_ms covers worker startup, query and reply only. Separate snapshot and worker limits do not bound total heap. Summary covers database/WAL identity, schema counts and the row window. Page with kind evidence-json.",
+    inputSchema: inspectSqliteDatabaseInputSchema
+      .safeExtend({ detail: analysisDetailSchema })
+      .meta(inspectSqliteDatabaseInputSchema.meta() ?? {}),
+    outputSchema: analysisDetailOutputSchemaOf(
+      sqliteDatabaseSchema,
+      sqliteDatabaseSummaryViewResultSchema,
+    ),
     examples: [
       {
         title: "Inspect a compact inventory of a local SQLite snapshot",
@@ -27,6 +43,15 @@ export const SQLITE_TOOL_CONTRACTS = [
           path: "/artifacts/application.sqlite",
           table: "settings",
           columns: ["key", "value"],
+          row_limit: 20,
+        },
+      },
+      {
+        title: "Read a later page of selected rows in a stated order",
+        input: {
+          path: "/artifacts/application.sqlite",
+          table: "settings",
+          row_offset: 20,
           row_limit: 20,
         },
       },

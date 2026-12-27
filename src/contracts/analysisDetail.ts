@@ -2,19 +2,24 @@ import { z } from "zod";
 
 import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 
-/** Caller-selected delivery of completed analysis Evidence that supports retained views. */
 export const analysisDetailSchema = z
   .enum(["complete", "summary"])
-  .default("complete")
+  .optional()
   .describe(
-    "complete returns the complete analysis Evidence inline. summary retains that complete Evidence in this session and returns its inspect_analysis_view summary; inspect pages, items or facets through normalized_result.parent_evidence_id.",
+    "complete requests full inline Evidence within the transport limit. summary requests a retained summary. Page its parent via inspect_analysis_view using normalized_result.parent_evidence_id. Omit for complete. Above the agent budget, sessions that can page retained Evidence return a summary or details.reported_limits.agent_budget.next.",
   );
 
-/**
- * Complete analysis Evidence, or that operation's summary view of its retained
- * record. Callers pass the summary variant the handler actually returns so the
- * advertised output does not accept other view kinds.
- */
+export const analysisDetailCompleteDefaultSchema = analysisDetailSchema.meta({
+  default: "complete",
+});
+
+export const analysisDetailSummaryDefaultSchema = z
+  .enum(["complete", "summary"])
+  .default("summary")
+  .describe(
+    "summary (default) returns a compact dossier and retains the complete analyze_function Evidence in this session; page pseudocode, references and value-flow through normalized_result.parent_evidence_id with inspect_analysis_view. complete returns the full dossier inline.",
+  );
+
 export const analysisDetailOutputSchemaOf = <
   Analysis extends z.ZodType,
   Summary extends z.ZodType,

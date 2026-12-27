@@ -1,6 +1,5 @@
 import { createGoBinaryFixture } from "./image.js";
 
-/** Authored ELF metadata, with no executable payload or compiler-built artifact. */
 export const createGoFunctionFixture = () => {
   const { bytes } = createGoBinaryFixture();
   const table = 2048;
@@ -25,7 +24,6 @@ export const createGoFunctionFixture = () => {
   bytes[table + 6] = 1;
   bytes[table + 7] = 8;
   bytes.writeBigUInt64LE(2n, table + 8);
-  // As in Go 1.27, textStart is zero; the ELF .text address is authoritative.
   for (const [index, value] of [72, 128, 128, 128, 256].entries())
     bytes.writeBigUInt64LE(BigInt(value), table + 32 + index * 8);
   const firstName = Buffer.from("main.加法\0");

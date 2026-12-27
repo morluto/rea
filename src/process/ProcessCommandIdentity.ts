@@ -1,10 +1,9 @@
 import { basename } from "node:path";
 
-/** Match process-table command text while handling macOS executable-name normalization. */
 export const matchesOwnedProcessCommand = (
   actual: string,
   expected: string,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
 ): boolean => {
   const actualCommand = actual.trim();
   const expectedCommand = expected.trim();

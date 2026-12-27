@@ -1,18 +1,9 @@
 import * as t from "@babel/types";
 
+import { semanticMethodDefinitionExpression } from "./javascriptSemanticEvaluationOrder.js";
 import { semanticCallableIdForNode } from "./javascriptSemanticProjection.js";
 
-/**
- * Innermost-last stack of admitted callables during one enter/exit traversal.
- *
- * Single owner for semantic callable ownership. A computed object/class method
- * key is evaluated before the method's parameter and body environments, so the
- * method is set aside while its key is traversed and the enclosing callable
- * owns every fact recovered from the key. Collectors share this tracker so
- * calls, captures, effects, promises, and object operations agree.
- */
 export interface SemanticCallableStack<Callable> {
-  /** Admitted callables, outermost first; the innermost owner is last. */
   readonly callables: readonly Callable[];
   readonly enter: (node: t.Node, parent: t.Node | null) => void;
   readonly exit: (node: t.Node) => void;
@@ -23,11 +14,6 @@ interface CallableFrame<Callable> {
   readonly callable: Callable;
 }
 
-/**
- * Track callables admitted by `admit`, which maps a callable ID to the value
- * kept on the stack or `undefined` to ignore it. A caller-owned `callables`
- * array is updated in place, so shared contexts can keep reading it.
- */
 export const createSemanticCallableStack = <Callable>(
   admit: (callableId: string) => Callable | undefined,
   callables: Callable[] = [],
@@ -48,9 +34,7 @@ export const createSemanticCallableStack = <Callable>(
     enter: (node, parent) => {
       if (
         parent !== null &&
-        (t.isObjectMethod(parent) || t.isClassMethod(parent)) &&
-        parent.computed &&
-        parent.key === node &&
+        semanticMethodDefinitionExpression(parent, node) &&
         frames.at(-1)?.callableId === semanticCallableIdForNode(parent)
       ) {
         const method = pop();
@@ -74,7 +58,6 @@ export const createSemanticCallableStack = <Callable>(
   };
 };
 
-/** Track admitted callable IDs, keeping each ID as its stack value. */
 export const createSemanticCallableIdStack = (
   admitted: ReadonlySet<string>,
   callables: string[] = [],

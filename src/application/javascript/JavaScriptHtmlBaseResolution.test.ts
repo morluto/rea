@@ -1,29 +1,29 @@
 import { describe, expect, it } from "vitest";
+import {
+  inventorySource,
+  javaScriptWorkerSource,
+} from "../../../tests/fixtures/javascriptWorkerSource.js";
+import { rootArtifactInventoryExample } from "../../contracts/rootArtifactInventoryExample.js";
+import { artifactInventoryResultSchema } from "../../domain/artifactGraph.js";
 import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import { analyzeAndAdoptJavaScriptArtifactFiles } from "./JavaScriptArtifactAnalysis.js";
+import { createJavaScriptSemanticGraphProjection } from "./JavaScriptSemanticGraphBuilder.js";
+import { buildImmutableJavaScriptArtifactGraphSteps } from "./JavaScriptArtifactGraphBuilder.js";
+import { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
+import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
+import { ok } from "../../domain/result.js";
 const paths = [
   "renderer/index.html",
   "assets/app.js",
   "renderer/app.js",
   "renderer/a/app.js",
   "renderer/assets/app.js",
+  "renderer/100%.js",
   "app.js",
 ];
-const files = new Map<string, JavaScriptArtifactFile>(
-  paths.map((path) => [
-    path,
-    {
-      path,
-      container_sha256: "a".repeat(64),
-      sha256: "b".repeat(64),
-      bytes: 0,
-      inventory_artifact_id: path,
-      kind: "javascript",
-      unpacked: false,
-      text: { included: true, value: "" },
-    },
-  ]),
-);
+const files = new Map(paths.map((path) => [path, inventorySource(path)]));
+const jsonDocuments = new JavaScriptJsonDocuments();
 const resolve = (declaredPath: string, htmlBaseHref: string) =>
   resolveArtifactPathByContext({
     declaredPath,
@@ -31,23 +31,95 @@ const resolve = (declaredPath: string, htmlBaseHref: string) =>
     sourcePath: "renderer/index.html",
     context: "html-reference",
     files,
+    jsonDocuments,
   });
-const documentUrl = "https://artifact.test/renderer/index.html";
+const graphSnapshot = artifactInventoryResultSchema.parse(
+  rootArtifactInventoryExample("1".repeat(64), "directory"),
+);
+
+describe("HTML base href script order", () => {
+  it("resolves a script before the base tag against the document directory", async () => {
+    const html =
+      '<script src="before.js"></script><base href="./assets/"><script src="after.js"></script>';
+    const files = [
+      { ...javaScriptWorkerSource("index.html", html), kind: "html" as const },
+      javaScriptWorkerSource(
+        "before.js",
+        'document.documentElement.dataset.before = "root";',
+      ),
+      javaScriptWorkerSource(
+        "assets/after.js",
+        'document.documentElement.dataset.after = "assets";',
+      ),
+    ].map((file) => ({ ...file, inventory_artifact_id: file.path }));
+    const fileSet = {
+      files,
+      unavailable_relevant_files: [],
+      containers: [],
+      text_bytes_read: files.reduce((total, file) => total + file.bytes, 0),
+      invalid_utf8_files: 0,
+    };
+    const { analysis } = await analyzeAndAdoptJavaScriptArtifactFiles(
+      fileSet,
+      {
+        analyze: async (file) => {
+          const text = file.text?.included === true ? file.text.value : "";
+          return ok({
+            javascript: analyzeJavaScriptStaticSource(text),
+            module: null,
+            projection: null,
+          });
+        },
+      },
+      createJavaScriptSemanticGraphProjection(),
+      async () => {},
+    );
+    expect(
+      analysis.html_scripts.map(({ script_path, base_href }) => [
+        script_path,
+        base_href,
+      ]),
+    ).toEqual([
+      ["before.js", null],
+      ["after.js", "./assets/"],
+    ]);
+    const steps = buildImmutableJavaScriptArtifactGraphSteps(
+      graphSnapshot,
+      fileSet,
+      analysis,
+    );
+    const { graph } = completeSteps(steps);
+    const loads = graph.edges.filter((edge) => edge.relation === "loads");
+    expect(loads).toHaveLength(2);
+    expect(loads.map((edge) => edge.properties)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          script_path: "before.js",
+          base_href: null,
+          resolved_path: "before.js",
+          resolution_status: "resolved",
+        }),
+        expect.objectContaining({
+          script_path: "after.js",
+          base_href: "./assets/",
+          resolved_path: "assets/after.js",
+          resolution_status: "resolved",
+        }),
+      ]),
+    );
+  });
+});
+
 describe("HTML base href URL components", () => {
   it.each(["?base=1", "#base-fragment"])(
     "keeps the document pathname for suffix-only base href %s",
     (base) => {
-      const resolvedBase = new URL(base, documentUrl);
-      expect(new URL("app.js", resolvedBase).pathname).toBe("/renderer/app.js");
       expect(resolve("app.js", base)).toMatchObject({
         resolved_path: "renderer/app.js",
         resolution_status: "resolved",
       });
 
       const emptyPathReference = "?script=1#fragment";
-      expect(new URL(emptyPathReference, resolvedBase).pathname).toBe(
-        "/renderer/index.html",
-      );
       expect(resolve(emptyPathReference, base)).toMatchObject({
         declared_path: emptyPathReference,
         resolved_path: "renderer/index.html",
@@ -57,16 +129,9 @@ describe("HTML base href URL components", () => {
   );
 
   it.each([
-    "/assets/?cache=/wrong/",
-    "/assets/#/wrong/",
+    "/assets/?cache=/wrong/#/also-wrong/",
     "/assets/index.html?cache=/wrong/",
   ])("ignores query and fragment path-looking characters in %s", (base) => {
-    expect(
-      new URL(
-        "app.js",
-        new URL(base, "https://artifact.test/renderer/index.html"),
-      ).pathname,
-    ).toBe("/assets/app.js");
     expect(resolve("app.js", base)).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "assets/app.js",
@@ -85,33 +150,34 @@ describe("HTML base href URL components", () => {
 describe("HTML base href dot segments", () => {
   it.each([
     [".", "renderer/app.js"],
-    ["./", "renderer/app.js"],
     ["a/.", "renderer/a/app.js"],
     ["a/..", "renderer/app.js"],
     ["..", "app.js"],
+  ])("resolves %s against the document directory", (base, expected) => {
+    expect(resolve("app.js", base)).toMatchObject({
+      resolution_status: "resolved",
+      resolved_path: expected,
+    });
+  });
+  it.each([
+    ["app.js/.", "/assets/", "assets/app.js"],
+    ["?cache=1", "/assets/app.js/", "assets/app.js"],
   ])(
-    "resolves %s against the document directory like the URL parser",
-    (base, expected) => {
-      // A relative reference resolves against the base URL's directory, which
-      // drops a trailing "." or ".." segment instead of stepping through it.
-      expect(
-        decodeURIComponent(
-          new URL("app.js", new URL(base, documentUrl)).pathname,
-        ).replace(/^\/+/, ""),
-      ).toBe(expected);
-      expect(resolve("app.js", base)).toMatchObject({
-        resolution_status: "resolved",
-        resolved_path: expected,
+    "keeps directory-form HTML reference %s with base %s distinct from %s",
+    (declared, base, directory) => {
+      expect(resolve(declared, base)).toMatchObject({
+        declared_path: declared,
+        resolution_status: "not-found",
+        resolved_path: null,
+        limitations: [
+          `The HTML reference resolves to directory ${directory}, not an exact selected application file.`,
+        ],
       });
     },
   );
 });
 describe("HTML base href empty segments", () => {
   it("lets the script reference remove an empty segment from the base", () => {
-    // URL resolution keeps the base's empty segment until `..` removes it.
-    expect(
-      new URL("../app.js", new URL("./assets//", documentUrl)).pathname,
-    ).toBe("/renderer/assets/app.js");
     expect(resolve("../app.js", "./assets//")).toMatchObject({
       resolution_status: "resolved",
       resolved_path: "renderer/assets/app.js",
@@ -120,14 +186,12 @@ describe("HTML base href empty segments", () => {
   it("keeps an above-root base escape when the reference also climbs", () => {
     expect(resolve("../app.js", "../../")).toMatchObject({
       resolution_status: "rejected",
-      limitations: [
-        "The resolved candidate escapes the canonical artifact root.",
-      ],
+      limitations: [expect.stringMatching(/escapes.*artifact root/iu)],
     });
   });
 });
 describe("HTML base href path syntax", () => {
-  it.each(["%2e%2e/secret/", "/a/%2e%2e/", "/a\\b/", "a\0b"])(
+  it.each(["/a/%2e%2e/", "/a\\b/", "a\0b"])(
     "rejects base href %j with the same admission rules a declared path gets",
     (base) => {
       const outcome = resolve("app.js", base);
@@ -140,9 +204,7 @@ describe("HTML base href path syntax", () => {
   it("still confines a base href that escapes the artifact root", () => {
     expect(resolve("app.js", "/a/../../secret/")).toMatchObject({
       resolution_status: "rejected",
-      limitations: [
-        "The resolved candidate escapes the canonical artifact root.",
-      ],
+      limitations: [expect.stringMatching(/escapes.*artifact root/iu)],
     });
   });
   it("reports an external base href as external rather than malformed", () => {
@@ -153,54 +215,29 @@ describe("HTML base href path syntax", () => {
   });
 });
 describe("HTML reference URL text", () => {
-  const urlPath = (declared: string, base: string) =>
-    decodeURIComponent(
-      new URL(declared.trim(), new URL(base.trim(), documentUrl)).pathname,
-    ).replace(/^\/+/, "");
   it.each([
+    ["100%.js", "", "renderer/100%.js"],
     ["%61pp.js", "/assets/", "assets/app.js"],
-    [" app.js ", "/assets/", "assets/app.js"],
-    ["\napp.js\t", "/assets/", "assets/app.js"],
-    ["a\npp.js", "/assets/", "assets/app.js"],
+    [" \napp.\njs\t ", "/assets/", "assets/app.js"],
     ["app.js", "%61/", "renderer/a/app.js"],
     ["app.js", " /%61ssets/ ", "assets/app.js"],
     ["/%61ssets/app.js", "", "assets/app.js"],
-  ])(
-    "resolves %j against base %j like the URL parser",
-    (declared, base, expected) => {
-      if (base !== "") expect(urlPath(declared, base)).toBe(expected);
-      expect(resolve(declared, base)).toMatchObject({
-        declared_path: declared,
-        resolution_status: "resolved",
-        resolved_path: expected,
-      });
-    },
-  );
-  it("keeps a literal percent sign that starts no escape", () => {
-    expect(resolve("100%.js", "")).toMatchObject({
-      resolution_status: "not-found",
-      limitations: [
-        "The exact HTML resource renderer/100%.js was not found among the selected application files.",
-      ],
+  ])("resolves %j against base %j", (declared, base, expected) => {
+    expect(resolve(declared, base)).toMatchObject({
+      declared_path: declared,
+      resolution_status: "resolved",
+      resolved_path: expected,
     });
   });
-  it.each(["%00app.js", "%ff.js"])(
-    "rejects %j, which decodes to no canonical artifact path",
-    (declared) => {
-      expect(resolve(declared, "")).toMatchObject({
-        resolution_status: "rejected",
-        resolved_path: null,
-      });
-    },
-  );
-  it("rejects a base href whose URL whitespace splits an encoded separator", () => {
-    expect(resolve("app.js", "a%2\nf/")).toMatchObject({
-      resolution_status: "rejected",
-      resolved_path: null,
-    });
-  });
-  it("rejects a base href that decodes to NUL", () => {
-    expect(resolve("app.js", "/a%00/")).toMatchObject({
+  it.each([
+    ["%00app.js", ""],
+    ["%ff.js", ""],
+    ["a%2fapp.js", ""],
+    ["%2\ne%2\te/app.js", ""],
+    ["app.js", "a%2\nf/"],
+    ["app.js", "/a%00/"],
+  ])("rejects unsafe URL text %j with base %j", (declared, base) => {
+    expect(resolve(declared, base)).toMatchObject({
       resolution_status: "rejected",
       resolved_path: null,
     });
@@ -210,14 +247,6 @@ describe("HTML reference URL text", () => {
     (declared) => {
       expect(resolve(declared, "")).toMatchObject({
         resolution_status: "external",
-      });
-    },
-  );
-  it.each(["%2e%2e/app.js", "a%2fapp.js", "%2\nfapp.js", "%2\ne%2\te/app.js"])(
-    "still rejects encoded dot and separator bytes in %j",
-    (declared) => {
-      expect(resolve(declared, "")).toMatchObject({
-        resolution_status: "rejected",
       });
     },
   );

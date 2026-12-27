@@ -1,0 +1,5 @@
+export const KUNA_FUNCTION_TEXT_BYTES = 16 * 1024 * 1024;
+
+export const KUNA_DIAGNOSTIC_BYTES = 8 * 1024 * 1024;
+
+export const KUNA_STRING_MIN_LENGTH = 5;

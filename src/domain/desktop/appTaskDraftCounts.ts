@@ -1,0 +1,262 @@
+import type { JsonValue } from "../jsonValue.js";
+import type { DesktopTaskCheckInput } from "./appTask.js";
+import type { DesktopStateDifference } from "./stateChanges.js";
+import { listSteps, recordOfField } from "./appTaskDraftSteps.js";
+import { isXmlElement, resolvePointer } from "./viewPointer.js";
+import { spellCondition } from "./viewSelector.js";
+
+type Suggestion = DesktopTaskCheckInput;
+
+const MAX_COUNTS = 2;
+const MAX_COUNT_GUARDS = 1;
+
+const KIND_KEY = /^(?:[^:]*:)?(?:type|kind|shape)$/iu;
+
+export interface CountContext {
+  readonly file: string;
+  readonly ends: {
+    readonly baseline: JsonValue | null;
+    readonly final: JsonValue | null;
+  };
+  readonly whole: (view: JsonValue | null, list: string) => boolean;
+  readonly noisy: (pointer: string) => boolean;
+  readonly covered: (pointer: string) => boolean;
+  readonly coveredRun: (pointer: string, view: JsonValue | null) => boolean;
+}
+
+interface Counted {
+  readonly list: string;
+  readonly tag: string;
+  readonly kind?: { readonly key: string; readonly value: string };
+}
+
+const listOf = (pointer: string): string | undefined =>
+  /^(?<list>.+\/children)\/[^/]+$/u.exec(pointer)?.groups?.list;
+
+interface ViewCounts {
+  readonly view: JsonValue | null;
+  readonly lists: Map<string, JsonValue[]>;
+  readonly members: Map<string, number>;
+  readonly owned: Map<string, boolean>;
+}
+
+interface CountCache {
+  readonly views: Map<JsonValue | null, ViewCounts>;
+}
+
+const newCountCache = (): CountCache => ({ views: new Map() });
+
+const countsFor = (cache: CountCache, view: JsonValue | null): ViewCounts => {
+  let counts = cache.views.get(view);
+  if (counts === undefined) {
+    counts = {
+      view,
+      lists: new Map(),
+      members: new Map(),
+      owned: new Map(),
+    };
+    cache.views.set(view, counts);
+  }
+  return counts;
+};
+
+const listAt = (counts: ViewCounts, list: string): JsonValue[] => {
+  let items = counts.lists.get(list);
+  if (items === undefined) {
+    const found = resolvePointer(counts.view, list, "xml");
+    items = Array.isArray(found) ? found : [];
+    counts.lists.set(list, items);
+  }
+  return items;
+};
+
+const memberCount = (counts: ViewCounts, { list, tag, kind }: Counted) => {
+  const key = keyOf({ list, tag, ...(kind && { kind }) });
+  const cached = counts.members.get(key);
+  if (cached !== undefined) return cached;
+  const count = listAt(counts, list).filter(
+    (item) =>
+      isXmlElement(item) &&
+      item.name === tag &&
+      (kind === undefined || item.attributes[kind.key] === kind.value),
+  ).length;
+  counts.members.set(key, count);
+  return count;
+};
+
+const eachOwn = (
+  counts: ViewCounts,
+  list: string,
+  tag: string,
+  key: string,
+) => {
+  const id = `${list}\u0000${tag}\u0000${key}`;
+  const cached = counts.owned.get(id);
+  if (cached !== undefined) return cached;
+  const values = listAt(counts, list).flatMap((item) =>
+    isXmlElement(item) && item.name === tag ? [item.attributes[key]] : [],
+  );
+  const owned = values.length > 1 && new Set(values).size === values.length;
+  counts.owned.set(id, owned);
+  return owned;
+};
+
+const kindOf = (
+  counts: ViewCounts,
+  list: string,
+  member: JsonValue,
+  before?: JsonValue,
+) => {
+  if (!isXmlElement(member)) return undefined;
+  const key = Object.keys(member.attributes).find((name) =>
+    KIND_KEY.test(name),
+  );
+  const value = key === undefined ? undefined : member.attributes[key];
+  return key === undefined ||
+    typeof value !== "string" ||
+    value.includes("][") ||
+    eachOwn(counts, list, member.name, key) ||
+    (before !== undefined &&
+      (!isXmlElement(before) || before.attributes[key] !== value))
+    ? undefined
+    : { key, value };
+};
+
+const keyOf = ({ list, tag, kind }: Counted) =>
+  JSON.stringify([list, tag, kind?.key, kind?.value]);
+
+const mixed = ({ ends }: CountContext, list: string) =>
+  [ends.baseline, ends.final].some((view) => {
+    const owner = resolvePointer(
+      view,
+      list.slice(0, -"/children".length),
+      "xml",
+    );
+    return (
+      isXmlElement(owner) &&
+      owner.children.some(
+        (child) => typeof child === "string" && child.trim() !== "",
+      )
+    );
+  });
+
+const matchingOf = ({ tag, kind }: Counted) =>
+  `[name=${tag}]${kind === undefined ? "" : spellCondition({ prefix: "@", ...kind })}`;
+
+const countAt = (
+  context: CountContext,
+  counted: Counted,
+  equals: number,
+): Suggestion | undefined => {
+  const { ends, file } = context;
+  if (
+    !context.whole(ends.baseline, counted.list) ||
+    !context.whole(ends.final, counted.list) ||
+    mixed(context, counted.list)
+  )
+    return undefined;
+  return {
+    kind: "member_count",
+    file,
+    pointer: counted.list,
+    matching: matchingOf(counted),
+    equals,
+  };
+};
+
+const depth = ({ list }: Counted) => list.split("/").length;
+
+type EditedCount = Counted & { readonly seed: number; readonly end: number };
+
+const editedList = (
+  { ends }: CountContext,
+  cache: CountCache,
+  pointer: string,
+): EditedCount | undefined => {
+  const steps = listSteps(pointer, true);
+  for (const [index, step] of steps.entries()) {
+    const { list } = step;
+    const at = `${list}/${step.member}`;
+    const member = resolvePointer(ends.final, at, "xml");
+    const local = isXmlElement(member)
+      ? (member.name.split(":").at(-1) ?? member.name)
+      : "";
+    if (/^(?:itext|tspan|span)$/iu.test(local)) continue;
+    if (
+      !isXmlElement(member) ||
+      recordOfField(ends.final, step, steps.slice(index + 1)) !== undefined
+    )
+      continue;
+    const kind = kindOf(
+      countsFor(cache, ends.final),
+      list,
+      member,
+      resolvePointer(ends.baseline, at, "xml") ?? null,
+    );
+    const counted = { list, tag: member.name, ...(kind && { kind }) };
+    const seed = memberCount(countsFor(cache, ends.baseline), counted);
+    if (seed <= 1) continue;
+    const end = memberCount(countsFor(cache, ends.final), counted);
+    if (end > 1) return { ...counted, seed, end };
+  }
+  return undefined;
+};
+
+export const draftCounts = (
+  context: CountContext,
+  change: Pick<DesktopStateDifference, "added" | "changed" | "removed">,
+): { readonly checks: Suggestion[]; readonly guards: Suggestion[] } => {
+  const { ends } = context;
+  const cache = newCountCache();
+  const changed = new Map<string, Counted>();
+  const note = (pointer: string, view: JsonValue | null) => {
+    const list = listOf(pointer);
+    const value = resolvePointer(view, pointer, "xml");
+    if (
+      list === undefined ||
+      !isXmlElement(value) ||
+      context.noisy(pointer) ||
+      context.coveredRun(pointer, view) ||
+      context.covered(list.slice(0, -"/children".length))
+    )
+      return;
+    const kind = kindOf(countsFor(cache, view), list, value);
+    const counted = { list, tag: value.name, ...(kind && { kind }) };
+    changed.set(keyOf(counted), counted);
+  };
+  for (const pointer of change.added) note(pointer, ends.final);
+  for (const pointer of change.removed) note(pointer, ends.baseline);
+  const checks = [...changed.values()]
+    .toSorted((left, right) => depth(left) - depth(right))
+    .flatMap((counted) => {
+      const seed = memberCount(countsFor(cache, ends.baseline), counted);
+      const end = memberCount(countsFor(cache, ends.final), counted);
+      return seed !== end && Math.max(seed, end) > 1
+        ? (countAt(context, counted, end) ?? [])
+        : [];
+    })
+    // generation-cap: suggested count checks
+    .slice(0, MAX_COUNTS);
+  const changedTags = new Set(
+    [...changed.values()].map(({ list, tag }) => `${list}\u0000${tag}`),
+  );
+  const edited = new Map<string, EditedCount>();
+  for (const pointer of change.changed) {
+    const counted = context.noisy(pointer)
+      ? undefined
+      : editedList(context, cache, pointer);
+    if (
+      counted !== undefined &&
+      !context.covered(counted.list.slice(0, -"/children".length)) &&
+      !changedTags.has(`${counted.list}\u0000${counted.tag}`)
+    )
+      edited.set(keyOf(counted), counted);
+  }
+  const guards = [...edited.values()]
+    .toSorted((left, right) => depth(left) - depth(right))
+    .filter(({ seed, end }) => seed === end)
+    .flatMap((counted) => countAt(context, counted, counted.seed) ?? [])
+    // generation-cap: suggested count guards
+    .slice(0, MAX_COUNT_GUARDS);
+  return { checks, guards };
+};

@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createPackageVerifierCommands } from "../../lib/verify-package-commands.mjs";
+import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 
 import {
   artifactCliEvidence,
@@ -18,13 +17,12 @@ import { verifyDyldEnvironment } from "./dyld-environment.mjs";
 import { verifyDylibResolution } from "./macos-dylib-e2e.mjs";
 import { verifyMachOOccurrences } from "./macho-occurrences.mjs";
 import { verifyNativeProvenance } from "./native-provenance.mjs";
-
-const exec = promisify(execFile);
+import { VerifierFixture } from "../../lib/verifier-fixture.mjs";
 
 await preflightMacosBundleFixture();
-const root = await mkdtemp(join(tmpdir(), "rea-macos-bundle-"));
+const fixture = await VerifierFixture.open({ prefix: "rea-macos-bundle-" });
+const root = fixture.path;
 
-/** Bundle roles relative to the application root, independent of the container. */
 const anatomy = (projection, applicationRoot) => {
   const relative = (path) =>
     applicationRoot === "."
@@ -67,10 +65,34 @@ const EXPECTED_BUNDLES = [
   ["Contents/XPCServices/Svc.xpc", "xpc-service", "macos-deep", "."],
 ];
 
+const commands = await createPackageVerifierCommands({
+  workspace: {
+    path: root,
+    close: () => fixture.release(),
+  },
+});
+const exec = (command, args) =>
+  commands.exec(command, args, {
+    timeout: 120_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
 let report;
-try {
+await withVerifierCleanup(async () => {
   const { app, executable } = await buildMacosBundleFixture(root);
-  const nativeProvenance = await verifyNativeProvenance(app, executable);
+  const [nativeProvenance, dyldEnvironment] = await Promise.allSettled([
+    verifyNativeProvenance(app, executable),
+    verifyDyldEnvironment(root),
+  ]);
+  if (nativeProvenance.status === "rejected") {
+    if (dyldEnvironment.status === "rejected") {
+      throw new AggregateError(
+        [nativeProvenance.reason, dyldEnvironment.reason],
+        "Native provenance and dyld environment verification failed",
+      );
+    }
+    throw nativeProvenance.reason;
+  }
+  if (dyldEnvironment.status === "rejected") throw dyldEnvironment.reason;
   const machoOccurrences = await verifyMachOOccurrences(app, executable);
   const zip = join(root, "MacFixture.zip");
   await exec("/usr/bin/ditto", ["-c", "-k", "--keepParent", app, zip]);
@@ -79,8 +101,6 @@ try {
   await exec("/usr/bin/ditto", [app, join(staging, "MacFixture.app")]);
   await symlink("/Applications", join(staging, "Applications"));
   const dmg = join(root, "MacFixture.dmg");
-  // The default APFS image attaches as an image disk plus a synthesized
-  // container, which exercises detach of devices sharing one image.
   await exec("/usr/bin/hdiutil", [
     "create",
     "-quiet",
@@ -112,7 +132,23 @@ try {
       input,
     );
     const projection = evidence.normalized_result;
-    assert.equal(evidence.subject?.format, format);
+    const identity = evidence.subject?.identity;
+    if (format === "directory")
+      assert.deepEqual(
+        {
+          kind: identity?.kind,
+          algorithm: identity?.algorithm,
+          version: identity?.version,
+          sha256: identity?.sha256,
+        },
+        {
+          kind: "directory",
+          algorithm: "rea-directory-tree",
+          version: 1,
+          sha256: inventory.subject?.identity.sha256,
+        },
+      );
+    else assert.equal(identity?.format, format);
     assert.equal(projection.root_format, format);
     assert.deepEqual(projection.platforms, ["macos"]);
     assert.deepEqual(projection.application_roots, [applicationRoot]);
@@ -158,7 +194,6 @@ try {
   const { stdout: attached } = await exec("/usr/bin/hdiutil", ["info"]);
   assert.ok(!attached.includes(dmg), "DMG remained attached after inventory");
   const dylibs = await verifyDylibResolution(app);
-  const dyldEnvironment = await verifyDyldEnvironment(root);
 
   report = {
     ok: true,
@@ -168,12 +203,10 @@ try {
     containers: containers.map(({ format }) => format),
     bundles: EXPECTED_BUNDLES.length,
     dmg_detached: true,
-    native_provenance: nativeProvenance,
+    native_provenance: nativeProvenance.value,
     macho_occurrences: machoOccurrences,
     dylib_resolution: dylibs,
-    dyld_environment: dyldEnvironment,
+    dyld_environment: dyldEnvironment.value,
   };
-} finally {
-  await rm(root, { recursive: true, force: true });
-}
+}, [() => commands.close()]);
 process.stdout.write(`${JSON.stringify(report)}\n`);

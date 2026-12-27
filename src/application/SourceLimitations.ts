@@ -1,17 +1,15 @@
 import type {
   AnalysisOperation,
   ProviderIdentity,
-} from "./AnalysisProvider.js";
+} from "../ports/AnalysisProvider.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 
-/** One provider-owned caveat tied to the operation that reported it. */
 export interface SourceLimitation {
   readonly provider: ProviderIdentity;
   readonly operation: AnalysisOperation;
   readonly limitation: string;
 }
 
-/** Stable exact-provenance key for deduplication before rendering. */
 export const sourceLimitationKey = ({
   provider,
   operation,
@@ -25,7 +23,12 @@ export const sourceLimitationKey = ({
     limitation,
   ]);
 
-/** Render unique source caveats without losing their provider or operation. */
+export const sourceLimitationGroupKey = ({
+  provider,
+  limitation,
+}: Pick<SourceLimitation, "provider" | "limitation">): string =>
+  JSON.stringify([provider.id, provider.name, provider.version, limitation]);
+
 export const renderSourceLimitations = (
   limitations: readonly SourceLimitation[],
 ): string[] => {
@@ -38,12 +41,7 @@ export const renderSourceLimitations = (
     }
   >();
   for (const { provider, operation, limitation } of limitations) {
-    const key = JSON.stringify([
-      provider.id,
-      provider.name,
-      provider.version,
-      limitation,
-    ]);
+    const key = sourceLimitationGroupKey({ provider, limitation });
     const group = groups.get(key) ?? {
       provider,
       limitation,

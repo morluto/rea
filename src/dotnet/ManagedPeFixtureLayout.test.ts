@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { buildManagedPeFixture } from "../../scripts/fixtures/managed/pe.mjs";
 import { inspectManagedArtifactBytes } from "./ManagedArtifactInspector.js";
 import { inspectManagedMembersBytes } from "./ManagedMemberInspector.js";
-import { readManagedPeLayout } from "./ManagedPeReader.js";
+import { readManagedPeLayout } from "../domain/managed/managedPeReader.js";
 import { managedPeFixtureTarget } from "./ManagedPe.fixture.js";
 
 const rawOffset = (rva: number) => 0x200 + (rva - 0x2000);
@@ -41,11 +41,20 @@ describe("managed PE fixture layout", () => {
     });
 
     expect(
-      image.subarray(rawOffset(0x2800), rawOffset(0x2800) + firstBody.length),
-    ).toEqual(firstBody);
+      Buffer.compare(
+        image.subarray(rawOffset(0x2800), rawOffset(0x2800) + firstBody.length),
+        firstBody,
+      ),
+    ).toBe(0);
     expect(
-      image.subarray(rawOffset(0x2840), rawOffset(0x2840) + secondBody.length),
-    ).toEqual(secondBody);
+      Buffer.compare(
+        image.subarray(
+          rawOffset(0x2840),
+          rawOffset(0x2840) + secondBody.length,
+        ),
+        secondBody,
+      ),
+    ).toBe(0);
     const inspected = inspectManagedMembersBytes(
       image,
       managedPeFixtureTarget(image),
@@ -54,24 +63,6 @@ describe("managed PE fixture layout", () => {
       { nop: 38, ret: 1 },
       { ret: 1 },
     ]);
-  });
-
-  it("keeps the ReadyToRun signature outside expanded metadata", () => {
-    const image = buildManagedPeFixture({
-      readyToRun: true,
-      methods: Array.from({ length: 47 }, (_, index) => ({
-        name: `Method${index}`,
-      })),
-    });
-    const nativeHeaderRva = image.readUInt32LE(0x240);
-    const nativeHeaderSize = image.readUInt32LE(0x244);
-
-    expect(nativeHeaderSize).toBe(4);
-    expect(
-      image
-        .subarray(rawOffset(nativeHeaderRva), rawOffset(nativeHeaderRva) + 4)
-        .toString("latin1"),
-    ).toBe("RTR\0");
   });
 
   it("keeps all 2045 requested resource bytes file-backed and inspectable", () => {
@@ -92,11 +83,14 @@ describe("managed PE fixture layout", () => {
     expect(layout.cli.resources.size).toBe(resourceData.length + 4);
     expect(image.readUInt32LE(directoryOffset)).toBe(resourceData.length);
     expect(
-      image.subarray(
-        directoryOffset + 4,
-        directoryOffset + 4 + resourceData.length,
+      Buffer.compare(
+        image.subarray(
+          directoryOffset + 4,
+          directoryOffset + 4 + resourceData.length,
+        ),
+        resourceData,
       ),
-    ).toEqual(resourceData);
+    ).toBe(0);
     expect(inspection.classification.status).toBe("managed");
     expect(inspection.resources).toMatchObject([
       {

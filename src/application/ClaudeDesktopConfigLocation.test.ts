@@ -1,17 +1,20 @@
+import {
+  CLAUDE_DESKTOP_PACKAGE_FAMILY,
+  CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
+} from "../../tests/fixtures/claudeDesktop.js";
 import { basename, dirname, join, sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import {
-  CLAUDE_DESKTOP_PACKAGE_FAMILY,
   resolveWindowsClaudeDesktopLocation,
   type ClaudeDesktopLocationFileSystem,
 } from "./ClaudeDesktopConfigLocation.js";
 import {
   packagePrivateLauncherBlocker,
-  packagePrivateStorageFamily,
   redirectedWriteBlocker,
   type MsixPackageView,
+  windowsAppDataRoots,
 } from "./MsixPackageStorage.js";
 
 const home = join("/profile", "a");
@@ -20,6 +23,11 @@ const env = {
   LOCALAPPDATA: join(home, "AppData", "Local"),
 };
 const packages = join(env.LOCALAPPDATA, "Packages");
+const migratedDirectory = join(
+  env.LOCALAPPDATA,
+  "Claude-Data",
+  CLAUDE_DESKTOP_PACKAGE_FAMILY.toLowerCase(),
+);
 const appDataConfig = join(env.APPDATA, "Claude", "claude_desktop_config.json");
 const privateConfig = join(
   packages,
@@ -33,12 +41,30 @@ const privateConfig = join(
 const failure = (code: string): Error =>
   Object.assign(new Error(`${code}: injected`), { code });
 
-const file = { isFile: () => true };
+const file = { isFile: () => true, isDirectory: () => false };
+const folder = { isFile: () => false, isDirectory: () => true };
 const privateDirectory = dirname(privateConfig);
 const privatePreferences = join(privateDirectory, "Preferences");
 const appDataDirectory = dirname(appDataConfig);
 
-/** Package storage holding `privateFiles`; realpath decides the process view. */
+it.each([undefined, ""])(
+  "uses default AppData roots only for unset or empty values: %s",
+  (value) => {
+    expect(
+      windowsAppDataRoots(home, { APPDATA: value, LOCALAPPDATA: value }),
+    ).toEqual({ roaming: env.APPDATA, local: env.LOCALAPPDATA });
+  },
+);
+
+it.each([" root with trailing space ", "   "])(
+  "preserves a nonempty AppData root literally: %j",
+  (value) => {
+    expect(
+      windowsAppDataRoots(home, { APPDATA: value, LOCALAPPDATA: value }),
+    ).toEqual({ roaming: value, local: value });
+  },
+);
+
 const packagedFileSystem = (
   realpath: ClaudeDesktopLocationFileSystem["realpath"],
   privateFiles: readonly string[] = [privateConfig],
@@ -57,6 +83,128 @@ const packagedFileSystem = (
 });
 
 describe("Claude Desktop MSIX process view", () => {
+  const dataConfig = join(migratedDirectory, "claude_desktop_config.json");
+  const thirdPartyConfig = join(
+    env.LOCALAPPDATA,
+    "Claude-3p",
+    "claude_desktop_config.json",
+  );
+  const movedFileSystem = (
+    privateFiles: readonly string[],
+    extra: readonly string[] = [],
+  ): ClaudeDesktopLocationFileSystem => {
+    const fs = packagedFileSystem((path) => path, privateFiles);
+    return {
+      ...fs,
+      lstat: (path) =>
+        path === migratedDirectory
+          ? folder
+          : extra.includes(path)
+            ? file
+            : fs.lstat(path),
+    };
+  };
+
+  it.each([
+    ["only a handoff marker", [join(privateDirectory, ".user-data-left")]],
+    ["a stale private copy", [privateConfig]],
+  ])(
+    "reads the Claude-Data configuration once the package moved its data, with %s",
+    (_label, privateFiles) => {
+      expect(
+        resolveWindowsClaudeDesktopLocation(
+          home,
+          env,
+          movedFileSystem(privateFiles),
+        ),
+      ).toEqual({
+        ok: true,
+        value: {
+          configPath: dataConfig,
+          markerPath: join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY),
+          msixPackage: expect.objectContaining({
+            dataConfigPath: dataConfig,
+            privateConfigPath: privateConfig,
+            appDataConfigPath: appDataConfig,
+            processView: "direct",
+          }),
+        },
+      });
+    },
+  );
+
+  it("keeps the redirected process view when the package moved its data", () => {
+    const fs = movedFileSystem([privateConfig]);
+    expect(
+      resolveWindowsClaudeDesktopLocation(home, env, {
+        ...fs,
+        realpath: (path) => (path === appDataConfig ? privateConfig : path),
+      }),
+    ).toEqual({
+      ok: true,
+      value: expect.objectContaining({
+        configPath: dataConfig,
+        msixPackage: expect.objectContaining({ processView: "redirected" }),
+      }),
+    });
+  });
+
+  it("leaves the location unresolved beside a third-party deployment configuration", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        movedFileSystem([privateConfig], [thirdPartyConfig]),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: thirdPartyConfig,
+        message: expect.stringContaining(
+          `does not choose between ${dataConfig} and ${thirdPartyConfig}`,
+        ),
+        msixPackage: expect.objectContaining({ processView: "direct" }),
+      },
+    });
+  });
+
+  it("leaves the location unresolved when Claude-Data remains without its package", () => {
+    const fs = movedFileSystem([]);
+    expect(
+      resolveWindowsClaudeDesktopLocation(home, env, {
+        ...fs,
+        readdir: (path) => (path === packages ? [] : fs.readdir(path)),
+      }),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: dataConfig,
+        message: expect.stringContaining(
+          `MSIX package ${CLAUDE_DESKTOP_PACKAGE_FAMILY} is not installed for this Windows account`,
+        ),
+      },
+    });
+  });
+
+  it("reports a Claude-Data folder it cannot inspect instead of guessing", () => {
+    const fs = packagedFileSystem((path) => path);
+    expect(
+      resolveWindowsClaudeDesktopLocation(home, env, {
+        ...fs,
+        lstat: (path) => {
+          if (path === migratedDirectory) throw failure("EACCES");
+          return fs.lstat(path);
+        },
+      }),
+    ).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        path: migratedDirectory,
+        msixPackage: expect.objectContaining({ processView: "direct" }),
+      }),
+    });
+  });
+
   it("recognizes a process that sees the private copy at the AppData path", () => {
     const location = resolveWindowsClaudeDesktopLocation(
       home,
@@ -152,7 +300,480 @@ describe("Claude Desktop MSIX process view", () => {
   });
 });
 
+const privateRoaming = dirname(privateDirectory);
+
+const roamingFileSystem = (
+  files: readonly string[],
+  realpath: ClaudeDesktopLocationFileSystem["realpath"],
+  unreadable: readonly string[] = [],
+): ClaudeDesktopLocationFileSystem => {
+  const absolute = files.map((path) => join(privateRoaming, path));
+  const within = (path: string) => (entry: string) =>
+    entry.startsWith(`${path}${sep}`);
+  return {
+    readdir: (path, limit) => {
+      if (path === packages) return [CLAUDE_DESKTOP_PACKAGE_FAMILY];
+      if (
+        unreadable.some(
+          (folderPath) => join(privateRoaming, folderPath) === path,
+        )
+      )
+        throw failure("EACCES");
+      const below = absolute.filter(within(path));
+      if (path !== privateRoaming && below.length === 0)
+        throw failure("ENOENT");
+      return [
+        ...new Set(
+          below.map(
+            (entry) => entry.slice(path.length + 1).split(sep)[0] ?? "",
+          ),
+        ),
+      ].slice(0, limit);
+    },
+    lstat: (path) => {
+      if (absolute.includes(path)) return file;
+      if (absolute.some(within(path))) return folder;
+      throw failure("ENOENT");
+    },
+    realpath,
+  };
+};
+
+const viewOf = (fileSystem: ClaudeDesktopLocationFileSystem) => {
+  const location = resolveWindowsClaudeDesktopLocation(home, env, fileSystem);
+  return location.ok ? location.value.msixPackage?.processView : undefined;
+};
+
+describe("Claude Desktop MSIX process view from other roaming folders", () => {
+  const telemetry = join("turborepo", "telemetry.json");
+
+  it("compares a private file outside Claude Desktop's own folder", () => {
+    expect(viewOf(roamingFileSystem([telemetry], (path) => path))).toBe(
+      "direct",
+    );
+  });
+
+  it("recognizes a redirected view through that file", () => {
+    const fileSystem = roamingFileSystem([telemetry], (path) =>
+      path === join(env.APPDATA, telemetry)
+        ? join(privateRoaming, telemetry)
+        : path,
+    );
+    expect(viewOf(fileSystem)).toBe("redirected");
+  });
+
+  it("treats a private file missing at its AppData path as a direct view", () => {
+    const fileSystem = roamingFileSystem([telemetry], (path) => {
+      if (path === join(env.APPDATA, telemetry)) throw failure("ENOENT");
+      return path;
+    });
+    expect(viewOf(fileSystem)).toBe("direct");
+  });
+
+  it("skips a folder that cannot be listed and decides from another", () => {
+    const fileSystem = roamingFileSystem(
+      [join("Microsoft", "locked", "x"), telemetry],
+      (path) =>
+        path === join(env.APPDATA, telemetry)
+          ? join(privateRoaming, telemetry)
+          : path,
+      ["Microsoft"],
+    );
+    expect(viewOf(fileSystem)).toBe("redirected");
+  });
+
+  it("spreads its probes so a crowded folder cannot hide a redirected one", () => {
+    const crowded = Array.from({ length: 20 }, (_, index) =>
+      join("ghidra", `log-${String(index).padStart(2, "0")}`),
+    );
+    const compared: string[] = [];
+    const fileSystem = roamingFileSystem([...crowded, telemetry], (path) => {
+      compared.push(path);
+      return path === join(env.APPDATA, telemetry)
+        ? join(privateRoaming, telemetry)
+        : path;
+    });
+    expect(viewOf(fileSystem)).toBe("redirected");
+    expect(
+      compared.filter((path) =>
+        path.startsWith(join(privateRoaming, "ghidra")),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("stops after a bounded number of probes", () => {
+    const files = Array.from({ length: 30 }, (_, index) =>
+      join(`folder-${String(index).padStart(2, "0")}`, "file"),
+    );
+    const compared: string[] = [];
+    viewOf(
+      roamingFileSystem(files, (path) => {
+        compared.push(path);
+        return path;
+      }),
+    );
+    expect(
+      compared.filter((path) => path.startsWith(privateRoaming)),
+    ).toHaveLength(8);
+  });
+
+  it("keeps the view unknown when the roaming root has no private file", () => {
+    expect(viewOf(roamingFileSystem([], (path) => path))).toBe("unknown");
+  });
+});
+
+describe("Claude Desktop roaming enumeration budget", () => {
+  const entryLimit = 1024;
+
+  const measurePreferredProbes = (
+    files: readonly string[],
+    onListing: (path: string, limit: number | undefined) => void,
+  ) => {
+    const base = roamingFileSystem(files, (path) => path);
+    let inspected = 0;
+    const view = viewOf({
+      ...base,
+      readdir: (path, limit) => {
+        onListing(path, limit);
+        return base.readdir(path, limit);
+      },
+      lstat: (path) => {
+        if (
+          path.startsWith(`${join(privateRoaming, "Claude")}${sep}`) &&
+          !path.endsWith(join("Claude", "claude_desktop_config.json"))
+        )
+          inspected += 1;
+        return base.lstat(path);
+      },
+    });
+    return { view, inspected };
+  };
+  it("stops inspecting entries once its budget is spent", () => {
+    const folders = Array.from({ length: 1500 }, (_, index) =>
+      join(`folder-${String(index).padStart(4, "0")}`, "file"),
+    );
+    const fileSystem = roamingFileSystem(folders, (path) => path);
+    let enumerated = 0;
+    let inspected = 0;
+    const requested: (number | undefined)[] = [];
+    const view = viewOf({
+      ...fileSystem,
+      readdir: (path, limit) => {
+        if (path === privateRoaming) requested.push(limit);
+        const names = fileSystem.readdir(path, limit);
+        if (
+          path === privateRoaming ||
+          path.startsWith(`${privateRoaming}${sep}`)
+        )
+          enumerated += names.length;
+        return names;
+      },
+      lstat: (path) => {
+        if (dirname(path) === privateRoaming) inspected += 1;
+        return fileSystem.lstat(path);
+      },
+    });
+    expect(view).toBe("unknown");
+    expect(enumerated).toBe(1024);
+    expect(inspected).toBe(1024);
+    expect(requested).toEqual([1024]);
+  });
+
+  it("charges names materialized from an early queued leaf directory", () => {
+    const files = Array.from({ length: 64 * 1000 }, (_, index) =>
+      join(
+        `folder-${String(Math.floor(index / 1000)).padStart(2, "0")}`,
+        `file-${String(index % 1000).padStart(4, "0")}`,
+      ),
+    );
+    const base = roamingFileSystem(files, (path) => path);
+    let enumerated = 0;
+    const requests: Array<{ path: string; limit: number | undefined }> = [];
+    const view = viewOf({
+      ...base,
+      readdir: (path, limit) => {
+        const names = base.readdir(path, limit);
+        if (
+          path === privateRoaming ||
+          path.startsWith(`${privateRoaming}${sep}`)
+        ) {
+          enumerated += names.length;
+          requests.push({ path, limit });
+        }
+        return names;
+      },
+    });
+
+    expect(view).toBe("direct");
+    expect(enumerated).toBe(entryLimit);
+    expect(requests).toEqual([
+      { path: privateRoaming, limit: entryLimit },
+      {
+        path: join(privateRoaming, "folder-00"),
+        limit: entryLimit - 64,
+      },
+    ]);
+  });
+
+  it("bounds the preferred Claude folder before selecting its probes", () => {
+    const files = Array.from({ length: 1500 }, (_, index) =>
+      join("Claude", `file-${String(index).padStart(4, "0")}.log`),
+    );
+    const listed: number[] = [];
+    const { view, inspected } = measurePreferredProbes(files, (path, limit) => {
+      if (path === join(privateRoaming, "Claude") && limit !== undefined)
+        listed.push(limit);
+    });
+
+    expect(view).toBe("direct");
+    expect(listed).toEqual([1024]);
+    expect(inspected).toBe(16);
+  });
+
+  it("shares the entry budget between the preferred folder and fallback walk", () => {
+    const folders = Array.from({ length: 1500 }, (_, index) =>
+      join("Claude", `folder-${String(index).padStart(4, "0")}`, "file"),
+    );
+    const files = [...folders, join("turborepo", "telemetry.json")];
+    const listed: Array<{ path: string; limit: number | undefined }> = [];
+    const { view, inspected } = measurePreferredProbes(files, (path, limit) => {
+      listed.push({ path, limit });
+    });
+
+    expect(view).toBe("unknown");
+    expect(inspected).toBe(1024);
+    expect(
+      listed.filter(({ path }) => path === join(privateRoaming, "Claude")),
+    ).toEqual([{ path: join(privateRoaming, "Claude"), limit: 1024 }]);
+    expect(listed.some(({ path }) => path === privateRoaming)).toBe(false);
+  });
+});
+
+describe("Claude Desktop MSIX process view when a probe changes during the comparison", () => {
+  const telemetry = join("turborepo", "telemetry.json");
+
+  it("does not count a private file deleted during the comparison as a direct view", () => {
+    const fileSystem = roamingFileSystem([telemetry], (path) => path);
+    let deleted = false;
+    const view = viewOf({
+      ...fileSystem,
+      realpath: (path) => {
+        if (path !== join(env.APPDATA, telemetry)) return path;
+        deleted = true;
+        throw failure("ENOENT");
+      },
+      lstat: (path) => {
+        if (deleted && path === join(privateRoaming, telemetry))
+          throw failure("ENOENT");
+        return fileSystem.lstat(path);
+      },
+    });
+    expect(view).toBe("unknown");
+  });
+
+  it("does not count an ordinary copy reached after the private file was deleted as a direct view", () => {
+    const fileSystem = roamingFileSystem([telemetry], (path) => path);
+    let deleted = false;
+    const view = viewOf({
+      ...fileSystem,
+      realpath: (path) => {
+        // The redirected view falls through to the ordinary AppData copy.
+        if (path === join(env.APPDATA, telemetry)) deleted = true;
+        return path;
+      },
+      lstat: (path) => {
+        if (deleted && path === join(privateRoaming, telemetry))
+          throw failure("ENOENT");
+        return fileSystem.lstat(path);
+      },
+    });
+    expect(view).toBe("unknown");
+  });
+
+  it("recognizes a redirected view through a private file recreated during the comparison", () => {
+    const fileSystem = roamingFileSystem([telemetry], (path) => path);
+    let lookups = 0;
+    const view = viewOf({
+      ...fileSystem,
+      realpath: (path) => {
+        if (path !== join(env.APPDATA, telemetry)) return path;
+        lookups += 1;
+        if (lookups === 1) throw failure("ENOENT");
+        return join(privateRoaming, telemetry);
+      },
+    });
+    expect(view).toBe("redirected");
+  });
+
+  it("does not decide from a probe whose AppData lookups disagree", () => {
+    const fileSystem = roamingFileSystem([telemetry], (path) => path);
+    let lookups = 0;
+    const view = viewOf({
+      ...fileSystem,
+      realpath: (path) => {
+        if (path !== join(env.APPDATA, telemetry)) return path;
+        lookups += 1;
+        if (lookups === 1) throw failure("ENOENT");
+        return path;
+      },
+    });
+    expect(view).toBe("unknown");
+  });
+});
+
+describe("Microsoft Store Claude Desktop package", () => {
+  const store = join(packages, CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY);
+  const storeData = join(
+    env.LOCALAPPDATA,
+    "Claude-Data",
+    CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY.toLowerCase(),
+  );
+  const storeConfig = join(storeData, "claude_desktop_config.json");
+
+  const storeFileSystem = (
+    families: readonly string[],
+    folders: readonly string[],
+  ): ClaudeDesktopLocationFileSystem => ({
+    readdir: (path) => {
+      if (path === packages) return families;
+      throw failure("ENOENT");
+    },
+    lstat: (path) => {
+      if (!folders.includes(path)) throw failure("ENOENT");
+      return folder;
+    },
+    realpath: (path) => path,
+  });
+
+  it("reads the Claude-Data configuration once the package moved its data", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem([CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY], [storeData]),
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        configPath: storeConfig,
+        markerPath: store,
+        msixPackage: expect.objectContaining({
+          packageFamilyName: CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
+          dataConfigPath: storeConfig,
+        }),
+      },
+    });
+  });
+
+  it("reads its own data folder beside one the direct download left behind", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem(
+          [CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY],
+          [storeData, migratedDirectory],
+        ),
+      ),
+    ).toMatchObject({ ok: true, value: { configPath: storeConfig } });
+  });
+
+  it("leaves the location unresolved before the package moves its data", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem([CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY], []),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: store,
+        message: expect.stringContaining(
+          `does not fall back to ${appDataConfig}. If Claude Desktop has never been started, start it once`,
+        ),
+        msixPackage: expect.objectContaining({ processView: "unknown" }),
+      },
+    });
+  });
+
+  it("leaves the location unresolved while both packages are installed", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem(
+          [CLAUDE_DESKTOP_PACKAGE_FAMILY, CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY],
+          [storeData, migratedDirectory],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY),
+        message: expect.stringContaining(
+          `${join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY)} and ${store} holds more than one Claude Desktop package`,
+        ),
+      },
+    });
+  });
+
+  it("leaves the location unresolved when its data remains without the package", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem([], [storeData]),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: storeConfig,
+        message: expect.stringContaining(
+          `MSIX package ${CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY} is not installed for this Windows account`,
+        ),
+      },
+    });
+  });
+});
+
 describe("unresolved Claude Desktop package identity", () => {
+  it.each(["AnthropicPBC.Claude_abcdefghjkmnp", "Claude_fnn82j28hfe8t"])(
+    "refuses an unrecognized package deployment %s instead of selecting AppData",
+    (name) => {
+      const location = resolveWindowsClaudeDesktopLocation(home, env, {
+        readdir: () => [name],
+        lstat: () => file,
+        realpath: (path) => path,
+      });
+      expect(location).toMatchObject({
+        ok: false,
+        error: {
+          path: join(packages, name),
+          message: expect.stringContaining("does not fall back"),
+        },
+      });
+    },
+  );
+
+  it.each([
+    "Notes.AnthropicPBC.Claude_fnn82j28hfe8t",
+    "AnthropicPBC.Claude_fnn82j28hfe8t.backup",
+    "AnthropicPBCxClaude_fnn82j28hfe8t",
+  ])("does not treat %s as a Claude package family", (name) => {
+    const location = resolveWindowsClaudeDesktopLocation(home, env, {
+      readdir: () => [name],
+      lstat: () => {
+        throw failure("ENOENT");
+      },
+      realpath: (path) => path,
+    });
+    expect(location).toEqual({
+      ok: true,
+      value: { configPath: appDataConfig, markerPath: appDataDirectory },
+    });
+  });
+
   it("reports unreadable package storage instead of assuming AppData", () => {
     const location = resolveWindowsClaudeDesktopLocation(home, env, {
       readdir: () => {
@@ -173,8 +794,8 @@ describe("unresolved Claude Desktop package identity", () => {
   it("reports an uninspectable private copy instead of choosing a file", () => {
     const location = resolveWindowsClaudeDesktopLocation(home, env, {
       readdir: () => [CLAUDE_DESKTOP_PACKAGE_FAMILY],
-      lstat: () => {
-        throw failure("EPERM");
+      lstat: (path) => {
+        throw failure(path === privateConfig ? "EPERM" : "ENOENT");
       },
       realpath: (path) => path,
     });
@@ -217,15 +838,19 @@ describe("package-private REA launchers", () => {
     "rea.mjs",
   );
 
-  it("names the package that privately stores a path", () => {
-    expect(packagePrivateStorageFamily(stored, packages)).toBe(
-      CLAUDE_DESKTOP_PACKAGE_FAMILY,
-    );
-    expect(packagePrivateStorageFamily(launcher, packages)).toBeUndefined();
+  it("blocks private cache paths without treating other package paths as private", () => {
+    const identity = (path: string) => path;
     expect(
-      packagePrivateStorageFamily(
-        join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY, "LocalState", "x"),
+      packagePrivateLauncherBlocker([stored], packages, identity),
+    ).toContain(CLAUDE_DESKTOP_PACKAGE_FAMILY);
+    expect(
+      packagePrivateLauncherBlocker([launcher], packages, identity),
+    ).toBeUndefined();
+    expect(
+      packagePrivateLauncherBlocker(
+        [join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY, "LocalState", "x")],
         packages,
+        identity,
       ),
     ).toBeUndefined();
   });

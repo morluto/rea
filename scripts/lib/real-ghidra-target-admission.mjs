@@ -13,7 +13,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** Verify changed-source admission and retained private database identity through MCP. */
 export async function verifyGhidraTargetAdmission({
   call,
   reject,
@@ -88,7 +87,10 @@ export async function verifyGhidraTargetAdmission({
       (await call("binary_session")).analysis_run.run_id,
       before.analysis_run.run_id,
     );
-    const dossier = await call("analyze_function", { procedure: entry });
+    const dossier = await call("analyze_function", {
+      procedure: entry,
+      detail: "complete",
+    });
     const instruction = await call("inspect_native_instruction", {
       address: entry,
     });
@@ -106,15 +108,18 @@ export async function verifyGhidraTargetAdmission({
         instruction,
       );
       assert.equal(
-        (await call("resolve_containing_procedure", { address })).procedure
-          .address,
+        (
+          await call("resolve_containing_procedure", {
+            detail: "complete",
+            address,
+          })
+        ).procedure.address,
         entry,
       );
     }
-    // Imported facts belong to the captured bytes even if the caller's path disappears.
     await rm(source);
     assert.deepEqual(
-      await call("analyze_function", { procedure: entry }),
+      await call("analyze_function", { procedure: entry, detail: "complete" }),
       dossier,
     );
     assert.deepEqual(
@@ -146,6 +151,7 @@ async function verifySourceReadFailures({
     ...(permissionDenied ? ["permission"] : []),
   ];
   for (const scenario of scenarios) {
+    await call("close_binary");
     await call("open_binary", { path: source, provider_id: "ghidra" });
     const before = await call("binary_session");
     if (scenario === "permission") await chmod(source, 0);

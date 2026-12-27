@@ -43,7 +43,6 @@ export const createBomArtifact = async (
   return archive;
 };
 
-/** The oracle parses original UTF-8 bytes with their BOM retained. */
 export const expectBomSourceRange = (
   graph: JavaScriptApplicationGraph,
   fixture: (typeof bomSourceCases)[number],

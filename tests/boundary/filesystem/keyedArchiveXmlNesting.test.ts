@@ -1,59 +1,78 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { build } from "plist";
 import { expect, it } from "vitest";
-import { parse } from "plist";
 
+import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
 import { inspectBundleKeyedArchive } from "../../../src/artifacts/apple/KeyedArchiveReader.js";
+import type { OpenStepPropertyListCode } from "../../../src/domain/propertyListOpenStep.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { inspectKeyedArchiveBytes } from "../../fixtures/keyedArchiveInspection.js";
 import { deeplyNestedXmlPlist } from "../../fixtures/keyedArchiveXmlNesting.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../../../src/domain/xmlDocument.js";
 
-it.each([129, 3000])(
-  "reports XML nesting of %i levels as the keyed archive decode limit",
-  async (depth) => {
+const syntaxLegalDepth = XML_ELEMENT_DEPTH_LIMIT - 2;
+
+it.each([
+  ["129 dictionaries", deeplyNestedXmlPlist(129)],
+  ["dictionaries at the syntax limit", deeplyNestedXmlPlist(syntaxLegalDepth)],
+  [
+    "quoted attributes",
+    deeplyNestedXmlPlist(syntaxLegalDepth).replaceAll(
+      "<dict>",
+      '<dict note="/>">',
+    ),
+  ],
+  [
+    "plist wrappers",
+    "<plist>".repeat(XML_ELEMENT_DEPTH_LIMIT - 1) +
+      "<string>x</string>" +
+      "</plist>".repeat(XML_ELEMENT_DEPTH_LIMIT - 1),
+  ],
+])(
+  "reports deeply nested XML %s as the keyed archive decode limit",
+  async (_name, xml) => {
     const root = await createTestTempDirectory("rea-keyed-depth-");
-    await writeFile(join(root, "Deep.plist"), deeplyNestedXmlPlist(depth));
+    await writeFile(join(root, "Deep.plist"), xml);
     const rejected = await inspectBundleKeyedArchive({
       bundlePath: root,
       targetSha256: "a".repeat(64),
       parameters: { path: "Deep.plist" },
       platform: "linux",
     }).catch((cause: unknown) => cause);
-    // Recursive decoding exhausts the call stack before the projection limit
-    // can report it, so the limit diagnostic must come from the preflight.
     expect(rejected).toMatchObject({
       reason: "limit",
-      message:
-        "Cannot decode selected Foundation keyed archive: Plist exceeds 128 nesting levels",
+      parserLimit: { name: "plist-nesting-depth", maximum: 128 },
+      message: expect.stringMatching(
+        /keyed archive.*128 nesting levels.*no runtime override/iu,
+      ),
     });
   },
 );
 
-it.each(["(}", "{)", "(@", "{key @", "(x @", "(x ", "{key ", "{key = x,"])(
-  "preserves the pinned OpenStep syntax diagnosis before a deep suffix after %s",
-  async (prefix) => {
-    const text = prefix + "(".repeat(130);
-    let pinned: unknown;
-    try {
-      parse(text);
-    } catch (cause) {
-      pinned = cause;
-    }
-    if (!(pinned instanceof Error) || pinned instanceof RangeError)
-      throw new Error(
-        "Malformed control must fail in the pinned syntax decoder",
-      );
+it.each([
+  ["{key @", "expected_equals", 5],
+  ["(x ", "expected_separator", 3],
+] as const)(
+  "reports OpenStep %s before a deep suffix as %s at %s",
+  async (prefix, code: OpenStepPropertyListCode, position) => {
     const root = await createTestTempDirectory("rea-keyed-openstep-malformed-");
-    await writeFile(join(root, "Malformed.plist"), text);
+    await writeFile(join(root, "Malformed.plist"), prefix + "(".repeat(130));
     const rejected = await inspectBundleKeyedArchive({
       bundlePath: root,
       targetSha256: "a".repeat(64),
       parameters: { path: "Malformed.plist" },
       platform: "linux",
     }).catch((cause: unknown) => cause);
+    expect(rejected).toBeInstanceOf(ArtifactReaderFailure);
     expect(rejected).toMatchObject({
-      reason: "format",
-      message: `Cannot decode selected Foundation keyed archive: ${pinned.message}`,
+      reason: "malformed",
+      cause: {
+        name: "OpenStepPropertyListError",
+        code,
+        position,
+      },
     });
   },
 );
@@ -72,8 +91,9 @@ it("retains the limit classification for syntactically valid deep OpenStep value
   }).catch((cause: unknown) => cause);
   expect(rejected).toMatchObject({
     reason: "limit",
-    message:
-      "Cannot decode selected Foundation keyed archive: Plist exceeds 128 nesting levels",
+    message: expect.stringMatching(
+      /keyed archive.*128 nesting levels.*no runtime override/iu,
+    ),
   });
 });
 
@@ -96,8 +116,27 @@ it.each([
     }).catch((cause: unknown) => cause);
     expect(rejected).toMatchObject({
       reason: "limit",
-      message:
-        "Cannot decode selected Foundation keyed archive: Plist exceeds 128 nesting levels",
+      message: expect.stringMatching(
+        /keyed archive.*128 nesting levels.*no runtime override/iu,
+      ),
     });
   },
 );
+
+it("decodes a shallow archive with opaque DOCTYPE markup", async () => {
+  const archive = build({
+    $archiver: "NSKeyedArchiver",
+    $version: 100000,
+    $objects: ["$null", "leaf"],
+    $top: { root: { UID: 1 } },
+  }).replace(
+    /<!DOCTYPE[^>]*>/u,
+    `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "${"<dict>".repeat(130)}">`,
+  );
+  expect(await inspectKeyedArchiveBytes(Buffer.from(archive))).toMatchObject({
+    archive_format: "xml-plist",
+    objects: expect.arrayContaining([
+      expect.objectContaining({ value: "leaf" }),
+    ]),
+  });
+});

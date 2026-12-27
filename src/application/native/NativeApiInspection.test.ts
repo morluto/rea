@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { functionDossierSchema } from "../../domain/hopperValues.js";
+import { functionDossierSchema } from "../../domain/native/functionDossier.js";
 import { ghidraFunctionDossier } from "../../domain/ghidraValues.fixture.js";
 import { nativeApiBoundarySchema } from "../../domain/native/nativeApiBoundary.js";
-import { projectNativeApiInspection } from "./NativeApiInspection.js";
+import {
+  EMPTY_RECOVERED_PARAMETERS,
+  projectNativeApiInspection,
+} from "./NativeApiInspection.js";
 
 describe("native API switch uncertainty", () => {
   it("reports an unevidenced default path independently of known numeric cases", () => {
@@ -136,5 +139,90 @@ describe("native API inspection", () => {
         ],
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("native API parameter lists", () => {
+  const withParameterList = (parameterList: unknown) => {
+    const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
+    const boundary = dossier.native_api;
+    if (boundary?.available !== true)
+      throw new TypeError("Ghidra native API fixture is unavailable");
+    const { parameter_list: _omitted, ...older } = boundary;
+    return functionDossierSchema.parse({
+      ...dossier,
+      native_api:
+        parameterList === undefined
+          ? older
+          : { ...boundary, parameter_list: parameterList },
+    });
+  };
+  const variadicUnknown =
+    "Which arguments do callers pass after the 0 fixed parameter(s), and where are they stored?";
+
+  it.each([
+    { basis: "signature", variadic: false },
+    { basis: "signature", variadic: true },
+    undefined,
+  ])("does not infer a recovery attempt from an empty list with %j", (list) => {
+    const inspection = projectNativeApiInspection(withParameterList(list));
+    expect(
+      inspection.substeps.flatMap((step) => step.observations),
+    ).not.toContain(EMPTY_RECOVERED_PARAMETERS);
+  });
+
+  it("keeps the recovered parameter when the list is populated", () => {
+    const original = functionDossierSchema.parse(ghidraFunctionDossier());
+    const boundary = original.native_api;
+    if (boundary?.available !== true)
+      throw new TypeError("Ghidra native API fixture is unavailable");
+    const dossier = functionDossierSchema.parse({
+      ...original,
+      native_api: {
+        ...boundary,
+        parameters: [
+          { ...boundary.return_type, role: "parameter", ordinal: 0, name: "n" },
+        ],
+      },
+    });
+    const inspection = projectNativeApiInspection(dossier);
+    expect(inspection.boundary).toMatchObject({
+      parameters: [{ name: "n" }],
+      parameter_list: { basis: "recovered" },
+    });
+    expect(
+      inspection.substeps.flatMap((step) => step.observations),
+    ).not.toContain(EMPTY_RECOVERED_PARAMETERS);
+  });
+
+  it("names the unreported variable arguments of a variadic prototype", () => {
+    const inspection = projectNativeApiInspection(
+      withParameterList({ basis: "signature", variadic: true }),
+    );
+    expect(inspection.boundary).toMatchObject({
+      parameter_list: { basis: "signature", variadic: true },
+    });
+    expect(inspection.residual_unknowns).toContain(variadicUnknown);
+  });
+
+  it("keeps the fixed-parameter count unknown for a recovered variadic list", () => {
+    const unknowns = projectNativeApiInspection(
+      withParameterList({ basis: "recovered", variadic: true }),
+    ).residual_unknowns;
+    expect(unknowns).not.toContain(variadicUnknown);
+    expect(unknowns).toContain(
+      "How many fixed parameters precede the variable arguments, which arguments do callers pass, and where are they stored?",
+    );
+  });
+
+  it.each([
+    { basis: "signature", variadic: false },
+    { basis: "recovered", variadic: false },
+    undefined,
+  ])("adds no variable-argument unknown for %j", (parameterList) => {
+    expect(
+      projectNativeApiInspection(withParameterList(parameterList))
+        .residual_unknowns,
+    ).not.toContain(variadicUnknown);
   });
 });

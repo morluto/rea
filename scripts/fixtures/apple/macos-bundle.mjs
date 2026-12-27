@@ -5,15 +5,13 @@ import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 
-/** Commands the macOS bundle fixture needs from Command Line Tools. */
-export const MACOS_BUNDLE_FIXTURE_COMMANDS = [
+const MACOS_BUNDLE_FIXTURE_COMMANDS = [
   ["/usr/bin/xcrun", ["--find", "clang"]],
   ["/usr/bin/xcrun", ["--find", "codesign"]],
   ["/usr/bin/ditto", ["-h"]],
   ["/usr/bin/hdiutil", ["help"]],
 ];
 
-/** Fail with the missing command name before building any fixture. */
 export async function preflightMacosBundleFixture() {
   if (process.platform !== "darwin")
     throw new Error(
@@ -23,7 +21,6 @@ export async function preflightMacosBundleFixture() {
     try {
       await exec(command, arguments_);
     } catch (cause) {
-      // `ditto -h` and `hdiutil help` exit non-zero while printing usage.
       if (cause?.code === "ENOENT")
         throw new Error(
           `macOS bundle verification requires ${command} ${arguments_.join(" ")}`,
@@ -61,7 +58,6 @@ const write = async (path, text) => {
   await writeFile(path, text);
 };
 
-/** Compile one C source beneath `root/sources` into `output`. */
 const clang = async (root, { name, source, output, flags = [] }) => {
   const sourcePath = join(root, "sources", `${name}.c`);
   await write(sourcePath, source);
@@ -78,7 +74,6 @@ const clang = async (root, { name, source, output, flags = [] }) => {
 
 const PROGRAM = `int main(void) { return 0; }\n`;
 
-/** A versioned framework whose own rpath supplies a second `libchain.dylib`. */
 const buildCoreFramework = async (root, frameworks) => {
   const core = join(frameworks, "Core.framework");
   const version = join(core, "Versions", "A");
@@ -138,11 +133,6 @@ const char *core_chain(void) { return sibling_value() == 7 ? chain_variant() : "
   return join(version, "Core");
 };
 
-/**
- * The main executable. It searches a missing `Overrides` rpath before
- * `Frameworks`, weakly links a library deleted after linking, and
- * delay-links a library, which the linker encodes as `dylib_use_command`.
- */
 const buildMainExecutable = async (root, contents, coreBinary) => {
   const gone = join(contents, "Frameworks", "libgone.dylib");
   await clang(root, {
@@ -188,7 +178,6 @@ int main(void) {
   return executable;
 };
 
-/** One `Contents/`-layout bundle with a trivial executable. */
 const buildNestedBundle = async (root, { bundle, executable, plist }) => {
   await clang(root, {
     name: executable,
@@ -206,7 +195,6 @@ const buildNestedBundles = async (root, contents, coreBinary) => {
 int main(void) { return core_chain()[0] == 'b'; }
 `,
     output: join(service, "MacOS", "Svc"),
-    // An absolute rpath outside the bundle precedes the bundled framework.
     flags: [
       "-Wl,-rpath,/opt/rea-fixture-absent/lib",
       "-Wl,-rpath,@executable_path/../../../../Frameworks",
@@ -229,7 +217,6 @@ int main(void) { return core_chain()[0] == 'b'; }
   });
 };
 
-/** A privileged helper, its launchd plists, and a non-bundle helper tool. */
 const buildLaunchItems = async (root, contents) => {
   await clang(root, {
     name: "privileged-helper",
@@ -262,11 +249,6 @@ const buildLaunchItems = async (root, contents) => {
   });
 };
 
-/**
- * Build `MacFixture.app` with every bundle role and dylib-loading shape REA
- * projects. The main executable prints which `libchain.dylib` copy dyld
- * selected, so callers can compare static resolution with a real load.
- */
 export async function buildMacosBundleFixture(root) {
   const app = join(root, "MacFixture.app");
   const contents = join(app, "Contents");

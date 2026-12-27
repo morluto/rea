@@ -1,1 +1,13 @@
 npm run check:fast
+
+base=$(git merge-base HEAD origin/main 2>/dev/null || true)
+if [ -n "$base" ] &&
+  git diff --quiet "$base" HEAD -- src ':(exclude)**/*.test.ts'; then
+  exit 0
+fi
+npm run verify:advertised-schemas
+summaries=scripts/verify/advertised-schemas/tools
+if [ -n "$(git status --porcelain -- "$summaries")" ]; then
+  echo "Commit the updated files in $summaries before pushing." >&2
+  exit 1
+fi

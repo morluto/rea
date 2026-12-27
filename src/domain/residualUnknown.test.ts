@@ -7,6 +7,24 @@ import {
   updateResidualUnknown,
 } from "./residualUnknown.js";
 
+it("defaults omitted authority, confidence, environment, probes and relationships", () => {
+  expect(
+    recordUnknownInputSchema.parse({
+      question: "Does this branch need an external service?",
+      severity: "medium",
+      domain: "protocol",
+    }),
+  ).toMatchObject({
+    required_authority: null,
+    required_confidence: "inferred",
+    required_environment: null,
+    recommended_probes: [],
+    relationships: [],
+    supporting_evidence_ids: [],
+    contradicting_evidence_ids: [],
+  });
+});
+
 it("accepts complete unknown questions, environment details and probe guidance", () => {
   const longText = "x".repeat(4_097);
   const parsed = recordUnknownInputSchema.parse({
@@ -170,4 +188,21 @@ it("keeps generated revisions subject to state and relationship validation", () 
       mutationId,
     ),
   ).toThrow(/An unknown cannot relate to itself/u);
+});
+
+it("accepts an unknown scoped to a normalized function conclusion", () => {
+  const comparisonId = `ev_${"c".repeat(64)}`;
+  const scoped = recordUnknownInputSchema.parse({
+    ...input,
+    domain: "function-comparison",
+    supporting_evidence_ids: [comparisonId],
+    comparison_conclusion_scope: {
+      comparison_evidence_id: comparisonId,
+      dimensions: ["assembly_normalized", "pseudocode_normalized"],
+    },
+  });
+  const created = createResidualUnknown(scoped, mutationId, scopeDigest);
+  expect(
+    residualUnknownSchema.parse(created).comparison_conclusion_scope,
+  ).toEqual(scoped.comparison_conclusion_scope);
 });

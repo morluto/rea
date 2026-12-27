@@ -4,9 +4,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
-/** Exercise owned Windows stdin through its production Writable and native boundary. */
 export async function verifyWindowsProtocolInput(packageRoot, workspace) {
-  const { WindowsOwnedProcess } = await import(
+  const { WindowsOwnedProcess, quoteWindowsProcessArgument } = await import(
     pathToFileURL(join(packageRoot, "dist/windows/WindowsOwnedProcess.js"))
   );
   const { requireWindowsNativeAuthority } = await import(
@@ -17,7 +16,11 @@ export async function verifyWindowsProtocolInput(packageRoot, workspace) {
   const launch = (script) => acquire(WindowsOwnedProcess, workspace, script);
   const echo = await verifyEcho(launch);
   const cancellation = await verifyBlockedCancellation(launch);
-  await verifyNativePendingWrite(native, workspace);
+  await verifyNativePendingWrite(
+    native,
+    workspace,
+    quoteWindowsProcessArgument,
+  );
   const { JadxMcpTransport } = await import(
     pathToFileURL(join(packageRoot, "dist/android/JadxMcpTransport.js"))
   );
@@ -81,7 +84,6 @@ async function verifyEcho(launch) {
       writable = acquired.child.stdin.write(bytes, (cause) =>
         cause ? reject(cause) : resolve(),
       );
-      // The native worker owns its copy before returning to the caller.
       bytes.fill(0x5a);
     });
     assert.equal(
@@ -143,9 +145,7 @@ async function verifyBlockedCancellation(launch) {
   }
 }
 
-async function verifyNativePendingWrite(native, workspace) {
-  const quote = (value) =>
-    `"${value.replace(/(\\*)"/gu, '$1$1\\"').replace(/(\\+)$/u, "$1$1")}"`;
+async function verifyNativePendingWrite(native, workspace, quote) {
   const child = native.call("process_spawn", [
     process.execPath,
     [process.execPath, "-e", "setInterval(() => {}, 1000)"]
@@ -184,7 +184,6 @@ async function verifyNativePendingWrite(native, workspace) {
       /does not belong to REA/u,
     );
   } finally {
-    // The worker retains its handle/buffer after the JS resource closes.
     native.call("process_close", [child.handle]);
   }
   const failure = await deadline(rejected);

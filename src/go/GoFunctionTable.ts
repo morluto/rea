@@ -3,34 +3,41 @@ import type {
   GoFunctionTable,
 } from "../domain/go/goFunctionTable.js";
 import {
-  GoBinaryFormatFailure,
-  GoBinaryResourceFailure,
-  GoBinaryReader,
-  goUtf8,
+  BinaryFormatFailure,
+  BinaryReader,
+  BinaryResourceFailure,
   mappedFileOffset,
-  type GoBinaryContainer,
-  type GoImageSection,
-} from "./GoBinaryContainer.js";
+  requireBinaryTableBudget,
+  type BinaryContainer,
+  type ImageSection,
+} from "../domain/binaryContainer.js";
+import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
+import { assertArtifactReadLength } from "../resources/index.js";
 
 const FUNCTION_BYTES = 8 * 1024 * 1024;
 const NAME_BYTES = 1024 * 1024;
 const MAPPING_COMPARISONS = 4 * 1024 * 1024;
+const ROWS_PER_BATCH = 128;
 
-/** Computational work admission is counted separately from byte budgets. */
-export class GoFunctionMappingLimit extends Error {
-  readonly maximum_comparisons = MAPPING_COMPARISONS;
-  constructor() {
-    super(
-      "Go function address checks exceed the cumulative mapping-comparison budget",
-    );
-    this.name = "GoFunctionMappingLimit";
-  }
+export const GO_FUNCTION_LIMITS = {
+  representation: "go_function_representation_bytes",
+  names: "go_function_name_search_bytes",
+  mappings: "go_function_mapping_comparisons",
+} as const;
+
+type ElfSection = Extract<ImageSection, { format: "elf" }>;
+
+interface GoFunctionTableOptions {
+  readonly structureBytes?: number | undefined;
+  readonly checkActive?: (() => void) | undefined;
+  readonly pause?: (() => Promise<void>) | undefined;
 }
 
 const unavailable = (
   reason: "not-found" | "unsupported" | "malformed",
   limitation: string,
-  section?: GoImageSection,
+  section?: ElfSection,
 ): GoFunctionTable => ({
   state: "unavailable",
   table:
@@ -43,13 +50,12 @@ const unavailable = (
 });
 
 function malformed(detail: string): never {
-  throw new GoBinaryFormatFailure("malformed", `Go pclntab: ${detail}`);
+  throw new BinaryFormatFailure("malformed", `Go pclntab: ${detail}`);
 }
 
-/** Prove the whole declared section has one file-backed virtual identity. */
 const verifySection = (
-  container: GoBinaryContainer,
-  section: GoImageSection,
+  container: BinaryContainer,
+  section: ElfSection,
 ): void => {
   let address: bigint | undefined;
   for (const mapping of container.mappings) {
@@ -73,11 +79,12 @@ const verifySection = (
     malformed("section is not covered by a unique file-backed load mapping");
 };
 
-/** Read only a proven ELF64/amd64 Go 1.20-layout table; never search arbitrary bytes for a magic. */
-export const readGoFunctionTable = (
-  bytes: Buffer,
-  container: GoBinaryContainer,
-): GoFunctionTable => {
+export const readGoFunctionTable = async (
+  source: ByteSource,
+  container: BinaryContainer,
+  options?: GoFunctionTableOptions,
+): Promise<GoFunctionTable> => {
+  options?.checkActive?.();
   if (
     container.format !== "elf" ||
     container.bits !== 64 ||
@@ -88,13 +95,14 @@ export const readGoFunctionTable = (
       "unsupported",
       "Function-table inspection currently covers ELF64 little-endian amd64 images only.",
     );
-  if (container.elf_type !== 2)
+  if (container.elf.type !== 2)
     return unavailable(
       "unsupported",
       "Relocatable, PIE and shared images require additional text-base/relocation facts.",
     );
   const tables = container.sections.filter(
-    (section) => section.name === ".gopclntab",
+    (section): section is ElfSection =>
+      section.format === "elf" && section.name === ".gopclntab",
   );
   const section = tables[0];
   if (section === undefined)
@@ -114,19 +122,37 @@ export const readGoFunctionTable = (
       "The .gopclntab section is ambiguous, unbacked, compressed, writable or shorter than its header.",
     );
   try {
-    const reader = new GoBinaryReader(bytes, true);
-    reader.table(BigInt(section.offset), 1, section.size, "Go pclntab section");
+    if (section.offset < 0 || section.size > source.size - section.offset)
+      malformed("section range leaves the file");
     verifySection(container, section);
-    if (reader.u32(section.offset) !== 0xffff_fff1)
+    requireBinaryTableBudget(
+      BigInt(section.size),
+      "Go pclntab section",
+      options?.structureBytes,
+    );
+    const bytes = await readByteSourceSlice(
+      source,
+      section.offset,
+      section.size,
+    );
+    assertArtifactReadLength(
+      "Go pclntab section",
+      section.offset,
+      section.size,
+      bytes.length,
+    );
+    options?.checkActive?.();
+    const reader = new BinaryReader(bytes, true, "Go pclntab");
+    if (reader.u32(0) !== 0xffff_fff1)
       return unavailable(
         "unsupported",
         "Only the Go 1.20 pclntab magic/layout is decoded; other layouts remain unknown.",
         section,
       );
-    return decodeTable(bytes, reader, container, section);
+    return await decodeTable(reader, container, section, options);
   } catch (cause: unknown) {
-    if (!(cause instanceof GoBinaryFormatFailure)) throw cause;
-    return unavailable(cause.kind, cause.message, section);
+    if (!(cause instanceof BinaryFormatFailure)) throw cause;
+    return unavailable("malformed", cause.message, section);
   }
 };
 
@@ -139,44 +165,34 @@ interface TableFacts {
   readonly tableEnd: number;
 }
 
-const tableFacts = (
-  reader: GoBinaryReader,
-  section: GoImageSection,
-): TableFacts => {
-  const start = section.offset;
-  const end = start + section.size;
-  if (
-    reader.u16(start + 4) !== 0 ||
-    reader.bytes[start + 6] !== 1 ||
-    reader.bytes[start + 7] !== 8
-  )
+const tableFacts = (reader: BinaryReader): TableFacts => {
+  const end = reader.bytes.length;
+  if (reader.u16(4) !== 0 || reader.u8(6) !== 1 || reader.u8(7) !== 8)
     malformed(
       "header padding, instruction quantum or pointer width is invalid",
     );
-  const count = reader.word(start + 8, 64);
-  if (count * 256n > BigInt(FUNCTION_BYTES))
-    throw new GoBinaryResourceFailure(
-      "structure",
-      FUNCTION_BYTES,
+  const count = reader.word(8, 64);
+  const representation = count * 256n;
+  if (representation > BigInt(FUNCTION_BYTES))
+    throw representationLimit(
       "Go function records exceed the 8 MiB representation admission budget",
+      representation,
     );
-  const offsets = [3, 4, 5, 6, 7].map((word) =>
-    reader.word(start + 8 + word * 8, 64),
-  );
+  const offsets = [32, 40, 48, 56, 64].map((offset) => reader.word(offset, 64));
   let previous = 72n;
   for (const offset of offsets) {
-    if (offset < previous || offset > BigInt(section.size))
+    if (offset < previous || offset > BigInt(end))
       malformed("subtable offsets are unordered or leave the section");
     previous = offset;
   }
-  const names = start + Number(offsets[0]);
-  const namesEnd = start + Number(offsets[1]);
-  const functions = start + Number(offsets[4]);
+  const names = Number(offsets[0]);
+  const namesEnd = Number(offsets[1]);
+  const functions = Number(offsets[4]);
   const tableEnd = functions + (Number(count) * 2 + 1) * 4;
   if (tableEnd > end) malformed("declared function table leaves the section");
   return {
     count: Number(count),
-    textStart: reader.word(start + 24, 64),
+    textStart: reader.word(24, 64),
     names,
     namesEnd,
     functions,
@@ -184,20 +200,49 @@ const tableFacts = (
   };
 };
 
-const decodeTable = (
-  bytes: Buffer,
-  reader: GoBinaryReader,
-  container: GoBinaryContainer,
-  section: GoImageSection,
-): GoFunctionTable => {
-  const facts = tableFacts(reader, section);
-  if (
-    facts.count *
-      (container.mappings.length * 2 + container.zero_fills.length) >
-    MAPPING_COMPARISONS
-  )
-    throw new GoFunctionMappingLimit();
-  const texts = container.sections.filter((item) => item.name === ".text");
+const representationLimit = (message: string, required: number | bigint) =>
+  new BinaryResourceFailure(
+    "structure",
+    FUNCTION_BYTES,
+    message,
+    GO_FUNCTION_LIMITS.representation,
+    "bytes",
+    required,
+  );
+
+const nameSearchLimit = (required: number) =>
+  new BinaryResourceFailure(
+    "structure",
+    NAME_BYTES,
+    "Go function names exceed the cumulative 1 MiB search budget",
+    GO_FUNCTION_LIMITS.names,
+    "bytes",
+    { lowerBound: required },
+  );
+
+const decodeTable = async (
+  reader: BinaryReader,
+  container: BinaryContainer,
+  section: ElfSection,
+  options: GoFunctionTableOptions | undefined,
+): Promise<GoFunctionTable> => {
+  const { bytes } = reader;
+  const facts = tableFacts(reader);
+  const mappingComparisons =
+    facts.count * (container.mappings.length * 2 + container.zero_fills.length);
+  if (mappingComparisons > MAPPING_COMPARISONS)
+    throw new BinaryResourceFailure(
+      "search",
+      MAPPING_COMPARISONS,
+      "Go function address checks exceed the cumulative mapping-comparison budget",
+      GO_FUNCTION_LIMITS.mappings,
+      undefined,
+      mappingComparisons,
+    );
+  const texts = container.sections.filter(
+    (item): item is ElfSection =>
+      item.format === "elf" && item.name === ".text",
+  );
   const text = texts[0];
   if (
     texts.length !== 1 ||
@@ -207,27 +252,24 @@ const decodeTable = (
   )
     malformed("a unique file-backed .text section is required");
   verifySection(container, text);
-  if (
-    mappedFileOffset(
-      container.mappings,
-      text.address,
-      1,
-      container.zero_fills,
-    ) !== text.offset
-  )
-    malformed("declared .text address disagrees with its file mapping");
   let remainingNames = NAME_BYTES;
   let remainingOutput = FUNCTION_BYTES - facts.count * 256;
   const entries: GoFunctionEntry[] = [];
   for (let index = 0; index < facts.count; index++) {
+    if (index % ROWS_PER_BATCH === 0) {
+      if (index !== 0) await options?.pause?.();
+      options?.checkActive?.();
+    }
     const row = facts.functions + index * 8;
     const entry = reader.u32(row);
     if (entry >= reader.u32(row + 8))
       malformed("function entry offsets are not strictly increasing");
+    if (entry >= text.size)
+      malformed("function entry is outside the mapped .text section");
     const data = facts.functions + reader.u32(row + 4);
     if (
       data < facts.tableEnd ||
-      data > section.offset + section.size - 8 ||
+      data > bytes.length - 8 ||
       reader.u32(data) !== entry
     )
       malformed(
@@ -239,28 +281,17 @@ const decodeTable = (
     const limit = Math.min(facts.namesEnd, name + remainingNames + 1);
     const length = bytes.subarray(name, limit).indexOf(0);
     if (length < 0) {
-      if (limit < facts.namesEnd)
-        throw new GoBinaryResourceFailure(
-          "structure",
-          NAME_BYTES,
-          "Go function names exceed the cumulative 1 MiB search budget",
-        );
+      if (limit < facts.namesEnd) throw nameSearchLimit(NAME_BYTES + 1);
       malformed("function name is unterminated");
     }
     if (length === 0) malformed("function name is empty");
     remainingNames -= length + 1;
     remainingOutput -= length * 6;
-    if (remainingNames < 0)
-      throw new GoBinaryResourceFailure(
-        "structure",
-        NAME_BYTES,
-        "Go function names exceed the cumulative 1 MiB search budget",
-      );
+    if (remainingNames < 0) throw nameSearchLimit(NAME_BYTES - remainingNames);
     if (remainingOutput < 0)
-      throw new GoBinaryResourceFailure(
-        "structure",
-        FUNCTION_BYTES,
+      throw representationLimit(
         "Go function names exceed representation admission capacity",
+        FUNCTION_BYTES - remainingOutput,
       );
     const address = text.address + BigInt(entry);
     if (address > 0xffff_ffff_ffff_ffffn)
@@ -271,15 +302,20 @@ const decodeTable = (
       1,
       container.zero_fills,
     );
-    if (fileOffset < text.offset || fileOffset >= text.offset + text.size)
-      malformed("function entry is outside the mapped .text section");
+    if (fileOffset !== text.offset + entry)
+      malformed("function entry disagrees with its .text section file offset");
+    const decodedName = decodeUtf8PreservingBomOrNull(
+      bytes.subarray(name, name + length),
+    );
+    if (decodedName === null)
+      malformed("function name contains malformed UTF-8");
     entries.push({
-      name: goUtf8(bytes.subarray(name, name + length), "Go function name"),
+      name: decodedName,
       entry_address: `0x${address.toString(16)}`,
       file_offset: fileOffset,
-      table_row_offset: row,
-      function_data_offset: data,
-      name_location: { offset: name, bytes: length },
+      table_row_offset: section.offset + row,
+      function_data_offset: section.offset + data,
+      name_location: { offset: section.offset + name, bytes: length },
     });
   }
   return {

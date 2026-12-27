@@ -1,9 +1,9 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { connectFixtureClient } from "../support/mcp/mcpFixture.js";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { createAnalysisExecution } from "../../src/application/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../src/ports/AnalysisProvider.js";
 import { AnalysisInputError } from "../../src/domain/analysisErrorCore.js";
 import { jsonObjectSchema } from "../../src/domain/jsonValue.js";
 import { ok } from "../../src/domain/result.js";
@@ -18,15 +18,12 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-const connect = async (server: EvidenceMcpServer) => {
-  const client = new Client({ name: "selected-delivery", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  return client;
-};
+const connect = (server: EvidenceMcpServer) =>
+  connectFixtureClient(
+    server,
+    { name: "selected-delivery", version: "1" },
+    resources,
+  );
 
 it("keeps independent server budgets for successful results and oversized errors after environment mutation", async () => {
   const smallBudget = STDIO_DEFAULT_MAX_BUFFER_SIZE;
@@ -69,7 +66,6 @@ it("keeps independent server budgets for successful results and oversized errors
   largeEnvironment.REA_MCP_MAX_RESPONSE_BYTES = String(smallBudget);
   vi.stubEnv("REA_MCP_MAX_RESPONSE_BYTES", "invalid-ambient-after-selection");
 
-  // Error text alone exceeds the small budget and fits the large one.
   const diagnostic = "observed failure ".repeat(
     Math.ceil((smallBudget + 65536) / 17),
   );
@@ -149,13 +145,15 @@ it("keeps independent server budgets for successful results and oversized errors
   expect(large.delivery.resultBudgetBytes).toBe(largeBudget - 1024);
 });
 
-it("snapshots the runtime-selected environment before optional loading and reuses it for replacement servers", async () => {
+it("keeps the selected input and response budgets on replacement servers after optional loading", async () => {
   const selected = {
+    REA_MCP_MAX_INPUT_ELEMENTS: "6",
     REA_MCP_MAX_RESPONSE_BYTES: String(2 * STDIO_DEFAULT_MAX_BUFFER_SIZE),
     REA_BROWSER_EXECUTABLE: "/selected/browser",
     REA_LOG_LEVEL: "silent",
   };
   const observed: EvidenceMcpServer[] = [];
+  const selectedDeliveries = new Set<EvidenceMcpServer["delivery"]>();
   let shutdown: (() => void) | undefined;
   let finishClose: (() => void) | undefined;
   const closed = new Promise<void>((resolve) => {
@@ -165,9 +163,11 @@ it("snapshots the runtime-selected environment before optional loading and reuse
     "REA_MCP_MAX_RESPONSE_BYTES",
     String(STDIO_DEFAULT_MAX_BUFFER_SIZE),
   );
+  vi.stubEnv("REA_MCP_MAX_INPUT_ELEMENTS", "7");
   const code = await run({
     env: selected,
     loadOptionalProviders: async () => {
+      selected.REA_MCP_MAX_INPUT_ELEMENTS = "7";
       selected.REA_MCP_MAX_RESPONSE_BYTES = "invalid-after-start";
       selected.REA_BROWSER_EXECUTABLE = "/mutated/browser";
       return {};
@@ -177,13 +177,16 @@ it("snapshots the runtime-selected environment before optional loading and reuse
         "/selected/browser",
       );
       expect(Object.isFrozen(options?.environment)).toBe(true);
+      if (options?.delivery === undefined)
+        throw new Error("Missing runtime delivery");
+      selectedDeliveries.add(options.delivery);
       const server = createServer(source, options);
       observed.push(server);
       return server;
     },
     serve: (factory) => {
-      factory({ era: "modern" });
-      factory({ era: "legacy" });
+      expect(factory({ era: "modern" })).toBe(observed[0]);
+      expect(factory({ era: "legacy" })).toBe(observed[1]);
       return {
         close: async () => {
           await Promise.all(observed.map((server) => server.close()));
@@ -201,14 +204,22 @@ it("snapshots the runtime-selected environment before optional loading and reuse
     },
   });
   expect(code).toBe(0);
-  expect(observed).toHaveLength(2);
-  expect(observed[0]?.delivery).toBe(observed[1]?.delivery);
-  expect(observed[0]?.delivery.resultBudgetBytes).toBe(
-    2 * STDIO_DEFAULT_MAX_BUFFER_SIZE - 1024,
-  );
   if (shutdown === undefined)
     throw new Error("Missing runtime shutdown handler");
-  shutdown();
-  await closed;
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    expect(observed).toHaveLength(2);
+    expect(selectedDeliveries.size).toBe(1);
+    for (const { delivery } of observed) {
+      expect(delivery.resultBudgetBytes).toBe(
+        2 * STDIO_DEFAULT_MAX_BUFFER_SIZE - 1024,
+      );
+      expect(delivery.retainedEvidenceRecovery("fixture").next).toEqual({
+        operation: "export_evidence_bundle",
+      });
+    }
+  } finally {
+    shutdown();
+    await closed;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
 });

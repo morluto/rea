@@ -1,33 +1,46 @@
-import { z } from "zod";
-import type { Evidence } from "../evidence.js";
+import type { z } from "zod";
 
-/** Prefix caller paths on a nested Zod validation boundary. */
-export const parseAtPath = <Value>(
-  parse: (input: unknown) => Value,
+import { AnalysisInputError } from "../analysisErrorCore.js";
+import { projectInputIssues } from "../inputIssueProjection.js";
+import type { Evidence } from "../evidence.js";
+import {
+  safeParseEvidence,
+  unsupportedEvidenceFormatError,
+} from "../evidenceValidation.js";
+import { isUnsupportedEvidenceFormat } from "../evidenceFormat.js";
+
+const OPERATION = "reconcile_javascript_runtime";
+
+export const parseInputAtPath = <Schema extends z.ZodType>(
+  schema: Schema,
   input: unknown,
   path: readonly (string | number)[],
-): Value => {
-  try {
-    return parse(input);
-  } catch (cause: unknown) {
-    if (cause instanceof z.ZodError)
-      throw new z.ZodError(
-        cause.issues.map((issue) => ({
-          ...issue,
-          path: [...path, ...issue.path],
-        })),
-      );
-    throw cause;
-  }
+): z.output<Schema> => {
+  const parsed = schema.safeParse(input);
+  if (!parsed.success)
+    throw inputErrorAtPath(parsed.error.issues, input, path, parsed.error);
+  return parsed.data;
 };
 
-/** Represent one semantic caller constraint as a standard validation issue. */
+export const authenticateRuntimeEvidence = (
+  input: unknown,
+  path: readonly (string | number)[],
+): Evidence => {
+  const parsed = safeParseEvidence(input);
+  if (parsed.ok) return parsed.value;
+  if (isUnsupportedEvidenceFormat(parsed.error))
+    throw unsupportedEvidenceFormatError(parsed.error);
+  throw inputErrorAtPath(parsed.error.issues, input, path, parsed.error);
+};
+
 export const invalidInput = (
   path: readonly (string | number)[],
   message: string,
-): z.ZodError => new z.ZodError([{ code: "custom", path: [...path], message }]);
+): AnalysisInputError =>
+  new AnalysisInputError(OPERATION, undefined, [
+    { path: [...path], reason: "invalid_value", message },
+  ]);
 
-/** Verify an authenticated Evidence record against one runtime workflow. */
 export const assertEvidenceIdentity = (
   evidence: Evidence,
   expected: {
@@ -55,3 +68,18 @@ export const assertEvidenceIdentity = (
       `Evidence does not match the supported ${expected.operation} contract`,
     );
 };
+
+const inputErrorAtPath = (
+  issues: readonly z.core.$ZodIssue[],
+  input: unknown,
+  path: readonly (string | number)[],
+  cause: unknown,
+): AnalysisInputError =>
+  new AnalysisInputError(
+    OPERATION,
+    { cause },
+    projectInputIssues(issues, input).map((issue) => ({
+      ...issue,
+      path: [...path, ...issue.path],
+    })),
+  );

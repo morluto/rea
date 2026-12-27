@@ -1,105 +1,133 @@
+import { browserUrlTargetIdentity } from "../domain/browserObservation.js";
 import { z } from "zod";
-import type { ExecutionOptions } from "./AnalysisProvider.js";
-import type { WebRuntimePort } from "./WebRuntimePort.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
+import type { WebRuntimePort } from "../ports/WebRuntimePort.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisCancelledError,
   AnalysisOutputError,
+  cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
-import { jsonObjectSchema, jsonValueSchema } from "../domain/jsonValue.js";
-import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
-import { err, ok, type Result } from "../domain/result.js";
+import { err, type Result } from "../domain/result.js";
 import {
-  observeWebExecutionInputSchema,
   webExecutionSchema,
+  webExecutionObservationSchema,
+  type ObserveWebExecutionInput,
 } from "../domain/webExecution.js";
 import {
-  inspectWebEventListenersInputSchema,
   webEventListenersSchema,
+  webEventListenersObservationSchema,
+  type InspectWebEventListenersInput,
 } from "../domain/webEventListeners.js";
+import {
+  completeProviderEvidence,
+  keepIncompleteObservation,
+} from "./ProviderOperationExecution.js";
 
-/** Shared public workflows keep instrumentation and listener inspection independently selectable. */
 export class WebRuntimeService {
   constructor(readonly provider: WebRuntimePort) {}
 
-  /** Observe externally triggered execution; selection authorizes the declared instrumentation. */
   async observe(
-    rawInput: unknown,
+    input: ObserveWebExecutionInput,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const operation = "observe_web_execution";
-    const parsed = parseInput(
-      observeWebExecutionInputSchema,
-      rawInput,
-      operation,
-      options,
-    );
-    if (!parsed.ok) return parsed;
-    const result = await this.provider.observeExecution(parsed.value, options);
-    if (!result.ok) return result;
+    if (options?.signal?.aborted)
+      return err(cancelledBy(operation, options.signal));
+    const result = await this.provider.observeExecution(input, options);
+    if (!result.ok)
+      return this.retainRuntimePartial(
+        result.error,
+        operation,
+        "Provider retained a non-JSON incomplete execution observation.",
+        (partial) => {
+          if (!("instrumentation" in partial) || !("window" in partial))
+            return undefined;
+          const verified = webExecutionObservationSchema.safeParse(partial);
+          if (!verified.success) return undefined;
+          return this.evidence(operation, input, verified.data);
+        },
+      );
     const verified = webExecutionSchema.safeParse(result.value);
     if (!verified.success)
       return err(new AnalysisOutputError(operation, verified.error.message));
-    if (
-      verified.data.target.target_id !== parsed.value.target_id ||
-      verified.data.window.requested_ms !== parsed.value.observation_ms
-    )
-      return err(
-        new AnalysisOutputError(
-          operation,
-          "Provider changed the selected target or requested window.",
-        ),
-      );
-    return this.evidence(operation, parsed.value, verified.data, options);
+    return this.evidence(operation, input, verified.data, options);
   }
 
-  /** Inspect one selected node's listener declarations without dispatching an event. */
   async inspect(
-    rawInput: unknown,
+    input: InspectWebEventListenersInput,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const operation = "inspect_web_event_listeners";
-    const parsed = parseInput(
-      inspectWebEventListenersInputSchema,
-      rawInput,
-      operation,
-      options,
-    );
-    if (!parsed.ok) return parsed;
-    const result = await this.provider.inspectEventListeners(
-      parsed.value,
-      options,
-    );
-    if (!result.ok) return result;
+    if (options?.signal?.aborted)
+      return err(cancelledBy(operation, options.signal));
+    const result = await this.provider.inspectEventListeners(input, options);
+    if (!result.ok)
+      return this.retainRuntimePartial(
+        result.error,
+        operation,
+        "Provider retained a non-JSON incomplete event-listener observation.",
+        (partial) => {
+          if (!("selected_node" in partial) || !("listeners" in partial))
+            return undefined;
+          const verified =
+            webEventListenersObservationSchema.safeParse(partial);
+          if (!verified.success) return undefined;
+          return this.evidence(operation, input, verified.data);
+        },
+      );
     const verified = webEventListenersSchema.safeParse(result.value);
     if (!verified.success)
       return err(new AnalysisOutputError(operation, verified.error.message));
-    if (
-      verified.data.target.target_id !== parsed.value.target_id ||
-      verified.data.selected_node.selector !== parsed.value.selector
-    )
-      return err(
-        new AnalysisOutputError(
-          operation,
-          "Provider changed the selected target or node selector.",
-        ),
-      );
-    return this.evidence(operation, parsed.value, verified.data, options);
+    return this.evidence(operation, input, verified.data, options);
+  }
+
+  private retainRuntimePartial(
+    error: AnalysisError,
+    operation: string,
+    nonJsonReason: string,
+    promote: (
+      partial: NonNullable<AnalysisError["partialObservation"]>,
+    ) => Result<Evidence, AnalysisError> | undefined,
+  ): Result<Evidence, AnalysisError> {
+    const partial = error.partialObservation;
+    if (partial !== undefined && !("evidence_id" in partial)) {
+      const evidence = promote(partial);
+      if (evidence !== undefined) {
+        if (evidence.ok) {
+          error.partialObservation = evidence.value;
+          return err(error);
+        }
+      }
+    }
+    return err(keepIncompleteObservation(error, operation, nonJsonReason));
   }
 
   private evidence(
     operation: string,
-    input:
-      | z.infer<typeof observeWebExecutionInputSchema>
-      | z.infer<typeof inspectWebEventListenersInputSchema>,
+    input: ObserveWebExecutionInput | InspectWebEventListenersInput,
     result:
-      | z.infer<typeof webExecutionSchema>
-      | z.infer<typeof webEventListenersSchema>,
+      | z.infer<typeof webExecutionObservationSchema>
+      | z.infer<typeof webEventListenersObservationSchema>,
     options?: ExecutionOptions,
   ): Result<Evidence, AnalysisError> {
-    if (options?.signal?.aborted)
-      return err(new AnalysisCancelledError(operation));
+    if (
+      result.target.target_id !== input.target_id ||
+      ("observation_ms" in input &&
+        (!("window" in result) ||
+          result.window.requested_ms !== input.observation_ms)) ||
+      ("selector" in input &&
+        (!("selected_node" in result) ||
+          result.selected_node.selector !== input.selector))
+    )
+      return err(
+        new AnalysisOutputError(
+          operation,
+          "observation_ms" in input
+            ? "Provider changed the selected target or requested window."
+            : "Provider changed the selected target or node selector.",
+        ),
+      );
     if (
       input.allowed_origins.length > 0 &&
       !input.allowed_origins.includes(result.target.origin)
@@ -110,34 +138,21 @@ export class WebRuntimeService {
           "Provider returned a document outside the selected origin scope.",
         ),
       );
-    return ok(
-      createEvidence(undefined, this.provider.identity(), {
-        predicateType: `rea.${operation.replaceAll("_", "-")}`,
-        operation,
-        parameters: jsonObjectSchema.parse(input),
-        result: jsonValueSchema.parse(result),
-        confidence: "observed",
-        authority: "external-service",
-        limitations: result.limitations,
-      }),
+    return completeProviderEvidence(
+      createEvidence(
+        browserUrlTargetIdentity(result.target.initial_url),
+        this.provider.identity(),
+        {
+          predicateType: `rea.${operation.replaceAll("_", "-")}`,
+          operation,
+          parameters: { ...input, cdp_endpoint: input.cdp_endpoint.recorded },
+          result,
+          confidence: "observed",
+          authority: "external-service",
+          limitations: result.limitations,
+        },
+      ),
+      options?.signal,
     );
   }
 }
-
-const parseInput = <T>(
-  schema: z.ZodType<T>,
-  rawInput: unknown,
-  operation: string,
-  options: ExecutionOptions | undefined,
-): Result<T, AnalysisError> => {
-  if (options?.signal?.aborted)
-    return err(new AnalysisCancelledError(operation));
-  const parsed = schema.safeParse(rawInput);
-  return parsed.success
-    ? ok(parsed.data)
-    : err(
-        analysisInputErrorFromIssues(operation, parsed.error.issues, rawInput, {
-          cause: parsed.error,
-        }),
-      );
-};

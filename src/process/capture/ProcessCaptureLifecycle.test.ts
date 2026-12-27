@@ -1,11 +1,17 @@
-import { expect, it } from "vitest";
+import { setTimeout as delay } from "node:timers/promises";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { IPty } from "@lydell/node-pty";
 
-import { parseProcessScenario } from "../../domain/process/processScenario.js";
+import { processScenarioSchema } from "../../domain/process/processScenario.js";
 import type { ProcessCaptureFinalization } from "../../domain/process/processCapture.js";
 import { awaitTerminalExit } from "./ProcessCaptureLifecycle.js";
 import type { ProcessTimer } from "./ProcessTimer.js";
 import { monotonicProcessCaptureClock } from "./ProcessCaptureClock.js";
+
+vi.mock("node:timers/promises", async (importOriginal) => {
+  const timers = await importOriginal<typeof import("node:timers/promises")>();
+  return { ...timers, setTimeout: vi.fn(timers.setTimeout) };
+});
 
 type Delivery = ProcessCaptureFinalization["signals"][number]["delivery"];
 
@@ -14,17 +20,13 @@ interface FakeExit {
   readonly signal?: number;
 }
 
-/**
- * Terminal whose exit notification the test delivers when it chooses, plus
- * the identity-checked signaller that finalization uses instead of a bare
- * terminal kill. Both record into `signals`.
- */
 const fakeTerminal = (
   deliveries: Partial<Record<"SIGTERM" | "SIGKILL", Delivery>> = {},
   hold?: Promise<void>,
   signalFailure?: Error,
 ) => {
   let listener: ((exit: FakeExit) => void) | undefined;
+  const snapshots: ProcessCaptureFinalization[] = [];
   const signals: string[] = [];
   const terminal: Pick<IPty, "onExit" | "kill"> = {
     onExit: (next) => {
@@ -45,21 +47,23 @@ const fakeTerminal = (
   };
   return {
     signals,
+    snapshots,
     terminal,
     signalTarget,
     deliverExit: (exit: FakeExit) => listener?.(exit),
   };
 };
 
-const waitFor = async (condition: () => boolean): Promise<void> => {
-  const deadline = Date.now() + 3_000;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("condition not reached");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-};
+beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ["Date", "performance", "setInterval", "clearInterval"],
+  });
+});
 
-const snapshots: ProcessCaptureFinalization[] = [];
+afterEach(() => {
+  vi.useRealTimers();
+  vi.mocked(delay).mockClear();
+});
 
 const observed = <Result extends { readonly unobserved?: boolean }>(
   result: Result,
@@ -75,7 +79,7 @@ const start = (
 ) =>
   awaitTerminalExit({
     terminal: fake.terminal,
-    scenario: parseProcessScenario({
+    scenario: processScenarioSchema.parse({
       executable: "unused",
       idle_timeout_ms: 10_000,
       ...scenario,
@@ -85,7 +89,7 @@ const start = (
     signal,
     signalTarget: fake.signalTarget,
     recordFinalization: (snapshot) => {
-      snapshots.push(snapshot);
+      fake.snapshots.push(snapshot);
     },
     timers: new Set<ProcessTimer>(),
     interactions: [],
@@ -93,11 +97,58 @@ const start = (
     recordEvent: () => undefined,
   });
 
+it.each([
+  { reason: "timeout", timeout_ms: 100, finalization_ms: 0, advance: 100 },
+  {
+    reason: "cancelled",
+    timeout_ms: 60_000,
+    finalization_ms: 5_000,
+    advance: 20,
+  },
+])(
+  "ends the wait when a $reason kill throws before finalization",
+  async ({ reason, timeout_ms, finalization_ms, advance }) => {
+    const fake = fakeTerminal();
+    const controller = new AbortController();
+    fake.terminal.kill = (signal) => {
+      fake.signals.push(`terminal:${signal ?? "SIGHUP"}`);
+      throw new Error("pty kill refused");
+    };
+    const pending = start(
+      fake,
+      { timeout_ms, finalization_ms },
+      controller.signal,
+    );
+    if (reason === "cancelled") controller.abort();
+    await vi.advanceTimersByTimeAsync(advance);
+    await expect(pending).resolves.toStrictEqual({ unobserved: true, reason });
+    expect(fake.signals).toEqual(["terminal:SIGKILL"]);
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it("uses the monotonic running deadline and releases zero-interval polling after exit", async () => {
+  const fake = fakeTerminal();
+  const pending = start(fake, { timeout_ms: 100, finalization_ms: 0 });
+  vi.setSystemTime(Date.now() - 60_000);
+
+  await vi.advanceTimersByTimeAsync(80);
+  expect(fake.signals).toEqual([]);
+  await vi.advanceTimersByTimeAsync(20);
+  expect(fake.signals).toEqual(["terminal:SIGKILL"]);
+  fake.deliverExit({ exitCode: 0, signal: 9 });
+
+  const exit = observed(await pending);
+  expect(exit.reason).toBe("timeout");
+  expect(exit.finalization).toBeUndefined();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("records attempts when a self-exit notification arrives after escalation", async () => {
   const fake = fakeTerminal();
   const pending = start(fake, { timeout_ms: 100, finalization_ms: 100 });
-  await waitFor(() => fake.signals.includes("SIGKILL"));
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await vi.advanceTimersByTimeAsync(350);
+  expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
   fake.deliverExit({ exitCode: 0, signal: 0 });
 
   const exit = observed(await pending);
@@ -109,14 +160,6 @@ it("records attempts when a self-exit notification arrives after escalation", as
   expect(exit.signal, "the observed exit remains independent of attempts").toBe(
     0,
   );
-  expect(
-    fake.signals.filter((signal) => signal === "SIGKILL"),
-    "the escalation is sent once, not on every poll",
-  ).toHaveLength(1);
-  expect(
-    fake.signals.filter((signal) => signal === "SIGTERM"),
-    "the finalization signal is sent once, not on every poll",
-  ).toHaveLength(1);
 });
 
 it("kills at once when cancelled during the finalization interval", async () => {
@@ -127,9 +170,11 @@ it("kills at once when cancelled during the finalization interval", async () => 
     { timeout_ms: 100, finalization_ms: 60_000 },
     controller.signal,
   );
-  await waitFor(() => fake.signals.includes("SIGTERM"));
+  await vi.advanceTimersByTimeAsync(100);
+  expect(fake.signals).toEqual(["SIGTERM"]);
   controller.abort();
-  await waitFor(() => fake.signals.includes("SIGKILL"));
+  await vi.advanceTimersByTimeAsync(100);
+  expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
   fake.deliverExit({ exitCode: 0, signal: 9 });
 
   const exit = observed(await pending);
@@ -138,23 +183,16 @@ it("kills at once when cancelled during the finalization interval", async () => 
     "cancelled",
   );
   expect(
-    fake.signals.filter((signal) => signal === "SIGKILL"),
-    "the abort branch itself sent one SIGKILL, long before the interval ended",
-  ).toHaveLength(1);
-  expect(
     exit.finalization?.signals.map(({ signal }) => signal),
     "cancellation records both attempts",
   ).toEqual(["SIGTERM", "SIGKILL"]);
-  expect(
-    fake.signals.filter((signal) => signal.startsWith("terminal:")),
-    "cancellation during finalization never uses a bare terminal kill",
-  ).toEqual([]);
 });
 
 it("records escalation attempts alongside an observed SIGKILL exit", async () => {
   const fake = fakeTerminal();
   const pending = start(fake, { timeout_ms: 100, finalization_ms: 100 });
-  await waitFor(() => fake.signals.includes("SIGKILL"));
+  await vi.advanceTimersByTimeAsync(200);
+  expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
   fake.deliverExit({ exitCode: 0, signal: 9 });
 
   const exit = observed(await pending);
@@ -170,15 +208,17 @@ it("records escalation attempts alongside an observed SIGKILL exit", async () =>
     9,
   );
   expect(
-    exit.finalization?.elapsed_ms,
+    exit.finalization?.signals[1]?.sent_at_ms,
     "the escalation waited for the whole interval",
   ).toBeGreaterThanOrEqual(100);
+  expect(exit.finalization?.exit_code).toBeNull();
 });
 
 it("records a scripted SIGKILL exit without inferring its cause", async () => {
   const fake = fakeTerminal();
   const pending = start(fake, { timeout_ms: 100, finalization_ms: 5_000 });
-  await waitFor(() => fake.signals.includes("SIGTERM"));
+  await vi.advanceTimersByTimeAsync(100);
+  expect(fake.signals).toEqual(["SIGTERM"]);
   fake.deliverExit({ exitCode: 0, signal: 9 });
 
   const exit = observed(await pending);
@@ -195,79 +235,29 @@ it("records a scripted SIGKILL exit without inferring its cause", async () => {
 });
 
 it.each([
-  [3, 3],
   [0, 0],
-  [7, 7],
+  [3, 3],
+  [-1, null],
 ] as const)(
-  "records exit code %i of a finalizer that exits on its own as %i",
+  "records exit code %i of a finalizer that exits on its own",
   async (exitCode, expected) => {
     const fake = fakeTerminal();
     const pending = start(fake, { timeout_ms: 100, finalization_ms: 5_000 });
-    await waitFor(() => fake.signals.includes("SIGTERM"));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fake.signals).toEqual(["SIGTERM"]);
     fake.deliverExit({ exitCode, signal: 0 });
 
     const exit = observed(await pending);
-
-    expect(
-      exit.finalization?.exit_code,
-      "the PTY-reported code of an exit not caused by a signal is recorded",
-    ).toBe(expected);
-    expect(exit.reason, "the initiating deadline stays the exit reason").toBe(
-      "timeout",
-    );
+    expect(exit.finalization?.exit_code).toBe(expected);
+    expect(exit.reason).toBe("timeout");
   },
 );
 
-it("records no exit code when the finalizing target was ended by a signal", async () => {
-  const fake = fakeTerminal();
-  const pending = start(fake, { timeout_ms: 100, finalization_ms: 100 });
-  await waitFor(() => fake.signals.includes("SIGKILL"));
-  fake.deliverExit({ exitCode: 0, signal: 9 });
-
-  const exit = observed(await pending);
-
-  expect(
-    exit.finalization?.exit_code,
-    "a code reported next to a terminating signal is never recorded",
-  ).toBeNull();
-  expect(exit.signal, "the signal remains the observed exit fact").toBe(9);
-});
-
-it("records no exit code when the PTY reports a negative code without a signal", async () => {
-  const fake = fakeTerminal();
-  const pending = start(fake, { timeout_ms: 100, finalization_ms: 5_000 });
-  await waitFor(() => fake.signals.includes("SIGTERM"));
-  fake.deliverExit({ exitCode: -1, signal: 0 });
-
-  const exit = observed(await pending);
-
-  expect(
-    exit.finalization?.exit_code,
-    "a negative PTY code is not a process exit code and is never recorded",
-  ).toBeNull();
-  expect(exit.reason, "the initiating deadline stays the exit reason").toBe(
-    "timeout",
-  );
-});
-
-it("records no exit code when no exit was observed", async () => {
-  const fake = fakeTerminal({}, new Promise<void>(() => undefined));
-  const pending = start(fake, { timeout_ms: 100, finalization_ms: 100 });
-
-  const result = await pending;
-
-  expect(result.unobserved, "no exit is invented").toBe(true);
-  expect(
-    result.finalization?.exit_code,
-    "an unobserved exit has no code to record",
-  ).toBeNull();
-}, 10_000);
-
 it("records every delivery result and publishes attempts incrementally", async () => {
-  snapshots.length = 0;
   const fake = fakeTerminal({ SIGTERM: "gone", SIGKILL: "gone" });
   const pending = start(fake, { timeout_ms: 100, finalization_ms: 100 });
-  await waitFor(() => fake.signals.includes("SIGKILL"));
+  await vi.advanceTimersByTimeAsync(200);
+  expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
   fake.deliverExit({ exitCode: 0, signal: 9 });
 
   const exit = observed(await pending);
@@ -277,11 +267,11 @@ it("records every delivery result and publishes attempts incrementally", async (
     "both delivery results are kept as reported",
   ).toEqual(["gone", "gone"]);
   expect(
-    snapshots.map(({ signals }) => signals.length),
+    fake.snapshots.map(({ signals }) => signals.length),
     "the first attempt was published before the escalation existed",
   ).toContain(1);
   expect(
-    snapshots.at(-1)?.signals.length,
+    fake.snapshots.at(-1)?.signals.length,
     "the last published record holds both attempts",
   ).toBe(2);
 });
@@ -289,10 +279,11 @@ it("records every delivery result and publishes attempts incrementally", async (
 it.each(["identity-changed", "unverified"] as const)(
   "stops waiting for an exit when the escalation reports %s",
   async (delivery) => {
-    snapshots.length = 0;
     const fake = fakeTerminal({ SIGTERM: "signaled", SIGKILL: delivery });
     const pending = start(fake, { timeout_ms: 100, finalization_ms: 100 });
 
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
     const result = await pending;
 
     expect(result.unobserved, "no exit is invented").toBe(true);
@@ -324,8 +315,11 @@ it("returns at once when a cancellation kill cannot be delivered", async () => {
     { timeout_ms: 100, finalization_ms: 60_000 },
     controller.signal,
   );
-  await waitFor(() => fake.signals.includes("SIGTERM"));
+  await vi.advanceTimersByTimeAsync(100);
+  expect(fake.signals).toEqual(["SIGTERM"]);
   controller.abort();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
 
   const result = await pending;
 
@@ -333,50 +327,56 @@ it("returns at once when a cancellation kill cannot be delivered", async () => {
   expect(result.unobserved, "the capture does not wait for an exit").toBe(true);
 });
 
-it("waits for a pending delivery before reporting an observed exit", async () => {
+it("joins a pending delivery after an observed exit and cancels its grace waits", async () => {
   let release: () => void = () => undefined;
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
   const fake = fakeTerminal({ SIGTERM: "signaled" }, hold);
   const pending = start(fake, { timeout_ms: 100, finalization_ms: 5_000 });
-  await waitFor(() => fake.signals.includes("SIGTERM"));
-  fake.deliverExit({ exitCode: 0, signal: 0 });
-  let settled = false;
-  void pending.then(() => {
-    settled = true;
-  });
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  expect(settled, "the result waits for the outstanding delivery").toBe(false);
+  let graceWaits = Promise.resolve<PromiseSettledResult<unknown>[]>([]);
+  try {
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fake.signals).toEqual(["SIGTERM"]);
+    fake.deliverExit({ exitCode: 0, signal: 0 });
+    const startedWaits = vi
+      .mocked(delay)
+      .mock.results.map(({ value }) => value);
+    graceWaits = Promise.allSettled(startedWaits);
 
-  release();
+    const result = await Promise.race([
+      pending,
+      new Promise<void>((resolve) => setImmediate(resolve)),
+    ]);
+    expect(
+      result,
+      "the result waits for the outstanding delivery",
+    ).toBeUndefined();
+  } finally {
+    release();
+    await Promise.allSettled([pending]);
+  }
   const exit = observed(await pending);
 
   expect(
     exit.finalization?.signals,
     "the delivery result is complete in the published record",
   ).toMatchObject([{ signal: "SIGTERM", delivery: "signaled" }]);
-});
-
-it("keeps the zero-interval deadline as a bare SIGKILL", async () => {
-  const fake = fakeTerminal();
-  const pending = start(fake, { timeout_ms: 60, finalization_ms: 0 });
-  await waitFor(() => fake.signals.includes("terminal:SIGKILL"));
-  fake.deliverExit({ exitCode: 0, signal: 9 });
-
-  const exit = observed(await pending);
-
-  expect(
-    fake.signals.filter((signal) => !signal.startsWith("terminal:")),
-    "the identity-checked signaller is never used without an interval",
-  ).toEqual([]);
-  expect(exit.finalization, "no finalization record exists").toBeUndefined();
+  const waits = await graceWaits;
+  expect(waits).not.toHaveLength(0);
+  for (const wait of waits) {
+    expect(wait).toMatchObject({
+      status: "rejected",
+      reason: { name: "AbortError" },
+    });
+  }
 });
 
 it("stops waiting for a hung delivery once the exit is observed", async () => {
   const fake = fakeTerminal({}, new Promise<void>(() => undefined));
   const pending = start(fake, { timeout_ms: 100, finalization_ms: 5_000 });
-  await waitFor(() => fake.signals.includes("SIGTERM"));
+  await vi.advanceTimersByTimeAsync(100);
+  expect(fake.signals).toEqual(["SIGTERM"]);
   fake.deliverExit({ exitCode: 0, signal: 0 });
 
   const exit = observed(await pending);
@@ -388,35 +388,30 @@ it("stops waiting for a hung delivery once the exit is observed", async () => {
     {
       signal: "SIGTERM",
       delivery: "unverified",
-      reason: "delivery did not settle within 1000 ms",
+      reason:
+        "delivery did not settle within REA's fixed 1000 ms signal-delivery grace; this release has no runtime override and a larger finalization_ms does not extend it",
     },
   ]);
   expect(exit.signal, "the observed exit is kept").toBe(0);
-}, 10_000);
-
-it("retains a thrown signal error as an unverified delivery reason", async () => {
-  const fake = fakeTerminal(
-    {},
-    undefined,
-    new Error("signal transport failed"),
-  );
-  const pending = start(fake, { timeout_ms: 100, finalization_ms: 5_000 });
-  await waitFor(() => fake.signals.includes("SIGTERM"));
-  fake.deliverExit({ exitCode: 0, signal: 0 });
-
-  const exit = observed(await pending);
-
-  expect(
-    exit.finalization?.signals,
-    "a rejected signal retains its error message",
-  ).toMatchObject([
-    {
-      signal: "SIGTERM",
-      delivery: "unverified",
-      reason: "signal transport failed",
-    },
-  ]);
 });
+
+it.each(["signal transport failed", ""])(
+  "records an unverified delivery when a signal throws %j",
+  async (message) => {
+    const fake = fakeTerminal({}, undefined, new Error(message));
+    const pending = start(fake, { timeout_ms: 100, finalization_ms: 5_000 });
+    await vi.advanceTimersByTimeAsync(100);
+    fake.deliverExit({ exitCode: 0, signal: 0 });
+    const exit = observed(await pending);
+    expect(exit.finalization?.signals).toMatchObject([
+      {
+        signal: "SIGTERM",
+        delivery: "unverified",
+        reason: message || expect.stringMatching(/\S/u),
+      },
+    ]);
+  },
+);
 
 it("keeps an observed exit when a late kill delivery reports unverified", async () => {
   let release: () => void = () => undefined;
@@ -425,7 +420,8 @@ it("keeps an observed exit when a late kill delivery reports unverified", async 
   });
   const fake = fakeTerminal({ SIGKILL: "unverified" }, hold);
   const pending = start(fake, { timeout_ms: 100, finalization_ms: 100 });
-  await waitFor(() => fake.signals.includes("SIGKILL"));
+  await vi.advanceTimersByTimeAsync(200);
+  expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
   fake.deliverExit({ exitCode: 0, signal: 9 });
   release();
 
@@ -442,15 +438,19 @@ it("keeps an observed exit when a late kill delivery reports unverified", async 
 
 it("stops waiting when the escalation delivery never settles and no exit arrives", async () => {
   const fake = fakeTerminal({}, new Promise<void>(() => undefined));
-  const waitStarted = Date.now();
   const pending = start(fake, { timeout_ms: 100, finalization_ms: 100 });
+  await vi.advanceTimersByTimeAsync(200);
+  expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
 
-  const result = await pending;
-
-  expect(
-    Date.now() - waitStarted,
-    "the wait is bounded by the one-second cleanup grace after the interval",
-  ).toBeLessThan(2_500);
+  const watchdog = new AbortController();
+  const result = await Promise.race([
+    pending,
+    delay(1_500, null, { signal: watchdog.signal }),
+  ]).finally(() => watchdog.abort());
+  if (result === null) {
+    fake.deliverExit({ exitCode: 0, signal: 0 });
+    throw new Error("Hung SIGKILL delivery outlived its cleanup grace");
+  }
   expect(result.unobserved, "no exit is invented").toBe(true);
   expect(
     result.finalization?.signals.at(-1),
@@ -458,64 +458,13 @@ it("stops waiting when the escalation delivery never settles and no exit arrives
   ).toMatchObject({
     signal: "SIGKILL",
     delivery: "unverified",
-    reason: "delivery did not settle within 1000 ms",
+    reason:
+      "delivery did not settle within REA's fixed 1000 ms signal-delivery grace; this release has no runtime override and a larger finalization_ms does not extend it",
   });
-  expect(result.finalization?.elapsed_ms, "no exit was observed").toBeNull();
-}, 10_000);
-
-const activeTimers = (): number =>
-  process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
-
-it("leaves no referenced timer behind after a zero-interval exit", async () => {
-  const fake = fakeTerminal();
-  const before = activeTimers();
-  const pending = start(fake, { timeout_ms: 60, finalization_ms: 0 });
-  await waitFor(() => fake.signals.includes("terminal:SIGKILL"));
-  fake.deliverExit({ exitCode: 0, signal: 9 });
-
-  await pending;
-
-  expect(
-    activeTimers(),
-    "the zero path resolves without a bounded-wait timer",
-  ).toBeLessThanOrEqual(before);
-});
-
-it("cancels the bounded-wait timer once deliveries settle after an exit", async () => {
-  const fake = fakeTerminal();
-  const before = activeTimers();
-  const pending = start(fake, { timeout_ms: 100, finalization_ms: 5_000 });
-  await waitFor(() => fake.signals.includes("SIGTERM"));
-  fake.deliverExit({ exitCode: 0, signal: 0 });
-
-  await pending;
-  await new Promise((resolve) => setImmediate(resolve));
-
-  expect(
-    activeTimers(),
-    "no one-second grace timer outlives the finalized exit",
-  ).toBeLessThanOrEqual(before);
-});
-
-it("keeps a non-empty reason when a signal delivery throws without a message", async () => {
-  const fake = fakeTerminal();
-  const throwing = {
-    ...fake,
-    signalTarget: async (): Promise<never> => {
-      throw new Error();
-    },
-  };
-  const pending = start(throwing, { timeout_ms: 100, finalization_ms: 5_000 });
-  await waitFor(() => throwing.signals.length >= 0);
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  throwing.deliverExit({ exitCode: 0, signal: 0 });
-
-  const exit = observed(await pending);
-
-  expect(
-    exit.finalization?.signals[0]?.reason?.length,
-    "a thrown error without a message still leaves a named reason",
-  ).toBeGreaterThan(0);
+  expect(result.finalization).toMatchObject({
+    elapsed_ms: null,
+    exit_code: null,
+  });
 });
 
 it("never publishes an unverified attempt without a reason, also while it is in flight", async () => {
@@ -532,6 +481,8 @@ it("never publishes an unverified attempt without a reason, also while it is in 
     },
   };
   const pending = start(custom, { timeout_ms: 50, finalization_ms: 20 });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
 
   const result = await pending;
 

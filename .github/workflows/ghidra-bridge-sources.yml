@@ -1,0 +1,215 @@
+name: Ghidra bridge source compilation
+
+on:
+  workflow_call:
+    inputs:
+      build_cache_artifact:
+        description: Portable build cache artifact from the calling CI run.
+        required: false
+        type: string
+        default: ""
+      remote_cache_write:
+        description: Trusted release qualification may publish the remote cache.
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      TURBO_TOKEN:
+        description: Remote cache token. Only trusted callers pass it.
+        required: false
+  workflow_dispatch:
+    inputs:
+      arm64_host:
+        description: Run the bridge and real ARM CLI/MCP checks on a native Linux arm64 host.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  HUSKY: "0"
+  TURBO_TOKEN: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && secrets.TURBO_TOKEN || '' }}"
+  TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+  TURBO_CACHE: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && 'local:rw,remote:rw' || 'local:rw' }}"
+
+jobs:
+  ghidra-bridge-sources:
+    name: Compile packaged Ghidra bridge sources
+    runs-on: ${{ inputs.arm64_host && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    env:
+      GHIDRA_RELEASE_URL: https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip
+      GHIDRA_RELEASE_SHA256: 2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - name: Cache npm package downloads
+        id: npm-cache
+        uses: ./.github/actions/npm-cache
+      - name: Validate the SDK pin against the provider's verified release
+        run: node scripts/verify-ghidra-bridge-sources.mjs --check-sdk-pin >> "$GITHUB_ENV"
+      - name: Acquire checksum-verified Ghidra SDK in isolated runner storage
+        shell: bash
+        run: |
+          ghidra_root="${RUNNER_TEMP}/rea-ghidra"
+          mkdir -p "${ghidra_root}"
+          curl -fsSL --retry 3 --retry-all-errors --write-out 'ghidra_download_bytes=%{size_download} ghidra_download_seconds=%{time_total}\n' -o "${ghidra_root}/ghidra.zip" "${GHIDRA_RELEASE_URL}"
+          echo "${GHIDRA_RELEASE_SHA256}  ${ghidra_root}/ghidra.zip" | sha256sum -c -
+          unzip -q "${ghidra_root}/ghidra.zip" -d "${ghidra_root}"
+          rm "${ghidra_root}/ghidra.zip"
+          properties="$(find "${ghidra_root}" -path '*/Ghidra/application.properties' -print -quit)"
+          test -n "${properties}"
+          echo "GHIDRA_INSTALL_DIR=$(dirname "$(dirname "${properties}")")" >> "${GITHUB_ENV}"
+      - name: Select the verified runner JDK and check host architecture
+        shell: bash
+        env:
+          EXPECTED_NODE_ARCH: ${{ inputs.arm64_host && 'arm64' || 'x64' }}
+        run: |
+          java_home_variable="JAVA_HOME_${GHIDRA_JAVA_MAJOR}_X64"
+          java_home="${!java_home_variable}"
+          test -n "${java_home}"
+          test "$(node -p process.arch)" = "${EXPECTED_NODE_ARCH}"
+          if [[ "${EXPECTED_NODE_ARCH}" == arm64 ]]; then
+            test "$(uname -m)" = aarch64
+            java_arch=aarch64
+          else
+            java_arch=amd64
+          fi
+          "${java_home}/bin/java" -XshowSettings:properties -version 2>&1 | grep -F "    os.arch = ${java_arch}"
+          echo "JAVA_HOME=${java_home}" >> "${GITHUB_ENV}"
+      - name: Compile bridge sources with the verified runner JDK
+        run: npm run verify:ghidra:bridge-sources -- --verified-sdk
+      - name: Install locked dependencies for provider checks
+        run: npm ci
+      - uses: ./.github/actions/portable-build-cache
+        with:
+          build_cache_artifact: ${{ inputs.build_cache_artifact }}
+      - uses: ./.github/actions/ubuntu-archive
+      - name: Install ARM cross-compilation prerequisites
+        uses: ./.github/actions/host-apt-packages
+        with:
+          packages: clang lld llvm binutils
+      - name: Build the missing Linux arm64 decompiler from the verified release
+        if: inputs.arm64_host
+        shell: bash
+        run: |
+          decompiler="${GHIDRA_INSTALL_DIR}/Ghidra/Features/Decompiler"
+          cd "${decompiler}/src/decompile/cpp"
+          # The release Makefile selects -m32 on non-x86_64 Linux by default.
+          make -j2 ghidra_opt ARCH_TYPE= OSDIR=linux_arm_64
+          readelf -h ghidra_opt | grep -E 'Machine:[[:space:]]+AArch64$'
+          install -D -m 755 ghidra_opt "${decompiler}/os/linux_arm_64/decompile"
+      - name: Verify ARM ELF admission, Thumb decoding and CLI/MCP parity
+        run: npm run verify:ghidra:arm
+      - name: Verify loader relocation handling with the native decompiler
+        if: runner.arch == 'X64'
+        run: npm run verify:ghidra:loader-relocation
+      - name: Verify selected-project Evidence provenance through real Ghidra
+        run: npm run verify:ghidra:project-coverage
+      - name: Verify Xtensa callback conventions and checkpoint preservation
+        shell: bash
+        run: |
+          npm run verify:ghidra:xtensa
+      - name: Check native prototype conflict decoding and frame paths
+        run: node scripts/verify-ghidra-prototype-conflicts.mjs
+      - name: Inspect real ARM, Thumb and MIPS instruction context through the bridge
+        shell: bash
+        run: |
+          probe_root="${RUNNER_TEMP}/rea-arm-context"
+          mkdir -p "${probe_root}/project"
+          printf '\036\377\057\341\160\107\000\000' > "${probe_root}/arm-thumb.bin"
+          timeout 180s "${GHIDRA_INSTALL_DIR}/support/analyzeHeadless" "${probe_root}/project" ArmContext \
+            -import "${probe_root}/arm-thumb.bin" -loader BinaryLoader -processor ARM:LE:32:v7 \
+            -noanalysis -readOnly -deleteProject \
+            -scriptPath "${GITHUB_WORKSPACE}/tests/conformance/ghidra;${GITHUB_WORKSPACE}/bridge/ghidra" \
+            -postScript ReaInstructionContextProbe.java "${GITHUB_WORKSPACE}/bridge/ghidra" \
+            > "${probe_root}/output.log" 2>&1 || { cat "${probe_root}/output.log"; exit 1; }
+          cat "${probe_root}/output.log"
+          grep -F 'REA_ARM_CONTEXT_OK arm=0 thumb=1 unavailable=null (injected provider value)' "${probe_root}/output.log"
+          mkdir -p "${probe_root}/mips-project"
+          # MIPS32 addiu v0,a0,3; MIPS16 li v0,90. These bytes are never executed.
+          printf '\003\000\202\044\132\152\000\000' > "${probe_root}/mips.bin"
+          timeout 180s "${GHIDRA_INSTALL_DIR}/support/analyzeHeadless" "${probe_root}/mips-project" MipsContext \
+            -import "${probe_root}/mips.bin" -loader BinaryLoader -processor MIPS:LE:32:default \
+            -noanalysis -readOnly -deleteProject \
+            -scriptPath "${GITHUB_WORKSPACE}/tests/conformance/ghidra;${GITHUB_WORKSPACE}/bridge/ghidra" \
+            -postScript ReaInstructionContextProbe.java "${GITHUB_WORKSPACE}/bridge/ghidra" mips \
+            > "${probe_root}/mips-output.log" 2>&1 || { cat "${probe_root}/mips-output.log"; exit 1; }
+          cat "${probe_root}/mips-output.log"
+          grep -F 'REA_MIPS_CONTEXT_OK standard=0 mips16=1' "${probe_root}/mips-output.log"
+      - name: Decode M-profile ARM and Xtensa bytes in their default context
+        shell: bash
+        run: |
+          probe_root="${RUNNER_TEMP}/rea-decode"
+          mkdir -p "${probe_root}"
+          # mrs r0, msp; bx lr
+          printf '\357\363\010\200\160\107' > "${probe_root}/cortex.bin"
+          # mrs r0, msplim (ARMv8-M only); bx lr
+          printf '\357\363\012\200\160\107' > "${probe_root}/v8m.bin"
+          # entry a1, 32; retw.n
+          printf '\066\101\000\035\360' > "${probe_root}/xtensa.bin"
+          decode() {
+            local name="$1" language="$2"
+            shift 2
+            mkdir -p "${probe_root}/${name}-project"
+            timeout 180s "${GHIDRA_INSTALL_DIR}/support/analyzeHeadless" "${probe_root}/${name}-project" Decode \
+              -import "${probe_root}/${name}.bin" -loader BinaryLoader -loader-baseAddr 0x1000 \
+              -processor "${language}" -noanalysis -readOnly -deleteProject \
+              -scriptPath "${GITHUB_WORKSPACE}/tests/conformance/ghidra" \
+              -postScript ReaDecodeProbe.java "${language}" "$@" \
+              > "${probe_root}/${name}.log" 2>&1 || { cat "${probe_root}/${name}.log"; exit 1; }
+            cat "${probe_root}/${name}.log"
+            grep -F "REA_DECODE_OK ${language} $*" "${probe_root}/${name}.log"
+          }
+          decode cortex ARM:LE:32:Cortex mrs/4/msp bx/2/lr
+          decode v8m ARM:LE:32:v8-m mrs/4/msplim bx/2/lr
+          decode xtensa Xtensa:LE:32:default entry/3/a1 retw.n/2
+      - name: Keep computed-call targets non-exhaustive in callee coverage
+        shell: bash
+        run: |
+          probe_root="${RUNNER_TEMP}/rea-computed-call"
+          mkdir -p "${probe_root}/project"
+          {
+            printf '\270\001\000\000\000\303\314\314' # 0x1000: mov eax, 1; ret
+            printf '\270\002\000\000\000\303\314\314' # 0x1008: mov eax, 2; ret
+            printf '\377\025\052\000\000\000\303\314' # 0x1010: call [rip + 0x2a]; ret
+            printf '\377\320\303\314\314\314\314\314' # 0x1018: call rax; ret
+            printf '\350\333\377\377\377\303\314\314' # 0x1020: call 0x1000; ret
+            printf '\314%.0s' $(seq 24)               # 0x1028: int3 padding
+            printf '\000\020\000\000\000\000\000\000' # 0x1040: slot = 0x1000
+          } > "${probe_root}/computed-call.bin"
+          test "$(wc -c < "${probe_root}/computed-call.bin")" -eq 72
+          timeout 180s "${GHIDRA_INSTALL_DIR}/support/analyzeHeadless" "${probe_root}/project" ComputedCall \
+            -import "${probe_root}/computed-call.bin" -loader BinaryLoader -loader-baseAddr 0x1000 \
+            -processor x86:LE:64:default -noanalysis -readOnly -deleteProject \
+            -scriptPath "${GITHUB_WORKSPACE}/tests/conformance/ghidra;${GITHUB_WORKSPACE}/bridge/ghidra" \
+            -postScript ReaComputedCallCoverageProbe.java "${GITHUB_WORKSPACE}/bridge/ghidra" \
+            > "${probe_root}/output.log" 2>&1 || { cat "${probe_root}/output.log"; exit 1; }
+          cat "${probe_root}/output.log"
+          grep -F 'REA_COMPUTED_CALL_COVERAGE_OK slot=observed-complete-discovery-unknown register=partial direct=complete callers=discovery-unknown' "${probe_root}/output.log"
+      - name: Distinguish fixed from recovered HighFunction parameter lists
+        shell: bash
+        run: |
+          probe_root="${RUNNER_TEMP}/rea-parameter-list"
+          mkdir -p "${probe_root}/project"
+          {
+            printf '\270\001\000\000\000\303\314\314' # 0x1000: mov eax, 1; ret (default)
+            printf '\270\001\000\000\000\303\314\314' # 0x1008: int f(void)
+            printf '\270\001\000\000\000\303\314\314' # 0x1010: int f(...)
+            printf '\270\001\000\000\000\303\314\314' # 0x1018: int f(int x)
+            printf '\215\004\017\303\314\314\314\314' # 0x1020: lea eax, [rdi + rcx]; ret (default)
+            printf '\270\001\000\000\000\303\314\314' # 0x1028: int f(int x, ...)
+          } > "${probe_root}/parameter-list.bin"
+          test "$(wc -c < "${probe_root}/parameter-list.bin")" -eq 48
+          timeout 180s "${GHIDRA_INSTALL_DIR}/support/analyzeHeadless" "${probe_root}/project" ParameterList \
+            -import "${probe_root}/parameter-list.bin" -loader BinaryLoader -loader-baseAddr 0x1000 \
+            -processor x86:LE:64:default -noanalysis -readOnly -deleteProject \
+            -scriptPath "${GITHUB_WORKSPACE}/tests/conformance/ghidra;${GITHUB_WORKSPACE}/bridge/ghidra" \
+            -postScript ReaParameterListProbe.java "${GITHUB_WORKSPACE}/bridge/ghidra" \
+            > "${probe_root}/output.log" 2>&1 || { cat "${probe_root}/output.log"; exit 1; }
+          cat "${probe_root}/output.log"
+          grep -F 'REA_PARAMETER_LIST_OK default=recovered void=signature varargs=variadic one=signature used=recovered one_varargs=variadic' "${probe_root}/output.log"

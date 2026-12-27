@@ -1,5 +1,7 @@
-import { createHash } from "node:crypto";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  primaryAnalysisError,
+  type AnalysisError,
+} from "../domain/analysisErrorBase.js";
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type {
@@ -7,8 +9,9 @@ import type {
   SelectedWebScriptInput,
 } from "../domain/webScriptArtifacts.js";
 import type { ExportedWebScript } from "../domain/webScriptExport.js";
+import type { WebTraceObservation } from "../domain/webTraceObservation.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Bind actual source text to the selected manifest entry before analysis. */
 export const validateSelectedWebScript = (
   input: SelectedWebScriptInput,
   data: SelectedWebScriptArtifacts,
@@ -21,8 +24,7 @@ export const validateSelectedWebScript = (
     selected.content.sha256 !== data.sourceFile.sha256 ||
     selected.content.bytes !== data.sourceFile.bytes ||
     Buffer.byteLength(data.source) !== data.sourceFile.bytes ||
-    createHash("sha256").update(data.source, "utf8").digest("hex") !==
-      data.sourceFile.sha256 ||
+    sha256Hex(data.source) !== data.sourceFile.sha256 ||
     data.manifestFile.path !== input.manifest_path
   )
     return err(
@@ -34,7 +36,6 @@ export const validateSelectedWebScript = (
   return ok(selected);
 };
 
-/** Carry reported capture context alongside independently verified manifest bytes. */
 export const capturedWebManifestIdentity = (
   data: SelectedWebScriptArtifacts,
 ) => ({
@@ -46,3 +47,23 @@ export const capturedWebManifestIdentity = (
   capture_completeness: data.manifest.capture_completeness,
   source_evidence_id: data.manifest.source_evidence_id,
 });
+
+export const retainIncompleteWebTraceObservation = (
+  error: AnalysisError,
+  data: SelectedWebScriptArtifacts,
+  details: Omit<
+    WebTraceObservation,
+    "kind" | "analysis" | "manifest" | "source"
+  >,
+): Result<never, AnalysisError> => {
+  const observation: WebTraceObservation = {
+    kind: "web-trace-observation",
+    analysis: "incomplete",
+    manifest: data.manifestFile,
+    source: data.sourceFile,
+    ...details,
+  };
+  error.partialObservation = observation;
+  primaryAnalysisError(error).partialObservation = observation;
+  return err(error);
+};

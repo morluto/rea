@@ -1,4 +1,45 @@
-export function sourceMapSummary(sourceMaps) {
+import assert from "node:assert/strict";
+
+export function assertStableCaptureScripts(before, after, difference) {
+  const pageSignatures = (inspection) =>
+    inspection.scripts.items
+      .map(
+        ({
+          script_key,
+          url,
+          cdp_hash,
+          length,
+          is_module,
+          language,
+          source_map_url,
+        }) =>
+          JSON.stringify([
+            script_key,
+            url,
+            cdp_hash,
+            length,
+            is_module,
+            language,
+            source_map_url,
+          ]),
+      )
+      .sort();
+  assert.deepEqual(
+    pageSignatures(before),
+    pageSignatures(after),
+    "Real Chrome changed observed page script identities or metadata",
+  );
+  for (const inspection of [before, after])
+    assert.ok(
+      inspection.completeness.attach_limited_sections.includes("workers"),
+      "Passive capture must retain its worker-discovery boundary",
+    );
+  assert.equal(difference.status, "unknown");
+  assert.equal(difference.total_changes, 0);
+  assert.deepEqual(difference.changes, []);
+}
+
+function sourceMapSummary(sourceMaps) {
   return {
     status: sourceMaps.status,
     requested: sourceMaps.requested,
@@ -17,7 +58,6 @@ export function sourceMapSummary(sourceMaps) {
   };
 }
 
-/** Assert passive real-browser inventory, event, privacy, and metadata claims. */
 export function assertObservation(result, origin) {
   assertObservationInventory(result, origin);
   assertObservationEvents(result);
@@ -126,7 +166,6 @@ function assertObservationMetadata(result, origin) {
     throw new Error("Real Chrome safe response metadata was missing");
 }
 
-/** Assert the fixture's empty form destinations retain the current document URL. */
 export function assertFormDestinations(
   result,
   documentUrl = result.target.url,
@@ -143,7 +182,6 @@ export function assertFormDestinations(
     );
 }
 
-/** Assert real-browser static bundle and source-map findings. */
 export function assertBundleAnalysis(result) {
   if (
     result.capture.scripts_analyzed < 1 ||
@@ -207,7 +245,6 @@ export function assertBundleAnalysis(result) {
     );
 }
 
-/** Assert explicitly selected console text and JSON/WebSocket shape capture. */
 export function assertSensitiveShapes(result) {
   const request = result.network.requests.find(
     (item) =>

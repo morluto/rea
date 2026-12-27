@@ -1,32 +1,98 @@
-/** Process signal boundary injectable without emitting signals into a test runner. */
+import {
+  AnalysisCancelledError,
+  CallerAbort,
+} from "../domain/analysisErrorCore.js";
+
+type CommandCancellationExitStatus = 130 | 143;
+
 export interface CommandCancellationHost {
   on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
   off(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
   exitCode?: number | string | null | undefined;
 }
 
-/** Translate one-shot CLI interrupts into awaited cleanup and conventional exit codes. */
+export class CommandCancellationScope {
+  readonly #controller = new AbortController();
+  #exitStatus: CommandCancellationExitStatus | undefined;
+  #finished = false;
+  #closed = false;
+
+  constructor(private readonly host: CommandCancellationHost = process) {
+    host.on("SIGINT", this.#interrupt);
+    host.on("SIGTERM", this.#terminate);
+  }
+
+  get signal(): AbortSignal {
+    return this.#controller.signal;
+  }
+
+  get exitStatus(): CommandCancellationExitStatus | undefined {
+    return this.#exitStatus;
+  }
+
+  readonly #interrupt = () => this.#abort("SIGINT", 130);
+  readonly #terminate = () => this.#abort("SIGTERM", 143);
+
+  #abort(
+    signal: "SIGINT" | "SIGTERM",
+    status: CommandCancellationExitStatus,
+  ): void {
+    this.#exitStatus ??= status;
+    this.#controller.abort(CallerAbort.forProcessSignal(signal));
+    if (this.#finished) this.finish();
+  }
+
+  finish(): void {
+    this.#finished = true;
+    if (this.#exitStatus !== undefined) this.host.exitCode = this.#exitStatus;
+  }
+
+  close(): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.host.off("SIGINT", this.#interrupt);
+    this.host.off("SIGTERM", this.#terminate);
+    this.finish();
+  }
+}
+
+const cancellationStatuses = new WeakMap<
+  object,
+  CommandCancellationExitStatus
+>();
+
+export const commandCancellationStatus = (
+  outcome: unknown,
+): CommandCancellationExitStatus | undefined =>
+  typeof outcome === "object" && outcome !== null
+    ? cancellationStatuses.get(outcome)
+    : undefined;
+
 export const withCommandCancellation = async <Value>(
   operation: (signal: AbortSignal) => Promise<Value>,
   host: CommandCancellationHost = process,
 ): Promise<Value> => {
-  const controller = new AbortController();
-  let exitCode: number | undefined;
-  const interrupt = () => {
-    exitCode ??= 130;
-    controller.abort();
-  };
-  const terminate = () => {
-    exitCode ??= 143;
-    controller.abort();
-  };
-  host.on("SIGINT", interrupt);
-  host.on("SIGTERM", terminate);
+  const scope = new CommandCancellationScope(host);
   try {
-    return await operation(controller.signal);
+    const value = await operation(scope.signal);
+    if (
+      scope.exitStatus !== undefined &&
+      typeof value === "object" &&
+      value !== null
+    )
+      cancellationStatuses.set(value, scope.exitStatus);
+    return value;
+  } catch (cause: unknown) {
+    if (
+      scope.exitStatus !== undefined &&
+      cause instanceof Error &&
+      (cause === scope.signal.reason ||
+        (cause instanceof AnalysisCancelledError &&
+          cause.cause === scope.signal.reason))
+    )
+      cancellationStatuses.set(cause, scope.exitStatus);
+    throw cause;
   } finally {
-    host.off("SIGINT", interrupt);
-    host.off("SIGTERM", terminate);
-    if (exitCode !== undefined) host.exitCode = exitCode;
+    scope.close();
   }
 };

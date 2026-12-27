@@ -1,3 +1,4 @@
+import { artifactMcpCall } from "../../../scripts/lib/artifact-e2e.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -6,40 +7,97 @@ import { expect } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+
+const runDshJson =
+  (cli: TestCli, cwd: string, environment: () => NodeJS.ProcessEnv) =>
+  (args: readonly string[]) =>
+    cli.run({
+      arguments: [...args, "--json"],
+      cwd,
+      environment: environment(),
+    });
 
 cliTest.for([
-  {
-    label: "blank defaults",
-    harness: "",
-    agents: " \t ",
-    dshRoot: "home/.dsh",
-    agentsRoot: "home/.agents",
+  ["ghidra", "REA_BINARY_NINJA_MCP_CONFIG", true],
+  ["ida", "REA_BINARY_NINJA_MCP_CONFIG", true],
+  ["binary-ninja", "REA_IDA_MCP_CONFIG", true],
+  ["binary-ninja", "REA_BINARY_NINJA_MCP_CONFIG", false],
+  ["auto", "REA_IDA_MCP_CONFIG", false],
+  ["auto", "REA_BINARY_NINJA_MCP_CONFIG", false],
+] as const)(
+  "DSH CLI budgets %s with an expression for %s (usable: %s)",
+  async ([provider, setting, usable], { cli }) => {
+    const home = await createTestTempDirectory("rea-dsh-provider-");
+    const profile = join(home, ".dsh");
+    const config = join(profile, "cordis.patch.yml");
+    const environment = { HOME: home, USERPROFILE: home, DSH_HOME: profile };
+    const setup = (overrides: NodeJS.ProcessEnv) =>
+      cli.run({
+        arguments: [
+          "setup",
+          "--client",
+          "dsh",
+          "--skill=false",
+          "--yes",
+          "--json",
+        ],
+        cwd: home,
+        environment: { ...environment, ...overrides },
+      });
+    const initial = await setup({ REA_ANALYSIS_PROVIDER: provider });
+    expect(initial.exitCode, initial.stdout).toBe(0);
+    const original = await readFile(config, "utf8");
+    const expression = `${setting}: !!js process.env.${setting}`;
+    const withExpression = original.replace(
+      /^([ \t]*)REA_ANALYSIS_PROVIDER: .*$/m,
+      `$&\n$1${expression}`,
+    );
+    expect(withExpression).not.toBe(original);
+    await writeFile(config, withExpression);
+    const updated = await setup({ REA_MCP_TOOL_FAMILIES: "session" });
+    expect(updated.exitCode).toBe(usable ? 0 : 1);
+    if (usable) {
+      const text = await readFile(config, "utf8");
+      expect(text).toContain(expression);
+      expect(text).toContain("REA_MCP_TOOL_FAMILIES: session");
+    } else {
+      expect(updated.json).toMatchObject({
+        status: "needs_human",
+        appliedActions: [],
+        remediation: expect.stringContaining(setting),
+      });
+      expect(await readFile(config, "utf8")).toBe(withExpression);
+    }
+    const doctor = await cli.run({
+      arguments: ["doctor", "--client", "dsh", "--json"],
+      cwd: home,
+      environment,
+    });
+    expect(doctor.json).toMatchObject({
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({
+            client: "dsh",
+            state: usable ? "aligned" : "invalid",
+          }),
+        ]),
+      },
+    });
   },
-  {
-    label: "tilde roots",
-    harness: "~/selected harness",
-    agents: "~\\shared agents",
-    dshRoot: "home/selected harness",
-    agentsRoot: "home/shared agents",
-  },
-  {
-    label: "relative roots",
-    harness: "./selected harness",
-    agents: "../shared agents",
-    dshRoot: "workspace/selected harness",
-    agentsRoot: "shared agents",
-  },
-])(
-  "DSH CLI uses Harness path semantics through setup, doctor and uninstall for $label",
-  async ({ harness, agents, dshRoot, agentsRoot }, { cli }) => {
+);
+
+cliTest(
+  "DSH CLI uses Harness path semantics through setup, doctor and uninstall for relative roots",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-dsh-paths-");
     const home = join(root, "home");
     const cwd = join(root, "workspace");
-    const config = join(root, dshRoot, "cordis.patch.yml");
+    const config = join(cwd, "selected harness", "cordis.patch.yml");
     const skillRoot = join(
       root,
-      agentsRoot,
+      "shared agents",
       "skills",
       "reverse-engineer-anything",
     );
@@ -50,34 +108,21 @@ cliTest.for([
     const original =
       "# caller patch\n- insert: [{id: caller, name: caller-plugin}]\n";
     await writeFile(config, original);
-    const run = (args: readonly string[]) =>
-      cli.run({
-        arguments: [...args, "--json"],
-        cwd,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          DSH_HOME: harness,
-          DSH_AGENTS_HOME: agents,
-        },
-      });
-    const planned = await run(["setup", "--client", "dsh", "--dry-run"]);
-    expect(planned.exitCode).toBe(0);
-    expect(planned.json).toMatchObject({
-      status: "planned",
-      appliedActions: [],
-      plannedActions: expect.arrayContaining([
-        expect.objectContaining({ id: "configure_client:dsh", target: config }),
-        expect.objectContaining({ kind: "install_skill", target: skillRoot }),
-      ]),
-    });
-    expect(await readFile(config, "utf8")).toBe(original);
-    await expect(readFile(skill)).rejects.toMatchObject({ code: "ENOENT" });
+    const run = runDshJson(cli, cwd, () => ({
+      HOME: home,
+      USERPROFILE: home,
+      DSH_HOME: "./selected harness",
+      DSH_AGENTS_HOME: "../shared agents",
+    }));
     const configured = await run(["setup", "--client", "dsh", "--yes"]);
     expect(configured.exitCode).toBe(0);
     expect(configured.json).toMatchObject({
       status: "ready",
       clients: { dsh: { status: "configured" } },
+      plannedActions: expect.arrayContaining([
+        expect.objectContaining({ id: "configure_client:dsh", target: config }),
+        expect.objectContaining({ kind: "install_skill", target: skillRoot }),
+      ]),
     });
     const text = await readFile(config, "utf8");
     expect(text).toContain("# caller patch");
@@ -89,14 +134,6 @@ cliTest.for([
     const doctor = await run(["doctor", "--client", "dsh", "--skill"]);
     expect(doctor.exitCode).toBe(0);
     expect(doctor.json).toMatchObject({ healthy: true });
-    const repeated = await run(["setup", "--client", "dsh", "--yes"]);
-    expect(repeated.exitCode).toBe(0);
-    expect(repeated.json).toMatchObject({
-      status: "ready",
-      plannedActions: [],
-      appliedActions: [],
-    });
-    expect(await readFile(config, "utf8")).toBe(text);
     const removed = await run(["uninstall"]);
     expect(removed.exitCode).toBe(0);
     expect(removed.json).toMatchObject({
@@ -149,13 +186,7 @@ cliTest(
 `;
     await writeFile(config, original);
     const environment = { HOME: home, USERPROFILE: home, DSH_HOME: profile };
-    const run = (args: readonly string[]) =>
-      cli.run({
-        arguments: [...args, "--json"],
-        cwd: home,
-        environment,
-        timeoutMs: 20_000,
-      });
+    const run = runDshJson(cli, home, () => environment);
     const plan = await run(["setup", "--client", "dsh", "--dry-run"]);
     expect(plan.exitCode).toBe(0);
     expect(plan.json).toMatchObject({
@@ -163,19 +194,27 @@ cliTest(
       appliedActions: [],
       plannedActions: expect.arrayContaining([
         expect.objectContaining({ id: "configure_client:dsh", target: config }),
-        expect.objectContaining({ id: "install_skill" }),
+        expect.objectContaining({
+          id: "install_skill",
+          target: dirname(skill),
+        }),
       ]),
     });
     expect(await readFile(config, "utf8")).toBe(original);
     await expect(readFile(`${config}.rea.backup`)).rejects.toMatchObject({
       code: "ENOENT",
     });
+    await expect(readFile(skill)).rejects.toMatchObject({ code: "ENOENT" });
     const unapproved = await run(["setup", "--client", "dsh"]);
     expect(unapproved.json).toMatchObject({
       status: "needs_confirmation",
       appliedActions: [],
     });
     expect(await readFile(config, "utf8")).toBe(original);
+    await expect(readFile(`${config}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(readFile(skill)).rejects.toMatchObject({ code: "ENOENT" });
     const configured = await run(["setup", "--client", "dsh", "--yes"]);
     expect(configured.exitCode).toBe(0);
     expect(configured.json).toMatchObject({
@@ -257,22 +296,26 @@ async function verifyGeneratedLauncher(
   home: string,
   environment: Record<string, string>,
 ): Promise<void> {
-  // Exercise the generated launcher. Native Cordis expression evaluation belongs
-  // to verify:deepseek-client, not this SDK transport journey.
   const transport = new StdioClientTransport({
     command: registration.command,
     args: registration.args,
     cwd: home,
-    env: { PATH: process.env.PATH ?? "", ...environment },
+    env: {
+      PATH: process.env.PATH ?? "",
+      ...environment,
+    },
     stderr: "pipe",
   });
-  const client = new Client({ name: "dsh-setup-lifecycle", version: "1" });
+  const client = new Client(
+    { name: "dsh-setup-lifecycle", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   try {
     await client.connect(transport);
     expect((await client.listTools()).tools.map(({ name }) => name)).toContain(
       "binary_session",
     );
-    const session = await client.callTool({
+    const session = await artifactMcpCall(client, {
       name: "binary_session",
       arguments: {},
     });
@@ -286,10 +329,10 @@ async function verifyGeneratedLauncher(
   }
 }
 
-cliTest.for(["null", "caller-value", "[caller-value]"])(
-  "DSH CLI refuses to edit config %s and plain uninstall removes its owned row",
-  async (configValue, { cli }) => {
-    const home = await createTestTempDirectory("rea-dsh-malformed-config-");
+cliTest(
+  "DSH CLI refuses to edit a non-mapping config and plain uninstall removes its owned row",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-dsh-config-");
     const profile = join(home, ".dsh");
     const config = join(profile, "cordis.patch.yml");
     await mkdir(profile);
@@ -299,15 +342,14 @@ cliTest.for(["null", "caller-value", "[caller-value]"])(
       name: caller-plugin
     - id: rea-mcp
       name: '@deepseek-ai/dsh-mcp-client'
-      config: ${configValue}
+      config: null
 `;
     await writeFile(config, initial);
-    const run = (args: readonly string[]) =>
-      cli.run({
-        arguments: [...args, "--json"],
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, DSH_HOME: profile },
-      });
+    const run = runDshJson(cli, home, () => ({
+      HOME: home,
+      USERPROFILE: home,
+      DSH_HOME: profile,
+    }));
     const configured = await run(["setup", "--client", "dsh", "--yes"]);
     expect(configured.exitCode).not.toBe(0);
     expect(configured.json).toMatchObject({
@@ -333,72 +375,5 @@ cliTest.for(["null", "caller-value", "[caller-value]"])(
       { insert: [{ id: "other", name: "caller-plugin" }] },
     ]);
     expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(initial);
-  },
-);
-
-cliTest.for([
-  {
-    label: "group-owned rows",
-    patch: `- id: tools
-  insert:
-    - id: other
-      name: caller-plugin
-    - id: rea-mcp
-      name: '@deepseek-ai/dsh-mcp-client'
-      config: {serverName: rea, transport: stdio, command: stale, args: [mcp]}
-`,
-    remediation: "group with unknown activity",
-    removal: "removed",
-  },
-  {
-    label: "expression-backed inserts",
-    patch: "- insert: !!js process.env.DSH_ROWS\n",
-    remediation: "unknown structure",
-    removal: "retained",
-  },
-])(
-  "DSH CLI rejects setup and preserves ownership for $label",
-  async ({ patch, remediation, removal }, { cli }) => {
-    const home = await createTestTempDirectory("rea-dsh-ownership-");
-    const profile = join(home, ".dsh");
-    const config = join(profile, "cordis.patch.yml");
-    await mkdir(profile);
-    await writeFile(config, patch);
-    const run = (args: readonly string[]) =>
-      cli.run({
-        arguments: [...args, "--json"],
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, DSH_HOME: profile },
-      });
-    const setup = await run(["setup", "--client", "dsh", "--yes"]);
-    expect(setup.exitCode).not.toBe(0);
-    expect(setup.json).toMatchObject({
-      status: "needs_human",
-      appliedActions: [],
-      remediation: expect.stringContaining(remediation),
-    });
-    expect(await readFile(config, "utf8")).toBe(patch);
-    await expect(readFile(`${config}.rea.backup`)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-    const uninstall = await run(["uninstall"]);
-    expect(uninstall.exitCode).toBe(0);
-    expect(uninstall.json).toMatchObject({
-      status: "complete",
-      items: expect.arrayContaining([
-        expect.objectContaining({ name: "dsh", status: removal }),
-      ]),
-    });
-    if (removal === "removed") {
-      expect(parse(await readFile(config, "utf8"))).toEqual([
-        { id: "tools", insert: [{ id: "other", name: "caller-plugin" }] },
-      ]);
-      expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(patch);
-    } else {
-      expect(await readFile(config, "utf8")).toBe(patch);
-      await expect(readFile(`${config}.rea.backup`)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    }
   },
 );

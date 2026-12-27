@@ -1,1 +1,5 @@
-npx --no-install lint-staged
+if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  exit 0
+fi
+npx --no-install lint-staged || exit $?
+node scripts/lint/new-comments.mjs --staged

@@ -28,7 +28,6 @@ const POLICY_REASONS = new Set<BrowserExclusionReason>([
   "out_of_target_scope",
 ]);
 
-/** Mutable adapter ledger projected into immutable, canonical completeness v2. */
 export class CdpCaptureCompleteness {
   readonly #initialAttachLimited: readonly BrowserSection[];
   readonly #policyFiltered = new Set<BrowserSection>();
@@ -62,7 +61,9 @@ export class CdpCaptureCompleteness {
     if (POLICY_REASONS.has(reason)) this.#policyFiltered.add(section);
     if (
       reason === "provider_unavailable" ||
-      reason === "invalid_protocol_value"
+      reason === "unattributed_target" ||
+      reason === "invalid_protocol_value" ||
+      reason === "unknown_target_relationship"
     )
       this.#unavailable.add(section);
     if (reason === "resource_budget_exhausted") this.#truncated.add(section);
@@ -79,9 +80,13 @@ export class CdpCaptureCompleteness {
     this.#attachLimited.add(section);
   }
 
-  unavailable(section: BrowserSection): void {
+  unavailable(
+    section: BrowserSection,
+    reason: BrowserExclusionReason = "provider_unavailable",
+    count: number | null = null,
+  ): void {
     this.#unavailable.add(section);
-    this.exclude(section, "provider_unavailable", null);
+    this.exclude(section, reason, count);
   }
 
   truncate(section: BrowserSection): void {

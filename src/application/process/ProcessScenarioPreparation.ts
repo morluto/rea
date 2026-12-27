@@ -1,0 +1,50 @@
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import {
+  AnalysisInputError,
+  cancelledBy,
+  isAborted,
+} from "../../domain/analysisErrorCore.js";
+import type { ProcessScenario } from "../../domain/process/processScenario.js";
+import { admitFilesystemObservationRoots } from "../../process/capture/FilesystemSnapshot.js";
+import { processCaptureHostRefusal } from "../../process/capture/ProcessCaptureCapability.js";
+import { createProcessSensitiveOutput } from "../../process/capture/ProcessSensitiveOutput.js";
+import { resolveProcessScenarioRuntimePaths } from "../../process/capture/ProcessScenarioRuntimeValidation.js";
+import { err, ok, type Result } from "../../domain/result.js";
+
+export type ResolvedProcessScenario = Omit<ProcessScenario, "dry_run">;
+
+export const prepareProcessScenarioPlan = async (
+  scenario: ProcessScenario,
+  environment: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform,
+  signal?: AbortSignal,
+): Promise<Result<ResolvedProcessScenario, AnalysisError>> => {
+  if (signal?.aborted === true)
+    return err(cancelledBy("capture_process_scenario", signal));
+  const unsupported = processCaptureHostRefusal(platform);
+  if (unsupported !== undefined) return err(unsupported);
+  try {
+    const { dry_run: _dryRun, ...resolved } =
+      await resolveProcessScenarioRuntimePaths(scenario, environment, platform);
+    if (isAborted(signal))
+      return err(cancelledBy("capture_process_scenario", signal));
+    const privacy = createProcessSensitiveOutput(scenario);
+    if (!privacy.ok) return privacy;
+    const admitted = await admitFilesystemObservationRoots(resolved, signal);
+    if (!admitted.ok)
+      return isAborted(signal)
+        ? err(cancelledBy("capture_process_scenario", signal))
+        : admitted;
+    if (isAborted(signal))
+      return err(cancelledBy("capture_process_scenario", signal));
+    return ok(resolved);
+  } catch (cause: unknown) {
+    if (isAborted(signal))
+      return err(cancelledBy("capture_process_scenario", signal));
+    return err(
+      cause instanceof AnalysisError
+        ? cause
+        : new AnalysisInputError("capture_process_scenario", { cause }, []),
+    );
+  }
+};

@@ -7,8 +7,10 @@ import { promisify } from "node:util";
 import {
   artifactCliEvidence,
   artifactMcpResult,
+  artifactMcpCall,
   withArtifactMcp,
 } from "../../lib/artifact-e2e.mjs";
+import { requireMcpToolError } from "../../lib/mcp-verifier-results.mjs";
 
 const exec = promisify(execFile);
 
@@ -23,7 +25,6 @@ const DEPENDENCY_COMMANDS = new Set([
   "LC_LOAD_UPWARD_DYLIB",
 ]);
 
-/** Dependencies, rpaths and install name of one slice as Apple's otool reports them. */
 const otoolLoadCommands = async (path, architecture) => {
   const { stdout } = await exec(
     "/usr/bin/xcrun",
@@ -43,7 +44,6 @@ const otoolLoadCommands = async (path, architecture) => {
   return result;
 };
 
-/** In-bundle images dyld actually loaded, in load order. */
 const loadedImages = async (app, executable) => {
   const { stderr } = await exec(join(app, executable), [], {
     env: { PATH: "/usr/bin:/bin", DYLD_PRINT_LIBRARIES: "1" },
@@ -53,7 +53,6 @@ const loadedImages = async (app, executable) => {
   for (const line of stderr.split("\n")) {
     const path = /^dyld\[\d+\]: <[0-9A-F-]+> (.+)$/u.exec(line)?.[1];
     if (path === undefined) continue;
-    // Shared-cache libraries are reported by path but are not files on disk.
     const real = await realpath(path).catch(() => undefined);
     if (real?.startsWith(`${appRoot}/`) === true)
       loaded.push(relative(appRoot, real));
@@ -61,7 +60,6 @@ const loadedImages = async (app, executable) => {
   return loaded;
 };
 
-/** Images a process root loads according to the trace, in first-load order. */
 const predictedImages = (trace, root) => {
   const loaded = [root];
   for (const edge of trace.edges)
@@ -141,7 +139,8 @@ const verifyParserConformance = async (app, trace) => {
         slice.architecture,
       );
       const edges = trace.edges.filter(
-        ({ loader, architecture, root }) =>
+        ({ loader, architecture, root, command }) =>
+          command !== "LC_LAZY_LOAD_DYLIB_INFO" &&
           loader === image.path &&
           architecture === slice.architecture &&
           root ===
@@ -167,7 +166,6 @@ const verifyParserConformance = async (app, trace) => {
   return slices;
 };
 
-/** Verify trace_dylib_resolution against otool and the real dyld on the fixture app. */
 export async function verifyDylibResolution(app) {
   const trace = (await artifactCliEvidence("trace-dylib-resolution", app))
     .normalized_result;
@@ -176,13 +174,46 @@ export async function verifyDylibResolution(app) {
       await artifactMcpResult(client, "trace_dylib_resolution"),
       trace,
     );
-    const invalid = await client.callTool({
+    const invalid = await artifactMcpCall(client, {
       name: "trace_dylib_resolution",
       arguments: { roots: ["../outside"] },
     });
-    assert.equal(invalid.isError, true);
+    assert.partialDeepStrictEqual(requireMcpToolError(invalid), {
+      code: "invalid_request",
+      details: {
+        operation: "trace_dylib_resolution",
+        issues: [{ path: ["roots", 0], reason: "invalid_format" }],
+      },
+    });
+    const roots = [...new Set(trace.roots.map(({ image }) => image))];
+    const selected = (
+      await artifactCliEvidence(
+        "trace-dylib-resolution",
+        app,
+        roots.flatMap((root) => ["--root", root]),
+      )
+    ).normalized_result;
+    assert.deepEqual(
+      await artifactMcpResult(client, "trace_dylib_resolution", { roots }),
+      selected,
+    );
+    assert.equal(selected.coverage.status, "complete");
+    assert.deepEqual(selected.roots, trace.roots);
+    assert.deepEqual(selected.images, trace.images);
+    assert.deepEqual(selected.edges, trace.edges);
+    assert.deepEqual(selected.findings, trace.findings);
   });
-  assert.equal(trace.coverage.status, "complete");
+  assert.deepEqual(trace.coverage, {
+    status: "partial",
+    unparsed_images: [],
+    roots_without_architecture: [],
+  });
+  assert.ok(
+    trace.limitations.some((item) =>
+      item.startsWith("Executable-root discovery did not follow "),
+    ),
+    "Framework symlinks must retain the root-discovery limitation",
+  );
   assert.deepEqual(trace.roots.map(({ image }) => image).sort(), [
     "Contents/Frameworks/Core.framework/Versions/A/XPCServices/FwSvc.xpc/Contents/MacOS/FwSvc",
     "Contents/Helpers/rea-tool",

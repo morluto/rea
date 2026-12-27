@@ -1,4 +1,6 @@
-import { Cli } from "incur";
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
+import { createCommandCli } from "../../support/cli/commandCli.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { expect, it } from "vitest";
 import { registerCaptureCommands } from "../../../src/cli/captureCommands.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -11,7 +13,7 @@ it.each([false, true])(
   "awaits cleanup retry and preserves completed output when retry failure is %s",
   async (failAgain) => {
     const evidence = createEvidence(
-      undefined,
+      unknownTarget("not-observed"),
       { id: "fixture", name: "Completed capture fixture", version: "1" },
       {
         operation: "inspect_packet_capture",
@@ -27,7 +29,7 @@ it.each([false, true])(
       { operation: "inspect_packet_capture", partialObservation: evidence },
     );
     let closed = false;
-    const cli = Cli.create("capture-cleanup-test", { sync: false });
+    const cli = createCommandCli();
     registerCaptureCommands(
       cli,
       silentLogger,
@@ -84,7 +86,7 @@ it.each([false, true])(
 );
 
 it("keeps the primary CLI failure when close throws an untyped error", async () => {
-  const cli = Cli.create("capture-cleanup-primary-test", { sync: false });
+  const cli = createCommandCli();
   registerCaptureCommands(
     cli,
     silentLogger,
@@ -104,23 +106,14 @@ it("keeps the primary CLI failure when close throws an untyped error", async () 
       },
     },
   );
-  let stdout = "";
-  await cli.serve(
-    [
-      "inspect-packet-capture",
-      "recording.pcap",
-      "--fields",
-      "ip.addr",
-      "--format",
-      "json",
-    ],
-    {
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => {},
-    },
-  );
+  const { stdout } = await serveInProcessCli(cli, [
+    "inspect-packet-capture",
+    "recording.pcap",
+    "--fields",
+    "ip.addr",
+    "--format",
+    "json",
+  ]);
   expect(JSON.parse(stdout)).toMatchObject({
     code: "cleanup_incomplete",
     message: "The selected capture input was rejected.",
@@ -134,7 +127,7 @@ it("keeps the primary CLI failure when close throws an untyped error", async () 
 });
 
 it("closes the service and retains an unexpected producer rejection", async () => {
-  const cli = Cli.create("capture-producer-rejection-test", { sync: false });
+  const cli = createCommandCli();
   let closed = false;
   registerCaptureCommands(
     cli,
@@ -153,23 +146,14 @@ it("closes the service and retains an unexpected producer rejection", async () =
       },
     },
   );
-  let stdout = "";
-  await cli.serve(
-    [
-      "inspect-packet-capture",
-      "recording.pcap",
-      "--fields",
-      "ip.addr",
-      "--format",
-      "json",
-    ],
-    {
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => {},
-    },
-  );
+  const { stdout } = await serveInProcessCli(cli, [
+    "inspect-packet-capture",
+    "recording.pcap",
+    "--fields",
+    "ip.addr",
+    "--format",
+    "json",
+  ]);
   expect(closed).toBe(true);
   expect(JSON.parse(stdout)).toMatchObject({
     code: "cleanup_incomplete",
@@ -188,12 +172,11 @@ it("closes the service and retains an unexpected producer rejection", async () =
   });
 });
 
-/** Serve one inspection request whose service must never be reached. */
 const rejectBeforeService = async (
   name: string,
   args: string[],
 ): Promise<string> => {
-  const cli = Cli.create(name, { sync: false });
+  const cli = createCommandCli();
   let called = false;
   registerCaptureCommands(
     cli,
@@ -210,13 +193,7 @@ const rejectBeforeService = async (
       close: async () => {},
     },
   );
-  let stdout = "";
-  await cli.serve(args, {
-    stdout: (text) => {
-      stdout += text;
-    },
-    exit: () => {},
-  });
+  const { stdout } = await serveInProcessCli(cli, args);
   expect(called).toBe(false);
   return stdout;
 };

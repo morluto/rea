@@ -5,10 +5,10 @@ import { relative, sep } from "node:path";
 import { parseArtifactInventoryEvidence } from "../../../dist/domain/artifactInventoryEvidence.js";
 import {
   artifactCliEvidence,
+  artifactMcpCall,
   withArtifactMcp,
 } from "../../lib/artifact-e2e.mjs";
 
-/** Verify native file roles and permissions on the real compiled bundle fixture. */
 export async function verifyMachOOccurrences(app, executable) {
   const originalMode = (await stat(executable)).mode & 0o7777;
   const originalBytes = await readFile(executable);
@@ -53,9 +53,9 @@ export async function verifyMachOOccurrences(app, executable) {
       assert.equal(node.sha256, direct.manifest.root_sha256);
       assert.equal(node.format, root.artifact_format);
       await withArtifactMcp(app, async (client) => {
-        const reply = await client.callTool({
+        const reply = await artifactMcpCall(client, {
           name: "inspect_artifact",
-          arguments: {},
+          arguments: { detail: "complete" },
         });
         assert.notEqual(reply.isError, true, JSON.stringify(reply));
         assert.deepEqual(

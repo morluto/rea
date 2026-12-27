@@ -1,0 +1,15 @@
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import type { JsonValue } from "../../domain/jsonValue.js";
+import type { Result } from "../../domain/result.js";
+import type {
+  AnalysisExecution,
+  ExecutionOptions,
+  RetainedResourceScope,
+} from "../AnalysisProvider.js";
+
+export type InspectArtifactDirectory = (
+  path: string,
+  parameters: Readonly<Record<string, JsonValue>>,
+  options?: ExecutionOptions,
+  retained?: RetainedResourceScope,
+) => Promise<Result<AnalysisExecution, AnalysisError>>;
