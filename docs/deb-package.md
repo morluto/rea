@@ -175,7 +175,10 @@ parsed control archive remain available on that refusal.
 Caller-selected budgets (`max_file_bytes`, `max_ar_members`,
 `max_control_entries`, `max_data_entries`, `max_control_bytes`,
 `max_data_bytes`) fail as `resource_constraint` when exceeded and name the
-option that may move.
+option that may move. When the measured package size fits the 512 MiB
+file ceiling, `details.limit.required_value` gives the byte count needed for
+`max_file_bytes`. Larger files report `fixed_ceiling` without a parameter
+retry. This check takes place before the ar archive is parsed.
 
 For `max_data_bytes`, budget for the entire decompressed tar stream,
 including headers and padding. Neither the compressed ar member size nor

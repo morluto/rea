@@ -132,19 +132,27 @@ describe("PE resource provider budget reporting", () => {
     });
     if (entries.ok) throw new Error("Expected entry-budget refusal");
     expect(entries.error).toBeInstanceOf(AnalysisResourceConstraintError);
-    const entryError = entries.error as AnalysisResourceConstraintError;
     expect(entries.error).toMatchObject({
       resource: "capacity",
       reportedLimits: { max_entries: MAX_INSPECT_PE_DIRECTORY_ENTRIES },
       retryable: false,
     });
-    expect(projectAnalysisError(entryError)).toMatchObject({
-      remediation: {
-        action: expect.stringContaining(
-          "max_entries is already at its maximum",
-        ),
+    const projected = projectAnalysisError(entries.error);
+    expect(projected.details).toMatchObject({
+      reported_limits: {
+        boundary: "max_entries",
+        maximum: MAX_INSPECT_PE_DIRECTORY_ENTRIES,
+        lower_bound: 65_537,
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "max_entries maximum",
+        limit: MAX_INSPECT_PE_DIRECTORY_ENTRIES,
+        unit: "count",
       },
     });
+    expect(projected.details).not.toHaveProperty("limit");
+    expect(projected.remediation.action).toContain("max_entries");
     expect(
       inspectPeResourcesInputSchema.safeParse({
         path,

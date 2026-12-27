@@ -931,11 +931,22 @@ const BINK2_UNSETTLED_VIDEO_FLAGS = 0x0000_0004 | 0x0001_0000;
 const bink2FrameLimitations = (
   header: Pick<
     Bink2Metadata,
-    "fps_numerator" | "fps_denominator" | "largest_frame_size"
+    | "frame_count"
+    | "width"
+    | "height"
+    | "fps_numerator"
+    | "fps_denominator"
+    | "largest_frame_size"
   >,
   declaredEnd: number,
 ): string[] => {
   const limitations: string[] = [];
+  if (header.frame_count === 0)
+    limitations.push("Bink 2 declares zero frames.");
+  if (header.width === 0 || header.height === 0)
+    limitations.push(
+      `Bink 2 declares frame dimensions of ${String(header.width)} by ${String(header.height)}. Both dimensions must be nonzero.`,
+    );
   if (header.fps_numerator === 0 || header.fps_denominator === 0)
     limitations.push(
       `Bink 2 declares frame rate ${String(header.fps_numerator)}/${String(header.fps_denominator)}. Both terms must be nonzero.`,

@@ -57,6 +57,13 @@ allows a member to inherit a dependency with `workspace = true, optional = true`
 but not to set `optional = true` in `[workspace.dependencies]` itself. REA keeps
 the declaration and reports `invalid-dependency-declaration` at its source pointer.
 
+For a direct dependency, `rev`, `tag` and `branch` require a `git` source.
+Only one may be set. For example, `tool = { version = "1", rev = "abc" }`
+keeps the registry requirement and reports `invalid-dependency-declaration`.
+A Git row with multiple selectors keeps them in `source_detail` and also
+reports a diagnostic. Both cases leave source coverage partial. An inherited
+`workspace = true` entry does not establish a local Git source.
+
 For editions through 2021, the legacy `[project]` table also declares a package.
 The source pointer stays `/project`. If both tables appear, `[package]` takes
 precedence. Edition 2024 and later reject the alias. When the edition is
@@ -187,8 +194,9 @@ manifest without raising `max_fact_bytes`. Retained facts are charged separately
 before they are stored, so a manifest small enough to read can still be refused
 with `details.limit` for `max_fact_bytes` rather than silently truncated;
 because parsing stops at the first excess inventory step, that refusal omits
-`required_value`. A file-size refusal reports `details.limit` for
-`max_file_bytes` with the observed file size as `required_value` when known.
+`required_value`. When an observed file size fits within 256 MiB, a file-size
+refusal reports it as `details.limit.required_value` for `max_file_bytes`. A
+larger file reports `details.refusal.kind: "fixed_ceiling"` and its observed size.
 
 The manifest must be UTF-8 TOML. Bytes that are not TOML text at all (a NUL
 byte, invalid UTF-8) are typed `invalid_format` input failures. A file that is

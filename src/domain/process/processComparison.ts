@@ -414,15 +414,18 @@ const eventTime = (
     : null;
 };
 
-const firstCollectionDivergence = (
+const DIVERGENCE_ROWS_PER_STEP = 128;
+
+function* firstCollectionDivergence(
   dimension: ProcessComparisonDimension,
   leftComparable: readonly unknown[],
   rightComparable: readonly unknown[],
   leftObserved: readonly unknown[],
   rightObserved: readonly unknown[],
-): FoundDivergence | null => {
+): Generator<void, FoundDivergence | null> {
   const length = Math.max(leftComparable.length, rightComparable.length);
   for (let index = 0; index < length; index += 1) {
+    if (index > 0 && index % DIVERGENCE_ROWS_PER_STEP === 0) yield;
     const leftComparisonValue = leftComparable[index] ?? null;
     const rightComparisonValue = rightComparable[index] ?? null;
     if (sameJsonValue(leftComparisonValue, rightComparisonValue)) continue;
@@ -442,13 +445,13 @@ const firstCollectionDivergence = (
     };
   }
   return null;
-};
+}
 
-const firstTerminalDivergence = (
+function* firstTerminalDivergence(
   left: ProcessCapture,
   right: ProcessCapture,
   timedSources: TimedSources | null,
-): FoundDivergence | null => {
+): Generator<void, FoundDivergence | null> {
   const leftRaw = rawTerminalObservations(left);
   const rightRaw = rawTerminalObservations(right);
   const leftRendered = renderedTerminalObservations(left);
@@ -465,7 +468,7 @@ const firstTerminalDivergence = (
       ...frame,
     }));
   const candidate = chooseFirstDivergence([
-    firstCollectionDivergence(
+    yield* firstCollectionDivergence(
       "terminal",
       timedSources?.has("terminal_raw") === true ? leftRaw : semanticRaw(left),
       timedSources?.has("terminal_raw") === true
@@ -474,7 +477,7 @@ const firstTerminalDivergence = (
       leftRaw,
       rightRaw,
     ),
-    firstCollectionDivergence(
+    yield* firstCollectionDivergence(
       "terminal",
       timedSources?.has("terminal_rendered") === true
         ? leftRendered
@@ -487,7 +490,7 @@ const firstTerminalDivergence = (
     ),
   ]);
   return candidate.status === "found" ? candidate : null;
-};
+}
 
 const chooseFirstDivergence = (
   candidates: ReadonlyArray<FoundDivergence | null>,
@@ -785,11 +788,11 @@ const comparisonLimitations = (
   return [...reasons];
 };
 
-export const compareProcessCaptures = (
+export function* compareProcessCapturesSteps(
   left: ProcessCapture,
   right: ProcessCapture,
   options: ProcessCaptureComparisonOptions = {},
-): ProcessCaptureComparison => {
+): Generator<void, ProcessCaptureComparison> {
   assertComparable(left, right, options);
   const sameNormalization = sameJsonValue(
     left.normalization,
@@ -819,70 +822,70 @@ export const compareProcessCaptures = (
   const unresolvedFilesystemEffects =
     !capturesTruncated &&
     (hasUnknownFilesystemEffects(left) || hasUnknownFilesystemEffects(right));
-  const divergenceCandidates = PROCESS_COMPARISON_DIMENSIONS.map(
-    (dimension) => {
-      if (
-        capturesTruncated ||
-        unresolvedFilesystemEffects ||
-        dimensions[dimension] === "unknown"
-      )
-        return null;
-      const observedLeft = processDimensionObservations(left, dimension);
-      const observedRight = processDimensionObservations(right, dimension);
-      const timedCandidate =
-        dimensions[dimension] === "changed" && timedDimensions.has(dimension)
-          ? dimension === "terminal"
-            ? firstTerminalDivergence(left, right, timedSources)
-            : firstCollectionDivergence(
-                dimension,
-                timedProcessDimensionObservations(
-                  left,
-                  dimension,
-                  observedLeft,
-                  timedSources,
-                ),
-                timedProcessDimensionObservations(
-                  right,
-                  dimension,
-                  observedRight,
-                  timedSources,
-                ),
-                observedLeft,
-                observedRight,
-              )
-          : null;
-      if (
-        dimension === "interaction" &&
-        timedCandidate !== null &&
-        trace?.verdict === "different" &&
-        ignoredInteractionFields !== undefined &&
-        ignoredInteractionFields.length > 0
-      )
-        return timedCandidate;
-      const semanticCandidate =
-        dimension === "terminal"
-          ? firstTerminalDivergence(left, right, null)
-          : firstCollectionDivergence(
+  const divergenceCandidates: FoundDivergence[] = [];
+  for (const dimension of PROCESS_COMPARISON_DIMENSIONS) {
+    if (
+      capturesTruncated ||
+      unresolvedFilesystemEffects ||
+      dimensions[dimension] === "unknown"
+    )
+      continue;
+    const observedLeft = processDimensionObservations(left, dimension);
+    const observedRight = processDimensionObservations(right, dimension);
+    const timedCandidate =
+      dimensions[dimension] === "changed" && timedDimensions.has(dimension)
+        ? dimension === "terminal"
+          ? yield* firstTerminalDivergence(left, right, timedSources)
+          : yield* firstCollectionDivergence(
               dimension,
-              comparableProcessDimensionObservations(left, dimension),
-              comparableProcessDimensionObservations(right, dimension),
+              timedProcessDimensionObservations(
+                left,
+                dimension,
+                observedLeft,
+                timedSources,
+              ),
+              timedProcessDimensionObservations(
+                right,
+                dimension,
+                observedRight,
+                timedSources,
+              ),
               observedLeft,
               observedRight,
-            );
-      const firstCandidate = chooseFirstDivergence([
-        semanticCandidate,
-        timedCandidate,
-      ]);
-      return firstCandidate.status === "found" ? firstCandidate : null;
-    },
-  );
+            )
+        : null;
+    if (
+      dimension === "interaction" &&
+      timedCandidate !== null &&
+      trace?.verdict === "different" &&
+      ignoredInteractionFields !== undefined &&
+      ignoredInteractionFields.length > 0
+    ) {
+      divergenceCandidates.push(timedCandidate);
+      continue;
+    }
+    const semanticCandidate =
+      dimension === "terminal"
+        ? yield* firstTerminalDivergence(left, right, null)
+        : yield* firstCollectionDivergence(
+            dimension,
+            comparableProcessDimensionObservations(left, dimension),
+            comparableProcessDimensionObservations(right, dimension),
+            observedLeft,
+            observedRight,
+          );
+    const firstCandidate = chooseFirstDivergence([
+      semanticCandidate,
+      timedCandidate,
+    ]);
+    if (firstCandidate.status === "found")
+      divergenceCandidates.push(firstCandidate);
+  }
   const observedFirstDivergence = chooseFirstDivergence(
-    divergenceCandidates.map((candidate) =>
-      candidate !== null &&
-      trace?.verdict === "equivalent" &&
-      dimensions[candidate.dimension] === "unchanged"
-        ? null
-        : candidate,
+    divergenceCandidates.filter(
+      (candidate) =>
+        trace?.verdict !== "equivalent" ||
+        dimensions[candidate.dimension] !== "unchanged",
     ),
   );
   const firstDivergence = capturesTruncated
@@ -931,4 +934,15 @@ export const compareProcessCaptures = (
     ...(trace === undefined ? {} : { trace }),
     limitations: comparisonLimitations(left, right, sameNormalization),
   };
+}
+
+export const compareProcessCaptures = (
+  left: ProcessCapture,
+  right: ProcessCapture,
+  options: ProcessCaptureComparisonOptions = {},
+): ProcessCaptureComparison => {
+  const steps = compareProcessCapturesSteps(left, right, options);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

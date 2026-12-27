@@ -1588,6 +1588,8 @@ Grok Build loads `[mcp_servers.rea]` from `$GROK_HOME/config.toml`, or from
 table, `[mcp_servers.rea.env]`, and a root `disabled_mcp_servers` entry that
 names `rea`. It raises `startup_timeout_sec` to 30 seconds when it is missing or
 shorter, keeps a longer one, and leaves every other name in that list.
+Running `rea mcp add --agent grok-build` refreshes the launcher and preserves
+the disabled list. To re-enable a paused server, run `rea setup --client grok_build`.
 [Grok supports longer startup timeouts](https://docs.x.ai/build/features/mcp-servers)
 for cold package-runner launches. The shared skill installed under `~/.agents/skills` is already
 on Grok Build's skill path.

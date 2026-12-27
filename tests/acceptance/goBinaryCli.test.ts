@@ -157,6 +157,68 @@ cliTest(
 );
 
 cliTest(
+  "reports the measured Go input size for an exact budget retry through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-go-input-budget-");
+    const fixture = createGoBinaryFixture({
+      format: "elf",
+      encoding: "inline",
+    });
+    const path = join(root, "application.elf");
+    await writeFile(path, fixture.bytes);
+    const required = fixture.bytes.length;
+    const requested = required - 1;
+    const inspect = (bytes: number) =>
+      cli.run({
+        arguments: [
+          "inspect-go-binary",
+          path,
+          "--max-input-bytes",
+          String(bytes),
+          "--json",
+        ],
+      });
+
+    const refused = await inspect(requested);
+    expect(refused.exitCode).toBe(1);
+    const refusal = {
+      code: "resource_constraint",
+      details: {
+        resource: "file-size",
+        reported_limits: {
+          maximum_input_bytes: requested,
+          observed_file_bytes: required,
+        },
+        limit: { parameter: "max_input_bytes", required_value: required },
+      },
+    };
+    expect(refused.json).toMatchObject(refusal);
+    const { call } = await connectLocalToolsMcp();
+    const mcpRefusal = await call("inspect_go_binary", {
+      path,
+      max_input_bytes: requested,
+    });
+    expect(parseMcpToolError(mcpRefusal).error).toMatchObject(refusal);
+
+    const retry = await inspect(required);
+    expect(retry.exitCode, retry.stderr).toBe(0);
+    const evidence = evidenceResultOf(goBinarySchema).parse(retry.json);
+    expect(evidence.normalized_result.build_info).toMatchObject({
+      header_offset: fixture.headerOffset,
+      encoding: "inline",
+      go_version: "go1.26.0",
+      module_text: GO_MODULE_TEXT,
+    });
+    const mcpRetry = await call("inspect_go_binary", {
+      path,
+      max_input_bytes: required,
+    });
+    expect(mcpRetry.isError).not.toBe(true);
+    expectCliMcpEvidenceParity(evidence, mcpRetry.structuredContent, path);
+  },
+);
+
+cliTest(
   "reports a readable unsupported carrier through the public Go CLI",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-go-cli-");

@@ -2,16 +2,15 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
-import { describe, expect } from "vitest";
+import { expect, it } from "vitest";
 
-import { historicalSourceGraphSchema } from "../../../src/domain/referenceSourceGraph.js";
+import type { HistoricalSourceGraph } from "../../../src/domain/referenceSourceGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { referenceSourceGraph } from "../../support/referenceSourceResourceScope.js";
 
 type ResolutionCase = readonly [from: string, specifier: string, to: string];
 
 interface ReferenceSourceDirectoryFixture {
-  readonly workspace: string;
   readonly root: string;
   readonly outside: string;
   readonly imports: readonly ResolutionCase[];
@@ -129,7 +128,7 @@ const prepareReferenceSourceDirectoryFixture =
     );
     await mkdir(dirname(outside), { recursive: true });
     await writeFile(outside, 'module.exports = "outside import root";\n');
-    return { workspace, root, outside, imports, unresolved };
+    return { root, outside, imports, unresolved };
   };
 
 const assertNodeResolutionControls = (
@@ -161,7 +160,7 @@ const assertNodeResolutionControls = (
 };
 
 const assertGraphResolution = (
-  graph: ReturnType<typeof historicalSourceGraphSchema.parse>,
+  graph: HistoricalSourceGraph,
   fixture: ReferenceSourceDirectoryFixture,
 ): void => {
   const { imports, unresolved } = fixture;
@@ -188,28 +187,11 @@ const assertGraphResolution = (
   );
 };
 
-describe.skipIf(process.platform === "win32")(
-  "compiled reference-source directory imports",
-  () => {
-    cliTest(
-      "resolves directory spellings without selecting similarly named files",
-      async ({ cli }) => {
-        const fixture = await prepareReferenceSourceDirectoryFixture();
-        assertNodeResolutionControls(fixture);
-        const result = await cli.run({
-          arguments: ["import-reference-source", fixture.root, "--json"],
-          environment: {
-            HOME: fixture.workspace,
-            XDG_CONFIG_HOME: fixture.workspace,
-            XDG_CACHE_HOME: fixture.workspace,
-          },
-        });
-        expect(result.exitCode).toBe(0);
-        assertGraphResolution(
-          historicalSourceGraphSchema.parse(result.json),
-          fixture,
-        );
-      },
-    );
+it.skipIf(process.platform === "win32")(
+  "resolves directory spellings without selecting similarly named files",
+  async () => {
+    const fixture = await prepareReferenceSourceDirectoryFixture();
+    assertNodeResolutionControls(fixture);
+    assertGraphResolution(await referenceSourceGraph(fixture.root), fixture);
   },
 );

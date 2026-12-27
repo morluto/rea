@@ -7,12 +7,11 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { z } from "zod";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
-import { historicalSourceGraphSchema } from "../../../src/domain/referenceSourceGraph.js";
+import { createHistoricalSourceSummary } from "../../../src/domain/referenceSourceSummary.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { referenceSourceGraph } from "../../support/referenceSourceResourceScope.js";
 
 const expectedLink = (
   path: string,
@@ -20,11 +19,10 @@ const expectedLink = (
   state: "internal" | "external" | "missing",
 ) => expect.objectContaining({ path, target, target_state: state });
 
-cliTest.skipIf(process.platform === "win32")(
+it.skipIf(process.platform === "win32")(
   "resolves source symlink targets through native traversal across retargeting and missing files",
-  async ({ cli }) => {
+  async () => {
     const root = await createTestTempDirectory("rea-reference-native-links-");
-    const config = await createTestTempDirectory("rea-reference-link-config-");
     const outside = await createTestTempDirectory(
       "rea-reference-link-outside-",
     );
@@ -48,20 +46,7 @@ cliTest.skipIf(process.platform === "win32")(
     await symlink("source.js/", join(root, "directory-required.js"));
     await symlink("source.js/..", join(root, "file-parent.js"));
     await symlink("source.js/../source.js", join(root, "file-parent-child.js"));
-    const run = async () => {
-      const result = await cli.run({
-        arguments: ["import-reference-source", root, "--json"],
-        environment: {
-          HOME: config,
-          XDG_CONFIG_HOME: config,
-          XDG_CACHE_HOME: config,
-        },
-      });
-      expect(result.exitCode, result.stderr + JSON.stringify(result.json)).toBe(
-        0,
-      );
-      return historicalSourceGraphSchema.parse(result.json);
-    };
+    const run = () => referenceSourceGraph(root);
     const first = await run();
     expect(first.entries).toEqual(
       expect.arrayContaining([
@@ -113,9 +98,9 @@ cliTest.skipIf(process.platform === "win32")(
 );
 
 for (const target of ["sub/missing", "sub/missing/", "sub/"]) {
-  cliTest.skipIf(process.platform === "win32")(
+  it.skipIf(process.platform === "win32")(
     `retains relocated source commitments for ${target}`,
-    async ({ cli }) => {
+    async () => {
       const work = await createTestTempDirectory("rea-reference-relocation-");
       const commitments = [];
       for (const side of ["left", "right"]) {
@@ -123,25 +108,11 @@ for (const target of ["sub/missing", "sub/missing/", "sub/"]) {
         await mkdir(join(root, "sub"), { recursive: true });
         await writeFile(join(root, "sub", "keep.txt"), "keep\n");
         await symlink(target, join(root, "link"));
-        const reply = await cli.run({
-          arguments: [
-            "import-reference-source",
-            root,
-            "--detail=summary",
-            "--json",
-          ],
-        });
-        expect(reply.exitCode, reply.stderr).toBe(0);
-        const parsed = z
-          .object({
-            manifest: z.object({
-              root_sha256: z.string(),
-              graph_sha256: z.string(),
-              manifest_id: z.string(),
-            }),
-          })
-          .parse(reply.json);
-        commitments.push(parsed.manifest);
+        const { manifest } = createHistoricalSourceSummary(
+          await referenceSourceGraph(root),
+          2,
+        );
+        commitments.push(manifest);
         expect(await readlink(join(root, "link"))).toBe(target);
       }
       expect(commitments[0]).toEqual(commitments[1]);

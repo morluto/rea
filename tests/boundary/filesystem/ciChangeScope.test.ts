@@ -1201,12 +1201,23 @@ it("traces an exact template import alongside an unrelated changed test", async 
 
 it.for([
   [
+    "src/application/binaryDiagnostics/ElfDebugLinkService.ts",
+    ["tests/acceptance/elfDebugLinkCli.test.ts"],
+  ],
+  [
     "src/domain/il2cpp/il2cppMetadata.ts",
     ["tests/boundary/cli/artifactInputLimits.test.ts"],
   ],
   [
     "src/il2cpp/Il2cppMetadataProvider.ts",
     ["tests/boundary/cli/artifactInputLimits.test.ts"],
+  ],
+  [
+    "src/artifacts/tar/TarArtifactReader.ts",
+    [
+      "tests/acceptance/tarArchiveCli.test.ts",
+      "tests/boundary/mcp/tarArchiveMcp.test.ts",
+    ],
   ],
   [
     "src/domain/zipPackageFormat.ts",
@@ -1230,6 +1241,10 @@ it.for([
   [
     "src/native/debugMap/DelphiMapParser.ts",
     ["tests/acceptance/delphiMapCliMcp.test.ts"],
+  ],
+  [
+    "src/application/wasm/WasmInterfaceComparisonService.ts",
+    ["tests/acceptance/wasmInterfaceComparison.test.ts"],
   ],
 ] as const)(
   "keeps explicit runtime consumers selected when %s changes",

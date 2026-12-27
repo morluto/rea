@@ -14,6 +14,48 @@ const read = async (bytes: Buffer) => {
   return readArtifactEntries(new MediaAssetArtifactReader(path, "bink2"));
 };
 
+it("reports a zero Bink 2 frame count while keeping the offset table", async () => {
+  const bytes = bink2Fixture(0);
+  bytes.writeUInt32LE(0, 12);
+  const result = await read(bytes);
+  expect(result.coverage[0]).toEqual({
+    status: "unknown",
+    limitations: [expect.stringContaining("zero frames")],
+  });
+  expect(result.metadata).toMatchObject({
+    frame_count: 0,
+    largest_frame_size: 0,
+    extent_check: "consistent",
+  });
+  expect(result.contents.get("frame-offsets.bin")).toEqual(
+    bytes.subarray(48, 52),
+  );
+  expect(result.contents.has("frames.bin")).toBe(false);
+});
+
+it.each([
+  [0, 720],
+  [1280, 0],
+] as const)(
+  "reports Bink 2 dimensions of %i by %i without dropping frame bytes",
+  async (width, height) => {
+    const bytes = bink2Fixture(2);
+    bytes.writeUInt32LE(width, 20);
+    bytes.writeUInt32LE(height, 24);
+    const result = await read(bytes);
+    expect(result.coverage[0]).toEqual({
+      status: "unknown",
+      limitations: [expect.stringContaining("dimensions")],
+    });
+    expect(result.metadata).toMatchObject({
+      width,
+      height,
+      extent_check: "consistent",
+    });
+    expect(result.contents.get("frames.bin")).toEqual(bytes.subarray(60));
+  },
+);
+
 it.each([
   [0, 1],
   [30, 0],
