@@ -382,6 +382,15 @@ const PAX_KEY_SET: ReadonlySet<string> = new Set(PAX_KEYS);
 
 const isPaxKey = (key: string): key is PaxKey => PAX_KEY_SET.has(key);
 
+const effectiveSparseDialect = (
+  global: ReadonlySet<string>,
+  local: ReadonlyMap<string, boolean>,
+) => {
+  for (const [key, present] of local) if (present) return sparsePaxDialect(key);
+  for (const key of global) if (!local.has(key)) return sparsePaxDialect(key);
+  return undefined;
+};
+
 const sparseTarFailure = (
   memberName: string,
   offset: number,
@@ -428,6 +437,8 @@ const parseTar = (
   const paxUndecodable = new Set<string>();
   const globalPax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   const globalUndecodable = new Set<string>();
+  const globalSparse = new Set<string>();
+  const localSparse = new Map<string, boolean>();
   const paxText = (key: PaxKey): string | undefined => {
     const local = pax[key];
     return local === "" ? undefined : (local ?? globalPax[key]);
@@ -472,6 +483,14 @@ const parseTar = (
           `Tar per-file extension at offset ${String(offset)} in ${memberName} follows another of the same type before its member.`,
         ),
       };
+    if (!extension && (globalSparse.size > 0 || localSparse.size > 0)) {
+      const sparse = effectiveSparseDialect(globalSparse, localSparse);
+      if (sparse !== undefined)
+        return {
+          ...result,
+          error: sparseTarFailure(memberName, offset, sparse),
+        };
+    }
     const localSize = pax.size;
     let size: number | null;
     if (!extension && localSize !== undefined && localSize !== "") {
@@ -564,14 +583,13 @@ const parseTar = (
     ) {
       const fields: Partial<Record<PaxKey, string>> = {};
       const undecodable = new Set<string>();
-      const sparseDialects = new Set<string>();
+      const isGlobal = typeFlag === TAR_TYPEFLAGS.paxGlobal;
       const paxError = walkPaxRecords(payload, (keyBytes, valueBytes) => {
         const key = Buffer.from(keyBytes).toString("utf8");
-        const dialect = sparsePaxDialect(key);
-        if (dialect !== undefined) {
-          if (dialect === "GNU" || valueBytes.length > 0)
-            sparseDialects.add(dialect);
-          else sparseDialects.delete(dialect);
+        if (sparsePaxDialect(key) !== undefined) {
+          if (!isGlobal) localSparse.set(key, valueBytes.length > 0);
+          else if (valueBytes.length === 0) globalSparse.delete(key);
+          else globalSparse.add(key);
           return;
         }
         if (!isPaxKey(key)) return;
@@ -588,13 +606,6 @@ const parseTar = (
             `PAX extended header in ${memberName} at offset ${String(offset)} has an unreadable record at byte ${String(paxError.offset)}.`,
           ),
         };
-      const sparse = sparseDialects.values().next().value;
-      if (sparse !== undefined)
-        return {
-          ...result,
-          error: sparseTarFailure(memberName, offset, sparse),
-        };
-      const isGlobal = typeFlag === TAR_TYPEFLAGS.paxGlobal;
       const target = isGlobal ? globalPax : pax;
       const targetUndecodable = isGlobal ? globalUndecodable : paxUndecodable;
       for (const key of PAX_KEYS) {
@@ -701,6 +712,7 @@ const parseTar = (
     pendingMemberHeader = undefined;
     pendingExtensionTypes.clear();
     paxUndecodable.clear();
+    localSparse.clear();
     offset = dataStart + tarPaddedSize(storedSize);
   }
   if (offset !== bytes.length)

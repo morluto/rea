@@ -1069,6 +1069,7 @@ it.each([
 it.each([
   ["SUN.holesdata", " 2 4"],
   ["SCHILY.realsize", "4097"],
+  ["GNU.sparse.map", "0,4"],
 ] as const)(
   "honors a sparse PAX deletion after setting %s",
   async (key, value) => {
@@ -1084,26 +1085,81 @@ it.each([
   },
 );
 
-it("keeps another sparse PAX marker when the first is cleared", async () => {
-  const error = await expectFailure(
-    () =>
-      parseDataEntries([
-        {
-          name: "./PaxHeaders/image",
-          type: "x",
-          content: Buffer.concat([
-            paxRecord("SCHILY.realsize", "4097"),
-            paxRecord("SUN.holesdata", " 2 4"),
-            paxRecord("SCHILY.realsize", ""),
-          ]),
-        },
-        { name: "./usr/share/image", content: "abcd" },
-      ]),
-    DebPackageFormatFailure,
-  );
-  expect(error.kind).toBe("unsupported");
-  expect(error.message).toContain("SUN sparse entry");
+it("accepts a standalone GNU sparse map deletion", async () => {
+  const report = await parseDataEntries([
+    {
+      name: "./PaxHeaders/image",
+      type: "x",
+      content: paxRecord("GNU.sparse.map", ""),
+    },
+    { name: "./usr/share/image", content: "abcd" },
+  ]);
+  expect(report.data_entries.at(-1)?.path).toBe("usr/share/image");
 });
+
+it.each([
+  ["SCHILY.realsize", "4097", "SUN.holesdata", " 2 4"],
+  ["GNU.sparse.map", "0,4", "GNU.sparse.size", "4097"],
+] as const)(
+  "keeps other sparse PAX markers when clearing %s",
+  async (first, value, second, retained) => {
+    const error = await expectFailure(
+      () =>
+        parseDataEntries([
+          {
+            name: "./PaxHeaders/image",
+            type: "x",
+            content: Buffer.concat([
+              paxRecord(first, value),
+              paxRecord(second, retained),
+              paxRecord(first, ""),
+            ]),
+          },
+          { name: "./usr/share/image", content: "abcd" },
+        ]),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("unsupported");
+    expect(error.message).toContain(`${second.split(".")[0]} sparse entry`);
+  },
+);
+
+it.each([
+  ["SCHILY.realsize", "4097"],
+  ["SUN.holesdata", " 2 4"],
+  ["GNU.sparse.map", "0,4"],
+] as const)(
+  "applies global and local deletions of %s before reading the member",
+  async (key, value) => {
+    const set = globalPaxHeader(paxRecord(key, value));
+    const clear = globalPaxHeader(paxRecord(key, ""));
+    const localClear = {
+      name: "./PaxHeaders/a",
+      type: "x",
+      content: paxRecord(key, ""),
+    };
+    const first = { name: "./usr/share/a", content: "abcd" };
+    const second = { name: "./usr/share/b", content: "efgh" };
+    const report = await parseDataEntries([
+      set,
+      clear,
+      first,
+      set,
+      localClear,
+      second,
+    ]);
+    expect(report.data_entries.slice(-2).map(({ path }) => path)).toEqual([
+      "usr/share/a",
+      "usr/share/b",
+    ]);
+    const failure = await expectFailure(
+      () => parseDataEntries([set, localClear, first, second]),
+      DebPackageFormatFailure,
+    );
+    expect(failure.kind).toBe("unsupported");
+    expect(failure.partial?.data_entries.at(-1)?.path).toBe("usr/share/a");
+  },
+);
 
 it("refuses an old GNU sparse entry", async () => {
   const error = await expectFailure(
