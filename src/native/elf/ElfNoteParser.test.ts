@@ -1772,6 +1772,50 @@ it.each([32, 64] as const)(
   },
 );
 
+it.each([32, 64] as const)(
+  "keeps raw ELF%d NT_FILE evidence for empty or reversed mapping ranges",
+  async (bits) => {
+    const little = bits === 32;
+    const start = bits === 32 ? 0xf0000000n : 0xf000000000000000n;
+    const mapping = {
+      start,
+      end: start + 4096n,
+      file_ofs: 0,
+      path: "/bin/app",
+    };
+    const valid = coreFileNote([mapping], 4096, bits, little);
+    for (const end of [mapping.end, start]) {
+      const invalid = coreFileNote(
+        [mapping, { ...mapping, start: mapping.end, end }],
+        4096,
+        bits,
+        little,
+      );
+      const { entries } = await parse(
+        elfNoteFixture({
+          bits,
+          little,
+          ownership: little ? "program" : "section",
+          notes: Buffer.concat([invalid, valid]),
+        }),
+      );
+      const size = little ? invalid.readUInt32LE(4) : invalid.readUInt32BE(4);
+      const descriptor = invalid.subarray(20, 20 + size);
+      expect(entries[0]).toMatchObject({
+        type_name: "core_file",
+        core: null,
+        descriptor: {
+          bytes: size,
+          sha256: createHash("sha256").update(descriptor).digest("hex"),
+        },
+      });
+      expect(entries[1]?.core?.file?.mappings).toMatchObject([
+        { path: mapping.path, start_address: `0x${start.toString(16)}` },
+      ]);
+    }
+  },
+);
+
 it("does not spend text budget on malformed or discarded NT_FILE paths", async () => {
   const header = Buffer.alloc(16);
   header.writeBigUInt64LE(32n, 0);
