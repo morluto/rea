@@ -1544,6 +1544,8 @@
 
 - Report partial coverage for Cargo manifests with conflicting workspace declarations or a non-string package workspace path. [#25697](https://github.com/morluto/rea/pull/25697). Thanks @ShuaixinHuang.
 
+- Stop inventorying Cargo manifest declarations when an MCP request is cancelled. Preserve the stable file observation for the incomplete inventory. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Set separate file and retained fact limits for `inspect_cargo_manifest`. On refusal, clients should read `details.limit` in place of `fixed_ceiling`. [#21928](https://github.com/morluto/rea/pull/21928). Thanks @dark13b.
 
 - Report an Electron executable that ends inside its fuse sentinel as a truncated fuse wire.
