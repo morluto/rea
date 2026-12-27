@@ -322,11 +322,10 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     }
     const familyId =
       (flags & UF2_FLAG_FAMILY_ID) !== 0 ? readUint32At(block, 28, true) : null;
-    const hasMd5 = (flags & UF2_FLAG_MD5) !== 0;
-    if (hasMd5) this.#md5 += 1;
+    if ((flags & UF2_FLAG_MD5) !== 0) this.#md5 += 1;
     if ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0) this.#extensionTags += 1;
     else if (!fileContainer) {
-      const reserved = hasMd5 ? UF2_MD5_BYTES : 0;
+      const reserved = (flags & UF2_FLAG_MD5) !== 0 ? UF2_MD5_BYTES : 0;
       this.#recordSlack(
         index,
         block,
