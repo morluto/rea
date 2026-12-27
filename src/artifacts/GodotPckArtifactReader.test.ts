@@ -454,18 +454,26 @@ describe("GodotPckArtifactReader format 1", () => {
   );
 
   it.each([
-    [0x00, 0x00, 0, 0, 0],
-    [0xaa, 0x00, 11, 1, 149],
-    [0x00, 0xbb, 12, 1, 164],
-    [0xaa, 0xbb, 23, 2, 149],
+    [0x00, 0x00, 2, 0, 0, 0],
+    [0xaa, 0x00, 2, 11, 1, 149],
+    [0x00, 0xbb, 2, 12, 1, 164],
+    [0xaa, 0xbb, 2, 23, 2, 149],
+    [0xaa, 0xbb, 1, 0, 0, 0],
   ] as const)(
-    "checks 1..15 byte alignment gap (%i) and tail (%i) contents",
-    async (gapFill, tailFill, expectedBytes, expectedRanges, firstOffset) => {
+    "checks 1..15 byte alignment gap (%i) and tail (%i) contents from Godot 4.%i",
+    async (
+      gapFill,
+      tailFill,
+      engineMinor,
+      expectedBytes,
+      expectedRanges,
+      firstOffset,
+    ) => {
       const header = Buffer.alloc(96);
       header.write("GDPC", 0, "ascii");
       header.writeUInt32LE(2, 4);
       header.writeUInt32LE(4, 8);
-      header.writeUInt32LE(2, 12);
+      header.writeUInt32LE(engineMinor, 12);
       const name = Buffer.from("res://ab\0", "utf8");
       const dir = Buffer.alloc(4 + 4 + name.length + 8 + 8 + 16 + 4);
       dir.writeUInt32LE(1, 0);

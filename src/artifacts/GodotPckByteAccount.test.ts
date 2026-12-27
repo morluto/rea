@@ -58,10 +58,12 @@ describe("godotPckByteAccountLimitations", () => {
   it.each([
     { version: [4, 0, 0], format: 2, accepted: true },
     { version: [4, 0, 4], format: 2, accepted: true },
+    { version: [4, 1, 0], format: 2, accepted: true },
     { version: [4, 1, 2], format: 2, accepted: true },
     { version: [4, 1, 3], format: 2, accepted: false },
     { version: [4, 2, 0], format: 2, accepted: false },
     { version: [3, 0, 0], format: 2, accepted: false },
+    { version: [5, 0, 0], format: 2, accepted: false },
     { version: [4, 0, 0], format: 1, accepted: false },
   ] as const)(
     "treats nonzero alignment bytes from Godot $version format $format as padding: $accepted",
