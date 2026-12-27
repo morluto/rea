@@ -8,7 +8,7 @@ import {
   rename,
   stat,
 } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -47,6 +47,27 @@ const inspect = async (path: string) => {
   const result = await provider.inspect({ path });
   if (!result.ok) throw result.error;
   return result.value;
+};
+
+const writeBundleFile = async (
+  app: string,
+  segments: readonly string[],
+): Promise<void> => {
+  const path = join(app, ...segments);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, "{}");
+};
+
+const writeFramework = async (root: string, name: string) => {
+  const app = join(root, "Fixture.app");
+  const framework = join(app, "Contents", "Frameworks", `${name}.framework`);
+  const version = join(framework, "Versions", "150.0.1");
+  const binary = join(version, name);
+  await mkdir(version, { recursive: true });
+  await writeFile(binary, thinFuseImage(OBSIDIAN_FUSE_BYTES).bytes);
+  await symlinkDirectory("150.0.1", join(framework, "Versions", "Current"));
+  await symlink(`Versions/Current/${name}`, join(framework, name));
+  return { app, framework, binary };
 };
 
 it.skipIf(process.platform === "win32")(
@@ -400,6 +421,82 @@ describe("Electron fuse path and container admission", () => {
     expect(fromLink.artifact.resolved_path).toBe(binary);
     expect(fromLink.artifact.sha256).toBe(fromApp.artifact.sha256);
   });
+
+  it.each([
+    { name: "app.asar", layout: ["app.asar"] },
+    { name: "an app folder", layout: ["app", "package.json"] },
+  ])(
+    "resolves a renamed Electron framework in a bundle with $name",
+    async ({ layout }) => {
+      const root = await createTestTempDirectory("rea-electron-fuses-renamed-");
+      const { app, framework, binary } = await writeFramework(
+        root,
+        "Product Framework",
+      );
+      await writeBundleFile(app, ["Contents", "Resources", ...layout]);
+
+      const link = join(framework, "Product Framework");
+      for (const path of [app, framework, link]) {
+        const report = await inspect(path);
+        expect(report.artifact.selected_path).toBe(path);
+        expect(report.artifact.resolved_path).toBe(binary);
+        expect(
+          report.slices[0]?.sentinels[0]?.fuses.map((fuse) => fuse.raw_byte),
+        ).toEqual([...OBSIDIAN_FUSE_BYTES]);
+      }
+    },
+  );
+
+  it("prefers the standard framework over a renamed one", async () => {
+    const root = await createTestTempDirectory("rea-electron-fuses-standard-");
+    const { app } = await writeFramework(root, "Product Framework");
+    const standard = await writeFramework(root, "Electron Framework");
+    await writeBundleFile(app, ["Contents", "Resources", "app.asar"]);
+
+    expect((await inspect(app)).artifact.resolved_path).toBe(standard.binary);
+  });
+
+  it.each([
+    {
+      name: "has no Electron application layout",
+      frameworks: ["Chromium Embedded Framework"],
+      resources: ["icon.icns"],
+    },
+    {
+      name: "holds two possible frameworks",
+      frameworks: ["First Framework", "Second Framework"],
+      resources: ["app.asar"],
+    },
+    {
+      name: "holds only frameworks outside the Electron naming",
+      frameworks: ["Updater"],
+      resources: ["app.asar"],
+    },
+    {
+      name: "has no Frameworks directory",
+      frameworks: [],
+      resources: ["app.asar"],
+    },
+  ])(
+    "does not select a framework when the bundle $name",
+    async ({ frameworks, resources }) => {
+      const root = await createTestTempDirectory("rea-electron-fuses-other-");
+      const app = join(root, "Fixture.app");
+      for (const name of frameworks) await writeFramework(root, name);
+      await writeBundleFile(app, ["Contents", "Resources", ...resources]);
+
+      await expect(inspect(app)).rejects.toMatchObject({
+        _tag: "AnalysisInputError",
+        issues: [
+          {
+            path: ["path"],
+            reason: "invalid_value",
+            message: `Electron Framework binary was not found inside ${app}.`,
+          },
+        ],
+      });
+    },
+  );
 
   it("rejects an app bundle whose Versions/Current symlink leaves the framework", async () => {
     const root = await createTestTempDirectory(

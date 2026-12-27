@@ -44,6 +44,34 @@ describe("Electron inspect argument preflight", () => {
     },
   );
 
+  it("refuses a bundle whose renamed framework disables inspect arguments", async () => {
+    const root = await createTestTempDirectory("rea-fuse-preflight-");
+    const contents = join(root, "Product.app", "Contents");
+    const framework = join(
+      contents,
+      "Frameworks",
+      "Product Framework.framework",
+    );
+    for (const directory of ["MacOS", "Resources"])
+      await mkdir(join(contents, directory), { recursive: true });
+    await mkdir(framework, { recursive: true });
+    await writeFile(
+      join(framework, "Product Framework"),
+      thinFuseImage(OBSIDIAN_FUSE_BYTES).bytes,
+    );
+    await writeFile(join(contents, "Resources", "app.asar"), "");
+    const executable = join(contents, "MacOS", "Product");
+    await writeFile(executable, thinMacho(0x0100000c, Buffer.from("launcher")));
+
+    await expect(
+      assertNodeCliInspectArgumentsSupported(executable),
+    ).rejects.toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "capture_electron_scenario",
+      path: executable,
+    });
+  });
+
   it("admits enabled fuses and leaves unavailable fuse facts undecided", async () => {
     const root = await createTestTempDirectory("rea-fuse-preflight-");
     for (const [name, bytes] of [

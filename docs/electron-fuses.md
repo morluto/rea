@@ -37,6 +37,14 @@ framework selection first tries the top-level `Electron Framework` binary,
 then `Versions/Current/Electron Framework`, then
 `Versions/A/Electron Framework`. Symlinks are followed only while they stay
 inside that framework.
+
+An application built with its own Electron product name ships
+`<product> Framework.framework` instead. ChatGPT, for example, ships
+`Codex Framework.framework`. When a bundle has no
+`Electron Framework.framework` but holds `app.asar`, `default_app.asar` or
+`app/package.json` in its resources, REA reads the only framework named that
+way. If there are several, pass the framework itself.
+
 On Windows and Linux, pass the main Electron executable. The wire lives in
 that executable rather than in `app.asar`.
 
@@ -98,7 +106,7 @@ for example through `app.commandLine` or a remote-debugging switch in
 application code.
 
 The selected file must be a regular file, or a bundle that resolves to one.
-Symlinks are followed only inside `Electron Framework.framework`. The reader
+Symlinks are followed only inside the selected framework. The reader
 accepts per-call `max_file_bytes` (CLI `--max-file-bytes`, default 1 GiB /
 `1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
 (CLI `--max-sentinels-per-slice`, default `32`, range `1..4096`), and
