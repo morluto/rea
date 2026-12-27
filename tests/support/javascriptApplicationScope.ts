@@ -165,6 +165,7 @@ export const analyzeJavaScriptFixture = async (
   limits: {
     readonly max_heap_mb?: number;
     readonly analysis_timeout_ms?: number;
+    readonly source_paths?: readonly string[];
   } = {},
 ) => {
   const result = await analyzeJavaScriptApplication({
@@ -180,6 +181,7 @@ export const analyzeJavaScriptFixtureResult = async (
   limits: {
     readonly max_heap_mb?: number;
     readonly analysis_timeout_ms?: number;
+    readonly source_paths?: readonly string[];
   } = {},
 ) =>
   javascriptApplicationAnalysisResultSchema.parse(

@@ -103,6 +103,7 @@ export const macosPkgMetadataSchema = z.strictObject({
         z.strictObject({
           min: z.string().nullable(),
           max: z.string().nullable(),
+          before: z.string().exactOptional(),
         }),
       ),
       installation_check_script_bytes: uint32.nullable(),

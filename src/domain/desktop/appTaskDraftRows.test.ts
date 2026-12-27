@@ -273,6 +273,73 @@ it("reuses keyless row counts after a column reorder", () => {
   expect(reads).toBeLessThan(rows.length);
 });
 
+it.each(["same columns", "added column", "omitted timestamp"] as const)(
+  "indexes SQLite row counts after a primary key migration with %s",
+  (layout) => {
+    const addedColumn = layout === "added column";
+    const timestamp = layout === "omitted timestamp";
+    const columns = ["id", "rank", "body", ...(timestamp ? ["saved"] : [])];
+    const rows: JsonValue[][] = Array.from({ length: 128 }, (_, id) => [
+      id,
+      128 - id,
+      { blob_hex: id.toString(16).padStart(2, "0") },
+      ...(timestamp ? ["2026-11-04 09:00:00"] : []),
+    ]);
+    rows[0]![2] = { text: "\uFFFD", bytes_hex: "80" };
+    const afterRows = rows.map((row) => [
+      ...row,
+      ...(addedColumn ? ["new column"] : []),
+    ]);
+    afterRows[0]![2] = { bytes_hex: "80", text: "\uFFFD" };
+    let reads = 0;
+    Object.defineProperty(rows[0]!, 0, {
+      get() {
+        reads++;
+        return 0;
+      },
+    });
+    const before = database({
+      notes: {
+        columns,
+        primary_key: ["id"],
+        rows,
+        truncated: false,
+      },
+      other: table("old"),
+    });
+    const after = database({
+      notes: {
+        columns: [...columns, ...(addedColumn ? ["extra"] : [])],
+        primary_key: ["rank"],
+        rows: afterRows,
+        truncated: false,
+      },
+      other: table("new"),
+    });
+    const checks = draft(before, after)?.suggested ?? [];
+    if (addedColumn) {
+      expect(checks[0]).toMatchObject({
+        kind: "row_present",
+        table: "notes",
+        where: { id: 0, rank: 128, extra: "new column" },
+      });
+      expect(checks).toHaveLength(10);
+    } else {
+      expect(checks).toEqual([
+        {
+          kind: "row_present",
+          file: FILE,
+          table: "other",
+          where: { id: 1, body: "new" },
+        },
+      ]);
+    }
+    expect(reads).toBeLessThan(10);
+    expect(passing(FILE, after, checks, "sqlite").every(Boolean)).toBe(true);
+    expect(passing(FILE, before, checks, "sqlite").some(Boolean)).toBe(false);
+  },
+);
+
 it("compares wide reordered rows with a newly added field", () => {
   const names = Array.from({ length: 512 }, (_, i) => "field" + String(i));
   const values = names.map((_, i) => i);
@@ -294,6 +361,66 @@ it("compares wide reordered rows with a newly added field", () => {
       where: { id: 1, extra: "new" },
     },
   ]);
+});
+
+describe("SQLite rebuilds that change the key columns", () => {
+  const notes = (primary_key: string[], body = "alpha") =>
+    database({
+      notes: {
+        columns: ["id", "rank", "body"],
+        primary_key,
+        rows: [
+          [1, 2, body],
+          [2, 1, "beta"],
+        ],
+        truncated: false,
+      },
+    });
+
+  it.each([
+    { before: ["id"], after: ["rank"] },
+    { before: ["id"], after: [] },
+    { before: [], after: ["id"] },
+    { before: ["id"], after: ["id", "rank"] },
+  ])(
+    "keeps unchanged rows when the key goes from $before to $after",
+    ({ before, after }) => {
+      expect(draft(notes(before), notes(after))).toBeUndefined();
+    },
+  );
+
+  it("distinguishes the edited row from a neighbor with a matching former key", () => {
+    const before = notes(["id"]);
+    const after = notes(["rank"], "beta");
+    const file = draft(before, after);
+    const checks = file?.suggested ?? [];
+    expect(passing(FILE, before, checks, "sqlite")).toContain(false);
+    expect(passing(FILE, after, checks, "sqlite").every(Boolean)).toBe(true);
+    expect(file?.change).toMatchObject({
+      added: ['notes:[1,2,"beta"]'],
+      removed: ['notes:[1,2,"alpha"]'],
+      changed: [],
+    });
+  });
+
+  it("keeps an edit to a shared column when a new layout has the same row array", () => {
+    const view = (columns: string[], key: string) =>
+      database({
+        notes: {
+          columns,
+          primary_key: [key],
+          rows: [[1, 2, "alpha"]],
+          truncated: false,
+        },
+      });
+    const before = view(["id", "rank", "body"], "id");
+    const after = view(["rank", "seq", "body"], "rank");
+    const file = draft(before, after);
+    expect(file?.change).toMatchObject({ changed_count: 1 });
+    const checks = file?.suggested ?? [];
+    expect(passing(FILE, before, checks, "sqlite")).toContain(false);
+    expect(passing(FILE, after, checks, "sqlite").every(Boolean)).toBe(true);
+  });
 });
 
 describe("SQLite rebuilds that reorder composite keys", () => {
@@ -549,6 +676,25 @@ it("distinguishes full keyless row counts from projected matches", () => {
   ]);
 });
 
+it.each([{ primary_key: [] }, { primary_key: ["id"] }])(
+  "checks table cardinality after a bulk deletion with primary key $primary_key",
+  ({ primary_key }) => {
+    const notes = (rows: JsonValue[][]) =>
+      database({ notes: { ...table(""), primary_key, rows } });
+    const rows = Array.from({ length: 11 }, (_, id) => [id, "note"]);
+    const after = notes(rows.slice(0, 1));
+    const checks = draft(notes(rows), after)?.suggested ?? [];
+    const passes = (view: JsonValue) =>
+      passing(FILE, view, checks, "sqlite").every(Boolean);
+    expect(passes(after)).toBe(true);
+    expect.soft(passes(database({}))).toBe(false);
+    expect.soft(passes(notes([]))).toBe(false);
+    expect.soft(passes(notes([rows[0]!, rows[10]!]))).toBe(false);
+    expect(passes(notes([rows[1]!]))).toBe(false);
+    expect(checks).toHaveLength(10);
+  },
+);
+
 it.each(["insert", "delete"] as const)(
   "stops matching rows once a bulk %s fills the draft",
   (operation) => {
@@ -577,13 +723,20 @@ it.each(["insert", "delete"] as const)(
     const after = notes(deleting ? rows.slice(0, 1) : rows);
     const checks = draft(before, after)?.suggested ?? [];
     expect(checks).toHaveLength(10);
-    expect(checks[0]?.kind).toBe(deleting ? "file_present" : "row_present");
-    expect(checks.at(-1)).toEqual({
+    expect(checks.at(-2)).toEqual({
       kind: deleting ? "row_absent" : "row_present",
       file: FILE,
       table: "notes",
-      where: { id: 9 },
+      where: { id: deleting ? 9 : 8 },
     });
+    expect(checks.at(-1)).toEqual({
+      kind: "row_count",
+      file: FILE,
+      table: "notes",
+      equals: deleting ? 1 : rows.length,
+    });
+    const replay = notes(deleting ? [] : rows.slice(0, -1));
+    expect(passing(FILE, replay, checks, "sqlite")).toContain(false);
     expect(reads).toBeLessThan(rows.length);
     expect(passing(FILE, after, checks, "sqlite").every(Boolean)).toBe(true);
     expect(passing(FILE, before, checks, "sqlite").every(Boolean)).toBe(false);

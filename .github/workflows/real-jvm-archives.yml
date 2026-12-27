@@ -15,6 +15,7 @@ on:
       - src/artifacts/JvmDebugArtifactReader.ts
       - src/cli/jvmDebugMetadataCommands.ts
       - src/composition/jvmDebugMetadata.ts
+      - src/contracts/java/jvmDebugMetadataToolContracts.ts
       - src/resources/ZipArtifactReader.ts
       - src/resources/zipJarManifest*.ts
   workflow_dispatch:

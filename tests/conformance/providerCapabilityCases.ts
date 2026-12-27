@@ -155,9 +155,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   modelArtifact: { cases: ["tests/acceptance/modelArtifactCli.test.ts"] },
   nativeExports: {
-    cases: [
-      "tests/acceptance/applications/nativeExportsDynamicSegment.test.ts",
-    ],
+    cases: ["tests/acceptance/applications/nativeExportsViews.test.ts"],
   },
   nativeInitializers: {
     cases: ["tests/acceptance/nativeInitializersCli.test.ts"],

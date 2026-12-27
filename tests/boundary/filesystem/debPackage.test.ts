@@ -8,6 +8,7 @@ import { afterEach, expect, it } from "vitest";
 
 import { createDebPackageService } from "../../../src/composition/debPackage.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { debPackageSchema } from "../../../src/domain/deb/debPackage.js";
 import {
   DEFAULT_CONTROL_TEXT,
   debPackageFixture,
@@ -38,6 +39,58 @@ it("reports malformed Debian package bytes as a target failure", async () => {
     failure: { kind: "malformed", format: "deb" },
   });
 });
+
+it("retains the inventory when the first control paragraph lacks package identity", async () => {
+  const root = await createTestTempDirectory("rea-deb-identity-");
+  const path = join(root, "hello.deb");
+  const controlText =
+    "Package: hello\nVersion: \t\nDepends: libc6\n\nVersion: 1\nArchitecture: all\n";
+  await writeFile(path, debPackageFixture({ controlText }));
+  const service = closedAfterTest(createDebPackageService());
+  const result = await service.inspect({ path });
+  if (!result.ok) throw result.error;
+  const report = debPackageSchema.parse(result.value.normalized_result);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control).toMatchObject({
+    package: "hello",
+    version: null,
+    architecture: null,
+    relationships: { depends: [[{ name: "libc6" }]] },
+  });
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", member: "control.tar", field: "Version" },
+    { kind: "malformed", member: "control.tar", field: "Architecture" },
+  ]);
+  expect(report.data_entries.length).toBeGreaterThan(0);
+});
+
+it.each(["not-a-field", "# comment"])(
+  "does not fill package identity from a paragraph after a fieldless stanza (%s)",
+  async (firstStanza) => {
+    const root = await createTestTempDirectory("rea-deb-identity-");
+    const path = join(root, "hello.deb");
+    const controlText = `${firstStanza}\n\nPackage: hello\nVersion: 1\nArchitecture: all\n`;
+    await writeFile(path, debPackageFixture({ controlText }));
+    const service = closedAfterTest(createDebPackageService());
+    const result = await service.inspect({ path });
+    if (!result.ok) throw result.error;
+    const report = debPackageSchema.parse(result.value.normalized_result);
+    expect(report.coverage.status).toBe("partial");
+    expect(report.control).toMatchObject({
+      package: null,
+      version: null,
+      architecture: null,
+    });
+    expect(report.issues).toMatchObject(
+      ["Package", "Version", "Architecture"].map((field) => ({
+        kind: "malformed",
+        member: "control.tar",
+        field,
+      })),
+    );
+    expect(report.data_entries.length).toBeGreaterThan(0);
+  },
+);
 
 it.each(["", "abc", "-1", "2147483648", "9007199254740993"])(
   "keeps the package report when the version epoch is invalid (%j)",

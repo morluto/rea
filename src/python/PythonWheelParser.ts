@@ -70,6 +70,8 @@ export const WHEEL_LIMITATIONS = {
     `More than one .dist-info directory is present (${directories.map((name) => JSON.stringify(name)).join(", ")}); wheel metadata was not decoded.`,
   missingMember: (path: string): string =>
     `${JSON.stringify(path)} is not present.`,
+  missingLicenses: (root: string, missing: readonly string[]): string =>
+    `License-File entries missing from ${JSON.stringify(root)}: ${missing.map((path) => JSON.stringify(path)).join(", ")}.`,
   duplicateMember: (path: string): string =>
     `More than one ZIP member is named ${JSON.stringify(path)}; it was not decoded.`,
   encryptedMember: (path: string): string =>
@@ -78,6 +80,8 @@ export const WHEEL_LIMITATIONS = {
     `${JSON.stringify(path)} is not valid UTF-8 text; it was not decoded.`,
   repeatedFields: (path: string, names: readonly string[]): string =>
     `${JSON.stringify(path)} declares single-use field(s) ${names.join(", ")} more than once; each was left unread.`,
+  missingRequiredFields: (path: string, names: readonly string[]): string =>
+    `${JSON.stringify(path)} lacks a nonempty value for required field(s) ${names.join(", ")}.`,
   unparsedLines: (path: string, count: number): string =>
     `${String(count)} line(s) of ${JSON.stringify(path)} are not in the expected form and were omitted.`,
   malformedRecordRows: (count: number): string =>
@@ -109,6 +113,13 @@ export const WHEEL_LIMITATIONS = {
   signatures: (members: readonly string[]): string =>
     `RECORD signature member(s) ${members.map((name) => JSON.stringify(name)).join(", ")} are present and were not verified.`,
 } as const;
+
+const requiresLicenseFiles = (version: string | null): boolean => {
+  const parts = /^(\d+)\.(\d+)$/u.exec(version ?? "");
+  if (parts === null) return false;
+  const major = Number(parts[1]);
+  return major > 2 || (major === 2 && Number(parts[2]) >= 4);
+};
 
 const BASE_LIMITATIONS = [
   "This workflow reads the wheel ZIP and its .dist-info metadata without installing, importing, or executing the package, resolving dependencies, or contacting an index.",
@@ -401,6 +412,14 @@ export const parsePythonWheel = async (
         limitations.push(WHEEL_LIMITATIONS.repeatedFields(path, names));
     };
 
+    const noteMissingRequired = (
+      path: string,
+      names: readonly string[],
+    ): void => {
+      if (names.length > 0)
+        limitations.push(WHEEL_LIMITATIONS.missingRequiredFields(path, names));
+    };
+
     let metadata: PythonWheel["metadata"] = null;
     const metadataText = await readText("METADATA", true);
     if (metadataText?.text !== undefined) {
@@ -409,13 +428,16 @@ export const parsePythonWheel = async (
       );
       noteUnparsed(metadataText.path, unparsedLines);
       const repeated: string[] = [];
+      const missing: string[] = [];
       const single = (name: string) =>
         pythonWheelHeaderValue(fields, name, repeated);
+      const required = (name: string) =>
+        pythonWheelHeaderValue(fields, name, repeated, missing);
       metadata = {
         source: { path: metadataText.path, bytes: metadataText.bytes },
-        metadata_version: single("metadata-version"),
-        name: single("name"),
-        version: single("version"),
+        metadata_version: required("metadata-version"),
+        name: required("name"),
+        version: required("version"),
         summary: single("summary"),
         requires_python: single("requires-python"),
         license: single("license"),
@@ -424,6 +446,7 @@ export const parsePythonWheel = async (
         provides_extra: pythonWheelHeaderValues(fields, "provides-extra"),
       };
       noteRepeated(metadataText.path, repeated);
+      noteMissingRequired(metadataText.path, missing);
       if (
         filename !== null &&
         metadata.name !== null &&
@@ -431,6 +454,23 @@ export const parsePythonWheel = async (
           normalizedDistribution(metadata.name)
       )
         limitations.push(WHEEL_LIMITATIONS.distributionMismatch);
+      if (
+        distInfo !== null &&
+        requiresLicenseFiles(metadata.metadata_version)
+      ) {
+        const missing = new Set(
+          pythonWheelHeaderValues(fields, "license-file"),
+        );
+        if (missing.size > 0) {
+          const root = `${distInfo}/licenses/`;
+          for (const path of membersByPath.keys())
+            if (path.startsWith(root)) missing.delete(path.slice(root.length));
+          if (missing.size > 0)
+            limitations.push(
+              WHEEL_LIMITATIONS.missingLicenses(root, [...missing]),
+            );
+        }
+      }
     }
 
     let wheel: PythonWheel["wheel"] = null;
@@ -439,18 +479,25 @@ export const parsePythonWheel = async (
       const { fields, unparsedLines } = parsePythonWheelHeaders(wheelText.text);
       noteUnparsed(wheelText.path, unparsedLines);
       const repeated: string[] = [];
+      const missing: string[] = [];
       const single = (name: string) =>
         pythonWheelHeaderValue(fields, name, repeated);
       const purelib = single("root-is-purelib")?.toLowerCase();
       wheel = {
         source: { path: wheelText.path, bytes: wheelText.bytes },
-        wheel_version: single("wheel-version"),
+        wheel_version: pythonWheelHeaderValue(
+          fields,
+          "wheel-version",
+          repeated,
+          missing,
+        ),
         generator: single("generator"),
         root_is_purelib:
           purelib === "true" ? true : purelib === "false" ? false : null,
         build: single("build"),
         tags: pythonWheelHeaderValues(fields, "tag"),
       };
+      noteMissingRequired(wheelText.path, missing);
       noteRepeated(wheelText.path, repeated);
       if (
         filename !== null &&

@@ -880,12 +880,19 @@ const delimitedPage = ({ ancestors, path }: DelimitedRowsSelection) => {
       next_offset: page.next_offset,
       matching_records: owner.matching_records,
     };
+  if (path.length !== 2 || path[0] !== "normalized_result") return undefined;
+  const operation = ancestors[0]?.operation;
   if (
-    path.length !== 2 ||
-    path[0] !== "normalized_result" ||
-    ancestors[0]?.operation !== "inspect_macho_function_starts"
+    rows === "events" &&
+    (operation === "inspect_evtx_archive" || operation === "inspect_nettrace")
   )
-    return undefined;
+    return {
+      ...bounds,
+      returned: page.returned,
+      total: page.total,
+      next_offset: page.next_offset,
+    };
+  if (operation !== "inspect_macho_function_starts") return undefined;
   if (rows === "starts")
     return {
       ...bounds,
@@ -930,6 +937,11 @@ const delimitedMetadata = (
         return value === undefined ? [] : [[key, value]];
       }),
     );
+  const unpagedCatalogTable =
+    ancestors[0]?.operation === "inspect_asset_catalog" &&
+    path.length === 2 &&
+    path[0] === "normalized_result" &&
+    (path[1] === "catalogs" || path[1] === "resource_key_matches");
   const pagination = {
     ...projectOwnFields([
       "offset",
@@ -963,7 +975,7 @@ const delimitedMetadata = (
       "parent_digest",
       "inventory_evidence_ids",
     ]),
-    pagination,
+    pagination: unpagedCatalogTable ? {} : pagination,
   };
 };
 

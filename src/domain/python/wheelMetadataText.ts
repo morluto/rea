@@ -22,7 +22,7 @@ export const parsePythonWheelHeaders = (
     if (line === "") break;
     if (line.startsWith(" ") || line.startsWith("\t")) {
       if (currentLines === undefined) unparsedLines += 1;
-      else currentLines.push(line.trim());
+      else currentLines.push(line);
       continue;
     }
     const colon = line.indexOf(":");
@@ -33,12 +33,18 @@ export const parsePythonWheelHeaders = (
       unparsedLines += 1;
       continue;
     }
-    currentLines = [line.slice(colon + 1).trim()];
+    currentLines = [line.slice(colon + 1)];
     folded.push({ name: name.toLowerCase(), lines: currentLines });
   }
   const fields = folded.map(({ name, lines }) => ({
     name,
-    value: lines.join("\n").trim(),
+    value:
+      name === "license-file"
+        ? lines.join("").replace(/^[ \t]+/u, "")
+        : lines
+            .map((line) => line.trim())
+            .join("\n")
+            .trim(),
   }));
   return { fields: keyedBy(fields, ({ name }) => name), unparsedLines };
 };
@@ -47,15 +53,18 @@ export const pythonWheelHeaderValue = (
   fields: PythonWheelHeaders,
   name: string,
   repeated: string[],
+  missing?: string[],
 ): string | null => {
   const selected = uniqueKeyed(fields, name);
   if (!selected.ok) {
     repeated.push(name);
     return null;
   }
-  return selected.value === undefined || selected.value.value === ""
-    ? null
-    : selected.value.value;
+  if (selected.value === undefined || selected.value.value === "") {
+    missing?.push(name);
+    return null;
+  }
+  return selected.value.value;
 };
 
 export const pythonWheelHeaderValues = (

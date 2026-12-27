@@ -38,6 +38,7 @@ import {
 } from "../domain/xmlDocument.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
+import { percentDecodeUrlPath } from "../domain/artifactPathSyntax.js";
 import {
   hasZipSignature,
   zipPackageTruncation,
@@ -378,6 +379,37 @@ const parseNuspecDocument = (
 const opcPartNameKey = (name: string): string =>
   name.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
 
+const licenseFileLimitation = (
+  license: NuspecMetadata["license"],
+  contents: NugetNupkg["contents"],
+): string | undefined => {
+  if (license?.type !== "file") return undefined;
+  if (license.value === null) return "The declared license file path is empty.";
+  const path = zipLogicalPath(license.value).replace(/^\/+/u, "");
+  const key = opcPartNameKey(path);
+  let match: string | undefined;
+  let undecodablePath = false;
+  for (const member of contents) {
+    const lookupPath = percentDecodeUrlPath(member.path);
+    if (lookupPath === null) {
+      undecodablePath = true;
+      continue;
+    }
+    if (lookupPath.length !== path.length || opcPartNameKey(lookupPath) !== key)
+      continue;
+    if (match !== undefined)
+      return "The declared license file has multiple matching ZIP members after path normalization and ASCII case folding.";
+    match = lookupPath;
+  }
+  if (match === undefined)
+    return undecodablePath
+      ? "The declared license file could not be matched because one or more ZIP file paths could not be percent-decoded."
+      : "The declared license file has no matching path in the ZIP file inventory.";
+  if (match !== path)
+    return "The declared license file path differs from the inventoried path only by ASCII case.";
+  return undefined;
+};
+
 const findNuspec = (
   files: readonly { readonly entry: FileEntry; readonly name: string }[],
   targets: readonly OpcManifestTarget[] | undefined,
@@ -608,6 +640,8 @@ export const parseNugetNupkg = async (
       source: selected.source,
     };
     const decoded = parseNuspecDocument(nuspecBytes, limitations);
+    const licenseIssue = licenseFileLimitation(decoded.license, contents);
+    if (licenseIssue !== undefined) limitations.push(licenseIssue);
     if (
       decoded.identity !== null &&
       decoded.identity.id === null &&

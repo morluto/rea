@@ -157,7 +157,6 @@ it.each([20, 36])(
 it.each([
   [20, Buffer.alloc(6), "malformed"],
   [36, payload(opaque, 0), "malformed"],
-  [20, payload(alpha), "malformed"],
   [36, payload(Buffer.of(127, 128, 0, 0), 1, 1), "malformed"],
   [36, payload(Buffer.of(0, 0, 0, 1), 1, 1), "malformed"],
   [36, payload(alpha.subarray(1)), "malformed"],
@@ -399,6 +398,33 @@ it("expands big-endian RGB555 rows, ignoring the padding word", () => {
   expect(pngRows(entry.bytes, 2).equals(expected)).toBe(true);
 });
 
+it.each([
+  {
+    name: "RGB",
+    format: 5,
+    clear: Buffer.of(0, 10, 20, 30, 0, 0, 0, 0),
+    set: Buffer.of(255, 10, 20, 30, 1, 0, 0, 0),
+    row: [0, 10, 20, 30, 0, 0, 0],
+  },
+  {
+    name: "RGB555",
+    format: 4,
+    clear: packed([0x7c00, 0x0001]),
+    set: packed([0xfc00, 0x8001]),
+    row: [0, 255, 0, 0, 0, 0, 8],
+  },
+])(
+  "writes the same $name pixels whether or not reserved bits are set",
+  ({ format, clear, set, row }) => {
+    const [plain, filled] = images(
+      [clear, set].map((raw) => swfTag(20, payload(raw, 2, 1, format))),
+    );
+    expect(pngRows(plain!.bytes, 2).equals(Buffer.from(row))).toBe(true);
+    expect(filled!.metadata.conversion).toBe("png");
+    expect(filled!.bytes.equals(plain!.bytes)).toBe(true);
+  },
+);
+
 it("rounds every five-bit level to the nearest eight-bit sample", () => {
   const pixels = Array.from({ length: 32 }, (_, i) => i * 0x421);
   const tag = swfTag(20, payload(packed(pixels), 32, 1, 4));
@@ -412,11 +438,10 @@ it("rounds every five-bit level to the nearest eight-bit sample", () => {
 });
 
 it.each([
-  [packed([0x8001, 0]), 2],
   [packed([0, 0, 0]), 3],
   [packed([1, 2, 3, 4]), 2],
 ] as const)(
-  "preserves a packed bitmap with a reserved bit or incorrect row size %#",
+  "preserves a packed bitmap with an incorrect row size %#",
   (pixels, width) => {
     const raw = payload(pixels, width, 1, 4);
     const entry = images([swfTag(20, raw)])[0]!;

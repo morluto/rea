@@ -700,6 +700,19 @@ it.each([
   ["scripts/lib/verifier-file-sha256.mjs", { apple: true }],
   ["scripts/lib/verifier-fixture.mjs", fixtureLifecycleLanes],
   ["scripts/lib/fixture-download.mjs", { apple: false }],
+  ["tests/conformance/interface-builder/Main.xib", { apple: true }],
+  ["tests/conformance/interface-builder/fixture.c", { apple: true }],
+  ["tests/conformance/native/Assets.xcassets/Contents.json", { apple: true }],
+  [
+    "tests/conformance/native/Assets.xcassets/FixtureColor.colorset/Contents.json",
+    { apple: true },
+  ],
+  ["tests/conformance/native/dispatch.m", { apple: true }],
+  ["tests/conformance/native/dispatch.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive-integers.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive-uid-root.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive-hierarchy.swift", { apple: false }],
 ])(
   "routes hosted artifact and fixture verifiers for %s",
   async (path, expected) => {
@@ -975,6 +988,8 @@ it.each([
   const head = await change(directory, [path], "updated fixture");
   expect(await runPlanScript(directory, base, head)).toMatchObject({
     package: false,
+    packet_capture: !windows,
+    signal_recording: false,
     windowsTestFiles: windows ? suites : [],
     ...(windows ? { testSelection: { mode: "selected", files: suites } } : {}),
   });
@@ -983,6 +998,20 @@ it.each([
       confirmed: { mode: "selected", files: suites, shards: 1 },
     });
 });
+
+it.each([
+  ["inspectConfiguredPcapStubs.ts", true],
+  ["offlineHttpCapture.ts", true],
+  ["README.md", false],
+])(
+  "routes packet capture fixture %s to hosted verification",
+  async (file, selected) => {
+    expect(await classifyPaths([`tests/fixtures/pcap/${file}`])).toMatchObject({
+      packet_capture: selected,
+      signal_recording: false,
+    });
+  },
+);
 
 const windowsOnlyTest =
   'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
@@ -1214,7 +1243,10 @@ it.for([
   ],
   [
     "src/artifacts/ArArtifactReader.ts",
-    ["tests/acceptance/arArchiveExtraction.test.ts"],
+    [
+      "tests/acceptance/arArchiveExtraction.test.ts",
+      "tests/boundary/filesystem/arArchiveExtraction.test.ts",
+    ],
   ],
   [
     "src/vsix/VsixPackageParser.ts",
@@ -2057,6 +2089,7 @@ it.each([
   ),
   ...scopeCases(
     { runtime: true, android_cli_mcp: true, android_metadata: false },
+    "src/platform/HostPlatform.ts",
     "scripts/lib/verifier-source-loader.mjs",
     "scripts/lib/verify-commands.mjs",
     "scripts/lib/verifier-command-owner.mts",
@@ -2147,6 +2180,16 @@ it.each([
     "tests/module/example.test.ts",
     { code: true, runtime: false, browser: false, package: false },
   ],
+  ...scopeCases(
+    { code: true, runtime: true, sqlite: true },
+    "src/domain/sqliteFormat.ts",
+    "src/filesystem/OwnedRegularFile.ts",
+    "src/filesystem/readFileHandleRange.ts",
+  ),
+  [
+    "src/domain/zipPackageFormat.ts",
+    { code: true, runtime: true, sqlite: false },
+  ],
   [
     "tests/fixtures/sqlite/database.ts",
     { code: true, sqlite: true, runtime: false },
@@ -2205,6 +2248,7 @@ it.each([
   ],
   ...scopeCases(
     { code: true, go_binary: true },
+    "src/domain/binaryContainer.ts",
     "src/domain/native/elfImage.ts",
     "src/domain/native/peImage.ts",
     "src/domain/apple/machoImage.ts",
@@ -2426,6 +2470,14 @@ it.each([
     "scripts/verify-real-ghidra.mjs",
     { code: true, runtime: false, package: false, apple: false, evm: false },
   ],
+  ...scopeCases(
+    { ghidra_bridge: true },
+    "tests/conformance/ghidra/fixture-toolchain.mjs",
+    "tests/conformance/ghidra/arm-fixture.mjs",
+    "scripts/lib/verifier-command-interruption.mjs",
+  ),
+  ["tests/conformance/ghidra/ppc-fixture.mjs", { ghidra_bridge: false }],
+  ["scripts/lib/package-command-owner.mts", { ghidra_bridge: false }],
   [
     "scripts/verify-real-ghidra-xtensa.mjs",
     { code: true, ghidra_bridge: true, runtime: false, package: false },
@@ -2618,6 +2670,10 @@ it.each([
     "src/application/javascript/JavaScriptApplicationService.ts",
     "src/application/javascript/JavaScriptArtifactAnalysis.ts",
     "src/application/javascript/JavaScriptArtifactReconstruction.ts",
+    "src/composition/javascriptAnalysisWorkerProcess.ts",
+    "src/composition/javascriptSourceAnalysis.ts",
+    "src/javascript/analysis/JavaScriptSourceAnalysis.ts",
+    "src/javascript/analysis/JavaScriptAnalysisWorkerServer.ts",
     "src/server/javascriptRecoveryToolBindings.ts",
     "src/cli/javascriptRecoveryCommands.ts",
   ),
@@ -2729,6 +2785,7 @@ it.each([
     },
     "src/browser/CdpBrowserProvider.ts",
     "src/browser/CdpConnection.ts",
+    "src/browser/CdpEndpoint.ts",
     "src/browser/CdpProviderOperations.ts",
     "src/domain/browserObservation.ts",
   ),
@@ -3317,6 +3374,9 @@ it.each([
   ["src/cli/artifactCommands.ts", true],
   ["src/contracts/artifactToolContracts.ts", true],
   ["src/artifacts/JvmMemberReader.ts", true],
+  ["src/domain/desktop/zipArchive.fixture.ts", true],
+  ["tests/fixtures/jvm/Probe.java", true],
+  ["tests/fixtures/jvm/ArchiveFixture.java", false],
   [".github/workflows/real-jvm-class-identity.yml", true],
   ["src/cli/artifactComparisonCommand.ts", false],
 ] as const)(

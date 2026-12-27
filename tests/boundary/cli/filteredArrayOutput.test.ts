@@ -19,6 +19,7 @@ import {
   renderCliDocument,
 } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
+import { projectAppleAssetCatalogPage } from "../../../src/domain/apple/appleAssetCatalog.js";
 
 const parseJsonLines = (text: string): unknown[] =>
   text
@@ -88,8 +89,14 @@ it.each([
     const result = { count };
     const complete = await runFilteredCli(result, "toon");
     const selected = await runFilteredCli(result, "toon", "count");
+    const repeated = await runFilteredCli(
+      result,
+      "toon",
+      "count, count,.count",
+    );
     expect(decodeToon(complete)).toEqual({ count: expected });
     expect(decodeToon(selected)).toBe(expected);
+    expect(repeated).toBe(selected);
   },
 );
 
@@ -249,6 +256,35 @@ it("selects fields after comma and space in CLI output", async () => {
   );
   expect(JSON.parse(output)).toEqual({ name: "sample", source: "local" });
 });
+
+it.each(["json", "jsonl"] as const)(
+  "keeps a repeated field selection scalar in %s rows",
+  async (format) => {
+    const once = await runFilteredCli(source, format, "selected");
+    expect(
+      await runFilteredCli(source, format, "selected, selected,.selected"),
+    ).toBe(once);
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
+  "exports one collection for a repeated %s path after resolving separator spaces",
+  async (format) => {
+    const value = { page: namedRowsDocument };
+    const filter = "page.rows, page.rows";
+    const output = await runFilteredCli(value, format, filter, ["name"]);
+    const [meta, ...lines] = output.trimEnd().split(/\r?\n/u);
+    expect(JSON.parse(meta!.slice("# rea-delimited-v1 ".length))).toMatchObject(
+      {
+        selected_path: ["page", "rows"],
+      },
+    );
+    expect(lines).toEqual(["name", "first", "second", "third"]);
+    const distinct = { ...value, " page": namedRowsDocument };
+    const error = await runFilteredCli(distinct, format, filter, ["name"], 1);
+    expect(JSON.parse(error)).toMatchObject({ code: "invalid_request" });
+  },
+);
 
 it("preserves exact whitespace keys in a multi-field filter", async () => {
   const value = {
@@ -458,6 +494,55 @@ it.each(["csv", "tsv"] as const)(
     });
     expect(output).not.toContain("not selected");
     expect(rows).toEqual(["code", "missing-body"]);
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
+  "only exports the asset catalog record cursor for the paged %s table",
+  async (format) => {
+    const sha256 = "a".repeat(64);
+    const result = projectAppleAssetCatalogPage({
+      targetSha256: sha256,
+      catalogs: [
+        {
+          path: "Assets.car",
+          sha256,
+          records: [{ Name: "One" }, { Name: "Two" }, { Name: "Three" }],
+        },
+      ],
+      resourceReferences: [
+        {
+          sourceNodeId: "node",
+          sourcePath: "Panel.nib",
+          sourceArchiveSha256: sha256,
+          field: "NSImageName",
+          key: "One",
+        },
+      ],
+      offset: 1,
+      limit: 1,
+    });
+    for (const [table, column, value] of [
+      ["records", "asset_name", "Two"],
+      ["catalogs", "path", "Assets.car"],
+      ["resource_key_matches", "key", "One"],
+    ] as const) {
+      const output = await runFilteredCli(
+        { operation: "inspect_asset_catalog", normalized_result: result },
+        format,
+        `normalized_result.${table}`,
+        [column],
+      );
+      const [line, ...rows] = output.trimEnd().split(/\r?\n/u);
+      expect(rows).toEqual([column, value]);
+      expect(
+        JSON.parse(line!.slice("# rea-delimited-v1 ".length)).pagination,
+      ).toEqual(
+        table === "records"
+          ? { offset: 1, limit: 1, next_offset: 2, truncated: true }
+          : {},
+      );
+    }
   },
 );
 

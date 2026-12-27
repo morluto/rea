@@ -1457,11 +1457,18 @@ establish complete coverage. When exporting
 For paged `inspect-evidence-bundle` summary `records`, repeat the same request
 with `offset` set to `pagination.next_offset` until that field is `null`.
 `pagination.matching_records` counts records matching the filters across all pages.
+When exporting `normalized_result.events` from `inspect-evtx-archive` or
+`inspect-nettrace`, `pagination.returned` counts events on this page and
+`pagination.total` counts events across all pages. Pass `pagination.next_offset`
+to `--offset` on the same input until it is `null`. These offsets apply only to events.
 For `inspect-macho-function-starts`, the `pagination` fields `returned`, `total`
 and `next_offset` refer to the selected table, either `normalized_result.starts`
 or `normalized_result.data_in_code_entries`. Check `kind` to see which tables
 the command requested. With a positive limit, pass the selected table's
 `next_offset` to `--offset` until it is `null`. A zero limit returns counts only.
+For `inspect-asset-catalog`, only `normalized_result.records` is paged.
+The `catalogs` and `resource_key_matches` tables span all record pages and
+have empty `pagination` metadata. Export each of those tables once.
 The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.
@@ -1491,6 +1498,10 @@ result already contains the exact key with that leading whitespace, that key
 takes precedence. For array results, an exact key in any record takes
 precedence for the entire selection. To request a literal leading space or
 tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
+
+Repeating a single field path selects it once. For example, `setting,setting`
+returns the same scalar as `setting`. CSV and TSV accept `page.rows,page.rows`
+as one collection. Distinct paths still require separate exports.
 
 Filtering applies to command schemas and structured `--llms` and `--llms-full`
 manifests before token counting or slicing. For example,

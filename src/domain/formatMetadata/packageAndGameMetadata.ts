@@ -53,7 +53,7 @@ export const qtResourceEntryMetadataSchema = z.strictObject({
   compression: z.enum(["none", "zlib", "zstd"]),
   language: uint16,
   territory: uint16,
-  modified_ms: offset.nullable(),
+  modified_ms: z.int().nullable(),
 });
 export type QtResourceEntryMetadata = z.infer<
   typeof qtResourceEntryMetadataSchema
