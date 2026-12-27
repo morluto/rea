@@ -378,6 +378,18 @@ it("inventories side branches and paginated credits, then checks and renders syn
     unresolvedAuthors: [{ name: "Unknown", user: null }],
   });
   expect(JSON.parse(report.stdout)).not.toHaveProperty("notes");
+  await writeFile(
+    body,
+    releaseBody(f.notes.replace("Added the capability", "Stale capability")),
+  );
+  await expect(f.check("--pr-body", body)).rejects.toMatchObject({
+    stderr: expect.stringContaining("PR body differs"),
+  });
+  const otherNotes = join(f.directory, "other-notes.md");
+  await writeFile(otherNotes, f.notes.replace(", @bob", ""));
+  await expect(f.check("--notes", otherNotes)).rejects.toMatchObject({
+    stderr: expect.stringContaining("Missing Thanks @bob"),
+  });
   const output = join(f.directory, "rendered.md");
   await f.invoke(["render", "--manifest", f.manifest, "--output", output]);
   expect(await readFile(output, "utf8")).toBe(f.notes.trim() + "\n");
