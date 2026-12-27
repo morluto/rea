@@ -314,7 +314,7 @@ whose declared count exceeds `max_entries` reports that count as
 ### Static reader read allowance
 
 `inspect_pe_imports`, `inspect_pe_resources`, `inspect_pe_load_config`,
-`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_mfc_classes`, `inspect_macho_function_starts`,
+`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_coff_object`, `inspect_mfc_classes`, `inspect_macho_function_starts`,
 `inspect_binary_hardening` and
 `inspect_native_exports` bound the bytes they read, not the file size.
 `max_file_bytes` (CLI `--max-file-bytes`) counts each positional read of
@@ -330,7 +330,8 @@ It is a lower bound, since later reads depend on structures not yet decoded, so
 the limit reports no `required_value`. Raise `max_file_bytes` and retry;
 `update_analysis_settings` does not change it.
 The identity pass has a fixed whole-file ceiling: 4 GiB minus one byte for the
-PE readers and `inspect_macho_function_starts` (their file offsets are 32-bit),
+PE readers, `inspect_coff_object` and `inspect_macho_function_starts` (their file
+offsets are 32-bit),
 and 512 MiB for hardening and exports. A file above it is a `file-size`
 refusal naming that fixed allowance, which `max_file_bytes` does not raise.
 When the measured file size fits a JavaScript safe integer,
@@ -346,6 +347,8 @@ names, default 16 MiB, at most 256 MiB); `inspect_pe_load_config`
 most 16,777,216; the declared count is its `required_value`);
 [`inspect_mfc_classes`](../guides/native/mfc-classes.md) `max_records` (default
 262,144, at most 4,194,304);
+[`inspect_coff_object`](../guides/native/coff-objects.md) `max_text_bytes` (names
+on the selected page, default 16 MiB, at most 256 MiB, with `required_value`);
 [`inspect_macho_function_starts`](../guides/native/macho-function-starts.md)
 `max_entries` (default 2,097,152, at most 16,777,216). Its refusal can report
 `required_value` when there is no readable starts table;

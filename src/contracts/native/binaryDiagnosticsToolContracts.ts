@@ -34,6 +34,10 @@ import {
   inspectPeLoadConfigInputSchema,
 } from "../../domain/native/peLoadConfig.js";
 import {
+  coffObjectSchema,
+  inspectCoffObjectInputSchema,
+} from "../../domain/native/coffObject.js";
+import {
   peUnwindRangesSchema,
   inspectPeUnwindRangesInputSchema,
 } from "../../domain/native/peUnwindRanges.js";
@@ -408,6 +412,31 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Find the classes that a program can save to a file",
         input: { path: "/artifacts/program.exe", kind: "serializable" },
+      },
+    ],
+  },
+  {
+    name: "inspect_coff_object",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_coff_object", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Inspect one local unlinked COFF object file (.obj, as produced by MSVC or clang-cl for i386, x64, ARM, ARM64 and ARM64EC): the file header, then one view of its sections (names, sizes, flags, alignment, COMDAT selection), symbols (storage class, section, auxiliary records) or relocations (with the machine's relocation name). Pages with offset and limit; names come from the string table within max_text_bytes. Section contents, line numbers, debug records and linker directives are not decoded and are listed in limitations. /bigobj (ANON_OBJECT_HEADER_BIGOBJ), import objects and linked images are unsupported; overlapping, truncated or out-of-range tables fail without partial success.",
+    inputSchema: inspectCoffObjectInputSchema,
+    outputSchema: evidenceResultOf(coffObjectSchema),
+    examples: [
+      {
+        title: "List the sections of an object file",
+        input: { path: "/artifacts/main.obj" },
+      },
+      {
+        title: "Page its symbols",
+        input: { path: "/artifacts/main.obj", view: "symbols", limit: 100 },
+      },
+      {
+        title: "List relocations",
+        input: { path: "/artifacts/main.obj", view: "relocations" },
       },
     ],
   },

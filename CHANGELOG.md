@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `inspect_coff_object` (CLI `inspect-coff-object`) to read the header, sections, symbols and relocations of an unlinked Windows COFF object file. `/bigobj` and import objects are not supported yet. [#25012](https://github.com/morluto/rea/issues/25012).
+
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
 - Stop validating a retained Protobuf descriptor report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).

@@ -1,0 +1,253 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import {
+  inspectCoffObjectInputSchema,
+  type CoffObject,
+} from "../../domain/native/coffObject.js";
+import {
+  coffFile,
+  sectionDefinitionAux,
+  type CoffFixtureOptions,
+} from "./CoffObject.fixture.js";
+import { CoffObjectProvider } from "./CoffObjectProvider.js";
+
+const inspect = async (bytes: Buffer, input: Record<string, unknown> = {}) => {
+  const root = await createTestTempDirectory("rea-coff-");
+  const path = join(root, "a.obj");
+  await writeFile(path, bytes);
+  const provider = new CoffObjectProvider();
+  try {
+    return await provider.inspect(
+      inspectCoffObjectInputSchema.parse({ path, ...input }),
+    );
+  } finally {
+    await provider.close();
+  }
+};
+
+const report = async (
+  ...args: Parameters<typeof inspect>
+): Promise<CoffObject> => {
+  const result = await inspect(...args);
+  if (!result.ok) throw result.error;
+  return result.value;
+};
+
+const refusal = async (...args: Parameters<typeof inspect>) => {
+  const result = await inspect(...args);
+  if (result.ok) throw new Error("Expected a refusal");
+  return result.error;
+};
+
+const COMDAT = 0x60501020;
+const LONG = "a_symbol_name_longer_than_eight";
+
+const linked: CoffFixtureOptions = {
+  sections: [
+    { name: ".text", data: Buffer.from([0x90, 0xc3]) },
+    {
+      name: ".text$mn_long_section_name",
+      data: Buffer.from([0xc3]),
+      characteristics: COMDAT,
+      relocations: [
+        { address: 4, symbol: 2, type: 4 },
+        { address: 9, symbol: 1, type: 3 },
+      ],
+    },
+  ],
+  symbols: [
+    {
+      name: ".text",
+      section: 1,
+      storageClass: 3,
+      aux: [sectionDefinitionAux({ length: 2 })],
+    },
+    {
+      name: ".text$mn",
+      section: 2,
+      storageClass: 3,
+      aux: [sectionDefinitionAux({ length: 1, relocations: 2, selection: 2 })],
+    },
+    { name: LONG, section: 2, type: 0x20 },
+    { name: "ext", section: 0 },
+  ],
+};
+
+describe("COFF object inspection", () => {
+  it("reports the header and counts for every view", async () => {
+    const value = await report(coffFile(linked), { limit: 0 });
+    expect(value.header).toMatchObject({
+      machine: { value: 0x8664, name: "amd64" },
+      section_count: 2,
+      symbol_count: 6,
+    });
+    expect(value.coverage).toEqual({
+      sections: { status: "complete", total: 2 },
+      symbols: { status: "complete", total: 4, slots: 6 },
+      relocations: { status: "complete", total: 2 },
+    });
+    expect(value.sections).toEqual([]);
+  });
+
+  it("lists sections with long names and COMDAT selection", async () => {
+    const value = await report(coffFile(linked));
+    expect(value.sections.map((row) => row.name)).toEqual([
+      { text: ".text" },
+      { text: ".text$mn_long_section_name" },
+    ]);
+    expect(value.sections[1]?.comdat).toMatchObject({
+      selection: 2,
+      selection_name: "any",
+    });
+    expect(value.sections[1]?.relocation_count).toBe(2);
+  });
+
+  it("pages symbols across auxiliary records using primary ordinals", async () => {
+    const first = await report(coffFile(linked), { view: "symbols", limit: 2 });
+    expect(first.symbols.map((row) => row.index)).toEqual([0, 2]);
+    expect(first.page).toMatchObject({ total: 4, returned: 2, next_offset: 2 });
+    const second = await report(coffFile(linked), {
+      view: "symbols",
+      offset: 2,
+      limit: 5,
+    });
+    expect(second.symbols.map((row) => [row.index, row.name])).toEqual([
+      [4, { text: LONG }],
+      [5, { text: "ext" }],
+    ]);
+    expect(second.page.next_offset).toBeNull();
+  });
+
+  it("names relocations for the object's machine", async () => {
+    const value = await report(coffFile(linked), { view: "relocations" });
+    expect(value.relocations).toEqual([
+      expect.objectContaining({
+        section_index: 2,
+        address: 4,
+        symbol_index: 2,
+        type_name: "IMAGE_REL_AMD64_REL32",
+      }),
+      expect.objectContaining({ symbol_index: 1, type: 3 }),
+    ]);
+  });
+
+  it("refuses a name budget smaller than the page needs", async () => {
+    const error = await refusal(coffFile(linked), {
+      view: "symbols",
+      max_text_bytes: 4,
+    });
+    expect(error).toMatchObject({
+      reportedLimits: { boundary: "max_text_bytes", maximum: 4, required: 5 },
+    });
+  });
+
+  it("decodes a relocation overflow count", async () => {
+    const relocations = Array.from({ length: 3 }, (_, at) => ({
+      address: at,
+      symbol: 0,
+      type: 4,
+    }));
+    const bytes = coffFile({
+      sections: [
+        {
+          name: ".text",
+          characteristics: CODE_OVERFLOW,
+          relocationCount: 0xffff,
+          relocations: [{ address: 4, symbol: 0, type: 0 }, ...relocations],
+        },
+      ],
+      symbols: [{ name: "s", section: 1 }],
+    });
+    bytes.writeUInt32LE(4, 20 + 40 + 0);
+    const value = await report(bytes, { view: "relocations" });
+    expect(value.coverage.relocations.total).toBe(3);
+    expect(value.relocations).toHaveLength(3);
+  });
+});
+
+const CODE_OVERFLOW = 0x60000020 | 0x01000000;
+
+describe("COFF object refusals", () => {
+  const cases: readonly [string, Buffer, string][] = [
+    ["a truncated header", Buffer.alloc(10), "truncated"],
+    [
+      "an unknown machine",
+      Object.assign(coffFile(), { 0: 0x34, 1: 0x12 }),
+      "unsupported",
+    ],
+    [
+      "a big object",
+      Buffer.concat([
+        Buffer.from([0, 0, 0xff, 0xff, 2, 0, 0x64, 0x86]),
+        Buffer.alloc(4),
+        Buffer.from(
+          "c7a1baf70ecfb04d9f8d48a23c8bb0d6"
+            .replace(/(..)/gu, "$1 ")
+            .trim()
+            .split(" ")
+            .map((byte) => parseInt(byte, 16)),
+        ),
+        Buffer.alloc(16),
+      ]),
+      "unsupported",
+    ],
+    [
+      "a section table past the file",
+      Object.assign(coffFile(), { 2: 200 }),
+      "truncated",
+    ],
+    [
+      "a symbol table past the file",
+      coffFile({ ...linked, symbolCount: 5000 }),
+      "truncated",
+    ],
+    [
+      "a string table size past the file",
+      coffFile({ ...linked, stringTableSize: 5000 }),
+      "truncated",
+    ],
+    [
+      "a string table size under four",
+      coffFile({ ...linked, stringTableSize: 2 }),
+      "malformed",
+    ],
+    [
+      "a symbol in a section that does not exist",
+      coffFile({ symbols: [{ name: "x", section: 9 }] }),
+      "malformed",
+    ],
+    [
+      "a relocation naming a missing symbol",
+      coffFile({
+        sections: [
+          {
+            data: Buffer.from([1]),
+            relocations: [{ address: 0, symbol: 40, type: 4 }],
+          },
+        ],
+        symbols: [{ name: "x", section: 1 }],
+      }),
+      "malformed",
+    ],
+  ];
+
+  it.each(cases)("refuses %s", async (_name, bytes, kind) => {
+    const error = await refusal(bytes, { view: "relocations" });
+    expect(error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: { kind, format: "coff" },
+    });
+  });
+
+  it("refuses section data that overlaps the symbol table", async () => {
+    const bytes = coffFile(linked);
+    bytes.writeUInt32LE(bytes.readUInt32LE(8) + 18, 20 + 20);
+    const error = await refusal(bytes);
+    expect(error).toMatchObject({
+      failure: { kind: "malformed", format: "coff" },
+    });
+  });
+});

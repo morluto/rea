@@ -250,6 +250,12 @@ export const PE_UNWIND_RANGES_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const COFF_OBJECT_PROVIDER = Object.freeze({
+  id: "rea-coff-object",
+  name: "REA COFF object parser",
+  version: "1",
+} as const);
+
 export const MACHO_FUNCTION_STARTS_PROVIDER = Object.freeze({
   id: "rea-macho-function-starts",
   name: "REA Mach-O function-start parser",
