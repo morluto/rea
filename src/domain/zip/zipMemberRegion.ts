@@ -52,7 +52,6 @@ const windowReader = (
     "zip",
   );
 
-// Compare the stored bytes before decoding or applying Unicode path extras.
 const matchesLocalName = (
   header: BinaryReader,
   rawFilename: Uint8Array,
@@ -153,7 +152,6 @@ export const accountZipMemberRegion = async (
       unverifiedExtents += 1;
       continue;
     }
-    // A name conflict does not invalidate the member's physical extent.
     if (!matchesLocalName(header, record.rawFilename)) conflictingNames += 1;
     if (!deferred) {
       // Records are sorted by offset; repeated references share one immutable

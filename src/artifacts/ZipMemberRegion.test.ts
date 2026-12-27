@@ -579,7 +579,6 @@ it.each(["else.txt", "safe"])(
   async (localName) => {
     const bytes = zip([member("safe.txt"), member("other.txt")]);
     bytes.write(localName, 30);
-    // Keep the payload in place when the local name is shorter.
     bytes.writeUInt16LE(localName.length, 26);
     bytes.writeUInt16LE("safe.txt".length - localName.length, 28);
     const { paths, coverage } = await list(bytes);
