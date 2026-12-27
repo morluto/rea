@@ -14,6 +14,10 @@ import {
   denoElf,
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { dotnetBundleFixture } from "../../src/artifacts/dotnet/DotnetBundle.fixture.js";
+import {
+  dotnetResourcesFile,
+  NET_FRAMEWORK_RESOURCE_READER,
+} from "../fixtures/dotnetResources.js";
 import { tarFixture } from "../fixtures/tar.js";
 import { twoVolumeUbiImage } from "../../src/domain/firmware/ubiImage.fixture.js";
 import { nodeSeaElf } from "../../src/artifacts/nodeSea/NodeSea.fixture.js";
@@ -664,6 +668,35 @@ test("names artifact.member_count and both routes when the launch seed refuses a
     dotnet_bundle: { entry_count: 2 },
     bun: { module_count: 2 },
   });
+});
+
+test("reports the same truncated .resources extent with a smaller header read", async ({
+  cli,
+  workspace,
+}) => {
+  const path = workspace.path("Strings.resources");
+  const bytes = dotnetResourcesFile({}).subarray(0, 100);
+  await writeFile(path, bytes);
+  for (const options of [
+    [],
+    ["--artifact-limits", '{"dotnet_resources":{"header_bytes":32}}'],
+  ]) {
+    const result = await cli.run({
+      arguments: ["inspect-artifact", path, "--json", ...options],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        format: "dotnet-resources",
+        failure_kind: "truncated",
+        field: "Resource reader type",
+        offset: 13,
+        available_bytes: bytes.length,
+        required_bytes: 13 + Buffer.byteLength(NET_FRAMEWORK_RESOURCE_READER),
+      },
+    });
+  }
 });
 
 test("admits explicit member counts without reading an invalid artifact.member_count seed", async ({
