@@ -98,6 +98,8 @@
 
 - Read GGUF models with tensor names longer than 64 bytes, such as Stable Diffusion checkpoints converted by stable-diffusion.cpp. REA called these files malformed. [#25421](https://github.com/morluto/rea/pull/25421). Thanks @Plastic-time.
 
+- Report supported quantized PyTorch weights and their storage spans. Keep readable per-channel scales and zero points when the weight layout is unknown. [#25581](https://github.com/morluto/rea/pull/25581). Thanks @ShuaixinHuang.
+
 - Shorten the shared MCP `detail` guidance and keep the paging instructions for retained Evidence. [#13302](https://github.com/morluto/rea/issues/13302).
 
 - Read a HAR file that Chrome or Edge DevTools saved before a page finished loading. REA refused the whole file because its page load time was `null`. [#25306](https://github.com/morluto/rea/pull/25306). Thanks @Plastic-time.

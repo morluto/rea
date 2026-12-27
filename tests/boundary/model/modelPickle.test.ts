@@ -979,6 +979,7 @@ const quantizedRebuild = (
   elements = 6,
   offset = 0,
   quantizer?: Buffer,
+  shape = pickle(op.int(2), op.int(3), op.tuple2),
 ) => {
   const binfloat = (value: number) => {
     const bytes = Buffer.alloc(9);
@@ -998,7 +999,7 @@ const quantizedRebuild = (
     op.tuple,
     op.binpersid,
     op.int(offset),
-    pickle(op.int(2), op.int(3), op.tuple2),
+    shape,
     pickle(op.int(3), op.int(1), op.tuple2),
     quantizer ??
       pickle(
@@ -1056,8 +1057,8 @@ it.each([
   },
 );
 
-it("keeps scales and zero points inside a per-channel quantized tensor", async () => {
-  const params = pickle(
+const perChannelQuantizer = () =>
+  pickle(
     op.mark,
     op.global("torch", "per_channel_affine"),
     tensorRebuild({
@@ -1079,8 +1080,72 @@ it("keeps scales and zero points inside a per-channel quantized tensor", async (
     op.int(0),
     op.tuple,
   );
+
+it("keeps scales and zero points inside a per-channel quantized tensor", async () => {
   const report = await inspected(
-    quantizedPickle(quantizedRebuild("QInt8Storage", 6, 0, params)),
+    quantizedPickle(
+      quantizedRebuild("QInt8Storage", 6, 0, perChannelQuantizer()),
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { type: "float64", json_pointer: null },
+    { type: "int64", json_pointer: null },
+    { name: "weight", type: "qint8", json_pointer: "/weight" },
+  ]);
+});
+
+const quantizedParameter = (tensor: Buffer) =>
+  pickle(
+    op.global("torch._utils", "_rebuild_parameter"),
+    op.mark,
+    tensor,
+    op.newFalse,
+    op.none,
+    op.tuple,
+    op.reduce,
+  );
+
+it.each([
+  ["direct tensor", (tensor: Buffer) => tensor],
+  ["parameter", quantizedParameter],
+] as const)(
+  "keeps readable quantizer tensors for an unreadable %s",
+  async (_, wrap) => {
+    const report = await inspected(
+      quantizedPickle(
+        wrap(
+          quantizedRebuild(
+            "QInt8Storage",
+            6,
+            0,
+            perChannelQuantizer(),
+            op.none,
+          ),
+        ),
+      ),
+    );
+    expect(report.tensors).toMatchObject([
+      { type: "float64", json_pointer: null },
+      { type: "int64", json_pointer: null },
+    ]);
+    expect(report.coverage.tensor_ranges).toBe("partial");
+  },
+);
+
+it("does not name quantizer tensors through a shared parameters tuple", async () => {
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.emptyDict,
+      op.mark,
+      op.unicode("params"),
+      perChannelQuantizer(),
+      op.binput(9),
+      op.unicode("weight"),
+      quantizedParameter(quantizedRebuild("QInt8Storage", 6, 0, op.binget(9))),
+      op.setitems,
+      op.stop,
+    ),
   );
   expect(report.tensors).toMatchObject([
     { type: "float64", json_pointer: null },
