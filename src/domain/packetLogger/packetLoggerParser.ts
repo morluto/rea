@@ -15,6 +15,8 @@ import {
   PACKETLOGGER_MAX_DISCOVERED_DESCRIPTORS,
   PACKETLOGGER_MAX_DISCOVERED_SERVICES,
   PACKETLOGGER_MAX_NAMES_PER_ADVERTISER,
+  PACKETLOGGER_MAX_REASSEMBLY_BYTES,
+  PACKETLOGGER_MAX_REASSEMBLY_STREAMS,
   PACKETLOGGER_MAX_RECORDS,
   PACKETLOGGER_MAX_TEXT_CHARACTERS,
   PACKETLOGGER_MAX_TRACKED,
@@ -259,6 +261,26 @@ interface DiagnosticEntry {
   readonly message: string;
 }
 
+type L2capChannelName =
+  | "att"
+  | "smp"
+  | "l2cap-signaling"
+  | "le-l2cap-signaling"
+  | "dynamic-or-unknown";
+
+type L2capReassemblyStage = "start" | "continuation" | "reassembled" | "orphan";
+
+interface PendingL2capStream {
+  readonly startOffset: number;
+  readonly cid: number;
+  readonly channel: L2capChannelName;
+  readonly expectedLength: number;
+  readonly buffer: Buffer;
+  receivedBytes: number;
+  fragmentCount: number;
+  listedRecordIndex: number | null;
+}
+
 interface RecordTimestamp {
   readonly seconds: number;
   readonly microseconds: number;
@@ -286,6 +308,7 @@ class PacketLoggerParser {
   readonly descriptors = new Map<string, DescriptorEntry>();
   readonly handleUuids = new Map<string, string>();
   readonly attRoutes = new Map<string, AttRouteState>();
+  readonly pendingReassembly = new Map<string, PendingL2capStream>();
   readonly diagnostics: DiagnosticEntry[] = [];
   readonly listedRecords: PacketLoggerRecord[] = [];
   readonly offset: number;
@@ -304,6 +327,7 @@ class PacketLoggerParser {
   attPackets = 0;
   smpPackets = 0;
   fragmentedL2capPackets = 0;
+  reassembledL2capPdus = 0;
   totalDiagnostics = 0;
   totalConnections = 0;
   totalAdvertisers = 0;
@@ -312,6 +336,7 @@ class PacketLoggerParser {
   totalDescriptors = 0;
   totalAttRoutes = 0;
   readonly textBudget = new Budget(PACKETLOGGER_MAX_TEXT_CHARACTERS);
+  readonly reassemblyBudget = new Budget(PACKETLOGGER_MAX_REASSEMBLY_BYTES);
   readonly attPayloadBudget: Budget | null;
   attPayloadsExtracted = 0;
   attPayloadsOmittedBudget = 0;
@@ -523,6 +548,7 @@ class PacketLoggerParser {
     if (eventCode === 0x05 && available >= 4) {
       const connHandle = this.le.u16(paramStart + 1) & 0x0fff;
       const reason = formatHex(this.le.u8(paramStart + 3));
+      this.abandonConnectionStreams(connHandle, "connection disconnected");
       const conn = this.getOrCreateConnection(connHandle, recordOffset);
       if (
         conn !== null &&
@@ -537,6 +563,29 @@ class PacketLoggerParser {
     }
 
     if (eventCode === 0x08 && available >= 4) {
+      const status = this.le.u8(paramStart);
+      const connHandle = this.le.u16(paramStart + 1) & 0x0fff;
+      const enabled = this.le.u8(paramStart + 3) !== 0;
+      const conn = this.getOrCreateConnection(connHandle, recordOffset);
+      if (conn !== null && status === 0) conn.encryptionEnabled = enabled;
+      return {
+        hciEventCode: formatHex(eventCode),
+        connectionHandle: connHandle,
+      };
+    }
+
+    if (eventCode === 0x30 && available >= 3) {
+      const status = this.le.u8(paramStart);
+      const connHandle = this.le.u16(paramStart + 1) & 0x0fff;
+      const conn = this.getOrCreateConnection(connHandle, recordOffset);
+      if (conn !== null && status === 0) conn.encryptionEnabled = true;
+      return {
+        hciEventCode: formatHex(eventCode),
+        connectionHandle: connHandle,
+      };
+    }
+
+    if (eventCode === 0x59 && available >= 5) {
       const status = this.le.u8(paramStart);
       const connHandle = this.le.u16(paramStart + 1) & 0x0fff;
       const enabled = this.le.u8(paramStart + 3) !== 0;
@@ -565,6 +614,15 @@ class PacketLoggerParser {
             conn.peerAddressType = addrType;
           }
         }
+        return {
+          hciEventCode: formatHex(eventCode),
+          hciLeSubeventCode: formatHex(subevent),
+          connectionHandle: connHandle,
+        };
+      }
+
+      if (subevent === 0x03 && available >= 4) {
+        const connHandle = this.le.u16(paramStart + 2) & 0x0fff;
         return {
           hciEventCode: formatHex(eventCode),
           hciLeSubeventCode: formatHex(subevent),
@@ -660,13 +718,52 @@ class PacketLoggerParser {
     });
   }
 
+  abandonPendingStream(key: string, reason: string): void {
+    const pending = this.pendingReassembly.get(key);
+    if (pending === undefined) return;
+    this.pendingReassembly.delete(key);
+    this.reassemblyBudget.refund(pending.expectedLength);
+    this.addDiagnostic(
+      pending.startOffset,
+      "fragmented-l2cap",
+      `Incomplete L2CAP PDU starting at offset ${pending.startOffset} received ${pending.receivedBytes} of ${pending.expectedLength} bytes (${reason}).`,
+    );
+    if (
+      pending.cid === 0x0004 &&
+      this.maxAttPayloadBytes !== undefined &&
+      pending.listedRecordIndex !== null
+    ) {
+      const existing = this.listedRecords[pending.listedRecordIndex];
+      if (existing !== undefined && existing.att_value_status === undefined) {
+        this.listedRecords[pending.listedRecordIndex] = {
+          ...existing,
+          att_value_status: "fragmented",
+        };
+        this.attPayloadsFragmented++;
+      }
+    }
+  }
+
+  abandonConnectionStreams(connectionHandle: number, reason: string): void {
+    this.abandonPendingStream(`${connectionHandle}:host-to-controller`, reason);
+    this.abandonPendingStream(`${connectionHandle}:controller-to-host`, reason);
+  }
+
+  flushPendingStreamsAtEof(): void {
+    for (const key of this.pendingReassembly.keys()) {
+      this.abandonPendingStream(key, "reached end of capture");
+    }
+  }
+
   parseAttPdu(
     conn: ConnectionState | null,
     connectionHandle: number,
     direction: "host-to-controller" | "controller-to-host",
+    sourceBytes: Buffer,
+    reader: BinaryReader,
     attStart: number,
     attAvailable: number,
-    l2capFragmented: boolean,
+    isContiguousInFile: boolean,
     recordOffset: number,
   ): {
     readonly attOpcode: string;
@@ -677,8 +774,9 @@ class PacketLoggerParser {
     readonly attMtu?: number;
     readonly attValueOffset?: number;
     readonly attValueBytes?: number;
+    readonly attValueSource?: Buffer;
   } {
-    const opcode = this.le.u8(attStart);
+    const opcode = reader.u8(attStart);
     const opcodeName = attOpcodeName(opcode);
 
     if (opcode === 0x01) {
@@ -690,9 +788,9 @@ class PacketLoggerParser {
         );
         return { attOpcode: formatHex(opcode), attOpcodeName: opcodeName };
       }
-      const reqOpcode = this.le.u8(attStart + 1);
-      const attrHandle = this.le.u16(attStart + 2);
-      const errCode = this.le.u8(attStart + 4);
+      const reqOpcode = reader.u8(attStart + 1);
+      const attrHandle = reader.u16(attStart + 2);
+      const errCode = reader.u8(attStart + 4);
       if (conn !== null) {
         if (reqOpcode === 0x10) conn.pendingGroupTypeUuid = null;
         if (reqOpcode === 0x08) conn.pendingReadByTypeUuid = null;
@@ -725,7 +823,7 @@ class PacketLoggerParser {
         );
         return { attOpcode: formatHex(opcode), attOpcodeName: opcodeName };
       }
-      const mtu = this.le.u16(attStart + 1);
+      const mtu = reader.u16(attStart + 1);
       if (conn !== null) {
         if (opcode === 0x02) conn.clientRxMtu = mtu;
         else conn.serverRxMtu = mtu;
@@ -737,8 +835,8 @@ class PacketLoggerParser {
       };
     }
 
-    if (opcode === 0x05 && !l2capFragmented && attAvailable >= 2) {
-      const fmt = this.le.u8(attStart + 1);
+    if (opcode === 0x05 && attAvailable >= 2) {
+      const fmt = reader.u8(attStart + 1);
       const entrySize = fmt === 0x01 ? 4 : fmt === 0x02 ? 18 : 0;
       if (entrySize > 0) {
         for (
@@ -746,11 +844,11 @@ class PacketLoggerParser {
           pos + entrySize <= attStart + attAvailable;
           pos += entrySize
         ) {
-          const handle = this.le.u16(pos);
+          const handle = reader.u16(pos);
           const uuid =
             entrySize === 4
-              ? formatUuid16(this.le.u16(pos + 2))
-              : formatUuid128Le(this.bytes, pos + 2);
+              ? formatUuid16(reader.u16(pos + 2))
+              : formatUuid128Le(sourceBytes, pos + 2);
           this.recordHandleUuid(connectionHandle, handle, uuid);
           const key = `${connectionHandle}:${handle}`;
           if (!this.descriptors.has(key)) {
@@ -766,23 +864,19 @@ class PacketLoggerParser {
       return { attOpcode: formatHex(opcode), attOpcodeName: opcodeName };
     }
 
-    if (
-      opcode === 0x10 &&
-      !l2capFragmented &&
-      (attAvailable === 7 || attAvailable === 21)
-    ) {
+    if (opcode === 0x10 && (attAvailable === 7 || attAvailable === 21)) {
       const groupUuid =
         attAvailable === 7
-          ? formatUuid16(this.le.u16(attStart + 5))
-          : formatUuid128Le(this.bytes, attStart + 5);
+          ? formatUuid16(reader.u16(attStart + 5))
+          : formatUuid128Le(sourceBytes, attStart + 5);
       if (conn !== null) conn.pendingGroupTypeUuid = groupUuid;
       return { attOpcode: formatHex(opcode), attOpcodeName: opcodeName };
     }
 
-    if (opcode === 0x11 && !l2capFragmented && attAvailable >= 2) {
+    if (opcode === 0x11 && attAvailable >= 2) {
       const groupUuid = conn?.pendingGroupTypeUuid ?? null;
       if (conn !== null) conn.pendingGroupTypeUuid = null;
-      const entryLen = this.le.u8(attStart + 1);
+      const entryLen = reader.u8(attStart + 1);
       if (
         (groupUuid === "0x2800" || groupUuid === "0x2801") &&
         (entryLen === 6 || entryLen === 20)
@@ -793,12 +887,12 @@ class PacketLoggerParser {
           pos + entryLen <= attStart + attAvailable;
           pos += entryLen
         ) {
-          const startHandle = this.le.u16(pos);
-          const endHandle = this.le.u16(pos + 2);
+          const startHandle = reader.u16(pos);
+          const endHandle = reader.u16(pos + 2);
           const uuid =
             entryLen === 6
-              ? formatUuid16(this.le.u16(pos + 4))
-              : formatUuid128Le(this.bytes, pos + 4);
+              ? formatUuid16(reader.u16(pos + 4))
+              : formatUuid128Le(sourceBytes, pos + 4);
           const key = `${connectionHandle}:${startHandle}:${endHandle}`;
           if (!this.services.has(key)) {
             this.totalServices++;
@@ -819,36 +913,32 @@ class PacketLoggerParser {
       return { attOpcode: formatHex(opcode), attOpcodeName: opcodeName };
     }
 
-    if (
-      opcode === 0x08 &&
-      !l2capFragmented &&
-      (attAvailable === 7 || attAvailable === 21)
-    ) {
+    if (opcode === 0x08 && (attAvailable === 7 || attAvailable === 21)) {
       const typeUuid =
         attAvailable === 7
-          ? formatUuid16(this.le.u16(attStart + 5))
-          : formatUuid128Le(this.bytes, attStart + 5);
+          ? formatUuid16(reader.u16(attStart + 5))
+          : formatUuid128Le(sourceBytes, attStart + 5);
       if (conn !== null) conn.pendingReadByTypeUuid = typeUuid;
       return { attOpcode: formatHex(opcode), attOpcodeName: opcodeName };
     }
 
-    if (opcode === 0x09 && !l2capFragmented && attAvailable >= 2) {
+    if (opcode === 0x09 && attAvailable >= 2) {
       const typeUuid = conn?.pendingReadByTypeUuid ?? null;
       if (conn !== null) conn.pendingReadByTypeUuid = null;
-      const entryLen = this.le.u8(attStart + 1);
+      const entryLen = reader.u8(attStart + 1);
       if (typeUuid === "0x2803" && (entryLen === 7 || entryLen === 21)) {
         for (
           let pos = attStart + 2;
           pos + entryLen <= attStart + attAvailable;
           pos += entryLen
         ) {
-          const declarationHandle = this.le.u16(pos);
-          const propertiesMask = this.le.u8(pos + 2);
-          const valueHandle = this.le.u16(pos + 3);
+          const declarationHandle = reader.u16(pos);
+          const propertiesMask = reader.u8(pos + 2);
+          const valueHandle = reader.u16(pos + 3);
           const uuid =
             entryLen === 7
-              ? formatUuid16(this.le.u16(pos + 5))
-              : formatUuid128Le(this.bytes, pos + 5);
+              ? formatUuid16(reader.u16(pos + 5))
+              : formatUuid128Le(sourceBytes, pos + 5);
           this.recordHandleUuid(connectionHandle, valueHandle, uuid);
           const key = `${connectionHandle}:${valueHandle}`;
           if (!this.characteristics.has(key)) {
@@ -875,7 +965,9 @@ class PacketLoggerParser {
           attStart + 2 + entryLen,
           attStart + attAvailable,
         );
-        const name = decodeCleanUtf8(this.bytes.subarray(valueStart, valueEnd));
+        const name = decodeCleanUtf8(
+          sourceBytes.subarray(valueStart, valueEnd),
+        );
         if (name !== null && conn.deviceName === null && this.admitText(name))
           conn.deviceName = name;
       }
@@ -891,7 +983,7 @@ class PacketLoggerParser {
         );
         return { attOpcode: formatHex(opcode), attOpcodeName: opcodeName };
       }
-      const attrHandle = this.le.u16(attStart + 1);
+      const attrHandle = reader.u16(attStart + 1);
       if (conn !== null) conn.pendingReadHandle = attrHandle;
       this.recordAttRoute(
         connectionHandle,
@@ -912,18 +1004,19 @@ class PacketLoggerParser {
     if (opcode === 0x0b) {
       const valueOffset = attStart + 1;
       const valueBytes = attAvailable - 1;
+      const valueSource = sourceBytes.subarray(
+        valueOffset,
+        valueOffset + valueBytes,
+      );
       const pendingHandle = conn?.pendingReadHandle ?? null;
       if (conn !== null) conn.pendingReadHandle = null;
       if (pendingHandle !== null) {
         if (
-          !l2capFragmented &&
           conn !== null &&
           conn.deviceName === null &&
           this.lookupHandleUuid(connectionHandle, pendingHandle) === "0x2a00"
         ) {
-          const name = decodeCleanUtf8(
-            this.bytes.subarray(valueOffset, valueOffset + valueBytes),
-          );
+          const name = decodeCleanUtf8(valueSource);
           if (name !== null && this.admitText(name)) conn.deviceName = name;
         }
         this.recordAttRoute(
@@ -940,8 +1033,9 @@ class PacketLoggerParser {
         attOpcode: formatHex(opcode),
         attOpcodeName: opcodeName,
         ...(pendingHandle === null ? {} : { attributeHandle: pendingHandle }),
-        attValueOffset: valueOffset,
+        ...(isContiguousInFile ? { attValueOffset: valueOffset } : {}),
         attValueBytes: valueBytes,
+        attValueSource: valueSource,
       };
     }
 
@@ -954,7 +1048,7 @@ class PacketLoggerParser {
         );
         return { attOpcode: formatHex(opcode), attOpcodeName: opcodeName };
       }
-      const attrHandle = this.le.u16(attStart + 1);
+      const attrHandle = reader.u16(attStart + 1);
       this.recordAttRoute(
         connectionHandle,
         attrHandle,
@@ -986,9 +1080,13 @@ class PacketLoggerParser {
         );
         return { attOpcode: formatHex(opcode), attOpcodeName: opcodeName };
       }
-      const attrHandle = this.le.u16(attStart + 1);
+      const attrHandle = reader.u16(attStart + 1);
       const valueOffset = attStart + 3;
       const valueBytes = attAvailable - 3;
+      const valueSource = sourceBytes.subarray(
+        valueOffset,
+        valueOffset + valueBytes,
+      );
       this.recordAttRoute(
         connectionHandle,
         attrHandle,
@@ -1002,8 +1100,9 @@ class PacketLoggerParser {
         attOpcode: formatHex(opcode),
         attOpcodeName: opcodeName,
         attributeHandle: attrHandle,
-        attValueOffset: valueOffset,
+        ...(isContiguousInFile ? { attValueOffset: valueOffset } : {}),
         attValueBytes: valueBytes,
+        attValueSource: valueSource,
       };
     }
 
@@ -1016,9 +1115,13 @@ class PacketLoggerParser {
         );
         return { attOpcode: formatHex(opcode), attOpcodeName: opcodeName };
       }
-      const attrHandle = this.le.u16(attStart + 1);
+      const attrHandle = reader.u16(attStart + 1);
       const valueOffset = attStart + 5;
       const valueBytes = attAvailable - 5;
+      const valueSource = sourceBytes.subarray(
+        valueOffset,
+        valueOffset + valueBytes,
+      );
       this.recordAttRoute(
         connectionHandle,
         attrHandle,
@@ -1032,8 +1135,9 @@ class PacketLoggerParser {
         attOpcode: formatHex(opcode),
         attOpcodeName: opcodeName,
         attributeHandle: attrHandle,
-        attValueOffset: valueOffset,
+        ...(isContiguousInFile ? { attValueOffset: valueOffset } : {}),
         attValueBytes: valueBytes,
+        attValueSource: valueSource,
       };
     }
 
@@ -1163,14 +1267,10 @@ class PacketLoggerParser {
         | undefined;
       let l2capLength: number | undefined;
       let l2capCid: number | undefined;
-      let l2capChannel:
-        | "att"
-        | "smp"
-        | "l2cap-signaling"
-        | "le-l2cap-signaling"
-        | "dynamic-or-unknown"
-        | undefined;
+      let l2capChannel: L2capChannelName | undefined;
       let l2capFragmented: boolean | undefined;
+      let l2capReassembly: L2capReassemblyStage | undefined;
+      let l2capFragmentCount: number | undefined;
       let attOpcode: string | undefined;
       let attOpcodeNameValue: PacketLoggerAttOpcodeName | undefined;
       let attributeHandle: number | undefined;
@@ -1179,6 +1279,9 @@ class PacketLoggerParser {
       let attMtu: number | undefined;
       let attValueOffset: number | undefined;
       let attValueBytes: number | undefined;
+      let attValueSource: Buffer | undefined;
+      let startedPendingStream: PendingL2capStream | null = null;
+      let unreassembledAttFragment = false;
 
       if (packetType === "hci-command") {
         this.hciCommands++;
@@ -1196,6 +1299,7 @@ class PacketLoggerParser {
         connectionHandle = parsedEvent.connectionHandle;
       } else if (packetType === "acl-tx" || packetType === "acl-rx") {
         const isTx = packetType === "acl-tx";
+        const aclDirection = isTx ? "host-to-controller" : "controller-to-host";
         if (isTx) this.aclTx++;
         else this.aclRx++;
         if (payloadBytes < 4) {
@@ -1224,11 +1328,95 @@ class PacketLoggerParser {
             );
           }
           const aclAvailable = Math.min(aclDataLength, aclBodyBytes);
+          const streamKey = `${connectionHandle}:${aclDirection}`;
           if (pbRaw === 1) {
             l2capFragmented = true;
             this.fragmentedL2capPackets++;
             if (conn !== null) conn.fragmentedL2capPackets++;
+            const pending = this.pendingReassembly.get(streamKey);
+            if (pending === undefined) {
+              l2capReassembly = "orphan";
+              this.addDiagnostic(
+                pos,
+                "fragmented-l2cap",
+                `Continuation ACL fragment at offset ${pos} has no preceding L2CAP start fragment on connection ${connectionHandle}.`,
+              );
+            } else {
+              l2capLength = pending.expectedLength;
+              l2capCid = pending.cid;
+              l2capChannel = pending.channel;
+              const remainingBytes =
+                pending.expectedLength - pending.receivedBytes;
+              const take = Math.min(aclAvailable, remainingBytes);
+              if (aclAvailable > remainingBytes) {
+                this.addDiagnostic(
+                  pos,
+                  "malformed-l2cap",
+                  `Continuation ACL fragment at offset ${pos} carries ${aclAvailable} bytes, exceeding the ${remainingBytes} bytes remaining for L2CAP PDU.`,
+                );
+              }
+              if (take > 0) {
+                this.bytes.copy(
+                  pending.buffer,
+                  pending.receivedBytes,
+                  payloadOffset + 4,
+                  payloadOffset + 4 + take,
+                );
+                pending.receivedBytes += take;
+              }
+              pending.fragmentCount += 1;
+              if (pending.receivedBytes < pending.expectedLength) {
+                l2capReassembly = "continuation";
+              } else {
+                this.pendingReassembly.delete(streamKey);
+                this.reassemblyBudget.refund(pending.expectedLength);
+                this.reassembledL2capPdus++;
+                l2capReassembly = "reassembled";
+                l2capFragmentCount = pending.fragmentCount;
+                if (pending.cid === 0x0006) {
+                  this.smpPackets++;
+                  if (conn !== null) conn.smpPackets++;
+                } else if (pending.cid === 0x0004) {
+                  if (pending.buffer.length >= 1) {
+                    this.attPackets++;
+                    if (conn !== null) conn.attPackets++;
+                    const att = this.parseAttPdu(
+                      conn,
+                      connectionHandle,
+                      aclDirection,
+                      pending.buffer,
+                      new BinaryReader(pending.buffer, true, FORMAT),
+                      0,
+                      pending.buffer.length,
+                      false,
+                      pos,
+                    );
+                    attOpcode = att.attOpcode;
+                    attOpcodeNameValue = att.attOpcodeName;
+                    attributeHandle = att.attributeHandle;
+                    attRequestOpcode = att.attRequestOpcode;
+                    attErrorCode = att.attErrorCode;
+                    attMtu = att.attMtu;
+                    attValueOffset = att.attValueOffset;
+                    attValueBytes = att.attValueBytes;
+                    attValueSource = att.attValueSource;
+                  } else {
+                    this.addDiagnostic(
+                      pos,
+                      "malformed-att",
+                      `Reassembled ATT PDU at offset ${pos} has zero bytes.`,
+                    );
+                  }
+                }
+              }
+            }
           } else if (aclAvailable >= 4) {
+            if (this.pendingReassembly.has(streamKey)) {
+              this.abandonPendingStream(
+                streamKey,
+                "interrupted by a new L2CAP start fragment",
+              );
+            }
             l2capLength = this.le.u16(payloadOffset + 4);
             l2capCid = this.le.u16(payloadOffset + 6);
             l2capChannel = l2capChannelName(l2capCid);
@@ -1237,13 +1425,38 @@ class PacketLoggerParser {
             if (l2capFragmented) {
               this.fragmentedL2capPackets++;
               if (conn !== null) conn.fragmentedL2capPackets++;
-              this.addDiagnostic(
-                pos,
-                "fragmented-l2cap",
-                `L2CAP PDU at offset ${pos} declares ${l2capLength} bytes across fragments (${l2capBodyAvailable} in first ACL packet).`,
-              );
-            }
-            if (l2capCid === 0x0006) {
+              l2capReassembly = "start";
+              if (
+                this.pendingReassembly.size <
+                  PACKETLOGGER_MAX_REASSEMBLY_STREAMS &&
+                this.reassemblyBudget.tryCharge(l2capLength)
+              ) {
+                const reassemblyBuffer = Buffer.alloc(l2capLength);
+                if (l2capBodyAvailable > 0) {
+                  this.bytes.copy(
+                    reassemblyBuffer,
+                    0,
+                    payloadOffset + 8,
+                    payloadOffset + 8 + l2capBodyAvailable,
+                  );
+                }
+                const pending: PendingL2capStream = {
+                  startOffset: pos,
+                  cid: l2capCid,
+                  channel: l2capChannel,
+                  expectedLength: l2capLength,
+                  buffer: reassemblyBuffer,
+                  receivedBytes: l2capBodyAvailable,
+                  fragmentCount: 1,
+                  listedRecordIndex: null,
+                };
+                this.pendingReassembly.set(streamKey, pending);
+                startedPendingStream = pending;
+              } else {
+                this.reportTrackingLimit(pos, "L2CAP reassembly streams");
+                if (l2capCid === 0x0004) unreassembledAttFragment = true;
+              }
+            } else if (l2capCid === 0x0006) {
               this.smpPackets++;
               if (conn !== null) conn.smpPackets++;
             } else if (l2capCid === 0x0004) {
@@ -1255,10 +1468,12 @@ class PacketLoggerParser {
                 const att = this.parseAttPdu(
                   conn,
                   connectionHandle,
-                  isTx ? "host-to-controller" : "controller-to-host",
+                  aclDirection,
+                  this.bytes,
+                  this.le,
                   attStart,
                   attAvailable,
-                  l2capFragmented,
+                  true,
                   pos,
                 );
                 attOpcode = att.attOpcode;
@@ -1269,6 +1484,7 @@ class PacketLoggerParser {
                 attMtu = att.attMtu;
                 attValueOffset = att.attValueOffset;
                 attValueBytes = att.attValueBytes;
+                attValueSource = att.attValueSource;
               } else {
                 this.addDiagnostic(
                   pos,
@@ -1309,27 +1525,28 @@ class PacketLoggerParser {
             | undefined;
           if (
             this.maxAttPayloadBytes !== undefined &&
-            attValueOffset !== undefined &&
-            attValueBytes !== undefined &&
-            attValueBytes > 0
+            attValueSource !== undefined &&
+            attValueSource.length > 0
           ) {
-            if (l2capFragmented === true) {
-              attValueStatus = "fragmented";
-              this.attPayloadsFragmented++;
-            } else if (
+            if (
               this.attPayloadBudget !== null &&
-              this.attPayloadBudget.tryCharge(attValueBytes)
+              this.attPayloadBudget.tryCharge(attValueSource.length)
             ) {
-              attValueHex = this.bytes
-                .subarray(attValueOffset, attValueOffset + attValueBytes)
-                .toString("hex");
+              attValueHex = attValueSource.toString("hex");
               attValueStatus = "decoded";
               this.attPayloadsExtracted++;
             } else {
               attValueStatus = "byte-budget-exceeded";
               this.attPayloadsOmittedBudget++;
             }
+          } else if (
+            this.maxAttPayloadBytes !== undefined &&
+            unreassembledAttFragment
+          ) {
+            attValueStatus = "fragmented";
+            this.attPayloadsFragmented++;
           }
+          const listedIndex = this.listedRecords.length;
           this.listedRecords.push({
             ordinal,
             file_offset: pos,
@@ -1361,6 +1578,12 @@ class PacketLoggerParser {
             ...(l2capFragmented === undefined
               ? {}
               : { l2cap_fragmented: l2capFragmented }),
+            ...(l2capReassembly === undefined
+              ? {}
+              : { l2cap_reassembly: l2capReassembly }),
+            ...(l2capFragmentCount === undefined
+              ? {}
+              : { l2cap_fragment_count: l2capFragmentCount }),
             ...(attOpcode === undefined ? {} : { att_opcode: attOpcode }),
             ...(attOpcodeNameValue === undefined
               ? {}
@@ -1388,11 +1611,16 @@ class PacketLoggerParser {
               ? {}
               : { att_value_hex: attValueHex }),
           });
+          if (startedPendingStream !== null) {
+            startedPendingStream.listedRecordIndex = listedIndex;
+          }
         }
       }
 
       pos += recordBytes;
     }
+
+    this.flushPendingStreamsAtEof();
 
     const status =
       damaged || this.totalDiagnostics > 0
@@ -1570,7 +1798,7 @@ class PacketLoggerParser {
     const limitations: string[] = [
       "Apple PacketLogger recordings carry no file checksums; alterations that preserve record framing cannot be detected.",
       "BLE link-layer encryption, DTLS, and application payloads are not decrypted; only cleartext HCI, L2CAP, and ATT fields present in the recording are decoded.",
-      "Continuation ACL fragments (PB flag 0x01) are counted and flagged without reassembling multi-packet L2CAP PDUs.",
+      `Multi-packet L2CAP PDUs are reassembled per connection handle and direction within bounded memory (${PACKETLOGGER_MAX_REASSEMBLY_STREAMS} concurrent streams, ${PACKETLOGGER_MAX_REASSEMBLY_BYTES} bytes); incomplete, interrupted, or orphan ACL fragments remain undecoded and reported in diagnostics.`,
       "GATT service, characteristic, and descriptor UUID mappings reflect only discovery responses recorded in this file; handles used without prior discovery in the recording remain unmapped (uuid: null).",
       "Recorded observations are historical and do not perform live Bluetooth scanning or device communication.",
     ];
@@ -1632,6 +1860,7 @@ class PacketLoggerParser {
         att_packets: this.attPackets,
         smp_packets: this.smpPackets,
         fragmented_l2cap_packets: this.fragmentedL2capPackets,
+        reassembled_l2cap_pdus: this.reassembledL2capPdus,
         connections: this.totalConnections,
         advertised_devices: this.totalAdvertisers,
         discovered_services: this.totalServices,

@@ -21,6 +21,8 @@ export const PACKETLOGGER_MAX_DISCONNECT_REASONS_PER_CONNECTION = 32;
 export const PACKETLOGGER_MAX_NAMES_PER_ADVERTISER = 8;
 export const PACKETLOGGER_MAX_UUIDS_PER_ADVERTISER = 32;
 export const PACKETLOGGER_MAX_TEXT_CHARACTERS = 1024 * 1024;
+export const PACKETLOGGER_MAX_REASSEMBLY_STREAMS = 1_024;
+export const PACKETLOGGER_MAX_REASSEMBLY_BYTES = 4 * 1024 * 1024;
 export const PACKETLOGGER_OPERATION = "inspect_packetlogger" as const;
 export const PACKETLOGGER_PROVIDER = {
   id: "rea-packetlogger",
@@ -208,6 +210,10 @@ const packetRecordSchema = z.strictObject({
   l2cap_cid: attributeHandleSchema.optional(),
   l2cap_channel: l2capChannelSchema.optional(),
   l2cap_fragmented: z.boolean().optional(),
+  l2cap_reassembly: z
+    .enum(["start", "continuation", "reassembled", "orphan"])
+    .optional(),
+  l2cap_fragment_count: z.int().min(2).optional(),
   att_opcode: hexSchema.optional(),
   att_opcode_name: attOpcodeNameSchema.optional(),
   attribute_handle: attributeHandleSchema.optional(),
@@ -287,6 +293,7 @@ export const packetLoggerSchema = z.strictObject({
     att_packets: countSchema,
     smp_packets: countSchema,
     fragmented_l2cap_packets: countSchema,
+    reassembled_l2cap_pdus: countSchema,
     connections: countSchema,
     advertised_devices: countSchema,
     discovered_services: countSchema,

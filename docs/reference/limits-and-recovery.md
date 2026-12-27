@@ -157,7 +157,9 @@ payload exceeds the remaining allowance, its event reports
 `byte-budget-exceeded` and retains the recorded offset and length.
 
 `inspect_packetlogger` reads Apple PacketLogger (`.pklg`) captures up to
-`max_file_bytes` (default and maximum 64 MiB), counts and summarizes every
+`max_file_bytes` (default and maximum 64 MiB), reassembles multi-packet L2CAP
+PDUs per connection and direction within bounded memory (up to 1,024 concurrent
+streams and 4 MiB total reassembly buffer), counts and summarizes every
 record across connections, GATT discovery tables, ATT handle routes, and
 advertised devices, and lists at most `max_records` (default and maximum
 20,000) matching records from zero-based `offset` with `page.next_offset`.

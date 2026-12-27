@@ -23,13 +23,16 @@ Treat saved captures and Evidence accordingly.
   standard PacketLogger packet type codes (`0x00`–`0x03`, `0x08`–`0x0b`,
   `0xf7`–`0xfe`).
 - **HCI commands and events:** Command opcodes, event codes, Disconnection
-  Complete (`0x05`), Encryption Change (`0x08`), and LE Meta Events (`0x3e`:
-  LE Connection Complete `0x01`, LE Enhanced Connection Complete `0x0a`, LE
-  Advertising Report `0x02`, and LE Extended Advertising Report `0x0d`).
+  Complete (`0x05`), Encryption Change (`0x08` / v2 `0x59`), Encryption Key
+  Refresh Complete (`0x30`), and LE Meta Events (`0x3e`: LE Connection Complete
+  `0x01`, LE Advertising Report `0x02`, LE Connection Update Complete `0x03`,
+  LE Enhanced Connection Complete `0x0a`, and LE Extended Advertising Report
+  `0x0d`).
 - **ACL, L2CAP, and BLE ATT:** 12-bit connection handles, PB boundary flags,
   L2CAP lengths and fixed channels (`0x0004` ATT, `0x0006` SMP, signaling),
-  ATT opcodes, attribute handles, error responses, MTU exchange, and
-  correlated GATT discovery tables (`0x10`→`0x11` services, `0x08` `0x2803`→`0x09`
+  bounded per-connection/direction multi-fragment L2CAP reassembly, ATT
+  opcodes, attribute handles, error responses, MTU exchange, and correlated
+  GATT discovery tables (`0x10`→`0x11` services, `0x08` `0x2803`→`0x09`
   characteristics, `0x05` descriptors, and `0x2a00` GAP device names).
 
 ## Filter, page, and extract ATT values
@@ -56,9 +59,13 @@ reached (`att_value_status: "byte-budget-exceeded"`).
   link-layer, DTLS, or proprietary application payloads are never decrypted.
 - `source_coverage.live_capture` is always `"not-performed"`. REA never scans
   for or connects to Bluetooth hardware.
-- Continuation ACL fragments (`acl_pb_flag: "continuing-fragment"`) and
-  multi-packet L2CAP PDUs (`l2cap_fragmented: true`) are counted and flagged
-  without reassembling payloads across ACL packets.
+- Multi-packet L2CAP PDUs are reassembled per connection handle and direction
+  within bounded memory (1,024 concurrent streams, 4 MiB total reassembly
+  buffer). Completed reassembled ATT PDUs appear on the completing continuation
+  fragment with `l2cap_reassembly: "reassembled"` and `l2cap_fragment_count` (and
+  omit `att_value_offset` because bytes span multiple file offsets).
+  Incomplete, interrupted, or orphan ACL fragments emit a `fragmented-l2cap`
+  diagnostic and remain undecoded.
 - GATT UUID mappings in `att_handle_activity` come strictly from correlated
   discovery responses present in the capture; handles used without prior
   discovery in the file report `uuid: null`.
