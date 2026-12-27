@@ -1029,16 +1029,20 @@ describe("DefineBits images that carry their own tables", () => {
   const { jpeg, tables, scans } = splitJpeg();
   const empty = swfTag(8, Buffer.alloc(0));
   const own = sharedPhoto(jpeg);
-  const withoutTables = (marker: number) => {
+  const replaceTables = (marker: number, replacement: Buffer) => {
     const signature = Buffer.of(0xff, marker);
-    let image = jpeg;
-    for (let at; (at = image.indexOf(signature)) !== -1;)
-      image = Buffer.concat([
-        image.subarray(0, at),
-        image.subarray(at + 2 + image.readUInt16BE(at + 2)),
-      ]);
-    return sharedPhoto(image);
+    const parts: Buffer[] = [];
+    let start = 0;
+    for (let at; (at = jpeg.indexOf(signature, start)) !== -1;) {
+      parts.push(jpeg.subarray(start, at), replacement);
+      start = at + 2 + jpeg.readUInt16BE(at + 2);
+    }
+    return sharedPhoto(Buffer.concat([...parts, jpeg.subarray(start)]));
   };
+  const withoutTables = (marker: number) =>
+    replaceTables(marker, Buffer.alloc(0));
+  const emptyTables = (marker: number) =>
+    replaceTables(marker, Buffer.of(0xff, marker, 0, 2));
 
   it.each([
     ["an empty JPEGTables record", [empty]],
@@ -1088,6 +1092,9 @@ describe("DefineBits images that carry their own tables", () => {
     ["no quantization table", withoutTables(0xdb), [empty], "malformed"],
     ["no Huffman table", withoutTables(0xc4), [empty], "malformed"],
     ["no Huffman table", withoutTables(0xc4), [], "unsupported"],
+    ["an empty quantization table", emptyTables(0xdb), [empty], "malformed"],
+    ["an empty Huffman table", emptyTables(0xc4), [empty], "malformed"],
+    ["an empty Huffman table", emptyTables(0xc4), [], "unsupported"],
     ["repeated empty tables", own, [empty, empty], "malformed"],
     ["later shared tables", own, [empty, swfTag(8, tables)], "malformed"],
   ])("keeps the tag payload with %s %#", (_, raw, records, conversion) => {

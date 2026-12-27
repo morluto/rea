@@ -86,6 +86,7 @@ export const jpegDimensions = (bytes: Buffer) => {
   let strayMarkersAt: number | undefined;
   let quantization = false;
   let huffman = false;
+  let incompleteTables = false;
   while (at < bytes.length - 2) {
     const part = segment(reader, at);
     if (!part) return;
@@ -97,6 +98,11 @@ export const jpegDimensions = (bytes: Buffer) => {
     }
     if (marker === 0xdb) quantization = true;
     if (marker === 0xc4) huffman = true;
+    if (
+      (marker === 0xdb || marker === 0xc4) &&
+      !completeTables(bytes.subarray(at + 2, at + size), marker)
+    )
+      incompleteTables = true;
     if (marker === 0xda) {
       if (
         size < 8 ||
@@ -107,7 +113,7 @@ export const jpegDimensions = (bytes: Buffer) => {
       return (
         frame && {
           ...frame,
-          hasTables: quantization && huffman,
+          hasTables: quantization && huffman && !incompleteTables,
           ...(strayMarkersAt === undefined ? {} : { strayMarkersAt }),
         }
       );
