@@ -239,6 +239,11 @@ cliTest.for(["1.58.2", "1.64.1", "1.65.1", "1.65.2"])(
               },
               timings: { send: -1, wait: -1, receive: -1 },
             },
+            {
+              ...first,
+              time: -1,
+              timings: { send: -1, wait: -1, receive: -1 },
+            },
           ]),
     ];
     const original = JSON.stringify({

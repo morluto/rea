@@ -47,11 +47,17 @@ export const stoppedBy = (
   return limits;
 };
 
+export const conversionLimit = (
+  budget: Budget,
+  size: number,
+  name = mediaLimit,
+) =>
+  decodeLimit("swf", "SWF conversion exceeds its allowance.", {
+    name,
+    maximum: budget.maximum,
+    lowerBound: budget.used + size,
+  });
+
 export const reserve = (budget: Budget, size = 1, name = tagLimit) => {
-  if (!budget.tryCharge(size))
-    throw decodeLimit("swf", "SWF conversion exceeds its allowance.", {
-      name,
-      maximum: budget.maximum,
-      lowerBound: budget.used + size,
-    });
+  if (!budget.tryCharge(size)) throw conversionLimit(budget, size, name);
 };

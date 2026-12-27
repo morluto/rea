@@ -58,7 +58,14 @@ export const parseXarHeader = (
       truncatedInput(
         MACOS_PKG_FORMAT,
         `XAR header is truncated: ${String(header.length)} bytes, expected ${String(XAR_HEADER_MIN_BYTES)}`,
-        { field: "header" },
+        {
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: header.length,
+            requiredBytes: XAR_HEADER_MIN_BYTES,
+          },
+        },
       ),
     );
   const reader = new BinaryReader(header, false, MACOS_PKG_FORMAT);

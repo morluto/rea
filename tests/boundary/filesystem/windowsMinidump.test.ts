@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createWindowsMinidumpService } from "../../../src/composition/binaryDiagnostics/windowsMinidump.js";
 import { windowsMinidumpFixture } from "../../../src/native/minidump/WindowsMinidump.fixture.js";
 import * as minidumpParser from "../../../src/native/minidump/WindowsMinidumpParser.js";
@@ -51,23 +53,19 @@ describe("Windows minidump stable filesystem boundary", () => {
     const path = join(root, "truncated.dmp");
     const bytes = windowsMinidumpFixture().bytes.subarray(0, 200);
     await writeFile(path, bytes);
-    const service = createWindowsMinidumpService();
-    try {
-      const result = await service.inspect({ path });
-      if (result.ok) throw new Error("Expected a truncated minidump failure");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisTargetFailureError",
-        failure: { kind: "truncated", format: "windows-minidump" },
-        partialObservation: {
-          kind: "file-snapshot-hash",
-          path,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          bytes: bytes.length,
-        },
-      });
-    } finally {
-      await service.close();
-    }
+    const service = closedAfterTest(createWindowsMinidumpService());
+    const result = await service.inspect({ path });
+    if (result.ok) throw new Error("Expected a truncated minidump failure");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: { kind: "truncated", format: "windows-minidump" },
+      partialObservation: {
+        kind: "file-snapshot-hash",
+        path,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        bytes: bytes.length,
+      },
+    });
   });
 
   it("classifies cancellation after the file read and retains the observed identity", async () => {

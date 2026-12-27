@@ -87,6 +87,22 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_delphi_map"),
+    callerPathHelp(
+      "Inspect recorded symbols, source lines, or segment tables in a local Delphi MAP",
+      "Local UTF-8 MAP file",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/delphiMap.js")
+        ).createDelphiMapService(),
+      "rea-delphi-map",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("identify_native_toolchain"),
     {
       description:
@@ -176,7 +192,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_pe_unwind_ranges"),
     callerPathHelp(
-      "Inspect x64 PE exception-directory function ranges without executing the image",
+      "Inspect x64 or ARM64 PE exception-directory function ranges without executing the image",
       "Local PE32+ image",
     ),
     inspectWithService(
@@ -185,6 +201,22 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/peUnwindRanges.js")
         ).createPeUnwindRangesService(),
       "rea-pe-unwind-ranges",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_mfc_classes"),
+    callerPathHelp(
+      "List the MFC runtime classes in a Windows program and where each one is serialized",
+      "Local x86, x64 or ARM64 PE image",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/mfcClasses.js")
+        ).createMfcClassesService(),
+      "rea-mfc-classes",
     ),
   );
   registerContractCommand(
@@ -233,6 +265,38 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/appleIps.js")
         ).createAppleIpsService(),
       "rea-apple-ips",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_provisioning_profile"),
+    callerPathHelp(
+      "Decode an Apple provisioning profile and compare it with the app's signed entitlements",
+      "Local .mobileprovision or .provisionprofile file, app bundle directory, or IPA",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/provisioningProfile.js")
+        ).createProvisioningProfileService(),
+      "rea-provisioning-profile",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_privacy_manifests"),
+    callerPathHelp(
+      "Check an app's privacy manifests and compare them with the APIs its code imports",
+      "Local .app directory, IPA, or ZIP that holds an app",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/privacyManifest.js")
+        ).createPrivacyManifestService(),
+      "rea-privacy-manifest",
     ),
   );
   registerContractCommand(
@@ -696,6 +760,11 @@ export const registerBinaryDiagnosticsCommands = (
           name: "max-scan-bytes",
           description:
             "Contiguous prefix bytes examined by header and opcode detectors (default 4 MiB)",
+        },
+        max_pointer_comparisons: {
+          name: "max-pointer-comparisons",
+          description:
+            "Work allowed for checking Cortex-M load addresses (default 268435456)",
         },
       },
     },

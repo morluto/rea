@@ -2,6 +2,8 @@ import { setImmediate } from "node:timers/promises";
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import {
   DEFAULT_ISO9660_READER_LIMITS,
@@ -31,20 +33,18 @@ const inventory = async (
   expandedBytes?: number,
   limits?: Iso9660ReaderLimits,
 ): Promise<unknown> => {
-  const reader = new Iso9660ArtifactReader(
-    await fixture(bytes),
-    undefined,
-    expandedBytes,
-    limits,
+  const reader = closedAfterTest(
+    new Iso9660ArtifactReader(
+      await fixture(bytes),
+      undefined,
+      expandedBytes,
+      limits,
+    ),
   );
-  try {
-    for await (const _entry of reader.entries()) {
-      /* Exhaust the listing. */
-    }
-    return undefined;
-  } finally {
-    await reader.close();
+  for await (const _entry of reader.entries()) {
+    /* Exhaust the listing. */
   }
+  return undefined;
 };
 
 const image = () =>
@@ -1010,18 +1010,16 @@ it.each([
       controller.abort(reason);
       return Promise.resolve(undefined);
     });
-    const reader = new Iso9660ArtifactReader(await fixture(bytes));
-    try {
-      await expect(
-        (async () => {
-          for await (const _entry of reader.entries(controller.signal)) {
-            /* Exhaust the listing. */
-          }
-        })(),
-      ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(
+      new Iso9660ArtifactReader(await fixture(bytes)),
+    );
+    await expect(
+      (async () => {
+        for await (const _entry of reader.entries(controller.signal)) {
+          /* Exhaust the listing. */
+        }
+      })(),
+    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
   },
 );
 

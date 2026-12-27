@@ -139,9 +139,7 @@ cliTest(
     const interrupted = await client.callTool({
       name: "analyze_web_bundle",
       arguments: {
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
         max_heap_mb: 128,
         analysis_timeout_ms: 1,
@@ -208,9 +206,7 @@ cliTest(
     const recovered = await client.callTool({
       name: "analyze_web_bundle",
       arguments: {
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       },
     });

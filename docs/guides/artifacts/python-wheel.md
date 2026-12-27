@@ -52,6 +52,13 @@ without regard to case. Reading stops at the first blank line, where the
 description body begins. A field the format allows once that appears more than
 once is `null` and named in a limitation. Missing fields are `null`.
 
+When the wheel file name and a single `Name` field are available, REA
+compares their distribution names. Case and runs of hyphens, underscores
+or periods do not distinguish projects. For example, `Demo.Pkg` matches
+`demo_pkg`, but `demopkg` does not. A mismatch adds a limitation and keeps
+both spellings. Renaming a wheel can leave every recorded file digest
+intact, so the comparison is independent of `RECORD` verification.
+
 Check the line before an indented continuation when a field looks short.
 For example, these lines give `summary: "first\nsecond"` and `version: "1"`.
 
@@ -100,8 +107,9 @@ an `encrypted` flag, a `path`-derived `role` (`dist-info`, `data`,
 `python-source`, `python-bytecode`, `native-extension`, or `other`), and a
 `record` state. `native-extension` covers `.so`, `.pyd`, `.dylib` and `.dll`
 names, including versioned shared objects such as `libdemo.so.1`. Directory
-markers are omitted. `top_level` lists the distinct first path components
-outside `.dist-info` and `.data`.
+markers are omitted. `top_level` lists the distinct nonempty first path
+components outside `.dist-info` and `.data`. A member whose logical path
+starts with `/` stays in `contents` without contributing a top-level name.
 
 Each member's `record` state compares it with its `RECORD` row:
 

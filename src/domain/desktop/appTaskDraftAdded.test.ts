@@ -1022,6 +1022,23 @@ describe("draftTaskFiles for decimals near a seed the evaluator reads as a numbe
 });
 
 describe("draftTaskFiles for decimals", () => {
+  it.each([
+    ["100000000000000.01", "100000000000000.02"],
+    ["123456789012345678.0", "123456789012345679.0"],
+    ["-8796093022208.001", "-8796093022208.0021"],
+  ])(
+    "distinguishes %s from %s in both element text and attributes",
+    (expected, other) => {
+      const total = (value: string) =>
+        `<doc><total amount="${value}">${value}</total></doc>`;
+      const { suggested } = xmlDraft(total("0"), total(expected));
+      const passes = (value: string) =>
+        passing(FILE, xml(total(value)), suggested);
+      expect(passes(expected)).toEqual([true, true]);
+      expect(passes(other)).toEqual([false, false]);
+    },
+  );
+
   it("checks a decimal the app writes as text by its number within 0.001, unless the seed's is that close too", () => {
     const shape = (x: string, y: string, size: string) =>
       `<doc><shape name="logo" x="${x}" y="${y}" size="${size}"/></doc>`;

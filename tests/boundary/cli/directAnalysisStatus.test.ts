@@ -3,6 +3,8 @@ import { createCatalogIdentity } from "../../../src/contracts/catalog/catalogIde
 import { contractsForToolFamilies } from "../../../src/contracts/toolFamilies.js";
 import { promptsForToolFamilies } from "../../../src/contracts/promptToolFamilyScope.js";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { runSessionStatus } from "../../../src/application/DirectAnalysisStatus.js";
 import { registerUtilityCommands } from "../../../src/cli/utilityCommands.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
@@ -53,19 +55,15 @@ it("keeps configuration failures typed until the status command renders them", a
   });
   if (result.ok) throw new Error("Expected invalid configuration");
   expect(result.error).toBeInstanceOf(ConfigurationError);
-  const session = createStatusSession();
-  try {
-    const { exitCode, stdout } = await serveInProcessCli(
-      createStatusCli(session, readConfiguration),
-      ["capabilities", "--json"],
-    );
-    expect(exitCode).toBe(1);
-    expect(JSON.parse(stdout)).toMatchObject({
-      error: { code: "configuration_invalid", retryable: false },
-    });
-  } finally {
-    await session.close();
-  }
+  const session = closedAfterTest(createStatusSession());
+  const { exitCode, stdout } = await serveInProcessCli(
+    createStatusCli(session, readConfiguration),
+    ["capabilities", "--json"],
+  );
+  expect(exitCode).toBe(1);
+  expect(JSON.parse(stdout)).toMatchObject({
+    error: { code: "configuration_invalid", retryable: false },
+  });
 });
 
 it.each(["capabilities", "providers"])(
@@ -187,14 +185,7 @@ it.each(["capabilities", "providers"])(
         REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
       }),
     );
-    let stdout = "";
-    await cli.serve([command, "--json"], {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => {},
-    });
+    const { stdout } = await serveInProcessCli(cli, [command, "--json"]);
     expect(JSON.parse(stdout)).toMatchObject({
       server_identity: { catalog: expected },
     });

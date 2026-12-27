@@ -71,23 +71,20 @@ const view = async (report: NativeLoadImage, request: unknown) => {
 it("pages recorded and absent relocation symbols", async () => {
   const report = source();
   report.observations.relocations[0]!.symbol = "external_symbol";
-  report.observations.relocations[1]!.symbol = null;
   const request = { kind: "native-load-image", collection: "relocations" };
-  const current = await view(report, request);
-  if (current.kind !== "native-load-image") throw new Error("Expected page");
-  if (current.items.collection !== "relocations")
-    throw new Error("Expected relocations");
-  expect(current.items.rows).toMatchObject([
-    { record: { symbol: "external_symbol" } },
-    { record: { symbol: null } },
-  ]);
-
-  report.observations.relocations[1]!.symbol = "";
-  const emptyName = await view(report, request);
-  if (emptyName.kind !== "native-load-image") throw new Error("Expected page");
-  if (emptyName.items.collection !== "relocations")
-    throw new Error("Expected relocations");
-  expect(emptyName.items.rows?.[1]?.record).toMatchObject({ symbol: "" });
+  for (const symbol of [null, ""]) {
+    report.observations.relocations[1]!.symbol = symbol;
+    expect(await view(report, request)).toMatchObject({
+      kind: "native-load-image",
+      items: {
+        collection: "relocations",
+        rows: [
+          { record: { symbol: "external_symbol" } },
+          { record: { symbol } },
+        ],
+      },
+    });
+  }
 
   delete (report.observations.relocations[0] as { symbol?: unknown }).symbol;
   await expect(view(report, request)).rejects.toMatchObject({
@@ -179,22 +176,21 @@ it("filters indices before paging and projects only selected fields", async () =
     fields: ["address", "status", "status"],
     limit: 1,
   });
-  expect(page).toMatchObject({
-    items: {
-      collection: "relocations",
-      rows: [
-        {
-          source_index: 1,
-          record: { address: "ram:0x0010", status: "UNSUPPORTED" },
-        },
-      ],
-    },
-    coverage: { examined: 1, total: 2, next_offset: null, exhausted: true },
-  });
   if (page.kind !== "native-load-image") throw new Error("Expected page");
-  expect(page.items.rows?.[0]?.record).toEqual({
-    address: "ram:0x0010",
-    status: "UNSUPPORTED",
+  expect(page.items).toEqual({
+    collection: "relocations",
+    rows: [
+      {
+        source_index: 1,
+        record: { address: "ram:0x0010", status: "UNSUPPORTED" },
+      },
+    ],
+  });
+  expect(page.coverage).toMatchObject({
+    examined: 1,
+    total: 2,
+    next_offset: null,
+    exhausted: true,
   });
 });
 

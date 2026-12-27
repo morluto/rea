@@ -97,9 +97,17 @@ operation `describe_desktop_application_task` and predicate type
   role `document`, or of the app's own state files when no document changed,
   excluding locks the export leaves out of the seed. App state files ending
   in `.log` remain eligible for checks.
+  When a file remains after an edit and all its suggested checks would
+  pass if it were missing, the draft adds `file_present`. For example,
+  removing a line from a list requires keeping the list itself.
   A text file gains `lines_present` for its new lines and `lines_absent` for
   lines it lost (when either is at most ten), and `line_count` for each line
-  holding a letter whose count changed; a new line holding an XML attribute
+  holding a letter whose count changed. If a new line containing a letter
+  appears more than once, a complete pair of views lets the draft suggest
+  its exact count. For example, two identical expenses in a CSV file must
+  both be present. When the ten-check limit leaves too little room for
+  individual counts, the remaining lines share a presence check.
+  A new line holding an XML attribute
   REA recognizes as generated, such as a named epoch time or `ID_329023692`, gets a
   `line_count` of the lines `contains` its text up to that value, as
   `<node TEXT="Water filter" ID="`, at the end's number, where both views
@@ -136,7 +144,11 @@ operation `describe_desktop_application_task` and predicate type
   records share a `type`, `kind`, `format` or `category` field, as `/nodes`
   matching `[format=BOOK]`, and a count guard of the innermost array an edit
   went through, as for XML; SQLite tables gain rows added,
-  changed and removed, plus their new row count. A primary key identifies
+  changed and removed, plus their new row count. When an edit empties a
+  table, the draft checks for zero rows and a complete view of that table
+  together. A missing table also counts as zero rows, so the second check
+  keeps a dropped table from passing. These two checks replace the individual
+  removals, even when hundreds of rows were cleared. A primary key identifies
   a row only when all its columns are non-null. For example, a SQLite
   table `items(id TEXT PRIMARY KEY, body TEXT NOT NULL)` can contain both
   `(NULL, 'alpha')` and `(NULL, 'beta')`. Replacing `alpha` with `gamma`
@@ -144,6 +156,13 @@ operation `describe_desktop_application_task` and predicate type
   with `where: {"id":null,"body":"alpha"}` and `row_present` with
   `where: {"id":null,"body":"gamma"}`. Keep the body in both checks because
   the surviving `beta` row would match `{"id":null}` in either checkpoint.
+  For inserted rows the draft omits new primary key values that the app
+  may generate again. For a composite key it keeps each value already seen
+  in the same key column at the seed. For example, adding a track used in
+  another playlist to an existing playlist checks the new pair of playlist
+  and track IDs, so adding the wrong track cannot pass on row count alone.
+  When a replacement and an insert share content, a count across keys also
+  checks how many rows retain that content.
   An XML file,
   and the JSON, key file and XML views of a zip archive's entries, gain checks
   by [selectors](#pointers-and-selectors) and never through an element by
@@ -151,6 +170,11 @@ operation `describe_desktop_application_task` and predicate type
   text changed, then elements added or removed whole, then values changed,
   added and removed, an entry or a JSON value added whole through its
   members, and an empty array or object as it is.
+  For JSON entries and for removals inside any structured entry the draft
+  includes the saved format in the selector, as in
+  `/entries/[name=state.json][format=json]/view/obsolete`. If an incomplete
+  save leaves only text, its missing keys and its own `line_count` cannot
+  stand in for the document's values.
   - A selector names a member by its tag, then by its identifiers (`name`,
     `id`, `xid`, `xml:id`), then by one other attribute, a name-like key such
     as Scribus's `ANNAME` or `inkscape:label`, a worded value or an integer of
@@ -335,8 +359,10 @@ operation `describe_desktop_application_task` and predicate type
     for an element in mixed content, or for noise.
   - A decimal written as text, such as `146.83`, is suggested as a number
     with `tolerance: 0.001`, unless the seed's value, read as the evaluator
-    reads a number (`10` and `1e1` included), is that close too. A
-    `value_equals` that would pass on the seed's value is not suggested.
+    reads a number (`10` and `1e1` included), is that close too. The draft
+    keeps the original text when floating-point spacing may exceed the
+    tolerance, so `100000000000000.01` stays distinct from `100000000000000.02`.
+    A `value_equals` that would pass on the seed's value is not suggested.
   - An element placed by its own position, holding numeric `x` and `y` as a
     like sibling does, as Xournal++ places each `<text>` note on a layer, is
     an item of its own, never a run of the others' text: one added whole
@@ -559,6 +585,9 @@ The rules both evaluators follow:
   every check but `file_present` and `file_absent`. Line checks need a text
   view, row checks a SQLite view and text checks an XML view, in a file or an
   archive entry; another format fails.
+- Pointer checks fail if the file is read as plain text. For example, if an
+  incomplete save leaves a JSON file readable only as text, `value_absent`
+  cannot establish that a key was removed.
 - Equality is JSON equality: numbers by value, never a boolean for a number,
   objects by their keys whatever their order, arrays in order.
 - Pointers follow RFC 6901 (`~1` for `/`, `~0` for `~`) and must start with
@@ -773,7 +802,9 @@ is cut. A position is decided on what the view holds. Like a file, an entry
 that has no view (binary, not read, or a database or archive inside the
 archive) fails every check into its `view`; its `null` there is no value, while
 an entry holding the JSON document `null` reads as `null`. Checks on its `name`,
-`size`, `sha256` and `format` still read.
+`size`, `sha256` and `format` still read. When a pointer into an entry's
+`view` selects it by name and format together, the name must also be unique.
+Two copies of `state.json` fail that check even if only one parses as JSON.
 
 XML that uses namespaces is named as the document spells it, in both
 evaluators: an element or attribute by its prefixed name, such as `text:p`

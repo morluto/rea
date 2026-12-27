@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { inspectAnalysisViewValidated } from "../application/analysisView/AnalysisViewService.js";
+import { inspectAnalysisViewValidatedInterruptibly } from "../application/analysisView/AnalysisViewService.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import type {
   EvidenceUnknownWriter,
@@ -57,7 +57,7 @@ export const deliverApplicationExecution = async (
   const selected =
     view === undefined
       ? ok(parent)
-      : inspectAnalysisViewValidated(
+      : await inspectAnalysisViewValidatedInterruptibly(
           {
             source: {
               kind: "retained-evidence",
@@ -67,7 +67,7 @@ export const deliverApplicationExecution = async (
           },
           (id) =>
             id === parent.evidence_id ? parent : records.evidenceById?.(id),
-          delivery.agentBudgetSeed,
+          { agentBudgetSeed: delivery.agentBudgetSeed, signal },
         );
   await setImmediate();
   if (isAborted(signal)) return cancelled();

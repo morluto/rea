@@ -43,6 +43,7 @@ import {
   isZipFileEntry,
   RandomAccessZipReader,
   readBoundedZipMember,
+  readZipMemberData,
   throwZipPackageFailure,
   Zip64TailReader,
   ZIP_READER_OPTIONS,
@@ -89,6 +90,8 @@ export const WHEEL_LIMITATIONS = {
     `More than one ZIP member has the logical path ${JSON.stringify(path)}; each was compared with the RECORD row for that path.`,
   noTags:
     "No nonempty Tag field was read from WHEEL. The file name's compatibility tags could not be checked.",
+  distributionMismatch:
+    "The distribution name in the wheel file name differs from the Name field in METADATA after normalization.",
   tagMismatch:
     "The compatibility tags in the file name differ from the Tag fields in WHEEL.",
   noRecord:
@@ -141,6 +144,9 @@ const RECORD_STATE_COUNTS: Readonly<
   "not-verified": "not_verified",
 };
 
+const normalizedDistribution = (name: string): string =>
+  name.toLowerCase().replace(/[-_.]+/gu, "-");
+
 const compatibilityTagSet = (tags: readonly string[]): Set<string> => {
   const identities = new Set<string>();
   for (const tag of tags) identities.add(tag.toLowerCase());
@@ -180,7 +186,7 @@ const hashMember = async (
     },
   });
   try {
-    await member.entry.getData(writable, {
+    await readZipMemberData(member.entry, writable, {
       checkSignature: true,
       ...(zipSignal === undefined ? {} : { signal: zipSignal }),
     });
@@ -413,6 +419,13 @@ export const parsePythonWheel = async (
         provides_extra: pythonWheelHeaderValues(fields, "provides-extra"),
       };
       noteRepeated(metadataText.path, repeated);
+      if (
+        filename !== null &&
+        metadata.name !== null &&
+        normalizedDistribution(filename.distribution) !==
+          normalizedDistribution(metadata.name)
+      )
+        limitations.push(WHEEL_LIMITATIONS.distributionMismatch);
     }
 
     let wheel: PythonWheel["wheel"] = null;
@@ -596,6 +609,7 @@ export const parsePythonWheel = async (
       ...new Set(
         files.flatMap(({ path }) => {
           const slash = path.indexOf("/");
+          if (slash === 0) return [];
           const head = slash === -1 ? path : path.slice(0, slash);
           return slash !== -1 &&
             (head.endsWith(".dist-info") || head.endsWith(".data"))

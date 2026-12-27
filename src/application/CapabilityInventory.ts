@@ -14,14 +14,8 @@ import { NATIVE_CALL_ROUTE_SOURCES } from "./native/NativeCallRoutes.js";
 import { z } from "zod";
 import type { BinarySessionDetail } from "../contracts/sessionStatusContract.js";
 import { sqliteDatabaseCapability } from "./sqlite/SqliteDatabaseCapability.js";
-import type {
-  OptionalProviderLoadFailures,
-  OptionalProviderLoadFailure,
-} from "../ports/OptionalObservationProviders.js";
-import type {
-  CommandProviderLaunchFailures,
-  ReverseEngineeringOperation,
-} from "./reverse/ReverseEngineeringService.js";
+import type { OptionalProviderLoadFailure } from "../ports/OptionalObservationProviders.js";
+import type { ReverseEngineeringOperation } from "./reverse/ReverseEngineeringService.js";
 
 import {
   expandProviderCapabilities,
@@ -51,7 +45,7 @@ import type {
   AnalysisOperation,
   ProviderAvailability,
 } from "../ports/AnalysisProvider.js";
-import type { JebAnalysisAvailability } from "../ports/jeb/JebAnalysisPort.js";
+import type { AvailabilityPolicy } from "./CapabilityAvailability.js";
 import { FRIDA_TOOL_CONTRACTS } from "../contracts/fridaToolContracts.js";
 import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
@@ -80,39 +74,6 @@ type ToolAvailabilityReason = "available" | ToolUnavailabilityReason;
 
 type ProviderDescriptor = ReturnType<typeof expandProviderCapabilities>[number];
 type UnavailableDescriptor = Extract<ProviderDescriptor, { available: false }>;
-
-export type AvailabilityPolicy = {
-  readonly hostUnsupported?: Readonly<
-    Partial<Record<HostRestrictedFeature, boolean>>
-  >;
-  readonly packetCaptureEnabled?: boolean;
-  readonly signalRecordingEnabled?: boolean;
-  readonly wasmArtifactEnabled?: boolean;
-  readonly evmInterfaceEnabled?: boolean;
-  readonly evmLimiterAvailability?: ProviderAvailability;
-  readonly processCaptureEnabled: boolean;
-  readonly processCaptureHostRemediation?: string;
-  readonly ownedProcessAvailability?: ProviderAvailability;
-  readonly processCapturePtyFailure?: string;
-  readonly optionalProviderLoadFailures?: OptionalProviderLoadFailures;
-  readonly commandProviderFailures?: CommandProviderLaunchFailures;
-  readonly binaryLayoutEnabled?: boolean;
-  readonly recordedCrashEnabled?: boolean;
-  readonly firmwareInspectionEnabled?: boolean;
-  readonly firmwareExtractionEnabled?: boolean;
-  readonly androidAnalysisAvailability?: ProviderAvailability;
-  readonly adbAnalysisAvailability?: ProviderAvailability;
-  readonly apktoolAnalysisAvailability?: ProviderAvailability;
-  readonly jebAnalysisAvailability?: JebAnalysisAvailability;
-  readonly jvmAnalysisAvailability?: ProviderAvailability;
-  readonly javascriptRecoveryEnabled?: boolean;
-  readonly webModuleResolutionEnabled?: boolean;
-  readonly browserObservationEnabled?: boolean;
-  readonly browserScenarioEnabled?: boolean;
-  readonly electronObservationEnabled?: boolean;
-  readonly electronAutomationEnabled?: boolean;
-  readonly v8InspectorObservationEnabled?: boolean;
-};
 
 type AvailabilityFacts = {
   readonly defaultModeAvailable?: boolean;
@@ -264,6 +225,7 @@ const ENHANCED_REQUIREMENTS: ReadonlyMap<string, ProviderComposition> = new Map(
       "xrefs",
       { optional: "resolve_containing_procedure" },
       { optional: "read_bytes" },
+      { optional: "procedure_references" },
     ],
   } satisfies Readonly<Record<EnhancedContractName, ProviderComposition>>),
 );

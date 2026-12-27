@@ -587,6 +587,7 @@ it("keeps the container's truncated failure and its facts unchanged", async () =
       format: "elf",
       offset: 0,
       field: "ELF load segment",
+      extent: { availableBytes: bytes.length, requiredBytes: bytes.length * 2 },
     },
   });
 });
@@ -961,3 +962,34 @@ it("reports measured byte bounds when a ByteSource returns short while reading a
     },
   });
 });
+
+it.each([0, 1])(
+  "rejects a short rustc scan window at index %i",
+  async (index) => {
+    const window = 1024 * 1024;
+    const marker = Buffer.from(`/rustc/${RUSTC_HASH}/`);
+    const body = Buffer.alloc(window + marker.length);
+    marker.copy(body, window - marker.length);
+    body.write(`/rustc/${"b".repeat(40)}/`, window);
+    const bytes = Buffer.concat([WASM_MODULE_HEADER, wasmSection(11, body)]);
+    const start = bytes.length - body.length;
+    const source = {
+      size: bytes.length,
+      readRange: async (offset: number, length: number) => {
+        const cut = index === 0 ? offset === start : offset > start;
+        return bytes.subarray(offset, offset + length - (cut ? 1 : 0));
+      },
+    };
+    await expect(
+      readRustBinaryImageFromHandle(
+        source,
+        undefined,
+        undefined,
+        async () => {},
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);

@@ -2,11 +2,14 @@ import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+  retainedEvidenceDetailsSchema,
+} from "../../fixtures/mcpToolError.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { z } from "zod";
 import { WebNetworkCaptureService } from "../../../src/application/WebNetworkCaptureService.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
@@ -119,16 +122,10 @@ it("retains completed capture evidence when the client cancels its summary", asy
   ).rejects.toMatchObject({ code: "REQUEST_TIMEOUT" });
   const response = await finished.promise;
   expect(success).not.toHaveBeenCalled();
-  const failure = parseMcpToolError(response).error;
-  expect(failure.code).toBe("cancelled");
-  const reference = z
-    .object({
-      partial_observation: z.object({
-        kind: z.literal("retained-evidence"),
-        evidence_id: z.string(),
-      }),
-    })
-    .parse(failure.details).partial_observation;
+  const failure = parseCancelledMcpDelivery(response);
+  const reference = retainedEvidenceDetailsSchema.parse(
+    failure.details,
+  ).partial_observation;
   expect(session.evidenceById(reference.evidence_id)).toMatchObject({
     operation: "inspect_web_network_capture",
     normalized_result: { format: "har", total_records: 0, records: [] },

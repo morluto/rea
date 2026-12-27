@@ -165,9 +165,15 @@ Cursor, run the following command or ask your agent to run it for you.
 npx rea-agents@latest setup --client cursor --tool-pack web
 ```
 
-Replace `cursor` with your app's setup ID. Choose `android`, `web`, `dotnet`
-or `firmware` for the task at hand. Use `--tool-pack choose` for a guided
-choice in a terminal. Interactive setup offers this choice automatically
+Replace `cursor` with your app's setup ID. For a Windows, Mac or Linux
+program file, use `--tool-pack native`. If the program is still inside an
+archive or installer, use `--tool-pack files` to inspect its contents first.
+To reopen a saved Evidence bundle and read selected pages of results,
+use `--tool-pack evidence`. You can also choose `android`, `web`, `dotnet`
+or `firmware`.
+
+Use `--tool-pack choose` for a guided choice in a terminal.
+Interactive setup offers this choice automatically
 when you select only Cline clients and have no explicit family or catalog
 setting. Press Enter to keep your settings. A new setup starts with all tools.
 
@@ -177,6 +183,16 @@ replaces the previous set. For a mix of tasks, use
 [`--tool-families`](../reference/mcp-contracts.md#tool-family-advertising-scope)
 instead. If your app refreshes its tool list during a task, you can also use
 a [hot/cold catalog](#hotcold-catalogs).
+
+To look through large saved results during a .NET investigation, you can
+add just the tool for reading them a page at a time. For Cursor, run
+
+```sh
+npx rea-agents@latest setup --client cursor --tool-families managed,session,views
+```
+
+You can also ask your agent to run it. Review the changes and restart Cursor.
+For a different set of tools, add `views` to the list you want to keep.
 
 <a id="hotcold-catalogs"></a>
 
@@ -1499,6 +1515,25 @@ and [function-calling guidance](https://github.com/ggml-org/llama.cpp/blob/maste
 The [verification record](../development/client-verification.md#llamacpp) distinguishes connection
 checks from model behavior and lists the tested versions.
 
+## Hosted OpenAI-compatible models
+
+If your agent runs locally but uses a hosted model, enter the service's base
+URL, model ID and API key in the agent's model settings, not in REA's provider
+settings. Keep REA's [local stdio registration](installation.md#mcp-registry)
+unchanged. The agent may send prompts and tool results to the hosted service,
+so use a sample you can share.
+
+A successful `tools/list` means the client can discover tools. The model must
+also support the client's tool-calling protocol and have room in its context
+window for the [selected tool schemas](#client-tool-limits) and results.
+
+For a first check, ask the agent to run `analyze_javascript_application`
+([shown by some clients](#client-tool-names-and-discovery) as
+`rea_analyze_javascript_application`) with `input_path` set to the absolute
+path of a small JavaScript project you own. Check the client's tool history
+for a real call and inspect the returned Evidence for coverage and unknowns.
+A proposed call printed in chat is not a tool result.
+
 ## Other client settings
 
 For OpenCode, setup writes the V1 `mcp.rea` entry, which OpenCode V1 and V2
@@ -1553,6 +1588,8 @@ Grok Build loads `[mcp_servers.rea]` from `$GROK_HOME/config.toml`, or from
 table, `[mcp_servers.rea.env]`, and a root `disabled_mcp_servers` entry that
 names `rea`. It raises `startup_timeout_sec` to 30 seconds when it is missing or
 shorter, keeps a longer one, and leaves every other name in that list.
+Running `rea mcp add --agent grok-build` refreshes the launcher and preserves
+the disabled list. To re-enable a paused server, run `rea setup --client grok_build`.
 [Grok supports longer startup timeouts](https://docs.x.ai/build/features/mcp-servers)
 for cold package-runner launches. The shared skill installed under `~/.agents/skills` is already
 on Grok Build's skill path.
@@ -1616,6 +1653,16 @@ Setting a value to its current value leaves the original bytes untouched
 and creates no backup. A change to an existing file preserves its original
 bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
 without a BOM.
+
+You can repeat `--set` to save several settings in one command. If two
+assignments give the same setting different values, REA rejects the entire
+edit and leaves the file and its backup untouched. Keep one value per
+setting and retry. Repeating an identical assignment is allowed.
+
+If a manual merge leaves two declarations of the same setting, reads still
+use the last value. A `--set` or `--unset` that would rewrite the file stops
+before changing the file or its backup. Keep one declaration for each
+setting in `rea.json` and retry the edit.
 
 If doctor reports malformed or unreadable configuration,
 repair the named file or restore the verified backup. MCP startup reports the

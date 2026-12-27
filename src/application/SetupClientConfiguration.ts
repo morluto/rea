@@ -32,6 +32,7 @@ import {
   type ClientInlineConfiguration,
   type ClientRegistrationDialect,
 } from "./ClientConfigurationDocument.js";
+import { GROK_DISABLED_SERVERS_KEY } from "./ClientConfigurationToml.js";
 import { clientConfigurationValuesEqual } from "./ClientConfigurationValues.js";
 import { DISCOVERED_REGISTRATION_SETTINGS } from "./SetupRegistrationEnvironment.js";
 import { registrationEnvironmentProposal } from "./UserConfigurationLocation.js";
@@ -441,6 +442,7 @@ const persistClientConfiguration = async ({
       clientServerPath(parsed, PRODUCT_IDENTITY.mcpServerKey),
       ...(legacyPath === undefined ? [] : [legacyPath]),
       ...(enableOmp ? [[OMP_DISABLED_SERVERS_KEY]] : []),
+      ...(parsed.dialect === "grok" ? [[GROK_DISABLED_SERVERS_KEY]] : []),
       ...(parsed.dialect === "muse" ? [["schema_version"]] : []),
     ],
     {

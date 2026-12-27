@@ -13,6 +13,7 @@ import type {
   EvidenceWriter,
 } from "../application/investigation/InvestigationRecordPort.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
+import type { DerivedComputation } from "./runDerivedOperation.js";
 import {
   toolContractEntry,
   type TOOL_CONTRACTS,
@@ -173,7 +174,7 @@ type DerivedBinding = {
           input: unknown,
           evidenceForAnalysis: BinarySessionPort["evidenceForAnalysis"],
           signal: AbortSignal,
-        ) => Result<InvestigationWorkflowExecution, AnalysisError>;
+        ) => ReturnType<DerivedComputation<InvestigationWorkflowExecution>>;
         readonly acquire?: never;
         readonly resources?: never;
       }

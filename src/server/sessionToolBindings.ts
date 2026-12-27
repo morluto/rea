@@ -14,8 +14,8 @@ import { projectManagedApplicationGraphExecution } from "../application/managed/
 import { compareManagedMembersExecution } from "../application/managed/ManagedMemberComparisonService.js";
 import { verifyManagedNativeBoundariesExecution } from "../application/managed/ManagedNativeVerificationService.js";
 import { importManagedReconstructionExecution } from "../application/managed/ManagedReconstructionService.js";
-import { compareFunctionEvidence } from "../application/investigation/FunctionComparisonEvidence.js";
-import { compareProcessEvidence } from "../application/process/ProcessComparisonService.js";
+import { compareFunctionEvidenceForRequest } from "../application/investigation/FunctionComparisonEvidence.js";
+import { acquireProcessComparisonEvidence } from "../application/process/ProcessComparisonService.js";
 import {
   buildCallPathEvidence,
   correlateStaticAndRuntimeEvidence,
@@ -29,7 +29,6 @@ import {
 } from "../application/artifacts/ArtifactComparisonEvidence.js";
 import {
   inventoryArtifactPath,
-  retainedInArtifactScope,
   type ArtifactPathInspectionDependencies,
 } from "../application/artifacts/ArtifactPathInspection.js";
 import {
@@ -46,9 +45,9 @@ import {
 } from "../application/ApplicationToolExecutions.js";
 import {
   projectAndroidApplicationEvidence,
-  projectAppleApplicationEvidence,
   projectHarmonyApplicationEvidence,
 } from "../application/InventoryProjectionEvidence.js";
+import { projectAppleApplicationEvidence } from "../application/apple/AppleApplicationGraph.js";
 import { inspectApiContractEvidence } from "../application/apiContract/ApiContractService.js";
 import type { EvidenceWorkflowExecution } from "../application/investigation/EvidenceWorkflowExecution.js";
 import { traceApplicationFeatureEvidence } from "../application/javascript/JavaScriptApplicationWorkflowService.js";
@@ -64,7 +63,7 @@ import { PlaywrightTraceService } from "../application/playwrightTrace/Playwrigh
 import { PlaywrightTraceDecoder } from "../browser/history/playwrightTrace/PlaywrightTraceDecoder.js";
 import {
   evidenceBundleExportResult,
-  readImmutableEvidenceBundle,
+  readEvidenceImport,
   writeEvidenceBundle,
 } from "../application/EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "../application/investigation/InspectEvidenceBundle.js";
@@ -148,16 +147,18 @@ const unknownPageOverflow = (rows: number): OverflowRecovery => ({
         },
 });
 
-const evidenceBundleOverflow = (projection: unknown): OverflowRecovery => ({
+const evidenceBundleOverflow = (
+  detail: Parameters<typeof inspectEvidenceBundle>[1]["detail"],
+): OverflowRecovery => ({
   kind: "retained",
   next: {
     operation: "get_evidence_bundle",
     guidance:
-      projection === "evidence-bundle-summary"
+      detail === "summary"
         ? MCP_TRANSPORT_EVIDENCE_SUMMARY
-        : projection === "evidence-link-inspection"
+        : detail === "links"
           ? MCP_TRANSPORT_EVIDENCE_LINKS
-          : projection === "evidence-record-selection"
+          : detail === "records"
             ? MCP_TRANSPORT_EVIDENCE_RECORDS
             : MCP_TRANSPORT_EVIDENCE_DISCOVERY,
   },
@@ -187,13 +188,14 @@ export const bindSessionDerivedTools = ({
     admission: "sdk",
     session,
     derive: (input, evidenceForAnalysis, signal) =>
-      compareFunctionEvidence(input, evidenceForAnalysis, signal),
+      compareFunctionEvidenceForRequest(input, evidenceForAnalysis, signal),
   },
   compare_process_captures: {
     admission: "sdk",
     session,
-    derive: (input, evidenceForAnalysis, signal) =>
-      compareProcessEvidence(input, evidenceForAnalysis, { signal }),
+    resources,
+    acquire: (input, { evidenceForAnalysis, signal }) =>
+      acquireProcessComparisonEvidence(input, evidenceForAnalysis, signal),
   },
   find_changed_behavior: {
     admission: "application",
@@ -216,7 +218,8 @@ export const bindSessionDerivedTools = ({
   verify_reconstruction: {
     admission: "sdk",
     session,
-    derive: (input) => verifyReconstructionEvidence(input, session),
+    derive: (input, _evidenceForAnalysis, signal) =>
+      verifyReconstructionEvidence(input, session, signal),
   },
   cluster_artifacts: {
     admission: "application",
@@ -258,7 +261,7 @@ export const bindSessionDerivedTools = ({
                     await createArtifactPathInspection(),
                     source,
                     sourceSignal,
-                    retainedInArtifactScope(resources),
+                    resources.forCloseOwners(),
                   ),
               }),
         },
@@ -282,7 +285,7 @@ export const bindSessionDerivedTools = ({
         resources,
       });
       return sources.ok
-        ? ok(() => bundleComparisonExecution(sources.value))
+        ? ok(() => bundleComparisonExecution(sources.value, signal))
         : sources;
     },
   },
@@ -439,7 +442,10 @@ export const bindApplicationWorkflowTools = (
       admission: "sdk",
       workflow: async (input, { signal }) =>
         settledResult(
-          projectAppleApplicationEvidence(input, evidenceById, { signal }),
+          await projectAppleApplicationEvidence(input, evidenceById, {
+            signal,
+            resources,
+          }),
         ),
     },
     project_harmony_application_graph: {
@@ -651,7 +657,12 @@ export const bindSessionRecordTools = ({
     admission: "sdk",
     admitted: true,
     value: async (input, { signal }) => {
-      const bundle = session.immutableEvidenceBundle();
+      const snapshot = await session.snapshotEvidenceBundle(
+        "export_evidence_bundle",
+        signal,
+      );
+      if (!snapshot.ok) return snapshot;
+      const bundle = snapshot.value;
       const written = await writeEvidenceBundle(
         bundle,
         input.path,
@@ -668,17 +679,17 @@ export const bindSessionRecordTools = ({
     admission: "sdk",
     admitted: true,
     value: async (input, { signal }) => {
-      const loaded = await readImmutableEvidenceBundle(
+      const loaded = await readEvidenceImport(
         input.path,
+        { snapshot: input.snapshot === true, immutable: true },
         signal,
         resources,
-        "import_evidence_bundle",
       );
       if (!loaded.ok) return loaded;
       await dispatchQueuedInterrupts();
       if (isAborted(signal))
         return err(cancelledBy("import_evidence_bundle", signal));
-      const imported = session.importEvidenceBundle(loaded.value);
+      const imported = await session.importEvidenceBundle(loaded.value, signal);
       return imported.ok
         ? ok({
             imported: imported.value.recordsAdded,
@@ -696,9 +707,7 @@ export const bindSessionRecordTools = ({
       return inspected.ok
         ? ok(
             new DeclaredValue(inspected.value, {
-              overflow: evidenceBundleOverflow(
-                isRecord(inspected.value) ? inspected.value.kind : undefined,
-              ),
+              overflow: evidenceBundleOverflow(input.detail),
             }),
           )
         : inspected;

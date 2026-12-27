@@ -42,6 +42,7 @@ import {
   type FileMappingIndex,
 } from "../../domain/binaryContainer.js";
 import {
+  elfSectionCompression,
   readElfDirectoryFromBuffer,
   readElfDirectoryFromBufferCooperative,
 } from "../../domain/native/nativeSectionDirectory.js";
@@ -87,6 +88,9 @@ const CONSUMED_DYNAMIC_TAGS: ReadonlySet<bigint> = new Set([
   DT_PREINIT_ARRAY,
   DT_PREINIT_ARRAYSZ,
 ]);
+const SHT_NOBITS = 8;
+const SHF_ALLOC = 0x2n;
+const SHF_TLS = 0x400n;
 const SHT_INIT_ARRAY = 14;
 const SHT_FINI_ARRAY = 15;
 const SHT_PREINIT_ARRAY = 16;
@@ -234,6 +238,11 @@ interface ClassifiedSections {
   >;
 }
 
+const occupiesImage = ({ type, flags, size }: NativeSection): boolean =>
+  size !== 0n &&
+  (flags & SHF_ALLOC) !== 0n &&
+  !(type === SHT_NOBITS && (flags & SHF_TLS) !== 0n);
+
 const classifySections = (
   sections: readonly NativeSection[],
   namesKnown: boolean,
@@ -249,7 +258,7 @@ const classifySections = (
   const ctors: NativeSection[] = [];
   const dtors: NativeSection[] = [];
   for (const section of sections) {
-    if (section.size !== 0n && (section.flags & 2n) !== 0n) {
+    if (occupiesImage(section)) {
       allocRanges.push({
         start: section.address,
         end: section.address + section.size,
@@ -347,7 +356,11 @@ const matchesName = (section: NativeSection, name: string): boolean =>
 const withinSection =
   (section: NativeSection, width: number) =>
   (address: bigint): number | null => {
-    if (!section.file_backed || section.compressed || address < section.address)
+    if (
+      !section.file_backed ||
+      elfSectionCompression(section) !== null ||
+      address < section.address
+    )
       return null;
     const delta = address - section.address;
     if (delta + BigInt(width) > section.size) return null;
@@ -367,7 +380,7 @@ const sectionSource = (
     section.name.length <= MAX_NATIVE_INITIALIZER_NAME_BYTES
       ? section.name
       : fallbackName;
-  if (section.compressed) {
+  if (elfSectionCompression(section) !== null) {
     note(
       scan,
       `${label} is compressed. Its initializer slots were not decoded.`,

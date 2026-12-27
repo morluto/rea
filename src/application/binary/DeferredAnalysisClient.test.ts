@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import {
   phaseArrival,
@@ -19,10 +21,16 @@ import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { resolvedAnalysisError } from "../../domain/analysisErrorBase.js";
+import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import { err, ok } from "../../domain/result.js";
 import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const identity = { id: "controlled", name: "Controlled client", version: "1" };
+
+const closeClient = async (client: AnalysisClient) => {
+  const closed = await client.close();
+  if (!closed.ok) throw closed.error;
+};
 
 it.each([
   new AnalysisAccessDeniedError(
@@ -45,27 +53,25 @@ it.each([
 ])(
   "attributes prerequisite $_tag to the requested operation without changing its facts",
   async (physical) => {
-    const client = new DeferredAnalysisClient(async () => {
-      throw physical;
-    }, identity.id);
-    try {
-      const result = await client.execute("analyze_function", {});
-      if (result.ok) throw new Error("Expected prerequisite failure");
+    const client = closedAfterTest(
+      new DeferredAnalysisClient(async () => {
+        throw physical;
+      }, identity.id),
+    );
+    const result = await client.execute("analyze_function", {});
+    if (result.ok) throw new Error("Expected prerequisite failure");
+    expect(result.error).toMatchObject({
+      _tag: physical._tag,
+      operation: "analyze_function",
+    });
+    expect(result.error.cause).toBe(physical);
+    if (physical instanceof AnalysisResourceConstraintError)
       expect(result.error).toMatchObject({
-        _tag: physical._tag,
-        operation: "analyze_function",
+        resource: "file-size",
+        reportedLimits: { maximum_bytes: 1024 },
+        retryable: false,
       });
-      expect(result.error.cause).toBe(physical);
-      if (physical instanceof AnalysisResourceConstraintError)
-        expect(result.error).toMatchObject({
-          resource: "file-size",
-          reportedLimits: { maximum_bytes: 1024 },
-          retryable: false,
-        });
-      else expect(result.error).toMatchObject({ path: "/selected/properties" });
-    } finally {
-      await client.close();
-    }
+    else expect(result.error).toMatchObject({ path: "/selected/properties" });
   },
 );
 const child = (
@@ -126,17 +132,12 @@ it.each([
   "does not acquire or adopt resources for pre-aborted opaque reasons (%s)",
   async (reason) => {
     let creates = 0;
-    const controller = new AbortController();
-    controller.abort(reason);
+    const signal = AbortSignal.abort(reason);
     const client = new DeferredAnalysisClient(async () => {
       creates++;
       return child();
     }, identity.id);
-    const result = await client.execute(
-      "health",
-      {},
-      { signal: controller.signal },
-    );
+    const result = await client.execute("health", {}, { signal });
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cause).toBe(reason);
@@ -181,13 +182,8 @@ it("keeps a shared creation alive for an interested peer", async () => {
   }, [
     () => controller.abort(),
     () => creation.release(child()),
-    async () => {
-      await Promise.allSettled([first, second]);
-    },
-    async () => {
-      const closed = await client.close();
-      if (!closed.ok) throw closed.error;
-    },
+    () => Promise.allSettled([first, second]),
+    () => closeClient(client),
   ]);
 });
 
@@ -232,13 +228,8 @@ it("joins a late acquired client's final cleanup before cancellation settles", a
     () => controller.abort(),
     () => creation.release(child()),
     () => childClose.release(),
-    async () => {
-      await pending;
-    },
-    async () => {
-      const closed = await client.close();
-      if (!closed.ok) throw closed.error;
-    },
+    () => pending,
+    () => closeClient(client),
   ]);
 });
 
@@ -280,13 +271,8 @@ it("waits for abandoned creation cleanup before sharing a fresh client", async (
     () => controller.abort(),
     () => creation.release(child()),
     () => childClose.release(),
-    async () => {
-      await Promise.allSettled([first, second, third]);
-    },
-    async () => {
-      const closed = await client.close();
-      if (!closed.ok) throw closed.error;
-    },
+    () => Promise.allSettled([first, second, third]),
+    () => closeClient(client),
   ]);
 });
 
@@ -377,13 +363,10 @@ it.each(["caller", "close", "cleanup", "physical"] as const)(
       () => secondController.abort(),
       () => acquisition.release(),
       () => release.release(),
-      async () => {
-        await Promise.allSettled([first, second, closing]);
-      },
+      () => Promise.allSettled([first, second, closing]),
       async () => {
         denied = false;
-        const closed = await client.close();
-        if (!closed.ok) throw closed.error;
+        await closeClient(client);
       },
     ]);
   },
@@ -425,13 +408,8 @@ it("keeps a producer-authored physical failure primary even when it is the calle
   }, [
     () => controller.abort(),
     () => creation.release(),
-    async () => {
-      await pending;
-    },
-    async () => {
-      const closed = await client.close();
-      if (!closed.ok) throw closed.error;
-    },
+    () => pending,
+    () => closeClient(client),
   ]);
 });
 
@@ -649,6 +627,31 @@ it("retries only unresolved prerequisite and native owners across mixed cleanup 
     denyChild = false;
     await client.close();
   }
+});
+
+it("keeps a non-cleanup close failure primary once its owner confirmed release", async () => {
+  const released = new AnalysisCleanupRelease();
+  released.confirm();
+  const exportFailure = released.bind(
+    new ProviderAdapterError(identity.id, "diagnostic_export"),
+  );
+  let closes = 0;
+  const client = new DeferredAnalysisClient(
+    async () =>
+      child(async () => {
+        closes += 1;
+        return err(exportFailure);
+      }),
+    identity.id,
+  );
+  expect((await client.execute("analyze_function", {})).ok).toBe(true);
+  const closed = await client.close();
+  if (closed.ok) throw new Error("Expected the export failure");
+  expect(closed.error).toBe(exportFailure);
+  expect(closed.error.cleanupIncomplete).toBe(false);
+  expect(closed.error.cleanupResources).toEqual([]);
+  expect((await client.close()).ok).toBe(true);
+  expect(closes).toBe(1);
 });
 
 it("settles deferred client close failure when the underlying owned resource lease releases", async () => {

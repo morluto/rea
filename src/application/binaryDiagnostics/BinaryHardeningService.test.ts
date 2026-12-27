@@ -60,7 +60,7 @@ const report = (
   ...patch,
 });
 
-const service = (value: BinaryHardening = report()) =>
+const service = (value: BinaryHardening) =>
   new BinaryHardeningService({
     identity: BINARY_HARDENING_PROVIDER,
     inspect: () => Promise.resolve(ok(value)),
@@ -78,22 +78,27 @@ it("returns derived Evidence for a multi-field ELF row", async () => {
   expect(result.value.limitations).toEqual([...BINARY_HARDENING_LIMITATIONS]);
 });
 
+const slice = (
+  index: number,
+  file_offset: number,
+  size: number,
+): NonNullable<BinaryHardeningImage["slice"]> => ({
+  index,
+  file_offset,
+  size,
+  cpu_type: 0x0100000c,
+  cpu_subtype: 0,
+  architecture: "arm64",
+});
+
 it("labels one Mach-O slice as a universal image and omits derived confidence", async () => {
-  const slice = {
-    index: 0,
-    file_offset: 8,
-    size: 32,
-    cpu_type: 0x0100000c,
-    cpu_subtype: 0,
-    architecture: "arm64",
-  };
   const value = report(
     { format: "mach-o" },
     {
       format: "mach-o",
       architecture: "arm64",
       machine: 0x0100000c,
-      slice,
+      slice: slice(0, 8, 32),
       rows: MACHO_HARDENING_PROPERTIES.map((property) => row(property)),
     },
   );
@@ -109,12 +114,9 @@ it("labels one Mach-O slice as a universal image and omits derived confidence", 
   ]);
 });
 
-it("omits architecture when more than one slice is present", async () => {
+it("omits a single architecture and locates rows in both slices", async () => {
   const sliceAt = (index: number) => ({
-    index,
-    file_offset: index * 32,
-    size: 32,
-    cpu_type: 0x0100000c,
+    ...slice(index, index * 32, 32),
     cpu_subtype: index,
     architecture: index === 0 ? "arm64" : "arm64e",
   });
@@ -125,11 +127,20 @@ it("omits architecture when more than one slice is present", async () => {
     images: [0, 1].map((index) =>
       image("mach-o", MACHO_HARDENING_PROPERTIES, {
         architecture: "arm64",
+        machine: 0x0100000c,
         slice: sliceAt(index),
         rows: MACHO_HARDENING_PROPERTIES.map((property) =>
-          row(property, {
-            location: { offset: 24 + index, bytes: 1 },
-          }),
+          row(
+            property,
+            property === "pie" || property === "encrypted"
+              ? {
+                  location: {
+                    offset: (property === "pie" ? 24 : 28) + index * 32,
+                    bytes: 1,
+                  },
+                }
+              : {},
+          ),
         ),
       }),
     ),
@@ -139,6 +150,15 @@ it("omits architecture when more than one slice is present", async () => {
   expect(result.value.subject).toMatchObject({
     identity: { format: "mach-o-universal", architecture: null },
   });
+  expect(result.value.locations).toEqual([
+    { kind: "artifact-path", path: value.artifact.path },
+    { kind: "file-offset-range", start: 0, end: 32 },
+    { kind: "file-offset-range", start: 24, end: 25 },
+    { kind: "file-offset-range", start: 28, end: 29 },
+    { kind: "file-offset-range", start: 32, end: 64 },
+    { kind: "file-offset-range", start: 56, end: 57 },
+    { kind: "file-offset-range", start: 60, end: 61 },
+  ]);
 });
 
 it.each([
@@ -223,19 +243,7 @@ it.each([
   if (!result.ok) expect(result.error._tag).toBe("AnalysisOutputError");
 });
 
-it("keeps sibling Mach-O slices when one range is empty or past EOF", async () => {
-  const slice = (
-    index: number,
-    file_offset: number,
-    size: number,
-  ): NonNullable<BinaryHardeningImage["slice"]> => ({
-    index,
-    file_offset,
-    size,
-    cpu_type: 0x0100000c,
-    cpu_subtype: 0,
-    architecture: "arm64",
-  });
+it("keeps parsed Mach-O siblings beside empty, past-EOF and FAT64 ranges", async () => {
   const failed = (
     index: number,
     file_offset: number,
@@ -267,58 +275,12 @@ it("keeps sibling Mach-O slices when one range is empty or past EOF", async () =
         "FAT architecture 1 slice range extends beyond the file",
       ),
       failed(2, 80, 0, "FAT architecture 2 has an invalid slice range"),
+      failed(3, 2 ** 32, 2 ** 32, "FAT64 slice offset exceeds 32 bits"),
     ],
   });
   const result = await service(value).inspect({ path: value.artifact.path });
   if (!result.ok) throw result.error;
-  expect(result.value.normalized_result).toMatchObject({
-    images: [
-      { status: "parsed" },
-      { status: "malformed" },
-      { status: "malformed" },
-    ],
-  });
-  expect(result.value.locations).toEqual([
-    { kind: "artifact-path", path: value.artifact.path },
-    { kind: "file-offset-range", start: 0, end: 64 },
-  ]);
-});
-
-it("keeps a sibling when a failed slice declares an offset past 2^32", async () => {
-  const slice = (
-    index: number,
-    file_offset: number,
-    size: number,
-  ): NonNullable<BinaryHardeningImage["slice"]> => ({
-    index,
-    file_offset,
-    size,
-    cpu_type: 0x0100000c,
-    cpu_subtype: 0,
-    architecture: "arm64",
-  });
-  const value = report({
-    format: "mach-o",
-    images: [
-      image("mach-o", MACHO_HARDENING_PROPERTIES, {
-        architecture: "arm64",
-        machine: 0x0100000c,
-        slice: slice(0, 0, 64),
-      }),
-      image("mach-o", MACHO_HARDENING_PROPERTIES, {
-        status: "malformed",
-        reason: "FAT64 slice offset exceeds 32 bits",
-        rows: [],
-        architecture: "arm64",
-        bits: null,
-        byte_order: null,
-        machine: 0x0100000c,
-        slice: slice(1, 2 ** 32, 2 ** 32),
-      }),
-    ],
-  });
-  const result = await service(value).inspect({ path: value.artifact.path });
-  if (!result.ok) throw result.error;
+  expect(result.value.normalized_result).toEqual(value);
   expect(result.value.locations).toEqual([
     { kind: "artifact-path", path: value.artifact.path },
     { kind: "file-offset-range", start: 0, end: 64 },

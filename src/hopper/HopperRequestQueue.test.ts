@@ -305,7 +305,22 @@ it("honors elapsed deadlines on reply and dequeue before their timers run", asyn
   const next = queue.run(3, "echo", {}, {});
   clock.mockReturnValue(20);
 
+  expect(queue.activity()).toEqual({
+    requestId: 1,
+    operation: "echo",
+    callerState: "waiting",
+    elapsedMs: 20,
+    queuedRequests: 2,
+  });
   expect(queue.accept(1, ok("late"))).toBe(true);
+  clock.mockReturnValue(23);
+  expect(queue.activity()).toEqual({
+    requestId: 3,
+    operation: "echo",
+    callerState: "waiting",
+    elapsedMs: 3,
+    queuedRequests: 0,
+  });
   await expect(active).resolves.toMatchObject({
     ok: false,
     error: { _tag: "HopperTimeoutError", requestId: 1, providerState: "busy" },
@@ -323,6 +338,139 @@ it("honors elapsed deadlines on reply and dequeue before their timers run", asyn
   queue.accept(3, ok("next"));
   await expect(next).resolves.toEqual(ok("next"));
   expect(queue.activity()).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("reports elapsed deadlines on abort before either deadline timer runs", async () => {
+  vi.useFakeTimers();
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const sent: number[] = [];
+  const queue = new HopperRequestQueue(({ id }) => sent.push(id));
+  const controller = new AbortController();
+  const options = { timeoutMs: 10, signal: controller.signal };
+  const active = queue.run(1, "active", {}, options);
+  const queued = queue.run(2, "queued", {}, options);
+  const next = queue.run(3, "next", {}, {});
+  clock.mockReturnValue(11);
+  controller.abort("after the caller deadline");
+
+  await expect(active).resolves.toMatchObject({
+    ok: false,
+    error: {
+      _tag: "HopperTimeoutError",
+      requestId: 1,
+      timeoutMs: 10,
+      providerState: "busy",
+    },
+  });
+  await expect(queued).resolves.toMatchObject({
+    ok: false,
+    error: {
+      _tag: "HopperTimeoutError",
+      requestId: 2,
+      timeoutMs: 10,
+      providerState: "not_started",
+    },
+  });
+  expect(queue.hasQueued(2)).toBe(false);
+  expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(queue.activity()).toMatchObject({
+    requestId: 1,
+    callerState: "timed_out",
+    queuedRequests: 1,
+  });
+  expect(sent).toEqual([1]);
+  expect(queue.accept(2, ok("unmatched"))).toBe(false);
+  expect(sent).toEqual([1]);
+  expect(queue.accept(1, ok("late"))).toBe(true);
+  expect(sent).toEqual([1, 3]);
+  queue.accept(3, ok("next"));
+  await expect(next).resolves.toEqual(ok("next"));
+  expect(queue.activity()).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["wire", "heartbeat"] as const)(
+  "stops %s progress at the deadline before its timer runs",
+  async (source) => {
+    vi.useFakeTimers();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    const sent: number[] = [];
+    const queue = new HopperRequestQueue(({ id }) => sent.push(id));
+    const report = vi.fn(async () => {});
+    const active = queue.run(
+      1,
+      "echo",
+      {},
+      { timeoutMs: 2500, progress: { report } },
+    );
+    const next = queue.run(2, "next", {}, {});
+    const wireEvent = {
+      id: 1,
+      event: {
+        type: "progress",
+        phase: "analysis",
+        completed: 1,
+        total: 2,
+        message: "bridge progress",
+      },
+    } as const;
+    const emit =
+      source === "wire"
+        ? () => expect(queue.acceptEvent(wireEvent)).toBe(true)
+        : () => vi.advanceTimersByTime(1000);
+    report.mockClear();
+    clock.mockReturnValue(1000);
+    emit();
+    expect(report).toHaveBeenCalledTimes(1);
+    report.mockClear();
+
+    clock.mockReturnValue(2500);
+    expect(queue.acceptEvent({ ...wireEvent, id: 2 })).toBe(false);
+    expect(queue.activity()?.callerState).toBe("waiting");
+    emit();
+    expect(report).not.toHaveBeenCalled();
+    expect(queue.activity()).toMatchObject({
+      requestId: 1,
+      callerState: "timed_out",
+      queuedRequests: 1,
+    });
+    await expect(active).resolves.toMatchObject({
+      ok: false,
+      error: {
+        _tag: "HopperTimeoutError",
+        requestId: 1,
+        timeoutMs: 2500,
+        providerState: "busy",
+      },
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(sent).toEqual([1]);
+    expect(queue.accept(1, ok("late"))).toBe(true);
+    expect(sent).toEqual([1, 2]);
+    queue.accept(2, ok("next"));
+    await expect(next).resolves.toEqual(ok("next"));
+    expect(queue.activity()).toBeNull();
+  },
+);
+
+it("preserves bridge teardown failures before elapsed deadline timers run", async () => {
+  vi.useFakeTimers();
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const queue = new HopperRequestQueue(() => {});
+  const active = queue.run(1, "active", {}, { timeoutMs: 10 });
+  const queued = queue.run(2, "queued", {}, { timeoutMs: 10 });
+  clock.mockReturnValue(11);
+  const failure = new HopperProtocolError("bridge closed");
+
+  queue.failAll(failure);
+  await expect(Promise.all([active, queued])).resolves.toEqual([
+    { ok: false, error: failure },
+    { ok: false, error: failure },
+  ]);
+  expect(queue.activity()).toBeNull();
+  expect(queue.hasQueued(2)).toBe(false);
   expect(vi.getTimerCount()).toBe(0);
 });
 

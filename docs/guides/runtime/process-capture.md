@@ -110,6 +110,9 @@ lists compare as `unchanged`, a short-lived child could have started and exited
 between observations. The comparison reports unknown process-tree event
 coverage in `limitations` and lists each distinct reason once. This also applies
 to saved captures that recorded sampling without a written warning.
+`process_events` is a separate verdict for captures that carry
+[process-tree events](#process-tree-events). It never changes the sampled
+`process` verdict.
 
 The MCP tool accepts each complete capture inline or as an exact
 `{"kind":"retained-evidence","evidence_id":"ev_..."}` reference to capture
@@ -479,6 +482,78 @@ sampling cannot prove that every short-lived or detached descendant was seen.
 The target is the session leader of the capture PTY. When that leader exits, the terminal delivers SIGHUP to processes that are still in its foreground process group, as `script -c` and `ssh -t` do. A child that should outlive the target has to leave the group, for example with `setsid`, or ignore SIGHUP. This hangup comes from the terminal, not from REA's owned-process cleanup. POSIX
 captures record it as a limitation; native Windows capture is unavailable.
 
+### Process-tree events
+
+Sampling reads the process table at intervals, so it can miss a child that
+starts and exits between two reads. On Linux, REA can also record process starts,
+execs, and exits from kernel events. Captures keep samples in `process_samples`
+and reported events in `process_tree`.
+
+This requires the Linux process observer, a small helper built from
+`native/linux/src/process_observer.c` with
+`npm run build:linux-process-observer`. It is not part of the npm
+package, so an installed REA reports `observer_missing` and keeps sampling.
+The observer needs Linux 6.0 or later and a kernel that lets the current user
+open software performance events for its own processes, which
+`kernel.perf_event_paranoid` values of `2` or lower do. Some distributions
+default to a stricter value, and containers can block the call. REA does not
+change that setting, request privileges or trace other processes.
+
+With the observer available, REA starts the terminal with the helper. The helper
+waits until event collection is attached to its own process, then replaces itself
+with the selected command. The command keeps the same PID, arguments,
+environment, working directory and terminal, and its first child is observed. If
+collection is refused, the command runs with sampling only. If the observer fails
+before it confirms that the command started, the capture fails. A later failure
+keeps the capture without events. REA never starts the command a second time.
+
+`process_tree.coverage` states what the events can prove:
+
+| `state`       | `completeness` | Meaning                                                                                        |
+| ------------- | -------------- | ---------------------------------------------------------------------------------------------- |
+| `observed`    | `complete`     | Complete coverage of the reported event kinds from the target's first exec through settlement. |
+| `observed`    | `partial`      | Reported coverage has gaps, which are listed in `gaps`.                                        |
+| `unavailable` |                | The `reason` and `detail` fields explain why the observer is unavailable.                      |
+
+An empty `events` list proves that no child started only when completeness is
+`complete`. A capture without `process_tree` predates this observation, and its
+event coverage is unknown.
+
+| Unavailable `reason` | Meaning                                                     |
+| -------------------- | ----------------------------------------------------------- |
+| `unsupported_host`   | The host has no event observer, such as macOS.              |
+| `observer_missing`   | The helper is not installed.                                |
+| `observer_invalid`   | The helper does not match its manifest or this REA version. |
+| `observation_denied` | The kernel refused event collection.                        |
+| `observer_failed`    | The helper stopped or broke its protocol.                   |
+
+Each event names a `process`, an identifier within this capture. `1` is the
+command itself, whose own exit stays in `exit`. PIDs appear only with
+`normalization.pids: false`. `basis: "reported"` marks a kernel record.
+`parent_history.scope` is `endpoints_only`. An exit can include a
+`parent_endpoint_difference` with `basis: "derived"` when the recorded creator
+differs from the reported exit parent. Its timestamp belongs to the exit
+observation. Intermediate adoptions remain unknown, and
+`parent_history.unresolved_endpoints` records uncertainty about the endpoints.
+A descendant that runs a set-user-ID program leaves observation at that point,
+reported as `privileged_exec`. Collection keeps at most 16,384 records per
+capture, a fixed limit reported as `record_limit`.
+Thread creation and process renames are not events.
+
+Comparison matches events by their position in the process tree. An
+`unchanged` value for `process_events` establishes agreement of the normalized
+reported records and parent endpoints. Intermediate adoptions remain unknown.
+`process_events` is `unknown` unless both captures have complete reported
+coverage, and absent when neither capture observed events.
+When PID normalization is enabled, observed descendant PIDs in image names
+are replaced with `<pid>`.
+
+The journal records process-tree events together during finalization. It
+preserves their order within that stream. A trace constraint that depends on
+their order relative to other observations can return `unknown`.
+Events describe what happened; they never authorize REA to signal a process.
+Cleanup continues to use the ownership checks described below.
+
 ### Finalization interval
 
 By default a deadline sends `SIGKILL` at once. Set `finalization_ms` to give the
@@ -626,6 +701,10 @@ Every capture requires `truncation_details`, with separate accounting for:
   imply incomplete path enumeration.
 - `process`: sampling limit and whether sampling ended partially. Coverage
   remains `sampled`, including when that limit was not exhausted.
+  Filling `limits.processes` exactly leaves the sampler running. The first
+  new or changed sample that no longer fits sets `sample_limit_reached`
+  and stops further process polling. The capture keeps earlier samples,
+  continues recording the terminal and still performs process cleanup.
   `sampling_failures` counts failed read observations plus at most one
   unfinished pass interrupted by sampler shutdown. `first_sampling_failure`
   retains the first attributed read diagnostic, with shutdown context appended

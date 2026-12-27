@@ -631,6 +631,73 @@ it("requires the second jump to reach the same join as the preceding arm", () =>
   expect(infer(sparseExit(2))).toMatchObject({ status: "unsupported" });
 });
 
+it.each([
+  [[0xd1], 0x11, "arg1"],
+  [[0xd1], 0x12, "!(arg1)"],
+  [[0xd1, 0x24, 20], 0x17, "(arg1 > 20)"],
+  [[0xd1, 0x28], 0x0e, "!((arg1 > NaN))"],
+] as const)(
+  "follows a conditional jump directly to the loop exit %#",
+  (values, op, condition) => {
+    const body = [...values, ...branch(op, trace.length + 5), ...trace];
+    expect(infer(loop(body, [0xd1], 0x11))).toEqual({
+      status: "inferred",
+      source: [
+        "while (arg1) {",
+        `  if (${condition}) {`,
+        "    break;",
+        "  }",
+        '  trace("hello");',
+        "}",
+      ].join("\n"),
+    });
+  },
+);
+
+it.each([
+  [0xf0, 0x80, 1],
+  [0xf1, 1, 0xef, 1, 2, 0, 3],
+])("allows complete position records after an exit jump %#", (...debug) => {
+  for (const extra of [0, 5]) {
+    const end = trace.length + extra;
+    const body = guarded([...branch(0x10, end + debug.length), ...debug]);
+    const plain = guarded(branch(0x10, end));
+    const expected = infer(loop([...plain, ...trace], [0xd1], 0x11));
+    expect(expected.status).toBe("inferred");
+    expect(infer(loop([...body, ...trace], [0xd1], 0x11))).toEqual(expected);
+  }
+});
+
+it.each([
+  [[0xf0], "malformed"],
+  [[0xf1, 3], "malformed"],
+  [[0xf0, 2, 0x26], "unsupported"],
+] as const)(
+  "checks positions up to the end of the exit arm %#",
+  (gap, status) => {
+    const body = guarded([
+      ...branch(0x10, trace.length + gap.length + 5),
+      ...gap,
+    ]);
+    expect(infer(loop([...body, ...trace], [0xd1], 0x11)).status).toBe(status);
+  },
+);
+
+it.each([1, 4, 6])(
+  "declines a direct condition that misses the exit by targeting test + %i",
+  (distance) => {
+    const body = [0xd1, ...branch(0x11, trace.length + distance), ...trace];
+    expect(infer([...loop(body, [0xd1], 0x11), ...trace]).status).toBe(
+      "unsupported",
+    );
+  },
+);
+
+it("requires an empty stack for a conditional break", () => {
+  const body = [0x26, 0xd1, ...branch(0x11, 6), 0x29];
+  expect(infer(loop(body, [0xd1], 0x11)).status).toBe("unsupported");
+});
+
 it("keeps two breaks with a shared destination inside the loop", () => {
   const exit = guarded(branch(0x10, 5));
   const body = [...guarded(branch(0x10, exit.length + 5)), ...exit];

@@ -51,6 +51,7 @@ export interface KunaAnswer {
   readonly callDestinationEvidence?: Evidence;
   readonly requiresSourceEvidence?: true;
   readonly stringSource?: JsonValue;
+  readonly byteSource?: JsonValue;
   readonly relationshipCoverage?: RelationshipCoverage;
   readonly referenceClassifications?: AnalysisExecution["referenceClassifications"];
   readonly referenceCoverageGaps?: AnalysisExecution["referenceCoverageGaps"];
@@ -251,7 +252,8 @@ export const buildKunaExecution = (
       answer.pseudocodeRepresentation === undefined &&
       answer.referenceSource === undefined &&
       answer.functionBoundsSource === undefined &&
-      answer.stringSource === undefined
+      answer.stringSource === undefined &&
+      answer.byteSource === undefined
         ? {}
         : {
             rawResult: {
@@ -278,6 +280,9 @@ export const buildKunaExecution = (
               ...(answer.stringSource === undefined
                 ? {}
                 : { strings: answer.stringSource }),
+              ...(answer.byteSource === undefined
+                ? {}
+                : { bytes: answer.byteSource }),
             },
           }),
       limitations: [

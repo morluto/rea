@@ -25,16 +25,19 @@ processTest.for([3, 130_000])(
   },
 );
 
-processTest(
-  "stops a cached occurrence scan on SDK cancellation and returns the same page on retry",
-  async ({ processes }) => {
+processTest.for([
+  { phase: "a cached occurrence scan", mode: "cancel" },
+  { phase: "the first inventory assembly", mode: "cancel-cold" },
+])(
+  "stops $phase on SDK cancellation and returns the exact page on retry",
+  async ({ mode }, { processes }) => {
     const count = 2_048;
     const result = await processes.run(process.execPath, [
       "--import",
       "tsx",
       fixture,
       String(count),
-      "cancel",
+      mode,
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
     const report = JSON.parse(result.stdout);

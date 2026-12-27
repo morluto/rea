@@ -14,7 +14,7 @@ import { byteEntropySchema } from "../native/byteEntropy.js";
 import * as jsApplicationAnalysis from "../javascript/javascriptApplicationAnalysis.js";
 import {
   javascriptFactsViewRequestSchema,
-  projectJavaScriptFacts,
+  projectJavaScriptFactSteps,
 } from "./javascriptFactsView.js";
 import { functionDossierSchema } from "../native/functionDossier.js";
 import { ghidraFunctionDossier } from "../ghidraValues.fixture.js";
@@ -342,6 +342,7 @@ it("requires each retained view operation's declared parent Evidence predicate",
     "inspect_native_instruction",
     "trace_feature",
     "batch_decompile",
+    "capture_native_ui_scenario",
     "read_bytes",
   ]);
   const requiredPredicate = (operation: string) => {
@@ -644,6 +645,21 @@ it("projects layout summary, facet, item, and stable pages", () => {
   if (!indexed.ok) throw indexed.error;
   expect(indexed.value.view_digest).not.toBe(data.value.view_digest);
   expect(indexed.value.view_digest).not.toBe(parent.evidenceId.slice(3));
+  expect(
+    projectAnalysisView(parent, layoutItem("sections", { index: 3 })),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      issues: [
+        {
+          path: ["view", "selector", "index"],
+          reason: "out_of_range",
+          minimum: 0,
+          maximum: 2,
+        },
+      ],
+    },
+  });
   const page = projectAnalysisView(parent, {
     kind: "page",
     collection: "sections",
@@ -2021,6 +2037,10 @@ const multiModuleJavaScriptAnalysis = () => {
     },
   };
 };
+
+const projectJavaScriptFacts = (
+  ...args: Parameters<typeof projectJavaScriptFactSteps>
+) => completeSteps(projectJavaScriptFactSteps(...args));
 
 it("preserves exact parity and WeakMap reuse for indexed JavaScript module and fact views", () => {
   const { analysis, ids } = multiModuleJavaScriptAnalysis();

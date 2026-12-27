@@ -1,3 +1,4 @@
+import * as graphql from "graphql";
 import {
   buildASTSchema,
   parse as parseNative,
@@ -7,7 +8,7 @@ import {
 } from "graphql";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { parseGraphqlContractSteps } from "./parseGraphqlContract.js";
 import { AnalysisCancelledError } from "../analysisErrorCore.js";
 import {
@@ -26,10 +27,11 @@ const source = (text: string, name: string): GraphqlSourceDocument => ({
     bytes: Buffer.byteLength(text),
   },
 });
-const parse = (schema: string, operations?: string) => {
+const parse = (schema: string, operations?: string, maxFactBytes?: number) => {
   const steps = parseGraphqlContractSteps(
     source(schema, "schema"),
     operations === undefined ? undefined : source(operations, "operations"),
+    maxFactBytes,
   );
   for (;;) {
     const step = steps.next();
@@ -41,6 +43,71 @@ const successful = (schema: string, operations?: string) => {
   if (!result.ok) throw result.error;
   return graphqlContractSchema.parse(result.value);
 };
+
+it.each([
+  {
+    role: "schema",
+    method: "buildASTSchema",
+    failure: "stack-overflow",
+    cause: new RangeError("Maximum call stack size exceeded"),
+  },
+  {
+    role: "operations",
+    method: "parse",
+    failure: "host-capacity",
+    cause: Object.assign(new Error("Document capacity"), {
+      code: "ERR_STRING_TOO_LONG",
+    }),
+  },
+] as const)(
+  "reports the GraphQL runtime limit during $method without inventing a worker allowance",
+  ({ role, method, failure, cause }) => {
+    const parseSchema = parseNative;
+    const call = vi.spyOn(graphql, method);
+    try {
+      if (method === "parse") call.mockImplementationOnce(parseSchema);
+      call.mockImplementationOnce(() => {
+        throw cause;
+      });
+      const result = parse("type Query { field: String }", "query { field }");
+      if (result.ok) throw new Error("Expected a runtime resource error");
+      expect(result.error.cause).toBe(cause);
+      const projected = projectAnalysisError(result.error);
+      expect(projected).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        retry_class: "change_first",
+        details: {
+          resource: "memory",
+          reported_limits: null,
+          diagnostics: {
+            parser: "graphql-js",
+            role,
+            phase: method,
+            host_limit: failure,
+          },
+        },
+      });
+      expect(projected.remediation.action).toContain(
+        role === "schema" ? "GraphQL schema" : "GraphQL operations",
+      );
+      expect(projected.remediation.action).not.toContain("worker");
+      expect(
+        graphqlContractSchema.parse(result.error.partialObservation),
+      ).toMatchObject({
+        source_coverage: {
+          status: "partial",
+          schema_declarations: "complete",
+          schema_model: method === "parse" ? "constructed" : "unavailable",
+          operations: "unavailable",
+        },
+        fields: [{ name: "field" }],
+      });
+    } finally {
+      call.mockRestore();
+    }
+  },
+);
 
 it.each(["schema", "operations"] as const)(
   "retains partial diagnostics when cancelling the %s document with misplaced definitions",
@@ -327,28 +394,43 @@ it("imports the unmodified published SWAPI SDL with independently counted declar
   expect(report.source_coverage.status).toBe("complete-within-scope");
 });
 
-it("retains a bounded prefix when expanded field facts exceed the shared allowance", () => {
-  const result = parse(
-    "type Query { " +
-      Array.from({ length: 18000 }, (_, i) => `field${i}: String`).join(" ") +
-      " }",
-  );
+it("keeps a malformed SDL refusal when the fact budget excludes its diagnostic", () => {
+  const result = parse("type Query {", undefined, 1);
+  if (result.ok) throw new Error("Expected a malformed document refusal");
+  expect(projectAnalysisError(result.error).code).toBe("invalid_request");
+  const report = graphqlContractSchema.parse(result.error.partialObservation);
+  expect(report.source_coverage.status).toBe("partial");
+  expect(report.diagnostics).toEqual([]);
+});
+
+it("retains a bounded prefix at the default and all fields with a raised allowance", () => {
+  const fields = Array.from({ length: 18000 }, (_, index) => `field${index}`);
+  const schema = `type Query { ${fields.map((field) => `${field}: String`).join(" ")} }`;
+  const result = parse(schema);
   if (result.ok) throw new Error("Expected fact capacity refusal");
   expect(result.error._tag).toBe("AnalysisResourceConstraintError");
   const projected = projectAnalysisError(result.error);
   expect(projected.retryable).toBe(false);
   expect(projected.details?.refusal).toMatchObject({
-    kind: "fixed_ceiling",
-    allowance: "The API contract retained-facts allowance",
-    limit: API_CONTRACT_FACT_BYTES,
+    kind: "adjustable_budget",
+    control: "max_fact_bytes",
+    effective_value: API_CONTRACT_FACT_BYTES,
     unit: "bytes",
   });
+  expect(projected.details?.limit).not.toHaveProperty("required_value");
   const report = graphqlContractSchema.parse(result.error.partialObservation);
   expect(report.fields.length).toBeGreaterThan(1000);
   expect(report.fields.length).toBeLessThan(18000);
   expect(report.source_coverage).toMatchObject({
     status: "partial",
     schema_declarations: "partial",
+  });
+  const retried = parse(schema, undefined, API_CONTRACT_FACT_BYTES * 2);
+  if (!retried.ok) throw retried.error;
+  expect(retried.value.fields.map((field) => field.name)).toEqual(fields);
+  expect(retried.value.source_coverage).toMatchObject({
+    status: "complete-within-scope",
+    schema_declarations: "complete",
   });
 });
 

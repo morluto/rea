@@ -110,6 +110,7 @@ UnknownRegistryError,reason=invalid-transition,execution_failure,execution_failu
 UnknownRegistryError,reason=integrity,evidence_integrity_mismatch,execution_failure,never,false
 UnknownRegistryError,reason=constraint,invalid_request,invalid_input,change_first,false
 HopperTimeoutError,,provider_timeout,timeout,same_call,true
+HopperTimeoutError,request sent to Hopper,provider_timeout,timeout,unknown_outcome,false
 HopperCancelledError,,cancelled,cancelled,same_call,true
 HopperCancelledError,request sent to Hopper,cancelled,cancelled,unknown_outcome,false
 HopperProtocolError,,unreadable_output,execution_failure,never,false

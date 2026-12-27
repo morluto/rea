@@ -6,7 +6,7 @@ import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { retainedEvidencePagingCall } from "./retainedEvidenceResource.js";
 import { analysisViewParentOf } from "../application/analysisView/AnalysisViewEvidence.js";
-import { summarizeOverBudgetEvidence } from "../application/analysisView/AnalysisViewService.js";
+import { summarizeOverBudgetEvidenceCooperatively } from "../application/analysisView/AnalysisViewService.js";
 import { firstNativeFeatureTraceView } from "../domain/analysisView/nativeFeatureTraceView.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../domain/agentResultBudget.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
@@ -19,13 +19,16 @@ import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 export const createToolResultDelivery = (
   maximumResponseBytes: number | undefined,
   environment: Readonly<Record<string, string | undefined>> = {},
+  channel: "mcp" | "local" = "mcp",
 ): ToolResultDelivery =>
   new ToolResultDelivery(
     maximumResponseBytes ?? STDIO_DEFAULT_MAX_BUFFER_SIZE,
-    retainedEvidenceContinuation,
-    undefined,
-    environment[AGENT_RESULT_BUDGET_ENVIRONMENT],
-    summarizeOverBudgetEvidence,
+    {
+      nativeContinuation: retainedEvidenceContinuation,
+      channel,
+      agentBudgetSeed: environment[AGENT_RESULT_BUDGET_ENVIRONMENT],
+      summarizeEvidence: summarizeOverBudgetEvidenceCooperatively,
+    },
   );
 
 const smallerPage = (

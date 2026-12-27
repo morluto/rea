@@ -430,7 +430,7 @@ export class DshCordisDocument {
           ],
         }) as never,
       );
-    return output.toString({ lineWidth: 0 });
+    return output.toString();
   }
 
   #detachContainer(source: unknown, invalidated: ReadonlySet<Node>): unknown {
