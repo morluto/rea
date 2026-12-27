@@ -250,7 +250,7 @@ export const parseFirmwareMmioSynthesis = (
   try {
     const anomalies: string[] = [];
     for (const skippedMsg of svdSkipped) {
-      chargeRepresentation(Buffer.byteLength(skippedMsg, "utf8") + 8);
+      chargeRepresentation(jsonStringByteLength(skippedMsg) - 2 + 8);
       anomalies.push(skippedMsg);
     }
     const limitations: string[] = [];
