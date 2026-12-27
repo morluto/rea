@@ -1613,6 +1613,42 @@ it.each([
   },
 );
 
+it.each([
+  [1, true],
+  [180_000, false],
+] as const)(
+  "preserves safetensors truncation and bounds partial Evidence for %i metadata entries",
+  async (count, retained) => {
+    const entries = Array.from(
+      { length: count },
+      (_, index) => `"m${String(index)}":""`,
+    );
+    const fixture = safetensorsFixture(
+      `{"__metadata__":{${entries.join(",")}},"weight":{"dtype":"F32","shape":[2],"data_offsets":[0,8]}}`,
+      Buffer.alloc(2),
+    );
+    const result = await inspectFixtureHeader(fixture.bytes);
+    if (result.ok) throw new Error("Truncated tensor admitted");
+    expect(result.error).toMatchObject({
+      ...MALFORMED_TARGET,
+      failure: {
+        kind: "truncated",
+        field: "tensors.weight.data_offsets",
+        offset: fixture.dataOffset,
+        extent: { availableBytes: 2, requiredBytes: 8 },
+      },
+    });
+    expect(result.error.partialObservation !== undefined).toBe(retained);
+    if (retained)
+      expect(
+        parseEvidence(result.error.partialObservation).normalized_result,
+      ).toMatchObject({
+        metadata: [{ key: "m0", value: "" }],
+        tensor_declarations: [{ name: "weight", file_offset: null }],
+      });
+  },
+);
+
 it.each([1, 2])(
   "preserves the first short range with a second defect (shape %i)",
   async (dimension) => {
