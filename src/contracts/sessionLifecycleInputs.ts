@@ -15,7 +15,7 @@ import { architectureVariantSchema } from "../domain/architectureVariant.js";
 import { z } from "zod";
 import {
   espFlashAddressSchema,
-  espFlashSelectionError,
+  validateEspFlashSelection,
   parseEspFlashAddress,
 } from "../domain/firmware/espFlashSelection.js";
 import { analysisProviderSelectorSchema } from "../domain/providerSelection.js";
@@ -137,27 +137,7 @@ export const openBinaryInputSchema = z
         path: ["function_bounds_only"],
         message: FUNCTION_BOUNDS_ONLY_REQUIRES_PATH,
       });
-    const flash = espFlashSelectionError({
-      format: value.format,
-      flashOffset:
-        value.flash_offset === undefined
-          ? undefined
-          : parseEspFlashAddress(value.flash_offset),
-      partitionTableOffset:
-        value.partition_table_offset === undefined
-          ? undefined
-          : parseEspFlashAddress(value.partition_table_offset),
-    });
-    if (flash !== undefined)
-      context.addIssue({
-        code: "custom",
-        path: [
-          value.partition_table_offset === undefined
-            ? "flash_offset"
-            : "partition_table_offset",
-        ],
-        message: flash,
-      });
+    validateEspFlashSelection(value, context);
     const pairing = rawBinarySelectionError(openBinaryLoadSelection(value));
     if (pairing === undefined) return;
     context.addIssue({

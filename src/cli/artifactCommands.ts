@@ -1,3 +1,19 @@
+import { z } from "zod";
+import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
+import {
+  artifactBatchConcurrencySchema,
+  artifactBatchManifestSchema,
+} from "../domain/artifactBatchManifest.js";
+import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
+import { localPathStringSchema } from "../domain/localPath.js";
+import { err } from "../domain/result.js";
+import { CliOutcome, cliFailureOutcome, logCliOutcome } from "../cliLogging.js";
+import { registerCliCommand } from "./commandRegistry.js";
+import { withCommandCancellation } from "./commandCancellation.js";
+import { parseCliJsonInput } from "./cliJsonInput.js";
+import { directFailureProjection } from "./directAnalysisFailure.js";
+import { cliDecimalField } from "./options.js";
+import { runArtifactBatch } from "../application/artifacts/ArtifactBatch.js";
 import { ARTIFACT_TOOL_CONTRACTS } from "../contracts/artifactToolContracts.js";
 import { OPEN_BINARY_TOOL_CONTRACT } from "../contracts/openBinaryToolContract.js";
 import { contractNamed } from "./contractCliDescription.js";
@@ -6,7 +22,7 @@ import { registerContractCommand } from "./contractCommand.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import { runOnSessionTarget } from "./contractCommandRunners.js";
 
-import { CALLER_SELECTED_ROOT_FORMATS } from "../domain/targetFormats.js";
+import { ARTIFACT_FORMAT_HINTS } from "../domain/targetFormats.js";
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { createArtifactExtractionDestination } from "../application/artifacts/ArtifactExtractionDestination.js";
 import type { Logger } from "pino";
@@ -19,7 +35,7 @@ const artifactTarget = {
     fields: {
       format: {
         name: "targetFormat",
-        values: ["esp-flash-image", ...CALLER_SELECTED_ROOT_FORMATS],
+        values: ARTIFACT_FORMAT_HINTS,
         description:
           "Read the target as an ESP flash dump (esp-flash-image; required with --flash-offset or --partition-table-offset) or as an ESP8266 firmware image (esp8266-image, never detected because it shares the ESP32 image magic)",
       },
@@ -40,11 +56,76 @@ const artifactFields = {
   },
 } as const;
 
+const registerArtifactBatchCommand = (
+  cli: CliInstance,
+  logger: Logger,
+  runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
+): void => {
+  const command = CLI_COMMANDS.batchArtifacts;
+  registerCliCommand(cli, command, {
+    description:
+      "Inspect local artifacts independently and report results in manifest order",
+    args: z.object({
+      manifest: localPathStringSchema.describe(
+        "JSON manifest file, or - for stdin",
+      ),
+    }),
+    options: z.object({
+      concurrency: cliDecimalField(artifactBatchConcurrencySchema).describe(
+        "Maximum simultaneous inspections (1 to 8, default 4)",
+      ),
+    }),
+    run: ({ args, options }) =>
+      withCommandCancellation((signal) =>
+        logCliOutcome(logger, command, async () => {
+          const input = await parseCliJsonInput(
+            args.manifest,
+            command,
+            signal,
+            { source: "file-or-stdin" },
+          );
+          if (!input.ok) return cliFailureOutcome(input.error);
+          const parsed = artifactBatchManifestSchema.safeParse(input.value);
+          if (!parsed.success)
+            return cliFailureOutcome(
+              analysisInputErrorFromIssues(
+                command,
+                parsed.error.issues,
+                input.value,
+                { schema: artifactBatchManifestSchema },
+              ),
+            );
+          const report = await runArtifactBatch(
+            parsed.data,
+            options.concurrency,
+            signal,
+            async (path, parameters, itemSignal, selection) => {
+              const result = await runProviderAnalysis(
+                path,
+                "inspect_artifact",
+                parameters,
+                logger,
+                itemSignal,
+                selection,
+              );
+              return result.ok ? result : err(directFailureProjection(result));
+            },
+          );
+          return new CliOutcome(
+            report,
+            report.summary.failed > 0 ? { kind: "completedReport" } : undefined,
+          );
+        }),
+      ),
+  });
+};
+
 export const registerInventoryCommands = (
   cli: CliInstance,
   logger: Logger,
   runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
 ): void => {
+  registerArtifactBatchCommand(cli, logger, runProviderAnalysis);
   const run = runOnSessionTarget(runProviderAnalysis, logger);
   registerContractCommand(
     cli,

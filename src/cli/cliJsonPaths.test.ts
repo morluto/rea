@@ -2,10 +2,8 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import {
-  cliJsonCallerPathSchema,
-  resolveCliJsonPaths,
-} from "./cliJsonInput.js";
+import { jsonCallerPathSchema } from "../domain/localPath.js";
+import { resolveCliJsonPaths } from "./cliJsonInput.js";
 import { electronActiveObservationInputSchema } from "../domain/javascript/electronActiveObservation.js";
 
 const paths = [
@@ -18,7 +16,7 @@ describe("CLI JSON path normalization", () => {
   it.each([" ", "\t\r\n", "\u00a0", "\u2003", "\ufeff"])(
     "refuses blank caller path %j before normalization",
     (path) => {
-      expect(cliJsonCallerPathSchema.safeParse(path).success).toBe(false);
+      expect(jsonCallerPathSchema.safeParse(path).success).toBe(false);
       expect(resolveCliJsonPaths({ executable_path: path }, paths)).toEqual({
         executable_path: path,
       });

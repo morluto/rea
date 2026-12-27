@@ -42,7 +42,7 @@ import {
   jsonInputContentSchema,
 } from "../../../src/cli/jsonInputArgument.js";
 import { appleApplicationProjectionInputSchema } from "../../../src/domain/apple/appleApplication.js";
-import { cliJsonCallerPathSchema } from "../../../src/cli/cliJsonInput.js";
+import { jsonCallerPathSchema } from "../../../src/domain/localPath.js";
 import { cliCommands } from "../../../src/cli/commandRegistry.js";
 import type { CliInstance } from "../../../src/cli/types.js";
 
@@ -225,7 +225,7 @@ const advertisedInput = (stdout: string): InputJsonSchema => {
 type JsonSchemaNode = Record<string, unknown>;
 
 const cliCallerPath = jsonInputContentSchema(
-  cliJsonCallerPathSchema,
+  jsonCallerPathSchema,
 ) as JsonSchemaNode;
 
 const admitRelativePath = (

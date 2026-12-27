@@ -5,7 +5,7 @@ import type { Readable } from "node:stream";
 import { getHeapStatistics } from "node:v8";
 
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import { localPathStringSchema } from "../domain/localPath.js";
+import { jsonCallerPathSchema } from "../domain/localPath.js";
 
 import { sealOwnedJsonInput } from "../application/OwnedJsonInput.js";
 import {
@@ -277,16 +277,6 @@ const readCliJsonStdin = async (
   }
 };
 
-const URL_REFERENCE_SOURCE = "(?:[Ff][Ii][Ll][Ee]:|[A-Za-z][A-Za-z0-9+.-]+://)";
-const URL_REFERENCE = new RegExp(`^${URL_REFERENCE_SOURCE}`, "u");
-
-export const cliJsonCallerPathSchema = localPathStringSchema
-  .regex(/\S/u, "must be a nonblank local path")
-  .regex(
-    new RegExp(`^(?!${URL_REFERENCE_SOURCE})`, "u"),
-    "must be a local path, not a URL",
-  );
-
 export const resolveCliJsonPaths = (
   value: unknown,
   paths: ReadonlyArray<ReadonlyArray<string>>,
@@ -324,8 +314,7 @@ const resolveJsonPath = (
         return [
           key,
           typeof entry === "string" &&
-          entry.trim().length > 0 &&
-          !URL_REFERENCE.test(entry)
+          jsonCallerPathSchema.safeParse(entry).success
             ? absoluteCallerPath(entry)
             : entry,
         ];
