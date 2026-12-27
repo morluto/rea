@@ -2,7 +2,9 @@ import { expect } from "vitest";
 import { z } from "zod";
 
 import { ANALYSIS_VIEW_PAGE_BYTES } from "../../src/domain/analysisView/analysisViewErrors.js";
+import type { AnalysisViewParent } from "../../src/domain/analysisView/analysisViewParent.js";
 import type { AnalysisViewResult } from "../../src/domain/analysisView/analysisViewResult.js";
+import { projectView } from "../fixtures/projectAnalysisView.js";
 
 export type ViewPage<Kind extends AnalysisViewResult["kind"]> = Extract<
   AnalysisViewResult,
@@ -56,4 +58,30 @@ export const collectViewPages = <Row>() => {
       return rows;
     },
   };
+};
+
+export const viewPageRows = (page: unknown, path: string): unknown[] =>
+  z
+    .array(z.unknown())
+    .parse(
+      path
+        .split(".")
+        .reduce<unknown>(
+          (value, key) => z.record(z.string(), z.unknown()).parse(value)[key],
+          page,
+        ),
+    );
+
+export const readProjectedPages = (
+  parent: AnalysisViewParent,
+  view: Readonly<Record<string, unknown>>,
+  rowsAt: string,
+): unknown[] => {
+  const pages = collectViewPages<unknown>();
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const page = projectView(parent, { ...view, offset, limit: 64 });
+    offset = pages.add(page, viewPageRows(page, rowsAt));
+  }
+  return pages.finish();
 };
