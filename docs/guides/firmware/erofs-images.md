@@ -22,7 +22,9 @@ inspect the `image.raw` file it contains. See
 The root occurrence's `format_metadata` (`kind: "erofs"`) has the UUID, volume
 name, block size, block and inode counts, the names of the filesystem features,
 the compression algorithms that the superblock declares, and counts of
-directories, files, symbolic links and special nodes.
+directories, files, symbolic links and special nodes. Unrecognized bits in the
+compression algorithm bitmap appear as `compression-bit-N` in `compression`
+and make coverage `unknown`. Files that use supported algorithms remain readable.
 
 Every file, directory and symbolic link that the directory tree reaches is
 listed. Its `format_metadata` (`kind: "erofs-entry"`) has the same fields as an

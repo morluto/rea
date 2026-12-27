@@ -73,7 +73,11 @@ export interface ErofsSuperblock {
   readonly metadataOffset: number;
   readonly epoch: number;
   readonly extraDevices: number;
-  readonly algorithms: readonly ErofsAlgorithm[];
+  readonly algorithms: {
+    readonly bits: number;
+    readonly known: readonly string[];
+    readonly unknown: readonly string[];
+  };
   readonly features: ReadonlySet<string>;
   readonly uuid: string;
   readonly volumeName: string | null;
@@ -215,9 +219,10 @@ export const readErofsSuperblock = async (
     extraDevices: features.has("device_table_or_second_algorithm")
       ? bytes.u16(86)
       : 0,
-    algorithms: EROFS_ALGORITHMS.filter(
-      (_name, bit) => ((algorithmBits >>> bit) & 1) !== 0,
-    ),
+    algorithms: {
+      bits: algorithmBits,
+      ...filesystemFeatureNames(algorithmBits, EROFS_ALGORITHMS, "compression"),
+    },
     features,
     uuid: filesystemUuid(bytes.bytes.subarray(48, 64)),
     volumeName: paddedFilesystemText(bytes.bytes.subarray(64, 80)),
