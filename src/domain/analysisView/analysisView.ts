@@ -71,7 +71,10 @@ import {
 import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
 import { projectProtobufDescriptorsView } from "./protobufDescriptorsView.js";
 import { projectManagedFeatureInventoryView } from "./managedFeatureInventoryView.js";
-import { projectOciImageLayoutView } from "./ociImageLayoutView.js";
+import {
+  projectOciImageLayoutView,
+  projectOciImageLayoutViewSteps,
+} from "./ociImageLayoutView.js";
 import { projectNativeExportsView } from "./nativeExportsView.js";
 import { projectPeImportsView } from "./peImportsView.js";
 import { projectPeResourcesView } from "./peResourcesView.js";
@@ -255,6 +258,13 @@ export function* prepareReportArrayProjector(
     (view.kind === "bundle-comparison" || view.kind === "summary")
   ) {
     const result = yield* projectBundleComparisonViewSteps(parent, view);
+    return () => result;
+  }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_oci_image_layout"
+  ) {
+    const result = yield* projectOciImageLayoutViewSteps(parent, view);
     return () => result;
   }
   if (view.kind === "summary" && parent.operation === "inspect_nuget_nupkg") {
