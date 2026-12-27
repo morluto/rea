@@ -102,6 +102,25 @@ const tryTokenTable = async (
     terminator = previous;
   }
   if (terminator < 0 || region[terminator] !== 0) return [];
+  const indexes: {
+    readonly alignment: 4 | 8;
+    readonly indexOffset: number;
+    readonly index: Buffer;
+  }[] = [];
+  for (const alignment of [8, 4] as const) {
+    const indexOffset = alignUp(from + end, alignment);
+    if (indexOffset + TOKEN_COUNT * 2 > handle.size) continue;
+    indexes.push({
+      alignment,
+      indexOffset,
+      index: await readAdmittedRange(
+        READ_FORMAT,
+        handle,
+        indexOffset,
+        TOKEN_COUNT * 2,
+      ),
+    });
+  }
   for (let length = 0; length <= MAX_TOKEN_LENGTH_SEARCH; length += 1) {
     const start = terminator - length;
     if (start < 0) break;
@@ -114,15 +133,7 @@ const tryTokenTable = async (
     const offsets = tokenOffsets(tokens);
     if (offsets[1] !== length + 1) continue;
     const variants: TokenTableFound[] = [];
-    for (const alignment of [8, 4] as const) {
-      const indexOffset = alignUp(from + end, alignment);
-      if (indexOffset + TOKEN_COUNT * 2 > handle.size) continue;
-      const index = await readAdmittedRange(
-        READ_FORMAT,
-        handle,
-        indexOffset,
-        TOKEN_COUNT * 2,
-      );
+    for (const { alignment, indexOffset, index } of indexes) {
       for (const order of ["little", "big"] as const)
         if (matchesIndex(index, offsets, order))
           variants.push({
