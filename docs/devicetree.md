@@ -85,6 +85,13 @@ with `phandle = <7>` and a two-cell `linux,phandle` leaves
 reference arrays and overlays are not resolved; an empty reference list does not
 prove absence of hardware links.
 
+An `interrupt-parent` or `remote-endpoint` value must be one cell. For
+example, `interrupt-parent = <7 8>` keeps its raw preview, adds a limitation
+naming the node and property, and makes coverage `partial`. Neither cell
+becomes a reference. A multi-cell `msi-parent` can include a device-specific
+specifier, so this check skips it. Alias paths and overlay fixup offsets
+do not produce references.
+
 Check `references[].target` before following a link. A complete tree walk
 can leave a reference unresolved. For example, suppose `/consumer` has
 `interrupt-parent = <7>` and only `/provider` declares a phandle.
