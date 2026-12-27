@@ -637,6 +637,91 @@ it.each([
   },
 );
 
+const fixtureLifecycleLanes = {
+  apple: true,
+  binary_layout: true,
+  browser: true,
+  evm: true,
+  apk_signature: true,
+  javascript_recovery: true,
+  recorded_crash: true,
+  ghidra_bridge: true,
+  packet_capture: true,
+  signal_recording: true,
+  web_network: true,
+  agentenv: true,
+  go_binary: true,
+  android_cli_mcp: true,
+};
+
+it.each([
+  "scripts/rea.mjs",
+  "scripts/lib/cli-compiled-runtime.mjs",
+  "scripts/lib/cli-process-environment.mjs",
+  "scripts/lib/runtime-admission.mjs",
+  "scripts/lib/runtime-admission.d.mts",
+])("routes hosted source-launcher consumers for %s", async (path) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    code: true,
+    runtime: true,
+    package: true,
+    readiness: true,
+    agentenv: true,
+    android_cli_mcp: true,
+    apple: true,
+    appleSuites: expect.arrayContaining(["formats"]),
+    apk_signature: true,
+    binary_layout: true,
+    browser: true,
+    evm: true,
+    ghidra_bridge: true,
+    go_binary: true,
+    javascript_recovery: true,
+    packet_capture: true,
+    recorded_crash: false,
+    signal_recording: true,
+    web_network: true,
+    web_runtime: true,
+    web_source_map: true,
+  });
+});
+
+it.each([
+  ["scripts/fixtures/apple/macos-bundle.mjs", { apple: true }],
+  ["scripts/lib/verifier-artifact-scope.mjs", { apple: true }],
+  [
+    "scripts/lib/verifier-cleanup.mjs",
+    {
+      ...fixtureLifecycleLanes,
+      web_runtime: true,
+      web_source_map: true,
+    },
+  ],
+  ["scripts/lib/verifier-file-sha256.mjs", { apple: true }],
+  ["scripts/lib/verifier-fixture.mjs", fixtureLifecycleLanes],
+  ["scripts/lib/fixture-download.mjs", { apple: false, browser: false }],
+  ["tests/conformance/interface-builder/Main.xib", { apple: true }],
+  ["tests/conformance/interface-builder/fixture.c", { apple: true }],
+  ["tests/conformance/native/Assets.xcassets/Contents.json", { apple: true }],
+  [
+    "tests/conformance/native/Assets.xcassets/FixtureColor.colorset/Contents.json",
+    { apple: true },
+  ],
+  ["tests/conformance/native/dispatch.m", { apple: true }],
+  ["tests/conformance/native/dispatch.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive-integers.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive-uid-root.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive-hierarchy.swift", { apple: false }],
+])(
+  "routes hosted artifact and fixture verifiers for %s",
+  async (path, expected) => {
+    const plan = await classifyPaths([path]);
+    expect(plan).toMatchObject(expected);
+    if (expected.apple) expect(plan.appleSuites).toContain("formats");
+  },
+);
+
 it.each([
   ["src/resources/AnalysisCleanupLease.ts", true],
   ["scripts/lib/verifier-cleanup.mjs", true],
@@ -881,6 +966,53 @@ it("selects only affected Windows candidates from a mixed test plan", async () =
   });
 });
 
+it.each([
+  ["tshark-stub.cmd", true],
+  ["capinfos-stub.cmd", true],
+  ["tshark-stub.sh", false],
+  ["capinfos-stub.sh", false],
+] as const)("routes %s changes to its test host", async (stub, windows) => {
+  const { directory } = await fixture();
+  const suites = [
+    "tests/boundary/pcap/pcapProviderCrossPlatform.test.ts",
+    "tests/boundary/pcap/pcapProviderWindowsStubs.test.ts",
+  ];
+  const path = "tests/fixtures/pcap/" + stub;
+  for (const suite of suites)
+    await change(
+      directory,
+      [suite],
+      await readFile(join(repositoryRoot, suite), "utf8"),
+    );
+  const base = await change(directory, [path]);
+  const head = await change(directory, [path], "updated fixture");
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    package: false,
+    packet_capture: !windows,
+    signal_recording: false,
+    windowsTestFiles: windows ? suites : [],
+    ...(windows ? { testSelection: { mode: "selected", files: suites } } : {}),
+  });
+  if (windows)
+    expect(await confirmWindowsCandidates(directory)).toMatchObject({
+      confirmed: { mode: "selected", files: suites, shards: 1 },
+    });
+});
+
+it.each([
+  ["inspectConfiguredPcapStubs.ts", true],
+  ["offlineHttpCapture.ts", true],
+  ["README.md", false],
+])(
+  "routes packet capture fixture %s to hosted verification",
+  async (file, selected) => {
+    expect(await classifyPaths([`tests/fixtures/pcap/${file}`])).toMatchObject({
+      packet_capture: selected,
+      signal_recording: false,
+    });
+  },
+);
+
 const windowsOnlyTest =
   'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
 
@@ -1098,6 +1230,39 @@ it("traces an exact template import alongside an unrelated changed test", async 
 
 it.for([
   [
+    "src/application/binaryDiagnostics/ElfDebugLinkService.ts",
+    ["tests/acceptance/elfDebugLinkCli.test.ts"],
+  ],
+  [
+    "src/domain/il2cpp/il2cppMetadata.ts",
+    ["tests/boundary/cli/artifactInputLimits.test.ts"],
+  ],
+  [
+    "src/il2cpp/Il2cppMetadataProvider.ts",
+    ["tests/boundary/cli/artifactInputLimits.test.ts"],
+  ],
+  [
+    "src/artifacts/ArArtifactReader.ts",
+    [
+      "tests/acceptance/arArchiveExtraction.test.ts",
+      "tests/boundary/filesystem/arArchiveExtraction.test.ts",
+    ],
+  ],
+  [
+    "src/vsix/VsixPackageParser.ts",
+    [
+      "tests/acceptance/vsixPackageCli.test.ts",
+      "tests/boundary/mcp/vsixPackageMcp.test.ts",
+    ],
+  ],
+  [
+    "src/artifacts/tar/TarArtifactReader.ts",
+    [
+      "tests/acceptance/tarArchiveCli.test.ts",
+      "tests/boundary/mcp/tarArchiveMcp.test.ts",
+    ],
+  ],
+  [
     "src/domain/zipPackageFormat.ts",
     [
       "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
@@ -1112,15 +1277,31 @@ it.for([
     "src/resources/AsarHeader.ts",
     ["tests/boundary/filesystem/zipDetection.test.ts"],
   ],
+  [
+    "src/artifacts/KubernetesAuditLogArtifactReader.ts",
+    ["tests/acceptance/kubernetesAuditLogCli.test.ts"],
+  ],
+  [
+    "src/domain/firmware/devicetreeParser.ts",
+    ["tests/acceptance/devicetreeCli.test.ts"],
+  ],
+  [
+    "src/native/debugMap/DelphiMapParser.ts",
+    ["tests/acceptance/delphiMapCliMcp.test.ts"],
+  ],
+  [
+    "src/application/wasm/WasmInterfaceComparisonService.ts",
+    ["tests/acceptance/wasmInterfaceComparison.test.ts"],
+  ],
 ] as const)(
-  "keeps container inventory consumers selected when %s changes",
+  "keeps explicit runtime consumers selected when %s changes",
   async ([input, consumers]) => {
     const { directory } = await fixture();
-    const producer = "tests/boundary/filesystem/containerProducer.test.ts";
+    const producer = "tests/boundary/filesystem/explicitOwnerProducer.test.ts";
     const module = input.replace(/\.ts$/u, ".js");
     await change(directory, [producer], `import "../../../${module}";\n`);
     const base = await change(directory, [input, ...consumers]);
-    const head = await change(directory, [input], "Container reader update\n");
+    const head = await change(directory, [input], "Producer update\n");
     expect(await runPlanScript(directory, base, head)).toMatchObject({
       testSelection: {
         mode: "selected",
@@ -1766,13 +1947,40 @@ it("fails classification rather than treating an invalid Git comparison as a sco
 
 it.each([
   "scripts/lib/verifier-command-owner.mts",
-  "scripts/lib/verifier-fixture.mjs",
   "scripts/lib/verifier-source-loader.mjs",
 ])("retains runtime and AgentEnv coverage for %s", async (path) => {
   expect(await classifyPaths([path])).toMatchObject({
     agentenv: true,
     runtime: true,
   });
+});
+
+it.each([
+  [
+    "scripts/lib/verifier-fixture.mjs",
+    {
+      packet_capture: true,
+      signal_recording: true,
+      web_network: true,
+      runtime: true,
+      package: true,
+      agentenv: true,
+      go_binary: true,
+      android_cli_mcp: true,
+    },
+  ],
+  [
+    "scripts/lib/verifier-file-sha256.mjs",
+    {
+      packet_capture: true,
+      signal_recording: false,
+      web_network: true,
+      android_metadata: true,
+      android_cli_mcp: false,
+    },
+  ],
+] as const)("selects real capture checks for %s", async (path, expected) => {
+  expect(await classifyPaths([path])).toMatchObject(expected);
 });
 
 it.each([
@@ -1789,6 +1997,7 @@ it.each([
     browser: shared,
     web_source_map: shared,
     agentenv: shared,
+    go_binary: false,
   });
 });
 
@@ -1840,7 +2049,7 @@ it("retains native Inspector verification on every documented package host", asy
   });
   const windowsSteps = workflow.jobs["windows-curated"].steps;
   const windowsBuild = windowsSteps.findIndex(
-    (step) => step.run === "npm run build:cached",
+    (step) => step.run === "node --run build:cached",
   );
   expect(windowsBuild).toBeGreaterThanOrEqual(0);
   expect(windowsSteps[windowsBuild]?.if).toBe("matrix.suite != 'typecheck'");
@@ -1864,7 +2073,6 @@ it.each([
   ...scopeCases(
     { android_metadata: true, android_cli_mcp: false },
     "scripts/lib/fixture-download.mjs",
-    "scripts/lib/verifier-file-sha256.mjs",
     "tests/conformance/android/ReaJadxMetadataRegression.java",
   ),
   ...scopeCases(
@@ -1881,6 +2089,7 @@ it.each([
   ),
   ...scopeCases(
     { runtime: true, android_cli_mcp: true, android_metadata: false },
+    "src/platform/HostPlatform.ts",
     "scripts/lib/verifier-source-loader.mjs",
     "scripts/lib/verify-commands.mjs",
     "scripts/lib/verifier-command-owner.mts",
@@ -1894,6 +2103,8 @@ it.each([
 });
 
 it.each([
+  ["src/browser/CdpCaptureEventHandlers.ts", { web_runtime: true }],
+  ["src/browser/assets/PageScriptCapture.ts", { web_runtime: true }],
   [
     "scripts/verify-solc-artifacts.mjs",
     { code: true, evm: true, package: false, browser: false },
@@ -1969,6 +2180,16 @@ it.each([
     "tests/module/example.test.ts",
     { code: true, runtime: false, browser: false, package: false },
   ],
+  ...scopeCases(
+    { code: true, runtime: true, sqlite: true },
+    "src/domain/sqliteFormat.ts",
+    "src/filesystem/OwnedRegularFile.ts",
+    "src/filesystem/readFileHandleRange.ts",
+  ),
+  [
+    "src/domain/zipPackageFormat.ts",
+    { code: true, runtime: true, sqlite: false },
+  ],
   [
     "tests/fixtures/sqlite/database.ts",
     { code: true, sqlite: true, runtime: false },
@@ -1976,6 +2197,10 @@ it.each([
   [
     "tests/boundary/sqlite/sqliteDatabaseProvider.test.ts",
     { code: true, sqlite: true, runtime: false },
+  ],
+  [
+    "src/composition/capabilityServices.ts",
+    { code: true, runtime: true, sqlite: true },
   ],
   ...scopeCases(
     {
@@ -2023,6 +2248,7 @@ it.each([
   ],
   ...scopeCases(
     { code: true, go_binary: true },
+    "src/domain/binaryContainer.ts",
     "src/domain/native/elfImage.ts",
     "src/domain/native/peImage.ts",
     "src/domain/apple/machoImage.ts",
@@ -2049,7 +2275,7 @@ it.each([
       go_binary: true,
       android_metadata: false,
       web_network: false,
-      web_runtime: false,
+      web_runtime: true,
       web_source_map: sourceMap,
       apk_signature: false,
       website: false,
@@ -2124,6 +2350,17 @@ it.each([
   [
     "scripts/lib/verify-package-listing.mjs",
     { package: true, recorded_crash: false },
+  ],
+  [
+    "src/domain/portableBundleName.ts",
+    {
+      code: true,
+      runtime: true,
+      agentenv: true,
+      go_binary: false,
+      web_network: false,
+      package: false,
+    },
   ],
   [
     "src/process/RegularFileRead.ts",
@@ -2233,6 +2470,14 @@ it.each([
     "scripts/verify-real-ghidra.mjs",
     { code: true, runtime: false, package: false, apple: false, evm: false },
   ],
+  ...scopeCases(
+    { ghidra_bridge: true },
+    "tests/conformance/ghidra/fixture-toolchain.mjs",
+    "tests/conformance/ghidra/arm-fixture.mjs",
+    "scripts/lib/verifier-command-interruption.mjs",
+  ),
+  ["tests/conformance/ghidra/ppc-fixture.mjs", { ghidra_bridge: false }],
+  ["scripts/lib/package-command-owner.mts", { ghidra_bridge: false }],
   [
     "scripts/verify-real-ghidra-xtensa.mjs",
     { code: true, ghidra_bridge: true, runtime: false, package: false },
@@ -2313,6 +2558,18 @@ it.each([
     "scripts/lib/browser-process-startup.mts",
     "scripts/lib/browser-runtime-fixture-lifecycle.mjs",
   ),
+  [
+    "scripts/lib/verifier-source-loader.mjs",
+    {
+      code: true,
+      runtime: true,
+      package: true,
+      website: true,
+      browser: true,
+      web_runtime: true,
+      web_source_map: true,
+    },
+  ],
   ...scopeCases(
     {
       code: true,
@@ -2372,13 +2629,6 @@ it.each([
     },
   ],
   [
-    "src/domain/sourceMapLimits.ts",
-    {
-      web_source_map: true,
-      web_runtime: false,
-    },
-  ],
-  [
     "scripts/lib/browser-verifier-mcp.mjs",
     {
       browser: true,
@@ -2416,6 +2666,14 @@ it.each([
   ],
   ...scopeCases(
     { javascript_recovery: true },
+    "scripts/lib/verifier-source-loader.mjs",
+    "src/application/javascript/JavaScriptApplicationService.ts",
+    "src/application/javascript/JavaScriptArtifactAnalysis.ts",
+    "src/application/javascript/JavaScriptArtifactReconstruction.ts",
+    "src/composition/javascriptAnalysisWorkerProcess.ts",
+    "src/composition/javascriptSourceAnalysis.ts",
+    "src/javascript/analysis/JavaScriptSourceAnalysis.ts",
+    "src/javascript/analysis/JavaScriptAnalysisWorkerServer.ts",
     "src/server/javascriptRecoveryToolBindings.ts",
     "src/cli/javascriptRecoveryCommands.ts",
   ),
@@ -2527,8 +2785,36 @@ it.each([
     },
     "src/browser/CdpBrowserProvider.ts",
     "src/browser/CdpConnection.ts",
+    "src/browser/CdpEndpoint.ts",
     "src/browser/CdpProviderOperations.ts",
     "src/domain/browserObservation.ts",
+  ),
+  [
+    "src/contracts/browserToolContracts.ts",
+    {
+      browser: true,
+      web_runtime: false,
+      web_source_map: true,
+      web_network: false,
+    },
+  ],
+  ...scopeCases(
+    { web_source_map: true, web_runtime: false, web_network: false },
+    "src/domain/decodedSourceMap.ts",
+    "src/domain/sourceMapEnvelope.ts",
+    "src/domain/sourceMapFormat.ts",
+    "src/domain/sourceMapLimits.ts",
+  ),
+  ...scopeCases(
+    {
+      browser: true,
+      web_runtime: false,
+      web_source_map: false,
+      web_network: false,
+    },
+    "scripts/fixtures/browser-network-site.mjs",
+    "scripts/fixtures/browser-request-site.mjs",
+    "scripts/lib/verifier-http-server.mjs",
   ),
   [
     "scripts/verify-web-network-captures.mjs",
@@ -2903,17 +3189,11 @@ it.each([
     "scripts/verify-reconstruction-readiness.mjs",
     "tests/conformance/readiness/report/reconstructionReadiness.ts",
   ),
-  ...scopeCases(
-    { code: true, readiness: true, runtime: true, package: true },
-    "scripts/rea.mjs",
-    "scripts/lib/cli-compiled-runtime.mjs",
-    "scripts/lib/cli-process-environment.mjs",
-    "scripts/lib/runtime-admission.mjs",
-    "scripts/lib/runtime-admission.d.mts",
-    "scripts/lib/verifier-cleanup.mjs",
-  ),
   [
-    "scripts/lib/owned-mcp-stdio.mjs",
+    "scripts/lib/verifier-cleanup.mjs",
+    { code: true, readiness: true, runtime: true, package: true },
+  ],
+  ...scopeCases(
     {
       code: true,
       runtime: true,
@@ -2930,12 +3210,15 @@ it.each([
       web_network: true,
       ghidra_bridge: true,
       go_binary: true,
+      android_cli_mcp: true,
       android_metadata: false,
       agentenv: false,
-      web_runtime: false,
+      web_runtime: true,
       web_source_map: false,
     },
-  ],
+    "scripts/lib/owned-mcp-stdio.mjs",
+    "src/process/OwnedMcpStdioTransport.ts",
+  ),
   [
     "tests/conformance/readiness/report/reconstructionReadiness.test.ts",
     { code: true, readiness: false, runtime: false, package: false },
@@ -3048,14 +3331,20 @@ const stepRuns = z.object({
   ),
 });
 
-it("selects the JVM source workflow when its shared verifier helpers change", async () => {
+it("selects the JVM source workflow when its shared verification inputs change", async () => {
   const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
   const { pull_request } = z
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
     .parse(workflow.on);
+  expect(pull_request.paths).toContain(
+    "scripts/lib/verifier-source-loader.mjs",
+  );
   expect(
     [
+      ".github/actions/windows-cross-compiler/action.yml",
+      "scripts/rea.mjs",
       "scripts/lib/owned-mcp-stdio.mjs",
+      "src/process/OwnedMcpStdioTransport.ts",
       "scripts/lib/mcp-verifier-results.mjs",
       "scripts/lib/complete-evidence.mjs",
       "scripts/lib/verifier-cleanup.mjs",
@@ -3063,6 +3352,7 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
       "scripts/lib/verifier-run.mjs",
       "scripts/lib/verify-commands.mjs",
       "scripts/lib/verifier-command-owner.mts",
+      "scripts/lib/windows-owned-command.mjs",
     ].every((helper) =>
       pull_request.paths.some((path) => matchesGlob(helper, path)),
     ),
@@ -3074,7 +3364,50 @@ it("selects the JVM source workflow when its shared verifier helpers change", as
   ).toBe(false);
 });
 
-it("selects native MCP registration for production CLI and stdio entry point changes", async () => {
+it.each([
+  ["src/windows/WindowsNativeLoader.ts", true],
+  ["src/windows/WindowsOwnedProcess.ts", true],
+  ["native/windows/src/process.cc", true],
+  ["src/windows/WindowsOwnedProcess.test.ts", false],
+] as const)(
+  "checks the JVM source workflow's Windows input %s",
+  async (file, selected) => {
+    const workflow = stepRuns.parse(await workflowFile("real-jvm-source.yml"));
+    const { pull_request } = z
+      .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
+      .parse(workflow.on);
+    expect(pull_request.paths.some((path) => matchesGlob(file, path))).toBe(
+      selected,
+    );
+  },
+);
+
+it.each([
+  ["src/cli/artifactCommands.ts", true],
+  ["src/contracts/artifactToolContracts.ts", true],
+  ["src/artifacts/JvmMemberReader.ts", true],
+  ["src/domain/desktop/zipArchive.fixture.ts", true],
+  ["tests/fixtures/jvm/Probe.java", true],
+  ["tests/fixtures/jvm/ArchiveFixture.java", false],
+  [".github/workflows/real-jvm-class-identity.yml", true],
+  ["src/cli/artifactComparisonCommand.ts", false],
+] as const)(
+  "checks the JVM class identity workflow trigger for %s",
+  async (file, selected) => {
+    const workflow = z
+      .object({
+        on: z.object({
+          pull_request: z.object({ paths: z.array(z.string()) }),
+        }),
+      })
+      .parse(await workflowFile("real-jvm-class-identity.yml"));
+    expect(
+      workflow.on.pull_request.paths.some((path) => matchesGlob(file, path)),
+    ).toBe(selected);
+  },
+);
+
+it("selects native MCP registration for Windows build and production entry point changes", async () => {
   const workflow = stepRuns.parse(
     await workflowFile("real-client-registration.yml"),
   );
@@ -3082,6 +3415,11 @@ it("selects native MCP registration for production CLI and stdio entry point cha
     .object({ pull_request: z.object({ paths: z.array(z.string()) }) })
     .parse(workflow.on);
   for (const [path, expected] of [
+    [".github/actions/windows-cross-compiler/action.yml", true],
+    ["scripts/build-windows-native.mjs", true],
+    ["scripts/verify-windows-native-artifact.mjs", true],
+    ["native/windows/src/process.cc", true],
+    ["native/windows/README.md", false],
     ["src/cli.ts", true],
     ["src/cliOneShot.ts", true],
     ["src/main.ts", true],
@@ -3274,6 +3612,31 @@ it.each(["typescript", "tsrs"])(
     });
   },
 );
+
+it("lists every path when a Git tree exceeds one MiB of names", async () => {
+  const { directory, base } = await fixture();
+  const blob = await git(directory, ["rev-parse", base + ":README.md"]);
+  const paths = Array.from(
+    { length: 6000 },
+    (_, index) =>
+      String(index).padStart(4, "0") + "-" + "a".repeat(170) + ".ts",
+  );
+  const entries = paths.map((name) =>
+    Buffer.concat([
+      Buffer.from("100644 " + name + "\0"),
+      Buffer.from(blob, "hex"),
+    ]),
+  );
+  await writeFile(join(directory, "large-tree"), Buffer.concat(entries));
+  const tree = await git(directory, [
+    "hash-object",
+    "-w",
+    "-t",
+    "tree",
+    "large-tree",
+  ]);
+  expect(gitRepository(directory).listFiles(tree, [])).toEqual(paths);
+});
 
 it("reads blobs at the requested revision with tabs and newlines in their paths", async ({
   skip,

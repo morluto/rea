@@ -47,7 +47,14 @@ const ownedInput = (input: Writable | null) => {
     child.complete();
     return { cleaned: true, signaled: false };
   });
-  return { child, ownership, cleanup };
+  const launched = { process: child, ownership, cleanup };
+  return {
+    child,
+    ownership,
+    cleanup,
+    launched,
+    launcher: async () => launched,
+  };
 };
 
 const spawn = {
@@ -74,11 +81,7 @@ it.each([false, true])(
               if (cancelBeforeClose) controller.abort(cancellation);
             });
           });
-          return {
-            process: fixture.child,
-            ownership: fixture.ownership,
-            cleanup: fixture.cleanup,
-          };
+          return fixture.launched;
         },
       },
     ).catch((cause: unknown) => cause);
@@ -129,11 +132,7 @@ it("captures synchronous EOF output after supervision and interprets it before c
       launcher: async (request) => {
         expect(request.stdin).toBe("pipe");
         expect(input.writableEnded).toBe(false);
-        return {
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        };
+        return fixture.launched;
       },
     },
   );
@@ -169,11 +168,7 @@ it("waits for delayed input finalization after output closes", async () => {
     },
     {
       signal: controller.signal,
-      launcher: async () => ({
-        process: fixture.child,
-        ownership: fixture.ownership,
-        cleanup: fixture.cleanup,
-      }),
+      launcher: fixture.launcher,
     },
   );
   try {
@@ -222,11 +217,7 @@ it.each([2_000, null])(
       },
       {
         signal: controller.signal,
-        launcher: async () => ({
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        }),
+        launcher: fixture.launcher,
       },
     );
     const rejected = settledCause(pending);
@@ -265,11 +256,7 @@ it.each([undefined, null, new Error("synchronous end failure")])(
       spawn,
       { timeoutMs: null, diagnosticBytes: 1024, stdin: "closed-pipe" },
       {
-        launcher: async () => ({
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        }),
+        launcher: fixture.launcher,
       },
     ).catch((cause: unknown) => cause);
     if (!(failure instanceof OwnedCommandFailure)) throw failure;
@@ -299,11 +286,7 @@ it("keeps an asynchronous input error primary before same-turn cancellation", as
     { timeoutMs: null, diagnosticBytes: 1024, stdin: "closed-pipe" },
     {
       signal: controller.signal,
-      launcher: async () => ({
-        process: fixture.child,
-        ownership: fixture.ownership,
-        cleanup: fixture.cleanup,
-      }),
+      launcher: fixture.launcher,
     },
   ).catch((cause: unknown) => cause);
   if (!(failure instanceof OwnedCommandFailure)) throw failure;
@@ -331,11 +314,7 @@ it("retains a failed stdin write even when the worker exits successfully", async
       spawn,
       { timeoutMs: 2_000, diagnosticBytes: 1024, stdin: Buffer.from("{}\n") },
       {
-        launcher: async () => ({
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        }),
+        launcher: fixture.launcher,
       },
     ),
   ).rejects.toMatchObject({
@@ -358,11 +337,7 @@ it("collects an asynchronous Writable final callback error before process cleanu
     spawn,
     { timeoutMs: null, diagnosticBytes: 1024, stdin: "closed-pipe" },
     {
-      launcher: async () => ({
-        process: fixture.child,
-        ownership: fixture.ownership,
-        cleanup: fixture.cleanup,
-      }),
+      launcher: fixture.launcher,
     },
   ).catch((cause: unknown) => cause);
   if (!(failure instanceof OwnedCommandFailure)) throw failure;
@@ -385,11 +360,7 @@ it("reports a premature input close as a collection failure", async () => {
       spawn,
       { timeoutMs: null, diagnosticBytes: 1024, stdin: "closed-pipe" },
       {
-        launcher: async () => ({
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        }),
+        launcher: fixture.launcher,
       },
     ),
   ).rejects.toMatchObject({
@@ -435,11 +406,7 @@ it("keeps late input errors observed through refused cleanup and the exact retry
       { timeoutMs: null, diagnosticBytes: 1024, stdin: "closed-pipe" },
       {
         signal: controller.signal,
-        launcher: async () => ({
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        }),
+        launcher: fixture.launcher,
       },
     ).catch((cause: unknown) => cause);
     if (!(cause instanceof OwnedCommandFailure)) throw cause;
@@ -498,11 +465,7 @@ it("keeps an explicitly selected input pipe open until process cleanup", async (
           fixture.child.stderr.write("open input diagnostic");
           fixture.child.complete();
         });
-        return {
-          process: fixture.child,
-          ownership: fixture.ownership,
-          cleanup: fixture.cleanup,
-        };
+        return fixture.launched;
       },
     },
   );
@@ -531,11 +494,7 @@ it.each([undefined, "pipe"] as const)(
         launcher: async (request) => {
           expect(request.stdin).toBe(stdin);
           setImmediate(() => fixture.child.complete());
-          return {
-            process: fixture.child,
-            ownership: fixture.ownership,
-            cleanup: fixture.cleanup,
-          };
+          return fixture.launched;
         },
       },
     );
@@ -580,11 +539,7 @@ it.each([
             fixture.child.stdout.write("completed output");
             fixture.child.complete();
           });
-          return {
-            process: fixture.child,
-            ownership: fixture.ownership,
-            cleanup: fixture.cleanup,
-          };
+          return fixture.launched;
         },
       },
     ).catch((cause: unknown) => cause);

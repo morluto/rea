@@ -39,6 +39,7 @@ export const UNIT_LAYERS = Object.freeze(
       "apkSignature",
       "apktool",
       "artifacts",
+      "binaryNinja",
       "browser",
       "captures",
       "cutter",
@@ -199,6 +200,7 @@ export const ENTRY_FILES = Object.freeze(
       apkSignature: ["ApkSignatureProvider.ts", "ApkSignatureRelease.ts"],
       apktool: ["ApktoolProvider.ts", "ApktoolProviderIdentity.ts"],
       artifacts: [
+        "ArtifactMemberSelection.ts",
         "ArtifactProvider.ts",
         "ArtifactProviderMetadata.ts",
         "DesktopApplicationReader.ts",
@@ -311,6 +313,12 @@ export const ENTRY_FILES = Object.freeze(
         "LinuxPrivateDisplayProbe.ts",
         "MacHopperPython.ts",
       ],
+      binaryNinja: [
+        "BinaryNinjaConfiguration.ts",
+        "BinaryNinjaDoctor.ts",
+        "BinaryNinjaProvider.ts",
+        "BinaryNinjaProviderCapabilities.ts",
+      ],
       ida: [
         "IdaConfiguration.ts",
         "IdaDoctor.ts",
@@ -352,6 +360,7 @@ export const ENTRY_FILES = Object.freeze(
         "NativeWindowsProvider.ts",
         "NativeWindowsProviderIdentity.ts",
         "NativeWindowsProviderMetadata.ts",
+        "apple/AppleDeclarationReader.ts",
         "apple/AppleIpsProvider.ts",
         "apple/MachoFunctionStartsProvider.ts",
         "apple/PrivacyManifestProvider.ts",

@@ -52,7 +52,20 @@ it("keeps advertised decimal bounds aligned across decimal-width transitions", (
   }
   const decimal = cliDecimalField(z.number().int().min(0).max(256));
   const validate = ajv.compile(z.toJSONSchema(decimal));
-  for (const token of ["", "1e2", "0x10", "+1", "1.0", "1\n", " 1"]) {
+  for (const token of [
+    "",
+    " ",
+    "\t",
+    " 1",
+    "1\n",
+    "1e2",
+    "0x10",
+    "0b1",
+    "+1",
+    "-0",
+    "1.0",
+    "9007199254740992",
+  ]) {
     expect(validate(token), token).toBe(false);
     expect(decimal.safeParse(token).success, token).toBe(false);
   }

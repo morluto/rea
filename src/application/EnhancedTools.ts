@@ -16,6 +16,7 @@ import {
 import { z } from "zod";
 
 import {
+  UPCOMING_DECOMPILES_NAMED,
   UPCOMING_DECOMPILES_WINDOW,
   type AnalysisExecution,
   type AnalysisOperation,
@@ -354,11 +355,11 @@ export class EnhancedTools {
     ] of ready.entries()) {
       let upcomingDecompiles: readonly string[] | undefined;
       if (index >= namedUntil) {
-        const window = ready
-          .slice(index, index + UPCOMING_DECOMPILES_WINDOW)
+        const named = ready
+          .slice(index, index + UPCOMING_DECOMPILES_NAMED)
           .map((item) => item.providerProcedure);
-        namedUntil = index + window.length;
-        if (window.length > 1) upcomingDecompiles = window;
+        namedUntil = index + UPCOMING_DECOMPILES_WINDOW;
+        if (named.length > 1) upcomingDecompiles = named;
       }
       const observed = await this.#observe(
         "procedure_pseudo_code",

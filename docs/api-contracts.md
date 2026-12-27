@@ -200,6 +200,9 @@ Evidence is attached.
 ## Resource bounds and verification
 
 The input file allowance defaults to 32 MiB and `max_file_bytes` can lower it.
+A document above 32 MiB reports `details.refusal.kind: "fixed_ceiling"` and its
+observed size. When a document exceeds a lower caller-selected allowance but
+fits within 32 MiB, `details.limit.required_value` gives the observed size.
 OpenAPI and GraphQL share a per-call `max_fact_bytes` allowance for estimated
 retained facts. It defaults to 32 MiB and accepts 1 byte through 128 MiB.
 The CLI spelling is `--max-fact-bytes`. On refusal, read `details.limit` and

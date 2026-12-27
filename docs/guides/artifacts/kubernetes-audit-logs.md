@@ -199,7 +199,9 @@ lines together in a separate local export.
 
 Optional sample text, including timestamp strings, shares a 128 KiB budget.
 ID and verb keys longer than
-128 UTF-16 units are not sampled. JSON nesting stops at 64 containers.
+128 UTF-16 units are not sampled. An admitted event with a longer ID still
+contributes to event and stage totals and `unsampled_event_line_count`.
+JSON nesting stops at 64 containers.
 Omitted fields remain unknown. There is no pagination or filtering for the
 event sample.
 

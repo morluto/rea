@@ -695,6 +695,50 @@ describe("rea config request recovery", () => {
     remediation: { action: expect.stringContaining("rea config --help") },
   };
 
+  cliTest(
+    "refuses conflicting assignments before writing the config or a backup",
+    async ({ cli }) => {
+      const home = await createTestTempDirectory("rea-config-assignments-");
+      const file = join(home, "rea", "rea.json");
+      const backup = `${file}.rea.backup`;
+      const original = JSON.stringify({ JAVA_HOME: join(home, "original") });
+      await mkdir(dirname(file));
+      await writeFile(file, original);
+      const values = {
+        JAVA_HOME: join(home, "java=current"),
+        GHIDRA_INSTALL_DIR: join(home, "ghidra"),
+      };
+      const java = `JAVA_HOME=${values.JAVA_HOME}`;
+      const ghidra = `GHIDRA_INSTALL_DIR=${values.GHIDRA_INSTALL_DIR}`;
+      const run = (...pairs: string[]) =>
+        cli.run({
+          arguments: [
+            "config",
+            ...pairs.flatMap((pair) => ["--set", pair]),
+            "--json",
+          ],
+          cwd: home,
+          environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home },
+          freshProcess: true,
+        });
+      const other = `JAVA_HOME=${join(home, "other")}`;
+      const conflict = await run(other, ghidra, java);
+      expect(conflict.exitCode).toBe(1);
+      expect(conflict.json).toMatchObject({
+        ...refusal,
+        details: { settings: [{ setting: "JAVA_HOME" }] },
+      });
+      expect(await readFile(file, "utf8")).toBe(original);
+      await expect(lstat(backup)).rejects.toMatchObject({ code: "ENOENT" });
+
+      const retry = await run(java, ghidra, java);
+      expect(retry.exitCode, retry.stderr).toBe(0);
+      expect(retry.json).toMatchObject({ saved: Object.keys(values) });
+      expect(JSON.parse(await readFile(file, "utf8"))).toEqual(values);
+      expect(await readFile(backup, "utf8")).toBe(original);
+    },
+  );
+
   cliTest("points conflicting options back to the request", async ({ cli }) => {
     const home = await createTestTempDirectory("rea-config-options-");
     const run = (...args: string[]) =>

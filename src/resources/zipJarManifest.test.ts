@@ -42,6 +42,55 @@ it.each([
   },
 );
 
+it.each([
+  {
+    name: "a manifest name in another case",
+    members: [{ ...manifest, name: "meta-inf/Manifest.mf" }],
+    expected: ["present", true, "meta-inf/Manifest.mf"],
+  },
+  {
+    name: "an attribute outside the main section",
+    members: [
+      {
+        ...manifest,
+        data: "Manifest-Version: 1.0\r\n\r\nName: x\r\nMulti-Release: true\r\n\r\n",
+      },
+    ],
+    expected: ["present", false, manifest.name],
+  },
+  {
+    name: "a dot-prefixed path",
+    members: [{ ...manifest, name: `./${manifest.name}` }],
+    expected: ["absent", false, null],
+  },
+  {
+    name: "two manifests that differ in case",
+    members: [manifest, { ...manifest, name: "meta-inf/manifest.mf" }],
+    expected: ["ambiguous", null, null],
+  },
+  {
+    name: "an attribute without a colon",
+    members: [{ ...manifest, data: "Multi-Release true\r\n\r\n" }],
+    expected: ["malformed", null, manifest.name],
+  },
+])(
+  "decides whether a JAR is multi-release from $name",
+  async ({ members, expected: [status, multi_release, manifest_path] }) => {
+    const path = await createTestTempFile(
+      "rea-jar-manifest-",
+      "test.jar",
+      zipArchive(members),
+    );
+    const reader = closedAfterTest(new ZipArtifactReader(path, "jar"));
+    await collectEntries(reader);
+    expect(reader.formatMetadata()).toMatchObject({
+      status,
+      multi_release,
+      manifest_path,
+    });
+  },
+);
+
 it.each([null, { caller: "stopped manifest read" }])(
   "preserves cancellation during manifest decoding with reason %j",
   async (reason) => {

@@ -22,6 +22,12 @@ import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
 type Artifact = AppleIps["artifact"];
 
+interface IpsProjection {
+  readonly read: FieldReader;
+  readonly checkpoint: () => boolean;
+}
+
+const PROJECTION_ITEMS_PER_STEP = 128;
 const ZERO_UUID = "00000000000000000000000000000000";
 const recordedUuidPattern =
   /^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/u;
@@ -154,17 +160,18 @@ const registerValue = (
   };
 };
 
-const threadStateOf = (
+function* threadStateSteps(
   value: LosslessJson | undefined,
   path: string,
-  read: FieldReader,
-): Pick<AppleIpsThread, "state_flavor" | "registers"> => {
+  { read, checkpoint }: IpsProjection,
+): Generator<void, Pick<AppleIpsThread, "state_flavor" | "registers">> {
   const object = read.object(value, path);
   if (object === null) return { state_flavor: null, registers: [] };
   const { members } = object;
   const registers: AppleIpsThread["registers"] = [];
-  const vector = read.array(members.x, `${path}.x`, false);
-  vector?.forEach((entry, index) => {
+  const vector = read.array(members.x, `${path}.x`, false) ?? [];
+  for (const [index, entry] of vector.entries()) {
+    if (checkpoint()) yield;
     const register = registerValue(
       `x${String(index)}`,
       entry,
@@ -172,12 +179,14 @@ const threadStateOf = (
       read,
     );
     if (register !== null) registers.push(register);
-  });
+  }
   for (const [key, entry] of Object.entries(members)) {
+    if (checkpoint()) yield;
     if (key === "x" || key === "flavor") continue;
     if (key === "rosetta") {
       const rosetta = read.object(entry, `${path}.rosetta`);
       for (const [name, nested] of Object.entries(rosetta?.members ?? {})) {
+        if (checkpoint()) yield;
         const register = registerValue(
           `rosetta.${name}`,
           nested,
@@ -195,13 +204,15 @@ const threadStateOf = (
     state_flavor: read.text(members.flavor, `${path}.flavor`),
     registers,
   };
-};
+}
 
-const imagesOf = (
+function* imageSteps(
   rows: readonly LosslessJson[],
-  read: FieldReader,
-): AppleIpsImage[] =>
-  rows.map((row, index) => {
+  { read, checkpoint }: IpsProjection,
+): Generator<void, AppleIpsImage[]> {
+  const images: AppleIpsImage[] = [];
+  for (const [index, row] of rows.entries()) {
+    if (checkpoint()) yield;
     const path = `body.usedImages[${String(index)}]`;
     const { members, unlisted } = read.row(row, path);
     const source = read.text(members.source, `${path}.source`);
@@ -215,7 +226,7 @@ const imagesOf = (
         recorded_value: recordedUuid,
       });
     const arch = read.text(members.arch, `${path}.arch`);
-    return {
+    images.push({
       index,
       source,
       source_meaning: sourceMeaning(source),
@@ -227,8 +238,10 @@ const imagesOf = (
       name: read.text(members.name, `${path}.name`),
       path: read.text(members.path, `${path}.path`),
       unlisted_keys: [...unlisted],
-    };
-  });
+    });
+  }
+  return images;
+}
 
 const frameRole = (
   frameIndex: number,
@@ -242,19 +255,23 @@ const frameRole = (
     : "current_instruction";
 };
 
-const threadsOf = (
+function* threadSteps(
   rows: readonly LosslessJson[],
   imageRows: readonly LosslessJson[],
   images: readonly AppleIpsImage[],
   faultingThread: number | null,
-  read: FieldReader,
-): AppleIpsThread[] =>
-  rows.map((row, threadIndex) => {
+  projection: IpsProjection,
+): Generator<void, AppleIpsThread[]> {
+  const { read, checkpoint } = projection;
+  const threads: AppleIpsThread[] = [];
+  for (const [threadIndex, row] of rows.entries()) {
+    if (checkpoint()) yield;
     const path = `body.threads[${String(threadIndex)}]`;
     const { members, unlisted } = read.row(row, path);
-    const frames = (
-      read.array(members.frames, `${path}.frames`, false) ?? []
-    ).map((frame, frameIndex): AppleIpsFrame => {
+    const frameRows = read.array(members.frames, `${path}.frames`, false) ?? [];
+    const frames: AppleIpsFrame[] = [];
+    for (const [frameIndex, frame] of frameRows.entries()) {
+      if (checkpoint()) yield;
       const framePath = `${path}.frames[${String(frameIndex)}]`;
       const { members: frameMembers, unlisted: frameUnlisted } = read.row(
         frame,
@@ -276,7 +293,7 @@ const threadsOf = (
       );
       const inline = read.boolean(frameMembers.inline, `${framePath}.inline`);
       const role = frameRole(frameIndex, threadIndex, faultingThread);
-      return {
+      frames.push({
         thread_index: threadIndex,
         frame_index: frameIndex,
         image_index: imageIndex,
@@ -290,19 +307,25 @@ const threadsOf = (
           `${framePath}.symbolLocation`,
         ),
         unlisted_keys: [...frameUnlisted],
-      };
-    });
-    return {
+      });
+    }
+    threads.push({
       index: threadIndex,
       id: read.integer(members.id, `${path}.id`),
       triggered: read.boolean(members.triggered, `${path}.triggered`),
       name: read.text(members.name, `${path}.name`),
       queue: read.text(members.queue, `${path}.queue`),
       frames,
-      ...threadStateOf(members.threadState, `${path}.threadState`, read),
+      ...(yield* threadStateSteps(
+        members.threadState,
+        `${path}.threadState`,
+        projection,
+      )),
       unlisted_keys: [...unlisted],
-    };
-  });
+    });
+  }
+  return threads;
+}
 
 const crashText = (bytes: Buffer): { metadata: string; body: string } => {
   let text: string;
@@ -383,12 +406,12 @@ const coverageOf = (
   };
 };
 
-export const parseAppleIps = (
+export function* parseAppleIpsSteps(
   bytes: Buffer,
   artifact: Artifact,
   input: InspectAppleIpsInput,
   read: FieldReader = new FieldReader(input.max_integer_text_bytes),
-): AppleIps => {
+): Generator<void, AppleIps> {
   const text = crashText(bytes);
   const metadata = metadataOf(text.metadata, read);
   if (text.body.length === 0)
@@ -407,8 +430,13 @@ export const parseAppleIps = (
       "IPS crash body is not a JSON object",
     );
   const body = bodyJson.members;
+  let projectedItems = 0;
+  const projection: IpsProjection = {
+    read,
+    checkpoint: () => ++projectedItems % PROJECTION_ITEMS_PER_STEP === 0,
+  };
   const imageRows = read.array(body.usedImages, "body.usedImages", true) ?? [];
-  const images = imagesOf(imageRows, read);
+  const images = yield* imageSteps(imageRows, projection);
   const threadRows = read.array(body.threads, "body.threads", true) ?? [];
   const faultingThread = read.index(body.faultingThread, "body.faultingThread");
   const resolvedFaultingThread = read.resolveIndex(
@@ -416,12 +444,12 @@ export const parseAppleIps = (
     threadRows,
     "body.faultingThread",
   );
-  const threads = threadsOf(
+  const threads = yield* threadSteps(
     threadRows,
     imageRows,
     images,
     resolvedFaultingThread,
-    read,
+    projection,
   );
   const exception = exceptionOf(body.exception, read);
   const termination = terminationOf(body.termination, read);
@@ -449,4 +477,14 @@ export const parseAppleIps = (
     join: null,
     limitations: IPS_LIMITATIONS,
   };
+}
+
+export const parseAppleIps = (
+  ...args: Parameters<typeof parseAppleIpsSteps>
+): AppleIps => {
+  const steps = parseAppleIpsSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
 };

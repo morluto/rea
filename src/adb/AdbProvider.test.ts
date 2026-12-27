@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { crc32 } from "node:zlib";
 import {
   access,
   chmod,
@@ -1597,6 +1598,33 @@ exit 1`,
   });
 });
 
+it.each([
+  [1, "", "adb: error: closed", false],
+  [1, "unexpected probe output", "", false],
+  [2, "", "", false],
+  [1, "", "adb: error: closed", true],
+])(
+  "refuses an ambiguous push probe that exits %i with %j and %j (overwrite %s)",
+  async (exit, stdout, stderr, overwrite) => {
+    const { binary, root } = await writeDeviceStub(
+      (
+        stubRoot,
+      ) => `if [ "$1" = "-s" ]; then printf '%s\\n' "$3" >> "${stubRoot}/calls"; fi
+if [ "$1" = "-s" ] && [ "$4" = "test" ]; then printf '%s' '${stdout}'; printf '%s' '${stderr}' >&2; exit ${exit}; fi
+exit 0`,
+    );
+    const error = expectResultError(
+      await providerOver(binary).execute(
+        pushRequest(await payloadFile(root, "x"), { overwrite }),
+      ),
+    );
+    expect(projectAnalysisError(error)).toMatchObject({
+      code: "unreadable_output",
+    });
+    expect(await readFile(join(root, "calls"), "utf8")).toBe("shell\n");
+  },
+);
+
 it("reports a digest mismatch after push as a changed artifact", async () => {
   const { binary, root } = await writeDeviceStub(
     () => `if [ "$1" = "-s" ] && [ "$4" = "test" ]; then exit 1; fi
@@ -1791,6 +1819,23 @@ it.each([
   {
     name: "a binary prefix before the PNG",
     output: Buffer.concat([Buffer.from([0, 1, 10]), SCREEN_PNG]),
+  },
+  ...(
+    [
+      ["a zero width", 16, [0, 0, 0, 0]],
+      ["a zero height", 20, [0, 0, 0, 0]],
+      ["an invalid chunk type", 12, [0xc9]],
+      ["an invalid truecolor depth", 24, [4]],
+    ] as const
+  ).map(([name, at, bytes]) => {
+    const output = Buffer.from(SCREEN_PNG);
+    output.set(bytes, at);
+    output.writeUInt32BE(crc32(output.subarray(12, 29)), 29);
+    return { name, output };
+  }),
+  {
+    name: "an invalid header checksum",
+    output: Buffer.from(SCREEN_PNG).fill(0, 29, 33),
   },
 ])("rejects screencap output with $name", async ({ output: screencap }) => {
   const { binary, root } = await writeScreenStub(screencap);

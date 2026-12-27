@@ -65,11 +65,14 @@ it("finishes every close when cancellation arrives during final cleanup", async 
     own("client", async () => {
       closed = true;
     });
-    return false;
+    return { failed: false, publishedSnapshotPath: "snapshot.json" };
   });
   expect(result).toMatchObject({
     ok: false,
-    error: { _tag: "AnalysisCancelledError" },
+    error: {
+      _tag: "AnalysisCancelledError",
+      diagnostics: { batch_failed: false, published_path: "snapshot.json" },
+    },
   });
   expect(closed).toBe(true);
 });

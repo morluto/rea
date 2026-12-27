@@ -39,7 +39,6 @@ export const MAX_YARA_RULE_FILES = 64;
 
 export const yaraFileBytesLimit = (
   effectiveValue: number,
-  requiredValue?: number,
 ): AnalysisParameterLimit => ({
   control_kind: "parameter",
   parameter: "max_file_bytes",
@@ -47,7 +46,6 @@ export const yaraFileBytesLimit = (
   unit: "bytes",
   ...YARA_FILE_BYTES,
   applies_at: "next_call",
-  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
 });
 
 const settingParameter = (

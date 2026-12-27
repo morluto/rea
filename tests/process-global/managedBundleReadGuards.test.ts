@@ -19,7 +19,7 @@ import { createImmutableEvidenceBundle } from "../../src/domain/evidenceBundle.j
 import { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 import { inspectAnalysisView } from "../../src/application/analysisView/AnalysisViewService.js";
 import { readImmutableEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
-import { requireAuthenticationHeadroom } from "../../src/application/JsonAuthenticationHeadroom.js";
+import { requireAuthenticationHeadroomSteps } from "../../src/application/JsonAuthenticationHeadroom.js";
 import { SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE } from "../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { holdFirstFileRead } from "../support/holdFirstFileRead.js";
@@ -36,12 +36,13 @@ it.each(["compare_bundles", "match_native_functions"])(
     const actual = await vi.importActual<
       typeof import("../../src/application/JsonAuthenticationHeadroom.js")
     >("../../src/application/JsonAuthenticationHeadroom.js");
-    vi.mocked(requireAuthenticationHeadroom).mockImplementation(
-      (value, options) =>
-        actual.requireAuthenticationHeadroom(value, {
-          ...options,
-          availableBytes: 0,
-        }),
+    vi.mocked(requireAuthenticationHeadroomSteps).mockImplementation(
+      (value, options, cooperative) =>
+        actual.requireAuthenticationHeadroomSteps(
+          value,
+          { ...options, availableBytes: 0 },
+          cooperative,
+        ),
     );
     const resources = new ArtifactResourceScope();
     try {
@@ -90,8 +91,8 @@ it.each(["compare_bundles", "match_native_functions"])(
         }
       }
     } finally {
-      vi.mocked(requireAuthenticationHeadroom).mockImplementation(
-        actual.requireAuthenticationHeadroom,
+      vi.mocked(requireAuthenticationHeadroomSteps).mockImplementation(
+        actual.requireAuthenticationHeadroomSteps,
       );
       await resources.close();
     }
@@ -128,13 +129,14 @@ it("keeps the owning operation when native matching reloads a needed earlier bun
     typeof import("../../src/application/JsonAuthenticationHeadroom.js")
   >("../../src/application/JsonAuthenticationHeadroom.js");
   let parentReads = 0;
-  vi.mocked(requireAuthenticationHeadroom).mockImplementation(
-    (value, options) =>
-      actual.requireAuthenticationHeadroom(
+  vi.mocked(requireAuthenticationHeadroomSteps).mockImplementation(
+    (value, options, cooperative) =>
+      actual.requireAuthenticationHeadroomSteps(
         value,
         options.path === path && ++parentReads > 1
           ? { ...options, availableBytes: 0 }
           : options,
+        cooperative,
       ),
   );
   const resources = new ArtifactResourceScope();
@@ -156,8 +158,8 @@ it("keeps the owning operation when native matching reloads a needed earlier bun
       reportedLimits: { input_path: path },
     });
   } finally {
-    vi.mocked(requireAuthenticationHeadroom).mockImplementation(
-      actual.requireAuthenticationHeadroom,
+    vi.mocked(requireAuthenticationHeadroomSteps).mockImplementation(
+      actual.requireAuthenticationHeadroomSteps,
     );
     await resources.close();
   }
@@ -177,12 +179,13 @@ it("reports bundle headroom before an integrity failure for the same file", asyn
   const actual = await vi.importActual<
     typeof import("../../src/application/JsonAuthenticationHeadroom.js")
   >("../../src/application/JsonAuthenticationHeadroom.js");
-  vi.mocked(requireAuthenticationHeadroom).mockImplementationOnce(
-    (value, options) =>
-      actual.requireAuthenticationHeadroom(value, {
-        ...options,
-        availableBytes: 1024,
-      }),
+  vi.mocked(requireAuthenticationHeadroomSteps).mockImplementationOnce(
+    (value, options, cooperative) =>
+      actual.requireAuthenticationHeadroomSteps(
+        value,
+        { ...options, availableBytes: 1024 },
+        cooperative,
+      ),
   );
   const resources = new ArtifactResourceScope();
   try {
@@ -264,12 +267,13 @@ it.each(["JSON assembly", "bundle authentication"])(
       const actual = await vi.importActual<
         typeof import("../../src/application/JsonAuthenticationHeadroom.js")
       >("../../src/application/JsonAuthenticationHeadroom.js");
-      vi.mocked(requireAuthenticationHeadroom).mockImplementationOnce(
-        (value, options) =>
-          actual.requireAuthenticationHeadroom(value, {
-            ...options,
-            availableBytes: 0,
-          }),
+      vi.mocked(requireAuthenticationHeadroomSteps).mockImplementationOnce(
+        (value, options, cooperative) =>
+          actual.requireAuthenticationHeadroomSteps(
+            value,
+            { ...options, availableBytes: 0 },
+            cooperative,
+          ),
       );
     }
     const resources = new ArtifactResourceScope();
