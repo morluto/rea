@@ -402,6 +402,7 @@ const projectInterruptibleResolvedView = async (
   const reportArraySummary =
     view.kind === "summary" &&
     (parent.operation === "compare_bundles" ||
+      parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "compare_source_to_bundle" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);
   const artifactInventorySummary =
@@ -418,6 +419,7 @@ const projectInterruptibleResolvedView = async (
       !javascriptApplicationView &&
       view.kind !== "bundle-comparison" &&
       view.kind !== "file-strings" &&
+      view.kind !== "il2cpp-metadata" &&
       view.kind !== "source-to-bundle" &&
       view.kind !== "inventory" &&
       !artifactInventorySummary &&
