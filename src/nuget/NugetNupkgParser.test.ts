@@ -172,6 +172,17 @@ it("reads identity, license, repository, dependency groups and folder roles", as
 it.each([
   {
     fields:
+      "<id>Demo</id><version>1.0</version><authors>Me</authors><description>Test</description>",
+    expected: {
+      id: "Demo",
+      version: "1.0",
+      authors: "Me",
+      description: "Test",
+    },
+    missing: [],
+  },
+  {
+    fields:
       "<Id>Demo</Id><version>1.0</version><authors>Me</authors><description>Test</description>",
     expected: { id: null, version: "1.0", authors: "Me", description: "Test" },
     missing: ["id"],
@@ -187,24 +198,47 @@ it.each([
     missing: ["id", "version", "authors", "description"],
   },
 ])(
-  "reports unusable required metadata $missing without losing the inventory",
+  "reports missing fields $missing and preserves dependencies and ZIP members",
   async ({ fields, expected, missing }) => {
-    const full = await parseFixtureReport(await nugetNupkgFixture());
     const report = await parseFixtureReport(
       await nugetNupkgFixture({
-        nuspec: `<package><metadata>${fields}</metadata></package>`,
+        nuspec: `<package><metadata>${fields}
+          <dependencies>
+            <group targetFramework="net8.0">
+              <dependency id="Demo.Support" version="[1.0,2.0)" exclude="Build" />
+            </group>
+          </dependencies>
+        </metadata></package>`,
       }),
     );
-    expect(report.identity).toEqual({
-      ...expected,
-      development_dependency: null,
+    expect(report).toMatchObject({
+      identity: { ...expected, development_dependency: null },
+      nuspec: { path: "Demo.Package.nuspec", source: "opc-relationship" },
+      coverage: { status: "complete", entries: 5 },
+      dependency_groups: [
+        {
+          target_framework: "net8.0",
+          dependencies: [
+            { id: "Demo.Support", version: "[1.0,2.0)", exclude: "Build" },
+          ],
+        },
+      ],
     });
-    expect(report.nuspec?.path).toBe("Demo.Package.nuspec");
-    expect(report.coverage.status).toBe("complete");
-    expect(report.limitations).toEqual([
-      ...full.limitations,
-      NUPKG_LIMITATIONS.missingRequiredFields(missing),
+    expect(report.contents.map((entry) => entry.path)).toEqual([
+      "[Content_Types].xml",
+      "_rels/.rels",
+      "Demo.Package.nuspec",
+      "lib/net8.0/Demo.dll",
+      "runtimes/win-x64/native/demo.dll",
     ]);
+    const warnings = report.limitations.filter((line) =>
+      line.includes("required metadata"),
+    );
+    expect(warnings).toEqual(
+      missing.length === 0
+        ? []
+        : [expect.stringContaining(`field(s) ${missing.join(", ")}.`)],
+    );
   },
 );
 
