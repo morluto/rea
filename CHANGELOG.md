@@ -54,6 +54,8 @@
 - Set `REA_GHIDRA_DIAGNOSTICS_DIR` to keep Ghidra logs after a session closes. A manifest records which logs were saved, incomplete or unavailable. [#8199](https://github.com/morluto/rea/pull/8199).
 - Report optional Cargo development dependencies as invalid declarations. Keep the dependency and its source location in the manifest report. [#25573](https://github.com/morluto/rea/pull/25573). Thanks @ShuaixinHuang.
 
+- Count the resolver reported by `inspect_cargo_manifest` against its retained fact budget. [#25616](https://github.com/morluto/rea/pull/25616). Thanks @2SinceJuly.
+
 - Identify Maven POM and OpenAPI JSON files by content in `inspect-artifact` and suggest the matching reader, even when the files have been renamed.
 - Set the retained-facts allowance for local OpenAPI and GraphQL inspection with `max_fact_bytes`. [#14237](https://github.com/morluto/rea/issues/14237).
 
