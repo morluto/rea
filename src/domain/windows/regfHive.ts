@@ -121,12 +121,24 @@ class Diagnostics {
   readonly list: RegfDiagnostic[] = [];
   omitted = 0;
   gaps = false;
-  readonly limitations: string[] = [];
+  readonly #limitations: string[] = [];
+  #limitationsOmitted = 0;
+
+  get limitations(): readonly string[] {
+    return this.#limitationsOmitted === 0
+      ? this.#limitations
+      : [
+          ...this.#limitations,
+          `${String(this.#limitationsOmitted)} further framing problem(s) are not listed.`,
+        ];
+  }
 
   add(kind: RegfDiagnosticKind, offset: number, detail: string): void {
     if (COVERAGE_GAPS.has(kind)) {
       this.gaps = true;
-      this.limitations.push(`${detail} (offset ${String(offset)}).`);
+      if (this.#limitations.length < REGF_DIAGNOSTIC_LIMIT)
+        this.#limitations.push(`${detail} (offset ${String(offset)}).`);
+      else this.#limitationsOmitted += 1;
     }
     if (this.list.length < REGF_DIAGNOSTIC_LIMIT)
       this.list.push({ kind, offset, detail: detail.slice(0, 512) });
@@ -311,7 +323,9 @@ export const parseRegfHive = async (
 
   const regions: RegfBinRegion[] = [];
   const totals = { cells: 0, allocated: 0, free: 0 };
-  const budget: ReadBudget = { remaining: source.budgetBytes };
+  const budget: ReadBudget = {
+    remaining: Math.max(0, source.budgetBytes - REGF_BASE_BLOCK_BYTES),
+  };
   const limit = Math.min(binsEnd, fileSize);
   let traversal: RegfTraversal = "walked";
   let cursor = REGF_BASE_BLOCK_BYTES;

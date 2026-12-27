@@ -15,6 +15,29 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
+const withinExpansionAllowance = (
+  layout: RegfHiveLayout,
+  allowance: number,
+): RegfHiveLayout => {
+  let total = 0;
+  const regions = layout.regions.filter((region) => {
+    total += region.length;
+    return total <= allowance;
+  });
+  const omitted = layout.regions.length - regions.length;
+  return omitted === 0
+    ? layout
+    : {
+        ...layout,
+        regions,
+        complete: false,
+        limitations: [
+          ...layout.limitations,
+          `${String(omitted)} hive bin member(s) are not offered because their bytes exceed artifact_limits.expanded_bytes (${String(allowance)}).`,
+        ],
+      };
+};
+
 export class RegfHiveArtifactReader extends PositionalArtifactReader<RegfHiveMetadata> {
   override readonly format = REGF_HIVE_FORMAT;
 
@@ -52,7 +75,10 @@ export class RegfHiveArtifactReader extends PositionalArtifactReader<RegfHiveMet
       throw cause;
     }
     return budgetedPositionalEntries(
-      layout,
+      withinExpansionAllowance(
+        layout,
+        artifactExpansionBudgetBytes(initial.size, this.expandedBytes),
+      ),
       this.format,
       initial.size,
       this.expandedBytes,

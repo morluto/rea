@@ -291,11 +291,17 @@ describe("registry hive bin and cell framing", () => {
   });
 
   it("stops when the read allowance runs out and says which bin it reached", async () => {
-    const layout = await parse({ bins: [{}, {}, {}, {}] }, 4096 + 64);
+    const layout = await parse({ bins: [{}, {}, {}, {}] }, 8192 + 64);
     expect(layout.metadata.traversal).toBe("budget_exhausted");
     expect(layout.metadata.bin_count).toBeLessThan(4);
     expect(kinds(layout)).toContain("read_budget_exhausted");
     expect(layout.complete).toBe(false);
+  });
+
+  it("counts the base block against the read allowance", async () => {
+    const layout = await parse({ bins: [{}] }, 4096);
+    expect(layout.metadata.traversal).toBe("budget_exhausted");
+    expect(layout.metadata.bin_count).toBe(0);
   });
 
   it("keeps the first diagnostics and counts the rest", async () => {
@@ -305,7 +311,10 @@ describe("registry hive bin and cell framing", () => {
     });
     expect(layout.metadata.diagnostics).toHaveLength(64);
     expect(layout.metadata.diagnostics_omitted).toBe(6);
-    expect(layout.limitations).toHaveLength(70);
+    expect(layout.limitations).toHaveLength(65);
+    expect(layout.limitations.at(-1)).toBe(
+      "6 further framing problem(s) are not listed.",
+    );
   });
 
   it("reports a hive bins size that is not a whole number of pages", async () => {

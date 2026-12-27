@@ -50,6 +50,19 @@ describe("registry hive reader", () => {
     ).toBe(true);
   });
 
+  it("reports the hive when its bins exceed the expansion allowance", async () => {
+    const result = await read(
+      fixture({ bins: [{ size: 1 << 20, cells: [{ size: 1048544 }] }] }),
+      8192,
+    );
+    expect(result.metadata).toMatchObject({ kind: "regf-hive" });
+    expect(result.entries).toEqual([]);
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect(result.coverage[0]?.limitations.join(" ")).toContain(
+      "expanded_bytes",
+    );
+  });
+
   it("keeps a dirty hive's bins and reports the state as a diagnostic", async () => {
     const result = await read(fixture({ primary: 5, secondary: 4 }));
     expect(result.coverage[0]?.status).toBe("complete");
