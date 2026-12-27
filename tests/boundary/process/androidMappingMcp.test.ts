@@ -285,6 +285,7 @@ it.each([
   ["not UTF-8", "invalid_request", "invalid_format"],
   ["no class records", "invalid_request", "invalid_format"],
   ["over budget", "resource_constraint", undefined],
+  ["past the file ceiling", "resource_constraint", undefined],
 ] as const)(
   "refuses a %s mapping before launching JADX",
   async (scenario, code, reason) => {
@@ -298,9 +299,10 @@ it.each([
       );
     if (scenario === "no class records")
       await writeFile(path, "com.example.Unused\n    void unused()\n");
-    if (scenario === "over budget") {
+    if (scenario === "over budget" || scenario === "past the file ceiling") {
       await writeFile(path, "");
-      await truncate(path, 64 * 1024 * 1024 + 1);
+      const mib = scenario === "over budget" ? 64 : 256;
+      await truncate(path, mib * 1024 * 1024 + 1);
     }
     const error = parseMcpToolError(
       await inspect(scenario === "relative" ? "mapping.txt" : path),
@@ -315,6 +317,17 @@ it.each([
           required_value: 67_108_865,
         },
       });
+    if (scenario === "past the file ceiling") {
+      expect(error.details).not.toHaveProperty("limit");
+      expect(error.details).toMatchObject({
+        resource: "file-size",
+        reported_limits: {
+          maximum_bytes: 67_108_864,
+          observed_file_bytes: 268_435_457,
+        },
+        refusal: { kind: "fixed_ceiling", limit: 268_435_456, unit: "bytes" },
+      });
+    }
     if (reason !== undefined)
       expect(error.details).toMatchObject({
         issues: [{ path: ["mapping_path"], reason }],

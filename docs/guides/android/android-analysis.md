@@ -956,11 +956,13 @@ Before retaining records, the parser admits an estimated index representation of
 mapped claims per residual class, including shared header facts, of
 `mapping_limits.projection_bytes` (**8 MiB** by default, at most 64 MiB). The index allowance accounts for strings and
 containers; it is not a measured V8 heap cap. Parameter and metadata expansion
-is admitted before splitting or JSON decoding. A refusal reports
-`resource_constraint` and names the field in `details.limit`. File refusals add
-the measured size as `required_value`; parse refusals stop at the first excess
-and report the source line and mapping SHA-256 instead. Raise the named field on
-the next call:
+is admitted before splitting or JSON decoding. A refusal reports `resource_constraint`.
+For an adjustable budget, `details.limit` names the field to raise. When a
+mapping exceeds the selected file budget but fits within 256 MiB,
+`required_value` gives the measured size. A mapping larger than 256 MiB
+reports `fixed_ceiling` and omits `details.limit`. Parse refusals stop at the
+first excess and report the source line and mapping SHA-256 instead. To raise
+the file and index budgets for the next call, use
 
 ```sh
 rea inspect-android-class /path/Example.apk a.b --mapping-path /path/mapping.txt \
