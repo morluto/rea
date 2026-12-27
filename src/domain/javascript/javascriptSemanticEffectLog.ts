@@ -738,6 +738,11 @@ export const bindingHasMemberWritesMatching = (
   matches: (effectPath: JavaScriptSemanticPropertyPath) => boolean,
 ): boolean => binding.memberWrites.some((effect) => matches(effect.path));
 
+export const bindingHasEscapesMatching = (
+  binding: JavaScriptSemanticBindingState,
+  matches: (effectPath: JavaScriptSemanticPropertyPath) => boolean,
+): boolean => binding.escapedPaths.some((effect) => matches(effect.path));
+
 export const bindingEffectsConfinedToReceiverCalls = (
   binding: JavaScriptSemanticBindingState,
   matchesCall: (node: t.Node) => boolean,

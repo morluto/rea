@@ -2833,3 +2833,169 @@ it.each([
     }
   },
 );
+
+it.each([
+  `import * as ns from "express"; const e = ns.default; e.Router = () => ({ get() {} }); const { Router } = e; const r = Router(); r.get("/fake", h);`,
+  `import * as ns from "express"; ns.default.Router = fake; const { Router } = ns.default; const r = Router(); r.get("/fake", h);`,
+])(
+  "does not emit routes from a destructured Router binding replaced before destructuring: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([]);
+  },
+);
+
+it.each([
+  {
+    source: `import * as ns from "express"; const e = ns.default; const { Router } = e; const r = Router(); r.get("/ok", h);`,
+    expected: "/ok",
+  },
+  {
+    source: `import * as ns from "express"; const { Router } = ns.default; const r = Router(); r.get("/ok2", h);`,
+    expected: "/ok2",
+  },
+])(
+  "still emits routes from an unmodified destructured namespace default Router: %s",
+  ({ source, expected }) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([expected]);
+  },
+);
+
+it.each([
+  `import e from "express"; import * as ns from "express"; ns.application.get = () => {}; const app = e(); app.get("/fake", h);`,
+  `import e from "express"; import * as ns from "express"; ns.Router.prototype.get = fake; const r = e.Router(); r.get("/fake", h);`,
+])(
+  "does not emit routes when a shared prototype method is mutated through namespace named properties: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([]);
+  },
+);
+
+it("still emits app routes when namespace imports only use helpers alongside default-import apps", () => {
+  const facts = analyze(
+    `import e from "express"; import * as ns from "express"; const app = e(); ns.json(); app.get("/ok", h);`,
+    undefined,
+    "server.mjs",
+  );
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/ok"]);
+});
+
+it.each([
+  `import e from "express"; import other from "express"; unknown(other); const r = e.Router(); r.get("/fake", h);`,
+  `import e from "express"; import other from "express"; doSomething(other.Router); const r = e.Router(); r.get("/fake", h);`,
+  `import e from "express"; import other from "express"; other.mount("/x", evil); const r = e.Router(); r.get("/fake", h);`,
+])(
+  "does not emit routes when a sibling default import escapes before the factory call: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([]);
+  },
+);
+
+it.each([
+  {
+    source: `import e from "express"; import other from "express"; other.json(); const r = e.Router(); r.get("/ok", h);`,
+    expected: "/ok",
+  },
+  {
+    source: `import e from "express"; import other from "express"; const r = e.Router(); unknown(other); r.get("/ok2", h);`,
+    expected: "/ok2",
+  },
+])(
+  "still emits routes when sibling escapes are proven helpers or happen after capture: %s",
+  ({ source, expected }) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([expected]);
+  },
+);
+
+it.each([
+  {
+    label: "unrelated custom property",
+    writeFor: (index: number) => `e${index}.customField${index} = ${index};`,
+  },
+  {
+    label: "unrelated module helper",
+    writeFor: (index: number) => `e${index}.json = custom;`,
+  },
+])(
+  "does not run sibling write scans for factory imports that only write unrelated slots ($label)",
+  ({ writeFor }) => {
+    const count = 12;
+    const imports = Array.from(
+      { length: count },
+      (_, index) => `import e${index} from "express";`,
+    ).join(" ");
+    const writes = Array.from({ length: count }, (_, index) =>
+      writeFor(index),
+    ).join(" ");
+    const factories = Array.from(
+      { length: count },
+      (_, index) => `const r${index} = e${index}.Router();`,
+    ).join(" ");
+    const calls = Array.from(
+      { length: count },
+      (_, index) => `r${index}.get("/r${index}", h);`,
+    ).join(" ");
+    const source = `${imports} ${writes} ${factories} ${calls}`;
+    const expectedPaths = new Set(
+      Array.from({ length: count }, (_, index) => `/r${index}`),
+    );
+    const importNames = new Set(
+      Array.from({ length: count }, (_, index) => `e${index}`),
+    );
+    const spy = vi.spyOn(effectLog, "semanticBindingMemberWritesMayPrecede");
+    try {
+      const facts = analyze(source, undefined, "server.mjs");
+      const paths = facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path);
+      expect(new Set(paths)).toEqual(expectedPaths);
+      expect(paths.length).toBe(count);
+      const bindingsPerSite = new Map<unknown, Set<unknown>>();
+      for (const [, binding, site] of spy.mock.calls) {
+        if (
+          !importNames.has(binding.name) ||
+          !binding.definitions.some(({ kind }) => kind === "import")
+        )
+          continue;
+        const bucket = bindingsPerSite.get(site) ?? new Set<unknown>();
+        bucket.add(binding);
+        bindingsPerSite.set(site, bucket);
+      }
+      const maxBindingsAtOneSite = Math.max(
+        0,
+        ...[...bindingsPerSite.values()].map((bucket) => bucket.size),
+      );
+      expect(maxBindingsAtOneSite).toBeLessThanOrEqual(1);
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
