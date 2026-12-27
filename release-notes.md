@@ -3325,6 +3325,7 @@
 * **ci:** batch HTML writes during coverage reporting ([#23493](https://github.com/morluto/rea/issues/23493)) ([84c02a0](https://github.com/morluto/rea/commit/84c02a0b7bd14be0f5fd99c0fdb19e30f9476e78))
 * **ci:** batch JUnit writes during Vitest report merges ([#23316](https://github.com/morluto/rea/issues/23316)) ([5ee590c](https://github.com/morluto/rea/commit/5ee590c7708bf2ab7b8bd4f974888f5a5933a5f0))
 * **ci:** batch JUnit writes for names with XML special characters ([#23785](https://github.com/morluto/rea/issues/23785)) ([53db713](https://github.com/morluto/rea/commit/53db7133310ccc72750b6c3f5f4728021ab3337f))
+* **ci:** batch JUnit, LCOV and coverage summary writes ([#25991](https://github.com/morluto/rea/issues/25991)) ([76e75dd](https://github.com/morluto/rea/commit/76e75ddee3028191ae1b683bf6afc472492609a4))
 * **ci:** batch LCOV writes during full coverage merges ([#23319](https://github.com/morluto/rea/issues/23319)) ([dd6b1f0](https://github.com/morluto/rea/commit/dd6b1f0727b70fb81987a3c2c7dfb45bd0f4add0))
 * **ci:** batch locked platform extractions in package checks ([#23397](https://github.com/morluto/rea/issues/23397)) ([94662e5](https://github.com/morluto/rea/commit/94662e5a4618a3fe3cc59a0034f657b9473cf2bf))
 * **ci:** batch locked plugin platform archives ([#20117](https://github.com/morluto/rea/issues/20117)) ([a5f8780](https://github.com/morluto/rea/commit/a5f878065219c4af116a449707c5fcdf3efd0c91))
