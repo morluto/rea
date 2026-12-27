@@ -476,7 +476,7 @@ describe.skipIf(process.platform === "win32")("inspectLinuxApplication", () => {
         "[Desktop Entry]",
         "Type=Application",
         "Name=Notes",
-        "Exec=flatpak run --branch=stable --command=notes org.example.Notes @@u %U @@",
+        "Exec=flatpak run --command=notes app/org.example.Notes/x86_64/stable @@u %U @@",
       ].join("\n"),
     );
 

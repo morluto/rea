@@ -417,8 +417,11 @@ these facts are kept.
 
 Snaps, flatpaks and
 AppImages are recognised from their paths, and flatpaks also from a
-`flatpak run` launch, whose application id is the first operand after
-flatpak's options and their values. Electron applications are marked by
+`flatpak run` launch. REA reads the application ID from the first operand
+after Flatpak's options and their values. For example,
+`app/org.example.Notes/x86_64/stable` identifies `org.example.Notes`.
+An explicit `runtime/` reference supplies no application ID.
+Electron applications are marked by
 the fuse sentinel in their binary or a `resources/app.asar` beside it. State
 directories are the XDG config, data, state and cache folders and the
 dot-folder named after the package, the executable, the desktop entry's full

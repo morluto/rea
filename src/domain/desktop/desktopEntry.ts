@@ -364,17 +364,24 @@ const FLATPAK_RUN_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--usb-list-file",
 ]);
 
+const flatpakApplicationId = (ref: string | undefined): string | null => {
+  if (ref === undefined || ref.startsWith("runtime/")) return null;
+  const name = ref.startsWith("app/") ? ref.slice(4) : ref;
+  const id = name.split("/", 1)[0];
+  return id && id !== "." && id !== ".." ? id : null;
+};
+
 const flatpakApplication = (argv: readonly string[], start: number) => {
   for (let index = start; index < argv.length; index += 1) {
     const token = argv[index] ?? "";
     if (token === "--")
       return {
-        application_id: argv[index + 1]?.split("/")[0] || null,
+        application_id: flatpakApplicationId(argv[index + 1]),
         argumentIndex: Math.min(index + 2, argv.length),
       };
     if (!token.startsWith("-"))
       return {
-        application_id: token.split("/")[0] || null,
+        application_id: flatpakApplicationId(token),
         argumentIndex: index + 1,
       };
     if (FLATPAK_RUN_VALUE_OPTIONS.has(token)) index += 1;

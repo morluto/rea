@@ -379,6 +379,8 @@ describe("unwrapDesktopCommand", () => {
     [["--filesystem", "home", "-d", "--command", "notes", "org.example.Notes"]],
     [["--user", "org.example.Notes//beta", "--new"]],
     [["--", "org.example.Notes/x86_64/stable"]],
+    [["--", "app/org.example.Notes/x86_64/stable", "--new"]],
+    [["--user", "app/org.example.Notes//beta"]],
   ])(
     "reads the flatpak application id after option values: %j",
     (arguments_) => {
@@ -390,6 +392,21 @@ describe("unwrapDesktopCommand", () => {
       );
     },
   );
+
+  it("does not infer an application id from a Flatpak runtime ref", () => {
+    expect(
+      unwrapDesktopCommand([
+        "flatpak",
+        "run",
+        "runtime/org.example.Sdk/x86_64/stable",
+        "arg",
+      ]),
+    ).toMatchObject({
+      kind: "flatpak",
+      application_id: null,
+      argumentIndex: 3,
+    });
+  });
 
   it("leaves the flatpak application id unknown when no operand names one", () => {
     expect(
