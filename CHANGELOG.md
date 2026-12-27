@@ -31,6 +31,8 @@
 
 - **Breaking** `rea config --set` refuses conflicting values for the same setting before writing `rea.json`. Pass one intended value per setting. [#25619](https://github.com/morluto/rea/pull/25619). Thanks @ShuaixinHuang.
 
+- Report Maven POM dependency versions written as `LATEST` or `RELEASE` as dynamic selectors, preserving the authored values. [#25667](https://github.com/morluto/rea/pull/25667). Thanks @2SinceJuly.
+
 - Report the offending byte offset in structured DfuSe image errors from artifact inspection and extraction. [#25670](https://github.com/morluto/rea/pull/25670). Thanks @2SinceJuly.
 
 - Report a WebAssembly module-name subsection with a missing length as uninterpretable while retaining the core inspection and WAT.
