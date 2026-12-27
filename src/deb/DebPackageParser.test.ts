@@ -1450,7 +1450,7 @@ it("checks relationship versions like Version and keeps valid alternatives", asy
         "Package: hello",
         "Version: 1:2.0~rc1-3",
         "Architecture: all",
-        "Depends: libold (>= 1:) | libnew:any (>= 1:2.0~rc1-3), libbad (= 1.0-)",
+        "Depends: libold (>= 1:) | libnew:any (>= 1:2.0~rc1-3), libbad (= 1.0-), libspace (= 1.2 beta)",
         "Breaks: broken (<< 2147483648:2.0)",
       ].join("\n"),
     }),
@@ -1471,7 +1471,7 @@ it("checks relationship versions like Version and keeps valid alternatives", asy
     {
       kind: "malformed",
       field: "Depends",
-      detail: unreadableRelationshipsDetail("Depends", 2, "libold (>= 1:)"),
+      detail: unreadableRelationshipsDetail("Depends", 3, "libold (>= 1:)"),
     },
     {
       kind: "malformed",

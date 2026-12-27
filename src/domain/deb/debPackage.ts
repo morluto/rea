@@ -195,7 +195,9 @@ export const parseDebianVersion = (
     };
 
   let epoch: number | null = null;
-  let issue: string | null = null;
+  let issue = /\s/u.test(trimmed)
+    ? "Version contains internal whitespace."
+    : null;
   if (colon !== -1) {
     const parsed = debianEpoch.safeParse(trimmed.slice(0, colon));
     if (parsed.success) epoch = parsed.data === 0 ? 0 : parsed.data;
